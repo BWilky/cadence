@@ -113,12 +113,41 @@ export interface Chapter {
   music_only_on_entry: boolean;
 }
 
+export interface TimeoutBand {
+  start: string; // HH:MM; runs until the next band's start, the last one wraps past midnight
+  minutes: number;
+}
+
+/** Run only when occupied: lights off while the building is empty, the look on activity, a slow fade-off after. */
+export interface PresenceConfig {
+  enabled: boolean;
+  sensor?: string | null; // entity_id or group:<id>
+  timeouts: TimeoutBand[];
+  off_scene_id?: string | null;
+  fade_off_minutes: number;
+}
+
+export interface PresenceStatus {
+  state: "empty" | "in_use" | "fading_off";
+  since: string;
+  last_activity: string;
+  active: boolean; // someone is on the sensors right now
+  timeout_minutes: number;
+  off_at: string | null;
+  fade_ends_at: string | null;
+  by_hand: boolean;
+  sensor: string | null;
+  sensor_down: boolean;
+  cause: string;
+}
+
 export interface Template {
   id: string;
   name: string;
   description: string;
   color?: string | null;
   chapters: Chapter[];
+  presence?: PresenceConfig | null;
 }
 
 // ----------------------------------------------------------------------------- template rules
@@ -195,6 +224,7 @@ export interface DayPlan {
   occupied?: boolean | null; // true = forced occupied; null = automatic
   notes: string;
   decision?: TemplateDecision | null; // the rule that took this day
+  presence?: PresenceConfig | null; // copied from the template when the day got its own chapters
 }
 
 export type OccupiedReason = "forced" | "forced_off" | "rule" | "template" | "none";
@@ -358,6 +388,7 @@ export interface EngineStatus {
   carry_over?: CarryOver | null;
   chapter_hold?: { chapter: string; chapter_id: string; entity_id: string; label?: string | null; while_state: string; until: string | null } | null;
   last_apply: { date: string; chapter_id: string; variant_key: string | null; at: string; scenes: string[] } | null;
+  presence?: PresenceStatus | null;
 }
 
 export interface HAEntity {

@@ -2,6 +2,7 @@ import { mdiArrowDown, mdiArrowUp, mdiBookOpenPageVariantOutline, mdiClose, mdiC
 import { useEffect, useState } from "react";
 import { api, describeStart, slug } from "../api";
 import { ChapterEditor } from "../components/ChapterEditor";
+import { PresenceEditor, presenceProblem } from "../components/Presence";
 import { RuleEditor, describeCondition, emptyRule } from "../components/RuleEditor";
 import { defaultStart } from "../components/StartEditor";
 import { Btn, COLORS, Chip, ColorDots, Confirm, Fold, Icon, IconBtn, Page, Section, toast } from "../components/ui";
@@ -168,9 +169,15 @@ function TemplateEditor(props: { template: Template; scenes: CadenceScene[]; set
   const [saving, setSaving] = useState(false);
 
   const save = async () => {
+    const problem = presenceProblem(t.presence);
+    if (problem) {
+      toast(problem, true);
+      return;
+    }
     setSaving(true);
     try {
-      await api.put(`api/templates/${t.id}`, t);
+      const sorted = t.presence ? { ...t.presence, timeouts: [...t.presence.timeouts].sort((a, b) => a.start.localeCompare(b.start)) } : t.presence;
+      await api.put(`api/templates/${t.id}`, { ...t, presence: sorted });
       await props.onSaved();
       toast("Template saved");
     } catch (e) {
@@ -257,6 +264,8 @@ function TemplateEditor(props: { template: Template; scenes: CadenceScene[]; set
           <ColorDots value={t.color} onChange={(c) => setT({ ...t, color: c })} />
         </div>
       </Section>
+
+      <PresenceEditor value={t.presence} onChange={(p) => setT({ ...t, presence: p })} scenes={props.scenes} />
 
       <div className="flex flex-col gap-2">
         {t.chapters.map((c, i) => (

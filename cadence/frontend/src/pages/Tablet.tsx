@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { api, fmtTime, hhmm, minutesOfDay, nowMinutesOfDay, type useLive } from "../api";
 import daylightImg from "../assets/daylight.jpg";
 import nightImg from "../assets/night.jpg";
+import { presenceText } from "../components/Presence";
 import { SKY_LABEL, chapterColor, toast } from "../components/ui";
 import type { ResolvedChapter } from "../types";
 import "./tablet.css";
@@ -167,6 +168,7 @@ export function Tablet({ live, query }: { live: Live; query: URLSearchParams }) 
                 </>
               ) : null}
               {st?.hold.active ? <div className="tdanger">Changed by hand · resumes {st.hold.until ? fmtTime(st.hold.until) : "at the next chapter"}</div> : null}
+              {st?.presence ? <div>{presenceText(st.presence)}</div> : null}
             </div>
           </div>
           <div className="clock">

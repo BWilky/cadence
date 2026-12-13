@@ -26,6 +26,7 @@ import {
 } from "@mdi/js";
 import { useState } from "react";
 import { api, fmtTime, type useLive } from "../api";
+import { presenceText } from "../components/Presence";
 import { Track } from "../components/Track";
 import { Act, Btn, Chip, Icon, IconBtn, Loading, Page, Row, SKY_LABEL, Section, toast } from "../components/ui";
 import type { ResolvedChapter } from "../types";
@@ -182,6 +183,9 @@ export function Now({ live }: { live: Live }) {
               <Act icon={mdiCalendarClock} title="Schedule" sub="Follow the weekly windows" on={st.auto_override === "none"} disabled={busy} onClick={() => act(() => api.post("api/engine/auto", { mode: "none" }), "Back to the schedule")} />
             </div>
             <Row icon={mdiRobotOutline} tone={st.auto_active ? "on" : undefined} title={st.auto_active ? "Auto mode" : "Manual"} sub={st.auto_reason} />
+            {st.presence ? (
+              <Row icon={mdiMotionSensor} tone={st.presence.state === "in_use" ? "on" : undefined} title={presenceText(st.presence)} sub={st.presence.state === "in_use" && st.presence.cause ? st.presence.cause : st.presence.sensor} />
+            ) : null}
             <div className="divider" />
             {st.hold.active ? (
               <div className="sub" style={{ background: "color-mix(in srgb, var(--danger) 10%, transparent)" }}>

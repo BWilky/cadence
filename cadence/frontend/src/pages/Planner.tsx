@@ -8,7 +8,7 @@ import { musicSummary } from "../components/MusicRow";
 import { useSensorGroups } from "../components/SensorRef";
 import { WindowsEditor, defaultStart } from "../components/StartEditor";
 import type { TrackContext } from "../components/Track";
-import { Btn, Chip, COLORS, Confirm, doubleTapHandlers, Field, Fold, Icon, IconBtn, Page, Row, Section, Segmented, toast } from "../components/ui";
+import { Btn, Chip, COLORS, Confirm, doubleTapHandlers, Field, Fold, Icon, IconBtn, Page, Row, Section, Segmented, Toggle, toast } from "../components/ui";
 import type { CadenceScene, Chapter, DayPlan, DayView, ResolvedChapter, Template } from "../types";
 
 const HOUR_H_DEFAULT = 96; // px per hour: a quarter hour is a 24px row, one readable line
@@ -685,6 +685,14 @@ function DayPane(props: { view: DayView; templates: Template[]; scenes: CadenceS
               </p>
             ) : null}
             {view.pending_rules.length && !own && view.template_kind !== "custom" && view.template_kind !== "rule" ? <p className="help">May still become: {view.pending_rules.map((r) => `${r.rule_name}${r.template_name ? ` (${r.template_name})` : ""}`).join(", ")} — sensor rules are checked on the day.</p> : null}
+            {own && plan.presence ? (
+              <Toggle
+                checked={plan.presence.enabled}
+                onChange={(v) => setPlan({ ...plan, presence: { ...plan.presence!, enabled: v } })}
+                label="Run only when occupied"
+                help="Carried over from the template: lights stay off while the building is empty and fade off after it has been quiet. Switch it off to run this day on the clock. Save to apply."
+              />
+            ) : null}
             {!own ? (
               <Field label="Template for this day">
                 <select className="select sm w-full" value={plan.template_id ?? ""} onChange={(e) => setPlan({ ...plan, template_id: e.target.value || null })}>
