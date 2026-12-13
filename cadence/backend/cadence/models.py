@@ -19,7 +19,7 @@ from __future__ import annotations
 import re
 from typing import Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 HHMM = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 
@@ -170,12 +170,66 @@ class Chapter(BaseModel):
     music_only_on_entry: bool = True  # don't re-run playlist starts on a variant swap
 
 
+class TimeoutBand(BaseModel):
+    start: str  # HH:MM; the band runs until the next band's start, the last one wraps past midnight
+    minutes: float = Field(gt=0)
+
+    @field_validator("start")
+    @classmethod
+    def _v_start(cls, v: str) -> str:
+        if not _check_hhmm(v):
+            raise ValueError("a timeout band needs a start time")
+        return v
+
+
+class PresenceConfig(BaseModel):
+    """Run only when occupied: the lights are off while the building is empty, the current chapter's look
+    comes up on activity, and everything fades off once it has been quiet for the timeout."""
+
+    enabled: bool = False
+    sensor: str | None = None  # entity_id or group:<id>
+    timeouts: list[TimeoutBand] = Field(default_factory=list)
+    off_scene_id: str | None = None  # a Cadence scene; its first link's LED tells Cadence the building is dark
+    fade_off_minutes: float = Field(default=10, ge=0)
+
+    @model_validator(mode="after")
+    def _complete_when_enabled(self) -> PresenceConfig:
+        if self.enabled:
+            if not self.sensor:
+                raise ValueError("run only when occupied needs a sensor")
+            if not self.off_scene_id:
+                raise ValueError("run only when occupied needs an off scene")
+            if not self.timeouts:
+                raise ValueError("run only when occupied needs at least one timeout")
+            starts = [b.start for b in self.timeouts]
+            if len(starts) != len(set(starts)):
+                raise ValueError("two timeouts start at the same time")
+        return self
+
+
+class PresenceRuntime(BaseModel):
+    """Where the building is right now. Saved with the engine's runtime state."""
+
+    state: Literal["empty", "in_use", "fading_off"]
+    since: str
+    last_activity: str
+    by_hand: bool = False  # a manual hold was active when the fade-off began
+    led_confirmed: bool = False  # the off scene's LED has been seen on since the building emptied
+    sensor_down: bool = False
+    fade_ends: str | None = None
+    snapshot: dict[str, int | str] = Field(default_factory=dict)  # light -> brightness 0-255, switch -> on/off
+    touched: list[str] = Field(default_factory=list)  # lights changed by hand during the fade-off
+    touched_at: str | None = None
+    cause: str = ""
+
+
 class Template(BaseModel):
     id: str
     name: str
     description: str = ""
     color: str | None = None  # tints planner columns that run this template
     chapters: list[Chapter] = Field(default_factory=list)
+    presence: PresenceConfig | None = None
 
 
 # ----------------------------------------------------------------------------- template rules
@@ -290,6 +344,7 @@ class DayPlan(BaseModel):
     auto_windows: list[TimeWindow] = Field(default_factory=list)
     occupied: bool | None = None  # True = forced occupied; None = from the rule that decided the day / whether anything runs
     notes: str = ""
+    presence: PresenceConfig | None = None  # copied from the template when the day got its own chapters
     decision: TemplateDecision | None = None  # the rule that took this day; set once on the day itself, then left alone
 
     @property
@@ -479,3 +534,4 @@ class EngineStatus(BaseModel):
     carry_over: CarryOver | None = None
     chapter_hold: dict | None = None  # {chapter, entity_id, while_state, until} while a chapter hold is active
     last_apply: dict | None = None
+    presence: dict | None = None  # run only when occupied: {state, since, last_activity, active, timeout_minutes, off_at, ...}

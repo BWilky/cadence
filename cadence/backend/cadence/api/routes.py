@@ -97,6 +97,7 @@ def build_router(engine: Engine) -> APIRouter:
             for t in store.list(KIND_TEMPLATE)
             if any(scene_id in v.get("scene_ids", []) for c in t.get("chapters", []) for v in c.get("variants", []))
         ]
+        used += [t["name"] for t in store.list(KIND_TEMPLATE) if (t.get("presence") or {}).get("off_scene_id") == scene_id and t["name"] not in used]
         if used:
             raise HTTPException(409, f"scene is used by template(s): {', '.join(used)}")
         return {"deleted": store.delete(KIND_SCENE, scene_id)}
@@ -121,6 +122,8 @@ def build_router(engine: Engine) -> APIRouter:
         ids = [c.id for c in t.chapters]
         if len(ids) != len(set(ids)):
             raise HTTPException(400, "duplicate chapter ids")
+        if t.presence and t.presence.enabled and not store.get(KIND_SCENE, t.presence.off_scene_id or ""):
+            raise HTTPException(400, "run only when occupied: off scene not found")
         store.put(KIND_TEMPLATE, template_id, t.model_dump())
         engine.wake()
         return t
