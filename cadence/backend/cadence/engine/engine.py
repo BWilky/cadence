@@ -100,6 +100,7 @@ class Engine:
         self.last_status: EngineStatus | None = None
         self.calendar_cache: dict[str, tuple[float, list[dict]]] = {}
         self.publisher = Publisher(ha)
+        self.last_command: dict | None = None  # result of the latest cadence_command, mirrored on sensor.cadence_status
         self.show_request: dict | None = None  # last "show the card" request, mirrored on sensor.cadence_status
         self._command_tasks: set[asyncio.Task] = set()
         self.ha.on_state(self._on_state)
@@ -1034,6 +1035,15 @@ class Engine:
                 auto_source=s.auto_source,
                 auto_entity=s.auto_entity,
                 show=self.show_request,
+                templates=sorted(
+                    (
+                        {"id": t.id, "name": t.name, "color": t.color, "description": t.description, "default": t.id == s.default_template_id}
+                        for t in self.templates().values()
+                    ),
+                    key=lambda t: t["name"].lower(),
+                ),
+                day_detached=bool(plan and plan.chapters is not None),
+                last_command=self.last_command,
             )
         except Exception:  # noqa: BLE001 — publishing must never break a tick
             log.exception("could not build Home Assistant entities")
@@ -1052,26 +1062,35 @@ class Engine:
     async def handle_command(self, data: dict, context: dict | None = None) -> bool:
         cmd = str(data.get("command") or "").strip().lower()
         who = (context or {}).get("user_id")
+        ok, message = await self._run_command(cmd, data, who)
+        # The event returns nothing to whoever fired it: the outcome is published for a card to show.
+        self.last_command = {"command": cmd, "ok": ok, "message": message, "at": self.now().isoformat(), "user_id": who}
+        self.wake()
+        return ok
+
+    async def _run_command(self, cmd: str, data: dict, who: str | None) -> tuple[bool, str]:
         detail = {"command": cmd, "data": data, "user_id": who}
         if cmd == "auto":
             mode = str(data.get("mode") or "").strip().lower()
             mode = {"schedule": "none", "default": "none", "": "none"}.get(mode, mode)
             if mode not in ("on", "off", "none"):
                 self._log("warning", "command", f"Ignored auto command with mode {data.get('mode')!r}", detail)
-                return False
+                return False, f"Unknown auto mode {data.get('mode')!r}"
             self.set_auto_override(mode)
-            return True
+            return True, {"on": "Auto mode on for today", "off": "Auto mode off for today", "none": "Auto mode back on its schedule"}[mode]
         if cmd in ("resume", "release"):
             self.release_hold("released from Home Assistant")
-            return True
+            return True, "Hold released"
         if cmd == "apply":
             ok = await self.manual_apply(data.get("chapter_id") or None, data.get("variant_key") or data.get("variant") or None)
             if not ok:
                 self._log("warning", "command", "Apply from Home Assistant: nothing to apply", detail)
-            return ok
+            return ok, "Applied" if ok else "Nothing to apply"
+        if cmd == "template":
+            return await self.swap_template(data, who)
         if cmd == "recompute":
             self.wake()
-            return True
+            return True, "Recomputed"
         if cmd == "show":
             screens = str(data.get("screens") or "all").lower()
             self.show_request = {
@@ -1080,9 +1099,9 @@ class Engine:
                 "screens": screens if screens in ("all", "tablets", "phones") else "all",
             }
             self.wake()
-            return True
+            return True, "Card shown"
         self._log("warning", "command", f"Unknown Cadence command {cmd!r}", detail)
-        return False
+        return False, f"Unknown command {cmd!r}"
 
     async def apply(
         self,
@@ -1095,6 +1114,8 @@ class Engine:
         manual: bool = False,
         quick: bool = False,
         prefix: str | None = None,
+        fade_seconds_override: float | None = None,
+        skip_music: bool = False,
     ) -> None:
         scenes = self.scenes()
         chosen = [scenes[sid] for sid in (variant.scene_ids if variant else []) if sid in scenes]
@@ -1118,10 +1139,16 @@ class Engine:
         # A look applied by hand should be there at once; the schedule's own changes take the chapter's fade.
         # So should the look for someone who has just walked into an empty building (quick).
         fade_seconds = chapter.fade_minutes * 60 if s.lutron_fade and not manual and not quick else 0.0
+        if fade_seconds_override is not None:  # a template swap says how fast it wants the change
+            fade_seconds = fade_seconds_override if s.lutron_fade else 0.0
         await self.exec.stop_lutron_fades()
         for sc in chosen:
             leds = await self.exec.apply_scene(
-                sc, entering_chapter=entering_chapter, music_only_on_entry=chapter.music_only_on_entry, fade_seconds=fade_seconds
+                sc,
+                entering_chapter=entering_chapter,
+                music_only_on_entry=chapter.music_only_on_entry,
+                fade_seconds=fade_seconds,
+                skip_music=skip_music,
             )
             new_leds.update(leds)
         self._expect_leds(new_leds, until)
@@ -1158,6 +1185,175 @@ class Engine:
             "scenes": [],
         }
         self._persist_runtime()
+
+    # ------------------------------------------------------------------ swapping today's template
+    async def swap_template(self, data: dict, who: str | None = None) -> tuple[bool, str]:
+        """The `template` command: change the template a day runs on and, for today, apply the result.
+        Writes DayPlan.template_id, the field the planner sets, so the day shows as "chosen for this day"."""
+
+        def given(key: str) -> Any:
+            v = data.get(key)  # the Home Assistant script sends '' for every field left blank
+            return None if v is None or (isinstance(v, str) and not v.strip()) else v
+
+        detail: dict = {"command": "template", "data": data, "user_id": who}
+
+        def refuse(message: str) -> tuple[bool, str]:
+            self._log("warning", "command", f"Template change refused: {message}", detail)
+            return False, message
+
+        async with self._lock:
+            now = self.now()
+            today = now.date()
+            key = str(given("template_id") or "").strip()
+            target: Template | None = None
+            if key.lower() not in ("", "default"):
+                templates = self.templates()
+                target = templates.get(key) or next((t for t in templates.values() if t.name.strip().lower() == key.lower()), None)
+                if not target:
+                    return refuse(f"No template called {key!r}")
+            when = str(given("when") or "now").strip().lower()
+            if when not in ("now", "next_chapter"):
+                return refuse(f"when must be now or next_chapter, not {when!r}")
+            music = str(given("music") or "auto").strip().lower()
+            if music not in ("auto", "keep", "restart"):
+                return refuse(f"music must be auto, keep or restart, not {music!r}")
+            fade_minutes: float | None = None
+            if given("fade_minutes") is not None:
+                try:
+                    fade_minutes = float(given("fade_minutes"))
+                except (TypeError, ValueError):
+                    fade_minutes = -1
+                if fade_minutes < 0:
+                    return refuse(f"fade_minutes must be a number of minutes, not {data.get('fade_minutes')!r}")
+            replace_own = data.get("replace_own") is True or str(given("replace_own") or "").strip().lower() in ("true", "1", "yes", "on")
+            day = today
+            if given("date") is not None:
+                try:
+                    day = date.fromisoformat(str(given("date")).strip())
+                except ValueError:
+                    return refuse(f"date must be YYYY-MM-DD, not {data.get('date')!r}")
+
+            plan = self.plan(day) or DayPlan(date=day.isoformat())
+            if plan.chapters is not None and not replace_own:
+                return refuse(f"{day.isoformat()} runs its own chapters; send replace_own to drop them")
+            before = self._template_for(day)
+            plan.template_id = target.id if target else None
+            if plan.chapters is not None:
+                plan.chapters, plan.chapter_overrides, plan.extra_chapters, plan.presence = None, [], [], None
+            self._save_plan(plan)
+            after = self._template_for(day)
+            # Tweaks made for the old template's chapters: keep the ones the new template can still use.
+            chapters = {c.id: c for c in (after.chapters if after else [])}
+            kept = []
+            for o in plan.chapter_overrides:
+                if o.chapter_id not in chapters:
+                    continue
+                if o.variant_key and o.variant_key not in {v.key for v in chapters[o.chapter_id].variants}:
+                    o.variant_key = None
+                if o.start is not None or o.variant_key is not None or o.enabled is not None:
+                    kept.append(o)
+            if len(kept) != len(plan.chapter_overrides) or any(a is not b for a, b in zip(kept, plan.chapter_overrides, strict=False)):
+                plan.chapter_overrides = kept
+            self._save_plan(plan)
+
+            name = after.name if after else "nothing"
+            unchanged = (before.id if before else None) == (after.id if after else None)
+            detail.update(old=before.id if before else None, new=after.id if after else None, when=when, music=music, date=day.isoformat())
+            if day != today:
+                self._log("info", "plan", f"{day.isoformat()} set to '{name}' from Home Assistant", detail)
+                self.wake()
+                return True, f"{day.isoformat()} set to {name}"
+            said = f"Today already runs {name}" if unchanged else f"Today switched to {name}"
+            outcome = await self._apply_swap(day, now, when, fade_minutes, music, detail)
+            note = " (unchanged template, re-applied)" if unchanged else ""
+            self._log("info", "plan", f"{day.isoformat()} switched to '{name}' from Home Assistant{note}", detail)
+            self.wake()
+            return True, said + outcome
+
+    def _save_plan(self, plan: DayPlan) -> None:
+        if self._plan_is_empty(plan):
+            self.store.delete(KIND_PLAN, plan.date)
+        else:
+            self.store.put(KIND_PLAN, plan.date, plan.model_dump())
+
+    def _music_signature(self, scene_ids: list[str], scenes: dict[str, CadenceScene]) -> frozenset:
+        """What a set of scenes plays and from where, to tell whether a swap changes the music."""
+        return frozenset(
+            (m.kind, m.entity_id, m.media_content_id, m.source)
+            for sid in scene_ids
+            if sid in scenes
+            for m in scenes[sid].music
+            if m.kind in ("play_playlist", "spotify_context", "source")
+        )
+
+    async def _apply_swap(self, day: date, now: datetime, when: str, fade_minutes: float | None, music: str, detail: dict) -> str:
+        """After today's template changed: bring up its current chapter (or line it up for the next
+        chapter). Returns the tail of the message for whoever asked."""
+        s = self.settings()
+        tmpl, plan, chapters = self._resolve(day, s)
+        pcfg = self._presence_config(tmpl, plan, s)
+        auto_active, _ = self._auto_state(day, s, plan, now, presence=pcfg is not None)
+        if not auto_active:
+            return " (saved, auto mode is off)"
+        if not self.ha.connected.is_set():
+            return " (saved, Home Assistant is not connected)"
+        current = latest_before(chapters, now)  # a chapter still waiting for its sensor is never forced by a swap
+        chapter = next((c for c in self._chapters_for(day) if current and c.id == current.chapter_id), None)
+        if not current or not chapter:
+            return "; its first chapter has not started yet"
+        ctx = {
+            "sky": self.sky.state,
+            "motion": True if pcfg else self._motion(s, chapter)[0],
+            "asleep": self.ha.is_on(s.asleep_entity) if s.asleep_entity else None,
+            "occupied": self._occupancy(day, s, plan)[0],
+        }
+        variant = self.choose_variant(chapter, current.forced_variant, ctx)
+        detail.update(chapter=chapter.id, variant=variant.key if variant else None)
+        if when == "next_chapter":
+            # Count the new template's current chapter as applied without touching anything: the next
+            # chapter start then sees a chapter change and applies normally.
+            self.applied = {
+                "date": day.isoformat(),
+                "chapter_id": chapter.id,
+                "variant_key": variant.key if variant else None,
+                "at": now.isoformat(),
+                "scenes": [],
+            }
+            self._persist_runtime()
+            return " from the next chapter"
+        if self.presence and self.presence.state == "fading_off":
+            await self._stop_off_fade()
+        if self.presence and not pcfg:
+            await self._presence_end("today's template changed")
+        self.release_hold("released by template change")
+        entering = True
+        if music == "auto":
+            scenes = self.scenes()
+            new_ids = variant.scene_ids if variant else []
+            entering = self._music_signature(new_ids, scenes) != self._music_signature((self.applied or {}).get("scenes") or [], scenes)
+        fade_seconds = fade_minutes * 60 if fade_minutes is not None else None
+        detail.update(fade_seconds=fade_seconds if fade_seconds is not None else chapter.fade_minutes * 60)
+        await self.apply(
+            chapter,
+            variant,
+            current,
+            entering_chapter=entering,
+            ctx=ctx,
+            fade_seconds_override=fade_seconds,
+            skip_music=music == "keep",
+            prefix="Template change → ",
+        )
+        if pcfg:
+            # Into a day that runs only when occupied: the swap counts as someone being there. The look
+            # is up and the usual timeout starts now.
+            if self.presence:
+                self._presence_in_use(now, "the template was changed")
+            else:
+                iso = now.isoformat()
+                self.presence = PresenceRuntime(state="in_use", since=iso, last_activity=iso, cause="the template was changed")
+            self._persist_runtime()
+        return ""
+
 
     # ------------------------------------------------------------------ run only when occupied
     def _presence_config(self, tmpl: Template | None, plan: DayPlan | None, s: Settings) -> PresenceConfig | None:

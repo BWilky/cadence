@@ -47,6 +47,9 @@ def build_entities(
     auto_source: str,
     auto_entity: str | None = None,
     show: dict | None = None,
+    templates: list[dict] | None = None,
+    day_detached: bool = False,
+    last_command: dict | None = None,
 ) -> dict[str, tuple[str, dict[str, Any]]]:
     """{entity_id: (state, attributes)} for the current status."""
     ch = st.chapter or None
@@ -112,6 +115,11 @@ def build_entities(
         "sunset": (st.sun or {}).get("sunset"),
         "timeline": timeline,
         "show": show,
+        # For choosing today's template from a phone (the `template` command) and showing how it went.
+        "template_id": None if day_detached else st.template_id,
+        "templates": templates or [],
+        "day_detached": day_detached,
+        "last_command": last_command,
     }
     chapter_attrs: dict[str, Any] = {
         "friendly_name": "Cadence chapter",
@@ -124,6 +132,7 @@ def build_entities(
         "next_at": nxt.get("at") if nxt else None,
         "auto_active": st.auto_active,
         "template": st.template_name,
+        "template_id": None if day_detached else st.template_id,
     }
     return {
         STATUS_ENTITY: (state, attrs),

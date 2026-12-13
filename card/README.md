@@ -98,7 +98,7 @@ fields:
     required: true
     selector:
       select:
-        options: [auto, resume, apply, recompute, show]
+        options: [auto, resume, apply, template, recompute, show]
   mode:
     selector:
       select:
@@ -117,6 +117,26 @@ fields:
     selector:
       select:
         options: [all, tablets, phones]
+  template_id:
+    selector:
+      text: {}
+  when:
+    selector:
+      select:
+        options: [now, next_chapter]
+  fade_minutes:
+    selector:
+      number: { min: 0, max: 120, step: 1 }
+  music:
+    selector:
+      select:
+        options: [auto, keep, restart]
+  replace_own:
+    selector:
+      boolean: {}
+  date:
+    selector:
+      text: {}
 sequence:
   - event: cadence_command
     event_data:
@@ -126,6 +146,12 @@ sequence:
       variant_key: "{{ variant_key | default('') }}"
       tab: "{{ tab | default('') }}"
       screens: "{{ screens | default('all') }}"
+      template_id: "{{ template_id | default('') }}"
+      when: "{{ when | default('') }}"
+      fade_minutes: "{{ fade_minutes | default('') }}"
+      music: "{{ music | default('') }}"
+      replace_own: "{{ replace_own | default('') }}"
+      date: "{{ date | default('') }}"
 ```
 
 | Command | Data | Effect |
@@ -133,6 +159,7 @@ sequence:
 | `auto` | `mode: on`, `off` or `schedule` | Force auto mode for today, or follow the schedule again |
 | `resume` | | End a hand-made hold |
 | `apply` | `chapter_id`, optional `variant_key` | Start a chapter now |
+| `template` | `template_id`, optional `when`, `fade_minutes`, `music`, `replace_own`, `date` | Change the template today runs on and apply it (see *Changing today's template* in the add-on documentation) |
 | `recompute` | | Re-evaluate right away |
 | `show` | optional `tab`, `screens` | Pop the card up on screens |
 

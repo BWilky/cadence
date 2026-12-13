@@ -1,7 +1,15 @@
 # Changelog
 
-## 0.7.0
+## 0.8.1
 
+- **Change today's template from Home Assistant.** A new `template` command on the
+  `cadence_command` event (and `script.cadence_command`) swaps the template today runs on and
+  applies its current chapter at once, over a fade you choose, or from the next chapter. It works
+  even when both templates run a chapter with the same id, releases a hold, leaves music playing
+  when the new look plays the same thing, and can set a future day. `sensor.cadence_status` gains
+  `templates`, `template_id` and `day_detached` for a picker, and `last_command` with the outcome
+  of the latest command of any kind. See *Changing today's template* in the documentation; the
+  command script in `card/README.md` has new fields to pass through.
 - **Run only when occupied**, a new mode on a template. On its days the lights are off while the
   building is empty; the current chapter's look comes up within seconds when a sensor (or sensor
   group) sees someone; and once it has been quiet for a timeout that depends on the time of day,

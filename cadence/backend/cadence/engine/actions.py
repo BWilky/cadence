@@ -66,7 +66,9 @@ class Executor:
             return False
 
     # ------------------------------------------------------------------ scenes
-    async def apply_scene(self, scene: CadenceScene, *, entering_chapter: bool, music_only_on_entry: bool, fade_seconds: float = 0.0) -> list[str]:
+    async def apply_scene(
+        self, scene: CadenceScene, *, entering_chapter: bool, music_only_on_entry: bool, fade_seconds: float = 0.0, skip_music: bool = False
+    ) -> list[str]:
         """Fire every HA scene + action in a Cadence Scene. Returns the LED entities expected to light.
 
         With `fade_seconds`, Lutron keypad scenes are faded over that time by the Lutron Scene Fade
@@ -80,7 +82,7 @@ class Executor:
                 leds.append(link.led_entity)
         for extra in scene.extra_actions:
             await self.run_extra(extra)
-        for m in scene.music:
+        for m in [] if skip_music else scene.music:
             if not entering_chapter and music_only_on_entry and m.kind in ("play_playlist", "play", "pause", "stop"):
                 continue
             self.schedule_music(m)

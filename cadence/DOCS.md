@@ -291,8 +291,8 @@ Cadence publishes two entities for it, and for your own automations:
 
 | Entity | State | Useful attributes |
 | --- | --- | --- |
-| `sensor.cadence_status` | `auto`, `hold`, `off` or `idle` | `auto_active`, `auto_reason`, `auto_override`, `chapter`, `variant`, `next`, `hold`, `timeline`, `auto_windows`, `dry_run` |
-| `sensor.cadence_chapter` | current chapter name, or `none` | `variant`, `since`, `next`, `next_at` |
+| `sensor.cadence_status` | `auto`, `hold`, `off` or `idle` | `auto_active`, `auto_reason`, `auto_override`, `chapter`, `variant`, `next`, `hold`, `timeline`, `auto_windows`, `dry_run`, `template`, `template_id`, `templates`, `day_detached`, `last_command` |
+| `sensor.cadence_chapter` | current chapter name, or `none` | `variant`, `since`, `next`, `next_at`, `template`, `template_id` |
 
 They are state-only entities: they are not in the entity registry, so they cannot be renamed,
 and they reappear as soon as Cadence reconnects after a Home Assistant restart.
@@ -302,9 +302,51 @@ Automations can drive Cadence with the `cadence_command` event (or the script):
 ```yaml
 action: script.cadence_command
 data:
-  command: auto      # auto | resume | apply | recompute | show
+  command: auto      # auto | resume | apply | template | recompute | show
   mode: "off"        # auto: on | off | schedule
 ```
+
+The event returns nothing to whoever fired it, so the outcome of the latest command is published
+as `last_command` on `sensor.cadence_status`: `command`, `ok`, a `message` fit to show a person
+("Today switched to Occupied Day", or the reason it was refused), `at` and `user_id`.
+
+### Changing today's template
+
+The `template` command swaps the template today runs on and applies the result straight away, for
+the moment a quiet day turns into a busy one:
+
+```yaml
+action: script.cadence_command
+data:
+  command: template
+  template_id: occupied_day   # a template id or its name; "default" clears the choice
+  fade_minutes: 0             # optional
+```
+
+It sets the same choice the Planner does, so the day shows as *chosen for this day* and the rest of
+today's chapters come from the new template.
+
+| Field | Values | Default | Meaning |
+| --- | --- | --- | --- |
+| `template_id` | id or name | required | Names are matched without regard to case. `default` or empty hands the day back to its rule or the default template. |
+| `when` | `now`, `next_chapter` | `now` | `now` applies the new template's current chapter at once, even when it has the same chapter id as the one running. `next_chapter` changes nothing visible until the next chapter starts. |
+| `fade_minutes` | number, 0 or more | the chapter's own fade | For `when: now`. `0` is instant. Lutron keypad scenes fade over this time (under a minute they fire directly); other scenes use their own transition. |
+| `music` | `auto`, `keep`, `restart` | `auto` | `auto` restarts music only when the new look plays something different from what is playing. `keep` leaves music alone. `restart` runs the chapter's music as on entry. |
+| `replace_own` | `true`, `false` | `false` | A day with its own chapters is refused unless this is true; true drops them (and the day's chapter tweaks) and keeps its notes, auto mode and occupancy. |
+| `date` | `YYYY-MM-DD` | today | Sets another day's template. Stored only: nothing is applied. |
+
+A hold is released, because the person asked for the change. With auto mode off the choice is
+saved and nothing is applied; `last_command` says so. A chapter still waiting for its sensor is
+never forced. Tweaks made in the Planner to chapters the new template also has are kept; the rest
+are dropped. Every field may be sent empty, which counts as not given.
+
+With *Run only when occupied*: swapping away from such a day ends the mode and brings the new
+template's look up, even in an empty building. Swapping into one brings its look up and counts as
+someone being there, so the usual timeout starts and the lights fade off if nobody is around.
+
+`templates` on `sensor.cadence_status` lists every template (`id`, `name`, `color`, `description`,
+`default`) for a picker, `template_id` is the one today runs (`null` on a day with its own
+chapters), and `day_detached` says when to ask before sending `replace_own`.
 
 ## Calendar
 
