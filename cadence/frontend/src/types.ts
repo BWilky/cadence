@@ -243,6 +243,7 @@ export interface Settings {
   site_name: string;
   dry_run: boolean;
   override_grace_seconds: number;
+  lutron_fade: boolean;
   hold_mode: "next_chapter" | "timeout";
   hold_timeout_minutes: number;
   tick_seconds: number;

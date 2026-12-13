@@ -5,7 +5,9 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import time
 from collections.abc import Callable
+from dataclasses import dataclass, field
 from typing import Any
 
 from ..ha.client import HAClient
@@ -13,6 +15,23 @@ from ..models import CadenceScene, HAAction, MusicAction
 from ..store import Store
 
 log = logging.getLogger(__name__)
+
+LUTRON_FADE = "lutron_scene_fade"  # github.com/BWilky/lutron_scene_fade
+LUTRON_FADE_FINISHED = f"{LUTRON_FADE}_finished"
+LUTRON_FADE_RELEASED = f"{LUTRON_FADE}_released"
+MIN_LUTRON_FADE_S = 60.0  # anything shorter is left to the keypad button's own programmed fade
+LAND_MARGIN_S = 3.0
+
+
+@dataclass
+class LutronFade:
+    """A fade Cadence started in the Lutron Scene Fade integration, remembered until it lands or is stopped."""
+
+    scene: str
+    entities: list[str]
+    duration: float
+    started: float = field(default_factory=time.monotonic)
+    overridden: set[str] = field(default_factory=set)  # lights someone changed by hand meanwhile
 
 
 class Executor:
@@ -23,6 +42,9 @@ class Executor:
         self.emit = emit
         self._fades: dict[str, asyncio.Task] = {}
         self._delayed: set[asyncio.Task] = set()
+        self.lutron_fades: dict[str, LutronFade] = {}  # integration job id -> fade
+        self._no_fade_noted: set[str] = set()
+        self._tasks: set[asyncio.Task] = set()
 
     # ------------------------------------------------------------------ plumbing
     def _log(self, level: str, message: str, detail: dict | None = None) -> None:
@@ -43,12 +65,16 @@ class Executor:
             return False
 
     # ------------------------------------------------------------------ scenes
-    async def apply_scene(self, scene: CadenceScene, *, entering_chapter: bool, music_only_on_entry: bool) -> list[str]:
-        """Fire every HA scene + action in a Cadence Scene. Returns the LED entities expected to light."""
+    async def apply_scene(self, scene: CadenceScene, *, entering_chapter: bool, music_only_on_entry: bool, fade_seconds: float = 0.0) -> list[str]:
+        """Fire every HA scene + action in a Cadence Scene. Returns the LED entities expected to light.
+
+        With `fade_seconds`, Lutron keypad scenes are faded over that time by the Lutron Scene Fade
+        integration; every other scene (and every scene when the integration is missing) fires as usual."""
         leds: list[str] = []
         for link in scene.ha_scenes:
-            data = {"transition": link.transition} if link.transition is not None else None
-            await self.call("scene", "turn_on", target={"entity_id": link.entity_id}, data=data)
+            if not (fade_seconds >= MIN_LUTRON_FADE_S and await self.fade_lutron_scene(link.entity_id, fade_seconds)):
+                data = {"transition": link.transition} if link.transition is not None else None
+                await self.call("scene", "turn_on", target={"entity_id": link.entity_id}, data=data)
             if link.led_entity:
                 leds.append(link.led_entity)
         for extra in scene.extra_actions:
@@ -58,6 +84,92 @@ class Executor:
                 continue
             self.schedule_music(m)
         return leds
+
+    # ------------------------------------------------------------------ slow Lutron fades
+    async def fade_lutron_scene(self, entity_id: str, seconds: float) -> bool:
+        """Start a slow fade to a Lutron keypad scene. False means the caller should fire the scene directly:
+        it is not a Lutron keypad scene, the integration is not installed, or there is nothing to fade."""
+        try:
+            res = await self.ha.call_service(LUTRON_FADE, "get_scene", data={"scene": entity_id}, return_response=True)
+        except Exception as exc:  # noqa: BLE001
+            if entity_id not in self._no_fade_noted:
+                self._no_fade_noted.add(entity_id)
+                self._log("info", f"{entity_id} fires directly, without a slow fade ({exc})", {"entity_id": entity_id, "error": str(exc)})
+            return False
+        self._no_fade_noted.discard(entity_id)
+        loads = ((res or {}).get("response") or {}).get("loads") or []
+        if not any(ld.get("used") and ld.get("entity_id") for ld in loads):
+            return False
+        data = {"scene": entity_id, "duration": int(round(seconds))}
+        if self.is_dry_run():
+            return await self.call(LUTRON_FADE, "fade_to_scene", None, data)
+        try:
+            res = await self.ha.call_service(LUTRON_FADE, "fade_to_scene", data=data, return_response=True)
+        except Exception as exc:  # noqa: BLE001
+            self._log("error", f"failed {LUTRON_FADE}.fade_to_scene {data}: {exc}; firing the scene directly", {"data": data, "error": str(exc)})
+            return False
+        plan = (res or {}).get("response") or {}
+        entities = [o["entity_id"] for o in plan.get("outputs") or [] if o.get("entity_id")]
+        if plan.get("job_id") is None or not entities:
+            return False  # every light is already at its level: the button press costs nothing and lights the LED
+        self.lutron_fades[str(plan["job_id"])] = LutronFade(scene=entity_id, entities=entities, duration=float(data["duration"]))
+        self._log(
+            "info",
+            f"fading {entity_id} over {seconds / 60:g} min ({len(entities)} lights)",
+            {"domain": LUTRON_FADE, "service": "fade_to_scene", "data": data, "job_id": plan["job_id"], "commands": plan.get("commands")},
+        )
+        return True
+
+    async def stop_lutron_fades(self) -> None:
+        """Stop the fades Cadence started, before a different look is applied or when someone takes over by hand."""
+        jobs, self.lutron_fades = self.lutron_fades, {}
+        entities = sorted({e for job in jobs.values() for e in job.entities})
+        if entities:
+            await self.call(LUTRON_FADE, "stop", None, {"entity_id": entities})
+
+    def stop_lutron_fades_soon(self) -> None:
+        if self.lutron_fades:
+            self._spawn(self.stop_lutron_fades())
+
+    def forget_lutron_fades(self) -> None:
+        """Home Assistant restarted: its fades are gone and its job ids start over."""
+        self.lutron_fades = {}
+
+    def lutron_released(self, data: dict) -> None:
+        job = self.lutron_fades.get(str(data.get("job_id")))
+        if job and data.get("reason") == "override" and data.get("entity_id"):
+            job.overridden.add(data["entity_id"])
+
+    def lutron_finished(self, data: dict) -> None:
+        job_id = str(data.get("job_id"))
+        job = self.lutron_fades.get(job_id)
+        if job:
+            self._spawn(self._land(job_id, job))
+
+    async def _land(self, job_id: str, job: LutronFade) -> None:
+        """The integration reports a fade finished when it has sent its last command; the dimmers are still
+        gliding to it. Once the fade time is up, fire the scene itself: the lights settle on their exact
+        programmed levels and the keypad LED lights, which is how Cadence knows the look has landed."""
+        delay = job.started + job.duration + LAND_MARGIN_S - time.monotonic()
+        if delay > 0:
+            await asyncio.sleep(delay)
+        if self.lutron_fades.get(job_id) is not job:
+            return  # stopped or replaced meanwhile
+        del self.lutron_fades[job_id]
+        if job.overridden:
+            n = len(job.overridden)
+            self._log(
+                "info",
+                f"fade to {job.scene} finished; {n} light{'s were' if n != 1 else ' was'} changed by hand, so they are left as they are",
+                {"entity_id": job.scene, "overridden": sorted(job.overridden)},
+            )
+            return
+        await self.call("scene", "turn_on", target={"entity_id": job.scene})
+
+    def _spawn(self, coro: Any) -> None:
+        task = asyncio.create_task(coro)
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
 
     async def run_extra(self, action: HAAction) -> None:
         await self.call(action.domain, action.service, target=action.target, data=action.data)

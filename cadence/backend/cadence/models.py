@@ -361,6 +361,7 @@ class Settings(BaseModel):
     # Behaviour
     dry_run: bool = False  # UI-side dry run; the add-on option is a second, stronger guard
     override_grace_seconds: int = 120  # LED changes this soon after our own apply are ours
+    lutron_fade: bool = True  # hand Lutron keypad scenes to the Lutron Scene Fade integration for the chapter's fade
     hold_mode: Literal["next_chapter", "timeout"] = "next_chapter"
     hold_timeout_minutes: float = 60
     tick_seconds: int = 15

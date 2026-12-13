@@ -49,7 +49,8 @@ A Cadence Scene is a named look. It contains:
 
 - **Home Assistant scenes** — anything from `scene.*`. For RA2 phantom buttons choose the keypad
   **LED switch** (`switch.kp_…`) that lights when that scene is active. Cadence uses it to see when
-  a 30-minute fade has finished and to detect hands-on changes.
+  a 30-minute fade has finished and to detect hands-on changes. See *Slow fades for Lutron scenes*
+  below for how the fade itself is done.
 - **Music actions** — fade a player's volume over N minutes, set volume, mute/unmute, select a
   source, start a playlist URI, play/pause/stop, or any custom `media_player`-style service.
 - **Extra service calls** — anything else.
@@ -169,6 +170,29 @@ chapter that changes the music.
 `sunny` above **Sunny above lux**, `cloudy` in between. Hysteresis widens each threshold so a
 passing cloud doesn't flap the lights, and a dwell time stops sunny↔cloudy changes faster than N
 minutes. If the lux sensor is stale or missing, the sun alone decides.
+
+### Slow fades for Lutron scenes
+
+A RadioRA 2 keypad button has one fade time, set in the Lutron software. To take a chapter's
+**Fade (min)** instead, install the
+[Lutron Scene Fade](https://github.com/BWilky/lutron_scene_fade) integration in Home Assistant
+(HACS → Custom repositories, or copy it into `custom_components`), restart Home Assistant and add
+it under **Settings → Devices & services**. Cadence finds it by itself. No setup is needed in Cadence.
+
+When a chapter starts, or its variant changes, each linked Lutron keypad scene is handed to the
+integration, which moves every light in the scene to its programmed level over the chapter's fade
+time. When the time is up Cadence fires the scene itself, so the lights settle on their exact
+levels and the keypad LED lights.
+
+- A light someone changes by hand during the fade is left alone, and the scene is not fired at the
+  end. A keypad button pressed during the fade starts a manual hold and stops the fade.
+- A fade shorter than one minute, a look applied by hand (tablet, **Apply now**, the test button
+  on a scene) and any scene that is not a Lutron keypad scene fire directly, as before.
+- Without the integration everything fires directly, as before. The Activity tab says so once per
+  scene.
+- A fade in progress is lost if Home Assistant restarts. Cadence applies the chapter again at the
+  next variant change or chapter start.
+- **Settings → Lighting fades** turns this off.
 
 ### Manual hold
 

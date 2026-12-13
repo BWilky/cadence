@@ -34,7 +34,7 @@ from ..models import (
     VariantCondition,
 )
 from ..store import Store
-from .actions import Executor
+from .actions import LUTRON_FADE_FINISHED, LUTRON_FADE_RELEASED, Executor
 from .publish import COMMAND_EVENT, Publisher, build_entities
 from .rules import match_rule
 from .schedule import (
@@ -96,6 +96,8 @@ class Engine:
         self.ha.on_state(self._on_state)
         self.ha.on_connection(self._on_connection)
         self.ha.on_event(COMMAND_EVENT, self._on_command)
+        self.ha.on_event(LUTRON_FADE_FINISHED, lambda ev: self.exec.lutron_finished(ev.get("data") or {}))
+        self.ha.on_event(LUTRON_FADE_RELEASED, lambda ev: self.exec.lutron_released(ev.get("data") or {}))
 
     # ------------------------------------------------------------------ lifecycle
     def start(self) -> None:
@@ -162,6 +164,7 @@ class Engine:
     # ------------------------------------------------------------------ HA events
     def _on_connection(self, up: bool) -> None:
         self.publisher.reset()  # state-only entities vanish when Home Assistant restarts: post them again
+        self.exec.forget_lutron_fades()
         if up:
             cfg = self.ha.config or {}
             tzname = cfg.get("time_zone") or "UTC"
@@ -297,6 +300,7 @@ class Engine:
             until = nxt.get("at") if nxt else None
         self.hold = ManualHold(active=True, since=now.isoformat(), until=until, reason=reason)
         self.exec.cancel_all_fades()
+        self.exec.stop_lutron_fades_soon()
         self._persist_runtime()
         self._log("warning", "override", f"Manual change detected: {reason}. Holding until {until or 'next chapter'}.")
         self._emit_status_soon()
@@ -1051,8 +1055,13 @@ class Engine:
         grace = max(s.override_grace_seconds, int(chapter.fade_minutes * 60) + 60)
         until = time.time() + grace
         new_leds: set[str] = set()
+        # A look applied by hand should be there at once; the schedule's own changes take the chapter's fade.
+        fade_seconds = chapter.fade_minutes * 60 if s.lutron_fade and not manual else 0.0
+        await self.exec.stop_lutron_fades()
         for sc in chosen:
-            leds = await self.exec.apply_scene(sc, entering_chapter=entering_chapter, music_only_on_entry=chapter.music_only_on_entry)
+            leds = await self.exec.apply_scene(
+                sc, entering_chapter=entering_chapter, music_only_on_entry=chapter.music_only_on_entry, fade_seconds=fade_seconds
+            )
             new_leds.update(leds)
         # Expectations: our LEDs should light; LEDs of scenes we're leaving should go dark.
         for led in new_leds:
@@ -1109,6 +1118,7 @@ class Engine:
     async def test_scene(self, scene: CadenceScene) -> None:
         """Fire one Cadence Scene right now, outside the schedule (respects dry run)."""
         self._log("info", "scene", f"Test: firing '{scene.name}'", {"scene_id": scene.id, "dry_run": self.is_dry_run()})
+        await self.exec.stop_lutron_fades()
         leds = await self.exec.apply_scene(scene, entering_chapter=True, music_only_on_entry=False)
         until = time.time() + self.settings().override_grace_seconds
         for led in leds:

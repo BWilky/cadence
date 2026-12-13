@@ -22,6 +22,11 @@ class FakeHA:
         self.connected.set()
         self.calls: list[tuple] = []
         self.calendar_events: list[dict] = []  # served by calendar.get_events: {calendar, summary, start, end}
+        # Lutron Scene Fade stand-in: keypad scene -> the lights it programs. Empty = integration not installed.
+        self.lutron_scenes: dict[str, list[str]] = {}
+        self.lutron_at_level: set[str] = set()  # scenes whose lights are already there: nothing to fade
+        self.queries: list[tuple] = []  # read-only response calls, kept apart from `calls`
+        self._job_ids = 0
         self._listeners = []
         self._conn = []
 
@@ -40,6 +45,22 @@ class FakeHA:
         self.posted.append((entity_id, state, attributes or {}))
 
     async def call_service(self, domain, service, *, target=None, data=None, return_response=False):
+        if domain == "lutron_scene_fade":
+            scene = (data or {}).get("scene")
+            if service in ("get_scene", "fade_to_scene") and scene not in self.lutron_scenes:
+                raise RuntimeError(f"service_validation_error: {scene} is not a Lutron keypad scene")
+            if service == "get_scene":
+                self.queries.append((domain, service, target, data))
+                loads = [{"entity_id": e, "level": 50.0, "kind": "GOTO_LEVEL", "used": True} for e in self.lutron_scenes[scene]]
+                return {"response": {"label": scene, "loads": loads}}
+            self.calls.append((domain, service, target, data))
+            if service == "fade_to_scene":
+                if scene in self.lutron_at_level:
+                    return {"response": {"scene": scene, "commands": 0, "outputs": [], "job_id": None}}
+                self._job_ids += 1
+                outputs = [{"entity_id": e, "steps": 10} for e in self.lutron_scenes[scene]]
+                return {"response": {"scene": scene, "commands": 10 * len(outputs), "outputs": outputs, "job_id": self._job_ids}}
+            return {"response": {}} if return_response else {}
         self.calls.append((domain, service, target, data))
         if return_response:
             if domain == "calendar" and service == "get_events":
@@ -51,6 +72,13 @@ class FakeHA:
                 return {"response": resp}
             return {"response": {}}
         return {}
+
+    async def emit_event(self, event_type: str, data: dict) -> None:
+        """Deliver a Home Assistant bus event to whoever subscribed with on_event."""
+        for cb in getattr(self, "_events", {}).get(event_type, []):
+            res = cb({"event_type": event_type, "data": data})
+            if asyncio.iscoroutine(res):
+                await res
 
     def add_event(self, calendar: str, day: str, summary: str, **extra) -> None:
         """An all-day event on one day (end is exclusive, as Home Assistant returns it)."""

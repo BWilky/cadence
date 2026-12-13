@@ -10,6 +10,7 @@ import {
   mdiGoogle,
   mdiGroup,
   mdiKeyOutline,
+  mdiLightbulbOnOutline,
   mdiLightningBoltOutline,
   mdiMotionSensor,
   mdiPackageVariantClosed,
@@ -238,6 +239,16 @@ export function SettingsPage({ live }: { live: ReturnType<typeof useLive> }) {
             Right now: <b>{live.status.sky.state}</b> — {live.status.sky.reason}
           </p>
         ) : null}
+      </Section>
+
+      <Section icon={mdiLightbulbOnOutline} title="Lighting fades">
+        <Toggle
+          checked={s.lutron_fade ?? true}
+          onChange={(v) => setS({ ...s, lutron_fade: v })}
+          label="Fade Lutron scenes over each chapter's fade time"
+          help="Needs the Lutron Scene Fade integration in Home Assistant (github.com/BWilky/lutron_scene_fade). Without it, or with this off, a keypad scene fires with the fade programmed on its button. A look applied by hand always comes on at once."
+          icon={mdiLightbulbOnOutline}
+        />
       </Section>
 
       <Section icon={mdiMotionSensor} title="Building senses">
