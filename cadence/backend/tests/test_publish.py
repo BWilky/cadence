@@ -98,3 +98,223 @@ async def test_command_event_runs_off_the_reader(engine, fake_ha):
         cb({"event_type": "cadence_command", "data": {"command": "auto", "mode": "on"}, "context": {"user_id": "abc"}})
     await _settle()
     assert engine.auto_override == "on"
+
+
+# ---------------------------------------------------------------- chapter music on the timeline
+
+SUNNY_MUSIC = [
+    {"kind": "volume_fade", "entity_id": "media_player.zone_a", "volume": 0.4, "from_zero": True, "minutes": 20, "delay_seconds": 3},
+    {"kind": "volume_fade", "entity_id": "media_player.zone_b", "volume": 0, "from_volume": 0.2, "minutes": 5, "shuffle": True, "label": "stray"},
+    {"kind": "volume_set", "entity_id": "media_player.zone_c", "volume": 0.3},
+    {
+        "kind": "spotify_context",
+        "entity_id": "media_player.spotify",
+        "label": "Morning Mix",
+        "image": "https://example.com/cover.jpg",
+        "device": "Zone A",
+        "shuffle": True,
+        "media_content_id": "spotify:playlist:abc",
+        "enqueue": "replace",
+    },
+    {"kind": "source", "entity_id": "media_player.zone_a", "source": "Aux"},
+    {"kind": "service", "entity_id": "media_player.spotify", "service": "media_player.media_next_track", "data": {"x": 1}},
+    {"kind": "mute", "entity_id": "media_player.zone_d", "volume": 0.9},
+]
+SUNNY_PUBLISHED = [
+    {"kind": "volume_fade", "entity_id": "media_player.zone_a", "volume": 0.4, "from_zero": True, "minutes": 20},
+    {"kind": "volume_fade", "entity_id": "media_player.zone_b", "volume": 0, "from_volume": 0.2, "minutes": 5},
+    {"kind": "volume_set", "entity_id": "media_player.zone_c", "volume": 0.3},
+    {
+        "kind": "spotify_context",
+        "entity_id": "media_player.spotify",
+        "label": "Morning Mix",
+        "image": "https://example.com/cover.jpg",
+        "device": "Zone A",
+        "shuffle": True,
+    },
+    {"kind": "source", "entity_id": "media_player.zone_a", "source": "Aux"},
+    {"kind": "service", "entity_id": "media_player.spotify"},
+    {"kind": "mute", "entity_id": "media_player.zone_d"},
+]
+CLOUDY_MUSIC = [
+    {"kind": "play_playlist", "entity_id": "media_player.spotify", "label": "Grey Day", "media_content_id": "spotify:playlist:xyz", "shuffle": False}
+]
+CLOUDY_PUBLISHED = [{"kind": "play_playlist", "entity_id": "media_player.spotify", "label": "Grey Day", "shuffle": False}]
+
+
+def _give_music(engine, scene_id, music):
+    from cadence.engine.engine import KIND_SCENE
+    from cadence.models import CadenceScene, MusicAction
+
+    sc = CadenceScene(**engine.store.get(KIND_SCENE, scene_id))
+    sc.music = [MusicAction(**m) for m in music]
+    engine.store.put(KIND_SCENE, scene_id, sc.model_dump())
+
+
+async def _timeline(engine, fake_ha):
+    await engine.tick()
+    await _settle()
+    _, _, attrs = _last(fake_ha, STATUS_ENTITY)
+    return {r["id"]: r for r in attrs["timeline"]}, attrs
+
+
+async def test_timeline_rows_carry_the_chapters_music(engine, fake_ha):
+    _configure(engine, fake_ha)
+    _give_music(engine, "day_sunny", SUNNY_MUSIC)
+    _freeze(engine, datetime(2026, 9, 22, 9, 0, tzinfo=TZ))  # Daytime, sunny
+    rows, attrs = await _timeline(engine, fake_ha)
+    # In the order the actions run, with only the keys a phone can use.
+    assert rows["daytime_am"]["music"] == SUNNY_PUBLISHED
+    json.dumps(attrs)
+    # A chapter without music says so with an empty list, on every row.
+    assert rows["coffee"]["music"] == [] and rows["evening"]["music"] == []
+    assert all("music" in r for r in rows.values())
+
+
+async def test_running_chapters_music_is_the_applied_variants(engine, fake_ha):
+    _configure(engine, fake_ha)
+    s = engine.settings()
+    s.sky.min_dwell_minutes = 0
+    engine.save_settings(s)
+    _give_music(engine, "day_sunny", SUNNY_MUSIC)
+    _give_music(engine, "day_cloudy", CLOUDY_MUSIC)
+    _freeze(engine, datetime(2026, 9, 22, 9, 0, tzinfo=TZ))
+    rows, _ = await _timeline(engine, fake_ha)
+    assert engine.applied["variant_key"] == "sunny"
+    assert rows["daytime_am"]["music"] == SUNNY_PUBLISHED  # the variant that runs, not the chapter's default one
+    assert rows["daytime_pm"]["music"] == CLOUDY_PUBLISHED  # a later chapter: its likely variant
+    # While someone's hand-set lights hold the chapter, a sky change picks another variant but applies nothing.
+    engine._begin_hold("lights changed by hand")
+    fake_ha.set("sensor.lux", "100")
+    _freeze(engine, datetime(2026, 9, 22, 9, 20, tzinfo=TZ))
+    rows, _ = await _timeline(engine, fake_ha)
+    assert engine.last_status.variant["key"] == "cloudy" and engine.applied["variant_key"] == "sunny"
+    assert rows["daytime_am"]["music"] == SUNNY_PUBLISHED
+    # Released: the cloudy variant is applied and the row follows it.
+    engine.release_hold()
+    rows, _ = await _timeline(engine, fake_ha)
+    assert engine.applied["variant_key"] == "cloudy"
+    assert rows["daytime_am"]["music"] == CLOUDY_PUBLISHED
+
+
+async def test_running_chapters_music_before_anything_is_applied(engine, fake_ha):
+    _configure(engine, fake_ha, auto_always=False)
+    s = engine.settings()
+    s.auto_schedule.windows = {str(d): [] for d in range(7)}  # auto mode off all day
+    engine.save_settings(s)
+    _give_music(engine, "day_sunny", SUNNY_MUSIC)
+    _freeze(engine, datetime(2026, 9, 22, 9, 0, tzinfo=TZ))
+    rows, attrs = await _timeline(engine, fake_ha)
+    assert attrs["auto_active"] is False and engine.applied is None
+    assert rows["daytime_am"]["music"] == SUNNY_PUBLISHED  # nothing applied: the variant Cadence would run now
+
+
+async def test_detached_days_own_chapters_publish_their_music(engine, fake_ha):
+    from cadence.engine.engine import KIND_PLAN, KIND_SCENE
+    from cadence.models import CadenceScene, Chapter, ChapterStart, Variant
+
+    _configure(engine, fake_ha)
+    engine.store.put(KIND_SCENE, "own_look", CadenceScene(id="own_look", name="Own look", music=CLOUDY_MUSIC).model_dump())
+    day = datetime(2026, 9, 22).date()
+    plan = engine.detach_day(day)
+    plan.chapters.append(
+        Chapter(
+            id="only_today",
+            name="Only today",
+            start=ChapterStart(kind="clock", time="08:45"),
+            variants=[Variant(key="on", label="On", scene_ids=["own_look"])],
+        )
+    )
+    engine.store.put(KIND_PLAN, "2026-09-22", plan.model_dump())
+    _freeze(engine, datetime(2026, 9, 22, 8, 40, tzinfo=TZ))
+    rows, attrs = await _timeline(engine, fake_ha)
+    assert attrs["day_detached"] is True
+    assert rows["only_today"]["music"] == CLOUDY_PUBLISHED  # a chapter that exists on this day only, not yet running
+    _freeze(engine, datetime(2026, 9, 22, 9, 0, tzinfo=TZ))
+    rows, _ = await _timeline(engine, fake_ha)
+    assert rows["only_today"]["music"] == CLOUDY_PUBLISHED  # and while it runs
+
+
+async def test_music_never_pushes_the_status_past_what_the_recorder_keeps(engine, fake_ha):
+    _configure(engine, fake_ha)
+    art = "https://example.com/" + "a" * 400
+    many = [{"kind": "spotify_context", "entity_id": f"media_player.spotify_{i}", "label": f"Playlist {i}", "image": art} for i in range(12)]
+    _give_music(engine, "day_sunny", many)
+    _give_music(engine, "day_cloudy", many)
+    _freeze(engine, datetime(2026, 9, 22, 9, 0, tzinfo=TZ))
+    rows, attrs = await _timeline(engine, fake_ha)
+    assert len(json.dumps(attrs)) < 16000
+    # Cover art goes first; what plays is still named.
+    assert [m["label"] for m in rows["daytime_am"]["music"]] == [f"Playlist {i}" for i in range(12)]
+    assert all("image" not in m for r in rows.values() for m in r["music"])
+    # Still too big: the rows go back to how they were before music was published.
+    huge = [{"kind": "volume_set", "entity_id": f"media_player.zone_{i}_{'z' * 60}", "volume": 0.5} for i in range(60)]
+    for sid in ("day_sunny", "day_cloudy", "evening_dark"):
+        _give_music(engine, sid, huge)
+    rows, attrs = await _timeline(engine, fake_ha)
+    assert len(json.dumps(attrs)) < 16000
+    assert all("music" not in r for r in rows.values())
+    assert rows["daytime_am"]["name"] == "Daytime"
+
+
+async def test_empty_buildings_running_row_is_the_variant_it_would_run(engine, fake_ha):
+    from .test_presence import _setup
+
+    _setup(engine, fake_ha)  # run only when occupied, nobody there, 09:00
+    s = engine.settings()
+    s.sky.min_dwell_minutes = 0
+    engine.save_settings(s)
+    _give_music(engine, "day_sunny", SUNNY_MUSIC)
+    _give_music(engine, "day_cloudy", CLOUDY_MUSIC)
+    rows, _ = await _timeline(engine, fake_ha)
+    assert engine.presence.state == "empty" and engine.applied["scenes"] == []  # noted as current, not applied
+    assert rows["daytime_am"]["music"] == SUNNY_PUBLISHED
+    fake_ha.set("sensor.lux", "100")
+    _freeze(engine, datetime(2026, 9, 22, 9, 20, tzinfo=TZ))
+    rows, attrs = await _timeline(engine, fake_ha)
+    assert attrs["variant"]["key"] == "cloudy" and engine.applied["scenes"] == []
+    assert rows["daytime_am"]["music"] == CLOUDY_PUBLISHED  # not the variant noted at 09:00
+
+
+async def test_running_row_while_a_template_change_waits_for_the_next_chapter(engine, fake_ha):
+    _configure(engine, fake_ha)
+    s = engine.settings()
+    s.sky.min_dwell_minutes = 0
+    engine.save_settings(s)
+    _give_music(engine, "day_sunny", SUNNY_MUSIC)
+    _give_music(engine, "day_cloudy", CLOUDY_MUSIC)
+    _freeze(engine, datetime(2026, 9, 22, 9, 0, tzinfo=TZ))
+    await engine.tick()
+    assert await engine.handle_command({"command": "template", "template_id": "standard_day", "when": "next_chapter"})
+    assert engine.applied["deferred"] and engine.applied["variant_key"] == "sunny"
+    fake_ha.set("sensor.lux", "100")
+    _freeze(engine, datetime(2026, 9, 22, 9, 20, tzinfo=TZ))
+    rows, attrs = await _timeline(engine, fake_ha)
+    assert engine.applied["deferred"] and attrs["variant"]["key"] == "cloudy"
+    assert rows["daytime_am"]["music"] == CLOUDY_PUBLISHED  # nothing of this chapter was applied: what it would run
+
+
+def test_music_summary_follows_what_each_kind_does():
+    from cadence.engine.publish import music_summary
+    from cadence.models import MusicAction
+
+    def one(**m):
+        return music_summary([MusicAction(**m).model_dump(exclude_none=True)])[0]
+
+    # Setting a level is not a fade: leftovers from a row that used to be one stay out.
+    assert one(kind="volume_set", entity_id="media_player.z", volume=0.3, minutes=10, from_zero=True, from_volume=0.2) == {
+        "kind": "volume_set",
+        "entity_id": "media_player.z",
+        "volume": 0.3,
+    }
+    # A fade or level with no volume runs to silence, so it says so.
+    assert one(kind="volume_fade", entity_id="media_player.z", minutes=10) == {
+        "kind": "volume_fade",
+        "entity_id": "media_player.z",
+        "volume": 0,
+        "minutes": 10,
+    }
+    assert one(kind="volume_set", entity_id="media_player.z")["volume"] == 0
+    # A fade from zero ignores from_volume.
+    assert "from_volume" not in one(kind="volume_fade", entity_id="media_player.z", volume=0.4, from_zero=True, from_volume=0.2)
+    assert one(kind="volume_fade", entity_id="media_player.z", volume=0.4, from_volume=0.2)["from_volume"] == 0.2

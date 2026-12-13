@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.8.2
+
+- **Chapter music on the status entity.** Every row of `sensor.cadence_status` → `timeline` now
+  has `music`: the chapter's music actions in order (what plays, with its name and
+  cover art, and how each zone's volume fades), or an empty list. A dashboard can use it to show
+  which chapters start music. The running chapter's row follows the variant that was applied.
+  See the entity table in the documentation for the keys.
+- The planner's music strip now also shows music on days that have their own chapters.
+
 ## 0.8.1
 
 - **Change today's template from Home Assistant.** A new `template` command on the

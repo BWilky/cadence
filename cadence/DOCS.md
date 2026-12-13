@@ -297,6 +297,25 @@ Cadence publishes two entities for it, and for your own automations:
 They are state-only entities: they are not in the entity registry, so they cannot be renamed,
 and they reappear as soon as Cadence reconnects after a Home Assistant restart.
 
+Each row of `timeline` is one of today's chapters, and its `music` lists the music actions that
+chapter runs, in the order its scenes list them (an empty list when it runs none), so a dashboard can show which chapters
+start music, what plays and how the zones fade:
+
+| Key | On | Meaning |
+| --- | --- | --- |
+| `kind`, `entity_id` | every action | What it does (`spotify_context`, `volume_fade`, `mute`, …) and the media player it targets |
+| `label`, `image` | `spotify_context`, `play_playlist` | Name and cover art of what plays |
+| `device`, `shuffle` | `spotify_context` (`shuffle` also on `play_playlist`) | Spotify Connect device and shuffle |
+| `volume` | `volume_fade`, `volume_set` | Target level, 0 to 1 |
+| `from_volume`, `from_zero`, `minutes` | `volume_fade` | Where the fade starts and how long it takes |
+| `source` | `source` | The source selected |
+
+A key appears only when it is set. For the chapter running now the list is the music of the
+variant Cadence applied (or would apply, while auto mode is off or the building is empty); for
+the other chapters, of the variant they are most likely to run.
+Should a day ever carry so much music that the attributes near the 16 kB the recorder keeps,
+cover art is left out first, then `music` itself.
+
 Automations can drive Cadence with the `cadence_command` event (or the script):
 
 ```yaml

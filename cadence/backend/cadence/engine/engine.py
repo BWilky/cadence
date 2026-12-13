@@ -251,23 +251,27 @@ class Engine:
                 return v
         return ch.variants[0]
 
+    @staticmethod
+    def _variant_music(v: Variant | None, scenes: dict[str, CadenceScene]) -> list[dict]:
+        """A variant's music actions in the order they run, each with the name of the scene it belongs to."""
+        out: list[dict] = []
+        for sid in v.scene_ids if v else []:
+            sc = scenes.get(sid)
+            if not sc:
+                continue
+            for m in sc.music:
+                d = m.model_dump(exclude_none=True)
+                d["scene"] = sc.name
+                out.append(d)
+        return out
+
     def _enrich_music(self, chapters: list[ResolvedChapter], by_id: dict[str, Chapter], scenes: dict[str, CadenceScene]) -> None:
-        """Attach the music actions of each chapter's likely variant, for the planner's music strip."""
+        """Attach the music actions of each chapter's likely variant, for the planner's music strip
+        and the timeline on sensor.cadence_status."""
         for r in chapters:
             ch = by_id.get(r.chapter_id)
-            if not ch:
-                continue
-            v = self._representative_variant(ch, r.forced_variant)
-            out: list[dict] = []
-            for sid in v.scene_ids if v else []:
-                sc = scenes.get(sid)
-                if not sc:
-                    continue
-                for m in sc.music:
-                    d = m.model_dump(exclude_none=True)
-                    d["scene"] = sc.name
-                    out.append(d)
-            r.music = out
+            if ch:
+                r.music = self._variant_music(self._representative_variant(ch, r.forced_variant), scenes)
 
     def _is_chapter_motion(self, entity_id: str) -> bool:
         return any(ch.motion_entity == entity_id for ch in self._current_template_chapters())
@@ -673,8 +677,8 @@ class Engine:
             if r.hold:
                 r.hold["label"] = self._sensor_label(r.hold.get("entity_id"), s)
         if with_music:
-            by_id = {c.id: c for c in (list(t.chapters) if t else []) + (list(p.extra_chapters) if p else [])}
-            self._enrich_music(chapters, by_id, self.scenes())
+            # _chapters_for: a day with its own chapters (detached) has music too
+            self._enrich_music(chapters, {c.id: c for c in self._chapters_for(day)}, self.scenes())
         # Apply previously triggered conditional starts.
         for r in chapters:
             key = f"{day.isoformat()}|{r.chapter_id}"
@@ -1070,6 +1074,19 @@ class Engine:
                 if chapter_changed or chapter_obj.reevaluate or self.applied is None:
                     await self.apply(chapter_obj, variant, current, entering_chapter=chapter_changed, ctx=ctx)
 
+        if current and chapter_obj and not carried:
+            # The running chapter's row shows the music of the variant that was applied (a hold, or a chapter
+            # that keeps its variant, can leave that behind the one chosen now). While nothing of the chapter
+            # has been applied (auto mode off, an empty building, a template change waiting for the next
+            # chapter), it shows the music of the variant Cadence would run.
+            have = self.applied or {}
+            is_applied = (have.get("date"), have.get("chapter_id")) == (src_iso, current.chapter_id) and not (
+                have.get("noted") or have.get("deferred")
+            )
+            shown_key = have.get("variant_key") if is_applied else vkey
+            shown = next((v for v in chapter_obj.variants if v.key == shown_key), None) or variant
+            current.music = self._variant_music(shown, self.scenes())
+
         self.last_status = self._build_status(
             now, s, day, tmpl, current, chapter_obj, variant, nxt, chapters, motion, motion_entity, asleep, occupied, auto_active, auto_reason
         )
@@ -1252,6 +1269,7 @@ class Engine:
             "at": now.isoformat(),
             "scenes": [],
             "music_scenes": self._playing(),
+            "noted": True,  # counted as current, never applied
         }
         self._persist_runtime()
 

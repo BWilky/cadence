@@ -10,12 +10,17 @@ Cadence is doing (guests and non-admin tablets included; the ingress API is admi
 Only fields that change at chapter / variant / mode boundaries are published. Raw lux, motion
 timestamps and fade progress are left out on purpose: each post with new attributes is a new
 row in the recorder, and the engine ticks every few seconds.
+
+Each timeline row carries `music`: what the chapter starts and how the zones fade, cut down to
+what a phone can show. The recorder stores no attributes at all once they pass 16 kB, so music is
+the first thing to shrink when a day gets close: cover art goes, then the music itself.
 """
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import logging
 from typing import Any
 
@@ -26,6 +31,47 @@ log = logging.getLogger(__name__)
 STATUS_ENTITY = "sensor.cadence_status"
 CHAPTER_ENTITY = "sensor.cadence_chapter"
 COMMAND_EVENT = "cadence_command"
+
+# The recorder drops a state's attributes once they pass 16384 bytes of JSON; stay clear of it.
+MAX_ATTR_BYTES = 14000
+
+# Which keys of a music action are published, by the kinds that use them (see Executor.run_music).
+_PLAYS = ("spotify_context", "play_playlist")
+_VOLUME = ("volume_fade", "volume_set")
+_MUSIC_KEYS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("label", _PLAYS),
+    ("image", _PLAYS),
+    ("device", ("spotify_context",)),
+    ("shuffle", _PLAYS),
+    ("volume", _VOLUME),
+    ("from_volume", ("volume_fade",)),
+    ("from_zero", ("volume_fade",)),
+    ("minutes", ("volume_fade",)),
+    ("source", ("source",)),
+)
+
+
+def music_summary(actions: list[dict]) -> list[dict]:
+    """A chapter's music actions for the timeline: kind and player, plus only the keys that are set and
+    that the kind uses. How the action is carried out (service, data, content id, queueing) stays out."""
+    out = []
+    for m in actions:
+        kind = m.get("kind")
+        row = {"kind": kind, "entity_id": m.get("entity_id")}
+        for key, kinds in _MUSIC_KEYS:
+            v = m.get(key)
+            if key == "volume" and kind in kinds and v is None:
+                v = 0  # no level given runs as silence
+            if key == "from_zero" and not v or key == "from_volume" and m.get("from_zero"):
+                continue  # a fade from zero ignores from_volume
+            if kind in kinds and v is not None:
+                row[key] = v
+        out.append(row)
+    return out
+
+
+def _size(attrs: dict) -> int:
+    return len(json.dumps(attrs, default=str).encode())
 
 
 def status_state(st: EngineStatus) -> str:
@@ -68,6 +114,7 @@ def build_entities(
             "held_by": r.held_by,
             "forced": r.forced_variant,
             "variants": [{"key": v.get("key"), "label": v.get("label")} for v in r.variants],
+            "music": music_summary(r.music),
         }
         for r in st.timeline
     ]
@@ -121,6 +168,12 @@ def build_entities(
         "day_detached": day_detached,
         "last_command": last_command,
     }
+    if _size(attrs) > MAX_ATTR_BYTES:
+        for row in timeline:
+            row["music"] = [{k: v for k, v in m.items() if k != "image"} for m in row["music"]]
+        if _size(attrs) > MAX_ATTR_BYTES:
+            for row in timeline:
+                del row["music"]  # as on versions before music was published
     chapter_attrs: dict[str, Any] = {
         "friendly_name": "Cadence chapter",
         "icon": "mdi:book-open-page-variant-outline",
