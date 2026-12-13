@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from datetime import time
+import asyncio
+from datetime import datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -10,9 +11,11 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from cadence.api.routes import build_router
-from cadence.engine.engine import KIND_SCENE, KIND_TEMPLATE
+from cadence.engine.engine import KIND_PLAN, KIND_SCENE, KIND_TEMPLATE, Engine
 from cadence.engine.presence import timeout_minutes
-from cadence.models import CadenceScene, PresenceConfig, Template, TimeoutBand
+from cadence.models import CadenceScene, DayPlan, PresenceConfig, PresenceRuntime, SceneLink, Template, TimeoutBand
+
+from .test_engine import _configure, _freeze
 
 TZ = ZoneInfo("America/Vancouver")
 BANDS = [
@@ -89,3 +92,329 @@ def test_off_scene_in_use_cannot_be_deleted(engine):
     engine.store.put(KIND_TEMPLATE, "standard_day", t)
     r = c.delete("/api/scenes/all_off")
     assert r.status_code == 409 and "Standard" in r.json()["detail"]
+
+
+# ----------------------------------------------------------------------------- engine
+TZ = ZoneInfo("America/Vancouver")
+NINE = datetime(2026, 9, 22, 9, 0, tzinfo=TZ)  # Daytime (08:30), lux 500 -> sunny; timeout band 60 min
+SENSOR = "binary_sensor.motion"
+OFF_LED = "switch.led_all_off"
+LIGHTS = ["light.bar", "light.lounge", "switch.plug"]
+LOOK = ("scene", "turn_on", {"entity_id": "scene.day_sunny"}, None)
+OFF = ("scene", "turn_on", {"entity_id": "scene.all_off"}, None)
+FADE_OFF = ("lutron_scene_fade", "fade_to_scene", None, {"scene": "scene.all_off", "duration": 600})
+
+
+def _setup(engine, fake_ha, when=NINE, *, led="on", sensor="off", lutron=True, **over):
+    _configure(engine, fake_ha)
+    off = CadenceScene(id="all_off", name="All Off", ha_scenes=[SceneLink(entity_id="scene.all_off", led_entity=OFF_LED)])
+    engine.store.put(KIND_SCENE, "all_off", off.model_dump())
+    t = engine.store.get(KIND_TEMPLATE, "standard_day")
+    t["presence"] = _block(**over)
+    engine.store.put(KIND_TEMPLATE, "standard_day", t)
+    fake_ha.set(OFF_LED, led)
+    fake_ha.set(SENSOR, sensor, _age_s=7200)
+    fake_ha.set("light.bar", "on", brightness=128)
+    fake_ha.set("light.lounge", "off")
+    fake_ha.set("switch.plug", "on")
+    if lutron:
+        fake_ha.lutron_scenes = {"scene.day_sunny": LIGHTS, "scene.day_cloudy": LIGHTS, "scene.all_off": LIGHTS}
+    _freeze(engine, when)
+
+
+def _sent(fake_ha):
+    return [c for c in fake_ha.calls if c[0] in ("scene", "lutron_scene_fade", "light", "switch")]
+
+
+def _logged(engine, text):
+    return [e["entry"]["message"] for e in engine.events if e.get("type") == "log" and text in e["entry"]["message"]]
+
+
+async def _in_use_then_quiet(engine, fake_ha, when=NINE, **over):
+    """Someone was there at `when` and left: the look is up, the sensor has just gone off."""
+    _setup(engine, fake_ha, when, led="off", sensor="on", **over)
+    await engine.tick()
+    engine.exec.forget_lutron_fades()  # the look's own slow fade has long landed
+    await fake_ha.fire(SENSOR, "off")
+    fake_ha.calls.clear()
+
+
+async def _fading(engine, fake_ha, **over):
+    await _in_use_then_quiet(engine, fake_ha, **over)
+    _freeze(engine, NINE + timedelta(minutes=61))
+    await engine.tick()
+    assert engine.presence.state == "fading_off"
+
+
+async def test_empty_building_stays_dark(engine, fake_ha):
+    _setup(engine, fake_ha)
+    await engine.tick()
+    assert _sent(fake_ha) == []
+    assert engine.presence.state == "empty"
+    assert engine.last_status.auto_active and engine.last_status.auto_reason == "run only when occupied"
+
+
+async def test_motion_picks_up_quickly(engine, fake_ha):
+    _setup(engine, fake_ha)
+    await engine.tick()
+    await fake_ha.fire(SENSOR, "on")
+    await engine.tick()
+    assert _sent(fake_ha) == [LOOK]  # pressed, not slowly faded
+    assert engine.presence.state == "in_use"
+    assert _logged(engine, "In use (")
+    await engine.tick()
+    assert _sent(fake_ha) == [LOOK]
+
+
+async def test_pickup_uses_the_motion_variant(engine, fake_ha):
+    _setup(engine, fake_ha, datetime(2026, 9, 22, 3, 0, tzinfo=TZ))
+    await engine.tick()
+    assert engine.last_status.variant["key"] == "quiet"
+    await fake_ha.fire(SENSOR, "on")
+    await engine.tick()
+    assert engine.last_status.variant["key"] == "motion"
+    assert engine.applied["variant_key"] == "motion"
+
+
+async def test_chapter_change_while_empty_sends_nothing(engine, fake_ha):
+    _setup(engine, fake_ha)
+    await engine.tick()
+    _freeze(engine, datetime(2026, 9, 22, 11, 50, tzinfo=TZ))
+    await engine.tick()
+    assert _sent(fake_ha) == []
+    assert engine.applied["chapter_id"] == "meal_lunch"
+
+
+async def test_scheduled_change_while_in_use_still_fades_slowly(engine, fake_ha):
+    _setup(engine, fake_ha, led="off", sensor="on")
+    await engine.tick()
+    fake_ha.calls.clear()
+    fake_ha.lutron_scenes["scene.meal"] = LIGHTS
+    _freeze(engine, datetime(2026, 9, 22, 13, 20, tzinfo=TZ))  # Daytime again after lunch
+    await engine.tick()
+    assert [c for c in _sent(fake_ha) if c[1] == "fade_to_scene"]
+
+
+async def test_runs_around_the_clock(engine, fake_ha):
+    _setup(engine, fake_ha)
+    s = engine.settings()
+    s.auto_source = "schedule"
+    s.auto_schedule.windows = {}
+    engine.save_settings(s)
+    await engine.tick()
+    assert engine.last_status.auto_active and engine.presence.state == "empty"
+    engine.set_auto_override("off")
+    await engine.tick()
+    assert not engine.last_status.auto_active and engine.presence is None
+    await fake_ha.fire(SENSOR, "on")
+    await engine.tick()
+    assert _sent(fake_ha) == []
+
+
+async def test_day_plan_auto_off_wins(engine, fake_ha):
+    _setup(engine, fake_ha)
+    engine.store.put(KIND_PLAN, "2026-09-22", DayPlan(date="2026-09-22", auto="off").model_dump())
+    await fake_ha.fire(SENSOR, "on")
+    await engine.tick()
+    assert engine.presence is None and _sent(fake_ha) == []
+
+
+async def test_timeout_uses_the_band_for_now(engine, fake_ha):
+    await _in_use_then_quiet(engine, fake_ha)
+    _freeze(engine, NINE + timedelta(minutes=59))
+    await engine.tick()
+    assert engine.presence.state == "in_use" and _sent(fake_ha) == []
+    _freeze(engine, NINE + timedelta(minutes=61))
+    await engine.tick()
+    assert engine.presence.state == "fading_off"
+
+
+async def test_short_band_at_night(engine, fake_ha):
+    seven = datetime(2026, 9, 22, 7, 0, tzinfo=TZ)
+    await _in_use_then_quiet(engine, fake_ha, seven)
+    _freeze(engine, seven + timedelta(minutes=14))
+    await engine.tick()
+    assert engine.presence.state == "in_use"
+    _freeze(engine, seven + timedelta(minutes=16))
+    await engine.tick()
+    assert engine.presence.state == "fading_off"
+    assert _logged(engine, "Quiet for 15 min")
+
+
+async def test_motion_keeps_the_building_in_use(engine, fake_ha):
+    await _in_use_then_quiet(engine, fake_ha)
+    _freeze(engine, NINE + timedelta(minutes=50))
+    await fake_ha.fire(SENSOR, "on")
+    await fake_ha.fire(SENSOR, "off")
+    _freeze(engine, NINE + timedelta(minutes=100))
+    await engine.tick()
+    assert engine.presence.state == "in_use"
+
+
+async def test_dead_sensors_never_fade_off(engine, fake_ha):
+    await _in_use_then_quiet(engine, fake_ha)
+    await fake_ha.fire(SENSOR, "unavailable")
+    for hours in (3, 4):
+        _freeze(engine, NINE + timedelta(hours=hours))
+        await engine.tick()
+    assert engine.presence.state == "in_use" and _sent(fake_ha) == []
+    assert len(_logged(engine, "sensor is unavailable")) == 1
+
+
+async def test_off_led_that_never_lights_is_not_activity(engine, fake_ha):
+    _setup(engine, fake_ha, led="off")
+    engine.presence = PresenceRuntime(state="empty", since=NINE.isoformat(), last_activity=NINE.isoformat())
+    await engine.tick()
+    await engine.tick()
+    assert engine.presence.state == "empty" and not engine.hold.active and _sent(fake_ha) == []
+
+
+async def test_hand_light_in_empty_building_is_held_not_replaced(engine, fake_ha):
+    _setup(engine, fake_ha)
+    await engine.tick()
+    _freeze(engine, datetime(2026, 9, 22, 11, 50, tzinfo=TZ))  # a new chapter starts while nobody is there
+    await fake_ha.fire(OFF_LED, "off")  # someone switched a light on at the wall
+    await engine.tick()
+    await engine.tick()
+    assert engine.presence.state == "in_use" and engine.hold.active
+    assert _sent(fake_ha) == []
+
+
+async def test_lights_already_on_get_the_timeout(engine, fake_ha):
+    _setup(engine, fake_ha, led="off")  # mode switched on with lights on and nobody on the sensors
+    await engine.tick()
+    assert engine.presence.state == "in_use" and engine.hold.active and _sent(fake_ha) == []
+    _freeze(engine, NINE + timedelta(minutes=61))
+    await engine.tick()
+    assert engine.presence.state == "fading_off"
+
+
+async def test_restart_keeps_state(engine, fake_ha, store):
+    await _in_use_then_quiet(engine, fake_ha)
+    again = Engine(fake_ha, store, engine.opts, lambda e: None)  # type: ignore[arg-type]
+    again._on_connection(True)
+    _freeze(again, NINE + timedelta(minutes=30))
+    await again.tick()
+    assert again.presence.state == "in_use" and again.presence.last_activity == NINE.isoformat()
+    assert _sent(fake_ha) == []
+
+
+async def test_template_without_presence_unchanged(engine, fake_ha):
+    _configure(engine, fake_ha)
+    _freeze(engine, NINE)
+    await engine.tick()
+    assert engine.presence is None and LOOK in fake_ha.calls
+    assert engine.last_status.auto_reason == "always on"
+
+
+# ----------------------------------------------------------------------------- fade-off and coming back
+async def test_quiet_building_fades_off_over_ten_minutes(engine, fake_ha):
+    await _fading(engine, fake_ha)
+    assert _sent(fake_ha) == [FADE_OFF]
+    assert engine.presence.snapshot == {"light.bar": 128, "light.lounge": 0, "switch.plug": "on"}
+    assert _logged(engine, "Quiet for 60 min → fading off over 10 min")
+
+
+async def test_fade_lands_on_off_scene_and_empties(engine, fake_ha):
+    await _fading(engine, fake_ha)
+    await fake_ha.emit_event("lutron_scene_fade_finished", {"job_id": 2, "scene": "scene.all_off", "entity_ids": LIGHTS})
+    _freeze(engine, NINE + timedelta(minutes=71, seconds=10))
+    await engine.tick()
+    assert _sent(fake_ha) == [FADE_OFF, OFF]
+    assert engine.presence.state == "empty" and engine.exec.lutron_fades == {}
+    await fake_ha.fire(OFF_LED, "on")
+    await engine.tick()
+    assert engine.presence.led_confirmed and not engine.hold.active
+
+
+async def test_motion_during_fade_brings_look_back(engine, fake_ha):
+    await _fading(engine, fake_ha)
+    _freeze(engine, NINE + timedelta(minutes=65))
+    await fake_ha.fire(SENSOR, "on")
+    await engine.tick()
+    stop = ("lutron_scene_fade", "stop", None, {"entity_id": sorted(LIGHTS)})
+    assert _sent(fake_ha) == [FADE_OFF, stop, LOOK]
+    assert engine.presence.state == "in_use" and not engine.hold.active
+
+
+async def test_motion_during_fade_restores_hand_levels(engine, fake_ha):
+    await _in_use_then_quiet(engine, fake_ha)
+    engine._begin_hold("dimmer moved")
+    _freeze(engine, NINE + timedelta(minutes=61))
+    await engine.tick()
+    assert engine.presence.state == "fading_off" and engine.presence.by_hand
+    await fake_ha.fire(SENSOR, "on")
+    await engine.tick()
+    sent = _sent(fake_ha)
+    assert LOOK not in sent
+    assert ("light", "turn_on", {"entity_id": ["light.bar"]}, {"brightness": 128, "transition": 2}) in sent
+    assert ("light", "turn_off", {"entity_id": ["light.lounge"]}, {"transition": 2}) in sent
+    assert ("switch", "turn_on", {"entity_id": ["switch.plug"]}, None) in sent
+    assert engine.presence.state == "in_use" and engine.hold.active
+
+
+async def test_hand_change_during_fade_stops_it(engine, fake_ha):
+    await _fading(engine, fake_ha)
+    t = NINE + timedelta(minutes=65)
+    _freeze(engine, t)
+    await fake_ha.emit_event("lutron_scene_fade_released", {"job_id": 2, "entity_id": "light.lounge", "reason": "override"})
+    await engine.tick()
+    assert engine.presence.state == "fading_off"  # still collecting what was changed
+    _freeze(engine, t + timedelta(seconds=3))
+    await engine.tick()
+    sent = _sent(fake_ha)
+    assert ("lutron_scene_fade", "stop", None, {"entity_id": sorted(LIGHTS)}) in sent
+    assert ("light", "turn_on", {"entity_id": ["light.bar"]}, {"brightness": 128, "transition": 2}) in sent
+    assert not [c for c in sent if c[0] == "light" and "light.lounge" in c[2]["entity_id"]]
+    assert LOOK not in sent
+    assert engine.presence.state == "in_use" and engine.hold.active
+
+
+async def test_led_changes_during_fade_are_ignored(engine, fake_ha):
+    await _fading(engine, fake_ha)
+    await fake_ha.fire("switch.led_evening", "on")  # another all-off button lights as the building goes dark
+    await engine.tick()
+    assert engine.presence.state == "fading_off" and not engine.hold.active
+
+
+async def test_restart_mid_fade_still_lands(engine, fake_ha, store):
+    await _fading(engine, fake_ha)
+    again = Engine(fake_ha, store, engine.opts, lambda e: None)  # type: ignore[arg-type]
+    again._on_connection(True)
+    _freeze(again, NINE + timedelta(minutes=72))
+    await again.tick()
+    assert OFF in _sent(fake_ha) and again.presence.state == "empty"
+
+
+async def test_non_lutron_off_scene_fires_at_once(engine, fake_ha):
+    await _in_use_then_quiet(engine, fake_ha, lutron=False)
+    _freeze(engine, NINE + timedelta(minutes=61))
+    await engine.tick()
+    assert _sent(fake_ha) == [OFF]
+    assert engine.presence.state == "empty"
+
+
+async def test_manual_apply_brings_an_empty_building_into_use(engine, fake_ha):
+    _setup(engine, fake_ha)
+    await engine.tick()
+    assert await engine.manual_apply(None, None)
+    assert engine.presence.state == "in_use" and LOOK in _sent(fake_ha)
+    await engine.tick()
+    assert engine.presence.state == "in_use"
+
+
+async def test_dry_run_sends_nothing(engine, fake_ha):
+    _setup(engine, fake_ha, led="off", sensor="on")
+    s = engine.settings()
+    s.dry_run = True
+    engine.save_settings(s)
+    await engine.tick()
+    await fake_ha.fire(SENSOR, "off")
+    _freeze(engine, NINE + timedelta(minutes=61))
+    await engine.tick()
+    assert engine.presence.state == "fading_off"
+    _freeze(engine, NINE + timedelta(minutes=72))
+    await engine.tick()
+    assert engine.presence.state == "empty"
+    assert fake_ha.calls == []
+    await asyncio.sleep(0)

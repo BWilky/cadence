@@ -24,6 +24,8 @@ from ..models import (
     DayView,
     EngineStatus,
     ManualHold,
+    PresenceConfig,
+    PresenceRuntime,
     ResolvedChapter,
     RuleMatch,
     Settings,
@@ -34,7 +36,8 @@ from ..models import (
     VariantCondition,
 )
 from ..store import Store
-from .actions import LUTRON_FADE_FINISHED, LUTRON_FADE_RELEASED, Executor
+from .actions import LAND_MARGIN_S, LUTRON_FADE_FINISHED, LUTRON_FADE_RELEASED, MIN_LUTRON_FADE_S, Executor
+from .presence import timeout_minutes
 from .publish import COMMAND_EVENT, Publisher, build_entities
 from .rules import match_rule
 from .schedule import (
@@ -84,6 +87,12 @@ class Engine:
         self.auto_override_date: str | None = rt.get("auto_override_date")
         self.triggered: dict[str, str] = rt.get("triggered", {})  # "date|chapter_id" -> ISO start
         self.released: dict[str, str] = rt.get("released", {})  # "date|chapter_id" -> ISO time a chapter hold let go
+        # Run only when occupied: where the building is (empty / in use / fading off). None while the mode is off.
+        self.presence: PresenceRuntime | None = PresenceRuntime(**rt["presence"]) if rt.get("presence") else None
+        self._presence_members: set[str] = set()
+        self._presence_warned: str | None = None
+        self._presence_hold_pending: str | None = None
+        self._presence_saved: str | None = None
         self.active_hold: dict | None = None
         self.motion_last_on: dict[str, float] = {}
         self.expected_leds: dict[str, tuple[str, float]] = {}  # led -> (state, grace_until_ts)
@@ -97,7 +106,7 @@ class Engine:
         self.ha.on_connection(self._on_connection)
         self.ha.on_event(COMMAND_EVENT, self._on_command)
         self.ha.on_event(LUTRON_FADE_FINISHED, lambda ev: self.exec.lutron_finished(ev.get("data") or {}))
-        self.ha.on_event(LUTRON_FADE_RELEASED, lambda ev: self.exec.lutron_released(ev.get("data") or {}))
+        self.ha.on_event(LUTRON_FADE_RELEASED, self._on_lutron_released)
 
     # ------------------------------------------------------------------ lifecycle
     def start(self) -> None:
@@ -127,8 +136,10 @@ class Engine:
                 "auto_override_date": self.auto_override_date,
                 "triggered": self.triggered,
                 "released": self.released,
+                "presence": self.presence.model_dump() if self.presence else None,
             },
         )
+        self._presence_saved = self.presence.last_activity if self.presence else None
 
     def _log(self, level: str, kind: str, message: str, detail: dict | None = None) -> None:
         entry = self.store.log(level, kind, message, detail)
@@ -196,6 +207,12 @@ class Engine:
                 watched |= self._sensor_members(ch.hold.entity_id, s)
         if entity_id in self.expected_leds or entity_id in self._all_led_entities():
             self._check_led(entity_id, old, new)
+            self.wake()
+            return
+        if entity_id in self._presence_members:
+            p = self.presence
+            if p and p.state == "in_use" and "on" in ((old or {}).get("state"), (new or {}).get("state")):
+                p.last_activity = self.now().isoformat()  # someone was there until this moment, or is there now
             self.wake()
             return
         if entity_id in watched:
@@ -282,6 +299,8 @@ class Engine:
                 return  # transitional flicker inside the grace window
         if self.applied is None or not (self.last_status and self.last_status.auto_active):
             return
+        if self.presence and self.presence.state != "in_use":
+            return  # an empty or emptying building: keypad LEDs follow the lights going off, nobody pressed anything
         if entity_id in self.active_leds and ns == "off":
             self._begin_hold(f"{entity_id} turned off by hand")
         elif entity_id not in self.active_leds and ns == "on":
@@ -852,7 +871,7 @@ class Engine:
                     release = rel
         return active
 
-    def _auto_state(self, day: date, s: Settings, plan: DayPlan | None, now: datetime) -> tuple[bool, str]:
+    def _auto_state(self, day: date, s: Settings, plan: DayPlan | None, now: datetime, *, presence: bool = False) -> tuple[bool, str]:
         if self.auto_override != "none" and self.auto_override_date == day.isoformat():
             return self.auto_override == "on", f"manual override: {self.auto_override} for today"
         if self.auto_override != "none" and self.auto_override_date != day.isoformat():
@@ -863,6 +882,8 @@ class Engine:
             return True, "day plan: auto on"
         if mode == "off":
             return False, "day plan: auto off"
+        if presence and not (plan and plan.auto == "windows"):
+            return True, "run only when occupied"  # its timeouts cover the whole day; the weekly schedule does not apply
         sched = window_active(wins, now)
         ent = self.ha.is_on(s.auto_entity) if s.auto_entity else None
         if s.auto_source == "always":
@@ -936,11 +957,33 @@ class Engine:
             src_day = add_days(day, -1) if carried else day
             chapter_obj = next((c for c in self._chapters_for(src_day) if c.id == current.chapter_id), None)
 
-        motion, motion_entity = self._motion(s, chapter_obj)
+        # Run only when occupied: step the building's state before anything is chosen or applied
+        pcfg = self._presence_config(tmpl, plan, s)
+        self._presence_members = self._sensor_members(pcfg.sensor, s) if pcfg else set()
+        auto_active, auto_reason = self._auto_state(day, s, plan, now, presence=pcfg is not None)
+        pickup: str | None = None
+        if pcfg and auto_active:
+            if self.ha.connected.is_set():
+                pickup = await self._presence_step(pcfg, s, now)
+        elif self.presence:
+            await self._presence_end("auto mode is off" if pcfg else "the day no longer runs only when occupied")
+        presence = self.presence if pcfg and auto_active else None
+
+        if presence:
+            motion, motion_entity = presence.state == "in_use", self._sensor_label(pcfg.sensor, s)
+        else:
+            motion, motion_entity = self._motion(s, chapter_obj)
         ctx = {"sky": self.sky_reading.state, "motion": motion, "asleep": asleep, "occupied": occupied}
         variant = self.choose_variant(chapter_obj, current.forced_variant if current else None, ctx) if chapter_obj else None
 
-        auto_active, auto_reason = self._auto_state(day, s, plan, now)
+        if presence and current and (presence.state != "in_use" or self._presence_hold_pending):
+            # Nothing is sent to an empty building, and lights someone set by hand are theirs: the chapter
+            # counts as current without being applied, so it is neither applied late nor releases their hold.
+            self._note_current(current, variant, (add_days(day, -1) if carried else day).isoformat(), now)
+        if self._presence_hold_pending:
+            reason, self._presence_hold_pending = self._presence_hold_pending, None
+            if presence:
+                self._begin_hold(reason)
 
         # Chapter boundary => release a hold
         applied_key = (self.applied or {}).get("chapter_id")
@@ -953,7 +996,12 @@ class Engine:
         ):
             self.release_hold("released at chapter change" if chapter_changed else "timeout elapsed")
 
-        if auto_active and current and chapter_obj and not self.hold.active and self.ha.connected.is_set():
+        can_apply = bool(auto_active and current and chapter_obj and self.ha.connected.is_set())
+        if can_apply and pickup:
+            if self.hold.active:
+                self.release_hold("released: the building is in use again")
+            await self.apply(chapter_obj, variant, current, entering_chapter=True, ctx=ctx, quick=True, prefix=f"In use ({pickup}) → ")
+        elif can_apply and not self.hold.active and (presence is None or presence.state == "in_use"):
             vkey = variant.key if variant else None
             want = {"date": (add_days(day, -1) if carried else day).isoformat(), "chapter_id": current.chapter_id, "variant_key": vkey}
             have = {k: (self.applied or {}).get(k) for k in want}
@@ -1034,7 +1082,16 @@ class Engine:
         return False
 
     async def apply(
-        self, chapter: Chapter, variant: Variant | None, resolved: ResolvedChapter, *, entering_chapter: bool, ctx: dict, manual: bool = False
+        self,
+        chapter: Chapter,
+        variant: Variant | None,
+        resolved: ResolvedChapter,
+        *,
+        entering_chapter: bool,
+        ctx: dict,
+        manual: bool = False,
+        quick: bool = False,
+        prefix: str | None = None,
     ) -> None:
         scenes = self.scenes()
         chosen = [scenes[sid] for sid in (variant.scene_ids if variant else []) if sid in scenes]
@@ -1042,7 +1099,7 @@ class Engine:
         self._log(
             "info",
             "chapter",
-            ("Manual apply " if manual else "Entering " if entering_chapter else "Variant change → ") + label,
+            (prefix or ("Manual apply " if manual else "Entering " if entering_chapter else "Variant change → ")) + label,
             {
                 "chapter_id": chapter.id,
                 "variant": variant.key if variant else None,
@@ -1056,14 +1113,26 @@ class Engine:
         until = time.time() + grace
         new_leds: set[str] = set()
         # A look applied by hand should be there at once; the schedule's own changes take the chapter's fade.
-        fade_seconds = chapter.fade_minutes * 60 if s.lutron_fade and not manual else 0.0
+        # So should the look for someone who has just walked into an empty building (quick).
+        fade_seconds = chapter.fade_minutes * 60 if s.lutron_fade and not manual and not quick else 0.0
         await self.exec.stop_lutron_fades()
         for sc in chosen:
             leds = await self.exec.apply_scene(
                 sc, entering_chapter=entering_chapter, music_only_on_entry=chapter.music_only_on_entry, fade_seconds=fade_seconds
             )
             new_leds.update(leds)
-        # Expectations: our LEDs should light; LEDs of scenes we're leaving should go dark.
+        self._expect_leds(new_leds, until)
+        self.applied = {
+            "date": resolved.start[:10] if resolved.start else self.now().date().isoformat(),
+            "chapter_id": chapter.id,
+            "variant_key": variant.key if variant else None,
+            "at": self.now().isoformat(),
+            "scenes": [c.id for c in chosen],
+        }
+        self._persist_runtime()
+
+    def _expect_leds(self, new_leds: set[str], until: float) -> None:
+        """Our LEDs should light; LEDs of scenes we're leaving should go dark."""
         for led in new_leds:
             if self.ha.is_on(led):
                 self.active_leds.add(led)
@@ -1073,14 +1142,262 @@ class Engine:
             if led not in new_leds:
                 self.active_leds.discard(led)
                 self.expected_leds[led] = ("off", until)
+
+    def _note_current(self, resolved: ResolvedChapter, variant: Variant | None, day_iso: str, now: datetime) -> None:
+        have = self.applied or {}
+        if have.get("date") == day_iso and have.get("chapter_id") == resolved.chapter_id:
+            return
         self.applied = {
-            "date": resolved.start[:10] if resolved.start else self.now().date().isoformat(),
-            "chapter_id": chapter.id,
+            "date": day_iso,
+            "chapter_id": resolved.chapter_id,
             "variant_key": variant.key if variant else None,
-            "at": self.now().isoformat(),
-            "scenes": [c.id for c in chosen],
+            "at": now.isoformat(),
+            "scenes": [],
         }
         self._persist_runtime()
+
+    # ------------------------------------------------------------------ run only when occupied
+    def _presence_config(self, tmpl: Template | None, plan: DayPlan | None, s: Settings) -> PresenceConfig | None:
+        """The day's "run only when occupied" settings: its own when the day runs its own chapters, else its
+        template's. None when the mode is off or cannot work."""
+        cfg = plan.presence if plan and plan.chapters is not None else (tmpl.presence if tmpl else None)
+        if not cfg or not cfg.enabled:
+            self._presence_warned = None
+            return None
+        problem = None
+        if cfg.off_scene_id not in self.scenes():
+            problem = "its off scene no longer exists"
+        elif cfg.sensor and cfg.sensor.startswith("group:") and not self._sensor_members(cfg.sensor, s):
+            problem = "its sensor group is empty or gone"
+        if problem:
+            if self._presence_warned != problem:
+                self._presence_warned = problem
+                self._log("warning", "presence", f"Run only when occupied is switched on but {problem}; it is not running")
+            return None
+        self._presence_warned = None
+        return cfg
+
+    def _presence_cause(self, cfg: PresenceConfig, s: Settings) -> str:
+        for e in sorted(self._sensor_members(cfg.sensor, s)):
+            if self.ha.is_on(e):
+                return str(self.ha.attr(e, "friendly_name") or e)
+        return self._sensor_label(cfg.sensor, s) or "sensor"
+
+    def _presence_in_use(self, now: datetime, cause: str) -> None:
+        p = self.presence
+        assert p
+        iso = now.isoformat()
+        p.state, p.since, p.last_activity, p.cause = "in_use", iso, iso, cause
+        p.by_hand, p.led_confirmed, p.fade_ends, p.snapshot, p.touched, p.touched_at = False, False, None, {}, [], None
+
+    async def _presence_step(self, cfg: PresenceConfig, s: Settings, now: datetime) -> str | None:
+        """Advance empty / in use / fading off. Returns what brought the building into use when the current
+        look should come up right now (a pickup), else None."""
+        scene = self.scenes()[cfg.off_scene_id]
+        off_led = next((ln.led_entity for ln in scene.ha_scenes if ln.led_entity), None)
+        led_on = self.ha.is_on(off_led) if off_led else None
+        st = self._sensor_state(cfg.sensor, s)
+        on = True if st == "on" else False if st == "off" else None
+        iso = now.isoformat()
+        p = self.presence
+
+        if p is None:
+            if on:
+                p = PresenceRuntime(state="in_use", since=iso, last_activity=iso, cause=self._presence_cause(cfg, s))
+                self._log("info", "presence", f"Run only when occupied: in use ({p.cause})")
+            elif led_on:
+                p = PresenceRuntime(state="empty", since=iso, last_activity=iso, led_confirmed=True)
+                self._log("info", "presence", "Run only when occupied: empty, lights off")
+            else:
+                p = PresenceRuntime(state="in_use", since=iso, last_activity=iso, cause="lights already on")
+                self._log("info", "presence", "Run only when occupied: lights are on with nobody on the sensors; they get the usual timeout")
+                self._presence_hold_pending = "lights were on when run only when occupied started"
+            self.presence = p
+            self._persist_runtime()
+            return None
+
+        if on is None and not p.sensor_down:
+            p.sensor_down = True
+            self._log("warning", "presence", "The presence sensor is unavailable; lights will not fade off until it is back")
+            self._persist_runtime()
+        elif on is not None and p.sensor_down:
+            p.sensor_down = False
+            if p.state == "in_use":
+                p.last_activity = iso
+            self._log("info", "presence", "The presence sensor is back")
+            self._persist_runtime()
+
+        if p.state == "empty":
+            if on:
+                cause = self._presence_cause(cfg, s)
+                self._presence_in_use(now, cause)
+                self._persist_runtime()
+                return cause
+            if led_on and not p.led_confirmed:
+                p.led_confirmed = True
+                self._persist_runtime()
+            elif led_on is False and p.led_confirmed:
+                # The off scene's LED went dark with nobody on the sensors: someone switched a light on.
+                self._presence_in_use(now, "a light was switched on")
+                if off_led:
+                    self.active_leds.discard(off_led)
+                    self.expected_leds.pop(off_led, None)
+                self._presence_hold_pending = "lights switched on in the empty building"
+                self._log("info", "presence", "In use (a light was switched on by hand)")
+                self._persist_runtime()
+            return None
+
+        if p.state == "in_use":
+            if on:
+                p.last_activity = iso
+                if self._presence_saved is None or (now - datetime.fromisoformat(self._presence_saved)).total_seconds() >= 60:
+                    self._persist_runtime()
+                return None
+            if on is None:
+                return None
+            limit = timeout_minutes(cfg.timeouts, now.time())
+            if now >= datetime.fromisoformat(p.last_activity) + timedelta(minutes=limit):
+                await self._start_fade_off(cfg, s, scene, off_led, now, limit)
+            return None
+
+        # fading_off
+        if on:
+            return await self._presence_return(cfg, s, now)
+        if p.touched and p.touched_at and now >= datetime.fromisoformat(p.touched_at) + timedelta(seconds=2):
+            await self._presence_hand_return(now)
+            return None
+        if p.fade_ends is None or now >= datetime.fromisoformat(p.fade_ends):
+            self.exec.forget_lutron_fades()
+            await self.exec.apply_scene(scene, entering_chapter=True, music_only_on_entry=False)
+            self._presence_empty(now, off_led)
+        return None
+
+    async def _start_fade_off(self, cfg: PresenceConfig, s: Settings, scene: CadenceScene, off_led: str | None, now: datetime, limit: float) -> None:
+        p = self.presence
+        assert p
+        await self.exec.stop_lutron_fades()
+        seconds = cfg.fade_off_minutes * 60
+        snapshot: dict[str, int | str] = {}
+        pressed = []
+        started = False
+        if seconds >= MIN_LUTRON_FADE_S:
+            lights: list[str] = []
+            for link in scene.ha_scenes:
+                lights += await self.exec.lutron_scene_lights(link.entity_id)
+            snapshot = self._levels(lights)
+            for link in scene.ha_scenes:
+                if await self.exec.fade_lutron_scene(link.entity_id, seconds, land=False):
+                    started = True
+                else:
+                    pressed.append(link)
+        self._expect_leds({off_led} if off_led else set(), time.time() + seconds + max(s.override_grace_seconds, 60))
+        if not started:
+            await self.exec.apply_scene(scene, entering_chapter=True, music_only_on_entry=False)
+            self._log("info", "presence", f"Quiet for {limit:g} min → lights off")
+            self._presence_empty(now, off_led)
+            return
+        for link in pressed:
+            data = {"transition": link.transition} if link.transition is not None else None
+            await self.exec.call("scene", "turn_on", target={"entity_id": link.entity_id}, data=data)
+        p.state, p.since = "fading_off", now.isoformat()
+        p.fade_ends = (now + timedelta(seconds=seconds + LAND_MARGIN_S)).isoformat()
+        p.by_hand, p.snapshot, p.touched, p.touched_at = self.hold.active, snapshot, [], None
+        self._log("info", "presence", f"Quiet for {limit:g} min → fading off over {cfg.fade_off_minutes:g} min", {"lights": len(snapshot)})
+        self._persist_runtime()
+
+    def _levels(self, entities: list[str]) -> dict[str, int | str]:
+        """What the lights are at right now, to put them back if someone turns up during the fade-off."""
+        snap: dict[str, int | str] = {}
+        for e in entities:
+            st = self.ha.state(e)
+            if st not in ("on", "off"):
+                continue
+            if e.startswith("light."):
+                b = self.ha.attr(e, "brightness")
+                snap[e] = (int(b) if b is not None else 255) if st == "on" else 0
+            else:
+                snap[e] = st
+        return snap
+
+    async def _restore(self, snapshot: dict[str, int | str], skip: set[str]) -> None:
+        by_level: dict[int, list[str]] = {}
+        others: dict[tuple[str, str], list[str]] = {}
+        for e, v in snapshot.items():
+            if e in skip:
+                continue
+            if isinstance(v, int):
+                by_level.setdefault(v, []).append(e)
+            else:
+                others.setdefault((e.split(".")[0], f"turn_{v}"), []).append(e)
+        for level, ents in sorted(by_level.items(), reverse=True):
+            if level:
+                await self.exec.call("light", "turn_on", {"entity_id": ents}, {"brightness": level, "transition": 2})
+            else:
+                await self.exec.call("light", "turn_off", {"entity_id": ents}, {"transition": 2})
+        for (domain, service), ents in others.items():
+            await self.exec.call(domain, service, {"entity_id": ents})
+
+    def _presence_empty(self, now: datetime, off_led: str | None) -> None:
+        p = self.presence
+        assert p
+        p.state, p.since = "empty", now.isoformat()
+        p.by_hand, p.fade_ends, p.snapshot, p.touched, p.touched_at = False, None, {}, [], None
+        p.led_confirmed = bool(off_led and self.ha.is_on(off_led))
+        if self.hold.active:
+            self.release_hold("released: the building is empty")
+        self._log("info", "presence", "Empty · lights off")
+        self._persist_runtime()
+
+    async def _presence_return(self, cfg: PresenceConfig, s: Settings, now: datetime) -> str | None:
+        """Someone turned up while the lights were fading off."""
+        p = self.presence
+        assert p
+        await self.exec.stop_lutron_fades()
+        cause = self._presence_cause(cfg, s)
+        by_hand, snapshot = p.by_hand and self.hold.active, p.snapshot
+        self._presence_in_use(now, cause)
+        self._persist_runtime()
+        if not by_hand:
+            return cause
+        await self._restore(snapshot, set())
+        self._log("info", "presence", f"In use ({cause}) → lights back as they were set by hand")
+        return None
+
+    async def _presence_hand_return(self, now: datetime) -> None:
+        """Someone changed a light during the fade-off: their lights stay, the rest go back to where they were."""
+        p = self.presence
+        assert p
+        touched, snapshot = set(p.touched), p.snapshot
+        await self.exec.stop_lutron_fades()
+        self._presence_in_use(now, "a light was changed by hand")
+        await self._restore(snapshot, touched)
+        n = len(touched)
+        self._presence_hold_pending = f"{n} light{'s' if n != 1 else ''} changed by hand during the fade-off"
+        self._log("info", "presence", "In use (a light was changed by hand) → fade-off stopped, the other lights are back as they were")
+        self._persist_runtime()
+        self.wake()
+
+    async def _presence_end(self, why: str) -> None:
+        p = self.presence
+        if p and p.state == "fading_off":
+            await self.exec.stop_lutron_fades()
+        self.presence = None
+        self._presence_hold_pending = None
+        self._log("info", "presence", f"Run only when occupied stopped: {why}")
+        self._persist_runtime()
+
+    def _on_lutron_released(self, event: dict) -> None:
+        data = event.get("data") or {}
+        tracked = str(data.get("job_id")) in self.exec.lutron_fades
+        self.exec.lutron_released(data)
+        p, eid = self.presence, data.get("entity_id")
+        if tracked and p and p.state == "fading_off" and data.get("reason") == "override" and eid in p.snapshot and eid not in p.touched:
+            p.touched.append(eid)
+            if not p.touched_at:
+                p.touched_at = self.now().isoformat()
+                with contextlib.suppress(RuntimeError):
+                    asyncio.get_running_loop().call_later(2.2, self.wake)
+            self._persist_runtime()
 
     # ------------------------------------------------------------------ manual controls
     async def manual_apply(self, chapter_id: str | None, variant_key: str | None) -> bool:
@@ -1101,7 +1418,10 @@ class Engine:
             if not ch:
                 return False
             self.release_hold("released by manual apply")
-            ctx = {"sky": self.sky.state, "motion": None, "asleep": None, "occupied": None}
+            if self.presence:
+                # A look applied by hand counts as someone being there: the timeout starts from now.
+                self._presence_in_use(self.now(), "a look was applied by hand")
+            ctx = {"sky": self.sky.state, "motion": True if self.presence else None, "asleep": None, "occupied": None}
             variant = self.choose_variant(ch, variant_key or target_res.forced_variant, ctx)
             if chapter_id and target_res.pending_condition:
                 # Manually starting a waiting chapter counts as its trigger and releases any hold on it.

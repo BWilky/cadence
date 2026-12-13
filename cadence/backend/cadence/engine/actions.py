@@ -32,6 +32,7 @@ class LutronFade:
     duration: float
     started: float = field(default_factory=time.monotonic)
     overridden: set[str] = field(default_factory=set)  # lights someone changed by hand meanwhile
+    land: bool = True  # False: whoever started the fade fires the scene itself when the time is up
 
 
 class Executor:
@@ -86,9 +87,10 @@ class Executor:
         return leds
 
     # ------------------------------------------------------------------ slow Lutron fades
-    async def fade_lutron_scene(self, entity_id: str, seconds: float) -> bool:
+    async def fade_lutron_scene(self, entity_id: str, seconds: float, *, land: bool = True) -> bool:
         """Start a slow fade to a Lutron keypad scene. False means the caller should fire the scene directly:
-        it is not a Lutron keypad scene, the integration is not installed, or there is nothing to fade."""
+        it is not a Lutron keypad scene, the integration is not installed, or there is nothing to fade.
+        With `land=False` the caller fires the scene itself once the fade time is up."""
         try:
             res = await self.ha.call_service(LUTRON_FADE, "get_scene", data={"scene": entity_id}, return_response=True)
         except Exception as exc:  # noqa: BLE001
@@ -112,7 +114,7 @@ class Executor:
         entities = [o["entity_id"] for o in plan.get("outputs") or [] if o.get("entity_id")]
         if plan.get("job_id") is None or not entities:
             return False  # every light is already at its level: the button press costs nothing and lights the LED
-        self.lutron_fades[str(plan["job_id"])] = LutronFade(scene=entity_id, entities=entities, duration=float(data["duration"]))
+        self.lutron_fades[str(plan["job_id"])] = LutronFade(scene=entity_id, entities=entities, duration=float(data["duration"]), land=land)
         self._log(
             "info",
             f"fading {entity_id} over {seconds / 60:g} min ({len(entities)} lights)",
@@ -143,7 +145,7 @@ class Executor:
     def lutron_finished(self, data: dict) -> None:
         job_id = str(data.get("job_id"))
         job = self.lutron_fades.get(job_id)
-        if job:
+        if job and job.land:
             self._spawn(self._land(job_id, job))
 
     async def _land(self, job_id: str, job: LutronFade) -> None:
@@ -170,6 +172,15 @@ class Executor:
         task = asyncio.create_task(coro)
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
+
+    async def lutron_scene_lights(self, entity_id: str) -> list[str]:
+        """The lights and switches a Lutron keypad scene sets. Empty when it is not one or the integration is missing."""
+        try:
+            res = await self.ha.call_service(LUTRON_FADE, "get_scene", data={"scene": entity_id}, return_response=True)
+        except Exception:  # noqa: BLE001
+            return []
+        loads = ((res or {}).get("response") or {}).get("loads") or []
+        return [ld["entity_id"] for ld in loads if ld.get("used") and ld.get("entity_id")]
 
     async def run_extra(self, action: HAAction) -> None:
         await self.call(action.domain, action.service, target=action.target, data=action.data)
