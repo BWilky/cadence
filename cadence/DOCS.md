@@ -328,7 +328,7 @@ today's chapters come from the new template.
 
 | Field | Values | Default | Meaning |
 | --- | --- | --- | --- |
-| `template_id` | id or name | required | Names are matched without regard to case. `default` or empty hands the day back to its rule or the default template. |
+| `template_id` | id or name | required | Names are matched without regard to case. `default` or empty hands the day back to its rule or the default template (a template whose own id is `default` is chosen instead; send empty to clear). |
 | `when` | `now`, `next_chapter` | `now` | `now` applies the new template's current chapter at once, even when it has the same chapter id as the one running. `next_chapter` changes nothing visible until the next chapter starts. |
 | `fade_minutes` | number, 0 or more | the chapter's own fade | For `when: now`. `0` is instant. Lutron keypad scenes fade over this time (under a minute they fire directly); other scenes use their own transition. |
 | `music` | `auto`, `keep`, `restart` | `auto` | `auto` restarts music only when the new look plays something different from what is playing. `keep` leaves music alone. `restart` runs the chapter's music as on entry. |
@@ -336,9 +336,13 @@ today's chapters come from the new template.
 | `date` | `YYYY-MM-DD` | today | Sets another day's template. Stored only: nothing is applied. |
 
 A hold is released, because the person asked for the change. With auto mode off the choice is
-saved and nothing is applied; `last_command` says so. A chapter still waiting for its sensor is
-never forced. Tweaks made in the Planner to chapters the new template also has are kept; the rest
-are dropped. Every field may be sent empty, which counts as not given.
+saved and nothing is applied; `last_command` says so, and the new look comes up when auto mode
+returns. The swap applies exactly the chapter Cadence would be running on that template right now:
+a chapter still waiting for its sensor is never forced, and a chapter being held back stays held.
+Before the new template's first chapter of the day nothing is applied; it starts at its own time.
+`when: next_chapter` waits through changes of sky or motion as well. Tweaks made in the Planner to
+chapters the new template also has are kept; the rest are dropped. Every field may be sent empty,
+which counts as not given.
 
 With *Run only when occupied*: swapping away from such a day ends the mode and brings the new
 template's look up, even in an empty building. Swapping into one brings its look up and counts as

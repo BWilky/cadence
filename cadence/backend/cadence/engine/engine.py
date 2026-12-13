@@ -5,7 +5,9 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import logging
+import math
 import time
 from collections.abc import Callable
 from datetime import date, datetime, timedelta
@@ -100,6 +102,7 @@ class Engine:
         self.last_status: EngineStatus | None = None
         self.calendar_cache: dict[str, tuple[float, list[dict]]] = {}
         self.publisher = Publisher(ha)
+        self._swap: dict | None = None  # a template change waiting for the tick that carries it out
         self.last_command: dict | None = None  # result of the latest cadence_command, mirrored on sensor.cadence_status
         self.show_request: dict | None = None  # last "show the card" request, mirrored on sensor.cadence_status
         self._command_tasks: set[asyncio.Task] = set()
@@ -908,6 +911,7 @@ class Engine:
         self.sky.cfg = s.sky
         now = self.now()
         day = now.date()
+        swap, self._swap = self._swap, None
         await self._refresh_calendar(day)
         if self._scan_rules(day, s, now):
             self.exec.cancel_all_fades()
@@ -969,8 +973,21 @@ class Engine:
             if self.ha.connected.is_set():
                 pickup = await self._presence_step(pcfg, s, now)
         elif self.presence:
+            half_faded = self.presence.snapshot if self.presence.state == "fading_off" else None
             await self._presence_end("auto mode is off" if pcfg else "the day no longer runs only when occupied")
+            if half_faded and swap and (carried or swap["when"] == "next_chapter"):
+                # "Nothing changes until the next chapter" must not leave the lights stopped part-way down.
+                await self._restore(half_faded, set())
         presence = self.presence if pcfg and auto_active else None
+        swap_applies = bool(swap and swap["when"] == "now" and current and not carried and auto_active and self.ha.connected.is_set())
+        if presence and swap_applies:
+            # A template change into a day that runs only when occupied counts as someone being there:
+            # the look comes up and the usual timeout starts now.
+            if presence.state == "fading_off":
+                await self._stop_off_fade()
+            self._presence_in_use(now, "the template was changed")
+            self._presence_hold_pending, pickup = None, None
+            self._persist_runtime()
 
         if presence:
             motion, motion_entity = presence.state == "in_use", self._sensor_label(pcfg.sensor, s)
@@ -988,6 +1005,31 @@ class Engine:
             if presence:
                 self._begin_hold(reason)
 
+        can_apply = bool(auto_active and current and chapter_obj and self.ha.connected.is_set())
+        src_iso = (add_days(day, -1) if carried else day).isoformat()
+        vkey = variant.key if variant else None
+        if swap and not can_apply:
+            swap["outcome"] = "auto_off" if not auto_active else "disconnected" if not self.ha.connected.is_set() else "nothing"
+            if swap["changed"] and swap["outcome"] != "nothing":
+                # Not applied now. Forget what was applied, so the new template's look comes up as soon as
+                # Cadence can act again, even when its chapter has the same id as the old one.
+                self.applied = None
+                self._persist_runtime()
+        elif swap and not swap_applies:
+            # From the next chapter, or the new template has not started yet today: the chapter counts as
+            # current without being applied, and stays that way through variant changes until a chapter starts.
+            self.applied = {
+                "date": src_iso,
+                "chapter_id": current.chapter_id,
+                "variant_key": vkey,
+                "at": now.isoformat(),
+                "scenes": [],
+                "music_scenes": self._playing(),
+                "deferred": True,
+            }
+            self._persist_runtime()
+            swap["outcome"] = "not_started" if carried else "next_chapter"
+
         # Chapter boundary => release a hold
         applied_key = (self.applied or {}).get("chapter_id")
         applied_date = (self.applied or {}).get("date")
@@ -999,16 +1041,32 @@ class Engine:
         ):
             self.release_hold("released at chapter change" if chapter_changed else "timeout elapsed")
 
-        can_apply = bool(auto_active and current and chapter_obj and self.ha.connected.is_set())
-        if can_apply and pickup:
+        if can_apply and swap and swap_applies:
+            if self.hold.active:
+                self.release_hold("released by template change")
+            # music auto: when the new look's music is what already plays, it is left playing
+            same_music = self._music_signature(variant.scene_ids if variant else []) == self._music_signature(self._playing())
+            skip_music = swap["music"] == "keep" or (swap["music"] == "auto" and same_music)
+            swap.update(outcome="applied", chapter=current.chapter_id, variant=vkey)
+            await self.apply(
+                chapter_obj,
+                variant,
+                current,
+                entering_chapter=True,
+                ctx=ctx,
+                fade_seconds_override=swap["fade_seconds"],
+                skip_music=skip_music,
+                prefix="Template change → ",
+            )
+        elif can_apply and pickup:
             if self.hold.active:
                 self.release_hold("released: the building is in use again")
             await self.apply(chapter_obj, variant, current, entering_chapter=True, ctx=ctx, quick=True, prefix=f"In use ({pickup}) → ")
         elif can_apply and not self.hold.active and (presence is None or presence.state == "in_use"):
-            vkey = variant.key if variant else None
-            want = {"date": (add_days(day, -1) if carried else day).isoformat(), "chapter_id": current.chapter_id, "variant_key": vkey}
+            want = {"date": src_iso, "chapter_id": current.chapter_id, "variant_key": vkey}
             have = {k: (self.applied or {}).get(k) for k in want}
-            if have != want:
+            waiting = bool((self.applied or {}).get("deferred")) and not chapter_changed  # a swap "from the next chapter"
+            if have != want and not waiting:
                 if chapter_changed or chapter_obj.reevaluate or self.applied is None:
                     await self.apply(chapter_obj, variant, current, entering_chapter=chapter_changed, ctx=ctx)
 
@@ -1062,7 +1120,14 @@ class Engine:
     async def handle_command(self, data: dict, context: dict | None = None) -> bool:
         cmd = str(data.get("command") or "").strip().lower()
         who = (context or {}).get("user_id")
-        ok, message = await self._run_command(cmd, data, who)
+        try:
+            ok, message = await self._run_command(cmd, data, who)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 — whoever asked still gets an answer
+            log.exception("command %r failed", cmd)
+            self._log("error", "command", f"Command {cmd!r} failed: {exc}", {"command": cmd, "data": data, "user_id": who})
+            ok, message = False, f"Cadence hit an error: {exc}"
         # The event returns nothing to whoever fired it: the outcome is published for a card to show.
         self.last_command = {"command": cmd, "ok": ok, "message": message, "at": self.now().isoformat(), "user_id": who}
         self.wake()
@@ -1152,12 +1217,15 @@ class Engine:
             )
             new_leds.update(leds)
         self._expect_leds(new_leds, until)
+        music_ran = not skip_music and (entering_chapter or not chapter.music_only_on_entry) and any(c.music for c in chosen)
+        playing = [c.id for c in chosen] if music_ran else self._playing()
         self.applied = {
             "date": resolved.start[:10] if resolved.start else self.now().date().isoformat(),
             "chapter_id": chapter.id,
             "variant_key": variant.key if variant else None,
             "at": self.now().isoformat(),
             "scenes": [c.id for c in chosen],
+            "music_scenes": playing,
         }
         self._persist_runtime()
 
@@ -1183,13 +1251,21 @@ class Engine:
             "variant_key": variant.key if variant else None,
             "at": now.isoformat(),
             "scenes": [],
+            "music_scenes": self._playing(),
         }
         self._persist_runtime()
+
+    def _playing(self) -> list[str]:
+        """The scenes whose music was last started: what is playing, as far as Cadence knows."""
+        have = self.applied or {}
+        return list(have.get("music_scenes", have.get("scenes") or []))
 
     # ------------------------------------------------------------------ swapping today's template
     async def swap_template(self, data: dict, who: str | None = None) -> tuple[bool, str]:
         """The `template` command: change the template a day runs on and, for today, apply the result.
-        Writes DayPlan.template_id, the field the planner sets, so the day shows as "chosen for this day"."""
+        Writes DayPlan.template_id, the field the planner sets, so the day shows as "chosen for this day".
+        The applying is the tick's: it alone knows which chapter is current (holds, carry-over, chapters
+        waiting for a sensor, run only when occupied), so the swap can never disagree with it."""
 
         def given(key: str) -> Any:
             v = data.get(key)  # the Home Assistant script sends '' for every field left blank
@@ -1205,10 +1281,10 @@ class Engine:
             now = self.now()
             today = now.date()
             key = str(given("template_id") or "").strip()
-            target: Template | None = None
-            if key.lower() not in ("", "default"):
-                templates = self.templates()
-                target = templates.get(key) or next((t for t in templates.values() if t.name.strip().lower() == key.lower()), None)
+            templates = self.templates()
+            target = templates.get(key)  # an id always wins, even a template whose id is "default"
+            if not target and key.lower() not in ("", "default"):
+                target = next((t for t in templates.values() if t.name.strip().lower() == key.lower()), None)
                 if not target:
                     return refuse(f"No template called {key!r}")
             when = str(given("when") or "now").strip().lower()
@@ -1223,7 +1299,7 @@ class Engine:
                     fade_minutes = float(given("fade_minutes"))
                 except (TypeError, ValueError):
                     fade_minutes = -1
-                if fade_minutes < 0:
+                if not math.isfinite(fade_minutes) or fade_minutes < 0:
                     return refuse(f"fade_minutes must be a number of minutes, not {data.get('fade_minutes')!r}")
             replace_own = data.get("replace_own") is True or str(given("replace_own") or "").strip().lower() in ("true", "1", "yes", "on")
             day = today
@@ -1241,9 +1317,13 @@ class Engine:
             if plan.chapters is not None:
                 plan.chapters, plan.chapter_overrides, plan.extra_chapters, plan.presence = None, [], [], None
             self._save_plan(plan)
+            if day == today and not target and self._scan_rules(day, self.settings(), now):
+                # The choice was cleared while a rule can still take the day: it takes it now, not a tick later.
+                self.exec.cancel_all_fades()
+            plan = self.plan(day) or DayPlan(date=day.isoformat())
             after = self._template_for(day)
-            # Tweaks made for the old template's chapters: keep the ones the new template can still use.
-            chapters = {c.id: c for c in (after.chapters if after else [])}
+            # Tweaks made for the old template's chapters: keep the ones the day can still use.
+            chapters = {c.id: c for c in [*(after.chapters if after else []), *plan.extra_chapters]}
             kept = []
             for o in plan.chapter_overrides:
                 if o.chapter_id not in chapters:
@@ -1252,8 +1332,7 @@ class Engine:
                     o.variant_key = None
                 if o.start is not None or o.variant_key is not None or o.enabled is not None:
                     kept.append(o)
-            if len(kept) != len(plan.chapter_overrides) or any(a is not b for a, b in zip(kept, plan.chapter_overrides, strict=False)):
-                plan.chapter_overrides = kept
+            plan.chapter_overrides = kept
             self._save_plan(plan)
 
             name = after.name if after else "nothing"
@@ -1263,12 +1342,25 @@ class Engine:
                 self._log("info", "plan", f"{day.isoformat()} set to '{name}' from Home Assistant", detail)
                 self.wake()
                 return True, f"{day.isoformat()} set to {name}"
-            said = f"Today already runs {name}" if unchanged else f"Today switched to {name}"
-            outcome = await self._apply_swap(day, now, when, fade_minutes, music, detail)
-            note = " (unchanged template, re-applied)" if unchanged else ""
+
+            fade_seconds = fade_minutes * 60 if fade_minutes is not None else None
+            request = {"when": when, "music": music, "fade_seconds": fade_seconds, "changed": not unchanged}
+            self._swap = request
+            try:
+                await self.tick()
+            finally:
+                self._swap = None
+            detail.update({k: request[k] for k in ("outcome", "chapter", "variant", "fade_seconds") if k in request})
+            note = " (unchanged template, re-applied)" if unchanged and request.get("outcome") == "applied" else ""
             self._log("info", "plan", f"{day.isoformat()} switched to '{name}' from Home Assistant{note}", detail)
-            self.wake()
-            return True, said + outcome
+            tail = {
+                "next_chapter": " from the next chapter",
+                "not_started": "; its first chapter has not started yet",
+                "auto_off": " (saved, auto mode is off)",
+                "disconnected": " (saved, Home Assistant is not connected)",
+                "nothing": "; nothing runs right now",
+            }.get(request.get("outcome") or "", "")
+            return True, (f"Today already runs {name}" if unchanged else f"Today switched to {name}") + tail
 
     def _save_plan(self, plan: DayPlan) -> None:
         if self._plan_is_empty(plan):
@@ -1276,84 +1368,15 @@ class Engine:
         else:
             self.store.put(KIND_PLAN, plan.date, plan.model_dump())
 
-    def _music_signature(self, scene_ids: list[str], scenes: dict[str, CadenceScene]) -> frozenset:
-        """What a set of scenes plays and from where, to tell whether a swap changes the music."""
+    def _music_signature(self, scene_ids: list[str]) -> frozenset:
+        """Everything a set of scenes does to music, to tell whether a swap would change what plays."""
+        scenes = self.scenes()
         return frozenset(
-            (m.kind, m.entity_id, m.media_content_id, m.source)
+            json.dumps(m.model_dump(exclude={"label", "image"}), sort_keys=True, default=str)
             for sid in scene_ids
             if sid in scenes
             for m in scenes[sid].music
-            if m.kind in ("play_playlist", "spotify_context", "source")
         )
-
-    async def _apply_swap(self, day: date, now: datetime, when: str, fade_minutes: float | None, music: str, detail: dict) -> str:
-        """After today's template changed: bring up its current chapter (or line it up for the next
-        chapter). Returns the tail of the message for whoever asked."""
-        s = self.settings()
-        tmpl, plan, chapters = self._resolve(day, s)
-        pcfg = self._presence_config(tmpl, plan, s)
-        auto_active, _ = self._auto_state(day, s, plan, now, presence=pcfg is not None)
-        if not auto_active:
-            return " (saved, auto mode is off)"
-        if not self.ha.connected.is_set():
-            return " (saved, Home Assistant is not connected)"
-        current = latest_before(chapters, now)  # a chapter still waiting for its sensor is never forced by a swap
-        chapter = next((c for c in self._chapters_for(day) if current and c.id == current.chapter_id), None)
-        if not current or not chapter:
-            return "; its first chapter has not started yet"
-        ctx = {
-            "sky": self.sky.state,
-            "motion": True if pcfg else self._motion(s, chapter)[0],
-            "asleep": self.ha.is_on(s.asleep_entity) if s.asleep_entity else None,
-            "occupied": self._occupancy(day, s, plan)[0],
-        }
-        variant = self.choose_variant(chapter, current.forced_variant, ctx)
-        detail.update(chapter=chapter.id, variant=variant.key if variant else None)
-        if when == "next_chapter":
-            # Count the new template's current chapter as applied without touching anything: the next
-            # chapter start then sees a chapter change and applies normally.
-            self.applied = {
-                "date": day.isoformat(),
-                "chapter_id": chapter.id,
-                "variant_key": variant.key if variant else None,
-                "at": now.isoformat(),
-                "scenes": [],
-            }
-            self._persist_runtime()
-            return " from the next chapter"
-        if self.presence and self.presence.state == "fading_off":
-            await self._stop_off_fade()
-        if self.presence and not pcfg:
-            await self._presence_end("today's template changed")
-        self.release_hold("released by template change")
-        entering = True
-        if music == "auto":
-            scenes = self.scenes()
-            new_ids = variant.scene_ids if variant else []
-            entering = self._music_signature(new_ids, scenes) != self._music_signature((self.applied or {}).get("scenes") or [], scenes)
-        fade_seconds = fade_minutes * 60 if fade_minutes is not None else None
-        detail.update(fade_seconds=fade_seconds if fade_seconds is not None else chapter.fade_minutes * 60)
-        await self.apply(
-            chapter,
-            variant,
-            current,
-            entering_chapter=entering,
-            ctx=ctx,
-            fade_seconds_override=fade_seconds,
-            skip_music=music == "keep",
-            prefix="Template change → ",
-        )
-        if pcfg:
-            # Into a day that runs only when occupied: the swap counts as someone being there. The look
-            # is up and the usual timeout starts now.
-            if self.presence:
-                self._presence_in_use(now, "the template was changed")
-            else:
-                iso = now.isoformat()
-                self.presence = PresenceRuntime(state="in_use", since=iso, last_activity=iso, cause="the template was changed")
-            self._persist_runtime()
-        return ""
-
 
     # ------------------------------------------------------------------ run only when occupied
     def _presence_config(self, tmpl: Template | None, plan: DayPlan | None, s: Settings) -> PresenceConfig | None:
