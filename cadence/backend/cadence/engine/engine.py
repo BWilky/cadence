@@ -36,7 +36,7 @@ from ..models import (
     VariantCondition,
 )
 from ..store import Store
-from .actions import LAND_MARGIN_S, LUTRON_FADE_FINISHED, LUTRON_FADE_RELEASED, MIN_LUTRON_FADE_S, Executor
+from .actions import LAND_MARGIN_S, LUTRON_FADE, LUTRON_FADE_FINISHED, LUTRON_FADE_RELEASED, MIN_LUTRON_FADE_S, Executor
 from .presence import timeout_minutes
 from .publish import COMMAND_EVENT, Publisher, build_entities
 from .rules import match_rule
@@ -644,6 +644,9 @@ class Engine:
     async def run(self) -> None:
         self._log("info", "system", f"Cadence engine starting (dry run: {self.is_dry_run()})")
         while not self._stop:
+            # Cleared before the tick, not after: a sensor that changes while the tick runs must start the
+            # next one at once, not after the idle wait (someone walking into a dark building is waiting).
+            self._wake.clear()
             try:
                 async with self._lock:
                     await self.tick()
@@ -651,7 +654,6 @@ class Engine:
                 raise
             except Exception:  # noqa: BLE001
                 log.exception("engine tick failed")
-            self._wake.clear()
             try:
                 await asyncio.wait_for(self._wake.wait(), timeout=max(5, self.settings().tick_seconds))
             except TimeoutError:
@@ -1190,6 +1192,7 @@ class Engine:
         iso = now.isoformat()
         p.state, p.since, p.last_activity, p.cause = "in_use", iso, iso, cause
         p.by_hand, p.led_confirmed, p.fade_ends, p.snapshot, p.touched, p.touched_at = False, False, None, {}, [], None
+        p.lit = False
 
     async def _presence_step(self, cfg: PresenceConfig, s: Settings, now: datetime) -> str | None:
         """Advance empty / in use / fading off. Returns what brought the building into use when the current
@@ -1206,11 +1209,16 @@ class Engine:
             if on:
                 p = PresenceRuntime(state="in_use", since=iso, last_activity=iso, cause=self._presence_cause(cfg, s))
                 self._log("info", "presence", f"Run only when occupied: in use ({p.cause})")
+                if led_on:
+                    # Someone is there and the building is dark: they get the look now, like any arrival.
+                    self.presence = p
+                    self._persist_runtime()
+                    return p.cause
             elif led_on:
                 p = PresenceRuntime(state="empty", since=iso, last_activity=iso, led_confirmed=True)
                 self._log("info", "presence", "Run only when occupied: empty, lights off")
             else:
-                p = PresenceRuntime(state="in_use", since=iso, last_activity=iso, cause="lights already on")
+                p = PresenceRuntime(state="in_use", since=iso, last_activity=iso, cause="lights already on", lit=led_on is False)
                 self._log("info", "presence", "Run only when occupied: lights are on with nobody on the sensors; they get the usual timeout")
                 self._presence_hold_pending = "lights were on when run only when occupied started"
             self.presence = p
@@ -1240,6 +1248,7 @@ class Engine:
             elif led_on is False and p.led_confirmed:
                 # The off scene's LED went dark with nobody on the sensors: someone switched a light on.
                 self._presence_in_use(now, "a light was switched on")
+                p.lit = True
                 if off_led:
                     self.active_leds.discard(off_led)
                     self.expected_leds.pop(off_led, None)
@@ -1249,6 +1258,15 @@ class Engine:
             return None
 
         if p.state == "in_use":
+            if led_on is False and not p.lit:
+                p.lit = True
+                self._persist_runtime()
+            if p.lit and led_on and not on:
+                # Everything on the off button is off again and nobody is on the sensors: whoever switched
+                # lights on has switched them off and gone. Back to empty, so the next arrival gets the look.
+                self._log("info", "presence", "Everything was switched off by hand")
+                self._presence_empty(now, off_led)
+                return None
             if on:
                 p.last_activity = iso
                 if self._presence_saved is None or (now - datetime.fromisoformat(self._presence_saved)).total_seconds() >= 60:
@@ -1353,7 +1371,7 @@ class Engine:
         """Someone turned up while the lights were fading off."""
         p = self.presence
         assert p
-        await self.exec.stop_lutron_fades()
+        await self._stop_off_fade()
         cause = self._presence_cause(cfg, s)
         by_hand, snapshot = p.by_hand and self.hold.active, p.snapshot
         self._presence_in_use(now, cause)
@@ -1369,7 +1387,7 @@ class Engine:
         p = self.presence
         assert p
         touched, snapshot = set(p.touched), p.snapshot
-        await self.exec.stop_lutron_fades()
+        await self._stop_off_fade()
         self._presence_in_use(now, "a light was changed by hand")
         await self._restore(snapshot, touched)
         n = len(touched)
@@ -1400,10 +1418,19 @@ class Engine:
             "cause": p.cause,
         }
 
+    async def _stop_off_fade(self) -> None:
+        """Stop the fade-off. After a restart or a reconnect Cadence no longer tracks the fade, but Home
+        Assistant is still running it: stop it by the lights it was started on."""
+        p = self.presence
+        if self.exec.lutron_fades:
+            await self.exec.stop_lutron_fades()
+        elif p and p.snapshot:
+            await self.exec.call(LUTRON_FADE, "stop", None, {"entity_id": sorted(p.snapshot)})
+
     async def _presence_end(self, why: str) -> None:
         p = self.presence
         if p and p.state == "fading_off":
-            await self.exec.stop_lutron_fades()
+            await self._stop_off_fade()
         self.presence = None
         self._presence_hold_pending = None
         self._log("info", "presence", f"Run only when occupied stopped: {why}")
@@ -1411,10 +1438,10 @@ class Engine:
 
     def _on_lutron_released(self, event: dict) -> None:
         data = event.get("data") or {}
-        tracked = str(data.get("job_id")) in self.exec.lutron_fades
         self.exec.lutron_released(data)
         p, eid = self.presence, data.get("entity_id")
-        if tracked and p and p.state == "fading_off" and data.get("reason") == "override" and eid in p.snapshot and eid not in p.touched:
+        # Not tied to a job Cadence tracks: after a restart it tracks none, and the fade-off is the only fade there is.
+        if p and p.state == "fading_off" and data.get("reason") == "override" and eid in p.snapshot and eid not in p.touched:
             p.touched.append(eid)
             if not p.touched_at:
                 p.touched_at = self.now().isoformat()

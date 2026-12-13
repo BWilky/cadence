@@ -477,3 +477,73 @@ async def test_status_without_the_mode_has_no_presence(engine, fake_ha):
     _freeze(engine, NINE)
     await engine.tick()
     assert engine.last_status.presence is None
+
+
+# ----------------------------------------------------------------------------- found in review
+async def test_all_switched_off_by_hand_empties_the_building(engine, fake_ha):
+    _setup(engine, fake_ha)
+    await engine.tick()
+    await fake_ha.fire(OFF_LED, "off")  # a light flipped on where no sensor sees
+    await engine.tick()
+    assert engine.presence.state == "in_use" and engine.hold.active
+    await fake_ha.fire(OFF_LED, "on")  # and flipped off again: everything is dark
+    await engine.tick()
+    assert engine.presence.state == "empty" and not engine.hold.active
+    await fake_ha.fire(SENSOR, "on")  # the next person through the door gets the look
+    await engine.tick()
+    assert _sent(fake_ha) == [LOOK]
+
+
+async def test_pickup_is_not_undone_while_the_off_led_is_still_lit(engine, fake_ha):
+    _setup(engine, fake_ha)
+    await engine.tick()
+    await fake_ha.fire(SENSOR, "on")
+    await engine.tick()
+    await fake_ha.fire(SENSOR, "off")  # gone again before the keypad has reported the lights coming up
+    await engine.tick()
+    assert engine.presence.state == "in_use"
+
+
+async def test_reconnect_mid_fade_motion_still_stops_the_fade(engine, fake_ha):
+    await _fading(engine, fake_ha)
+    engine._on_connection(True)  # Cadence lost track of the fade; Home Assistant is still running it
+    await fake_ha.fire(SENSOR, "on")
+    await engine.tick()
+    stop = ("lutron_scene_fade", "stop", None, {"entity_id": sorted(LIGHTS)})
+    assert _sent(fake_ha) == [FADE_OFF, stop, LOOK]
+
+
+async def test_reconnect_mid_fade_hand_change_still_stops_it(engine, fake_ha):
+    await _fading(engine, fake_ha)
+    engine._on_connection(True)
+    t = NINE + timedelta(minutes=65)
+    _freeze(engine, t)
+    await fake_ha.emit_event("lutron_scene_fade_released", {"job_id": 2, "entity_id": "light.lounge", "reason": "override"})
+    _freeze(engine, t + timedelta(seconds=3))
+    await engine.tick()
+    sent = _sent(fake_ha)
+    assert ("lutron_scene_fade", "stop", None, {"entity_id": sorted(LIGHTS)}) in sent
+    assert OFF not in sent and engine.presence.state == "in_use" and engine.hold.active
+
+
+async def test_mode_starting_with_someone_in_a_dark_building_lights_it(engine, fake_ha):
+    _setup(engine, fake_ha, led="on", sensor="on")
+    await engine.tick()
+    assert _sent(fake_ha) == [LOOK] and engine.presence.state == "in_use"
+
+
+async def test_a_change_during_a_tick_is_not_slept_through(engine, fake_ha):
+    _setup(engine, fake_ha)
+    real, ticks = engine.tick, []
+
+    async def tick():
+        ticks.append(1)
+        if len(ticks) == 1:
+            engine.wake()  # a sensor changed while this tick was running
+        await real()
+
+    engine.tick = tick  # type: ignore[method-assign]
+    engine.start()
+    await asyncio.sleep(0.3)
+    await engine.stop()
+    assert 2 <= len(ticks) <= 4  # picked up at once, and no busy loop

@@ -216,6 +216,7 @@ class PresenceRuntime(BaseModel):
     by_hand: bool = False  # a manual hold was active when the fade-off began
     led_confirmed: bool = False  # the off scene's LED has been seen on since the building emptied
     sensor_down: bool = False
+    lit: bool = False  # in use: the off scene's LED has been seen dark, so something really is on
     fade_ends: str | None = None
     snapshot: dict[str, int | str] = Field(default_factory=dict)  # light -> brightness 0-255, switch -> on/off
     touched: list[str] = Field(default_factory=list)  # lights changed by hand during the fade-off
