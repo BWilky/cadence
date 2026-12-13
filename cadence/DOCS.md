@@ -194,6 +194,48 @@ levels and the keypad LED lights.
   next variant change or chapter start.
 - **Settings → Lighting fades** turns this off.
 
+### Run only when occupied
+
+A template can switch its days to **run only when occupied** (Templates → the template → *Run only
+when occupied*). On such a day the lights are off while the building is empty, and the chapters
+only decide *which* look comes up when someone is there:
+
+- **Empty.** The off scene is in force. Chapter starts and sky changes send nothing.
+- **Someone arrives.** The current chapter's look comes up within seconds: the scene is fired
+  directly, never with the chapter's slow fade. Variants that ask for motion match for as long as
+  the building is in use.
+- **In use.** Chapter starts and sky changes behave as on any other day, slow fade included. Every
+  time the sensor goes quiet the timeout starts again.
+- **Quiet for the timeout.** Everything fades to the off scene over the fade-off time (through
+  Lutron Scene Fade when the off scene is a Lutron keypad scene; otherwise the scene simply fires).
+  Movement during the fade brings the light straight back. A light changed by hand during the fade
+  stops it: that light stays as it was set and the others return to where they were.
+
+Settings on the template:
+
+| Setting | What it does |
+|---|---|
+| Sensor | An entity or a sensor group. Any activity counts for the whole building. |
+| Timeouts | One or more rows of *from HH:MM, after N minutes*. A row applies until the next row's start; the last one runs past midnight. The row for the current time is the one that counts. |
+| Off scene | A Cadence scene that turns everything off. Give it the keypad LED of its button. |
+| Fade off over | Minutes for the fade to off. Under a minute, the off scene fires directly. |
+
+Things worth knowing:
+
+- It runs around the clock. The weekly auto schedule does not apply to these days; **Auto off for
+  today** and a day plan set to *auto off* or to its own windows still do.
+- Lights switched on by hand get the same timeout. While the building is empty, the off scene's LED
+  going dark means someone switched a light on: Cadence counts the building as in use and leaves
+  their lights alone (a manual hold) until the next chapter or until it empties again. This relies
+  on the LED being lit only when every light on that button is off; if it never lights, Cadence
+  falls back to the sensor alone.
+- While the building is empty or fading off, keypad LED changes never start a manual hold.
+- If every sensor is unavailable, the lights are not faded off, and the Activity log says so.
+- A day you refine in the Planner keeps the mode (it is copied onto the day with its chapters); the
+  day pane has a switch to turn it off for that date.
+- The tablet, the Now page and `sensor.cadence_status` (attribute `presence`) show *Empty · lights
+  off*, *In use · off at 3:42 pm* or *Fading off · 6 min left*.
+
 ### Manual hold
 
 A keypad LED changing when Cadence didn't expect it (outside the grace window that covers each

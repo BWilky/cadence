@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.7.0
+
+- **Run only when occupied**, a new mode on a template. On its days the lights are off while the
+  building is empty; the current chapter's look comes up within seconds when a sensor (or sensor
+  group) sees someone; and once it has been quiet for a timeout that depends on the time of day,
+  everything fades to an off scene over a set time. Movement during that fade brings the light
+  straight back, and a light changed by hand stops it. Lights switched on by hand in an empty
+  building get the same timeout, so the mode doubles as an occupancy shutoff. It runs around the
+  clock regardless of the weekly auto schedule. The tablet, the Now page, the Activity log and
+  `sensor.cadence_status` show *Empty*, *In use · off at …* or *Fading off*. Days refined in the
+  Planner keep the mode, with a switch to turn it off for that date. See *Run only when occupied*
+  in the documentation.
+
 ## 0.6.0
 
 - Lutron keypad scenes fade over each chapter's **Fade (min)**. With the
