@@ -418,3 +418,62 @@ async def test_dry_run_sends_nothing(engine, fake_ha):
     assert engine.presence.state == "empty"
     assert fake_ha.calls == []
     await asyncio.sleep(0)
+
+
+# ----------------------------------------------------------------------------- days of their own, status
+async def test_detached_day_keeps_the_mode(engine, fake_ha):
+    _setup(engine, fake_ha)
+    plan = engine.detach_day(NINE.date())
+    assert plan.presence and plan.presence.enabled and plan.presence.off_scene_id == "all_off"
+    await engine.tick()
+    assert engine.presence.state == "empty" and _sent(fake_ha) == []
+    plan.presence.enabled = False  # switched off for this day only
+    engine.store.put(KIND_PLAN, plan.date, plan.model_dump())
+    await engine.tick()
+    assert engine.presence is None
+
+
+async def test_pasted_day_keeps_the_mode(engine, fake_ha):
+    _setup(engine, fake_ha)
+    (pasted,) = engine.copy_day(NINE.date(), [NINE.date() + timedelta(days=1)])
+    assert pasted.presence and pasted.presence.enabled
+
+
+async def test_reset_day_follows_template_again(engine, fake_ha):
+    _setup(engine, fake_ha)
+    engine.detach_day(NINE.date())
+    plan = engine.reset_day(NINE.date())
+    assert plan is None or plan.presence is None
+
+
+async def test_status_reports_presence(engine, fake_ha):
+    await _in_use_then_quiet(engine, fake_ha)
+    _freeze(engine, NINE + timedelta(minutes=10))
+    await engine.tick()
+    pr = engine.last_status.presence
+    assert pr["state"] == "in_use" and pr["active"] is False and pr["timeout_minutes"] == 60
+    assert pr["off_at"] == (NINE + timedelta(minutes=60)).isoformat()
+    assert engine.last_status.motion["active"] is True
+    _freeze(engine, NINE + timedelta(minutes=61))
+    await engine.tick()
+    pr = engine.last_status.presence
+    assert pr["state"] == "fading_off" and pr["fade_ends_at"] and pr["off_at"] is None
+
+
+async def test_status_entity_has_presence(engine, fake_ha):
+    from cadence.engine.publish import STATUS_ENTITY
+
+    _setup(engine, fake_ha)
+    await engine.tick()
+    for _ in range(5):
+        await asyncio.sleep(0)
+    attrs = next(p for p in reversed(fake_ha.posted) if p[0] == STATUS_ENTITY)[2]
+    assert attrs["presence"]["state"] == "empty" and "last_activity" not in attrs["presence"]
+    _configure(engine, fake_ha)
+
+
+async def test_status_without_the_mode_has_no_presence(engine, fake_ha):
+    _configure(engine, fake_ha)
+    _freeze(engine, NINE)
+    await engine.tick()
+    assert engine.last_status.presence is None

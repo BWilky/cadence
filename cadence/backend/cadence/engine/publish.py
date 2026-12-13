@@ -103,6 +103,8 @@ def build_entities(
         "sky": (st.sky or {}).get("state"),
         "weather": (st.sky or {}).get("weather"),
         "motion": (st.motion or {}).get("active"),
+        # Run only when occupied. Without last_activity: it moves every tick while someone is there.
+        "presence": {k: v for k, v in st.presence.items() if k != "last_activity"} if st.presence else None,
         "occupied": st.occupied,
         "occupied_reason": st.occupied_reason,
         "asleep": st.asleep,

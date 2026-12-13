@@ -1015,6 +1015,7 @@ class Engine:
         self.last_status.occupied_reason = occupied_reason  # type: ignore[assignment]
         self.last_status.carry_over = carry_over
         self.last_status.chapter_hold = self.active_hold
+        self.last_status.presence = self._presence_status(pcfg, s, now) if presence else None
         self.emit({"type": "status", "status": self.last_status.model_dump()})
         self._publish(day, s, plan)
 
@@ -1377,6 +1378,28 @@ class Engine:
         self._persist_runtime()
         self.wake()
 
+    def _presence_status(self, cfg: PresenceConfig, s: Settings, now: datetime) -> dict:
+        p = self.presence
+        assert p
+        active = self._sensor_state(cfg.sensor, s) == "on"
+        limit = timeout_minutes(cfg.timeouts, now.time())
+        off_at = None
+        if p.state == "in_use" and not active and not p.sensor_down:
+            off_at = (datetime.fromisoformat(p.last_activity) + timedelta(minutes=limit)).isoformat()
+        return {
+            "state": p.state,
+            "since": p.since,
+            "last_activity": p.last_activity,
+            "active": active,  # someone is on the sensors right now
+            "timeout_minutes": limit,
+            "off_at": off_at,  # when the fade-off starts if it stays quiet
+            "fade_ends_at": p.fade_ends if p.state == "fading_off" else None,
+            "by_hand": self.hold.active if p.state == "in_use" else p.by_hand,
+            "sensor": self._sensor_label(cfg.sensor, s),
+            "sensor_down": p.sensor_down,
+            "cause": p.cause,
+        }
+
     async def _presence_end(self, why: str) -> None:
         p = self.presence
         if p and p.state == "fading_off":
@@ -1637,6 +1660,8 @@ class Engine:
                 plan.occupied = True  # refining a day that runs nothing: it now counts as occupied
                 self.store.put(KIND_PLAN, plan.date, plan.model_dump())
             chapters, keep = self._snapshot_chapters(day, plan)
+            tmpl = self._template_for(day)
+            plan.presence = tmpl.presence.model_copy(deep=True) if tmpl and tmpl.presence else None
             plan.chapters = chapters
             plan.chapter_overrides = keep
             plan.extra_chapters = []
@@ -1655,6 +1680,7 @@ class Engine:
         plan.extra_chapters = []
         plan.chapter_overrides = []
         plan.decision = None
+        plan.presence = None
         if self._plan_is_empty(plan):
             self.store.delete(KIND_PLAN, plan.date)
             plan = None
@@ -1682,6 +1708,8 @@ class Engine:
         and forced occupied; their notes and any explicit template choice are left alone."""
         src_plan = self.plan(source)
         chapters, keep = self._snapshot_chapters(source, src_plan)
+        src_tmpl = self._template_for(source)
+        src_presence = src_plan.presence if src_plan and src_plan.chapters is not None else (src_tmpl.presence if src_tmpl else None)
         out: list[DayPlan] = []
         for t in targets:
             if t == source:
@@ -1690,6 +1718,7 @@ class Engine:
             plan.chapters = [c.model_copy(deep=True) for c in chapters]
             plan.chapter_overrides = [o.model_copy() for o in keep]
             plan.extra_chapters = []
+            plan.presence = src_presence.model_copy(deep=True) if src_presence else None
             plan.occupied = True
             if src_plan:
                 plan.auto = src_plan.auto
