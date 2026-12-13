@@ -8,6 +8,7 @@ import logging
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from functools import partial
 from typing import Any
 
 from ..ha.client import HAClient
@@ -15,6 +16,10 @@ from ..models import CadenceScene, HAAction, MusicAction
 from ..store import Store
 
 log = logging.getLogger(__name__)
+
+# Hears how a scene's music action went once it has run: (where, action, error or None).
+# `where` is "<scene id>#<position in the scene's music>", which tells two actions on one player apart.
+MusicResult = Callable[[str, MusicAction, "str | None"], Any]
 
 LUTRON_FADE = "lutron_scene_fade"  # github.com/BWilky/lutron_scene_fade
 LUTRON_FADE_FINISHED = f"{LUTRON_FADE}_finished"
@@ -53,26 +58,38 @@ class Executor:
         self.emit({"type": "log", "entry": entry})
 
     async def call(self, domain: str, service: str, target: dict | None = None, data: dict | None = None) -> bool:
+        return await self.call_error(domain, service, target, data) is None
+
+    async def call_error(self, domain: str, service: str, target: dict | None = None, data: dict | None = None) -> str | None:
+        """Call a service. None when it worked (or would have, in a dry run), else what Home Assistant answered."""
         desc = f"{domain}.{service} {target or ''} {data or ''}".strip()
         if self.is_dry_run():
             self._log("info", f"DRY RUN — would call {desc}", {"domain": domain, "service": service, "target": target, "data": data})
-            return True
+            return None
         try:
             await self.ha.call_service(domain, service, target=target, data=data)
             self._log("info", f"called {desc}", {"domain": domain, "service": service, "target": target, "data": data})
-            return True
+            return None
         except Exception as exc:  # noqa: BLE001
             self._log("error", f"failed {desc}: {exc}", {"domain": domain, "service": service, "error": str(exc)})
-            return False
+            return str(exc) or type(exc).__name__
 
     # ------------------------------------------------------------------ scenes
     async def apply_scene(
-        self, scene: CadenceScene, *, entering_chapter: bool, music_only_on_entry: bool, fade_seconds: float = 0.0, skip_music: bool = False
+        self,
+        scene: CadenceScene,
+        *,
+        entering_chapter: bool,
+        music_only_on_entry: bool,
+        fade_seconds: float = 0.0,
+        skip_music: bool = False,
+        on_music: MusicResult | None = None,
     ) -> list[str]:
         """Fire every HA scene + action in a Cadence Scene. Returns the LED entities expected to light.
 
         With `fade_seconds`, Lutron keypad scenes are faded over that time by the Lutron Scene Fade
-        integration; every other scene (and every scene when the integration is missing) fires as usual."""
+        integration; every other scene (and every scene when the integration is missing) fires as usual.
+        Music runs in the background; `on_music` hears how each action went once it has run."""
         leds: list[str] = []
         for link in scene.ha_scenes:
             if not (fade_seconds >= MIN_LUTRON_FADE_S and await self.fade_lutron_scene(link.entity_id, fade_seconds)):
@@ -82,10 +99,10 @@ class Executor:
                 leds.append(link.led_entity)
         for extra in scene.extra_actions:
             await self.run_extra(extra)
-        for m in [] if skip_music else scene.music:
+        for i, m in enumerate([] if skip_music else scene.music):
             if not entering_chapter and music_only_on_entry and m.kind in ("play_playlist", "play", "pause", "stop"):
                 continue
-            self.schedule_music(m)
+            self.schedule_music(m, partial(on_music, f"{scene.id}#{i}") if on_music else None)
         return leds
 
     # ------------------------------------------------------------------ slow Lutron fades
@@ -188,25 +205,44 @@ class Executor:
         await self.call(action.domain, action.service, target=action.target, data=action.data)
 
     # ------------------------------------------------------------------ music
-    def schedule_music(self, m: MusicAction) -> None:
+    def schedule_music(self, m: MusicAction, on_result: Callable[[MusicAction, str | None], Any] | None = None) -> None:
         if m.delay_seconds and m.delay_seconds > 0:
-            t = asyncio.create_task(self._delayed_music(m))
+            t = asyncio.create_task(self._delayed_music(m, on_result))
             self._delayed.add(t)
             t.add_done_callback(self._delayed.discard)
         else:
-            asyncio.create_task(self.run_music(m))
+            self._spawn(self._reported_music(m, on_result))
 
-    async def _delayed_music(self, m: MusicAction) -> None:
+    async def _delayed_music(self, m: MusicAction, on_result: Callable[[MusicAction, str | None], Any] | None = None) -> None:
         await asyncio.sleep(m.delay_seconds)
-        await self.run_music(m)
+        await self._reported_music(m, on_result)
 
-    async def run_music(self, m: MusicAction) -> None:
+    async def _reported_music(self, m: MusicAction, on_result: Callable[[MusicAction, str | None], Any] | None) -> None:
+        dry = self.is_dry_run()  # nothing is sent then, so there is nothing to report
+        error = await self.run_music(m)
+        if on_result and not dry:
+            try:
+                on_result(m, error)
+            except Exception:  # noqa: BLE001 — the music has run; a listener must not turn that into a lost task
+                log.exception("could not note how a music action went")
+
+    async def run_music(self, m: MusicAction) -> str | None:
+        """Run one music action. None when Home Assistant took it, else its first error.
+        A fade reports only the jump to zero it may start with: its steps are sent quietly.
+        A playlist reports whether it started, not whether shuffle could be set first."""
+        errors: list[str] = []
+
+        async def call(domain: str, service: str, target: dict | None = None, data: dict | None = None) -> None:
+            error = await self.call_error(domain, service, target, data)
+            if error:
+                errors.append(error)
+
         eid = m.entity_id
         tgt = {"entity_id": eid}
         if m.kind == "volume_fade":
             start = 0.0 if m.from_zero else m.from_volume
             if m.from_zero:
-                await self.call("media_player", "volume_set", tgt, {"volume_level": 0.0})
+                await call("media_player", "volume_set", tgt, {"volume_level": 0.0})
             self.start_fade(eid, start, m.volume if m.volume is not None else 0.0, m.minutes or 0)
         elif m.kind == "spotify_context":
             data: dict[str, Any] = {"entity_id": eid, "context_uri": m.media_content_id}
@@ -215,16 +251,16 @@ class Executor:
             if m.shuffle is not None:
                 data["shuffle"] = m.shuffle
             # SpotifyPlus services take entity_id as a data field rather than a target.
-            await self.call("spotifyplus", "player_media_play_context", None, data)
+            await call("spotifyplus", "player_media_play_context", None, data)
         elif m.kind == "volume_set":
             self.cancel_fade(eid)
-            await self.call("media_player", "volume_set", tgt, {"volume_level": m.volume if m.volume is not None else 0.0})
+            await call("media_player", "volume_set", tgt, {"volume_level": m.volume if m.volume is not None else 0.0})
         elif m.kind == "mute":
-            await self.call("media_player", "volume_mute", tgt, {"is_volume_muted": True})
+            await call("media_player", "volume_mute", tgt, {"is_volume_muted": True})
         elif m.kind == "unmute":
-            await self.call("media_player", "volume_mute", tgt, {"is_volume_muted": False})
+            await call("media_player", "volume_mute", tgt, {"is_volume_muted": False})
         elif m.kind == "source":
-            await self.call("media_player", "select_source", tgt, {"source": m.source})
+            await call("media_player", "select_source", tgt, {"source": m.source})
         elif m.kind == "play_playlist":
             data: dict[str, Any] = {
                 "media_content_id": m.media_content_id,
@@ -234,16 +270,17 @@ class Executor:
                 data["enqueue"] = m.enqueue
             if m.shuffle is not None:
                 await self.call("media_player", "shuffle_set", tgt, {"shuffle": m.shuffle})
-            await self.call("media_player", "play_media", tgt, data)
+            await call("media_player", "play_media", tgt, data)
         elif m.kind == "play":
-            await self.call("media_player", "media_play", tgt)
+            await call("media_player", "media_play", tgt)
         elif m.kind == "pause":
-            await self.call("media_player", "media_pause", tgt)
+            await call("media_player", "media_pause", tgt)
         elif m.kind == "stop":
-            await self.call("media_player", "media_stop", tgt)
+            await call("media_player", "media_stop", tgt)
         elif m.kind == "service" and m.service:
             domain, _, service = m.service.partition(".")
-            await self.call(domain, service, tgt, m.data)
+            await call(domain, service, tgt, m.data)
+        return errors[0] if errors else None
 
     def start_fade(self, entity_id: str, from_vol: float | None, to_vol: float, minutes: float) -> None:
         self.cancel_fade(entity_id)

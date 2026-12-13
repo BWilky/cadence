@@ -26,6 +26,9 @@ class FakeHA:
         self.lutron_scenes: dict[str, list[str]] = {}
         self.lutron_at_level: set[str] = set()  # scenes whose lights are already there: nothing to fade
         self.queries: list[tuple] = []  # read-only response calls, kept apart from `calls`
+        # (domain, service) -> the error Home Assistant answers with, or a function of (target, data) giving
+        # the error or None (it may be async, to answer late)
+        self.failing: dict[tuple[str, str], object] = {}
         self._job_ids = 0
         self._listeners = []
         self._conn = []
@@ -45,6 +48,13 @@ class FakeHA:
         self.posted.append((entity_id, state, attributes or {}))
 
     async def call_service(self, domain, service, *, target=None, data=None, return_response=False):
+        refusal = self.failing.get((domain, service))
+        if callable(refusal):
+            refusal = refusal(target, data)
+            if asyncio.iscoroutine(refusal):
+                refusal = await refusal
+        if refusal:
+            raise RuntimeError(refusal)
         if domain == "lutron_scene_fade":
             scene = (data or {}).get("scene")
             if service in ("get_scene", "fade_to_scene") and scene not in self.lutron_scenes:

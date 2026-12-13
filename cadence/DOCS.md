@@ -309,12 +309,20 @@ start music, what plays and how the zones fade:
 | `volume` | `volume_fade`, `volume_set` | Target level, 0 to 1 |
 | `from_volume`, `from_zero`, `minutes` | `volume_fade` | Where the fade starts and how long it takes |
 | `source` | `source` | The source selected |
+| `failed`, `error` | an action Home Assistant refused | `true`, and what Home Assistant answered (cut to 200 characters) |
 
 A key appears only when it is set. For the chapter running now the list is the music of the
 variant Cadence applied (or would apply, while auto mode is off or the building is empty); for
 the other chapters, of the variant they are most likely to run.
+`failed` appears on today's row of the chapter that ran the action, once it has run, and goes
+when that action works on a later try: the chapter is applied again, or changes variant (which
+runs zone actions again, and playlist starts only on chapters set to restart music then). It says
+Home Assistant refused the call; it cannot tell whether a call that was accepted is audible. A
+playlist is reported on whether it started, not on whether shuffle could be set. A fade is
+reported only on the jump to zero it may begin with, not on its steps. Nothing is reported in a
+dry run, or for a chapter still running from the day before.
 Should a day ever carry so much music that the attributes near the 16 kB the recorder keeps,
-cover art is left out first, then `music` itself.
+`error` is left out first, then cover art, then `music` itself.
 
 Automations can drive Cadence with the `cadence_command` event (or the script):
 

@@ -11,6 +11,7 @@ import math
 import time
 from collections.abc import Callable
 from datetime import date, datetime, timedelta
+from functools import partial
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -26,6 +27,7 @@ from ..models import (
     DayView,
     EngineStatus,
     ManualHold,
+    MusicAction,
     PresenceConfig,
     PresenceRuntime,
     ResolvedChapter,
@@ -62,6 +64,7 @@ KIND_SCENE = "scene"
 KIND_TEMPLATE = "template"
 KIND_PLAN = "plan"
 KIND_RUNTIME = "runtime"
+MAX_MUSIC_ERROR = 200  # characters of a refused music action's error kept for the status entity
 
 
 class Engine:
@@ -89,6 +92,10 @@ class Engine:
         self.auto_override_date: str | None = rt.get("auto_override_date")
         self.triggered: dict[str, str] = rt.get("triggered", {})  # "date|chapter_id" -> ISO start
         self.released: dict[str, str] = rt.get("released", {})  # "date|chapter_id" -> ISO time a chapter hold let go
+        # Music actions Home Assistant refused: "date|chapter_id" -> {_music_ref(action): error}
+        self.music_failed: dict[str, dict[str, str]] = rt.get("music_failed") or {}
+        self._music_tries = 0  # counts chapter applies, to tell an old try's late answer from a newer one's
+        self._music_heard: dict[tuple[str, str], int] = {}  # (chapter key, action) -> the try last heard from
         # Run only when occupied: where the building is (empty / in use / fading off). None while the mode is off.
         self.presence: PresenceRuntime | None = PresenceRuntime(**rt["presence"]) if rt.get("presence") else None
         self._presence_members: set[str] = set()
@@ -140,6 +147,7 @@ class Engine:
                 "auto_override_date": self.auto_override_date,
                 "triggered": self.triggered,
                 "released": self.released,
+                "music_failed": self.music_failed,
                 "presence": self.presence.model_dump() if self.presence else None,
             },
         )
@@ -259,9 +267,10 @@ class Engine:
             sc = scenes.get(sid)
             if not sc:
                 continue
-            for m in sc.music:
+            for i, m in enumerate(sc.music):
                 d = m.model_dump(exclude_none=True)
                 d["scene"] = sc.name
+                d["ref"] = f"{sid}#{i}"  # where it sits, as Executor.apply_scene reports it
                 out.append(d)
         return out
 
@@ -736,6 +745,7 @@ class Engine:
         keep = {day.isoformat(), add_days(day, -1).isoformat()}
         self.triggered = {k: v for k, v in self.triggered.items() if k.split("|")[0] in keep}
         self.released = {k: v for k, v in self.released.items() if k.split("|")[0] in keep}
+        self.music_failed = {k: v for k, v in self.music_failed.items() if k.split("|")[0] in keep}
 
     # ------------------------------------------------------------------ sensor references
     def _sensor_state(self, ref: str | None, s: Settings | None = None) -> str | None:
@@ -1086,6 +1096,7 @@ class Engine:
             shown_key = have.get("variant_key") if is_applied else vkey
             shown = next((v for v in chapter_obj.variants if v.key == shown_key), None) or variant
             current.music = self._variant_music(shown, self.scenes())
+        self._mark_failed_music(day, chapters)
 
         self.last_status = self._build_status(
             now, s, day, tmpl, current, chapter_obj, variant, nxt, chapters, motion, motion_entity, asleep, occupied, auto_active, auto_reason
@@ -1224,6 +1235,9 @@ class Engine:
         if fade_seconds_override is not None:  # a template swap says how fast it wants the change
             fade_seconds = fade_seconds_override if s.lutron_fade else 0.0
         await self.exec.stop_lutron_fades()
+        applied_on = resolved.start[:10] if resolved.start else self.now().date().isoformat()
+        self._music_tries += 1
+        heard = partial(self._music_result, f"{applied_on}|{chapter.id}", self._music_tries)
         for sc in chosen:
             leds = await self.exec.apply_scene(
                 sc,
@@ -1231,13 +1245,14 @@ class Engine:
                 music_only_on_entry=chapter.music_only_on_entry,
                 fade_seconds=fade_seconds,
                 skip_music=skip_music,
+                on_music=heard,
             )
             new_leds.update(leds)
         self._expect_leds(new_leds, until)
         music_ran = not skip_music and (entering_chapter or not chapter.music_only_on_entry) and any(c.music for c in chosen)
         playing = [c.id for c in chosen] if music_ran else self._playing()
         self.applied = {
-            "date": resolved.start[:10] if resolved.start else self.now().date().isoformat(),
+            "date": applied_on,
             "chapter_id": chapter.id,
             "variant_key": variant.key if variant else None,
             "at": self.now().isoformat(),
@@ -1245,6 +1260,49 @@ class Engine:
             "music_scenes": playing,
         }
         self._persist_runtime()
+
+    @staticmethod
+    def _music_ref(where: str, kind: str, entity_id: str) -> str:
+        """One music action of a scene: its place in the scene, plus what it is, so that a mark does not move
+        to another action when the scene is edited during the day."""
+        return f"{where}|{kind}|{entity_id}"
+
+    def _music_result(self, key: str, attempt: int, where: str, m: MusicAction, error: str | None) -> None:
+        """A chapter's music action has run. Remember a refusal for the timeline; forget it once the action works."""
+        mk = self._music_ref(where, m.kind, m.entity_id)
+        if attempt < self._music_heard.get((key, mk), 0):
+            return  # an older try answering late (a call can hang for a minute): the newer answer stands
+        self._music_heard[(key, mk)] = attempt
+        failed = self.music_failed.get(key, {})
+        if error:
+            error = error if len(error) <= MAX_MUSIC_ERROR else error[: MAX_MUSIC_ERROR - 1] + "…"
+            if failed.get(mk) == error:
+                return
+            failed[mk] = error
+            self.music_failed[key] = failed
+        elif mk in failed:
+            del failed[mk]
+            if not failed:
+                self.music_failed.pop(key, None)
+        else:
+            return
+        self._persist_runtime()
+        self.wake()  # the status entity should say so now, not at the next tick
+
+    def _mark_failed_music(self, day: date, chapters: list[ResolvedChapter]) -> None:
+        """Put `failed` and `error` on the music actions of today's rows that Home Assistant refused."""
+        keep = {day.isoformat(), add_days(day, -1).isoformat()}
+        if any(k.split("|")[0] not in keep for k in self.music_failed):
+            self._prune_runtime(day)
+            self._music_heard = {k: v for k, v in self._music_heard.items() if k[0].split("|")[0] in keep}
+            self._persist_runtime()
+        for r in chapters:
+            failed = self.music_failed.get(f"{day.isoformat()}|{r.chapter_id}")
+            for m in r.music if failed else []:
+                error = failed.get(self._music_ref(m.get("ref", ""), m.get("kind", ""), m.get("entity_id", "")))
+                if error:
+                    m["failed"] = True
+                    m["error"] = error
 
     def _expect_leds(self, new_leds: set[str], until: float) -> None:
         """Our LEDs should light; LEDs of scenes we're leaving should go dark."""

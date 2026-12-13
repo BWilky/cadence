@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.8.3
+
+- **Music that did not start is marked.** When Home Assistant refuses one of a chapter's music
+  actions (a playlist that cannot start, a zone level that cannot be set), that action carries
+  `failed: true` and the `error` on the chapter's row of `sensor.cadence_status` → `timeline`, so a
+  dashboard can say the music did not start instead of showing it as playing. The mark goes when
+  the action works on a later try, and it is kept through a restart for the rest of the day.
+  See the entity table in the documentation for what is and is not reported.
+
 ## 0.8.2
 
 - **Chapter music on the status entity.** Every row of `sensor.cadence_status` → `timeline` now

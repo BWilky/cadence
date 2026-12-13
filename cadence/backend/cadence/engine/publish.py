@@ -53,7 +53,8 @@ _MUSIC_KEYS: tuple[tuple[str, tuple[str, ...]], ...] = (
 
 def music_summary(actions: list[dict]) -> list[dict]:
     """A chapter's music actions for the timeline: kind and player, plus only the keys that are set and
-    that the kind uses. How the action is carried out (service, data, content id, queueing) stays out."""
+    that the kind uses. How the action is carried out (service, data, content id, queueing) stays out.
+    An action Home Assistant refused when the chapter ran it carries `failed` and its `error`."""
     out = []
     for m in actions:
         kind = m.get("kind")
@@ -66,6 +67,10 @@ def music_summary(actions: list[dict]) -> list[dict]:
                 continue  # a fade from zero ignores from_volume
             if kind in kinds and v is not None:
                 row[key] = v
+        if m.get("failed"):
+            row["failed"] = True
+            if m.get("error"):
+                row["error"] = m["error"]
         out.append(row)
     return out
 
@@ -169,8 +174,10 @@ def build_entities(
         "last_command": last_command,
     }
     if _size(attrs) > MAX_ATTR_BYTES:
-        for row in timeline:
-            row["music"] = [{k: v for k, v in m.items() if k != "image"} for m in row["music"]]
+        for drop in ("error", "image"):  # why an action failed goes before the cover art; that it failed stays
+            if _size(attrs) > MAX_ATTR_BYTES:
+                for row in timeline:
+                    row["music"] = [{k: v for k, v in m.items() if k != drop} for m in row["music"]]
         if _size(attrs) > MAX_ATTR_BYTES:
             for row in timeline:
                 del row["music"]  # as on versions before music was published
