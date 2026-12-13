@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.6.0
+
+- Lutron keypad scenes fade over each chapter's **Fade (min)**. With the
+  [Lutron Scene Fade](https://github.com/BWilky/lutron_scene_fade) integration installed in Home
+  Assistant, Cadence hands it the scene at a chapter start or variant change, then fires the scene
+  itself when the fade time is up so the lights land on their exact levels and the keypad LED
+  lights. A light changed by hand during the fade is left alone; a manual hold or a new look stops
+  the fade. Looks applied by hand, fades under a minute and non-Lutron scenes fire directly, as
+  does everything when the integration is missing. **Settings → Lighting fades** turns it off.
+
 ## 0.5.4
 
 - Planner: the month popover opens leftward from the calendar button instead of running off the
