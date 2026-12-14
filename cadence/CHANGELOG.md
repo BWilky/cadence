@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.9.0
+
+- **Away mode.** For stretches when nearly everyone is gone: during an away period the building
+  runs a small Away template while it is empty, so it does not look vacant. When a sensor (or
+  sensor group) sees someone, the day's own template takes over at once on its current chapter;
+  once it has been quiet for a timeout that depends on the time of day, the building fades back to
+  wherever the Away template is by then. Periods are whole days, can be queued and ended early, and
+  run around the clock. Set it up under **Settings → Away mode**; periods can be added there, from
+  the dashboard cards, or with the new `away` command on `cadence_command`
+  (`action: add | remove | end | now`, `start`, `end` or `days`). `sensor.cadence_status` gains
+  `away`: whether it is set up, the queue, and whether the building is on the away lights, has
+  someone in it, or is fading back. *Run only when occupied* is set aside for the length of a
+  period. The Planner marks away days. See *Away mode* in the documentation; the command script
+  has new fields to pass through.
+- The dashboard cards moved to their own repository, `github.com/BWilky/cadence-card`.
+- A template change with a fade longer than the chapter's own no longer risks reading the keypad
+  LEDs that move during it as a change made by hand.
+
 ## 0.8.3
 
 - **Music that did not start is marked.** When Home Assistant refuses one of a chapter's music
