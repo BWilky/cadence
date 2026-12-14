@@ -3,6 +3,7 @@ import {
   mdiAlertCircleOutline,
   mdiBookOpenPageVariantOutline,
   mdiCalendarMonthOutline,
+  mdiCalendarRange,
   mdiClose,
   mdiCogOutline,
   mdiContentCopy,
@@ -22,13 +23,16 @@ import {
   mdiWeatherSunny,
 } from "@mdi/js";
 import { useEffect, useState } from "react";
-import { api, boot, slug, type useLive } from "../api";
-import { invalidateSensorGroups } from "../components/SensorRef";
+import { api, awayApi, boot, fmtDate, slug, todayISO, type useLive } from "../api";
+import { AWAY_ICON, awayRange } from "../components/Away";
+import { SensorRef, invalidateSensorGroups } from "../components/SensorRef";
 import { WindowsEditor } from "../components/StartEditor";
+import { TimeoutBands, timeoutsProblem } from "../components/TimeoutBands";
 import { Btn, Chip, Confirm, EntityPicker, Field, Icon, IconBtn, Loading, NumberInput, Page, Row, Section, Toggle, toast, useEntities } from "../components/ui";
-import type { SensorGroup, Settings, Template, ZoneGlow } from "../types";
+import type { AwayConfig, AwayResult, AwayStatus, SensorGroup, Settings, Template, ZoneGlow } from "../types";
 
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+const NO_AWAY: AwayConfig = { template_id: null, sensor: null, timeouts: [], fade_back_minutes: 10 };
 
 export function SettingsPage({ live }: { live: ReturnType<typeof useLive> }) {
   const [s, setS] = useState<Settings | null>(null);
@@ -51,9 +55,15 @@ export function SettingsPage({ live }: { live: ReturnType<typeof useLive> }) {
   const dirty = !!s && JSON.stringify(s) !== JSON.stringify(orig);
   const save = async () => {
     if (!s) return;
+    const problem = timeoutsProblem(s.away?.timeouts ?? []);
+    if (problem) {
+      toast(`Away mode: ${problem}`, true);
+      return;
+    }
     setSaving(true);
     try {
-      const r = await api.put<Settings>("api/settings", s);
+      const sorted = s.away ? { ...s, away: { ...s.away, timeouts: [...s.away.timeouts].sort((a, b) => a.start.localeCompare(b.start)) } } : s;
+      const r = await api.put<Settings>("api/settings", sorted);
       setS(r);
       setOrig(r);
       invalidateSensorGroups(r.sensor_groups ?? []);
@@ -97,6 +107,9 @@ export function SettingsPage({ live }: { live: ReturnType<typeof useLive> }) {
   const setZone = (i: number, patch: Partial<ZoneGlow>) => setS({ ...s, zones: s.zones.map((z, j) => (j === i ? { ...z, ...patch } : z)) });
   const addonDry = live.status?.dry_run && !s.dry_run;
   const isBool = (e: { entity_id: string }) => e.entity_id.startsWith("binary_sensor.") || e.entity_id.startsWith("input_boolean.");
+  const away = s.away ?? NO_AWAY;
+  const setAway = (patch: Partial<AwayConfig>) => setS({ ...s, away: { ...away, ...patch } });
+  const awayDirty = JSON.stringify(s.away) !== JSON.stringify(orig?.away);
 
   return (
     <Page narrow title="Settings" icon={mdiCogOutline} actions={actions}>
@@ -203,6 +216,35 @@ export function SettingsPage({ live }: { live: ReturnType<typeof useLive> }) {
             Copy Monday to every day
           </Btn>
         </div>
+      </Section>
+
+      <Section
+        icon={AWAY_ICON}
+        title="Away mode"
+        intro="For the days of an away period the building runs the Away template while it is empty. When the sensor sees someone the day's own template takes over, and the away lights fade back once it has been quiet."
+      >
+        <div className="form-grid">
+          <Field label="Away template" help="Runs while the building is empty. Keep it minimal.">
+            <select className="select sm w-full" value={away.template_id ?? ""} onChange={(e) => setAway({ template_id: e.target.value || null })}>
+              <option value="">Choose a template…</option>
+              {templates.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.name}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Sensor" help="A sensor or a sensor group (Sensor groups, below). Any activity counts as someone being there.">
+            <SensorRef value={away.sensor} onChange={(v) => setAway({ sensor: v })} />
+          </Field>
+          <Field label="Fade back over (minutes)" help="How long the change back to the away lights takes.">
+            <NumberInput value={away.fade_back_minutes} min={0} step={1} onChange={(v) => setAway({ fade_back_minutes: v ?? 0 })} />
+          </Field>
+        </div>
+        <Field label="Quiet time before the away lights return" help="Each row applies from its start time until the next row's; the last one runs past midnight.">
+          <TimeoutBands value={away.timeouts} onChange={(timeouts) => setAway({ timeouts })} minutes={60} />
+        </Field>
+        <AwayPeriods live={live.status?.away} saved={orig} unsaved={awayDirty} />
       </Section>
 
       <Section icon={mdiWeatherSunny} title="Sky" intro="Dark when the sun is below the dark elevation or lux is under the dark threshold. Above the sunny threshold is sunny; between is cloudy. Hysteresis and dwell stop it flapping.">
@@ -407,6 +449,168 @@ function SensorGroupsEditor({ groups, onChange }: { groups: SensorGroup[]; onCha
       >
         <Icon path={mdiPlus} /> Sensor group
       </button>
+    </div>
+  );
+}
+
+/** The queue of away periods. Unlike the fields above it, every change here is saved and takes effect at once. */
+function AwayPeriods({ live, saved, unsaved }: { live: AwayStatus | null | undefined; saved: Settings | null; unsaved: boolean }) {
+  const today = todayISO();
+  const [away, setAway] = useState<AwayStatus | null>(null);
+  const [start, setStart] = useState(today);
+  const [end, setEnd] = useState("");
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState<{ text: string; err: boolean } | null>(null);
+
+  // Whether Away is set up follows the saved settings: read it again after every save.
+  useEffect(() => {
+    awayApi
+      .get()
+      .then(setAway)
+      .catch((e) => setNotice({ text: (e as Error).message, err: true }));
+  }, [saved]);
+  // The engine reports the same view with its status: follow it when something really changed there
+  // (a period began or ended, someone added one from Home Assistant).
+  const liveKey = live ? JSON.stringify(live) : "";
+  useEffect(() => {
+    if (live) setAway(live);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [liveKey]);
+
+  const run = async (fn: () => Promise<AwayResult>, done?: () => void) => {
+    setBusy(true);
+    try {
+      const { ok, message, ...view } = await fn();
+      setAway(view);
+      const text = message ?? (ok ? "Done" : "Nothing changed");
+      setNotice({ text, err: !ok });
+      toast(text, !ok);
+      if (ok) done?.();
+    } catch (e) {
+      const text = (e as Error).message;
+      setNotice({ text, err: true });
+      toast(text, true);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const add = () =>
+    run(
+      () => awayApi.addPeriod(start, end, note.trim()),
+      () => {
+        setStart(today);
+        setEnd("");
+        setNote("");
+      },
+    );
+
+  const ready = !!away?.configured;
+  const valid = !!start && !!end && end >= start && end >= today;
+  const preview = !valid
+    ? null
+    : start <= today
+      ? `Away from now until the end of ${fmtDate(end)}.${away?.timeout_minutes ? ` Lights change once the building has been quiet for ${away.timeout_minutes} min.` : ""}`
+      : `Away from ${fmtDate(start)} until the end of ${fmtDate(end)}.`;
+
+  return (
+    <div className="sub">
+      <div className="sec-head">
+        <Icon path={mdiCalendarRange} />
+        <span className="t">Away periods</span>
+        <span className="count">saved at once</span>
+      </div>
+      <p className="help">Whole days, from midnight to midnight. Adding, removing or ending a period takes effect at once; the Save settings button is only for the fields above.</p>
+      {!away ? (
+        notice ? null : (
+          <Loading />
+        )
+      ) : (
+        <>
+          {!away.configured ? (
+            <div className="row">
+              <Icon path={mdiAlertCircleOutline} className="muted" />
+              <span className="text-xs">
+                Away mode is not set up yet{away.problem ? `: ${away.problem}` : ""}. Choose the template, sensor and quiet times above and save the settings; then periods can be added.
+              </span>
+            </div>
+          ) : null}
+          {away.periods.length ? (
+            <div className="rows">
+              {away.periods.map((p) => {
+                const running = !!p.current && away.active;
+                return (
+                  <Row
+                    key={p.id}
+                    compact
+                    icon={mdiCalendarRange}
+                    tone={running ? "on" : undefined}
+                    title={
+                      <span className="chips">
+                        {awayRange(p)}
+                        {running ? (
+                          <Chip sm tone="on">
+                            On now
+                          </Chip>
+                        ) : p.current ? (
+                          <Chip sm title="It starts once Cadence is driving the building: auto mode on, Home Assistant connected and Away set up">
+                            Waiting to start
+                          </Chip>
+                        ) : null}
+                      </span>
+                    }
+                    sub={p.note || undefined}
+                    right={
+                      running ? (
+                        <Confirm sm text="End away now?" disabled={busy} onYes={() => run(awayApi.end)}>
+                          End away now
+                        </Confirm>
+                      ) : (
+                        <Confirm sm text="Remove this period?" disabled={busy} onYes={() => run(() => awayApi.removePeriod(p.id))}>
+                          Remove
+                        </Confirm>
+                      )
+                    }
+                  />
+                );
+              })}
+            </div>
+          ) : (
+            <p className="help">No away period is planned.</p>
+          )}
+          <div className="fields">
+            <Field label="First day">
+              <input
+                type="date"
+                className="input sm w-40"
+                value={start}
+                min={today}
+                disabled={!ready}
+                onChange={(e) => {
+                  setStart(e.target.value);
+                  if (end && e.target.value > end) setEnd(e.target.value);
+                }}
+              />
+            </Field>
+            <Field label="Last day">
+              <input type="date" className="input sm w-40" value={end} min={start > today ? start : today} disabled={!ready} onChange={(e) => setEnd(e.target.value)} />
+            </Field>
+            <Field label="Note (optional)" className="min-w-48 flex-1">
+              <input type="text" className="input sm w-full" value={note} disabled={!ready} onChange={(e) => setNote(e.target.value)} placeholder="Why the building is empty" />
+            </Field>
+            <Btn icon={mdiPlus} disabled={!ready || !valid || busy} onClick={add}>
+              Add period
+            </Btn>
+          </div>
+          {preview && ready ? <p className="help">{preview}</p> : null}
+          {unsaved ? <p className="help">The Away fields above have unsaved changes. Periods use the saved settings.</p> : null}
+        </>
+      )}
+      {notice ? (
+        <p className="help" role="status" style={notice.err ? { color: "var(--danger)" } : undefined}>
+          {notice.text}
+        </p>
+      ) : null}
     </div>
   );
 }

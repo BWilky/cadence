@@ -1,10 +1,9 @@
-import { mdiClose, mdiMotionSensor, mdiPlus } from "@mdi/js";
+import { mdiMotionSensor } from "@mdi/js";
 import { fmtTime } from "../api";
 import type { CadenceScene, PresenceConfig, PresenceStatus } from "../types";
 import { SensorRef } from "./SensorRef";
-import { Field, IconBtn, NumberInput, Section, Toggle } from "./ui";
-
-const TIME = "input sm w-[7.5rem]";
+import { TimeoutBands, timeoutsProblem } from "./TimeoutBands";
+import { Field, NumberInput, Section, Toggle } from "./ui";
 
 /** One line for the tablet and the Now page: where the building is and what happens next. */
 export function presenceText(p: PresenceStatus): string {
@@ -24,9 +23,7 @@ export function presenceProblem(p: PresenceConfig | null | undefined): string | 
   if (!p.sensor) return "Run only when occupied needs a sensor";
   if (!p.off_scene_id) return "Run only when occupied needs an off scene";
   if (!p.timeouts.length) return "Run only when occupied needs at least one timeout";
-  if (p.timeouts.some((b) => !b.start || !(b.minutes > 0))) return "Every timeout needs a start time and minutes above zero";
-  if (new Set(p.timeouts.map((b) => b.start)).size !== p.timeouts.length) return "Two timeouts start at the same time";
-  return null;
+  return timeoutsProblem(p.timeouts);
 }
 
 const EMPTY: PresenceConfig = { enabled: true, sensor: null, timeouts: [{ start: "00:00", minutes: 30 }], off_scene_id: null, fade_off_minutes: 10 };
@@ -34,8 +31,6 @@ const EMPTY: PresenceConfig = { enabled: true, sensor: null, timeouts: [{ start:
 export function PresenceEditor(props: { value: PresenceConfig | null | undefined; onChange: (p: PresenceConfig | null) => void; scenes: CadenceScene[] }) {
   const p = props.value;
   const set = (patch: Partial<PresenceConfig>) => props.onChange({ ...(p ?? EMPTY), ...patch });
-  const bands = p?.timeouts ?? [];
-  const setBand = (i: number, patch: Partial<PresenceConfig["timeouts"][number]>) => set({ timeouts: bands.map((b, j) => (j === i ? { ...b, ...patch } : b)) });
   return (
     <Section icon={mdiMotionSensor} title="Run only when occupied">
       <Toggle
@@ -66,21 +61,7 @@ export function PresenceEditor(props: { value: PresenceConfig | null | undefined
             </Field>
           </div>
           <Field label="Quiet time before the lights fade off" help="Each row applies from its start time until the next row's; the last one runs past midnight.">
-            <div className="flex flex-col gap-1.5">
-              {bands.map((b, i) => (
-                <div key={i} className="inline-text">
-                  <span>from</span>
-                  <input type="time" className={TIME} value={b.start} onChange={(e) => setBand(i, { start: e.target.value })} />
-                  <span>after</span>
-                  <NumberInput value={b.minutes} min={1} step={5} width={80} onChange={(v) => setBand(i, { minutes: v ?? 0 })} />
-                  <span>min</span>
-                  {bands.length > 1 ? <IconBtn icon={mdiClose} size="xs" soft label="Remove" onClick={() => set({ timeouts: bands.filter((_, j) => j !== i) })} /> : null}
-                </div>
-              ))}
-              <div>
-                <IconBtn icon={mdiPlus} size="sm" soft label="Add a timeout" onClick={() => set({ timeouts: [...bands, { start: "", minutes: 30 }] })} />
-              </div>
-            </div>
+            <TimeoutBands value={p.timeouts} onChange={(timeouts) => set({ timeouts })} />
           </Field>
         </>
       ) : null}

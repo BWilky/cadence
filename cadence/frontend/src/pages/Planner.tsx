@@ -62,6 +62,8 @@ export function Planner({ live }: { live: ReturnType<typeof useLive> }) {
   const [calMonth, setCalMonth] = useState<string>(() => monthStart(today));
   const gridRef = useRef<HTMLDivElement>(null);
   const st = live.status;
+  // On the away lights the running chapter belongs to the Away template, not to today's column.
+  const onAwayLights = st?.template_kind === "away";
   const [HOUR_H, setHourH] = useState<number>(() => {
     const v = parseFloat(localStorage.getItem(HOUR_H_KEY) ?? "");
     return Number.isFinite(v) ? Math.max(HOUR_H_MIN, Math.min(HOUR_H_MAX, v)) : HOUR_H_DEFAULT;
@@ -326,6 +328,11 @@ export function Planner({ live }: { live: ReturnType<typeof useLive> }) {
                 <span className="dow">{dt.toLocaleDateString([], { weekday: "short" })}</span>
                 <span className={"num" + (quiet && !isToday ? " opacity-40" : "")}>{dt.getDate()}</span>
                 {d ? <OccDots d={d} /> : null}
+                {d?.away ? (
+                  <Chip sm tone="on" title="Away period: the Away template runs whenever the building is empty">
+                    Away
+                  </Chip>
+                ) : null}
                 {clipboard ? <input type="checkbox" className="ml-auto" checked={inPick} readOnly aria-label="Select for paste" /> : null}
               </button>
               <div
@@ -380,8 +387,8 @@ export function Planner({ live }: { live: ReturnType<typeof useLive> }) {
                 key={date}
                 view={d}
                 now={st?.now}
-                currentId={isToday ? st?.chapter?.id : null}
-                variantOf={(c) => (isToday && st?.chapter?.id === c.chapter_id ? st?.variant?.label : c.forced_variant ? c.forced_variant : null)}
+                currentId={isToday && !onAwayLights ? st?.chapter?.id : null}
+                variantOf={(c) => (isToday && !onAwayLights && st?.chapter?.id === c.chapter_id ? st?.variant?.label : c.forced_variant ? c.forced_variant : null)}
                 onChapter={(c) => {
                   setFocusChapter(c.chapter_id);
                   setOpen(date);
@@ -679,6 +686,7 @@ function DayPane(props: { view: DayView; templates: Template[]; scenes: CadenceS
             }
           >
             <p className="help">{runsHelp}</p>
+            {view.away ? <p className="help">Away period: the Away template runs whenever the building is empty. Someone arriving gets this day's template.</p> : null}
             {view.conflicts.length ? (
               <p className="help" style={{ color: "var(--warn)" }}>
                 Also matched: {view.conflicts.map((c) => c.rule_name).join(", ")}. The first rule in the list wins; reorder them under Templates → Rules.

@@ -236,6 +236,60 @@ Things worth knowing:
 - The tablet, the Now page and `sensor.cadence_status` (attribute `presence`) show *Empty · lights
   off*, *In use · off at 3:42 pm* or *Fading off · 6 min left*.
 
+### Away mode
+
+For stretches when nearly everyone is gone. During an **away period** the building runs a small
+**Away template** (a few lights, different by day and by night) so it does not look empty, and
+still looks after anyone who does come in:
+
+- **Empty.** The Away template runs like any template: its chapters start on the clock or with the
+  sun, its variants follow the sky, its slow fades apply.
+- **Someone arrives.** The day's own template takes over at once, on the chapter it would be running
+  right now. The look is fired directly, never with the chapter's slow fade. From then on the building
+  behaves as on any other day: chapters change, holds work, variants that ask for motion match.
+- **Quiet for the timeout.** The building fades back to the Away template, on whatever chapter that is
+  in by then, over the fade-back time. Movement during the fade brings the day's look straight back.
+
+Set it up once under **Settings → Away mode**:
+
+| Setting | What it does |
+|---|---|
+| Away template | The template that runs while the building is empty. Build it like any other: a daytime chapter, an evening chapter that starts at sunset, a night chapter that turns everything off. |
+| Sensor | An entity or a sensor group. Any activity counts for the whole building. |
+| Quiet time | One or more rows of *from HH:MM, after N minutes*, as for *Run only when occupied*. The row for the current time is the one that counts. |
+| Fade back over | Minutes for the change back to the away lights. Under a minute the scenes simply fire. Also used when a period starts or ends in an empty building. |
+
+Then add **away periods**, in the same place or from the dashboard cards. A period is whole days: it
+starts at 00:00 on its first day (or right away, when that is today) and ends at midnight after its
+last. Periods can be queued; ones that overlap or follow each other directly are joined. A period can
+be ended early, and a queued one removed.
+
+Things worth knowing:
+
+- **Starting with people in the building changes nothing yet.** That counts as a visit: the away lights
+  come up once it has been quiet for the timeout. **Away lights now** (the `now` action) is for whoever
+  is last out: the lights start fading to the away look and the sensors are ignored for the fade-back
+  time (at least five minutes).
+- **A visit never ends a period.** Only its last day, or someone ending it, does.
+- **When a period ends** the building fades to the day's own template. On a day that *runs only when
+  occupied* nothing is brought up for an empty building: its own timeout takes the away lights off.
+- **It runs around the clock**, whatever the weekly auto schedule says. **Auto off for today** and a
+  day plan set to *auto off* or to its own windows still win.
+- ***Run only when occupied* is set aside** for the length of a period: Away decides what the empty
+  building looks like, and its quiet times are the ones that count.
+- **A hand-picked template, a rule or a day's own chapters** inside a period decide what a visitor gets
+  on that day. The away lights still return whenever the building is quiet; the app and the
+  `template` command say so when you set one.
+- **A keypad button pressed on away lights** is an ordinary manual hold until the next chapter. It does
+  not count as a visit. Someone arriving, or the building going back to away lights, ends a hold.
+- **If the sensor is unavailable** during a visit the building stays as it is, and the Activity log
+  says so.
+- **Music** is not touched by Away itself. If the day's template starts music during a visit and the
+  Away template should silence it, give an Away scene a pause or volume action.
+- **A restart** of the add-on keeps the period and where it stands.
+- The Planner marks the days of a period *Away*; the columns keep showing each day's own template,
+  which is what a visitor gets.
+
 ### Manual hold
 
 A keypad LED changing when Cadence didn't expect it (outside the grace window that covers each
@@ -280,18 +334,18 @@ by `#/tablet`, or set Fully Kiosk's start URL to it.
 
 ## Dashboard card
 
-`card/cadence-card.js` in the repository is a Lovelace card for phones and tablets: a tile for
-any dashboard, and a sheet (phones) or dialog (tablets) showing auto mode, the current chapter,
-today's ribbon with the auto-mode band, and controls for auto mode, hold and chapters. Open it
-from the tile, from any button that navigates to `#cadence`, or let it pop up on its own when
-auto mode changes or someone takes over by hand. Installation, options and the
-`script.cadence_command` script it uses are in [`card/README.md`](https://github.com/bwilky/cadence/blob/main/card/README.md).
+The dashboard cards live in their own repository,
+[`cadence-card`](https://github.com/BWilky/cadence-card): **cadence-card**, a tile for any dashboard
+with a sheet (phones) or dialog (tablets) showing auto mode, the current chapter, today's ribbon,
+away mode, and controls for all of them; and **station-cadence-view**, a phone view that wraps a
+dashboard's light zones and swaps the layout with auto mode. Installation, options and the
+`script.cadence_command` script they use are in that repository's README.
 
 Cadence publishes two entities for it, and for your own automations:
 
 | Entity | State | Useful attributes |
 | --- | --- | --- |
-| `sensor.cadence_status` | `auto`, `hold`, `off` or `idle` | `auto_active`, `auto_reason`, `auto_override`, `chapter`, `variant`, `next`, `hold`, `timeline`, `auto_windows`, `dry_run`, `template`, `template_id`, `templates`, `day_detached`, `last_command` |
+| `sensor.cadence_status` | `auto`, `hold`, `off` or `idle` | `auto_active`, `auto_reason`, `auto_override`, `chapter`, `variant`, `next`, `hold`, `timeline`, `auto_windows`, `dry_run`, `template`, `template_id`, `templates`, `day_detached`, `presence`, `away`, `last_command` |
 | `sensor.cadence_chapter` | current chapter name, or `none` | `variant`, `since`, `next`, `next_at`, `template`, `template_id` |
 
 They are state-only entities: they are not in the entity registry, so they cannot be renamed,
@@ -329,7 +383,7 @@ Automations can drive Cadence with the `cadence_command` event (or the script):
 ```yaml
 action: script.cadence_command
 data:
-  command: auto      # auto | resume | apply | template | recompute | show
+  command: auto      # auto | resume | apply | template | away | recompute | show
   mode: "off"        # auto: on | off | schedule
 ```
 
@@ -378,6 +432,53 @@ someone being there, so the usual timeout starts and the lights fade off if nobo
 `templates` on `sensor.cadence_status` lists every template (`id`, `name`, `color`, `description`,
 `default`) for a picker, `template_id` is the one today runs (`null` on a day with its own
 chapters), and `day_detached` says when to ask before sending `replace_own`.
+
+### Away periods from Home Assistant
+
+The `away` command adds, removes and ends away periods (see *Away mode* above for what a period does):
+
+```yaml
+action: script.cadence_command
+data:
+  command: away
+  days: 3            # today and the two days after it
+```
+
+| Field | Values | Default | Meaning |
+| --- | --- | --- | --- |
+| `action` | `add`, `remove`, `end`, `now` | `add` | `end` ends the period that is running; queued ones stay. `now` goes to the away lights at once, during a visit. |
+| `start` | `YYYY-MM-DD` | today | First day of the period (`add`). |
+| `end` or `until` | `YYYY-MM-DD` | | Last day of the period (`add`). A date and time is cut to its date. |
+| `days` | 1 or more | | Instead of `end`: the number of days, the first one included. |
+| `note` | text | | Kept with the period and shown in the queue. |
+| `period_id` | id | | The queued period to `remove`, from `away.periods`. |
+
+`away` on `sensor.cadence_status` is what a dashboard needs. It is always there:
+
+| Key | When | Meaning |
+| --- | --- | --- |
+| `configured`, `problem` | always | Whether Away is set up, and what is missing when it is not |
+| `active`, `state` | always | Whether a period is running, and where it stands: `away` (the away lights), `visit` (someone is there) or `returning` (fading back) |
+| `periods` | always | The queue, soonest first: `id`, `start`, `end`, `note`, `current` |
+| `template`, `template_id`, `sensor`, `timeout_minutes`, `fade_back_minutes` | set up | The Away template and the settings that apply right now |
+| `period`, `until`, `since` | running | The period, the moment it ends, and when the current state began |
+| `normal_template`, `normal_template_id`, `normal_template_kind` | running | What someone walking in gets today, and how it was chosen (as `template_kind` outside a period) |
+| `sensor_active`, `sensor_down`, `cause` | running | Whether someone is on the sensors now, and which sensor started the visit |
+| `back_at` | a visit gone quiet | When the fade back to the away lights starts |
+| `fade_ends_at` | returning | When the away lights are fully back |
+
+While the building is on the away lights, `template`, `template_id`, `chapter` and `timeline` describe
+the Away template, and `template_kind` is `away`; during a visit they describe the day's own. A
+template picker should treat `away.normal_template_id` as today's choice while `away.active`.
+
+To be told when someone comes in while the building is away, trigger an automation on `state`
+becoming `visit`:
+
+```yaml
+triggers:
+  - trigger: template
+    value_template: "{{ state_attr('sensor.cadence_status', 'away').state == 'visit' }}"
+```
 
 ## Calendar
 

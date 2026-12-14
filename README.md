@@ -21,6 +21,9 @@ https://github.com/bwilky/cadence
 then install **Cadence**, start it with **Dry run** on, and open it from the sidebar.
 Full documentation lives in [`cadence/DOCS.md`](cadence/DOCS.md).
 
+The dashboard cards for phones and wall tablets live in their own repository,
+[`cadence-card`](https://github.com/BWilky/cadence-card).
+
 ## Repository layout
 
 ```
@@ -30,7 +33,6 @@ cadence/                 the add-on
   Dockerfile             node build of the UI + python runtime
   backend/               FastAPI service, engine, tests
   frontend/              Vite + React planner and tablet UI
-card/                    Lovelace card for phones and wall tablets (cadence-card.js)
 .github/workflows/       tests + multi-arch image build to GHCR
 ```
 

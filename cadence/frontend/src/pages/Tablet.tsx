@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { api, fmtTime, hhmm, minutesOfDay, nowMinutesOfDay, type useLive } from "../api";
 import daylightImg from "../assets/daylight.jpg";
 import nightImg from "../assets/night.jpg";
+import { awayText } from "../components/Away";
 import { presenceText } from "../components/Presence";
 import { SKY_LABEL, chapterColor, toast } from "../components/ui";
 import type { ResolvedChapter } from "../types";
@@ -127,6 +128,7 @@ export function Tablet({ live, query }: { live: Live; query: URLSearchParams }) 
   const ticks: number[] = [];
   for (let t = 0; t <= 1440; t += minor) ticks.push(t);
 
+  const awayLine = awayText(st?.away);
   const chip = st ? (st.hold.active ? { cls: "warn", text: "Holding" } : st.auto_active ? { cls: "auto", text: st.dry_run ? "Auto · dry run" : "Auto" } : { cls: "", text: "Manual" }) : null;
 
   return (
@@ -169,6 +171,8 @@ export function Tablet({ live, query }: { live: Live; query: URLSearchParams }) 
               ) : null}
               {st?.hold.active ? <div className="tdanger">Changed by hand · resumes {st.hold.until ? fmtTime(st.hold.until) : "at the next chapter"}</div> : null}
               {st?.presence ? <div>{presenceText(st.presence)}</div> : null}
+              {awayLine ? <div>{awayLine.title}</div> : null}
+              {awayLine?.sub ? <div>{awayLine.sub}</div> : null}
             </div>
           </div>
           <div className="clock">

@@ -150,6 +150,58 @@ export interface Template {
   presence?: PresenceConfig | null;
 }
 
+// ----------------------------------------------------------------------------- away mode
+
+/** Away mode, set once in Settings. The periods are stored apart from it and go through the away routes. */
+export interface AwayConfig {
+  template_id?: string | null; // runs while the building is empty
+  sensor?: string | null; // entity_id or group:<id>
+  timeouts: TimeoutBand[]; // quiet time before the away lights return
+  fade_back_minutes: number;
+}
+
+/** Whole days: away from 00:00 on `start` to midnight at the end of `end`. */
+export interface AwayPeriod {
+  id: string;
+  start: string; // YYYY-MM-DD
+  end: string; // YYYY-MM-DD
+  note: string;
+  current?: boolean; // today is inside it
+}
+
+/** GET api/away and EngineStatus.away: whether Away is set up, its queue, and where the running period stands. */
+export interface AwayStatus {
+  configured: boolean;
+  active: boolean; // an away period is running right now
+  state: "away" | "visit" | "returning" | null; // away lights / someone is there / fading back to the away lights
+  periods: AwayPeriod[]; // soonest first
+  problem: string | null; // why it is not configured
+  // when configured
+  template?: string;
+  template_id?: string;
+  sensor?: string;
+  timeout_minutes?: number; // the quiet time that applies right now
+  fade_back_minutes?: number;
+  // when active
+  since?: string;
+  period?: AwayPeriod;
+  until?: string; // midnight at the end of the period's last day
+  normal_template?: string | null; // what someone walking in gets today
+  normal_template_id?: string | null;
+  normal_template_kind?: TemplateKind | null; // how it was chosen: custom, rule, default, own or none
+  sensor_active?: boolean;
+  sensor_down?: boolean;
+  back_at?: string | null; // state visit and quiet: when the fade back starts
+  fade_ends_at?: string | null; // state returning: when the away lights are fully back
+  cause?: string;
+}
+
+/** What the away routes that change something answer: the outcome, then the view as it is now. */
+export interface AwayResult extends AwayStatus {
+  ok: boolean;
+  message: string | null; // written to be shown as it is
+}
+
 // ----------------------------------------------------------------------------- template rules
 
 export type RuleConditionKind = "calendar" | "weekday" | "date_range" | "entity" | "numeric";
@@ -228,7 +280,8 @@ export interface DayPlan {
 }
 
 export type OccupiedReason = "forced" | "forced_off" | "rule" | "template" | "none";
-export type TemplateKind = "own" | "custom" | "rule" | "default" | "none";
+// "away" is only ever the template running right now (EngineStatus): the Away template, while the building is empty.
+export type TemplateKind = "own" | "custom" | "rule" | "default" | "none" | "away";
 
 export interface SkyConfig {
   lux_entity?: string | null;
@@ -273,6 +326,7 @@ export interface Settings {
   site_name: string;
   dry_run: boolean;
   override_grace_seconds: number;
+  away: AwayConfig;
   lutron_fade: boolean;
   hold_mode: "next_chapter" | "timeout";
   hold_timeout_minutes: number;
@@ -349,6 +403,7 @@ export interface DayView {
   sunrise: string | null;
   sunset: string | null;
   carry_over?: CarryOver | null;
+  away?: boolean; // inside an away period: the Away template runs whenever the building is empty
 }
 
 export interface ManualHold {
@@ -389,6 +444,7 @@ export interface EngineStatus {
   chapter_hold?: { chapter: string; chapter_id: string; entity_id: string; label?: string | null; while_state: string; until: string | null } | null;
   last_apply: { date: string; chapter_id: string; variant_key: string | null; at: string; scenes: string[] } | null;
   presence?: PresenceStatus | null;
+  away?: AwayStatus | null;
 }
 
 export interface HAEntity {

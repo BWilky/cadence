@@ -269,3 +269,14 @@ async def test_swap_into_a_vacant_day_counts_as_activity(engine, fake_ha):
     _freeze(engine, NINE + timedelta(minutes=61))
     await engine.tick()
     assert engine.presence.state != "in_use"  # nobody came: the usual timeout applies
+
+
+async def test_a_long_fade_keeps_expecting_led_changes_until_it_is_over(engine, fake_ha):
+    import time
+
+    _templates(engine, fake_ha)
+    fake_ha.set("switch.led_day_sunny", "on")  # the running look has landed
+    await engine.tick()
+    assert await engine.handle_command(_swap(fade_minutes=45))  # the chapter's own fade is 20 minutes
+    want, until = engine.expected_leds["switch.led_day_sunny"]
+    assert want == "off" and until - time.time() > 45 * 60

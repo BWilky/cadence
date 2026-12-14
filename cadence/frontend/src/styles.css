@@ -2173,6 +2173,11 @@ label.row.toggle-row {
   gap: 4px;
   min-width: 0;
 }
+.day-head .chip {
+  padding: 1px 6px;
+  font-size: 10px;
+  flex-shrink: 0;
+}
 .day-head .ev {
   font-size: 11px;
   color: color-mix(in srgb, var(--accent-2) 70%, var(--text));

@@ -233,6 +233,57 @@ class Template(BaseModel):
     presence: PresenceConfig | None = None
 
 
+# ----------------------------------------------------------------------------- away mode
+
+
+class AwayConfig(BaseModel):
+    """Away mode: for the days of an away period the building runs the Away template while it is empty and
+    the day's own template while someone is there. Set once; the periods are stored apart from the settings,
+    so that a card adding one and the Settings page saving cannot overwrite each other."""
+
+    template_id: str | None = None  # the template that runs while the building is empty
+    sensor: str | None = None  # entity_id or group:<id>: any activity counts as someone being there
+    timeouts: list[TimeoutBand] = Field(default_factory=list)  # quiet time before the away lights return
+    fade_back_minutes: float = Field(default=10, ge=0)  # how long the change back to the away lights takes
+
+    @model_validator(mode="after")
+    def _unique_starts(self) -> AwayConfig:
+        starts = [b.start for b in self.timeouts]
+        if len(starts) != len(set(starts)):
+            raise ValueError("two timeouts start at the same time")
+        return self
+
+
+class AwayPeriod(BaseModel):
+    """Whole days: away from 00:00 on `start` to midnight at the end of `end`."""
+
+    id: str
+    start: str  # YYYY-MM-DD
+    end: str  # YYYY-MM-DD
+    note: str = ""
+    created_at: str | None = None
+    created_by: str | None = None  # Home Assistant user id, when it came from a command
+
+    @field_validator("start", "end")
+    @classmethod
+    def _v_date(cls, v: str) -> str:
+        if not re.match(r"^\d{4}-\d{2}-\d{2}$", v):
+            raise ValueError("expected YYYY-MM-DD")
+        return v
+
+
+class AwayRuntime(BaseModel):
+    """Where an away period stands right now. Saved with the engine's runtime state."""
+
+    state: Literal["away", "visit", "returning"]  # away lights / someone is there / fading back to the away lights
+    since: str
+    last_activity: str
+    cause: str = ""  # what brought the visit on
+    fade_ends: str | None = None
+    exit_until: str | None = None  # "go to away lights now": the sensors are ignored until then
+    sensor_down: bool = False
+
+
 # ----------------------------------------------------------------------------- template rules
 
 RuleConditionKind = Literal["calendar", "weekday", "date_range", "entity", "numeric"]
@@ -417,6 +468,7 @@ class Settings(BaseModel):
     # Behaviour
     dry_run: bool = False  # UI-side dry run; the add-on option is a second, stronger guard
     override_grace_seconds: int = 120  # LED changes this soon after our own apply are ours
+    away: AwayConfig = Field(default_factory=AwayConfig)
     lutron_fade: bool = True  # hand Lutron keypad scenes to the Lutron Scene Fade integration for the chapter's fade
     hold_mode: Literal["next_chapter", "timeout"] = "next_chapter"
     hold_timeout_minutes: float = 60
@@ -433,7 +485,8 @@ class Settings(BaseModel):
 OccupiedReason = Literal["forced", "forced_off", "rule", "template", "none"]
 
 # How a day's template was chosen: its own chapters, a manual choice, a rule, the default, or nothing.
-TemplateKind = Literal["own", "custom", "rule", "default", "none"]
+# "away" is only ever the template running right now: the Away template, while the building is empty.
+TemplateKind = Literal["own", "custom", "rule", "default", "none", "away"]
 
 
 class RuleMatch(BaseModel):
@@ -496,6 +549,7 @@ class DayView(BaseModel):
     sunrise: str | None = None
     sunset: str | None = None
     carry_over: CarryOver | None = None
+    away: bool = False  # inside an away period: the Away template runs whenever the building is empty
 
 
 class ManualHold(BaseModel):
@@ -536,3 +590,4 @@ class EngineStatus(BaseModel):
     chapter_hold: dict | None = None  # {chapter, entity_id, while_state, until} while a chapter hold is active
     last_apply: dict | None = None
     presence: dict | None = None  # run only when occupied: {state, since, last_activity, active, timeout_minutes, off_at, ...}
+    away: dict | None = None  # away mode: {configured, active, state, periods, until, template, normal_template, back_at, ...}

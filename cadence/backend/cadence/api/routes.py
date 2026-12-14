@@ -35,6 +35,12 @@ class CopyBody(BaseModel):
     targets: list[str]
 
 
+class AwayPeriodBody(BaseModel):
+    start: str
+    end: str
+    note: str = ""
+
+
 class RulePreviewBody(BaseModel):
     rule: TemplateRule
     start: str
@@ -136,7 +142,39 @@ def build_router(engine: Engine) -> APIRouter:
         used = [rule.name for rule in s.rules if rule.template_id == template_id]
         if used:
             raise HTTPException(409, "template is used by rule(s): " + ", ".join(used))
+        if s.away.template_id == template_id:
+            raise HTTPException(409, "template is used by Away mode (Settings → Away mode)")
         return {"deleted": store.delete(KIND_TEMPLATE, template_id)}
+
+    # ---------------------------------------------------------------- away mode
+    @r.get("/away")
+    async def get_away() -> dict:
+        """Whether Away is set up, its queue of periods and where the running one stands."""
+        return engine.away_view()
+
+    async def away_command(refused: int | None = None, **data: object) -> dict:
+        """Send an away command the way a card does, so the answer already shows what it changed."""
+        ok = await engine.handle_command({"command": "away", **data})
+        message = (engine.last_command or {}).get("message") or ""
+        if not ok and refused:
+            raise HTTPException(refused, message)
+        return {"ok": ok, "message": message, **engine.away_view()}
+
+    @r.post("/away/periods")
+    async def add_away_period(body: AwayPeriodBody) -> dict:
+        return await away_command(400, action="add", start=body.start, end=body.end, note=body.note)
+
+    @r.delete("/away/periods/{period_id}")
+    async def remove_away_period(period_id: str) -> dict:
+        return await away_command(404, action="remove", period_id=period_id)
+
+    @r.post("/away/end")
+    async def end_away() -> dict:
+        return await away_command(action="end")
+
+    @r.post("/away/now")
+    async def away_now() -> dict:
+        return await away_command(action="now")
 
     # ---------------------------------------------------------------- template rules
     @r.post("/rules/preview")

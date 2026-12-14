@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { Boot, EngineStatus, LogEntry } from "./types";
+import type { AwayResult, AwayStatus, Boot, EngineStatus, LogEntry } from "./types";
 
 declare global {
   interface Window {
@@ -48,6 +48,15 @@ export const api = {
   put: <T>(path: string, body: unknown) => request<T>("PUT", path, body),
   post: <T>(path: string, body?: unknown) => request<T>("POST", path, body ?? {}),
   del: <T>(path: string) => request<T>("DELETE", path),
+};
+
+/** Away mode. Periods are saved by these calls at once, apart from the settings. A refusal throws with the reason. */
+export const awayApi = {
+  get: () => api.get<AwayStatus>("api/away"),
+  addPeriod: (start: string, end: string, note = "") => api.post<AwayResult>("api/away/periods", { start, end, note }),
+  removePeriod: (id: string) => api.del<AwayResult>(`api/away/periods/${encodeURIComponent(id)}`),
+  end: () => api.post<AwayResult>("api/away/end"), // end the period that is running now
+  now: () => api.post<AwayResult>("api/away/now"), // state visit: go to the away lights now
 };
 
 type WsMessage =

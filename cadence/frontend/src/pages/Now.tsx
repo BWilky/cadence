@@ -25,11 +25,12 @@ import {
   mdiWhiteBalanceSunny,
 } from "@mdi/js";
 import { useState } from "react";
-import { api, fmtTime, type useLive } from "../api";
+import { api, awayApi, fmtTime, type useLive } from "../api";
+import { AWAY_ICON, awayText } from "../components/Away";
 import { presenceText } from "../components/Presence";
 import { Track } from "../components/Track";
-import { Act, Btn, Chip, Icon, IconBtn, Loading, Page, Row, SKY_LABEL, Section, toast } from "../components/ui";
-import type { ResolvedChapter } from "../types";
+import { Act, Btn, Chip, Confirm, Icon, IconBtn, Loading, Page, Row, SKY_LABEL, Section, toast } from "../components/ui";
+import type { AwayResult, ResolvedChapter } from "../types";
 
 const OCC_REASON: Record<string, string> = { forced: "forced on", forced_off: "forced off", rule: "set by rule", template: "a template runs" };
 const SKY_ICON: Record<string, string> = { sunny: mdiWeatherSunny, cloudy: mdiWeatherCloudy, dark: mdiWeatherNight };
@@ -59,6 +60,21 @@ export function Now({ live }: { live: Live }) {
       setBusy(false);
     }
   };
+
+  // The away routes answer with a message written to be shown as it is, also when nothing was done.
+  const awayAct = async (fn: () => Promise<AwayResult>) => {
+    setBusy(true);
+    try {
+      const r = await fn();
+      toast(r.message ?? (r.ok ? "Done" : "Nothing changed"), !r.ok);
+    } catch (e) {
+      toast(String((e as Error).message), true);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const away = st.away;
+  const awayLine = awayText(away);
 
   const variantOf = (c: ResolvedChapter) => (st.chapter && c.chapter_id === st.chapter.id ? st.variant?.label : c.forced_variant ? c.forced_variant + " (forced)" : null);
 
@@ -185,6 +201,34 @@ export function Now({ live }: { live: Live }) {
             <Row icon={mdiRobotOutline} tone={st.auto_active ? "on" : undefined} title={st.auto_active ? "Auto mode" : "Manual"} sub={st.auto_reason} />
             {st.presence ? (
               <Row icon={mdiMotionSensor} tone={st.presence.state === "in_use" ? "on" : undefined} title={presenceText(st.presence)} sub={st.presence.state === "in_use" && st.presence.cause ? st.presence.cause : st.presence.sensor} />
+            ) : null}
+            {away?.active && awayLine ? (
+              <div className="sub">
+                <Row compact icon={AWAY_ICON} tone={away.sensor_down ? "warn" : away.state === "visit" ? "on" : undefined} title={awayLine.title} sub={awayLine.sub} />
+                <div className="join">
+                  {away.state === "visit" ? (
+                    <Btn disabled={busy} title="For someone on the way out: go to the away lights without waiting for the quiet time" onClick={() => awayAct(awayApi.now)}>
+                      Away lights now
+                    </Btn>
+                  ) : null}
+                  <Confirm text="End away now?" disabled={busy} onYes={() => awayAct(awayApi.end)}>
+                    End away
+                  </Confirm>
+                </div>
+              </div>
+            ) : awayLine ? (
+              <Row
+                icon={AWAY_ICON}
+                title={awayLine.title}
+                sub={
+                  <>
+                    {away?.periods[0]?.note ? `${away.periods[0].note} · ` : ""}
+                    <a className="link" href="#/settings">
+                      Settings → Away mode
+                    </a>
+                  </>
+                }
+              />
             ) : null}
             <div className="divider" />
             {st.hold.active ? (
