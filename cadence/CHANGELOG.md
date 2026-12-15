@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.9.1
+
+- Each row of `timeline` on `sensor.cadence_status` gains `latest`: when a chapter that waits on a
+  condition (asleep, motion, a sensor) starts at the latest. Dashboards can now say that the chapter
+  before it "ends by" that time instead of counting down to the waiting chapter's earliest time,
+  which left the count empty once that time had passed (cadence-card 1.2.0).
+
 ## 0.9.0
 
 - **Away mode.** For stretches when nearly everyone is gone: during an away period the building
