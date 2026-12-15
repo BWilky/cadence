@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.9.2
+
+- **Run only when occupied: a sensor that keeps the building awake.** A template can name a second
+  sensor or sensor group for rooms with their own lighting, such as a kitchen or a meeting room
+  (Templates → *Run only when occupied* → *Keeps it awake*). Activity there keeps a building that
+  is in use from fading off and brings the look back during the fade-off, but never lights an empty
+  building. An unavailable keep-awake sensor counts as quiet. `presence` on `sensor.cadence_status`
+  gains `kept_awake_by`, and `active` is true while that sensor holds the lights on.
+
 ## 0.9.1
 
 - Each row of `timeline` on `sensor.cadence_status` gains `latest`: when a chapter that waits on a
