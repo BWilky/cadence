@@ -504,6 +504,7 @@ class ResolvedChapter(BaseModel):
     start: str | None  # ISO datetime when known, None for un-triggered motion/asleep chapters
     nominal: str  # ISO datetime used for ordering (earliest/latest for conditional kinds)
     pending_condition: bool = False  # armed but waiting for motion/asleep
+    latest: str | None = None  # ISO datetime a waiting chapter starts at whatever its condition says; None = no hard start
     fade_minutes: float = 0
     color: str | None = None
     variants: list[dict] = Field(default_factory=list)

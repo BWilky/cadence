@@ -318,3 +318,15 @@ def test_music_summary_follows_what_each_kind_does():
     # A fade from zero ignores from_volume.
     assert "from_volume" not in one(kind="volume_fade", entity_id="media_player.z", volume=0.4, from_zero=True, from_volume=0.2)
     assert one(kind="volume_fade", entity_id="media_player.z", volume=0.4, from_volume=0.2)["from_volume"] == 0.2
+
+
+async def test_waiting_chapters_row_says_when_it_starts_at_the_latest(engine, fake_ha):
+    _configure(engine, fake_ha)
+    fake_ha.set("sun.sun", "below_horizon", elevation=-20.0)
+    _freeze(engine, datetime(2026, 9, 22, 22, 0, tzinfo=TZ))  # Nightlight is armed, nobody says the building is asleep
+    rows, attrs = await _timeline(engine, fake_ha)
+    night = next(r for r in rows.values() if r["kind"] == "asleep")
+    assert night["pending"] is True
+    assert night["latest"] == "2026-09-23T01:00:00-07:00"
+    assert rows["coffee"]["latest"] is None
+    json.dumps(attrs)

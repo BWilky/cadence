@@ -758,9 +758,7 @@ class Engine:
             nominal = datetime.fromisoformat(r.nominal)
             if now < nominal:
                 continue
-            latest = at(day, ch.start.latest, self.tz) if ch.start.latest else None
-            if latest is not None and latest <= nominal:
-                latest += timedelta(days=1)  # "latest 01:00" after "earliest 21:00" means the next morning
+            latest = datetime.fromisoformat(r.latest) if r.latest else None
             cond = False
             if ch.start.kind == "asleep":
                 cond = bool(ctx_asleep)

@@ -84,3 +84,17 @@ def test_day_only_chapters_are_resolved_and_tagged():
     assert all(r.source == "template" for r in res if r.chapter_id != "x")
     # a plan with only day chapters and no template still resolves
     assert [r.chapter_id for r in resolve_day(DAY, None, plan, Settings(), TZ, SUN)] == ["x"]
+
+
+def test_conditional_chapters_resolve_their_hard_start():
+    t = tmpl()
+    t.chapters.append(Chapter(id="e", name="E", start=ChapterStart(kind="asleep", earliest="20:00", latest="21:30")))
+    t.chapters.append(Chapter(id="f", name="F", start=ChapterStart(kind="motion", earliest="05:00")))
+    res = {r.chapter_id: r for r in resolve_day(DAY, t, None, Settings(), TZ, SUN)}
+    # "latest 01:00" after "earliest 21:00" is the next morning, not 20 hours before the chapter is armed.
+    assert res["c"].latest == "2026-09-23T01:00:00-07:00"
+    assert res["e"].latest == "2026-09-22T21:30:00-07:00"
+    # No hard start: the chapter waits for its condition for as long as it takes.
+    assert res["f"].latest is None
+    # A clock or sun chapter has a start, not a deadline (b's `latest` is only its no-sun fallback).
+    assert res["a"].latest is None and res["b"].latest is None

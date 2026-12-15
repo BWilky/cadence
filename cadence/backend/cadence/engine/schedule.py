@@ -86,6 +86,11 @@ def resolve_day(
     out: list[ResolvedChapter] = []
     for ch, forced in pairs:
         start, nominal = resolve_start(ch.start, day, tz, sun)
+        latest = None
+        if start is None and ch.start.latest:
+            latest = at(day, ch.start.latest, tz)
+            if latest <= nominal:
+                latest += timedelta(days=1)  # "latest 01:00" after "earliest 21:00" means the next morning
         out.append(
             ResolvedChapter(
                 chapter_id=ch.id,
@@ -94,6 +99,7 @@ def resolve_day(
                 start=start.isoformat() if start else None,
                 nominal=nominal.isoformat(),
                 pending_condition=start is None,
+                latest=latest.isoformat() if latest else None,
                 fade_minutes=ch.fade_minutes,
                 color=ch.color,
                 variants=[v.model_dump() for v in ch.variants],

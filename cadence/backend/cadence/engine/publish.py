@@ -114,6 +114,7 @@ def build_entities(
             "start": r.start,
             "nominal": r.nominal,
             "pending": r.pending_condition,
+            "latest": r.latest,
             "enabled": r.enabled,
             "fade": r.fade_minutes,
             "held_by": r.held_by,

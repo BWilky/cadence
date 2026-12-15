@@ -351,6 +351,10 @@ Cadence publishes two entities for it, and for your own automations:
 They are state-only entities: they are not in the entity registry, so they cannot be renamed,
 and they reappear as soon as Cadence reconnects after a Home Assistant restart.
 
+A `timeline` row whose chapter waits on a condition (asleep, motion, a sensor) has `pending: true` and, when
+the chapter has a latest start, `latest`: the time it starts whatever the condition says (it can be
+after midnight). `latest` is `null` on every other row.
+
 Each row of `timeline` is one of today's chapters, and its `music` lists the music actions that
 chapter runs, in the order its scenes list them (an empty list when it runs none), so a dashboard can show which chapters
 start music, what plays and how the zones fade:
