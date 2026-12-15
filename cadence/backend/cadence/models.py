@@ -191,6 +191,15 @@ class PresenceConfig(BaseModel):
     timeouts: list[TimeoutBand] = Field(default_factory=list)
     off_scene_id: str | None = None  # a Cadence scene; its first link's LED tells Cadence the building is dark
     fade_off_minutes: float = Field(default=10, ge=0)
+    # Optional second sensor (entity_id or group:<id>) for rooms that have their own lighting, such as a
+    # kitchen. Activity there keeps a building that is in use from fading off, and brings the light back
+    # during the fade-off, but never lights an empty building.
+    keep_awake: str | None = None
+
+    @field_validator("keep_awake")
+    @classmethod
+    def _v_keep_awake(cls, v: str | None) -> str | None:
+        return v or None
 
     @model_validator(mode="after")
     def _complete_when_enabled(self) -> PresenceConfig:

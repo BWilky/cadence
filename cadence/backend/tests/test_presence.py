@@ -547,3 +547,92 @@ async def test_a_change_during_a_tick_is_not_slept_through(engine, fake_ha):
     await asyncio.sleep(0.3)
     await engine.stop()
     assert 2 <= len(ticks) <= 4  # picked up at once, and no busy loop
+
+
+# ----------------------------------------------------------------------------- keeps it awake
+AWAKE = "binary_sensor.kitchen"
+
+
+async def _lit_then_quiet(engine, fake_ha, awake="on"):
+    """Someone was in the building at nine and has left the watched rooms; the kitchen sensor is `awake`."""
+    await _in_use_then_quiet(engine, fake_ha, keep_awake=AWAKE)
+    await fake_ha.fire(AWAKE, awake)
+    fake_ha.calls.clear()
+
+
+async def test_keep_awake_sensor_holds_off_the_fade(engine, fake_ha):
+    await _lit_then_quiet(engine, fake_ha)
+    _freeze(engine, NINE + timedelta(minutes=90))  # half an hour past the timeout, someone still in the kitchen
+    await engine.tick()
+    assert engine.presence.state == "in_use" and _sent(fake_ha) == []
+    await fake_ha.fire(AWAKE, "off")  # they leave: the usual timeout runs from now
+    _freeze(engine, NINE + timedelta(minutes=149))
+    await engine.tick()
+    assert engine.presence.state == "in_use" and _sent(fake_ha) == []
+    _freeze(engine, NINE + timedelta(minutes=151))
+    await engine.tick()
+    assert engine.presence.state == "fading_off" and _sent(fake_ha) == [FADE_OFF]
+
+
+async def test_keep_awake_sensor_never_lights_an_empty_building(engine, fake_ha):
+    _setup(engine, fake_ha, keep_awake=AWAKE)
+    await engine.tick()
+    assert engine.presence.state == "empty"
+    await fake_ha.fire(AWAKE, "on")
+    await engine.tick()
+    await engine.tick()
+    assert engine.presence.state == "empty" and _sent(fake_ha) == []
+    assert engine.last_status.presence["active"] is False
+
+
+async def test_keep_awake_sensor_during_the_fade_brings_the_look_back(engine, fake_ha):
+    await _fading(engine, fake_ha, keep_awake=AWAKE)
+    fake_ha.calls.clear()
+    await fake_ha.fire(AWAKE, "on")
+    await engine.tick()
+    assert engine.presence.state == "in_use" and engine.presence.cause == AWAKE
+    assert _sent(fake_ha) == [("lutron_scene_fade", "stop", None, {"entity_id": sorted(LIGHTS)}), LOOK]
+
+
+async def test_keep_awake_sensor_that_is_unavailable_does_not_block_the_fade(engine, fake_ha):
+    await _lit_then_quiet(engine, fake_ha, awake="unavailable")
+    _freeze(engine, NINE + timedelta(minutes=61))
+    await engine.tick()
+    assert engine.presence.state == "fading_off" and not engine.presence.sensor_down
+
+
+async def test_keep_awake_change_wakes_the_engine_and_counts_as_activity(engine, fake_ha):
+    await _lit_then_quiet(engine, fake_ha)
+    await engine.tick()
+    assert AWAKE in engine._presence_members
+    _freeze(engine, NINE + timedelta(minutes=40))
+    await fake_ha.fire(AWAKE, "off")  # between ticks: they were there until this moment
+    assert engine.presence.last_activity == (NINE + timedelta(minutes=40)).isoformat()
+
+
+async def test_status_says_what_keeps_the_building_awake(engine, fake_ha):
+    await _lit_then_quiet(engine, fake_ha)
+    _freeze(engine, NINE + timedelta(minutes=10))
+    await engine.tick()
+    pr = engine.last_status.presence
+    assert pr["state"] == "in_use" and pr["active"] is True and pr["off_at"] is None
+    assert pr["kept_awake_by"] == AWAKE
+    await fake_ha.fire(AWAKE, "off")
+    await engine.tick()
+    pr = engine.last_status.presence
+    assert pr["active"] is False and pr["kept_awake_by"] is None
+    assert pr["off_at"] == (NINE + timedelta(minutes=70)).isoformat()
+
+
+async def test_everything_switched_off_by_hand_empties_despite_the_kitchen(engine, fake_ha):
+    await _lit_then_quiet(engine, fake_ha)
+    await engine.tick()
+    await fake_ha.fire(OFF_LED, "on")  # the last light in the watched rooms was switched off at the wall
+    await engine.tick()
+    assert engine.presence.state == "empty"
+
+
+def test_block_without_a_keep_awake_sensor_loads():
+    assert PresenceConfig(**_block()).keep_awake is None
+    assert PresenceConfig(**_block(keep_awake="group:kitchen")).keep_awake == "group:kitchen"
+    assert PresenceConfig(**_block(keep_awake="")).keep_awake is None

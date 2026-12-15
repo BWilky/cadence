@@ -216,9 +216,23 @@ Settings on the template:
 | Setting | What it does |
 |---|---|
 | Sensor | An entity or a sensor group. Any activity counts for the whole building. |
+| Keeps it awake | Optional: a second entity or sensor group, for rooms that have their own lighting (a kitchen, a meeting room). See below. |
 | Timeouts | One or more rows of *from HH:MM, after N minutes*. A row applies until the next row's start; the last one runs past midnight. The row for the current time is the one that counts. |
 | Off scene | A Cadence scene that turns everything off. Give it the keypad LED of its button. |
 | Fade off over | Minutes for the fade to off. Under a minute, the off scene fires directly. |
+
+**Keeps it awake.** People in a kitchen or a meeting room are still people in the building, even
+though those rooms are not what this mode lights. Put their sensors in *Keeps it awake* and:
+
+- while the building is **in use**, activity there counts like activity on the main sensor: the
+  timeout only starts once both have gone quiet;
+- during the **fade-off**, activity there brings the look straight back;
+- while the building is **empty**, it does nothing. Someone walking into the kitchen of a dark
+  building does not light the rest of it; only the main sensor (or a light switched on by hand) does.
+
+If the keep-awake sensor is unavailable it counts as quiet, so a dead sensor can never hold the
+lights on. On `sensor.cadence_status`, `presence.kept_awake_by` names the sensor while it alone is
+holding the lights on, and `presence.active` is true.
 
 Things worth knowing:
 

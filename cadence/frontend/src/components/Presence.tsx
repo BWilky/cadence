@@ -13,6 +13,7 @@ export function presenceText(p: PresenceStatus): string {
     return left ? `Fading off · ${left} min left` : "Fading off";
   }
   if (p.sensor_down) return "In use · sensor unavailable, lights stay on";
+  if (p.kept_awake_by) return `In use · kept awake by ${p.kept_awake_by}`;
   if (p.active || !p.off_at) return "In use";
   return `In use · off at ${fmtTime(p.off_at)}`;
 }
@@ -60,6 +61,12 @@ export function PresenceEditor(props: { value: PresenceConfig | null | undefined
               <NumberInput value={p.fade_off_minutes} min={0} step={1} onChange={(v) => set({ fade_off_minutes: v ?? 0 })} />
             </Field>
           </div>
+          <Field
+            label="Keeps it awake (optional)"
+            help="A second sensor or sensor group for rooms with their own lighting, such as a kitchen. Activity there keeps the lights on once they are on and brings them back during the fade-off. It never lights an empty building."
+          >
+            <SensorRef value={p.keep_awake} onChange={(v) => set({ keep_awake: v })} />
+          </Field>
           <Field label="Quiet time before the lights fade off" help="Each row applies from its start time until the next row's; the last one runs past midnight.">
             <TimeoutBands value={p.timeouts} onChange={(timeouts) => set({ timeouts })} />
           </Field>

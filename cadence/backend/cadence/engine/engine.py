@@ -1039,7 +1039,7 @@ class Engine:
         # Run only when occupied: step the building's state before anything is chosen or applied.
         # Set aside during an away period: Away decides what an empty building looks like, and when.
         pcfg = None if self.away else self._presence_config(tmpl, plan, s)
-        self._presence_members = self._sensor_members(pcfg.sensor, s) if pcfg else set()
+        self._presence_members = self._sensor_members(pcfg.sensor, s) | self._sensor_members(pcfg.keep_awake, s) if pcfg else set()
         auto_active, auto_reason = self._auto_state(day, s, plan, now, presence=pcfg is not None, away=self._away_on)
         pickup: str | None = None
         if pcfg and auto_active:
@@ -1545,11 +1545,16 @@ class Engine:
         self._presence_warned = None
         return cfg
 
-    def _presence_cause(self, cfg: PresenceConfig, s: Settings) -> str:
-        for e in sorted(self._sensor_members(cfg.sensor, s)):
+    def _presence_cause(self, cfg: PresenceConfig, s: Settings, ref: str | None = None) -> str:
+        ref = ref or cfg.sensor
+        for e in sorted(self._sensor_members(ref, s)):
             if self.ha.is_on(e):
                 return str(self.ha.attr(e, "friendly_name") or e)
-        return self._sensor_label(cfg.sensor, s) or "sensor"
+        return self._sensor_label(ref, s) or "sensor"
+
+    def _kept_awake(self, cfg: PresenceConfig, s: Settings) -> bool:
+        """Is someone on the keep-awake sensor? Unavailable counts as no: it must never hold the lights on."""
+        return bool(cfg.keep_awake) and self._sensor_state(cfg.keep_awake, s) == "on"
 
     def _presence_in_use(self, now: datetime, cause: str) -> None:
         p = self.presence
@@ -1567,6 +1572,7 @@ class Engine:
         led_on = self.ha.is_on(off_led) if off_led else None
         st = self._sensor_state(cfg.sensor, s)
         on = True if st == "on" else False if st == "off" else None
+        awake = self._kept_awake(cfg, s)  # counts only while the building is in use or fading off
         iso = now.isoformat()
         p = self.presence
 
@@ -1632,7 +1638,7 @@ class Engine:
                 self._log("info", "presence", "Everything was switched off by hand")
                 self._presence_empty(now, off_led)
                 return None
-            if on:
+            if on or awake:
                 p.last_activity = iso
                 if self._presence_saved is None or (now - datetime.fromisoformat(self._presence_saved)).total_seconds() >= 60:
                     self._persist_runtime()
@@ -1645,8 +1651,8 @@ class Engine:
             return None
 
         # fading_off
-        if on:
-            return await self._presence_return(cfg, s, now)
+        if on or awake:
+            return await self._presence_return(cfg, s, now, cfg.sensor if on else cfg.keep_awake)
         if p.touched and p.touched_at and now >= datetime.fromisoformat(p.touched_at) + timedelta(seconds=2):
             await self._presence_hand_return(now)
             return None
@@ -1732,12 +1738,12 @@ class Engine:
         self._log("info", "presence", "Empty · lights off")
         self._persist_runtime()
 
-    async def _presence_return(self, cfg: PresenceConfig, s: Settings, now: datetime) -> str | None:
-        """Someone turned up while the lights were fading off."""
+    async def _presence_return(self, cfg: PresenceConfig, s: Settings, now: datetime, ref: str | None = None) -> str | None:
+        """Someone turned up while the lights were fading off (on the sensor `ref`; the main one by default)."""
         p = self.presence
         assert p
         await self._stop_off_fade()
-        cause = self._presence_cause(cfg, s)
+        cause = self._presence_cause(cfg, s, ref)
         by_hand, snapshot = p.by_hand and self.hold.active, p.snapshot
         self._presence_in_use(now, cause)
         self._persist_runtime()
@@ -1764,7 +1770,9 @@ class Engine:
     def _presence_status(self, cfg: PresenceConfig, s: Settings, now: datetime) -> dict:
         p = self.presence
         assert p
-        active = self._sensor_state(cfg.sensor, s) == "on"
+        seen = self._sensor_state(cfg.sensor, s) == "on"
+        awake = p.state != "empty" and not seen and self._kept_awake(cfg, s)
+        active = seen or awake
         limit = timeout_minutes(cfg.timeouts, now.time())
         off_at = None
         if p.state == "in_use" and not active and not p.sensor_down:
@@ -1773,7 +1781,8 @@ class Engine:
             "state": p.state,
             "since": p.since,
             "last_activity": p.last_activity,
-            "active": active,  # someone is on the sensors right now
+            "active": active,  # someone is on the sensors right now (the keep-awake one counts unless the building is empty)
+            "kept_awake_by": self._presence_cause(cfg, s, cfg.keep_awake) if awake else None,  # only that sensor holds the lights on
             "timeout_minutes": limit,
             "off_at": off_at,  # when the fade-off starts if it stays quiet
             "fade_ends_at": p.fade_ends if p.state == "fading_off" else None,

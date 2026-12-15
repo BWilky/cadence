@@ -125,6 +125,7 @@ export interface PresenceConfig {
   timeouts: TimeoutBand[];
   off_scene_id?: string | null;
   fade_off_minutes: number;
+  keep_awake?: string | null; // entity_id or group:<id>: holds the lights on once they are on, never lights an empty building
 }
 
 export interface PresenceStatus {
@@ -132,6 +133,7 @@ export interface PresenceStatus {
   since: string;
   last_activity: string;
   active: boolean; // someone is on the sensors right now
+  kept_awake_by?: string | null; // set while only the keep-awake sensor holds the lights on
   timeout_minutes: number;
   off_at: string | null;
   fade_ends_at: string | null;
