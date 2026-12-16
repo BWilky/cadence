@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-import logging
+import asyncio
 from datetime import timedelta
 
 import pytest
 
 from cadence.engine import lamp_runner
-from cadence.engine.engine import KIND_TEMPLATE
+from cadence.engine.engine import KIND_PLAN, KIND_TEMPLATE, Engine
 from cadence.models import LampColour, LampGroup, LampLevel, LampScene
 
 from .test_engine import _freeze
@@ -117,6 +117,11 @@ async def test_lamps_alone_are_enough_to_fade_off(engine, fake_ha, now):
     await engine.tick()
     assert engine.presence.state == "fading_off" and engine.lamps.fading
     assert OFF in fake_ha.calls  # the keypad scene is pressed directly, as for any scene that cannot fade
+    await _step(engine, now, START + FADE_S + 1)  # the lamp fade lands
+    _freeze(engine, NINE + timedelta(minutes=72))  # past the fade-off's end
+    await engine.tick()
+    await engine.lamps.settle()
+    assert engine.presence.state == "empty" and fake_ha.state("light.a") == "off"
 
 
 async def test_neither_fading_fires_the_off_scene_and_bursts_the_lamps(engine, fake_ha, now):
@@ -194,6 +199,89 @@ async def test_a_lamp_changed_by_hand_in_use_is_no_fade_off_touch(engine, fake_h
     await fake_ha.fire("light.a", "on", **fake_ha.lamps["light.a"], brightness=200, **CT)
     assert "light.a" in engine.lamps.by_hand  # changed by hand, as any time
     assert engine.presence.touched == [] and engine.presence.touched_at is None  # but there is no fade-off to stop
+
+
+async def test_a_lost_lamp_fade_is_backed_up_at_the_end(engine, fake_ha, now):
+    await _fading(engine, fake_ha, now)
+    await _step(engine, now, START + 300)
+    engine.lamps.stop()  # the fade is lost part-way (as a broken step ends it)
+    assert fake_ha.attr("light.a", "brightness") == 51
+    _freeze(engine, NINE + timedelta(minutes=72))
+    await engine.tick()
+    await engine.lamps.settle()
+    assert engine.presence.state == "empty" and fake_ha.state("light.a") == "off"
+
+
+async def test_the_backup_leaves_a_landing_fade_alone(engine, fake_ha, now, monkeypatch):
+    await _fading(engine, fake_ha, now)
+    monkeypatch.setattr(lamp_runner, "CHECK_AT", (0.5, 1.0, 1.5))  # the landing's check is still to come at the tick
+    now[0] = START + FADE_S + 1
+    await engine.lamps.step(now[0])  # lands: the off burst goes out, and its check waits
+    await asyncio.sleep(0.01)
+    assert fake_ha.state("light.a") == "off"
+    _freeze(engine, NINE + timedelta(minutes=72))
+    await engine.tick()
+    await engine.lamps.settle()
+    assert engine.presence.state == "empty" and fake_ha.state("light.a") == "off"
+    offs = [c for c in fake_ha.calls if c[:2] == ("light", "turn_off") and "light.a" in c[2]["entity_id"]]
+    assert len(offs) == 1  # the landing only: not sent again, its check not cut short
+
+
+async def test_lamps_go_back_when_a_template_change_waits_for_the_next_chapter(engine, fake_ha, now):
+    await _fading(engine, fake_ha, now)
+    await _step(engine, now, START + 300)
+    assert fake_ha.attr("light.a", "brightness") == 51
+    plan = engine.detach_day(NINE.date())
+    plan.presence.enabled = False  # the day stops running only when occupied ...
+    engine.store.put(KIND_PLAN, plan.date, plan.model_dump())
+    engine._swap = {"when": "next_chapter", "music": "auto", "changed": True, "fade_seconds": 0}  # ... from the next chapter
+    await engine.tick()
+    await engine.lamps.settle()
+    assert engine.presence is None and engine._off_lamps == set()
+    assert fake_ha.attr("light.a", "brightness") == 102 and fake_ha.attr("light.a", "color_temp_kelvin") == 2700
+    assert engine.lamps.targets["light.a"].brightness == 40  # not the off scene's 0
+    assert ("light", "turn_on", {"entity_id": ["light.bar"]}, {"brightness": 128, "transition": 2}) in fake_ha.calls
+
+
+async def test_lamps_alone_go_back_when_a_template_change_waits(engine, fake_ha, now):
+    await _in_use(engine, fake_ha, now)
+    fake_ha.lutron_scenes = {}  # the off scene fades lamps only: its Lutron snapshot is empty
+    _freeze(engine, NINE + timedelta(minutes=61))
+    await engine.tick()
+    assert engine.presence.state == "fading_off" and engine.presence.snapshot == {}
+    await _step(engine, now, START + 300)
+    plan = engine.detach_day(NINE.date())
+    plan.presence.enabled = False
+    engine.store.put(KIND_PLAN, plan.date, plan.model_dump())
+    engine._swap = {"when": "next_chapter", "music": "auto", "changed": True, "fade_seconds": 0}
+    await engine.tick()
+    await engine.lamps.settle()
+    assert fake_ha.attr("light.a", "brightness") == 102
+
+
+async def test_the_lamp_snapshot_survives_a_restart(engine, fake_ha, store, now):
+    await _in_use(engine, fake_ha, now)
+    engine._begin_hold("dimmer moved")
+    _freeze(engine, NINE + timedelta(minutes=61))
+    await engine.tick()
+    assert engine.presence.state == "fading_off" and engine.presence.by_hand
+    await _step(engine, now, START + 300)
+    await engine.stop()  # the add-on restarts mid fade-off
+    await engine.lamps.settle()
+    again = Engine(fake_ha, store, engine.opts, lambda e: None)  # type: ignore[arg-type]
+    again.lamps.clock = lambda: now[0]
+    again._on_connection(True)
+    _freeze(again, NINE + timedelta(minutes=65))
+    try:
+        assert again.presence.lamp_snapshot["light.a"]["brightness"] == 40 and again.lamps.fading
+        await fake_ha.fire(SENSOR, "on")  # someone turns up; the lights were set by hand
+        await again.tick()
+        await again.lamps.settle()
+        assert again.presence.state == "in_use" and again.hold.active
+        assert fake_ha.attr("light.a", "brightness") == 102
+    finally:
+        again.lamps.stop_all()
+        await again.lamps.settle()
 
 
 # ----------------------------------------------------------------------------- when the building counts as dark
@@ -290,7 +378,7 @@ async def test_an_off_scene_lamp_going_on_or_off_wakes_the_engine(engine, fake_h
 
 
 # ----------------------------------------------------------------------------- a lamp error never stops the building
-async def test_a_lamp_error_never_stops_the_fade_off_or_the_return(engine, fake_ha, now, monkeypatch, caplog):
+async def test_a_lamp_error_never_stops_the_fade_off_or_the_return(engine, fake_ha, now, monkeypatch):
     await _in_use(engine, fake_ha, now)
     engine._begin_hold("dimmer moved")
 
@@ -303,11 +391,31 @@ async def test_a_lamp_error_never_stops_the_fade_off_or_the_return(engine, fake_
     await engine.tick()
     assert engine.presence.state == "fading_off"  # the Lutron fade started
     assert ("lutron_scene_fade", "fade_to_scene", None, {"scene": "scene.all_off", "duration": 600}) in fake_ha.calls
-    with caplog.at_level(logging.WARNING):
-        await fake_ha.fire(SENSOR, "on")
-        await engine.tick()
+    await fake_ha.fire(SENSOR, "on")
+    await engine.tick()
     assert engine.presence.state == "in_use" and engine.hold.active
     assert ("light", "turn_on", {"entity_id": ["light.bar"]}, {"brightness": 128, "transition": 2}) in fake_ha.calls
     failed = [e for e in engine.store.recent_log() if e["message"].startswith("Lamps not sent their levels")]
     assert len(failed) == 2  # the fade-off and the restore
-    assert "the lamp fade-off could not be stopped" in caplog.text
+    stopped = [e for e in engine.store.recent_log() if e["message"].startswith("The lamp fade could not be stopped")]
+    assert len(stopped) == 1 and stopped[0]["level"] == "warning"
+
+
+async def test_a_lamp_the_off_scene_leaves_on_does_not_hold_the_building(engine, fake_ha, now):
+    await _in_use(engine, fake_ha, now)
+    night = LampScene(id="down", name="Lamps down", levels={"light.a": LampLevel(brightness=0), "light.b": LampLevel(brightness=10)})
+    engine.save_lamp_scene(night)  # the off scene keeps light.b on as a night light
+    _freeze(engine, NINE + timedelta(minutes=61))
+    await engine.tick()
+    assert engine.presence.state == "fading_off" and engine._off_lamps == {"light.a"}
+    await _step(engine, now, START + FADE_S + 1)  # lands: light.a off, light.b at 10%
+    assert fake_ha.state("light.a") == "off" and fake_ha.attr("light.b", "brightness") == 26
+    _freeze(engine, NINE + timedelta(minutes=72))
+    await engine.tick()
+    assert engine.presence.state == "empty"
+    await fake_ha.fire(OFF_LED, "on")  # the Lutron side has gone dark
+    for minutes in (73, 74, 90):
+        _freeze(engine, NINE + timedelta(minutes=minutes))
+        await engine.tick()
+    assert engine._is_dark(OFF_LED) is True and engine.presence.led_confirmed
+    assert engine.presence.state == "empty" and not engine.hold.active and fake_ha.state("light.b") == "on"

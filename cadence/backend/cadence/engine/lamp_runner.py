@@ -143,6 +143,11 @@ class LampRunner:
     def fading(self) -> bool:
         return self.fade is not None
 
+    @property
+    def look_under_way(self) -> bool:
+        """The look is still on its way: a fade, or sends and checks (a landed fade's included) not yet done."""
+        return self.fade is not None or bool(self._look_tasks)
+
     # ------------------------------------------------------------------ plumbing
     def _spawn(self, coro: Coroutine[Any, Any, None], look: bool) -> asyncio.Task:
         task = asyncio.create_task(coro)
