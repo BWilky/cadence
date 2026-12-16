@@ -59,6 +59,77 @@ export interface CadenceScene {
   music: MusicAction[];
   extra_actions: HAAction[];
   zone_levels: Record<string, number>;
+  lamp_scene_ids: string[]; // lamp scenes this look also applies
+}
+
+// ----------------------------------------------------------------------------- lamps
+
+/** A lamp's colour: a white temperature in kelvin, or a hue (0–360) and saturation (0–100). Exactly one. */
+export interface LampColour {
+  kelvin?: number | null;
+  hs?: [number, number] | null;
+}
+
+export interface LampLevel {
+  brightness: number; // percent, 0 = off
+  colour?: LampColour | null; // null = follows the lamp scene's tone
+}
+
+export interface LampScene {
+  id: string;
+  name: string;
+  description: string;
+  color?: string | null;
+  tone?: LampColour | null; // the tone or colour every lamp follows unless it has its own
+  levels: Record<string, LampLevel>; // light entity id -> level
+}
+
+export interface LampGroup {
+  id: string;
+  name: string;
+  entities: string[];
+  min_percent: number; // the lowest level these lamps can really dim to
+}
+
+/** What a lamp can do, read from its supported colour modes. */
+export interface LampCan {
+  dim: boolean;
+  tone: boolean;
+  colour: boolean;
+  min_kelvin: number | null;
+  max_kelvin: number | null;
+}
+
+/** A row of GET /lamps/live: every lamp in every group, in group order. */
+export interface LampLive {
+  entity_id: string;
+  name: string;
+  group_id: string;
+  group_name: string;
+  min_percent: number;
+  reachable: boolean;
+  level: LampLevel | null; // what it is doing now; null when unreachable
+  can: LampCan;
+  target: LampLevel | null; // the running look's target for it
+  by_hand: boolean;
+}
+
+/** A row of a lamp scene's diff, saved against draft. */
+export interface LampChange {
+  entity_id: string;
+  name: string;
+  group_name: string | null;
+  before: LampLevel | null;
+  after: LampLevel | null;
+  kind: "same" | "changed" | "added" | "removed" | "tone"; // "tone": same level, but the scene's new tone changes the lamp
+  summary: string;
+}
+
+export interface LampDiff {
+  changes: LampChange[];
+  changed: number;
+  total: number;
+  tone: { before: LampColour | null; after: LampColour | null } | null; // only when the tone changed
 }
 
 export interface VariantCondition {

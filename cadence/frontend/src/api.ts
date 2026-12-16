@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { AwayResult, AwayStatus, Boot, EngineStatus, LogEntry } from "./types";
+import type { AwayResult, AwayStatus, Boot, EngineStatus, LampDiff, LampGroup, LampLevel, LampLive, LampScene, LogEntry } from "./types";
 
 declare global {
   interface Window {
@@ -57,6 +57,21 @@ export const awayApi = {
   removePeriod: (id: string) => api.del<AwayResult>(`api/away/periods/${encodeURIComponent(id)}`),
   end: () => api.post<AwayResult>("api/away/end"), // end the period that is running now
   now: () => api.post<AwayResult>("api/away/now"), // state visit: go to the away lights now
+};
+
+/** Lamp groups, lamp scenes and what the lamp editor needs. A refusal throws with the server's message. */
+export const lampsApi = {
+  groups: () => api.get<LampGroup[]>("api/lamp-groups"),
+  putGroup: (g: LampGroup) => api.put<LampGroup>(`api/lamp-groups/${encodeURIComponent(g.id)}`, g), // refused if a lamp is in another group
+  delGroup: (id: string) => api.del<{ deleted: boolean }>(`api/lamp-groups/${encodeURIComponent(id)}`),
+  scenes: () => api.get<LampScene[]>("api/lamp-scenes"),
+  putScene: (s: LampScene) => api.put<LampScene>(`api/lamp-scenes/${encodeURIComponent(s.id)}`, s),
+  delScene: (id: string) => api.del<{ deleted: boolean }>(`api/lamp-scenes/${encodeURIComponent(id)}`), // 409 while a scene uses it
+  live: () => api.get<LampLive[]>("api/lamps/live"),
+  preview: (levels: Record<string, LampLevel>) => api.post<{ ok: boolean; dry_run: boolean }>("api/lamps/preview", { levels }), // 400 names a lamp in no group
+  tryScene: (s: LampScene) => api.post<{ ok: boolean; dry_run: boolean }>("api/lamp-scenes/try", s), // saved or not
+  grab: (s: LampScene) => api.post<{ scene: LampScene; unreachable: string[] }>("api/lamp-scenes/grab", s), // nothing is saved
+  diff: (s: LampScene) => api.post<LampDiff>("api/lamp-scenes/diff", s), // the stored scene against this draft
 };
 
 type WsMessage =

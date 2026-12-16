@@ -1,7 +1,8 @@
-import { mdiBookOpenPageVariantOutline, mdiCalendarMonthOutline, mdiCogOutline, mdiHistory, mdiHomeAssistant, mdiLightningBoltOutline, mdiOpenInNew, mdiPaletteOutline, mdiPlayCircleOutline, mdiThemeLightDark } from "@mdi/js";
+import { mdiBookOpenPageVariantOutline, mdiCalendarMonthOutline, mdiCogOutline, mdiHistory, mdiHomeAssistant, mdiLampOutline, mdiLightningBoltOutline, mdiOpenInNew, mdiPaletteOutline, mdiPlayCircleOutline, mdiThemeLightDark } from "@mdi/js";
 import { useEffect, useState } from "react";
 import { boot, useHashRoute, useLive } from "./api";
 import { Chip, Icon, Toaster } from "./components/ui";
+import { Lamps } from "./pages/Lamps";
 import { Log } from "./pages/Log";
 import { Now } from "./pages/Now";
 import { Planner } from "./pages/Planner";
@@ -15,6 +16,7 @@ const NAV: { route: string; label: string; icon: string }[] = [
   { route: "planner", label: "Planner", icon: mdiCalendarMonthOutline },
   { route: "templates", label: "Templates", icon: mdiBookOpenPageVariantOutline },
   { route: "scenes", label: "Scenes", icon: mdiPaletteOutline },
+  { route: "lamps", label: "Lamps", icon: mdiLampOutline },
   { route: "settings", label: "Settings", icon: mdiCogOutline },
   { route: "log", label: "Activity", icon: mdiHistory },
 ];
@@ -108,6 +110,7 @@ export default function App() {
         {isPlanner && <Planner live={live} />}
         {current === "templates" && <Templates />}
         {current === "scenes" && <Scenes />}
+        {current === "lamps" && <Lamps />}
         {current === "settings" && <SettingsPage live={live} />}
         {current === "log" && <Log live={live} />}
         <nav className="tabbar">{NAV.map((n) => link(n, ""))}</nav>

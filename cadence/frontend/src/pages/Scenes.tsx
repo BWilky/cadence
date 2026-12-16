@@ -22,7 +22,7 @@ export function Scenes() {
     if (!name) return;
     let id = slug(name);
     if (list.some((s) => s.id === id)) id += "_" + Date.now().toString(36);
-    const s: CadenceScene = { id, name, description: "", color: COLORS[list.length % COLORS.length], ha_scenes: [], music: [], extra_actions: [], zone_levels: {} };
+    const s: CadenceScene = { id, name, description: "", color: COLORS[list.length % COLORS.length], ha_scenes: [], music: [], extra_actions: [], zone_levels: {}, lamp_scene_ids: [] };
     await api.put(`api/scenes/${id}`, s);
     await reload();
     setSel(id);
