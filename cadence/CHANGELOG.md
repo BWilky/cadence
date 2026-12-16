@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.11.0
+
+- **Lamp scenes.** Ordinary Home Assistant lights (Wi-Fi bulbs in floor and bookshelf lamps, say)
+  can now be part of the looks. A new **Lamps** page holds lamp groups (a set of lamps and the
+  lowest level they can dim to) and lamp scenes (a brightness per lamp, and a tone or colour where
+  the lamp can show it, with one tone for all lamps if you like). A Cadence scene gains **Lamp
+  scenes** (`lamp_scene_ids`), and its lamps then go wherever it is applied: chapter starts, variant
+  and template changes, Away, someone walking in, **Apply now**, **Test now**.
+- **Slow fades for lamps.** A fade of a minute or more moves the lamps in small steps over the same
+  time as the Lutron lights, and carries on through a restart. Everything else (a shorter fade,
+  someone walking in, a look applied by hand) is one burst, sent with the keypad scene, then
+  checked at 3, 7 and 15 seconds: a lamp that is not there is sent its level again, and any still
+  wrong after that is named in the Activity log. **Settings → Lighting fades** is now **Slow fades**
+  and covers lamps too.
+- **Lamps are left to people.** A lamp changed by hand stays as it is until the next look, without
+  holding the rest of the building. A lamp switched off at its own switch is sent its level when it
+  comes back.
+- **Run only when occupied** fades the off scene's lamps off with the Lutron lights and brings them
+  back with them. The building now counts as dark only when the off scene's LED is lit and none of
+  the lamps that scene turns off is on, so a lamp switched on in an empty building counts as a light
+  switched on by hand.
+- **Lamp scenes in Home Assistant.** Each lamp scene is also a Home Assistant scene, "Lamps: *name*",
+  kept in step by Cadence, so a script (an Off button, say) can call it beside a keypad scene. When
+  something else activates it, Cadence checks the lamps get there and then leaves them alone.
+- **The editor** grabs what the lamps are doing now, previews changes on the real lamps, tries a
+  lamp scene before it is saved, and shows every lamp's before and after for review before saving.
+- `transition` on `sensor.cadence_status` is also set while only a lamp fade runs.
+- For a building that adds no lamps, nothing changes: existing scenes load as they are, and there is
+  nothing to set up.
+
 ## 0.10.0
 
 - **The day's events on the status entity.** `sensor.cadence_status` gains `events`: what happened

@@ -5,8 +5,9 @@ Breakfast, Daytime, Daytime Meal, Default Evening, Late Night Crowd, Nightlight�
 **variants** picked by what is happening outside — sunny, cloudy or dark from a lux sensor and the
 sun's elevation, motion, whether the building is asleep, whether the day is occupied. A variant
 activates one or more **Cadence Scenes**, and each Cadence Scene fires RA2 phantom-button scenes,
-native Home Assistant scenes (WiZ bulbs and the like) and music actions (Bose CSP zone fades, mute,
-source, SpotifyPlus playlists, Sonos players).
+native Home Assistant scenes, **lamp scenes** (levels for ordinary Home Assistant lights, which
+fade with the Lutron lights) and music actions (Bose CSP zone fades, mute, source, SpotifyPlus
+playlists, Sonos players).
 
 Cadence only drives the building while **auto mode** is active: a weekly schedule, an external
 Home Assistant entity (a template `binary_sensor` you define), or either of them.
@@ -51,11 +52,14 @@ A Cadence Scene is a named look. It contains:
   **LED switch** (`switch.kp_…`) that lights when that scene is active. Cadence uses it to see when
   a 30-minute fade has finished and to detect hands-on changes. See *Slow fades for Lutron scenes*
   below for how the fade itself is done.
+- **Lamp scenes** (`lamp_scene_ids`) — levels for lamps, made on the **Lamps** page, in order: if two
+  of them hold the same lamp, the later one wins. See *Lamps* below.
 - **Music actions** — fade a player's volume over N minutes, set volume, mute/unmute, select a
   source, start a playlist URI, play/pause/stop, or any custom `media_player`-style service.
 - **Extra service calls** — anything else.
 
-Use **Test now** in the scene editor to fire it immediately (dry run respected).
+Use **Test now** in the scene editor to fire it immediately (dry run respected). Its lamps are sent
+their levels too, and are then left as the test set them until the next look.
 
 ### Chapters and variants
 
@@ -192,7 +196,172 @@ levels and the keypad LED lights.
   scene.
 - A fade in progress is lost if Home Assistant restarts. Cadence applies the chapter again at the
   next variant change or chapter start.
-- **Settings → Lighting fades** turns this off.
+- **Settings → Slow fades** turns this off, and the slow fades of lamps with it (see *Lamps*).
+
+### Lamps
+
+Lamps are ordinary Home Assistant lights that are not on the Lutron system: Wi-Fi bulbs in floor
+lamps and bookshelf lamps, say. Cadence can make them part of the looks, so that they change with
+the keypad scenes at a chapter start, fade with them, and come on with them when someone walks into
+a building that has put itself to sleep. Their levels are kept in Cadence and set on the **Lamps**
+page.
+
+- A **lamp** is any `light.` entity you put in a group. Cadence reads from Home Assistant what each
+  one can do (on and off only, dim, tone, colour) and offers only that.
+- A **lamp group** is a named set of lamps, such as "Lounge lamps", with the lowest level they can
+  dim to. A lamp is in one group at most. A lamp in no group is left alone.
+- A **lamp scene** is a named set of levels, one for each lamp it holds: a brightness (0% is off)
+  and, where the lamp can show it, a tone (how warm its white is, in kelvin) or a colour. A lamp
+  scene can set one **tone for all lamps**; every lamp follows it unless its row is set to its own
+  tone or colour. A lamp the lamp scene does not hold is left as it is.
+
+To bring lamps into a look: make a group under **Lamps → Groups** and add its lamps, make a lamp
+scene, then open a Cadence scene under **Scenes** and add the lamp scene under **Lamp scenes**. A
+Cadence scene can list several (one for the whole building, or one per room); if two hold the same
+lamp, the later one in the list wins. Several Cadence scenes can share one lamp scene: "Evening" and
+"Evening dark" can both use "Evening lamps". A lamp scene that a Cadence scene uses cannot be
+deleted; the message names the scenes that use it.
+
+**Lamps follow the look.** Wherever Cadence applies a Cadence scene (a chapter start, a variant
+change, a template change, Away, someone arriving, **Apply now**, the off scene of *Run only when
+occupied*), its lamps go with it. A new look takes every lamp it holds again, including those
+changed by hand under the last one.
+
+- **Slow fades.** When a look has a fade of a minute or more (a chapter's **Fade (min)**, a template
+  change, Away), the lamps fade over that time, alongside the Lutron lights; they do not need Lutron
+  Scene Fade for it. Cadence moves each lamp in small steps from where it is to its level: a point of
+  brightness, 100 K of tone or 5 degrees of colour at a time, and no lamp more often than every 5
+  seconds. A lamp coming on starts at its group's lowest level; one going off steps down to it and is
+  switched off at the end. At the end each lamp is sent its exact level and checked, as after a
+  burst. A fade carries on from where it should be by then if Cadence restarts or loses Home
+  Assistant for a while. A manual hold stops it where it is; turning auto mode off does not, as for
+  Lutron fades. With **Settings → Slow fades** off the lamps take their levels at once.
+- **Bursts, with a check.** Everything else arrives at once: someone walking into an empty building,
+  a look applied by hand, a fade under a minute. Every lamp is sent its level at the same moment as
+  the keypad scene, all together. Cadence then looks at each lamp 3, 7 and 15 seconds later and sends
+  its level again to any that is not there yet (on or off as asked, brightness within 2 points, tone
+  within 100 K, colour within 10 degrees and 10 points of saturation). About 3 seconds after the last
+  re-send it looks once more, and names any lamp still not there in one warning in the Activity log.
+  Wi-Fi bulbs are each reached on their own, so one that lags or misses now and then is to be
+  expected; the re-send is there to catch it.
+
+**The lowest level.** Many bulbs cannot dim all the way down: a WiZ bulb asked for 3% shows 10%.
+Set the group's *Lowest level these lamps can dim to* to that floor (10 for WiZ bulbs; 1 if they
+dim smoothly to nothing). The sliders start there, and a level saved below it is sent as the floor,
+so the check does not count a miss for ever. Between off and that level there is nothing: during a
+slow fade a lamp jumps between off and its lowest level as it comes on or goes off. Where the bulb
+has a short fade of its own, set in its maker's app, that can soften the jump.
+
+**Changed by hand.** Once a lamp has reached its level and the check is done with it, a lamp that
+changes (dimmed in the Home Assistant app, say) is left as it is until the next look. A lamp changed
+during a slow fade leaves the fade and the others carry on. This never starts a manual hold: the rest
+of the building carries on with the schedule. Cadence remembers these lamps through a restart.
+
+**A lamp switched off at its own switch** shows as unavailable in Home Assistant, and Cadence sends it
+nothing. When it comes back:
+
+- If its level is on, and Cadence is running the look (auto mode is on, there is no manual hold and,
+  on a day that runs only when occupied, the building is in use), it is sent its level at once.
+  During a slow fade it joins the fade where it is.
+- If its level is off and it comes back on, it is left on (someone wanted that light) and counts as
+  changed by hand.
+- A lamp already changed by hand is never sent anything when it comes back.
+- For 30 seconds after Cadence connects to Home Assistant, at start-up or after Home Assistant
+  restarts, a lamp coming back is never counted as changed by hand.
+
+**Test, Try it and preview.** **Test now** on a Cadence scene and **Try it** on a lamp scene send the
+lamps their levels as a burst, with the check. Lamps set by them, or by a preview, count as changed
+by hand, so the look leaves them as you set them until the next look. In a dry run nothing is sent to
+a lamp and nothing is marked; the Activity log says once per burst or fade what would have been sent.
+
+**With *Run only when occupied*.**
+
+- **Dark.** The building counts as dark (empty, lights off) when the off scene's keypad LED is lit
+  *and* none of the lamps that the off scene's lamp scenes turn off is on. An unavailable lamp counts
+  as off. A lamp the off scene leaves on (a night light) never counts, nor does a lamp in no lamp
+  scene of the off scene.
+- **A lamp coming on in an empty building** (switched on, back after a power cut, a Try or a preview)
+  counts as a light switched on by hand: the building is in use, the rest of it stays dark, and the
+  usual timeout takes the lamp off again. If it is switched off first, with nobody on the sensors,
+  the building is empty again.
+- **The Lutron lights switched off while lamps are on** leave the building in use; once the sensors
+  have been quiet for the timeout, the fade-off takes the lamps off.
+- **The fade-off** fades the off scene's lamps alongside the Lutron lights over *Fade off over*;
+  either fading is enough for the building to count as fading off. Movement during it brings the
+  lamps back with the lights. A lamp changed by hand during it stops it like a light does: that lamp
+  stays, and the others go back to where they were. At the end, lamps whose fade was lost are sent
+  their levels once more.
+
+**Lamp scenes in Home Assistant.** Each lamp scene is also a Home Assistant scene, named
+"Lamps: *lamp scene name*", holding each of its lamps at its level, with the tone, the lowest level
+and what each lamp can do already worked out. Cadence writes it whenever the lamp scene or a group
+is saved (also in a dry run), and removes it when the lamp scene is deleted. It is there after a
+Home Assistant restart and works while Cadence is stopped, so a script, a dashboard button or an
+automation can call it. Cadence finds it by its own id, so you may rename the entity. Cadence owns
+it: a change made in Home Assistant's scene editor is overwritten at the next save in Cadence.
+
+- Cadence never activates these scenes itself. When something else does, Cadence checks the lamps
+  and re-sends as after a burst, and the lamps count as changed by hand until the next look.
+- During the fade-off, an activation that turns a lamp on counts as someone touching the lights (the
+  fade-off stops); one that only turns lamps off lets the fade-off finish.
+- If Home Assistant refuses the add-on access to its scene configuration, Cadence makes the scenes
+  with `scene.create` instead and says so once in the Activity log. Those last until Home Assistant
+  restarts, and Cadence makes them again each time it connects.
+
+For example, an **Off button** that switches off the Lutron lights and the lamps together: a script
+that calls the keypad's off scene and the mirrored lamp scene in one step.
+
+```yaml
+script:
+  off_button:
+    alias: Off button
+    sequence:
+      - action: scene.turn_on
+        target:
+          entity_id:
+            - scene.keypad_all_off   # the keypad scene that switches the Lutron lights off
+            - scene.lamps_all_off    # the lamp scene "All off", as Cadence writes it
+```
+
+Use the entity ids your keypad scene and lamp scene have in Home Assistant. With the off LED lit and
+the lamps off, the building is dark (see above). On a day that does not run only when occupied, the
+keypad scene starts a manual hold as a press on the keypad would, and the lamps stay off with it.
+
+**The Lamps page.** Two lists, lamp scenes and groups. Ids are made from the name when you create one
+(lowercase letters, digits and underscores) and do not change after.
+
+- **A group**: its name, its lamps (picked from Home Assistant's lights) and *Lowest level these
+  lamps can dim to*. A group that takes a lamp from another group is not saved; the message names the
+  other group.
+- **A lamp scene** lists each group's lamps under the group's name. A row shows the lamp, what it is
+  doing now, and its level here: an on/off switch, a brightness slider from the group's lowest level
+  for a lamp that dims, and *Follows the scene*, *Own tone* or *Own colour* where the lamp can show
+  them. **Add** puts a lamp into the lamp scene and × takes it out. **Set all** sets a whole group to
+  off or to a percent. A lamp that cannot show the scene's tone or colour takes the brightness and
+  keeps its own tone; its row says so.
+- **Grab current levels** reads the lamps the lamp scene holds (for a new one, every lamp in the
+  groups) and puts what they are doing into the editor, without saving. A lamp that cannot be
+  reached keeps its saved level, and the message says so. A lamp whose tone matches the scene's tone
+  keeps following it; one that differs gets its own. A lamp running an effect gives its brightness
+  only.
+- **Save** opens a review first: one line per lamp with its saved level, its new level and what
+  changes, the unchanged lamps folded away. Untick a line to keep that lamp's saved level. When the
+  tone for all lamps changes, the lamps that follow it are listed under the tone line and go with its
+  tick; unticking it keeps the saved tone. Nothing is stored until **Confirm**. A save that changes
+  only the name, the description or the colour dot is stored at once.
+- **Try it** sends the lamp scene as it stands in the editor, saved or not.
+- **Preview on the lamps while I edit** (off by default) sends each change to its lamp as you make
+  it, so the room shows what you are setting.
+- Only lamps in a group can be previewed or tried. Levels held for a lamp in no group are listed
+  under *Not in a group*, with a button to remove them; Cadence ignores them.
+- Saving a lamp scene the current look uses does not move the lamps. They take the new levels at the
+  next look, or with **Try it**.
+- **Used by** lists the Cadence scenes that include the lamp scene.
+
+**Not covered.** Light effects (a bulb's built-in animated scenes). The bulb's own fade time: set it
+in the bulb maker's app (for WiZ bulbs, the WiZ app); Cadence cannot. The dashboard cards: lamp
+scenes cannot be edited there, and lamps do not appear on the cards, the tablet or
+`sensor.cadence_status`, apart from `transition` (see below).
 
 ### Run only when occupied
 
@@ -207,8 +376,9 @@ only decide *which* look comes up when someone is there:
 - **In use.** Chapter starts and sky changes behave as on any other day, slow fade included. Every
   time the sensor goes quiet the timeout starts again.
 - **Quiet for the timeout.** Everything fades to the off scene over the fade-off time (through
-  Lutron Scene Fade when the off scene is a Lutron keypad scene; otherwise the scene simply fires).
-  Movement during the fade brings the light straight back. A light changed by hand during the fade
+  Lutron Scene Fade when the off scene is a Lutron keypad scene; otherwise the scene simply fires),
+  and the off scene's lamps fade off with it (see *Lamps*). Movement during the fade brings the light
+  straight back. A light changed by hand during the fade
   stops it: that light stays as it was set and the others return to where they were.
 
 Settings on the template:
@@ -242,7 +412,8 @@ Things worth knowing:
   going dark means someone switched a light on: Cadence counts the building as in use and leaves
   their lights alone (a manual hold) until the next chapter or until it empties again. This relies
   on the LED being lit only when every light on that button is off; if it never lights, Cadence
-  falls back to the sensor alone.
+  falls back to the sensor alone. One of the off scene's lamps coming on counts the same way (see
+  *Lamps* for when the building counts as dark).
 - While the building is empty or fading off, keypad LED changes never start a manual hold.
 - If every sensor is unavailable, the lights are not faded off, and the Activity log says so.
 - A day you refine in the Planner keeps the mode (it is copied onto the day with its chapters); the
@@ -439,7 +610,7 @@ tomorrow:
 | --- | --- |
 | `events` | Today's events, oldest first. Each has `t` (when, to the second), `type`, `band` and the fields of its type below. A field with no value is left out. The list starts again at midnight. |
 | `events_dropped` | How many of today's older events were removed to keep the list in bounds (see below). |
-| `transition` | A slow fade of a minute or more while it runs: `since`, `until`, `what` and `label`. Otherwise `null`. |
+| `transition` | A slow fade of a minute or more while it runs, of the Lutron lights or the lamps: `since`, `until`, `what` and `label`. Otherwise `null`. |
 | `tomorrow` | Tomorrow's template and chapters as the Planner predicts them now, or `null` when tomorrow runs nothing. |
 
 The events:
@@ -483,14 +654,16 @@ recorded as back only once it has stayed available for a whole minute, so a sens
 trouble began the day before. Minutes (`quiet`, `fade`) are whole numbers when they are whole.
 
 `transition` is set while Cadence has a fade of a minute or more under way through Lutron Scene Fade
-(see *Slow fades for Lutron scenes*). `what` is `template` when a template change or Away set the
+(see *Slow fades for Lutron scenes*), or a lamp fade (see *Lamps*), or both; a lamp fade alone is
+enough. `what` is `template` when a template change or Away set the
 fade's length, `variant` for a variant change and `chapter` otherwise; `label` is the chapter's name
 (the variant's label for `variant`). It is never set in a dry run, for a look applied by hand or
 brought up for someone walking in (those are instant), for the fade back to the away lights after a
 visit (the band says `fading`, as it does for a fade-off), or when the integration took none of the
-scenes. It is cleared once `until` has passed, and earlier when the next look is applied, a manual
-hold begins, a fade-off begins, the building empties, a scene is tested, Cadence starts, or the
-connection to Home Assistant drops or comes back.
+scenes and no lamp had far to go. It is cleared once `until` has passed, and earlier when the next
+look is applied, a manual hold begins, a fade-off begins, the building empties, a scene is tested,
+Cadence starts, or the connection to Home Assistant drops or comes back. A lamp fade carries on
+through a restart or a reconnect, and its `transition` stays with it.
 
 `tomorrow` has `date`; `template` and `template_id` (`null` on a day with its own chapters);
 `template_kind` (`default`, `rule`, `custom` for a template chosen for that day, `own`, or `away`);
