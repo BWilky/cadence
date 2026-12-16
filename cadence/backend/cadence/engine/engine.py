@@ -188,7 +188,7 @@ class Engine:
         self._stop = True
         self._wake.set()
         self.exec.cancel_all_fades()
-        self.lamps.stop()
+        self.lamps.stop_all()
         if self._task:
             self._task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
@@ -1594,7 +1594,10 @@ class Engine:
         applied_on = resolved.start[:10] if resolved.start else self.now().date().isoformat()
         self._music_tries += 1
         heard = partial(self._music_result, f"{applied_on}|{chapter.id}", self._music_tries)
-        self.lamps.apply(self._lamp_targets(chosen), fade_seconds)  # returns at once: the lamps leave with the keypads
+        try:
+            self.lamps.apply(self._lamp_targets(chosen), fade_seconds)  # returns at once: the lamps leave with the keypads
+        except Exception as exc:  # noqa: BLE001 — the lamps must never stop the rest of the look
+            self._lamps_broke(exc)
         for sc in chosen:
             leds = await self.exec.apply_scene(
                 sc,
@@ -1823,6 +1826,11 @@ class Engine:
             self.store.delete(KIND_PLAN, plan.date)
         else:
             self.store.put(KIND_PLAN, plan.date, plan.model_dump())
+
+    def _lamps_broke(self, exc: Exception) -> None:
+        """The lamps could not be sent their levels: say so, and let the keypad scenes carry on. Call from an except."""
+        log.debug("lamp levels not sent", exc_info=True)
+        self._log("warning", "action", f"Lamps not sent their levels: {type(exc).__name__}: {exc}")
 
     def _lamp_targets(self, scenes: list[CadenceScene]) -> dict[str, LampTarget]:
         """Every lamp's target for these Cadence scenes: their lamp scenes in order, later ones winning."""
@@ -2543,7 +2551,10 @@ class Engine:
         if self.transition:
             self.transition = None
             self._persist_runtime()
-        self.lamps.try_now(self._lamp_targets([scene]))
+        try:
+            self.lamps.try_now(self._lamp_targets([scene]))
+        except Exception as exc:  # noqa: BLE001 — the lamps must never stop the rest of the test
+            self._lamps_broke(exc)
         leds = await self.exec.apply_scene(scene, entering_chapter=True, music_only_on_entry=False)
         until = time.time() + self.settings().override_grace_seconds
         for led in leds:

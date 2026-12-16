@@ -14,6 +14,7 @@ from cadence.engine.lamps import LampTarget
 from cadence.models import CadenceScene, LampColour, LampGroup, LampLevel, LampScene
 
 from .test_engine import TZ, _configure, _freeze
+from .test_presence import _setup as presence_setup
 
 NINE = datetime(2026, 9, 22, 9, 0, tzinfo=TZ)  # Daytime (08:30) with lux 500 -> sunny
 CT = {"color_mode": "color_temp", "color_temp_kelvin": 2700}  # a tunable white lamp's colour attributes
@@ -23,6 +24,13 @@ CT = {"color_mode": "color_temp", "color_temp_kelvin": 2700}  # a tunable white 
 def _quick_checks(monkeypatch):
     monkeypatch.setattr(lamp_runner, "CHECK_AT", (0.05, 0.10, 0.15))
     monkeypatch.setattr(lamp_runner, "FINAL_LOOK_S", 0.05)
+
+
+@pytest.fixture
+def slow_checks(monkeypatch):
+    """Wider gaps, for a test that must act between two moments of a check whatever the machine's speed."""
+    monkeypatch.setattr(lamp_runner, "CHECK_AT", (0.2, 0.4, 0.6))
+    monkeypatch.setattr(lamp_runner, "FINAL_LOOK_S", 0.2)
 
 
 def _lamps(engine, fake_ha):
@@ -63,7 +71,6 @@ async def _by_hand(engine, fake_ha):
     _freeze(engine, NINE)
     await engine.tick()
     await engine.lamps.settle()
-    assert engine.lamps.on_state("light.a", None, None) is None  # nothing to say about a lamp that cannot be read
     await fake_ha.fire("light.a", "on", **fake_ha.lamps["light.a"], brightness=200, **CT)
     assert engine.lamps.by_hand == {"light.a"}
 
@@ -89,11 +96,59 @@ async def test_a_look_without_lamps_takes_none(engine, fake_ha):
     assert engine.lamps.targets == {} and not [c for c in fake_ha.calls if c[0] == "light"]
 
 
-async def test_a_change_during_the_check_is_the_checks_business(engine, fake_ha):
+async def test_a_lamp_that_cannot_be_read_says_nothing(engine, fake_ha):
     _lamps(engine, fake_ha)
     _freeze(engine, NINE)
     await engine.tick()
-    await asyncio.sleep(0.01)  # the burst has landed; the first check is still to come
+    await engine.lamps.settle()
+    assert engine.lamps.on_state("light.a", None, None) is None
+    assert engine.lamps.on_state("light.a", {"state": "on"}, {"state": "unavailable"}) is None
+    assert not engine.lamps.by_hand
+
+
+async def test_a_look_without_lamps_after_one_with_them_lets_them_go(engine, fake_ha):
+    s = engine.settings()
+    s.sky.min_dwell_minutes = 0
+    engine.save_settings(s)
+    await _by_hand(engine, fake_ha)
+    fake_ha.set("sensor.lux", "100")  # day_cloudy has no lamp scenes
+    _freeze(engine, datetime(2026, 9, 22, 9, 20, tzinfo=TZ))
+    await engine.tick()
+    await engine.lamps.settle()
+    assert engine.last_status.variant["key"] == "cloudy"
+    assert engine.lamps.targets == {} and engine.lamps.by_hand == set()
+    assert engine.store.get(KIND_RUNTIME, "state")["lamps"] == {"targets": {}, "by_hand": []}
+
+
+async def test_lamps_are_not_run_with_auto_mode_off(engine, fake_ha):
+    _lamps(engine, fake_ha)
+    _freeze(engine, NINE)
+    await engine.tick()
+    await engine.lamps.settle()
+    assert engine.lamps.running
+    engine.set_auto_override("off")
+    await engine.tick()
+    assert not engine.lamps.running
+    await fake_ha.fire("light.a", "unavailable")
+    await fake_ha.fire("light.a", "on", **fake_ha.lamps["light.a"], brightness=255, **CT)
+    await engine.lamps.settle()
+    assert fake_ha.attr("light.a", "brightness") == 255
+
+
+async def test_lamps_are_not_run_in_an_empty_building(engine, fake_ha):
+    _lamps(engine, fake_ha)
+    presence_setup(engine, fake_ha)  # run only when occupied; the off scene lit and the sensor quiet: nobody is there
+    await engine.tick()
+    await engine.lamps.settle()
+    assert engine.presence is not None and engine.presence.state != "in_use"
+    assert not engine.lamps.running
+
+
+async def test_a_change_during_the_check_is_the_checks_business(engine, fake_ha, slow_checks):
+    _lamps(engine, fake_ha)
+    _freeze(engine, NINE)
+    await engine.tick()
+    await asyncio.sleep(0.05)  # the burst has landed; the first check is still to come
     await fake_ha.fire("light.a", "on", **fake_ha.lamps["light.a"], brightness=200, **CT)
     await engine.lamps.settle()
     assert not engine.lamps.by_hand
@@ -188,12 +243,12 @@ async def test_nothing_is_sent_to_a_returning_lamp_during_a_hold(engine, fake_ha
     assert fake_ha.attr("light.a", "brightness") == 255
 
 
-async def test_a_hold_stops_the_check(engine, fake_ha):
+async def test_a_hold_stops_the_check(engine, fake_ha, slow_checks):
     _lamps(engine, fake_ha)
     fake_ha.deaf = {"light.a"}
     _freeze(engine, NINE)
     await engine.tick()
-    await asyncio.sleep(0.01)  # the burst has gone out; the first check is still to come
+    await asyncio.sleep(0.05)  # the burst has gone out; the first check is still to come
     engine._begin_hold("test")
     await engine.lamps.settle()
     assert len(_sent_to(fake_ha, "light.a")) == 1  # the burst, and no re-send
@@ -220,7 +275,7 @@ async def test_the_check_leaves_a_lamp_changed_by_hand_alone(engine, fake_ha):
     assert not [e for e in engine.store.recent_log() if "did not reach" in e["message"]]
 
 
-async def test_a_returning_lamp_leaves_the_looks_check_running(engine, fake_ha):
+async def test_a_returning_lamp_leaves_the_looks_check_running(engine, fake_ha, slow_checks):
     _lamps(engine, fake_ha)
     fake_ha.lamp("light.c")
     engine.save_lamp_group(LampGroup(id="lounge", name="Lounge", entities=["light.a", "light.b", "light.c"], min_percent=10))
@@ -231,7 +286,7 @@ async def test_a_returning_lamp_leaves_the_looks_check_running(engine, fake_ha):
     fake_ha.deaf = {"light.a"}  # keeps the look's check busy to the end
     _freeze(engine, NINE)
     await engine.tick()
-    await asyncio.sleep(0.07)  # past the first check
+    await asyncio.sleep(0.3)  # past the first check, before the second
     await fake_ha.fire("light.c", "on", **fake_ha.lamps["light.c"], brightness=255, **CT)
     await engine.lamps.settle()
     assert fake_ha.attr("light.c", "brightness") == 102
@@ -263,11 +318,11 @@ async def test_scene_test_button_sends_lamps_and_marks_them(engine, fake_ha):
     assert engine.lamps.targets == {}  # the look's targets are not the test's
 
 
-async def test_scene_test_sends_again_to_a_lamp_that_missed(engine, fake_ha):
+async def test_scene_test_sends_again_to_a_lamp_that_missed(engine, fake_ha, slow_checks):
     _lamps(engine, fake_ha)
     fake_ha.deaf = {"light.a"}
     await engine.test_scene(CadenceScene(**engine.store.get(KIND_SCENE, "day_sunny")))
-    await asyncio.sleep(0.02)
+    await asyncio.sleep(0.05)
     fake_ha.deaf = set()
     await engine.lamps.settle()
     assert fake_ha.attr("light.a", "brightness") == 102  # the test's own check re-sent, by hand or not
@@ -303,3 +358,96 @@ async def test_dry_run_sends_no_lamp_and_says_so(engine, fake_ha):
     await engine.lamps.settle()
     assert not [c for c in fake_ha.calls if c[0] == "light"]
     assert any(e["message"] == "DRY RUN — would send 2 lamps their levels" for e in engine.store.recent_log())
+
+
+async def test_a_hold_leaves_a_tests_check_running(engine, fake_ha):
+    _lamps(engine, fake_ha)
+    engine.save_lamp_scene(LampScene(id="bright", name="Bright lamps", levels={"light.a": LampLevel(brightness=80)}))
+    _give(engine, "day_cloudy", "bright")
+    _freeze(engine, NINE)
+    await engine.tick()
+    await engine.lamps.settle()
+    await fake_ha.fire("switch.led_day_sunny", "on")  # the look landed: its LED is ours
+    assert "switch.led_day_sunny" in engine.active_leds
+    fake_ha.deaf = {"light.a"}
+    await engine.test_scene(CadenceScene(**engine.store.get(KIND_SCENE, "day_cloudy")))
+    await fake_ha.fire("switch.led_day_sunny", "off")  # the Test's keypad scene takes the look's LED off
+    assert engine.hold.active
+    await engine.lamps.settle()
+    assert len([c for c in _sent_to(fake_ha, "light.a") if c[3] == {"brightness_pct": 80}]) == 4  # the Test's burst and three re-sends
+    warn = [e for e in engine.store.recent_log() if "did not reach" in e["message"]]
+    assert len(warn) == 1 and warn[0]["message"] == "1 lamp did not reach their level: light.a"
+
+
+async def test_a_new_look_stops_a_tests_check(engine, fake_ha, slow_checks):
+    _lamps(engine, fake_ha)
+    engine.save_lamp_scene(LampScene(id="bright", name="Bright lamps", levels={"light.a": LampLevel(brightness=80)}))
+    _give(engine, "day_cloudy", "bright")
+    fake_ha.deaf = {"light.a"}
+    await engine.test_scene(CadenceScene(**engine.store.get(KIND_SCENE, "day_cloudy")))
+    await asyncio.sleep(0.05)  # the Test's burst has gone out; its first check is still to come
+    _freeze(engine, NINE)
+    await engine.tick()  # the look takes light.a back from the Test
+    await engine.lamps.settle()
+    assert len([c for c in _sent_to(fake_ha, "light.a") if c[3] == {"brightness_pct": 80}]) == 1  # the Test's burst, no re-send
+    assert engine.lamps.by_hand == set()
+
+
+async def test_a_lamp_back_after_the_last_resend_gets_its_level(engine, fake_ha, slow_checks):
+    _lamps(engine, fake_ha)
+    fake_ha.deaf = {"light.a"}
+    _freeze(engine, NINE)
+    await engine.tick()
+    await asyncio.sleep(0.7)  # past the third re-send (0.6), before the last look (0.8)
+    fake_ha.deaf = set()
+    await fake_ha.fire("light.a", "unavailable")
+    await fake_ha.fire("light.a", "on", **fake_ha.lamps["light.a"], brightness=255, **CT)
+    await engine.lamps.settle()
+    assert fake_ha.attr("light.a", "brightness") == 102
+    assert not engine.lamps.by_hand
+    assert not [e for e in engine.store.recent_log() if "did not reach" in e["message"]]
+    assert len(_sent_to(fake_ha, "light.a")) == 5  # the burst, three re-sends, and its own burst of one on coming back
+
+
+async def test_a_lamp_error_never_stops_the_keypad_scene(engine, fake_ha, monkeypatch):
+    from cadence.engine import engine as engine_module
+
+    def broken(*_args, **_kwargs):
+        raise RuntimeError("lamp maths broke")
+
+    monkeypatch.setattr(engine_module, "resolve", broken)
+    _lamps(engine, fake_ha)
+    _freeze(engine, NINE)
+    await engine.tick()
+    assert ("scene", "turn_on", {"entity_id": "scene.day_sunny"}, None) in fake_ha.calls
+    assert engine.applied["chapter_id"] == "daytime_am"
+    await engine.test_scene(CadenceScene(**engine.store.get(KIND_SCENE, "day_cloudy")))
+    assert ("scene", "turn_on", {"entity_id": "scene.day_cloudy"}, None) in fake_ha.calls
+    failed = [e for e in engine.store.recent_log() if e["message"].startswith("Lamps not sent their levels")]
+    assert len(failed) == 2 and failed[0]["level"] == "warning"
+    assert failed[0]["message"] == "Lamps not sent their levels: RuntimeError: lamp maths broke"
+    await engine.lamps.settle()
+
+
+async def test_a_dry_run_test_marks_nothing(engine, fake_ha):
+    _lamps(engine, fake_ha)
+    s = engine.settings()
+    s.dry_run = True
+    engine.save_settings(s)
+    changes: list[int] = []
+    engine.lamps.on_change = lambda: changes.append(1)
+    await engine.test_scene(CadenceScene(**engine.store.get(KIND_SCENE, "day_sunny")))
+    await engine.lamps.settle()
+    assert not engine.lamps.by_hand and not changes
+    assert not [c for c in fake_ha.calls if c[0] == "light"]
+    assert any(e["message"] == "DRY RUN — would send 2 lamps their levels" for e in engine.store.recent_log())
+
+
+async def test_a_test_without_lamps_changes_nothing(engine, fake_ha):
+    _lamps(engine, fake_ha)
+    changes: list[int] = []
+    engine.lamps.on_change = lambda: changes.append(1)
+    await engine.test_scene(CadenceScene(**engine.store.get(KIND_SCENE, "day_cloudy")))
+    await engine.lamps.settle()
+    assert not changes and not engine.lamps.by_hand
+    assert not [c for c in fake_ha.calls if c[0] == "light"]
