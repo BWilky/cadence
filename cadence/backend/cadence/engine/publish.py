@@ -12,8 +12,10 @@ timestamps and fade progress are left out on purpose: each post with new attribu
 row in the recorder, and the engine ticks every few seconds.
 
 Each timeline row carries `music`: what the chapter starts and how the zones fade, cut down to
-what a phone can show. The recorder stores no attributes at all once they pass 16 kB, so music is
-the first thing to shrink when a day gets close: cover art goes, then the music itself.
+what a phone can show. Today's events, a fade under way and tomorrow's chapters are published too,
+for the card's activity timeline. The recorder stores no attributes at all once they pass 16 kB, so
+when a day gets close things go in an order (see _TRIMS): music details first, then older events,
+tomorrow, the music itself and the rest of the events. Today's chapters are never trimmed.
 """
 
 from __future__ import annotations
@@ -22,6 +24,7 @@ import asyncio
 import contextlib
 import json
 import logging
+from collections.abc import Callable
 from typing import Any
 
 from ..models import EngineStatus, TimeWindow
@@ -77,6 +80,46 @@ def music_summary(actions: list[dict]) -> list[dict]:
 
 def _size(attrs: dict) -> int:
     return len(json.dumps(attrs, default=str).encode())
+
+
+def _drop_music_key(key: str) -> Callable[[dict], None]:
+    def trim(attrs: dict) -> None:
+        for row in attrs["timeline"]:
+            row["music"] = [{k: v for k, v in m.items() if k != key} for m in row["music"]]
+
+    return trim
+
+
+def _keep_newest_events(n: int) -> Callable[[dict], None]:
+    def trim(attrs: dict) -> None:
+        events = attrs["events"]
+        cut = max(0, len(events) - n)
+        attrs["events"] = events[cut:]
+        attrs["events_dropped"] += cut
+
+    return trim
+
+
+def _drop_tomorrow(attrs: dict) -> None:
+    attrs["tomorrow"] = None
+
+
+def _drop_music(attrs: dict) -> None:
+    for row in attrs["timeline"]:
+        del row["music"]  # as on versions before music was published
+
+
+# What goes, in order, while the status is over MAX_ATTR_BYTES. Why a music action failed goes before the
+# cover art (that it failed stays), then the older events, tomorrow, the music, and the last of the events.
+# Today's chapters and the running transition are never trimmed.
+_TRIMS: tuple[Callable[[dict], None], ...] = (
+    _drop_music_key("error"),
+    _drop_music_key("image"),
+    _keep_newest_events(20),
+    _drop_tomorrow,
+    _drop_music,
+    _keep_newest_events(0),
+)
 
 
 def status_state(st: EngineStatus) -> str:
@@ -175,15 +218,16 @@ def build_entities(
         "templates": templates or [],
         "day_detached": day_detached,
         "last_command": last_command,
+        # The activity timeline: today's events, how many the caps removed, a fade under way, and tomorrow.
+        "events": list(st.events),
+        "events_dropped": st.events_dropped,
+        "transition": st.transition,
+        "tomorrow": st.tomorrow,
     }
-    if _size(attrs) > MAX_ATTR_BYTES:
-        for drop in ("error", "image"):  # why an action failed goes before the cover art; that it failed stays
-            if _size(attrs) > MAX_ATTR_BYTES:
-                for row in timeline:
-                    row["music"] = [{k: v for k, v in m.items() if k != drop} for m in row["music"]]
-        if _size(attrs) > MAX_ATTR_BYTES:
-            for row in timeline:
-                del row["music"]  # as on versions before music was published
+    for trim in _TRIMS:
+        if _size(attrs) <= MAX_ATTR_BYTES:
+            break
+        trim(attrs)
     chapter_attrs: dict[str, Any] = {
         "friendly_name": "Cadence chapter",
         "icon": "mdi:book-open-page-variant-outline",

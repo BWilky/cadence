@@ -143,7 +143,8 @@ async def test_errors_are_dropped_before_cover_art_near_the_recorders_limit(engi
         return rows, len(json.dumps(_last(fake_ha, STATUS_ENTITY)[2]))
 
     _, small = await published(0)
-    pad = (MAX_ATTR_BYTES - 600 - small) // 8  # cover art that leaves the status just under the limit
+    # Cover art that leaves the status just under the limit, with room for the events the refusal journals.
+    pad = (MAX_ATTR_BYTES - 1200 - small) // 8
     rows, size = await published(pad)
     assert MAX_ATTR_BYTES - 1500 < size < MAX_ATTR_BYTES and all("image" in m for m in rows["daytime_am"]["music"])
     fake_ha.failing[PLAY] = "x" * 400  # eight refusals with long errors push it over

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import logging
 import time
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
@@ -10,15 +12,16 @@ import pytest
 
 from cadence.config import Options
 from cadence.engine.engine import KIND_PLAN, KIND_RUNTIME, KIND_TEMPLATE, Engine
+from cadence.engine.publish import STATUS_ENTITY
 from cadence.models import Chapter, ChapterStart, DayPlan, Template, Variant, VariantCondition
 
 from .test_away import NINE as AWAY_NINE
 from .test_away import SENSOR as AWAY_SENSOR
 from .test_away import _client
 from .test_away import _setup as away_setup
-from .test_engine import _configure, _freeze, _hold_template
+from .test_engine import _configure, _freeze, _hold_template, _rules_setup
 from .test_presence import OFF_LED, SENSOR, _setup
-from .test_publish import _give_music
+from .test_publish import _give_music, _last, _settle, _timeline
 from .test_publish import _settle as _let_music_run
 from .test_template_command import _running, _templates
 
@@ -504,3 +507,100 @@ async def test_the_period_running_out_is_an_ended_event(engine, fake_ha):
     [e] = _of(engine, "away")  # yesterday's `started` went with yesterday's journal
     assert (e["what"], e["cause"]) == ("ended", "the period is over")
     assert _of(engine, "template") == []
+
+
+async def test_tomorrow_lists_tomorrows_chapters(engine, fake_ha):
+    _configure(engine, fake_ha)
+    _freeze(engine, datetime(2026, 9, 22, 9, 0, tzinfo=TZ))
+    await engine.tick()
+    await _settle()
+    t = _last(fake_ha, STATUS_ENTITY)[2]["tomorrow"]
+    assert t["date"] == "2026-09-23" and t["template"] and t["away"] is False and t["pending"] is False
+    assert t["chapters"] and set(t["chapters"][0]) == {"id", "name", "color", "kind", "nominal", "latest", "fade"}
+    assert all(c["nominal"].startswith("2026-09-23") for c in t["chapters"])
+    assert (t["template_id"], t["template_kind"]) == ("standard_day", "default")
+    rows = {c["id"]: c for c in t["chapters"]}
+    assert (rows["coffee"]["kind"], rows["coffee"]["nominal"], rows["coffee"]["latest"]) == ("clock", "2026-09-23T06:46:00-07:00", None)
+    assert rows["coffee"]["name"] and rows["coffee"]["color"]
+    assert isinstance(rows["coffee"]["fade"], int) and rows["coffee"]["fade"] == 20  # whole minutes as a whole number
+    assert rows["nightlight_early"]["fade"] == 0.1
+    assert (rows["nightlight_late"]["kind"], rows["nightlight_late"]["latest"]) == ("asleep", "2026-09-24T01:00:00-07:00")
+
+
+async def test_tomorrow_leaves_out_disabled_chapters(engine, fake_ha):
+    _configure(engine, fake_ha)
+    raw = engine.store.get(KIND_TEMPLATE, "standard_day")
+    raw["chapters"][0]["enabled"] = False
+    engine.store.put(KIND_TEMPLATE, "standard_day", raw)
+    _freeze(engine, datetime(2026, 9, 22, 9, 0, tzinfo=TZ))
+    await engine.tick()
+    ids = [c["id"] for c in engine.last_status.tomorrow["chapters"]]
+    assert raw["chapters"][0]["id"] not in ids and ids == [c["id"] for c in raw["chapters"][1:] if c.get("enabled", True)]
+
+
+async def test_tomorrow_says_when_a_rule_may_still_change_it(engine, fake_ha):
+    _rules_setup(engine, fake_ha)  # a sensor rule can only be settled on the day itself
+    _freeze(engine, datetime(2026, 9, 22, 9, 0, tzinfo=TZ))
+    await engine.tick()
+    t = engine.last_status.tomorrow
+    assert (t["template"], t["template_kind"], t["pending"]) == ("Vacant", "default", True)
+
+
+async def test_tomorrow_without_a_template_is_none(engine, fake_ha):
+    _rules_setup(engine, fake_ha, default=None)
+    _freeze(engine, datetime(2026, 9, 22, 9, 0, tzinfo=TZ))
+    await engine.tick()
+    await _settle()
+    assert engine.last_status.tomorrow is None and _last(fake_ha, STATUS_ENTITY)[2]["tomorrow"] is None
+
+
+async def test_tomorrow_inside_an_away_period_is_the_away_template(engine, fake_ha):
+    away_setup(engine, fake_ha, period=("2026-09-23", "2026-09-30"))  # Away starts tomorrow
+    await engine.tick()
+    t = engine.last_status.tomorrow
+    assert (t["template"], t["template_id"], t["template_kind"], t["away"], t["pending"]) == ("Away", "away", "away", True, False)
+    assert [(c["id"], c["nominal"], c["fade"]) for c in t["chapters"]] == [
+        ("away_day", "2026-09-23T07:00:00-07:00", 5),
+        ("away_night", "2026-09-23T22:00:00-07:00", 5),
+    ]
+
+
+async def test_tomorrow_after_the_away_period_is_the_days_own(engine, fake_ha):
+    away_setup(engine, fake_ha, period=("2026-09-20", "2026-09-22"))  # Away ends tonight
+    await engine.tick()
+    assert engine.last_status.template_name == "Away"
+    t = engine.last_status.tomorrow
+    assert (t["template_id"], t["away"]) == ("standard_day", False)
+
+
+async def test_a_tomorrow_that_cannot_be_worked_out_never_breaks_a_tick(engine, fake_ha, caplog, monkeypatch):
+    _configure(engine, fake_ha)
+    _freeze(engine, datetime(2026, 9, 22, 9, 0, tzinfo=TZ))
+
+    def broken(day, s):
+        raise ValueError("no such template")
+
+    monkeypatch.setattr(engine, "_tomorrow", broken)
+    with caplog.at_level(logging.WARNING, logger="cadence.engine.engine"):
+        await engine.tick()
+        await engine.tick()
+    await _settle()
+    assert engine.last_status.tomorrow is None and engine.last_status.chapter["name"] == "Daytime"
+    assert _last(fake_ha, STATUS_ENTITY)[2]["tomorrow"] is None
+    assert len([r for r in caplog.records if "tomorrow" in r.getMessage()]) == 1  # once, not every tick
+
+
+async def test_a_heavy_day_stays_under_the_limit_and_keeps_todays_chapters(engine, fake_ha):
+    _configure(engine, fake_ha)
+    art = "https://example.com/" + "a" * 400
+    many = [{"kind": "spotify_context", "entity_id": f"media_player.spotify_{i}", "label": f"Playlist {i}", "image": art} for i in range(12)]
+    _give_music(engine, "day_sunny", many)
+    _give_music(engine, "day_cloudy", many)
+    _freeze(engine, datetime(2026, 9, 22, 9, 0, tzinfo=TZ))
+    for i in range(60):
+        engine._event("variant", to=f"Variant {i} " + "x" * 40, **{"from": "y" * 40})
+    rows, attrs = await _timeline(engine, fake_ha)
+    assert len(json.dumps(attrs)) <= 14000
+    assert rows["daytime_am"]["name"] == "Daytime" and len(attrs["timeline"]) == len(engine.last_status.timeline)
+    assert len(attrs["events"]) in (60, 20, 0)
+    assert attrs["events_dropped"] + len(attrs["events"]) == 60  # the 60 added here; the tick stamps them and so adds no `state` event of its own

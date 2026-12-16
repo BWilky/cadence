@@ -132,6 +132,7 @@ class Engine:
         self._first_tick = True  # the next tick is the first since start-up
         self._sensor_back: dict[str, datetime] = {}  # sensor -> when it came back, while the journal still has it down
         self._started_by: dict[str, str] = {}  # chapter id -> what started it this tick, for its `chapter` event
+        self._tomorrow_failed: str | None = None  # why tomorrow's chapters could not be worked out, logged once
         self.active_hold: dict | None = None
         self.motion_last_on: dict[str, float] = {}
         self.expected_leds: dict[str, tuple[str, float]] = {}  # led -> (state, grace_until_ts)
@@ -804,12 +805,13 @@ class Engine:
                 pass
 
     def _resolve(
-        self, day: date, s: Settings, *, with_music: bool = False, live: bool = False
+        self, day: date, s: Settings, *, with_music: bool = False, live: bool = False, away: Template | None = None
     ) -> tuple[Template | None, DayPlan | None, list[ResolvedChapter]]:
         """The day's template, its plan and its chapters with their start times. `live` asks for what the
         building runs right now: on away lights that is the Away template on every day, and the day's own
-        plan (its chapters, moved starts, forced variants) plays no part in the chapters."""
-        look = self._away_look() if live else None
+        plan (its chapters, moved starts, forced variants) plays no part in the chapters. `away` asks for the
+        Away template's chapters on `day` the same way, whatever the building runs now."""
+        look = away or (self._away_look() if live else None)
         t = look or self._template_for(day)
         p = self.plan(day)
         chapters = resolve_day(day, t, None if look else p, s, self.tz, self.sun)
@@ -1296,8 +1298,48 @@ class Engine:
         self._save_journal()
         self.last_status.events = self.journal.published()
         self.last_status.events_dropped = self.journal.dropped
+        try:
+            self.last_status.tomorrow = self._tomorrow(day, s)
+            self._tomorrow_failed = None
+        except Exception as exc:  # noqa: BLE001 — a preview of tomorrow must never break a tick
+            if self._tomorrow_failed != str(exc):
+                self._tomorrow_failed = str(exc)
+                log.warning("could not work out tomorrow's chapters", exc_info=True)
         self.emit({"type": "status", "status": self.last_status.model_dump()})
         self._publish(day, s, plan)
+
+    def _tomorrow(self, day: date, s: Settings) -> dict | None:
+        """The day after `day` for the status entity: its template and enabled chapters as the planner
+        predicts them now. Inside an away period, with Away set up, they are the Away template's: what an
+        empty building runs. None when the day runs nothing."""
+        nxt = add_days(day, 1)
+        cfg, away_tmpl, _ = self._away_setup(s)
+        away = away_tmpl if cfg and self._away_period(nxt) else None
+        tmpl, plan, chapters = self._resolve(nxt, s, away=away)
+        if tmpl is None and not chapters:
+            return None
+        dec = {"kind": "away"} if away else self._decide(nxt, s, plan)
+        return {
+            "date": nxt.isoformat(),
+            "template": tmpl.name if tmpl else None,
+            "template_id": tmpl.id if tmpl else None,
+            "template_kind": dec["kind"],
+            "pending": bool(dec.get("pending")),  # a rule may still change the template
+            "away": away is not None,
+            "chapters": [
+                {
+                    "id": r.chapter_id,
+                    "name": r.name,
+                    "color": r.color,
+                    "kind": r.kind,
+                    "nominal": r.nominal,
+                    "latest": r.latest,
+                    "fade": _minutes(r.fade_minutes),
+                }
+                for r in chapters
+                if r.enabled
+            ],
+        }
 
     def _publish(self, day: date, s: Settings, plan: DayPlan | None) -> None:
         if not self.last_status or not self.ha.connected.is_set():

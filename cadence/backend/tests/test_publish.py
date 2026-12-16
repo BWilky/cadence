@@ -330,3 +330,92 @@ async def test_waiting_chapters_row_says_when_it_starts_at_the_latest(engine, fa
     assert night["latest"] == "2026-09-23T01:00:00-07:00"
     assert rows["coffee"]["latest"] is None
     json.dumps(attrs)
+
+
+def _heavy_tomorrow_status(events: int):
+    """A status that only tomorrow's many chapters push past the limit: few events, a little music."""
+    from cadence.models import EngineStatus, ManualHold, ResolvedChapter
+
+    chapters = [
+        {
+            "id": f"chapter_{i}",
+            "name": f"Kitchen {i}",
+            "color": "#e8b45a",
+            "kind": "clock",
+            "nominal": "2026-09-23T06:46:00-07:00",
+            "latest": None,
+            "fade": 20,
+        }
+        for i in range(120)
+    ]
+    music = [{"kind": "play_playlist", "entity_id": "media_player.lobby", "label": "Morning", "image": "https://example.com/a.png"}]
+    return EngineStatus(
+        ha_connected=True,
+        dry_run=False,
+        now="2026-09-22T09:00:00-07:00",
+        timezone="America/Vancouver",
+        auto_active=True,
+        auto_reason="always",
+        date="2026-09-22",
+        template_id="standard_day",
+        template_name="Standard day",
+        chapter=None,
+        variant=None,
+        next_chapter=None,
+        sky={},
+        motion={},
+        asleep=None,
+        occupied=True,
+        hold=ManualHold(),
+        sun={},
+        timeline=[
+            ResolvedChapter(chapter_id="lobby", name="Lobby", kind="clock", start=None, nominal="2026-09-22T07:00:00-07:00", music=music),
+            ResolvedChapter(chapter_id="hall", name="Hall", kind="clock", start=None, nominal="2026-09-22T12:00:00-07:00", music=music),
+        ],
+        events=[{"t": f"2026-09-22T08:{i:02d}:00-07:00", "type": "state", "band": "lit"} for i in range(events)],
+        events_dropped=3,
+        transition={"since": "2026-09-22T08:50:00-07:00", "until": "2026-09-22T09:10:00-07:00", "what": "chapter", "label": "Lobby"},
+        tomorrow={
+            "date": "2026-09-23",
+            "template": "Standard day",
+            "template_id": "standard_day",
+            "template_kind": "default",
+            "pending": False,
+            "away": False,
+            "chapters": chapters,
+        },
+    )
+
+
+def test_trimming_order():
+    from cadence.engine.publish import MAX_ATTR_BYTES, build_entities
+
+    def attrs_of(st):
+        return build_entities(st, version="0", auto_mode="windows", auto_windows=[], auto_source="always")[STATUS_ENTITY][1]
+
+    # Over the limit by tomorrow alone: cover art goes, then tomorrow; today's events and music stay.
+    st = _heavy_tomorrow_status(events=12)
+    assert len(json.dumps(attrs_of(st.model_copy(update={"tomorrow": None})))) < MAX_ATTR_BYTES  # tomorrow alone tips it over
+    attrs = attrs_of(st)
+    assert len(json.dumps(attrs)) <= MAX_ATTR_BYTES
+    assert attrs["tomorrow"] is None
+    assert attrs["events"] == st.events and attrs["events_dropped"] == 3  # intact
+    assert [r["music"] for r in attrs["timeline"]] == [[{"kind": "play_playlist", "entity_id": "media_player.lobby", "label": "Morning"}]] * 2
+    assert attrs["transition"] == st.transition  # never trimmed
+    # More than twenty events: the newest twenty are kept before tomorrow goes, and the rest are counted as dropped.
+    st = _heavy_tomorrow_status(events=30)
+    attrs = attrs_of(st)
+    assert attrs["tomorrow"] is None and all(r["music"] for r in attrs["timeline"])
+    assert attrs["events"] == st.events[-20:] and attrs["events_dropped"] == 3 + 10
+    assert len(st.events) == 30 and st.events_dropped == 3  # publishing leaves the status alone
+
+
+def test_small_status_publishes_everything():
+    from cadence.engine.publish import build_entities
+
+    st = _heavy_tomorrow_status(events=30)
+    st.tomorrow["chapters"] = st.tomorrow["chapters"][:3]
+    attrs = build_entities(st, version="0", auto_mode="windows", auto_windows=[], auto_source="always")[STATUS_ENTITY][1]
+    assert attrs["events"] == st.events and attrs["events_dropped"] == 3
+    assert attrs["tomorrow"] == st.tomorrow and attrs["transition"] == st.transition
+    assert attrs["timeline"][0]["music"][0]["image"] == "https://example.com/a.png"
