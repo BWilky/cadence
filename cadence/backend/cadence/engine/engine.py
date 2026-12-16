@@ -11,6 +11,7 @@ import math
 import time
 import uuid
 from collections.abc import Callable, Iterable
+from dataclasses import asdict
 from datetime import date, datetime, timedelta
 from functools import partial
 from typing import Any
@@ -51,7 +52,7 @@ from .actions import LAND_MARGIN_S, LUTRON_FADE, LUTRON_FADE_FINISHED, LUTRON_FA
 from .ha_scenes import HASceneSync, was_activated
 from .journal import REPEAT_SECONDS, Journal
 from .lamp_runner import LampRunner
-from .lamps import LampTarget, read_level, resolve
+from .lamps import LampCaps, LampTarget, caps_of, diff, grab, read_level, resolve
 from .presence import timeout_minutes
 from .publish import COMMAND_EVENT, Publisher, build_entities
 from .rules import match_rule
@@ -378,6 +379,84 @@ class Engine:
         self._mirror_one(scene_id, gone.name if gone else scene_id)
         self.wake()
         return deleted
+
+    # ------------------------------------------------------------------ the lamp editor
+    def _lamp_name(self, entity_id: str) -> str:
+        return ((self.ha.states.get(entity_id) or {}).get("attributes") or {}).get("friendly_name") or entity_id
+
+    def lamps_live(self) -> list[dict]:
+        """Every lamp in every group, in group order: what it is doing now, what it can do, the look's target for it and
+        whether it was changed by hand. A lamp with no state at all cannot be reached and can do nothing."""
+        rows: list[dict] = []
+        for group in self.lamp_groups():
+            for entity in group.entities:
+                state = self.ha.states.get(entity)
+                level = read_level(state)
+                caps = caps_of(state.get("attributes") or {}) if state else LampCaps(False, False, False, None, None)
+                target = self.lamps.targets.get(entity)
+                rows.append(
+                    {
+                        "entity_id": entity,
+                        "name": self._lamp_name(entity),
+                        "group_id": group.id,
+                        "group_name": group.name,
+                        "min_percent": group.min_percent,
+                        "reachable": level is not None,
+                        "level": level,
+                        "can": asdict(caps),
+                        "target": {"brightness": target.brightness, "colour": target.colour} if target else None,
+                        "by_hand": entity in self.lamps.by_hand,
+                    }
+                )
+        return rows
+
+    def _editor_targets(self, scene: LampScene) -> dict[str, LampTarget]:
+        """The editor's levels resolved as a look's are; a level for a lamp in no group is refused (ValueError)."""
+        groups = self.lamp_groups()
+        grouped = {e for group in groups for e in group.entities}
+        if stray := sorted(scene.levels.keys() - grouped):
+            raise ValueError(f"not in a lamp group: {', '.join(stray)}")
+        return resolve([scene], groups)
+
+    def lamp_preview(self, levels: dict[str, LampLevel]) -> None:
+        """Send these levels to the lamps now, with no check (the editor's sliders); they count as changed by hand.
+        Returns at once. A lamp in no group is refused (ValueError) and nothing is sent."""
+        targets = self._editor_targets(LampScene(id="preview", name="Preview", levels=levels))
+        try:
+            self.lamps.preview(targets)
+        except Exception as exc:  # noqa: BLE001 — a broken preview is said, never raised to the editor
+            self._lamps_broke(exc)
+            return
+        if not self.is_dry_run():  # (in a dry run nothing was sent)
+            self._lamps_handed_over(targets)
+
+    def lamp_try(self, scene: LampScene) -> None:
+        """Send a lamp scene as the editor holds it, saved or not, as a burst with its check (Try it); its lamps count as
+        changed by hand. Returns at once. A level for a lamp in no group is refused (ValueError) and nothing is sent."""
+        targets = self._editor_targets(scene)
+        if not targets:
+            return
+        said = f"Try: sending '{scene.name}' to its lamps"
+        self._log("info", "scene", said, {"lamp_scene_id": scene.id, "lamps": sorted(targets), "dry_run": self.is_dry_run()})
+        try:
+            self.lamps.try_now(targets)
+        except Exception as exc:  # noqa: BLE001 — as above
+            self._lamps_broke(exc)
+            return
+        if not self.is_dry_run():
+            self._lamps_handed_over(targets)
+
+    def lamp_grab(self, scene: LampScene) -> dict:
+        """The lamp scene with every lamp's live level (see `grab`), and the lamps that could not be read."""
+        got, unreachable = grab(scene, self.lamp_groups(), self.ha.states)
+        return {"scene": got, "unreachable": unreachable}
+
+    def lamp_diff(self, scene: LampScene) -> dict:
+        """What saving this lamp scene would change against the stored one with its id (see `diff`)."""
+        groups = self.lamp_groups()
+        saved = self.lamp_scenes().get(scene.id)
+        lamps = {e for group in groups for e in group.entities} | scene.levels.keys() | (saved.levels.keys() if saved else set())
+        return diff(saved, scene, groups, {e: self._lamp_name(e) for e in lamps})
 
     # ------------------------------------------------------------------ lamp scenes as Home Assistant scenes
     def _mirror_one(self, scene_id: str, name: str) -> None:
@@ -2336,9 +2415,15 @@ class Engine:
         said = f"'{scene.name}' was activated in Home Assistant: its lamps stay as it set them until the next look"
         self._log("info", "scene", said, {"entity_id": entity_id, "lamps": sorted(targets), "dry_run": self.is_dry_run()})
         self.lamps.activated(targets)
+        # Home Assistant writes the scene's state before it sends the lamps: their reports will find them already
+        # changed by hand, so they are taken as touched here. Not in a dry run, where the reports still count.
+        self._lamps_handed_over(targets)
+
+    def _lamps_handed_over(self, targets: dict[str, LampTarget]) -> None:
+        """These lamps were just given levels by something other than the look (an activated scene, a preview, a try)
+        and now count as changed by hand. During the fade-off each one turned on counts as a lamp changed by hand there
+        (the fade-off stops); one turned off touches nothing."""
         for entity, target in targets.items():
-            # Home Assistant writes the scene's state before it sends the lamps: their reports will find them already
-            # changed by hand, so they are taken as touched here. Not in a dry run, where the reports still count.
             if target.brightness > 0 and entity in self.lamps.by_hand:
                 self._lamp_by_hand(entity)
 

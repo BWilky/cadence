@@ -13,7 +13,7 @@ import json
 import logging
 import math
 import time
-from collections.abc import Callable, Coroutine
+from collections.abc import Callable, Coroutine, Iterable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -33,6 +33,7 @@ STEP_HUE = 5  # ... or degrees of hue
 STEP_MIN_S = 5.0
 STEP_EVERY_S = 1.0  # how often the fade looks at its lamps
 RESUME_GRACE_S = 30.0  # after a start-up or reconnect, a lamp coming back in this long is never changed by hand
+DRY_PREVIEW_QUIET_S = 60.0  # in a dry run, previews are said at most this often: a slider sends many
 
 Commands = dict[str, tuple[str, dict]]  # lamp -> (light service, data)
 
@@ -137,6 +138,7 @@ class LampRunner:
         self._previous: dict[str, LampTarget] = {}
         self._resumed_at: float | None = None  # when `resume` last ran (on `clock`)
         self._dry_said = False  # this fade's passes skipped in a dry run have been said (once per fade)
+        self._dry_preview_said: float | None = None  # when a preview was last said in a dry run (on `clock`)
         self._shut = False  # shut down: the saved state is left as it is for the restart
 
     @property
@@ -453,9 +455,41 @@ class LampRunner:
             return
         self._hand_over(targets, send=False)
 
+    def preview(self, levels: dict[str, LampTarget]) -> None:
+        """Send these levels now, with no check (the editor's sliders): every lamp's command together, one call per
+        distinct payload. The lamps sent to count as changed by hand and leave a fade under way; any check still
+        dealing with them lets them go. The look's targets do not change, and a hold does not stop the send. A lamp
+        that cannot be reached is skipped. Previews are not logged; in a dry run nothing is sent or marked, and what
+        would be sent is said at most once every DRY_PREVIEW_QUIET_S, however often a slider moves."""
+        if not levels or self._shut:
+            return
+        commands = self._commands(levels, owe=False)
+        if not commands:
+            return
+        if self.is_dry_run():
+            now = self.clock()
+            if self._dry_preview_said is None or not 0 <= now - self._dry_preview_said < DRY_PREVIEW_QUIET_S:
+                self._dry_preview_said = now
+                sends = [{"service": f"light.{service}", "entity_id": ids, "data": data} for service, ids, data in _batches(commands)]
+                self._log("info", f"DRY RUN — would preview {_lamps(len(commands))}", {"commands": sends})
+            return
+        self._release(commands.keys())
+        if self.fade is not None:
+            self.fade.dropped |= commands.keys() & self.fade.starts.keys()
+        self.by_hand |= commands.keys()
+        self.owed -= commands.keys()
+        self.on_change()
+        self._spawn(self._send(commands, {}), False)
+
+    def _release(self, lamps: Iterable[str]) -> None:
+        """Take these lamps from every check under way: they have been given other levels since."""
+        for check in self._checks.values():
+            check.waiting.difference_update(lamps)
+
     def _hand_over(self, targets: dict[str, LampTarget], *, send: bool) -> None:
         """Count these lamps as changed by hand and check them against `targets`, apart from the look (a hold does not
-        stop it), sending them their levels first if `send`."""
+        stop it), sending them their levels first if `send`. An earlier Test or Try still checking them lets them go."""
+        self._release(targets.keys())
         self.by_hand |= targets.keys()
         self.owed -= targets.keys()
         self.on_change()

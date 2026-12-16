@@ -1,11 +1,16 @@
-"""REST API for lamp groups and lamp scenes."""
+"""REST API for lamp groups and lamp scenes, and what the lamp editor needs: live levels, preview, try, grab and diff."""
 
 from __future__ import annotations
 
 from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel
 
 from ..engine.engine import Engine
-from ..models import LampGroup, LampScene
+from ..models import LampGroup, LampLevel, LampScene
+
+
+class LampPreview(BaseModel):
+    levels: dict[str, LampLevel]  # light entity id -> level
 
 
 def build_lamp_router(engine: Engine) -> APIRouter:
@@ -52,5 +57,34 @@ def build_lamp_router(engine: Engine) -> APIRouter:
             raise HTTPException(409, str(e)) from e
         await engine.mirrored()
         return {"deleted": deleted}
+
+    # ---------------------------------------------------------------- the editor (none of these waits on a lamp)
+    @r.get("/lamps/live")
+    async def lamps_live() -> list[dict]:
+        return engine.lamps_live()
+
+    @r.post("/lamps/preview")
+    async def lamps_preview(body: LampPreview) -> dict:
+        try:
+            engine.lamp_preview(body.levels)
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+        return {"ok": True, "dry_run": engine.is_dry_run()}
+
+    @r.post("/lamp-scenes/try")
+    async def try_lamp_scene(scene: LampScene) -> dict:
+        try:
+            engine.lamp_try(scene)
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+        return {"ok": True, "dry_run": engine.is_dry_run()}
+
+    @r.post("/lamp-scenes/grab")
+    async def grab_lamp_scene(scene: LampScene) -> dict:
+        return engine.lamp_grab(scene)
+
+    @r.post("/lamp-scenes/diff")
+    async def diff_lamp_scene(scene: LampScene) -> dict:
+        return engine.lamp_diff(scene)
 
     return r
