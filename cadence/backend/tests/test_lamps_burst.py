@@ -16,6 +16,7 @@ T = {"light.a": LampTarget(40, LampColour(kelvin=2700)), "light.b": LampTarget(4
 @pytest.fixture(autouse=True)
 def _quick_checks(monkeypatch):
     monkeypatch.setattr(lamp_runner, "CHECK_AT", (0.05, 0.10, 0.15))
+    monkeypatch.setattr(lamp_runner, "FINAL_LOOK_S", 0.05)
 
 
 def _runner(fake_ha, dry: bool = False) -> LampRunner:
@@ -23,13 +24,16 @@ def _runner(fake_ha, dry: bool = False) -> LampRunner:
         fake_ha.lamp(eid)
     groups = [LampGroup(id="lounge", name="Lounge", entities=["light.a", "light.b", "light.c"], min_percent=10)]
     logged: list[dict] = []
+    changes: list[set[str]] = []  # `owed` each time the runner said something changed
     r = LampRunner(
         fake_ha,
         lambda level, message, detail=None: logged.append({"level": level, "message": message, "detail": detail}),
         lambda: dry,
         lambda: groups,
+        lambda: changes.append(set(r.owed)),
     )
     r.logged = logged  # type: ignore[attr-defined]
+    r.changes = changes  # type: ignore[attr-defined]
     return r
 
 
@@ -79,6 +83,29 @@ async def test_a_lamp_that_never_gets_there_is_named_once(fake_ha):
     assert len(r.logged) == 1  # the one summary line
 
 
+async def test_a_lamp_that_takes_the_last_resend_is_not_named(fake_ha):
+    r = _runner(fake_ha)
+    fake_ha.deaf = {"light.b"}
+    r.apply(T)
+    await asyncio.sleep(0.125)  # past the second re-send, before the third
+    fake_ha.deaf = set()
+    await r.settle()
+    assert len([c for c in fake_ha.calls if c[2] == {"entity_id": ["light.b"]}]) == 3  # three re-sends; the last one landed
+    assert fake_ha.state("light.b") == "on"
+    assert [(e["level"], e["message"]) for e in r.logged] == [("info", "1 lamp needed a second send")]
+
+
+async def test_a_lamp_unreachable_at_the_last_look_is_owed_not_named(fake_ha):
+    r = _runner(fake_ha)
+    fake_ha.deaf = {"light.b"}
+    r.apply(T)
+    await asyncio.sleep(0.17)  # after the third re-send, before the last look
+    fake_ha.set("light.b", "unavailable")
+    await r.settle()
+    assert r.owed == {"light.b"}
+    assert [(e["level"], e["message"]) for e in r.logged] == [("info", "1 lamp needed a second send")]
+
+
 async def test_unreachable_lamp_is_owed_not_resent(fake_ha):
     r = _runner(fake_ha)
     fake_ha.set("light.b", "unavailable")
@@ -100,6 +127,18 @@ async def test_a_lamp_that_drops_off_during_the_check_is_owed(fake_ha):
     assert r.owed == {"light.b"}
 
 
+async def test_a_lamp_found_unreachable_is_reported_at_once(fake_ha):
+    r = _runner(fake_ha)
+    fake_ha.deaf = {"light.a", "light.b"}
+    r.apply(T)
+    await asyncio.sleep(0.02)
+    fake_ha.set("light.b", "unavailable")
+    await asyncio.sleep(0.05)  # past the first check; light.a still has rounds to go
+    assert {"light.b"} in r.changes
+    r.stop()
+    await r.settle()
+
+
 async def test_a_new_look_forgets_what_the_last_one_owed(fake_ha):
     r = _runner(fake_ha)
     fake_ha.set("light.b", "unavailable")
@@ -117,7 +156,21 @@ async def test_dry_run_sends_nothing_and_says_so_once(fake_ha):
     r.apply(T)
     await r.settle()
     assert not [c for c in fake_ha.calls if c[0] == "light"]
-    assert len([e for e in r.logged if e["message"].startswith("DRY RUN")]) == 1
+    dry = [e for e in r.logged if e["message"].startswith("DRY RUN")]
+    assert len(dry) == 1
+    assert dry[0]["detail"]["commands"] == [
+        {"service": "light.turn_on", "entity_id": ["light.a", "light.b"], "data": {"brightness_pct": 40, "color_temp_kelvin": 2700}},
+        {"service": "light.turn_off", "entity_id": ["light.c"], "data": {}},
+    ]
+
+
+async def test_different_payloads_are_different_calls(fake_ha):
+    r = _runner(fake_ha)
+    r.apply({"light.a": LampTarget(40, LampColour(kelvin=2700)), "light.b": LampTarget(40, LampColour(kelvin=4000))})
+    await r.settle()
+    on = sorted((c[2]["entity_id"], c[3]["color_temp_kelvin"]) for c in fake_ha.calls if c[:2] == ("light", "turn_on"))
+    assert on == [(["light.a"], 2700), (["light.b"], 4000)]
+    assert not r.logged
 
 
 async def test_a_dead_lamp_never_blocks_the_tick(fake_ha):

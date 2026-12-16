@@ -20,6 +20,7 @@ from .lamps import LampTarget, caps_of, command, is_there, read_level
 log = logging.getLogger(__name__)
 
 CHECK_AT = (3.0, 7.0, 15.0)  # seconds after a burst: compare each lamp with its target, re-send to those not there
+FINAL_LOOK_S = 3.0  # seconds after the last re-send: one more look, sending nothing, before naming lamps still wrong
 
 Commands = dict[str, tuple[str, dict]]  # lamp -> (light service, data)
 
@@ -119,37 +120,46 @@ class LampRunner:
             for entity in ids:
                 errors[entity] = why
 
+    def _look(self, waiting: set[str], targets: dict[str, LampTarget]) -> Commands:
+        """Read each waiting lamp: drop those there, owe those gone unreachable; the rest's commands, to re-send."""
+        again: Commands = {}
+        dropped = False
+        for entity in sorted(waiting):
+            state = self.ha.states.get(entity)
+            live = read_level(state)
+            if live is None:  # gone unreachable: owed its level, not re-sent
+                waiting.discard(entity)
+                self.owed.add(entity)
+                dropped = True
+                continue
+            caps = caps_of(state.get("attributes") or {})
+            if is_there(live, targets[entity], caps):
+                waiting.discard(entity)
+            else:
+                again[entity] = command(targets[entity], caps)
+        if dropped:
+            self.on_change()
+        return again
+
     async def _check(self, targets: dict[str, LampTarget], commands: Commands, started: float, errors: dict[str, str]) -> None:
-        """At each CHECK_AT, re-send to the lamps not yet there; then say once how it went."""
+        """At each CHECK_AT, re-send to the lamps not yet there; look once more after the last re-send; say once how it went."""
         loop = asyncio.get_running_loop()
         waiting = set(commands)  # sent and not yet seen there
         resent: set[str] = set()
-        missed: list[str] = []
-        dropped = False
-        for round_, at in enumerate(CHECK_AT):
+        last_sent: float | None = None
+        for at in CHECK_AT:
             await asyncio.sleep(max(0.0, started + at - loop.time()))
-            again: Commands = {}
-            for entity in sorted(waiting):
-                state = self.ha.states.get(entity)
-                live = read_level(state)
-                if live is None:  # gone unreachable: owed its level, not re-sent
-                    waiting.discard(entity)
-                    self.owed.add(entity)
-                    dropped = True
-                    continue
-                caps = caps_of(state.get("attributes") or {})
-                if is_there(live, targets[entity], caps):
-                    waiting.discard(entity)
-                else:
-                    again[entity] = command(targets[entity], caps)
+            again = self._look(waiting, targets)
             if not again:
+                last_sent = None
                 break
             resent |= again.keys()
-            if round_ == len(CHECK_AT) - 1:
-                missed = sorted(again)
-            self._spawn(self._send(again, errors))
-        if dropped:
-            self.on_change()
+            self._spawn(self._send(again, errors))  # in the background: a hanging call never delays the next look
+            last_sent = loop.time()
+        missed: list[str] = []
+        if last_sent is not None:  # the last re-send went out: give it FINAL_LOOK_S, then name the lamps still wrong
+            await asyncio.sleep(max(0.0, last_sent + FINAL_LOOK_S - loop.time()))
+            missed = sorted(self._look(waiting, targets))
         detail = {"resent": sorted(resent), "errors": {e: why for e, why in errors.items() if e in resent}}
         if missed:
             self._log("warning", f"{_lamps(len(missed))} did not reach their level: {', '.join(missed)}", {**detail, "missed": missed})
