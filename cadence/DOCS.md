@@ -446,8 +446,8 @@ The events:
 
 | `type` | Fields | Recorded when |
 | --- | --- | --- |
-| `state` | none | The band changed with no other event to carry it. The day's first event, and the first after Cadence starts, is a `state` event when nothing else happened at that moment, so the day always opens with its band. |
-| `chapter` | `id`, `name`, `color`, `by` | The running chapter changed. `by` says what started a chapter that waits on a condition: a sensor's name, `motion`, `asleep`, or `hard start` when its latest start came first. It is left out for a chapter that starts at its time. |
+| `state` | none | The band changed with no other event to carry it. The day's first event, and the first after Cadence starts and has connected to Home Assistant, is a `state` event when nothing else happened at that moment, so the day always opens with its band. A restart adds one, unless it records something else, such as a chapter that started while Cadence was stopped. |
+| `chapter` | `id`, `name`, `color`, `by` | The running chapter changed, or its name or colour did (a template change to a copy that keeps the chapter ids, or the chapter renamed). A chapter that started while Cadence was stopped is recorded when it starts again. `by` says what started a chapter that waits on a condition: a sensor's name, `motion`, `asleep`, or `hard start` when its latest start came first. It is left out for a chapter that starts at its time. |
 | `lights_on` | `cause` or `by_hand: true` | *Run only when occupied*: the building came into use, seen by the sensor named in `cause`, or a light was switched on or changed by hand. |
 | `fading_off` | `quiet`, `fade` | It was quiet for `quiet` minutes and the fade to off began, over `fade` minutes. |
 | `empty` | `quiet` or `by_hand: true`, both optional | The building is empty and its lights are off: `quiet` when the timeout fired the off scene directly, `by_hand` when everything was switched off by hand, neither when a fade-off ended. |
@@ -463,7 +463,8 @@ The events:
 | `sensor` | `which`, `down` | The *Run only when occupied* sensor (`presence`) or the Away sensor (`away`) became unavailable (`down: true`) or came back (`down: false`). |
 
 `band` is the state the building is in once the event has happened, until the next event. Cadence
-stamps it within a few seconds, and an event is published only once it has its band.
+stamps it within a few seconds, and an event is published only once it has its band. Nothing is
+recorded while Cadence is starting up, until it has connected to Home Assistant.
 
 | `band` | The building is |
 | --- | --- |
@@ -485,7 +486,8 @@ trouble began the day before. Minutes (`quiet`, `fade`) are whole numbers when t
 (see *Slow fades for Lutron scenes*). `what` is `template` when a template change or Away set the
 fade's length, `variant` for a variant change and `chapter` otherwise; `label` is the chapter's name
 (the variant's label for `variant`). It is never set in a dry run, for a look applied by hand or
-brought up for someone walking in (those are instant), or when the integration took none of the
+brought up for someone walking in (those are instant), for the fade back to the away lights after a
+visit (the band says `fading`, as it does for a fade-off), or when the integration took none of the
 scenes. It is cleared once `until` has passed, and earlier when the next look is applied, a manual
 hold begins, a fade-off begins, the building empties, a scene is tested, Cadence starts, or the
 connection to Home Assistant drops or comes back.
@@ -503,7 +505,8 @@ bytes, so Cadence keeps those of `sensor.cadence_status` under 14,000. On a day 
 things go in this order until they fit: the `error` of music actions that failed (`failed` stays),
 cover art (`image`), all but the newest 20 events, `tomorrow` (it becomes `null`), `music` on every
 `timeline` row, and the rest of the events. Events cut this way are counted in `events_dropped`.
-Today's chapters and `transition` are never cut.
+Today's chapters and `transition` are never cut. Should the attributes still be over after all of
+that, Cadence logs a warning with their size, once until they fit again.
 
 Automations can drive Cadence with the `cadence_command` event (or the script):
 

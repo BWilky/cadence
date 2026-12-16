@@ -121,6 +121,24 @@ _TRIMS: tuple[Callable[[dict], None], ...] = (
     _keep_newest_events(0),
 )
 
+# The status was still over MAX_ATTR_BYTES after every trim when it was last built: warned already.
+_over_limit = False
+
+
+def _warn_if_over(size: int) -> None:
+    """Every trim has run and the status is still too big for the recorder: say so once for each run of
+    such statuses, not on every tick."""
+    global _over_limit
+    over = size > MAX_ATTR_BYTES
+    if over and not _over_limit:
+        log.warning(
+            "sensor.cadence_status is still %d bytes after every trim, over the %d kept for the recorder: "
+            "Home Assistant will not record its attributes",
+            size,
+            MAX_ATTR_BYTES,
+        )
+    _over_limit = over
+
 
 def status_state(st: EngineStatus) -> str:
     if not st.auto_active:
@@ -224,10 +242,13 @@ def build_entities(
         "transition": st.transition,
         "tomorrow": st.tomorrow,
     }
+    size = _size(attrs)
     for trim in _TRIMS:
-        if _size(attrs) <= MAX_ATTR_BYTES:
+        if size <= MAX_ATTR_BYTES:
             break
         trim(attrs)
+        size = _size(attrs)
+    _warn_if_over(size)
     chapter_attrs: dict[str, Any] = {
         "friendly_name": "Cadence chapter",
         "icon": "mdi:book-open-page-variant-outline",

@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import logging
 from datetime import datetime
+from typing import Any
+
+log = logging.getLogger(__name__)
 
 MAX_EVENTS = 60
 REPEAT_SECONDS = 60
@@ -13,23 +17,44 @@ _STAMPS = ("t", "band")
 class Journal:
     """The current day's events, oldest first, plus what the engine last saw (`marks`)."""
 
-    def __init__(self, date: str = "", events: list[dict] | None = None, dropped: int = 0,
-                 marks: dict | None = None) -> None:
+    def __init__(self, date: str = "", events: list[dict] | None = None, dropped: int = 0, marks: dict | None = None) -> None:
         self.date = date
         self.events: list[dict] = events if events is not None else []
         self.dropped = dropped
         self.marks: dict = marks if marks is not None else {}
 
     @classmethod
-    def load(cls, raw: dict | None) -> Journal:
-        """A journal from its stored form; an empty one when there is none."""
-        raw = raw or {}
-        return cls(
-            date=str(raw.get("date", "")),
-            events=[dict(e) for e in raw.get("events", [])],
-            dropped=int(raw.get("dropped", 0)),
-            marks=dict(raw.get("marks", {})),
-        )
+    def load(cls, raw: Any) -> Journal:
+        """A journal from its stored form; an empty one when there is none. Never raises: whatever cannot be
+        read (a field of the wrong kind, an event with no type or no time) is left out, with one warning."""
+        if raw is None:
+            return cls()
+        if not isinstance(raw, dict):
+            log.warning("The stored day journal could not be read (%s); today's events start again", type(raw).__name__)
+            return cls()
+        lost: list[str] = []
+        date = raw.get("date", "")
+        if not isinstance(date, str):
+            lost.append("date")
+            date = ""
+        stored = raw.get("events", [])
+        if not isinstance(stored, list):
+            lost.append("events")
+            stored = []
+        events = [dict(e) for e in stored if _readable(e)]
+        if len(events) < len(stored):
+            lost.append(f"{len(stored) - len(events)} of {len(stored)} events")
+        dropped = raw.get("dropped", 0)
+        if not isinstance(dropped, int) or isinstance(dropped, bool) or dropped < 0:
+            lost.append("dropped")
+            dropped = 0
+        marks = raw.get("marks", {})
+        if not isinstance(marks, dict):
+            lost.append("marks")
+            marks = {}
+        if lost:
+            log.warning("Part of the stored day journal could not be read and was left out: %s", ", ".join(lost))
+        return cls(date=date, events=events, dropped=dropped, marks=dict(marks))
 
     def dump(self) -> dict:
         """The stored form, for `load`."""
@@ -85,6 +110,18 @@ class Journal:
         if over > 0:
             del self.events[:over]
             self.dropped += over
+
+
+def _readable(event: Any) -> bool:
+    """A stored event the journal can work with: a type, a time with its zone, and a band if it has one."""
+    if not isinstance(event, dict) or not isinstance(event.get("type"), str) or not isinstance(event.get("t"), str):
+        return False
+    if "band" in event and not isinstance(event["band"], str):
+        return False
+    try:
+        return datetime.fromisoformat(event["t"]).tzinfo is not None
+    except ValueError:
+        return False
 
 
 def _fields(event: dict) -> dict:

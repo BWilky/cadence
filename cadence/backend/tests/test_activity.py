@@ -14,10 +14,11 @@ from cadence.config import Options
 from cadence.engine.engine import KIND_PLAN, KIND_RUNTIME, KIND_TEMPLATE, Engine
 from cadence.engine.publish import STATUS_ENTITY
 from cadence.models import Chapter, ChapterStart, DayPlan, Template, Variant, VariantCondition
+from cadence.seed import load_seed
 
 from .test_away import NINE as AWAY_NINE
 from .test_away import SENSOR as AWAY_SENSOR
-from .test_away import _client
+from .test_away import _client, _fade, _sent
 from .test_away import _setup as away_setup
 from .test_engine import _configure, _freeze, _hold_template, _rules_setup
 from .test_presence import OFF_LED, SENSOR, _setup
@@ -604,3 +605,176 @@ async def test_a_heavy_day_stays_under_the_limit_and_keeps_todays_chapters(engin
     assert rows["daytime_am"]["name"] == "Daytime" and len(attrs["timeline"]) == len(engine.last_status.timeline)
     assert len(attrs["events"]) in (60, 20, 0)
     assert attrs["events_dropped"] + len(attrs["events"]) == 60  # the 60 added here; the tick stamps them and so adds no `state` event of its own
+
+
+# ----------------------------------------------------------------------------- restarts, swaps and a broken journal
+def _at(hm: tuple[int, int]) -> datetime:
+    return datetime(2026, 9, 22, *hm, tzinfo=TZ)
+
+
+async def _restart(fake_ha, store, tmp_path, when: datetime) -> Engine:
+    """The add-on starts again at `when`, as it does in production: the loop's first tick runs before the
+    connection to Home Assistant is up, while the engine still reads the clock in UTC. Then it connects."""
+    fake_ha.connected.clear()
+    again = Engine(fake_ha, store, Options(dry_run=False, data_dir=tmp_path), lambda e: None)
+    clock = {"now": when}
+    again.now = lambda: clock["now"].astimezone(again.tz)  # datetime.now(self.tz), as the engine reads it
+    await again.tick()
+    fake_ha.connected.set()
+    again._on_connection(True)
+    clock["now"] = when + timedelta(seconds=15)
+    return again
+
+
+@pytest.mark.parametrize(
+    ("ticks", "restart"),
+    [
+        (((9, 0), (9, 30), (10, 0)), (11, 0)),  # 18:00 UTC: the right day, the wrong clock
+        (((17, 5), (17, 20), (17, 40)), (18, 0)),  # 01:00 UTC: already tomorrow in UTC
+    ],
+)
+async def test_a_restart_that_ticks_before_home_assistant_connects_keeps_the_day(engine, fake_ha, store, tmp_path, ticks, restart):
+    _configure(engine, fake_ha)
+    _freeze(engine, _at(ticks[0]))
+    await engine.tick()
+    engine.set_auto_override("off")
+    _freeze(engine, _at(ticks[1]))
+    await engine.tick()
+    engine.set_auto_override("on")
+    _freeze(engine, _at(ticks[2]))
+    await engine.tick()
+    day = engine.last_status.events
+    assert [e["type"] for e in day] == ["state", "auto", "auto"]
+    stored = store.get(KIND_RUNTIME, "journal")
+
+    fake_ha.connected.clear()
+    again = Engine(fake_ha, store, Options(dry_run=False, data_dir=tmp_path), lambda e: None)
+    clock = {"now": _at(restart)}
+    again.now = lambda: clock["now"].astimezone(again.tz)
+    await again.tick()  # before Home Assistant connects: the timezone is not known yet
+    assert store.get(KIND_RUNTIME, "journal") == stored and again.journal.dump() == stored
+    assert again.last_status.events == day  # a card still sees the day
+
+    fake_ha.connected.set()
+    again._on_connection(True)
+    clock["now"] = _at(restart) + timedelta(seconds=15)
+    await again.tick()
+    await again.tick()
+    ev = again.last_status.events
+    assert ev[:-1] == day  # nothing lost, nothing doubled
+    assert (ev[-1]["type"], ev[-1]["t"]) == ("state", clock["now"].isoformat())  # the restart, once, on the local clock
+
+
+async def test_an_event_before_home_assistant_connects_is_not_recorded(fake_ha, store, tmp_path):
+    fake_ha.connected.clear()
+    eng = Engine(fake_ha, store, Options(dry_run=False, data_dir=tmp_path), lambda e: None)
+    eng._event("hold", reason="by hand")
+    assert eng.journal.events == [] and store.get(KIND_RUNTIME, "journal") is None
+
+
+async def test_a_restart_across_a_chapter_boundary_records_the_new_chapter(engine, fake_ha, store, tmp_path):
+    _configure(engine, fake_ha)
+    _freeze(engine, _at((11, 0)))  # Daytime
+    await engine.tick()
+    again = await _restart(fake_ha, store, tmp_path, _at((12, 0)))  # Daytime Meal began at 11:45, while Cadence was stopped
+    await again.tick()
+    await again.tick()
+    assert [(e["type"], e.get("name")) for e in again.last_status.events] == [("state", None), ("chapter", "Daytime Meal")]
+    assert again.last_status.events[-1]["id"] == "meal_lunch"
+
+
+async def test_a_restart_within_a_chapter_records_one_state_event(engine, fake_ha, store, tmp_path):
+    _configure(engine, fake_ha)
+    _freeze(engine, _at((11, 0)))
+    await engine.tick()
+    again = await _restart(fake_ha, store, tmp_path, _at((11, 30)))
+    await again.tick()
+    await again.tick()
+    assert [e["type"] for e in again.last_status.events] == ["state", "state"]
+
+
+async def test_a_swap_to_a_copy_with_the_same_chapter_ids_records_the_renamed_chapter(engine, fake_ha):
+    _configure(engine, fake_ha)
+    t = Template(**engine.store.get(KIND_TEMPLATE, "standard_day"))
+    t.id, t.name = "copy_day", "Copy day"
+    for c in t.chapters:
+        c.name, c.color = f"Hall {c.name}", "#123456"
+    engine.store.put(KIND_TEMPLATE, "copy_day", t.model_dump())
+    _freeze(engine, _at((9, 0)))
+    await engine.tick()
+    _freeze(engine, _at((9, 5)))
+    assert await engine.handle_command({"command": "template", "template_id": "copy_day", "when": "now"})
+    await engine.tick()
+    ev = [e for e in engine.last_status.events if e["type"] in ("template", "chapter")]
+    assert [(e["type"], e["name"]) for e in ev] == [("template", "Copy day"), ("chapter", "Hall Daytime")]
+    assert (ev[1]["id"], ev[1]["color"]) == ("daytime_am", "#123456")
+
+
+async def test_a_chapter_mark_stored_by_the_previous_version_is_not_a_change(engine, fake_ha):
+    _configure(engine, fake_ha)
+    _freeze(engine, _at((9, 0)))
+    await engine.tick()
+    engine.journal.marks["chapter"] = "2026-09-22|daytime_am"  # the date|id form 0.10.0's first build stored
+    _freeze(engine, _at((9, 5)))
+    await engine.tick()
+    assert [e["type"] for e in engine.last_status.events] == ["state"]
+    _freeze(engine, _at((11, 50)))  # and the next chapter is still caught
+    await engine.tick()
+    assert [(e["type"], e.get("name")) for e in engine.last_status.events] == [("state", None), ("chapter", "Daytime Meal")]
+
+
+async def test_a_journal_that_fails_never_stops_a_chapter_change(engine, fake_ha, caplog):
+    _configure(engine, fake_ha)
+    _freeze(engine, _at((8, 0)))  # Breakfast
+    await engine.tick()
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("the journal broke")
+
+    engine.journal.roll = engine.journal.add = engine.journal.settle = broken
+    with caplog.at_level(logging.WARNING, logger="cadence.engine.engine"):
+        for minute in (31, 32):  # Daytime starts at 08:30
+            _freeze(engine, _at((8, minute)))
+            await engine.tick()
+    await _settle()
+    assert engine.applied["chapter_id"] == "daytime_am" and ("scene", "turn_on", {"entity_id": "scene.day_sunny"}, None) in fake_ha.calls
+    assert _last(fake_ha, STATUS_ENTITY)[2]["chapter"]["id"] == "daytime_am"
+    [r] = [r for r in caplog.records if "journal" in r.getMessage()]  # once, not every tick
+    assert r.exc_info
+
+
+async def test_a_broken_stored_journal_does_not_stop_the_engine(fake_ha, store, tmp_path):
+    load_seed(store, "starter")
+    store.put(KIND_RUNTIME, "journal", {"date": "2026-09-22", "events": [{"t": "2026-09-22T08:00:00-07:00", "band": "lit"}], "marks": None})
+    eng = Engine(fake_ha, store, Options(dry_run=False, data_dir=tmp_path), lambda e: None)
+    eng._on_connection(True)
+    _configure(eng, fake_ha)
+    _freeze(eng, _at((8, 0)))
+    await eng.tick()
+    _freeze(eng, _at((8, 31)))
+    await eng.tick()
+    assert eng.applied["chapter_id"] == "daytime_am"
+    assert [e["type"] for e in eng.last_status.events] == ["state", "chapter"]
+
+
+async def test_the_fade_back_to_the_away_lights_is_not_a_transition(engine, fake_ha):
+    away_setup(engine, fake_ha, lutron=True)
+    await engine.tick()
+    assert engine.last_status.transition["what"] == "template"  # Away starting fades the building: a transition
+    engine.exec.forget_lutron_fades()
+    await fake_ha.fire(AWAY_SENSOR, "on")
+    await engine.tick()
+    engine.exec.forget_lutron_fades()
+    await fake_ha.fire(AWAY_SENSOR, "off")
+    fake_ha.calls.clear()
+    _freeze(engine, AWAY_NINE + timedelta(minutes=61))
+    await engine.tick()
+    assert engine.away.state == "returning" and _sent(fake_ha) == [_fade("scene.away_day", 600)]  # the lights fade as before
+    assert engine.last_status.transition is None and engine.transition is None  # the band says `fading`
+    assert _of(engine, "away")[-1]["band"] == "fading"
+    engine.exec.forget_lutron_fades()
+    _freeze(engine, AWAY_NINE + timedelta(minutes=72))
+    await engine.tick()
+    assert engine.away.state == "away"
+    assert await engine.handle_command({"command": "away", "action": "end"})
+    assert engine.last_status.transition["what"] == "template"  # Away ending fades the building back: a transition

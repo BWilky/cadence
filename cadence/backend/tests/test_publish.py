@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 from datetime import datetime
 
 from cadence.engine.publish import CHAPTER_ENTITY, STATUS_ENTITY
@@ -419,3 +420,35 @@ def test_small_status_publishes_everything():
     assert attrs["events"] == st.events and attrs["events_dropped"] == 3
     assert attrs["tomorrow"] == st.tomorrow and attrs["transition"] == st.transition
     assert attrs["timeline"][0]["music"][0]["image"] == "https://example.com/a.png"
+
+
+def test_a_status_still_over_the_limit_after_every_trim_is_logged_once_per_run(caplog, monkeypatch):
+    from cadence.engine import publish
+    from cadence.models import ResolvedChapter
+
+    monkeypatch.setattr(publish, "_over_limit", False)
+
+    def attrs_of(st):
+        return publish.build_entities(st, version="0", auto_mode="windows", auto_windows=[], auto_source="always")[STATUS_ENTITY][1]
+
+    def warnings():
+        return [r for r in caplog.records if r.levelno == logging.WARNING and "over" in r.getMessage()]
+
+    small = _heavy_tomorrow_status(events=3)
+    huge = small.model_copy(
+        update={
+            "timeline": [
+                ResolvedChapter(chapter_id=f"hall_{i}", name=f"Hall {i} " + "x" * 80, kind="clock", start=None, nominal="2026-09-22T07:00:00-07:00")
+                for i in range(200)
+            ]
+        }
+    )
+    with caplog.at_level(logging.WARNING, logger="cadence.engine.publish"):
+        attrs = attrs_of(huge)
+        assert len(json.dumps(attrs)) > publish.MAX_ATTR_BYTES and len(attrs["timeline"]) == 200  # today's chapters stay
+        attrs_of(huge)
+        assert len(warnings()) == 1  # once for the run, not every tick
+        assert str(len(json.dumps(attrs))) in warnings()[0].getMessage()  # it names the size
+        attrs_of(small)  # back under the limit
+        attrs_of(huge)
+        assert len(warnings()) == 2  # a new run is logged again

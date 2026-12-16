@@ -81,6 +81,15 @@ def _minutes(m: float | None) -> float | int | None:
     return int(m) if m is not None and float(m).is_integer() else m
 
 
+def _same_chapter(seen: Any, running: list | None) -> bool:
+    """Whether the journal's chapter mark `seen` is the `running` one ([source day, id, name, colour]). A mark
+    stored before the name and colour were part of it ("day|id") is compared on day and id alone, so the
+    upgrade itself is not a chapter change."""
+    if isinstance(seen, str) and running is not None:
+        return seen == f"{running[0]}|{running[1]}"
+    return seen == running
+
+
 class Engine:
     def __init__(self, ha: HAClient, store: Store, opts: Options, emit: Callable[[dict], Any]) -> None:
         self.ha = ha
@@ -129,7 +138,12 @@ class Engine:
         # The day journal: today's events for the activity timeline, and what the engine last saw.
         self.journal = Journal.load(store.get(KIND_RUNTIME, "journal"))
         self._journal_saved = self.journal.dump()
-        self._first_tick = True  # the next tick is the first since start-up
+        # Nothing is recorded until Home Assistant has said which timezone the building is in: until then the
+        # clock reads UTC, and a tick would roll the journal to the wrong day and mark the wrong chapter.
+        self._journal_live = False
+        self._journal_failed: str | None = None  # why the journal last failed, logged once
+        self._journal_failed_now = False  # it failed during the tick under way
+        self._first_tick = True  # the next tick that records is the first since start-up
         self._sensor_back: dict[str, datetime] = {}  # sensor -> when it came back, while the journal still has it down
         self._started_by: dict[str, str] = {}  # chapter id -> what started it this tick, for its `chapter` event
         self._tomorrow_failed: str | None = None  # why tomorrow's chapters could not be worked out, logged once
@@ -199,16 +213,32 @@ class Engine:
             self.store.put(KIND_RUNTIME, "journal", raw)
             self._journal_saved = raw
 
+    def _journal_broke(self, exc: Exception) -> None:
+        """The journal failed: log it once, with the traceback, and let the building carry on. Call from an except."""
+        self._journal_failed_now = True
+        why = f"{type(exc).__name__}: {exc}"
+        if self._journal_failed != why:
+            self._journal_failed = why
+            log.warning("the day journal failed; the lights carry on without it", exc_info=True)
+
     def _event(self, type: str, **fields) -> None:
-        """Record an event in today's journal. The next tick stamps it with the band it leaves the building in."""
-        now = self.now()
-        self.journal.roll(now.date().isoformat())
-        self.journal.add(now, type, **fields)
-        self._save_journal()
+        """Record an event in today's journal. The next tick stamps it with the band it leaves the building in.
+        Nothing is recorded before Home Assistant has connected, and a journal that fails never stops the caller."""
+        if not self._journal_live:
+            return
+        try:
+            now = self.now()
+            self.journal.roll(now.date().isoformat())
+            self.journal.add(now, type, **fields)
+            self._save_journal()
+        except Exception as exc:  # noqa: BLE001 — the journal is a record; it must never stop the lights
+            self._journal_broke(exc)
 
     def _sensor_trouble(self, which: str, down: bool, now: datetime) -> None:
         """Journal a sensor's trouble from its first drop until it has been steady again for a minute, so a
         flapping sensor is one `down` and one `back`. `marks["sensor_<which>"]` is set while the journal has it down."""
+        if not self._journal_live:
+            return
         key, marks = f"sensor_{which}", self.journal.marks
         if down:
             self._sensor_back.pop(which, None)
@@ -241,18 +271,21 @@ class Engine:
     def _journal_detect(
         self, day: date, tmpl: Template | None, current: ResolvedChapter | None, src_day: date, auto_active: bool, auto_reason: str
     ) -> None:
-        """Record chapter, template and auto changes against what the journal last saw. The first tick after
-        start-up only takes note. A new day's own template is not a change, nor is Away swapping templates.
+        """Record chapter, template and auto changes against what the journal last saw. The marks are stored,
+        so a restart compares with what was seen before it, and a chapter that started while Cadence was stopped
+        is recorded then. Only a journal that has never taken note (a new one, or the first run of this version)
+        records nothing the first time. A new day's own template is not a change, nor is Away swapping templates.
         The new day is told from `marks["day"]`, not from the roll: an event recorded between midnight and the
         day's first tick has already rolled the journal."""
         m = self.journal.marks
         self.journal.roll(day.isoformat())
         new_day = m.get("day") != day.isoformat()
-        chapter = f"{src_day.isoformat()}|{current.chapter_id}" if current else None
+        # The running chapter as a heading shows it: a swap to a copy with the same ids, or a rename, is a change.
+        chapter = [src_day.isoformat(), current.chapter_id, current.name, current.color] if current else None
         template = tmpl.id if tmpl else None
         away = self.away is not None
-        if not self._first_tick:
-            if current and chapter != m.get("chapter"):
+        if m.get("day"):
+            if current and not _same_chapter(m.get("chapter"), chapter):
                 by = self._started_by.get(current.chapter_id)
                 self._event("chapter", id=current.chapter_id, name=current.name, color=current.color, by=by)
             if tmpl and template != m.get("template") and not (away or m.get("away") or new_day):
@@ -260,7 +293,6 @@ class Engine:
             if "auto" in m and auto_active != m["auto"]:
                 self._event("auto", on=auto_active, why=auto_reason)
         m.update(day=day.isoformat(), chapter=chapter, template=template, auto=auto_active, away=away)
-        self._started_by = {}
 
     # ------------------------------------------------------------------ config access
     def settings(self) -> Settings:
@@ -302,6 +334,7 @@ class Engine:
                 self.tz = ZoneInfo(tzname)
             except Exception:  # noqa: BLE001
                 self.tz = ZoneInfo("UTC")
+            self._journal_live = True  # the clock reads local time from here on: the journal can record
             lat, lon = cfg.get("latitude"), cfg.get("longitude")
             if lat is not None and lon is not None:
                 self.sun = Sun(float(lat), float(lon), tzname, float(cfg.get("elevation") or 0))
@@ -1083,6 +1116,7 @@ class Engine:
         now = self.now()
         day = now.date()
         swap, self._swap = self._swap, None
+        self._journal_failed_now = False
         await self._refresh_calendar(day)
         if self._scan_rules(day, s, now):
             self.exec.cancel_all_fades()
@@ -1150,7 +1184,13 @@ class Engine:
         pcfg = None if self.away else self._presence_config(tmpl, plan, s)
         self._presence_members = self._sensor_members(pcfg.sensor, s) | self._sensor_members(pcfg.keep_awake, s) if pcfg else set()
         auto_active, auto_reason = self._auto_state(day, s, plan, now, presence=pcfg is not None, away=self._away_on)
-        self._journal_detect(day, tmpl, current, add_days(day, -1) if carried else day, auto_active, auto_reason)
+        try:
+            if self._journal_live:
+                self._journal_detect(day, tmpl, current, add_days(day, -1) if carried else day, auto_active, auto_reason)
+        except Exception as exc:  # noqa: BLE001 — the journal is a record; it must never stop the lights
+            self._journal_broke(exc)
+        finally:
+            self._started_by = {}
         pickup: str | None = None
         if pcfg and auto_active:
             if self.ha.connected.is_set():
@@ -1252,6 +1292,7 @@ class Engine:
                 fade_seconds_override=swap["fade_seconds"],
                 skip_music=skip_music,
                 prefix=swap.get("prefix") or "Template change → ",
+                transition=swap.get("transition", True),
             )
         elif can_apply and pickup:
             if self.hold.active:
@@ -1292,12 +1333,22 @@ class Engine:
             self.transition = None
             self._persist_runtime()
         self.last_status.transition = self.transition
-        # The day starts with an event, and so does every start-up.
-        self.journal.settle(now, self._band(auto_active, current), force=self._first_tick or not self.journal.events)
-        self._first_tick = False
-        self._save_journal()
-        self.last_status.events = self.journal.published()
-        self.last_status.events_dropped = self.journal.dropped
+        # The day starts with an event, and so does every start-up (once Home Assistant has connected). Before
+        # then the journal is left as it was stored, and the status shows it as it is.
+        try:
+            if self._journal_live:
+                self.journal.settle(now, self._band(auto_active, current), force=self._first_tick or not self.journal.events)
+                self._first_tick = False
+                self._save_journal()
+        except Exception as exc:  # noqa: BLE001 — the journal is a record; it must never stop the lights
+            self._journal_broke(exc)
+        try:
+            self.last_status.events = self.journal.published()
+            self.last_status.events_dropped = self.journal.dropped
+        except Exception as exc:  # noqa: BLE001
+            self._journal_broke(exc)
+        if not self._journal_failed_now:
+            self._journal_failed = None  # working again: a new failure is logged
         try:
             self.last_status.tomorrow = self._tomorrow(day, s)
             self._tomorrow_failed = None
@@ -1444,7 +1495,10 @@ class Engine:
         prefix: str | None = None,
         fade_seconds_override: float | None = None,
         skip_music: bool = False,
+        transition: bool = True,
     ) -> None:
+        """Apply a chapter's variant. `transition` False keeps a slow fade out of the status's `transition` (the
+        fade back to the away lights, which has its own state); it changes nothing in what is sent."""
         scenes = self.scenes()
         chosen = [scenes[sid] for sid in (variant.scene_ids if variant else []) if sid in scenes]
         label = f"'{chapter.name}'" + (f" · {variant.label}" if variant else "")
@@ -1495,7 +1549,7 @@ class Engine:
         # A slow fade is under way only when the Lutron Scene Fade integration took one on: not in a dry run, nor
         # when every scene fired directly (the integration is missing, or the lights were already there).
         self.transition = None
-        if fade_seconds >= MIN_LUTRON_FADE_S and self.exec.lutron_fades:
+        if transition and fade_seconds >= MIN_LUTRON_FADE_S and self.exec.lutron_fades:
             since = self.now().replace(microsecond=0)
             if fade_seconds_override is not None:
                 what = "template"
@@ -1680,7 +1734,7 @@ class Engine:
                 self.wake()
                 return True, f"{day.isoformat()} set to {name}"
 
-            if after and not unchanged:
+            if after and not unchanged and self._journal_live:
                 # Recorded here, with how it was asked for; the mark keeps the tick from recording it again.
                 self._event("template", name=after.name, when=when)
                 self.journal.marks["template"] = after.id
@@ -2300,11 +2354,14 @@ class Engine:
         a.exit_until = (now + timedelta(seconds=max(fade, AWAY_EXIT_GRACE_S))).isoformat() if leaving else None
         self._persist_runtime()
         self._away_event("returning")
-        return {"fade_seconds": fade, "prefix": "Back to away lights → "}
+        # Not a `transition`: the fade back has its own state (`returning`, the `fading` band), as the fade-off has.
+        return {"fade_seconds": fade, "prefix": "Back to away lights → ", "transition": False}
 
     def _away_event(self, what: str, cause: str | None = None) -> None:
         """Journal a step of the away period. `marks["away_step"]` is the last step recorded, so a period
         ended early is one `ended`, not a second one when the next tick hands the building back."""
+        if not self._journal_live:
+            return
         marks = self.journal.marks
         if what == "ended" and marks.get("away_step") == "ended":
             return
