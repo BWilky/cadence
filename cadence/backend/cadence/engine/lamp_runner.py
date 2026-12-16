@@ -14,7 +14,7 @@ import time
 from collections.abc import Callable, Coroutine
 from typing import Any
 
-from ..models import LampGroup
+from ..models import LampColour, LampGroup
 from .lamps import LampTarget, caps_of, command, is_there, read_level
 
 log = logging.getLogger(__name__)
@@ -58,17 +58,52 @@ class LampRunner:
         self.running = False  # set by the engine each tick: Cadence is running the look
         self.clock: Callable[[], float] = time.time
         self._tasks: set[asyncio.Task] = set()
+        # Each check under way -> the lamps it still waits on. A lamp in one of these sets is in its check window:
+        # a change to it is the check's business, not someone's doing. The window closes for a lamp once the check
+        # has found it there or the check has ended (after its final look, at most CHECK_AT[-1] + FINAL_LOOK_S).
+        self._checks: dict[asyncio.Task, set[str]] = {}
 
     # ------------------------------------------------------------------ plumbing
-    def _spawn(self, coro: Coroutine[Any, Any, None]) -> None:
+    def _spawn(self, coro: Coroutine[Any, Any, None]) -> asyncio.Task:
         task = asyncio.create_task(coro)
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
+        return task
 
     def stop(self) -> None:
         """Stop every send and check under way."""
         for task in list(self._tasks):
             task.cancel()
+        self._checks.clear()
+
+    def watched(self) -> set[str]:
+        """Every lamp in a group."""
+        return {entity for group in self.groups() for entity in group.entities}
+
+    def checking(self, entity: str) -> bool:
+        """Whether a check under way is still dealing with this lamp."""
+        return any(entity in waiting for waiting in self._checks.values())
+
+    def dump(self) -> dict:
+        """What a restart needs: the look's targets and the lamps changed by hand."""
+        return {
+            "targets": {e: {"brightness": t.brightness, "colour": t.colour.model_dump() if t.colour else None} for e, t in self.targets.items()},
+            "by_hand": sorted(self.by_hand),
+        }
+
+    def load(self, raw: dict | None) -> None:
+        """Take back what `dump` saved. A record that cannot be read is dropped: the next look sets everything."""
+        raw = raw or {}
+        try:
+            targets = {
+                e: LampTarget(int(t["brightness"]), LampColour(**t["colour"]) if t.get("colour") else None)
+                for e, t in (raw.get("targets") or {}).items()
+            }
+            by_hand = {str(e) for e in raw.get("by_hand") or []}
+        except Exception:  # noqa: BLE001 — a bad stored record must never stop the engine from starting
+            log.warning("the stored lamp state could not be read; starting without it", exc_info=True)
+            return
+        self.targets, self.by_hand = targets, by_hand
 
     async def settle(self) -> None:
         """Wait until every background send and check has finished (tests and shutdown)."""
@@ -84,28 +119,73 @@ class LampRunner:
         self.targets = dict(targets)
         commands = self._commands(self.targets)
         self.on_change()
+        self._burst(commands, self.targets, look=True)
+        return False
+
+    def try_now(self, targets: dict[str, LampTarget]) -> None:
+        """Send these levels now, as a burst with its check (a scene's Test button). The lamps then count as changed
+        by hand, so the look leaves them as the test set them; the look's own targets do not change."""
+        self.by_hand |= targets.keys()
+        self.owed -= targets.keys()
+        self.on_change()
+        self._burst(self._commands(targets, owe=False), targets, look=False)
+
+    def _burst(self, commands: Commands, targets: dict[str, LampTarget], *, look: bool) -> None:
+        """Send `commands` at once, then check them against `targets`, in the background. A look's check (`look`)
+        leaves lamps changed by hand alone and owes those it finds unreachable; a test's check does neither."""
         if not commands:
-            return False
+            return
         if self.is_dry_run():
             sends = [{"service": f"light.{service}", "entity_id": ids, "data": data} for service, ids, data in _batches(commands)]
             self._log("info", f"DRY RUN — would send {_lamps(len(commands))} their levels", {"commands": sends})
-            return False
+            return
         errors: dict[str, str] = {}
         started = asyncio.get_running_loop().time()
+        waiting = set(commands)  # in the check window from the moment the burst leaves
         self._spawn(self._send(commands, errors))
-        self._spawn(self._check(dict(self.targets), commands, started, errors))
-        return False
+        check = self._spawn(self._check(dict(targets), waiting, started, errors, look))
+        self._checks[check] = waiting
+        check.add_done_callback(lambda task: self._checks.pop(task, None))
 
-    def _commands(self, targets: dict[str, LampTarget]) -> Commands:
-        """The command for every reachable lamp, even one already at its level; the unreachable are owed."""
+    def _commands(self, targets: dict[str, LampTarget], *, owe: bool = True) -> Commands:
+        """The command for every reachable lamp, even one already at its level; the unreachable are owed (`owe`)."""
         commands: Commands = {}
         for entity, target in targets.items():
             state = self.ha.states.get(entity)
             if read_level(state) is None:
-                self.owed.add(entity)
+                if owe:
+                    self.owed.add(entity)
                 continue
             commands[entity] = command(target, caps_of(state.get("attributes") or {}))
         return commands
+
+    # ------------------------------------------------------------------ what the lamps report
+    def on_state(self, entity_id: str, old: dict | None, new: dict | None) -> str | None:
+        """A lamp's state changed. Returns "by_hand" when that makes it newly count as changed by hand."""
+        target = self.targets.get(entity_id)
+        if target is None or entity_id in self.by_hand or self.checking(entity_id):
+            return None  # not the look's, already someone's, or the check is still dealing with it
+        live = read_level(new)
+        if live is None:
+            return None  # gone unreachable: nothing to compare until it comes back
+        caps = caps_of((new or {}).get("attributes") or {})
+        if read_level(old) is None:  # it has come back
+            if target.brightness > 0:
+                if self.running:  # Cadence is running the look: its level, as a burst of one
+                    if entity_id in self.owed:
+                        self.owed.discard(entity_id)
+                        self.on_change()
+                    self._burst({entity_id: command(target, caps)}, {entity_id: target}, look=True)
+                return None
+            if live.brightness == 0:
+                return None
+            # back on against an off target: someone asked for that light, so it is left on
+        elif is_there(live, target, caps):
+            return None
+        self.by_hand.add(entity_id)
+        self.owed.discard(entity_id)
+        self.on_change()
+        return "by_hand"
 
     async def _send(self, commands: Commands, errors: dict[str, str]) -> None:
         """Send every command at once, one call per distinct payload."""
@@ -120,17 +200,22 @@ class LampRunner:
             for entity in ids:
                 errors[entity] = why
 
-    def _look(self, waiting: set[str], targets: dict[str, LampTarget]) -> Commands:
-        """Read each waiting lamp: drop those there, owe those gone unreachable; the rest's commands, to re-send."""
+    def _look(self, waiting: set[str], targets: dict[str, LampTarget], look: bool) -> Commands:
+        """Read each waiting lamp: drop those there (and, for a look, those changed by hand), owe those gone
+        unreachable; the rest's commands, to re-send."""
         again: Commands = {}
         dropped = False
         for entity in sorted(waiting):
+            if look and entity in self.by_hand:  # someone's now (a Test, say): not re-sent, named or owed
+                waiting.discard(entity)
+                continue
             state = self.ha.states.get(entity)
             live = read_level(state)
             if live is None:  # gone unreachable: owed its level, not re-sent
                 waiting.discard(entity)
-                self.owed.add(entity)
-                dropped = True
+                if look:
+                    self.owed.add(entity)
+                    dropped = True
                 continue
             caps = caps_of(state.get("attributes") or {})
             if is_there(live, targets[entity], caps):
@@ -141,15 +226,15 @@ class LampRunner:
             self.on_change()
         return again
 
-    async def _check(self, targets: dict[str, LampTarget], commands: Commands, started: float, errors: dict[str, str]) -> None:
-        """At each CHECK_AT, re-send to the lamps not yet there; look once more after the last re-send; say once how it went."""
+    async def _check(self, targets: dict[str, LampTarget], waiting: set[str], started: float, errors: dict[str, str], look: bool) -> None:
+        """At each CHECK_AT, re-send to the lamps not yet there; look once more after the last re-send; say once how it
+        went. `waiting` holds the lamps sent and not yet seen there."""
         loop = asyncio.get_running_loop()
-        waiting = set(commands)  # sent and not yet seen there
         resent: set[str] = set()
         last_sent: float | None = None
         for at in CHECK_AT:
             await asyncio.sleep(max(0.0, started + at - loop.time()))
-            again = self._look(waiting, targets)
+            again = self._look(waiting, targets, look)
             if not again:
                 last_sent = None
                 break
@@ -159,7 +244,7 @@ class LampRunner:
         missed: list[str] = []
         if last_sent is not None:  # the last re-send went out: give it FINAL_LOOK_S, then name the lamps still wrong
             await asyncio.sleep(max(0.0, last_sent + FINAL_LOOK_S - loop.time()))
-            missed = sorted(self._look(waiting, targets))
+            missed = sorted(self._look(waiting, targets, look))
         detail = {"resent": sorted(resent), "errors": {e: why for e, why in errors.items() if e in resent}}
         if missed:
             self._log("warning", f"{_lamps(len(missed))} did not reach their level: {', '.join(missed)}", {**detail, "missed": missed})

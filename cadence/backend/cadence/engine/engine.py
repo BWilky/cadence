@@ -48,6 +48,8 @@ from ..models import (
 from ..store import Store
 from .actions import LAND_MARGIN_S, LUTRON_FADE, LUTRON_FADE_FINISHED, LUTRON_FADE_RELEASED, MIN_LUTRON_FADE_S, Executor
 from .journal import REPEAT_SECONDS, Journal
+from .lamp_runner import LampRunner
+from .lamps import LampTarget, resolve
 from .presence import timeout_minutes
 from .publish import COMMAND_EVENT, Publisher, build_entities
 from .rules import match_rule
@@ -102,6 +104,15 @@ class Engine:
         self.emit = emit
         migrate_settings(store)
         self.exec = Executor(ha, store, self.is_dry_run, emit)
+        # The lamps of the look: bursts, checks and lamps changed by hand. Every change to what it keeps is saved.
+        # What it sends is logged as the executor's actions are.
+        self.lamps = LampRunner(
+            ha,
+            lambda level, message, detail=None: self._log(level, "action", message, detail),
+            self.is_dry_run,
+            self.lamp_groups,
+            self._persist_runtime,
+        )
         self.tz = ZoneInfo("UTC")
         self.sun: Sun | None = None
         self.sky = SkyClassifier(Settings().sky)
@@ -128,6 +139,7 @@ class Engine:
         # A slow fade of a minute or more under way: {since, until, what, label}. Set when it starts, cleared when
         # it is cancelled or its end has passed; nothing in it ticks.
         self.transition: dict | None = rt.get("transition")
+        self.lamps.load(rt.get("lamps"))
         self._presence_members: set[str] = set()
         self._presence_warned: str | None = None
         self._presence_hold_pending: str | None = None
@@ -176,6 +188,7 @@ class Engine:
         self._stop = True
         self._wake.set()
         self.exec.cancel_all_fades()
+        self.lamps.stop()
         if self._task:
             self._task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
@@ -200,6 +213,7 @@ class Engine:
                 "presence": self.presence.model_dump() if self.presence else None,
                 "away": self.away.model_dump() if self.away else None,
                 "transition": self.transition,
+                "lamps": self.lamps.dump(),
             },
         )
         self._presence_saved = self.presence.last_activity if self.presence else None
@@ -383,6 +397,8 @@ class Engine:
         self.wake()
 
     async def _on_state(self, entity_id: str, old: dict | None, new: dict | None) -> None:
+        if entity_id in self.lamps.watched():
+            self.lamps.on_state(entity_id, old, new)  # a lamp newly changed by hand needs nothing more here yet
         s = self.settings()
         watched = {s.sky.lux_entity, s.motion_entity, s.asleep_entity, s.auto_entity, "sun.sun"}
         for rule in s.rules:
@@ -530,6 +546,8 @@ class Engine:
         self.hold = ManualHold(active=True, since=now.isoformat(), until=until, reason=reason)
         self.exec.cancel_all_fades()
         self.exec.stop_lutron_fades_soon()
+        self.lamps.stop()
+        self.lamps.running = False  # the tick says so too; a lamp that comes back before it must not be sent to
         self.transition = None
         self._persist_runtime()
         self._log("warning", "override", f"Manual change detected: {reason}. Holding until {until or 'next chapter'}.")
@@ -1345,6 +1363,8 @@ class Engine:
             if have != want and not waiting:
                 if chapter_changed or chapter_obj.reevaluate or self.applied is None:
                     await self.apply(chapter_obj, variant, current, entering_chapter=chapter_changed, ctx=ctx)
+        # Cadence is running the look: a lamp that comes back is sent its level.
+        self.lamps.running = can_apply and not self.hold.active and (presence is None or presence.state == "in_use")
 
         if current and chapter_obj and not carried:
             # The running chapter's row shows the music of the variant that was applied (a hold, or a chapter
@@ -1574,6 +1594,7 @@ class Engine:
         applied_on = resolved.start[:10] if resolved.start else self.now().date().isoformat()
         self._music_tries += 1
         heard = partial(self._music_result, f"{applied_on}|{chapter.id}", self._music_tries)
+        self.lamps.apply(self._lamp_targets(chosen), fade_seconds)  # returns at once: the lamps leave with the keypads
         for sc in chosen:
             leds = await self.exec.apply_scene(
                 sc,
@@ -1802,6 +1823,12 @@ class Engine:
             self.store.delete(KIND_PLAN, plan.date)
         else:
             self.store.put(KIND_PLAN, plan.date, plan.model_dump())
+
+    def _lamp_targets(self, scenes: list[CadenceScene]) -> dict[str, LampTarget]:
+        """Every lamp's target for these Cadence scenes: their lamp scenes in order, later ones winning."""
+        lamp_scenes = self.lamp_scenes()
+        chosen = [lamp_scenes[i] for sc in scenes for i in sc.lamp_scene_ids if i in lamp_scenes]
+        return resolve(chosen, self.lamp_groups())
 
     def _music_signature(self, scene_ids: list[str]) -> frozenset:
         """Everything a set of scenes does to music, to tell whether a swap would change what plays."""
@@ -2516,6 +2543,7 @@ class Engine:
         if self.transition:
             self.transition = None
             self._persist_runtime()
+        self.lamps.try_now(self._lamp_targets([scene]))
         leds = await self.exec.apply_scene(scene, entering_chapter=True, music_only_on_entry=False)
         until = time.time() + self.settings().override_grace_seconds
         for led in leds:
