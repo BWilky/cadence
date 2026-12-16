@@ -85,3 +85,12 @@ def test_id_mismatch_and_deletes(engine):
     assert c.delete("/api/lamp-groups/lounge").json() == {"deleted": True}
     assert c.delete("/api/lamp-scenes/evening").json() == {"deleted": True}
     assert c.get("/api/lamp-groups").json() == [] and c.get("/api/lamp-scenes").json() == []
+
+
+def test_lamp_scene_and_group_ids_are_slugs(engine):
+    c = _client(engine)
+    for bad in ("Evening", "evening-lamps", "", "x" * 65, "évening"):
+        assert c.put(f"/api/lamp-scenes/{bad or '_'}", json={**SCENE, "id": bad}).status_code == 422
+        assert c.put(f"/api/lamp-groups/{bad or '_'}", json={**GROUP, "id": bad}).status_code == 422
+    assert c.put("/api/lamp-scenes/evening_2", json={**SCENE, "id": "evening_2"}).status_code == 200
+    assert c.put(f"/api/lamp-groups/{'g' * 64}", json={**GROUP, "id": "g" * 64}).status_code == 200

@@ -50,6 +50,10 @@ def _paths(fake_ha) -> list[tuple[str, str]]:
     return [c[:2] for c in fake_ha.rest_calls]
 
 
+def _errors(engine) -> list[dict]:
+    return [e for e in engine.store.recent_log() if e["level"] == "error"]
+
+
 # ---------------------------------------------------------------------- what a mirrored scene holds
 def test_scene_config_resolves_tone_floor_and_capabilities(fake_ha):
     fake_ha.lamp("light.a")
@@ -179,9 +183,52 @@ async def test_reconnect_reconciles_and_drops_orphans(engine, fake_ha):
     await engine.mirrored()
     calls = _paths(fake_ha)
     assert ("POST", PATH) in calls
-    assert ("DELETE", "/config/scene/config/cadence_lamps_gone") in calls
+    assert ("DELETE", "/config/scene/config/cadence_lamps_gone") in calls  # never written by this Home Assistant: 400
     assert ("DELETE", "/config/scene/config/cadence_lamps_made") in calls
     assert len(calls) == 3
+    deletes = [c for c in fake_ha.calls if c[:2] == ("scene", "delete")]
+    assert deletes == [("scene", "delete", {"entity_id": "scene.cadence_lamps_made"}, None)]  # the one scene.create made
+    assert not _errors(engine)  # a configuration Home Assistant does not have is gone already
+
+
+async def test_deleting_a_scene_never_written_is_quiet(engine, fake_ha):
+    _evening(engine, fake_ha)
+    await engine.mirrored()
+    fake_ha.scene_configs.clear()  # Home Assistant lost it (or it was never written)
+    engine.delete_lamp_scene("evening")
+    await engine.mirrored()
+    assert fake_ha.rest_calls[-1][:2] == ("DELETE", PATH) and not _errors(engine)
+
+
+async def test_a_refused_delete_switches_to_scene_delete(engine, fake_ha):
+    _evening(engine, fake_ha)
+    await engine.mirrored()
+    fake_ha.rest_refused = 403
+    fake_ha.set("scene.cadence_lamps_evening", "2026-01-01T00:00:00+00:00")  # made by scene.create
+    engine.delete_lamp_scene("evening")
+    await engine.mirrored()
+    assert fake_ha.rest_calls[-1][:2] == ("DELETE", PATH)
+    assert ("scene", "delete", {"entity_id": "scene.cadence_lamps_evening"}, None) in fake_ha.calls
+    assert len([e for e in engine.store.recent_log() if "scene.create" in e["message"]]) == 1 and not _errors(engine)
+    n = len(fake_ha.rest_calls)
+    engine.save_lamp_scene(EVENING)
+    await engine.mirrored()
+    assert len(fake_ha.rest_calls) == n and ("scene", "create") in [c[:2] for c in fake_ha.calls]  # the fallback holds
+
+
+async def test_in_the_fallback_every_mirroring_entity_is_removed_with_scene_delete(engine, fake_ha):
+    fake_ha.rest_refused = 401
+    _evening(engine, fake_ha)
+    await engine.mirrored()
+    fake_ha.set("scene.evening_lamps", "2026-01-01T00:00:00+00:00")  # renamed, made by scene.create: not found by name
+    fake_ha.set("scene.cadence_lamps_evening", "2026-01-01T00:00:00+00:00")
+    fake_ha.set("scene.lamps_evening", "2026-01-01T00:00:00+00:00", id="cadence_lamps_evening")
+    n = len(fake_ha.rest_calls)
+    engine.delete_lamp_scene("evening")
+    await engine.mirrored()
+    assert len(fake_ha.rest_calls) == n  # the configuration API is not asked again this session
+    deleted = sorted(c[2]["entity_id"] for c in fake_ha.calls if c[:2] == ("scene", "delete"))
+    assert deleted == ["scene.cadence_lamps_evening", "scene.lamps_evening"]
 
 
 async def test_a_dry_run_still_writes_the_scenes(engine, fake_ha):
@@ -223,8 +270,16 @@ def test_with_no_event_loop_the_next_connect_catches_up(engine, fake_ha):
     with warnings.catch_warnings():
         warnings.simplefilter("error")  # no coroutine left un-awaited
         _evening(engine, fake_ha)
-        engine.delete_lamp_scene("evening")
+        engine.save_lamp_scene(LampScene(id="gone", name="Gone"))
+        engine.delete_lamp_scene("gone")
     assert fake_ha.rest_calls == []
+
+    async def connect() -> None:
+        engine._on_connection(True)
+        await engine.mirrored()
+
+    asyncio.run(connect())
+    assert _paths(fake_ha) == [("POST", PATH)]
 
 
 async def test_a_slow_home_assistant_holds_the_route_only_so_long(engine, fake_ha, monkeypatch):
@@ -237,6 +292,8 @@ async def test_a_slow_home_assistant_holds_the_route_only_so_long(engine, fake_h
     fake_ha.rest = slow
     engine.save_lamp_scene(EVENING)
     await asyncio.wait_for(engine.mirrored(), 1)  # gives up waiting, raises nothing
+    said = [e for e in engine.store.recent_log() if "still being written" in e["message"]]
+    assert len(said) == 1 and said[0]["level"] == "warning"  # in Cadence's log, not only Python's
     answered.set()
     await engine.mirrored()
 

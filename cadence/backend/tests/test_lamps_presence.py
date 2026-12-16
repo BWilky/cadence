@@ -194,6 +194,50 @@ async def test_a_fading_lamp_touched_stops_the_fade_off_and_stays(engine, fake_h
     assert fake_ha.attr("light.a", "brightness") == 200
 
 
+async def _activate(fake_ha, scene_id: str) -> None:
+    """Something other than Cadence activates the Home Assistant scene mirroring this lamp scene."""
+    entity, config = f"scene.lamps_{scene_id}", {"id": f"cadence_lamps_{scene_id}"}
+    fake_ha.set(entity, "2026-12-15T20:00:00+00:00", **config)
+    await fake_ha.fire(entity, "2026-12-16T12:00:00+00:00", **config)
+
+
+async def test_an_activated_scene_bringing_a_lamp_up_stops_the_fade_off(engine, fake_ha, now):
+    await _fading(engine, fake_ha, now)
+    engine.save_lamp_scene(LampScene(id="reading", name="Reading", levels={"light.b": LampLevel(brightness=100)}))
+    await _step(engine, now, START + 300)
+    t = NINE + timedelta(minutes=66)
+    _freeze(engine, t)
+    await _activate(fake_ha, "reading")
+    await fake_ha.fire("light.b", "on", **fake_ha.lamps["light.b"], brightness=255, **CT)  # then Home Assistant sends it
+    assert engine.presence.touched == ["light.b"]
+    _freeze(engine, t + timedelta(seconds=3))
+    await engine.tick()
+    await engine.lamps.settle()
+    assert engine.presence.state == "in_use" and engine.hold.active
+    assert fake_ha.attr("light.b", "brightness") == 255 and fake_ha.attr("light.a", "brightness") == 102  # the rest go back
+
+
+async def test_an_activated_all_off_scene_lets_the_fade_off_finish(engine, fake_ha, now):
+    await _in_use(engine, fake_ha, now)
+    fake_ha.lutron_scenes = {}  # the lamps alone fade
+    _freeze(engine, NINE + timedelta(minutes=61))
+    await engine.tick()
+    assert engine.presence.state == "fading_off" and engine.lamps.fading
+    await _step(engine, now, START + 300)
+    _freeze(engine, NINE + timedelta(minutes=66))
+    await _activate(fake_ha, "down")  # an off button's script
+    await fake_ha.fire("light.a", "off", **fake_ha.lamps["light.a"])
+    await engine.lamps.settle()
+    assert engine.presence.touched == [] and {"light.a", "light.b"} <= engine.lamps.by_hand
+    await engine.tick()
+    assert engine.presence.state == "fading_off"
+    await _step(engine, now, START + FADE_S + 1)
+    _freeze(engine, NINE + timedelta(minutes=72))  # past the fade-off's end
+    await engine.tick()
+    await engine.lamps.settle()
+    assert engine.presence.state == "empty" and fake_ha.state("light.a") == "off" and not engine.hold.active
+
+
 async def test_a_lamp_changed_by_hand_in_use_is_no_fade_off_touch(engine, fake_ha, now):
     await _in_use(engine, fake_ha, now)
     await fake_ha.fire("light.a", "on", **fake_ha.lamps["light.a"], brightness=200, **CT)

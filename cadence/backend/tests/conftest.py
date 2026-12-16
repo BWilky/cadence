@@ -36,6 +36,7 @@ class FakeHA:
         self.hang: dict[str, float] = {}  # lamp -> seconds before it changes; a call returns after its slowest lamp
         self.rest_calls: list[tuple] = []  # REST calls: (method, path, json)
         self.rest_refused: int | None = None  # the HTTP status every REST call is refused with; None = answered
+        self.scene_configs: dict[str, dict] = {}  # REST path -> the scene configuration posted there
         self._job_ids = 0
         self._listeners = []
         self._conn = []
@@ -55,9 +56,15 @@ class FakeHA:
         self.posted.append((entity_id, state, attributes or {}))
 
     async def rest(self, method, path, json=None):
+        """Home Assistant's REST API, as far as its scene configuration: a configuration posted is kept; a DELETE of
+        one it was never given is answered as Home Assistant does, 400 "Resource not found"."""
         self.rest_calls.append((method, path, json))
         if self.rest_refused is not None:
             raise HAError(f"{method} {path}: HTTP {self.rest_refused}", status=self.rest_refused)
+        if method == "POST":
+            self.scene_configs[path] = json
+        elif method == "DELETE" and self.scene_configs.pop(path, None) is None:
+            raise HAError(f"{method} {path}: HTTP 400 Resource not found", status=400)
         return {"result": "ok"}
 
     async def call_service(self, domain, service, *, target=None, data=None, return_response=False):

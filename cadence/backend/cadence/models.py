@@ -27,6 +27,9 @@ from typing import Literal
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 HHMM = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
+# A lamp scene's or lamp group's id: a slug, so a lamp scene's Home Assistant scene (`scene.cadence_lamps_<id>`) can be
+# made with scene.create and found again by its entity id.
+LAMP_ID = r"^[a-z0-9_]{1,64}$"
 
 
 def _check_hhmm(v: str | None) -> str | None:
@@ -112,7 +115,7 @@ class LampLevel(BaseModel):
 
 
 class LampScene(BaseModel):
-    id: str
+    id: str = Field(pattern=LAMP_ID)
     name: str
     description: str = ""
     color: str | None = None
@@ -121,7 +124,7 @@ class LampScene(BaseModel):
 
 
 class LampGroup(BaseModel):
-    id: str
+    id: str = Field(pattern=LAMP_ID)
     name: str
     entities: list[str] = Field(default_factory=list)
     min_percent: int = Field(default=1, ge=1, le=100)

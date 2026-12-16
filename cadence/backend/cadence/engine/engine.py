@@ -428,7 +428,7 @@ class Engine:
             return
         _, pending = await asyncio.wait(tasks, timeout=MIRROR_WAIT_S if timeout is None else timeout)
         if pending:
-            log.warning("Home Assistant's lamp scenes are still being written; they carry on in the background")
+            self._log("warning", "system", "Home Assistant's lamp scenes are still being written; they carry on in the background")
 
     def templates(self) -> dict[str, Template]:
         return {d["id"]: Template(**d) for d in self.store.list(KIND_TEMPLATE)}
@@ -2325,7 +2325,9 @@ class Engine:
 
     def _lamp_scene_activated(self, entity_id: str, new: dict | None) -> None:
         """Something other than Cadence activated a lamp scene's Home Assistant scene (Cadence never does): check its
-        lamps get there, and leave them as it set them until the next look."""
+        lamps get there, and leave them as it set them until the next look. During the fade-off, each lamp it turns on
+        counts as a lamp changed by hand there (the fade-off stops); one that only turns lamps off, an off button's
+        script say, lets the fade-off carry on to empty."""
         scene_id = self.ha_scenes.lamp_scene_id(entity_id, new)
         scene = self.lamp_scenes().get(scene_id) if scene_id is not None else None
         if scene is None:
@@ -2334,6 +2336,11 @@ class Engine:
         said = f"'{scene.name}' was activated in Home Assistant: its lamps stay as it set them until the next look"
         self._log("info", "scene", said, {"entity_id": entity_id, "lamps": sorted(targets), "dry_run": self.is_dry_run()})
         self.lamps.activated(targets)
+        for entity, target in targets.items():
+            # Home Assistant writes the scene's state before it sends the lamps: their reports will find them already
+            # changed by hand, so they are taken as touched here. Not in a dry run, where the reports still count.
+            if target.brightness > 0 and entity in self.lamps.by_hand:
+                self._lamp_by_hand(entity)
 
     def _lamp_by_hand(self, entity_id: str) -> None:
         """A lamp was newly changed by hand. During the fade-off that counts as a light changed by hand."""

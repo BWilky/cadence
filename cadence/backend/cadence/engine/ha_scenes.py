@@ -2,7 +2,7 @@
 
 Cadence writes them through Home Assistant's scene configuration API (the one its own scene editor saves through), so
 they survive a Home Assistant restart and work while Cadence is stopped; if the add-on's token is refused there, they
-are made with `scene.create` instead, again on every reconnect. Cadence finds its scenes by the configuration id it
+are made with `scene.create` instead, again on every reconnect, and removed with `scene.delete`. Cadence finds its scenes by the configuration id it
 gave them, so the owner may rename the entity. Cadence never activates them itself: its bursts are direct light calls.
 """
 
@@ -17,7 +17,8 @@ from ..models import LampGroup, LampScene
 from .lamps import LampCaps, caps_of, command, resolve
 
 CONFIG_PREFIX = "cadence_lamps_"
-_REFUSED = {401, 403, 404}  # the configuration API is closed to the add-on's token: scene.create instead
+_REFUSED = {401, 403}  # the configuration API is closed to the add-on's token: scene.create and scene.delete instead
+_NOT_THERE = {400, 404}  # Home Assistant answers a DELETE of a configuration it does not have with 400 "Resource not found"
 _ANY_LAMP = LampCaps(dim=True, tone=True, colour=True, min_kelvin=None, max_kelvin=None)  # a lamp with no state
 
 
@@ -67,6 +68,12 @@ def was_activated(old: dict | None, new: dict | None) -> bool:
     return before is not None and after > before
 
 
+def _config_id(state: dict | None) -> str | None:
+    """A scene entity's configuration id (its `id` attribute); None for one made by scene.create."""
+    config_id = ((state or {}).get("attributes") or {}).get("id")
+    return None if config_id is None else str(config_id)
+
+
 def _why(exc: Exception) -> str:
     return str(exc) or type(exc).__name__
 
@@ -83,43 +90,57 @@ class HASceneSync:
     def _path(scene_id: str) -> str:
         return f"/config/scene/config/{CONFIG_PREFIX}{scene_id}"
 
+    def _refused(self, exc: HAError) -> None:
+        """The configuration API refused the add-on's token: scene.create and scene.delete from now on, said once."""
+        if self.fallback:  # another call found it first
+            return
+        self.fallback = True
+        self._log(
+            "warning",
+            f"Home Assistant's scene configuration refused Cadence ({_why(exc)}): the lamp scenes are made with "
+            "scene.create instead, again after every reconnect",
+            {"status": exc.status},
+        )
+
     async def put(self, scene: LampScene, groups: list[LampGroup]) -> None:
         """Write the scene mirroring this lamp scene. Refused with 401, 403 or 404, it is made with scene.create from
-        then on; that is said once."""
+        then on."""
         cfg = scene_config(scene, groups, self.ha.states)
         if not self.fallback:
             try:
                 await self.ha.rest("POST", self._path(scene.id), cfg)
                 return
             except HAError as exc:
-                if exc.status not in _REFUSED:
+                if exc.status not in _REFUSED | {404}:
                     raise
-                if not self.fallback:  # another put may have found it first
-                    self.fallback = True
-                    self._log(
-                        "warning",
-                        f"Home Assistant's scene configuration refused Cadence ({_why(exc)}): the lamp scenes are made "
-                        "with scene.create instead, again after every reconnect",
-                        {"status": exc.status},
-                    )
+                self._refused(exc)
         await self.ha.call_service("scene", "create", data={"scene_id": cfg["id"], "entities": cfg["entities"]})
 
     async def delete(self, scene_id: str) -> None:
-        """Remove the scene mirroring this lamp scene. One Home Assistant does not have (404) is gone already."""
-        try:
-            await self.ha.rest("DELETE", self._path(scene_id))
-        except HAError as exc:
-            if exc.status != 404:
-                raise
+        """Remove the scenes mirroring this lamp scene: its configuration through the configuration API (one Home
+        Assistant does not have is gone already), and with scene.delete each mirroring entity made by scene.create
+        (one with no configuration id). Once the configuration API has refused Cadence (401 or 403, here or on a
+        write), every mirroring entity is removed with scene.delete."""
+        found = {e: state for e, state in list(self.ha.states.items()) if self.lamp_scene_id(e, state) == scene_id}
+        if not self.fallback:
+            try:
+                await self.ha.rest("DELETE", self._path(scene_id))
+            except HAError as exc:
+                if exc.status in _REFUSED:
+                    self._refused(exc)
+                elif exc.status not in _NOT_THERE:
+                    raise
+        made = sorted(e for e, state in found.items() if self.fallback or _config_id(state) is None)
+        for entity in made:
+            await self.ha.call_service("scene", "delete", target={"entity_id": entity})
 
     def lamp_scene_id(self, entity_id: str, state: dict | None) -> str | None:
         """The lamp scene a `scene.` entity mirrors, else None: by its configuration id, or for one without (made by
         scene.create) by its entity id."""
         if not entity_id.startswith("scene."):
             return None
-        config_id = ((state or {}).get("attributes") or {}).get("id")
+        config_id = _config_id(state)
         if config_id is not None:
-            config_id = str(config_id)
             return config_id[len(CONFIG_PREFIX) :] if config_id.startswith(CONFIG_PREFIX) else None
         name = entity_id[len("scene.") :]
         return name[len(CONFIG_PREFIX) :] if name.startswith(CONFIG_PREFIX) else None
