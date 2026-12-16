@@ -29,6 +29,10 @@ class FakeHA:
         # (domain, service) -> the error Home Assistant answers with, or a function of (target, data) giving
         # the error or None (it may be async, to answer late)
         self.failing: dict[tuple[str, str], object] = {}
+        # Lamps added with lamp() obey light.turn_on / light.turn_off; any other light only records the call.
+        self.lamps: dict[str, dict] = {}  # lamp -> what it can do (supported_color_modes, kelvin range)
+        self.deaf: set[str] = set()  # lamps that ignore commands (the call still succeeds)
+        self.hang: dict[str, float] = {}  # lamp -> seconds before it changes; a call returns after its slowest lamp
         self._job_ids = 0
         self._listeners = []
         self._conn = []
@@ -72,6 +76,8 @@ class FakeHA:
                 return {"response": {"scene": scene, "commands": 10 * len(outputs), "outputs": outputs, "job_id": self._job_ids}}
             return {"response": {}} if return_response else {}
         self.calls.append((domain, service, target, data))
+        if domain == "light" and service in ("turn_on", "turn_off"):
+            await self._obey(service, target, data)
         if return_response:
             if domain == "calendar" and service == "get_events":
                 lo, hi = data["start_date_time"][:10], data["end_date_time"][:10]
@@ -82,6 +88,43 @@ class FakeHA:
                 return {"response": resp}
             return {"response": {}}
         return {}
+
+    def lamp(self, eid, state="off", modes=("color_temp",), **attrs):
+        """A lamp that obeys light commands: tunable white from 2700 to 5000 K unless told otherwise."""
+        self.lamps[eid] = {"supported_color_modes": list(modes), "min_color_temp_kelvin": 2700, "max_color_temp_kelvin": 5000}
+        return self.set(eid, state, **{**self.lamps[eid], **attrs})
+
+    async def _obey(self, service, target, data):
+        """Each targeted lamp takes the command after its own `hang` delay; returns once the slowest has."""
+        ids = (target or {}).get("entity_id") or []
+        ids = [ids] if isinstance(ids, str) else ids
+
+        async def one(eid):
+            delay = self.hang.get(eid, 0.0)
+            if delay:
+                await asyncio.sleep(delay)
+            if eid in self.deaf or self.state(eid) in (None, "unavailable", "unknown"):
+                return
+            state, attrs = self._lamp_after(eid, service, data or {})
+            await self.fire(eid, state, **attrs)
+
+        await asyncio.gather(*(one(e) for e in ids if e in self.lamps))
+
+    def _lamp_after(self, eid, service, data):
+        """A lamp's state and attributes once it has obeyed `light.<service>` with `data`."""
+        caps = self.lamps[eid]
+        if service == "turn_off":
+            return "off", {**caps, "brightness": None, "color_mode": None}
+        attrs = {**caps, **(self.states[eid].get("attributes") or {})} if self.state(eid) == "on" else dict(caps)
+        if "brightness_pct" in data:
+            attrs["brightness"] = round(data["brightness_pct"] * 255 / 100)
+        elif attrs.get("brightness") is None:
+            attrs["brightness"] = 255
+        if "color_temp_kelvin" in data:
+            attrs.update(color_mode="color_temp", color_temp_kelvin=data["color_temp_kelvin"], hs_color=None)
+        elif "hs_color" in data:
+            attrs.update(color_mode="hs", hs_color=list(data["hs_color"]), color_temp_kelvin=None)
+        return "on", attrs
 
     async def emit_event(self, event_type: str, data: dict) -> None:
         """Deliver a Home Assistant bus event to whoever subscribed with on_event."""
