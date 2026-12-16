@@ -9,13 +9,18 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from cadence.config import Options
-from cadence.engine.engine import KIND_RUNTIME, KIND_TEMPLATE, Engine
-from cadence.models import Chapter, ChapterStart, Template, Variant, VariantCondition
+from cadence.engine.engine import KIND_PLAN, KIND_RUNTIME, KIND_TEMPLATE, Engine
+from cadence.models import Chapter, ChapterStart, DayPlan, Template, Variant, VariantCondition
 
+from .test_away import NINE as AWAY_NINE
 from .test_away import SENSOR as AWAY_SENSOR
+from .test_away import _client
 from .test_away import _setup as away_setup
 from .test_engine import _configure, _freeze, _hold_template
 from .test_presence import OFF_LED, SENSOR, _setup
+from .test_publish import _give_music
+from .test_publish import _settle as _let_music_run
+from .test_template_command import _running, _templates
 
 TZ = ZoneInfo("America/Vancouver")
 
@@ -406,3 +411,96 @@ async def test_chapter_hold_reaching_its_hard_end_is_an_event(engine, fake_ha):
     await engine.tick()
     released = [e for e in engine.last_status.events if e["type"] == "chapter_hold_released"]
     assert [(e["name"], e["why"]) for e in released] == [("Late Night Crowd", "hard_end")]
+
+
+# ----------------------------------------------------------------------------- template, music and Away
+def _of(engine, type: str) -> list[dict]:
+    return [e for e in engine.last_status.events if e["type"] == type]
+
+
+async def test_template_command_is_one_template_event(engine, fake_ha):
+    await _running(engine, fake_ha)  # Standard day at nine; "Occupied Day" is the other template
+    assert await engine.handle_command({"command": "template", "template_id": "occupied", "when": "now"})
+    await engine.tick()
+    await engine.tick()
+    [e] = _of(engine, "template")
+    assert (e["name"], e["when"]) == ("Occupied Day", "now")
+
+
+async def test_planner_template_change_is_caught(engine, fake_ha):
+    await _running(engine, fake_ha)
+    plan = DayPlan(date="2026-09-22", template_id="occupied")
+    assert _client(engine).put("/api/plans/2026-09-22", json=plan.model_dump(mode="json")).status_code == 200
+    await engine.tick()
+    [e] = _of(engine, "template")
+    assert e["name"] == "Occupied Day" and "when" not in e
+
+
+async def test_an_event_just_after_midnight_does_not_make_the_new_days_template_a_change(engine, fake_ha):
+    _templates(engine, fake_ha)  # Standard day by default; tomorrow is set to run "Occupied Day"
+    engine.store.put(KIND_PLAN, "2026-09-23", DayPlan(date="2026-09-23", template_id="occupied").model_dump())
+    _freeze(engine, datetime(2026, 9, 22, 23, 50, tzinfo=TZ))
+    await engine.tick()
+    _freeze(engine, datetime(2026, 9, 23, 0, 0, 10, tzinfo=TZ))
+    engine._event("music_failed", entity_id="media_player.lobby", error="no such device")  # outside a tick
+    _freeze(engine, datetime(2026, 9, 23, 0, 0, 20, tzinfo=TZ))
+    await engine.tick()
+    assert engine.last_status.template_name == "Occupied Day"
+    assert _of(engine, "template") == []
+
+
+async def test_refused_music_is_one_event(engine, fake_ha):
+    _configure(engine, fake_ha)
+    _give_music(engine, "day_sunny", [{"kind": "play_playlist", "entity_id": "media_player.lobby", "media_content_id": "x", "label": "Morning Mix"}])
+    fake_ha.failing[("media_player", "play_media")] = "no such device"
+    _freeze(engine, datetime(2026, 9, 22, 9, 0, tzinfo=TZ))  # Daytime, sunny: entering it runs day_sunny's music
+    for _ in range(3):
+        await engine.tick()
+        await _let_music_run()
+    [e] = _of(engine, "music_failed")
+    assert (e["entity_id"], e["label"], e["error"]) == ("media_player.lobby", "Morning Mix", "no such device")
+    # Tried again two minutes on (past the journal's own one-minute repeat rule), refused the same way: still one.
+    tries = engine._music_tries
+    _freeze(engine, datetime(2026, 9, 22, 9, 2, tzinfo=TZ))
+    assert await engine.handle_command({"command": "apply", "chapter_id": "daytime_am"})
+    await _let_music_run()
+    await engine.tick()
+    assert engine._music_tries > tries
+    assert len(_of(engine, "music_failed")) == 1
+
+
+async def test_away_day_bands(engine, fake_ha):
+    away_setup(engine, fake_ha)  # Away runs today; nobody is in at nine
+    await engine.tick()
+    assert kinds(engine)[-1] == ("away", "away")
+    assert engine.last_status.events[-1]["what"] == "started"
+    await fake_ha.fire(AWAY_SENSOR, "on")
+    await engine.tick()
+    visit = _of(engine, "away")[-1]
+    assert (visit["what"], visit["band"]) == ("visit", "lit") and visit["cause"]
+    await fake_ha.fire(AWAY_SENSOR, "off")
+    _freeze(engine, AWAY_NINE + timedelta(minutes=61))  # quiet past the 60 min band
+    await engine.tick()
+    back = _of(engine, "away")[-1]
+    assert (back["what"], back["band"]) == ("returning", "fading")
+    assert [e["what"] for e in _of(engine, "away")] == ["started", "visit", "returning"]
+    assert _of(engine, "template") == []
+
+
+async def test_ending_away_early_is_one_ended_event(engine, fake_ha):
+    away_setup(engine, fake_ha)
+    await engine.tick()
+    assert await engine.handle_command({"command": "away", "action": "end"})
+    await engine.tick()
+    assert [(e["what"], e.get("cause")) for e in _of(engine, "away")] == [("started", None), ("ended", "ended early")]
+    assert _of(engine, "template") == []
+
+
+async def test_the_period_running_out_is_an_ended_event(engine, fake_ha):
+    away_setup(engine, fake_ha, period=("2026-09-20", "2026-09-22"))
+    await engine.tick()
+    _freeze(engine, datetime(2026, 9, 23, 9, 0, tzinfo=TZ))
+    await engine.tick()
+    [e] = _of(engine, "away")  # yesterday's `started` went with yesterday's journal
+    assert (e["what"], e["cause"]) == ("ended", "the period is over")
+    assert _of(engine, "template") == []

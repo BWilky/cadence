@@ -241,9 +241,12 @@ class Engine:
         self, day: date, tmpl: Template | None, current: ResolvedChapter | None, src_day: date, auto_active: bool, auto_reason: str
     ) -> None:
         """Record chapter, template and auto changes against what the journal last saw. The first tick after
-        start-up only takes note. A new day's own template is not a change, nor is Away swapping templates."""
+        start-up only takes note. A new day's own template is not a change, nor is Away swapping templates.
+        The new day is told from `marks["day"]`, not from the roll: an event recorded between midnight and the
+        day's first tick has already rolled the journal."""
         m = self.journal.marks
-        new_day = self.journal.roll(day.isoformat())
+        self.journal.roll(day.isoformat())
+        new_day = m.get("day") != day.isoformat()
         chapter = f"{src_day.isoformat()}|{current.chapter_id}" if current else None
         template = tmpl.id if tmpl else None
         away = self.away is not None
@@ -255,7 +258,7 @@ class Engine:
                 self._event("template", name=tmpl.name)
             if "auto" in m and auto_active != m["auto"]:
                 self._event("auto", on=auto_active, why=auto_reason)
-        m.update(chapter=chapter, template=template, auto=auto_active, away=away)
+        m.update(day=day.isoformat(), chapter=chapter, template=template, auto=auto_active, away=away)
         self._started_by = {}
 
     # ------------------------------------------------------------------ config access
@@ -1495,6 +1498,7 @@ class Engine:
                 return
             failed[mk] = error
             self.music_failed[key] = failed
+            self._event("music_failed", entity_id=m.entity_id, label=m.label, error=error)
         elif mk in failed:
             del failed[mk]
             if not failed:
@@ -1634,6 +1638,10 @@ class Engine:
                 self.wake()
                 return True, f"{day.isoformat()} set to {name}"
 
+            if after and not unchanged:
+                # Recorded here, with how it was asked for; the mark keeps the tick from recording it again.
+                self._event("template", name=after.name, when=when)
+                self.journal.marks["template"] = after.id
             fade_seconds = fade_minutes * 60 if fade_minutes is not None else None
             request = {"when": when, "music": music, "fade_seconds": fade_seconds, "changed": not unchanged}
             self._swap = request
@@ -2095,6 +2103,8 @@ class Engine:
             return False, "Away mode is not on"
         self.store.delete(KIND_AWAY, period.id)
         self._log("info", "away", "Away ended early", {"period": period.model_dump()})
+        if self.away:
+            self._away_event("ended", "ended early")
         self.wake()
         return True, "Away ended"
 
@@ -2190,10 +2200,12 @@ class Engine:
                 self.away = AwayRuntime(state="visit", since=iso, last_activity=iso, cause=cause)
                 self._log("info", "away", f"Away until {until}: someone is here ({cause}); the away lights come up once it has been quiet")
                 self._persist_runtime()
+                self._away_event("visit", cause)  # the away lights wait for them to leave
                 return None
             self.away = AwayRuntime(state="away", since=iso, last_activity=iso)
             self._log("info", "away", f"Away until {until} → away lights")
             self._persist_runtime()
+            self._away_event("started")
             return {"fade_seconds": fade, "prefix": "Away → "}
 
         if on is None and not a.sensor_down:
@@ -2233,6 +2245,7 @@ class Engine:
             a.state, a.since, a.last_activity, a.cause, a.fade_ends, a.exit_until = "visit", iso, iso, cause, None, None
             self._log("info", "away", f"Away: someone is here ({cause})")
             self._persist_runtime()
+            self._away_event("visit", cause)
             return {"fade_seconds": 0.0, "prefix": f"Someone is here ({cause}) → "}
         if a.state == "returning" and (a.fade_ends is None or now >= datetime.fromisoformat(a.fade_ends)):
             a.state, a.since, a.fade_ends = "away", iso, None
@@ -2244,13 +2257,25 @@ class Engine:
         a.fade_ends = (now + timedelta(seconds=fade + LAND_MARGIN_S)).isoformat()
         a.exit_until = (now + timedelta(seconds=max(fade, AWAY_EXIT_GRACE_S))).isoformat() if leaving else None
         self._persist_runtime()
+        self._away_event("returning")
         return {"fade_seconds": fade, "prefix": "Back to away lights → "}
+
+    def _away_event(self, what: str, cause: str | None = None) -> None:
+        """Journal a step of the away period. `marks["away_step"]` is the last step recorded, so a period
+        ended early is one `ended`, not a second one when the next tick hands the building back."""
+        marks = self.journal.marks
+        if what == "ended" and marks.get("away_step") == "ended":
+            return
+        marks["away_step"] = what
+        self._event("away", what=what, cause=cause)
 
     def _away_finish(self, s: Settings, day: date, why: str) -> dict | None:
         """The away period is over (or can no longer run): hand the building back to the day's own template."""
         a, self.away = self.away, None
         self._log("info", "away", f"Away ended: {why}")
         self._persist_runtime()
+        if a is not None:
+            self._away_event("ended", why)
         if a is None or a.state == "visit":
             return None  # someone is there, on the day's own template already
         if self._presence_config(self._template_for(day), self.plan(day), s):
