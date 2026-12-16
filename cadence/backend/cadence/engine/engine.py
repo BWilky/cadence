@@ -188,7 +188,7 @@ class Engine:
         self._stop = True
         self._wake.set()
         self.exec.cancel_all_fades()
-        self.lamps.stop_all()
+        self.lamps.shutdown()  # keeps a lamp fade's saved plan for the restart, whatever is saved on the way out
         if self._task:
             self._task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
@@ -377,7 +377,14 @@ class Engine:
     def _on_connection(self, up: bool) -> None:
         self.publisher.reset()  # state-only entities vanish when Home Assistant restarts: post them again
         self.exec.forget_lutron_fades()
-        if self.transition:  # its fade is forgotten with the rest (at start-up too: no fade is tracked across a restart)
+        if up:
+            try:
+                self.lamps.resume()  # a lamp fade saved before a restart, or under way across a reconnect, carries on
+            except Exception:  # noqa: BLE001 — the lamps must never stop the engine from starting
+                log.warning("the lamp fade could not be resumed", exc_info=True)
+        # A Lutron fade is forgotten with the rest (at start-up too: none is tracked across a restart); a lamp fade
+        # carries on, and the transition with it.
+        if self.transition and not self.lamps.fading:
             self.transition = None
             self._persist_runtime()
         if up:
@@ -388,10 +395,6 @@ class Engine:
             except Exception:  # noqa: BLE001
                 self.tz = ZoneInfo("UTC")
             self._journal_live = True  # the clock reads local time from here on: the journal can record
-            try:
-                self.lamps.resume()  # a lamp fade saved before a restart, or under way across a reconnect, carries on
-            except Exception:  # noqa: BLE001 — the lamps must never stop the engine from starting
-                log.warning("the lamp fade could not be resumed", exc_info=True)
             lat, lon = cfg.get("latitude"), cfg.get("longitude")
             if lat is not None and lon is not None:
                 self.sun = Sun(float(lat), float(lon), tzname, float(cfg.get("elevation") or 0))
@@ -1372,7 +1375,10 @@ class Engine:
                     await self.apply(chapter_obj, variant, current, entering_chapter=chapter_changed, ctx=ctx)
         # Cadence is running the look: a lamp that comes back is sent its level.
         self.lamps.running = can_apply and not self.hold.active and (presence is None or presence.state == "in_use")
-        self.lamps.ensure_stepping()  # a fade resumed at start-up, before the event loop ran, steps from the first tick
+        try:
+            self.lamps.ensure_stepping()  # a fade resumed at start-up, before the event loop ran, steps from the first tick
+        except Exception:  # noqa: BLE001 — the lamps must never stop the tick
+            log.warning("the lamp fade could not be carried on", exc_info=True)
 
         if current and chapter_obj and not carried:
             # The running chapter's row shows the music of the variant that was applied (a hold, or a chapter

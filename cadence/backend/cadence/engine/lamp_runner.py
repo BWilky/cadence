@@ -136,6 +136,8 @@ class LampRunner:
         self._sent: dict[str, _Sent] = {}
         self._previous: dict[str, LampTarget] = {}
         self._resumed_at: float | None = None  # when `resume` last ran (on `clock`)
+        self._dry_said = False  # this fade's passes skipped in a dry run have been said (once per fade)
+        self._shut = False  # shut down: the saved state is left as it is for the restart
 
     @property
     def fading(self) -> bool:
@@ -159,22 +161,36 @@ class LampRunner:
     def stop(self) -> None:
         """Stop the look's sends, checks and fade (a manual hold): the lamps stay where the fade had them. A Test's
         burst and its check run to their end."""
+        if self._shut:
+            return
         self._cancel(self._look_tasks)
         if self.fade is not None:
             self._end_fade()
             self.on_change()
 
     def stop_all(self) -> None:
-        """Stop every send, check and fade under way, a Test's too (a new look, or shutting down). The fade's end is
-        not saved here: at shutdown the saved plan is what the restart carries on, and a new look saves its own."""
+        """Stop every send, check and fade under way, a Test's too (a new look, which then saves its own state)."""
+        if self._shut:
+            return
         self._cancel(self._tasks)
         self._end_fade()
+
+    def shutdown(self) -> None:
+        """The add-on is stopping: cancel every send, check and the fade's stepping, but keep the fade's plan, so what
+        is saved (now or by anything that saves on the way out) is what the restart carries on. From here on lamp
+        reports are ignored and nothing that is saved changes: no lamp is marked by hand, nothing calls `on_change`."""
+        self._shut = True
+        self._cancel(self._tasks)
+        stepper, self._stepper = self._stepper, None
+        if stepper is not None:
+            stepper.cancel()
 
     def _end_fade(self) -> None:
         """Forget the fade and stop its stepping (unless this is the stepping loop itself, which then returns)."""
         self.fade = None
         self._sent.clear()
         self._previous.clear()
+        self._dry_said = False
         stepper, self._stepper = self._stepper, None
         if stepper is None:
             return
@@ -214,16 +230,19 @@ class LampRunner:
                 for e, t in (raw.get("targets") or {}).items()
             }
             by_hand = {str(e) for e in raw.get("by_hand") or []}
-            fade = None
+        except Exception:  # noqa: BLE001 — a bad stored record must never stop the engine from starting
+            log.warning("the stored lamp state could not be read; starting without it", exc_info=True)
+            return
+        fade = None
+        try:
             if plan := raw.get("fade"):
                 started, seconds = float(plan["started"]), float(plan["seconds"])
                 starts = {str(e): LampLevel(**s) for e, s in (plan.get("starts") or {}).items()}
                 starts = {e: s for e, s in starts.items() if e in targets}
                 if starts and math.isfinite(started) and math.isfinite(seconds) and seconds > 0:
                     fade = LampFade(started, seconds, starts, dropped=by_hand & starts.keys())
-        except Exception:  # noqa: BLE001 — a bad stored record must never stop the engine from starting
-            log.warning("the stored lamp state could not be read; starting without it", exc_info=True)
-            return
+        except Exception:  # noqa: BLE001 — a bad plan costs only the fade: the targets and lamps changed by hand stand
+            log.warning("the stored lamp fade could not be read; it is not carried on", exc_info=True)
         self._end_fade()
         self.targets, self.by_hand, self.fade = targets, by_hand, fade
 
@@ -241,6 +260,8 @@ class LampRunner:
     def apply(self, targets: dict[str, LampTarget], seconds: float = 0.0) -> bool:
         """Take every lamp of a new look to its target: over `seconds` from MIN_LUTRON_FADE_S, else in one burst.
         Returns at once; True if a slow fade started."""
+        if self._shut:
+            return False
         self.stop_all()  # a Test still checking its lamps would pull them away from the new look
         self.by_hand.clear()
         self.owed.clear()
@@ -286,21 +307,23 @@ class LampRunner:
         """After a start-up or a reconnect: carry on the fade from where its line is now, or land it if its end has
         passed; and for RESUME_GRACE_S take no lamp coming back as changed by hand. With no event loop running
         (the engine still starting) it only sets that up: the stepping starts at the next `ensure_stepping`."""
+        if self._shut:
+            return
         self._resumed_at = self.clock()
         self._sent.clear()  # lamps may have missed commands while Home Assistant was away: each is sent the line afresh
         self._previous.clear()
         self.ensure_stepping()
 
     def ensure_stepping(self) -> None:
-        """Make sure a fade under way is stepping: start its loop, or land it if its end has passed. Does nothing with
-        no event loop running; the engine calls it every tick."""
-        if self.fade is None or (self._stepper is not None and not self._stepper.done()):
+        """Make sure a fade under way is stepping: start its loop, or land it if its end has passed (not in a dry run:
+        the plan waits, see `step`). Does nothing with no event loop running; the engine calls it every tick."""
+        if self._shut or self.fade is None or (self._stepper is not None and not self._stepper.done()):
             return
         try:
             asyncio.get_running_loop()
         except RuntimeError:
             return
-        if self.clock() >= self.fade.ends:
+        if self.clock() >= self.fade.ends and not self.is_dry_run():
             self._land()
             return
         self._stepper = task = asyncio.create_task(self._stepping(self.fade))
@@ -323,9 +346,21 @@ class LampRunner:
 
     async def step(self, now: float) -> None:
         """One pass of the fade at `now` (epoch seconds): send, together, every lamp whose place on its line has moved
-        a step since its last command, if that command is at least STEP_MIN_S old. Past the end, land the fade."""
+        a step since its last command, if that command is at least STEP_MIN_S old. Past the end, land the fade.
+        In a dry run a pass sends nothing and the plan stays, so the line moves on with the clock; it is said once per
+        fade. When the dry run ends, the next pass sends each lamp where its line is then (or lands the fade)."""
         fade = self.fade
-        if fade is None:
+        if fade is None or self._shut:
+            return
+        if self.is_dry_run():
+            self._sent.clear()  # nothing goes out now: the first pass after the dry run sends every lamp its point
+            self._previous.clear()
+            if not self._dry_said:
+                self._dry_said = True
+                lamps = sorted(e for e in fade.starts if e not in fade.dropped and e not in self.by_hand)
+                left = max(0, round(fade.ends - now))
+                said = f"DRY RUN — would carry on fading {_lamps(len(lamps))} ({_duration(left)} left)"
+                self._log("info", said, {"lamps": lamps, "seconds_left": left})
             return
         if now >= fade.ends:
             self._land()
@@ -382,7 +417,7 @@ class LampRunner:
         """Send these levels now, as a burst with its check (a scene's Test button). The lamps then count as changed
         by hand, so the look leaves them as the test set them; the look's own targets do not change. In a dry run it
         only says what it would send: nothing was sent, so nothing is marked."""
-        if not targets:
+        if not targets or self._shut:
             return
         if self.is_dry_run():
             self._burst(self._commands(targets, owe=False), targets, look=False)
@@ -424,6 +459,8 @@ class LampRunner:
     # ------------------------------------------------------------------ what the lamps report
     def on_state(self, entity_id: str, old: dict | None, new: dict | None) -> str | None:
         """A lamp's state changed. Returns "by_hand" when that makes it newly count as changed by hand."""
+        if self._shut:
+            return None  # shutting down: what is saved now is what the restart starts from
         target = self.targets.get(entity_id)
         if target is None or entity_id in self.by_hand:
             return None  # not the look's, or already someone's
@@ -459,7 +496,7 @@ class LampRunner:
         return "by_hand"
 
     def _fade_report(self, entity_id: str, live: LampLevel | None, came_back: bool, new: dict | None) -> str | None:
-        """A lamp in the fade reported. Back from unreachable, it joins at the line (if Cadence is running the look).
+        """A lamp in the fade reported. Back from unreachable, it joins at the line (sent nothing in a dry run).
         At a level matching neither the last nor the previous command this fade sent it, it was changed by hand: it
         leaves the fade. Until this fade has sent it something, no report of it is someone's doing."""
         fade = self.fade
@@ -468,7 +505,7 @@ class LampRunner:
             return None  # gone unreachable: skipped until it comes back
         caps = caps_of((new or {}).get("attributes") or {})
         if came_back:
-            if self.running:
+            if not self.is_dry_run():  # whatever `running` says: the fade's next pass would send it anyway
                 now = self.clock()
                 floor = min_percent_of(self.groups()).get(entity_id, 1)
                 point = along(fade.starts[entity_id], self.targets[entity_id], (now - fade.started) / fade.seconds, floor)
