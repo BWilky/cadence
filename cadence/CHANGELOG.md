@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.10.0
+
+- **The day's events on the status entity.** `sensor.cadence_status` gains `events`: what happened
+  today, oldest first (chapters starting, holds and their release, the building coming into use,
+  fading off and going empty, variant changes, looks applied by hand, template and auto mode
+  changes, music that did not start, the steps of an away period, sensors dropping out), each with
+  its time and the state it left the building in: `lit`, `hold`, `fading`, `empty`, `off` or
+  `away`. A day keeps at most 60; `events_dropped` counts the older ones that went. A dashboard can
+  draw the day's activity from it.
+- `transition` is a slow fade of a minute or more while it runs (when it started, when it ends, and
+  whether a chapter, a variant or a template change started it), else `null`. `tomorrow` is
+  tomorrow's template and chapters as the Planner sees them now, or `null` when nothing is planned.
+- Should a day carry so much that the attributes near the 16 kB the recorder keeps, music errors
+  and cover art still go first, then all but the newest 20 events, then `tomorrow`, the music and
+  the rest of the events. Today's chapters are never cut. See the entity table in the documentation.
+- Nothing changes in what the building does, and there is nothing to set up.
+
 ## 0.9.2
 
 - **Run only when occupied: a sensor that keeps the building awake.** A template can name a second

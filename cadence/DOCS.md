@@ -359,7 +359,7 @@ Cadence publishes two entities for it, and for your own automations:
 
 | Entity | State | Useful attributes |
 | --- | --- | --- |
-| `sensor.cadence_status` | `auto`, `hold`, `off` or `idle` | `auto_active`, `auto_reason`, `auto_override`, `chapter`, `variant`, `next`, `hold`, `timeline`, `auto_windows`, `dry_run`, `template`, `template_id`, `templates`, `day_detached`, `presence`, `away`, `last_command` |
+| `sensor.cadence_status` | `auto`, `hold`, `off` or `idle` | `auto_active`, `auto_reason`, `auto_override`, `chapter`, `variant`, `next`, `hold`, `timeline`, `auto_windows`, `dry_run`, `template`, `template_id`, `templates`, `day_detached`, `presence`, `away`, `last_command`, `events`, `events_dropped`, `transition`, `tomorrow` |
 | `sensor.cadence_chapter` | current chapter name, or `none` | `variant`, `since`, `next`, `next_at`, `template`, `template_id` |
 
 They are state-only entities: they are not in the entity registry, so they cannot be renamed,
@@ -393,8 +393,117 @@ Home Assistant refused the call; it cannot tell whether a call that was accepted
 playlist is reported on whether it started, not on whether shuffle could be set. A fade is
 reported only on the jump to zero it may begin with, not on its steps. Nothing is reported in a
 dry run, or for a chapter still running from the day before.
-Should a day ever carry so much music that the attributes near the 16 kB the recorder keeps,
-`error` is left out first, then cover art, then `music` itself.
+Should a day ever carry so much that the attributes near the 16 kB the recorder keeps, `error` is
+left out first, then cover art, then `music` itself (with older events and tomorrow in between; see
+below).
+
+For an activity timeline of the day, `sensor.cadence_status` also carries four attributes (from
+0.10.0; older versions do not have them):
+
+```yaml
+events:
+  - t: "2026-12-15T07:35:53-07:00"
+    type: lights_on
+    band: lit
+    cause: Lobby Occupancy
+  - t: "2026-12-15T18:30:04-07:00"
+    type: chapter
+    band: lit
+    id: evening
+    name: Evening
+    color: "#7b6cd9"
+events_dropped: 0
+transition:
+  since: "2026-12-15T18:30:04-07:00"
+  until: "2026-12-15T18:50:04-07:00"
+  what: chapter
+  label: Evening
+tomorrow:
+  date: "2026-12-16"
+  template: Daytime
+  template_id: daytime
+  template_kind: default
+  pending: false
+  away: false
+  chapters:
+    - id: coffee
+      name: Coffee Bar
+      color: "#e8b45a"
+      kind: clock
+      nominal: "2026-12-16T06:46:00-07:00"
+      latest: null
+      fade: 20
+```
+
+| Attribute | Meaning |
+| --- | --- |
+| `events` | Today's events, oldest first. Each has `t` (when, to the second), `type`, `band` and the fields of its type below. A field with no value is left out. The list starts again at midnight. |
+| `events_dropped` | How many of today's older events were removed to keep the list in bounds (see below). |
+| `transition` | A slow fade of a minute or more while it runs: `since`, `until`, `what` and `label`. Otherwise `null`. |
+| `tomorrow` | Tomorrow's template and chapters as the Planner predicts them now, or `null` when tomorrow runs nothing. |
+
+The events:
+
+| `type` | Fields | Recorded when |
+| --- | --- | --- |
+| `state` | none | The band changed with no other event to carry it. The day's first event, and the first after Cadence starts, is a `state` event when nothing else happened at that moment, so the day always opens with its band. |
+| `chapter` | `id`, `name`, `color`, `by` | The running chapter changed. `by` says what started a chapter that waits on a condition: a sensor's name, `motion`, `asleep`, or `hard start` when its latest start came first. It is left out for a chapter that starts at its time. |
+| `lights_on` | `cause` or `by_hand: true` | *Run only when occupied*: the building came into use, seen by the sensor named in `cause`, or a light was switched on or changed by hand. |
+| `fading_off` | `quiet`, `fade` | It was quiet for `quiet` minutes and the fade to off began, over `fade` minutes. |
+| `empty` | `quiet` or `by_hand: true`, both optional | The building is empty and its lights are off: `quiet` when the timeout fired the off scene directly, `by_hand` when everything was switched off by hand, neither when a fade-off ended. |
+| `hold` | `reason`, `until` | A manual hold began. `reason` is the sentence Cadence shows for it; `until` is when it ends, left out when it has no end time. |
+| `hold_released` | `why` | A manual hold ended: `resume` (released from the app, the tablet or the `resume` command), `chapter` (the next chapter), `timeout`, `away` (an Away change of look), `template` (a template change), `in_use` (the building came into use), `empty` (it emptied) or `other` (a look applied by hand). |
+| `variant` | `from`, `to` | The running chapter changed variant. Both are variant labels. |
+| `chapter_hold_released` | `name`, `why` | A chapter that was holding the following ones back let go: `sensor_cleared` or `hard_end`. |
+| `applied` | `name`, `variant` | A chapter was applied by hand; `variant` is the label of the variant applied. |
+| `template` | `name`, `when` | Today's template changed. `when` (`now` or `next_chapter`) is there when the `template` command made the change, and left out when the Planner or a rule did. |
+| `auto` | `on`, `why` | Auto mode went on (`true`) or off (`false`); `why` is the reason, as in `auto_reason`. |
+| `music_failed` | `entity_id`, `label`, `error` | Home Assistant refused one of a chapter's music actions (see `failed` above). |
+| `away` | `what`, `cause` | A step of an away period: `started` (the away lights), `visit` (someone is in; `cause` is what saw them), `returning` (fading back to the away lights) or `ended` (`cause` says why, such as `ended early` or `the period is over`). A period that begins with someone in starts with `visit`, without a `started`. |
+| `sensor` | `which`, `down` | The *Run only when occupied* sensor (`presence`) or the Away sensor (`away`) became unavailable (`down: true`) or came back (`down: false`). |
+
+`band` is the state the building is in once the event has happened, until the next event. Cadence
+stamps it within a few seconds, and an event is published only once it has its band.
+
+| `band` | The building is |
+| --- | --- |
+| `lit` | on its chapter's look, run by Cadence (during an Away visit too) |
+| `hold` | on a manual hold |
+| `fading` | fading off (*Run only when occupied*) or fading back to the away lights |
+| `empty` | empty, with its lights off (*Run only when occupied*) |
+| `off` | not run by Cadence: auto mode is off, or no chapter is running |
+| `away` | on the away lights |
+
+A day keeps at most 60 events: when another comes, the oldest goes and `events_dropped` counts it.
+An event that repeats the latest one of its type, with the same fields, less than a minute after it
+is not recorded. A sensor's trouble is recorded once, when it first becomes unavailable, and it is
+recorded as back only once it has stayed available for a whole minute, so a sensor that flaps is one
+`down: true` and one `down: false`. A `down: false` can come with no `down: true` before it when the
+trouble began the day before. Minutes (`quiet`, `fade`) are whole numbers when they are whole.
+
+`transition` is set while Cadence has a fade of a minute or more under way through Lutron Scene Fade
+(see *Slow fades for Lutron scenes*). `what` is `template` when a template change or Away set the
+fade's length, `variant` for a variant change and `chapter` otherwise; `label` is the chapter's name
+(the variant's label for `variant`). It is never set in a dry run, for a look applied by hand or
+brought up for someone walking in (those are instant), or when the integration took none of the
+scenes. It is cleared once `until` has passed, and earlier when the next look is applied, a manual
+hold begins, a fade-off begins, the building empties, a scene is tested, Cadence starts, or the
+connection to Home Assistant drops or comes back.
+
+`tomorrow` has `date`; `template` and `template_id` (`null` on a day with its own chapters);
+`template_kind` (`default`, `rule`, `custom` for a template chosen for that day, `own`, or `away`);
+`pending` (true while a rule may still change the template); `away` (true on a day inside an away
+period, when the chapters are the Away template's: what an empty building runs; `template_kind` is
+then `away` and `pending` false); and `chapters`, the enabled ones, with `id`, `name`, `color`,
+`kind`, `nominal` (when it starts; its earliest time, for a chapter that waits on a condition),
+`latest` (as on `timeline`) and `fade` (minutes).
+
+Home Assistant's recorder stores no attributes at all for a state whose attributes pass 16,384
+bytes, so Cadence keeps those of `sensor.cadence_status` under 14,000. On a day that carries more,
+things go in this order until they fit: the `error` of music actions that failed (`failed` stays),
+cover art (`image`), all but the newest 20 events, `tomorrow` (it becomes `null`), `music` on every
+`timeline` row, and the rest of the events. Events cut this way are counted in `events_dropped`.
+Today's chapters and `transition` are never cut.
 
 Automations can drive Cadence with the `cadence_command` event (or the script):
 
