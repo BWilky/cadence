@@ -33,8 +33,9 @@ def slow_checks(monkeypatch):
     monkeypatch.setattr(lamp_runner, "FINAL_LOOK_S", 0.2)
 
 
-def _lamps(engine, fake_ha):
-    """Lamps light.a and light.b in one group; day_sunny's look takes light.a to 40% at 2700 K and light.b off."""
+def _lamps(engine, fake_ha, fade: float = 0):
+    """Lamps light.a and light.b in one group; day_sunny's look takes light.a to 40% at 2700 K and light.b off.
+    Every chapter fades over `fade` minutes (none by default: the look arrives as a burst)."""
     _configure(engine, fake_ha)
     for eid in ("light.a", "light.b"):
         fake_ha.lamp(eid)
@@ -48,9 +49,9 @@ def _lamps(engine, fake_ha):
         )
     )
     _give(engine, "day_sunny", "evening")
-    for doc in engine.store.list(KIND_TEMPLATE):  # no chapter fade: the look arrives as a burst
+    for doc in engine.store.list(KIND_TEMPLATE):
         for ch in doc["chapters"]:
-            ch["fade_minutes"] = 0
+            ch["fade_minutes"] = fade
         engine.store.put(KIND_TEMPLATE, doc["id"], doc)
 
 
@@ -117,7 +118,7 @@ async def test_a_look_without_lamps_after_one_with_them_lets_them_go(engine, fak
     await engine.lamps.settle()
     assert engine.last_status.variant["key"] == "cloudy"
     assert engine.lamps.targets == {} and engine.lamps.by_hand == set()
-    assert engine.store.get(KIND_RUNTIME, "state")["lamps"] == {"targets": {}, "by_hand": []}
+    assert engine.store.get(KIND_RUNTIME, "state")["lamps"] == {"targets": {}, "by_hand": [], "fade": None}
 
 
 async def test_lamps_are_not_run_with_auto_mode_off(engine, fake_ha):
@@ -216,7 +217,8 @@ async def test_lamp_unreachable_at_the_burst_gets_its_level_when_it_comes_back(e
     assert fake_ha.attr("light.a", "brightness") == 102 and not engine.lamps.owed
 
 
-async def test_lamp_that_comes_back_on_against_an_off_target_stays_on(engine, fake_ha):
+async def test_lamp_that_comes_back_on_against_an_off_target_stays_on(engine, fake_ha, monkeypatch):
+    monkeypatch.setattr(lamp_runner, "RESUME_GRACE_S", 0.0)  # long after start-up (just after, see test_lamps_fade)
     _lamps(engine, fake_ha)
     _freeze(engine, NINE)
     await engine.tick()

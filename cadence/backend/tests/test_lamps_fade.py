@@ -1,0 +1,392 @@
+"""Slow fades: each lamp follows a straight line from where it was to the look's target, and the fade survives a restart."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+
+import pytest
+
+from cadence.config import Options
+from cadence.engine import lamp_runner
+from cadence.engine.engine import KIND_RUNTIME, Engine
+from cadence.engine.lamp_runner import LampRunner
+from cadence.engine.lamps import LampTarget
+from cadence.models import LampColour
+
+from .test_engine import _freeze
+from .test_lamps_burst import _runner
+from .test_lamps_engine import CT, NINE, _lamps
+
+WARM = LampColour(kelvin=2700)
+
+
+@pytest.fixture(autouse=True)
+def _quick_checks(monkeypatch):
+    monkeypatch.setattr(lamp_runner, "CHECK_AT", (0.05, 0.10, 0.15))
+    monkeypatch.setattr(lamp_runner, "FINAL_LOOK_S", 0.05)
+
+
+def _fading(fake_ha, now: list[float]) -> LampRunner:
+    """The burst tests' runner on a clock the test moves, told of every lamp's state as the engine tells it."""
+    r = _runner(fake_ha)
+    r.clock = lambda: now[0]
+    fake_ha.on_state(r.on_state)
+    return r
+
+
+async def _step(r: LampRunner, now: list[float], t: float) -> None:
+    """Move the clock to `t`, take one pass of the fade there, and let its sends land."""
+    now[0] = t
+    await r.step(t)
+    await r.settle()
+
+
+async def _done(r: LampRunner) -> None:
+    """End a test that leaves a fade running: stop it and let everything under way finish."""
+    r.stop_all()
+    await r.settle()
+
+
+def _pct(fake_ha, eid: str) -> int:
+    return round(fake_ha.attr(eid, "brightness") / 255 * 100)
+
+
+def _sent(fake_ha, eid: str) -> list[tuple]:
+    return [c for c in fake_ha.calls if c[0] == "light" and eid in c[2]["entity_id"]]
+
+
+async def test_fade_follows_the_line(fake_ha):
+    now = [1000.0]
+    r = _fading(fake_ha, now)
+    assert r.apply({"light.a": LampTarget(60, LampColour(kelvin=2700))}, 1200) is True
+    assert r.fading
+    await _step(r, now, 1001.0)
+    assert fake_ha.attr("light.a", "brightness") == 26  # on at the floor (10%), first step
+    assert fake_ha.attr("light.a", "color_temp_kelvin") == 2700  # at its target tone from the first step
+    await _step(r, now, 1600.0)
+    assert _pct(fake_ha, "light.a") == 30
+    await _step(r, now, 2200.0)
+    assert _pct(fake_ha, "light.a") == 60 and r.fade is None
+    assert not r.by_hand and not r.logged
+
+
+async def test_no_lamp_is_commanded_more_often_than_every_five_seconds(fake_ha):
+    now = [1000.0]
+    r = _fading(fake_ha, now)
+    r.apply({"light.a": LampTarget(100, None)}, 60)
+    for t in (1030.0, 1031.0, 1032.0, 1033.0):  # the line moves well over a point each second
+        await _step(r, now, t)
+    assert len(_sent(fake_ha, "light.a")) == 1
+    await _step(r, now, 1035.0)
+    assert len(_sent(fake_ha, "light.a")) == 2
+    assert not r.by_hand
+    await _done(r)
+
+
+async def test_fading_to_off_switches_off_at_the_end(fake_ha):
+    fake_ha.lamp("light.a", "on", brightness=102, **CT)  # 40%
+    now = [1000.0]
+    r = _fading(fake_ha, now)
+    assert r.apply({"light.a": LampTarget(0, None)}, 600) is True
+    await _step(r, now, 1599.0)
+    assert fake_ha.state("light.a") == "on" and fake_ha.attr("light.a", "brightness") == 26  # down at the floor (10%)
+    await _step(r, now, 1600.0)
+    assert fake_ha.state("light.a") == "off" and r.fade is None
+    assert not r.by_hand
+
+
+async def test_lamps_already_there_start_no_fade(fake_ha):
+    fake_ha.lamp("light.a", "on", brightness=102, **CT)  # 40% at 2700 K
+    now = [1000.0]
+    r = _fading(fake_ha, now)
+    assert r.apply({"light.a": LampTarget(40, WARM)}, 1200) is False
+    assert r.fade is None and not r.fading
+    await r.settle()
+
+
+async def test_a_lamp_already_there_stays_out_of_the_fade(fake_ha):
+    fake_ha.lamp("light.b", "on", brightness=102, **CT)
+    now = [1000.0]
+    r = _fading(fake_ha, now)
+    assert r.apply({"light.a": LampTarget(60, WARM), "light.b": LampTarget(40, WARM)}, 1200) is True
+    assert set(r.fade.starts) == {"light.a"}
+    await _step(r, now, 1600.0)
+    assert not _sent(fake_ha, "light.b") and r.targets["light.b"] == LampTarget(40, WARM)
+    await _done(r)
+
+
+async def test_a_lamp_changed_by_hand_leaves_the_fade(fake_ha):
+    now = [1000.0]
+    r = _fading(fake_ha, now)
+    r.apply({"light.a": LampTarget(60, WARM), "light.b": LampTarget(60, WARM)}, 1200)
+    await _step(r, now, 1300.0)
+    assert _pct(fake_ha, "light.a") == 15 and _pct(fake_ha, "light.b") == 15
+    await fake_ha.fire("light.a", "on", **fake_ha.lamps["light.a"], brightness=255, **CT)
+    assert r.fade.dropped == {"light.a"} and "light.a" in r.by_hand
+    assert r.changes  # saved
+    await _step(r, now, 1600.0)
+    assert fake_ha.attr("light.a", "brightness") == 255 and _pct(fake_ha, "light.b") == 30
+    await _done(r)
+
+
+async def test_a_late_echo_of_the_previous_step_is_not_by_hand(fake_ha):
+    now = [1000.0]
+    r = _fading(fake_ha, now)
+    r.apply({"light.a": LampTarget(60, WARM)}, 1200)
+    await _step(r, now, 1300.0)  # 15%
+    await _step(r, now, 1600.0)  # 30%
+    await fake_ha.fire("light.a", "on", **fake_ha.lamps["light.a"], brightness=38, **CT)  # 15%, late
+    assert r.by_hand == set()
+    await fake_ha.fire("light.a", "on", **fake_ha.lamps["light.a"], brightness=77, **CT)  # 30%, the last
+    assert r.by_hand == set()
+    await _done(r)
+
+
+async def test_a_report_before_the_first_step_is_not_by_hand(fake_ha):
+    fake_ha.lamp("light.a", "on", brightness=102, **CT)
+    now = [1000.0]
+    r = _fading(fake_ha, now)
+    r.apply({"light.a": LampTarget(60, WARM)}, 1200)
+    await fake_ha.fire("light.a", "on", **fake_ha.lamps["light.a"], brightness=255, **CT)  # nothing sent to it yet
+    assert r.by_hand == set() and r.fade.dropped == set()
+    await _done(r)
+
+
+async def test_a_lamp_that_comes_back_mid_fade_joins_at_the_line(fake_ha):
+    now = [1000.0]
+    r = _fading(fake_ha, now)
+    fake_ha.set("light.a", "unavailable")
+    assert r.apply({"light.a": LampTarget(60, WARM), "light.b": LampTarget(60, WARM)}, 1200) is True
+    assert r.owed == {"light.a"}
+    r.running = True
+    now[0] = 1600.0
+    await fake_ha.fire("light.a", "on", **fake_ha.lamps["light.a"], brightness=255, **CT)
+    await r.settle()
+    assert _pct(fake_ha, "light.a") == 30
+    assert not r.owed and not r.by_hand
+    await _step(r, now, 1700.0)  # and follows the fade from there
+    assert _pct(fake_ha, "light.a") == 35
+    await _done(r)
+
+
+async def test_an_unreachable_lamp_is_skipped(fake_ha):
+    now = [1000.0]
+    r = _fading(fake_ha, now)
+    r.apply({"light.a": LampTarget(60, WARM), "light.b": LampTarget(60, WARM)}, 1200)
+    await _step(r, now, 1300.0)
+    await fake_ha.fire("light.a", "unavailable")
+    n = len(_sent(fake_ha, "light.a"))
+    await _step(r, now, 1600.0)
+    assert len(_sent(fake_ha, "light.a")) == n and _pct(fake_ha, "light.b") == 30
+    assert not r.by_hand
+    await _done(r)
+
+
+async def test_reconnect_resumes_the_fade(fake_ha):
+    fake_ha.lamp("light.b", "on", brightness=102, **CT)  # light.b fades down from 40%
+    now = [1000.0]
+    r = _fading(fake_ha, now)
+    r.apply({"light.a": LampTarget(60, WARM), "light.b": LampTarget(0, WARM)}, 1200)
+    await _step(r, now, 1300.0)
+    dumped = r.dump()
+    assert dumped["fade"]["started"] == 1000.0 and dumped["fade"]["seconds"] == 1200
+    assert set(dumped["fade"]["starts"]) == {"light.a", "light.b"}
+    await _done(r)  # Cadence stops
+    half_way = 1600.0
+    r2 = _fading(fake_ha, now)
+    r2.load(dumped)
+    now[0] = half_way
+    r2.resume()
+    for eid in ("light.a", "light.b"):  # Home Assistant restarts: every lamp drops off and comes back at its last level
+        last = dict(fake_ha.states[eid]["attributes"])
+        await fake_ha.fire(eid, "unavailable")
+        await fake_ha.fire(eid, "on", **last)
+    await r2.step(half_way)
+    await r2.settle()
+    assert r2.by_hand == set() and r2.fade is not None
+    assert _pct(fake_ha, "light.a") == 30  # where the line is, not the target
+    assert _pct(fake_ha, "light.b") == 20
+    await _done(r2)
+
+
+async def test_a_lamp_back_just_after_a_resume_is_not_by_hand(fake_ha):
+    now = [1000.0]
+    r = _fading(fake_ha, now)
+    r.load({"targets": {"light.c": {"brightness": 0, "colour": None}}, "by_hand": []})
+    r.resume()
+    await fake_ha.fire("light.c", "unavailable")
+    await fake_ha.fire("light.c", "on", **fake_ha.lamps["light.c"], brightness=255)
+    assert r.by_hand == set()  # it says what it was before the reconnect: nobody's doing
+    now[0] = 1031.0
+    await fake_ha.fire("light.c", "unavailable")
+    await fake_ha.fire("light.c", "on", **fake_ha.lamps["light.c"], brightness=255)
+    assert r.by_hand == {"light.c"}  # later, back on against an off target: someone switched it on
+    await r.settle()
+
+
+async def test_a_fade_that_ended_while_stopped_lands_once(fake_ha):
+    now = [5000.0]
+    r2 = _fading(fake_ha, now)
+    r2.load(
+        {
+            "targets": {"light.a": {"brightness": 60, "colour": {"kelvin": 2700}}},
+            "by_hand": [],
+            "fade": {"started": 1000.0, "seconds": 1200, "starts": {"light.a": {"brightness": 0}}},
+        }
+    )
+    assert r2.fading
+    r2.resume()
+    await r2.settle()
+    assert _pct(fake_ha, "light.a") == 60 and r2.fade is None
+    assert len(_sent(fake_ha, "light.a")) == 1
+
+
+async def test_a_fade_resumed_with_no_loop_running_steps_once_one_is(fake_ha):
+    now = [1600.0]
+    r = _fading(fake_ha, now)
+    r.load(
+        {
+            "targets": {"light.a": {"brightness": 60, "colour": {"kelvin": 2700}}},
+            "by_hand": [],
+            "fade": {"started": 1000.0, "seconds": 1200, "starts": {"light.a": {"brightness": 0}}},
+        }
+    )
+    await asyncio.to_thread(r.resume)  # as the engine does at start-up, before its event loop runs
+    await r.settle()
+    assert not _sent(fake_ha, "light.a")
+    r.ensure_stepping()  # the engine's tick
+    await asyncio.sleep(0.01)  # the first pass
+    await r.settle()
+    assert _pct(fake_ha, "light.a") == 30
+    await _done(r)
+
+
+async def test_bad_saved_plan_is_dropped(fake_ha):
+    for raw in (
+        {"fade": {"started": "x"}},
+        {"fade": {"started": 1, "seconds": 600, "starts": {"light.gone": {"brightness": 5}}}},
+        {"targets": 7},
+        "junk",
+    ):
+        r = _runner(fake_ha)
+        r.load(raw)
+        r.resume()
+        await r.settle()
+        assert r.fade is None
+    assert len([e for e in r.logged if e["level"] == "warning"]) <= 1
+
+
+async def test_a_hold_ends_the_fade_where_it_is(fake_ha):
+    now = [1000.0]
+    r = _fading(fake_ha, now)
+    r.apply({"light.a": LampTarget(60, WARM)}, 1200)
+    await _step(r, now, 1600.0)
+    r.changes.clear()
+    r.stop()
+    await r.settle()
+    assert r.fade is None and not r.fading and r.changes  # saved
+    assert _pct(fake_ha, "light.a") == 30
+
+
+async def test_a_new_look_ends_the_fade(fake_ha):
+    now = [1000.0]
+    r = _fading(fake_ha, now)
+    r.apply({"light.a": LampTarget(60, WARM)}, 1200)
+    await _step(r, now, 1600.0)
+    assert r.apply({"light.a": LampTarget(0, None)}) is False
+    await r.settle()
+    assert r.fade is None and fake_ha.state("light.a") == "off"
+
+
+async def test_dry_run_starts_no_fade_and_says_so_once(fake_ha):
+    r = _runner(fake_ha, dry=True)
+    assert r.apply({"light.a": LampTarget(60, WARM), "light.b": LampTarget(60, WARM)}, 1200) is False
+    await r.settle()
+    assert r.fade is None and not [c for c in fake_ha.calls if c[0] == "light"]
+    assert [e["message"] for e in r.logged] == ["DRY RUN — would fade 2 lamps over 20 min"]
+
+
+# ---------------------------------------------------------------------- in the engine
+
+
+async def test_chapter_fade_moves_the_lamps_and_sets_transition(engine, fake_ha):
+    _lamps(engine, fake_ha, fade=20)
+    _freeze(engine, NINE)
+    await engine.tick()
+    assert engine.lamps.fading and engine.transition["what"] == "chapter"  # no Lutron fade is needed for it
+    assert not engine.exec.lutron_fades
+    assert engine.store.get(KIND_RUNTIME, "state")["lamps"]["fade"]["seconds"] == 1200
+    await asyncio.sleep(0.01)  # the fade's first pass, in the background
+    await engine.lamps.settle()
+    assert _pct(fake_ha, "light.a") == 10  # on at the floor
+    await _done(engine.lamps)
+
+
+async def test_a_hold_stops_the_lamp_fade(engine, fake_ha):
+    _lamps(engine, fake_ha, fade=20)
+    _freeze(engine, NINE)
+    await engine.tick()
+    assert engine.lamps.fading
+    engine._begin_hold("test")
+    assert not engine.lamps.fading
+    assert engine.store.get(KIND_RUNTIME, "state")["lamps"]["fade"] is None
+    await engine.lamps.settle()
+
+
+async def test_the_lamp_fade_survives_a_restart(engine, fake_ha, store, tmp_path):
+    _lamps(engine, fake_ha, fade=20)
+    _freeze(engine, NINE)
+    await engine.tick()
+    await engine.stop()  # the add-on stops
+    await engine.lamps.settle()
+    assert engine.store.get(KIND_RUNTIME, "state")["lamps"]["fade"] is not None  # stopping did not forget the plan
+    second = Engine(fake_ha, store, Options(dry_run=False, data_dir=tmp_path), lambda e: None)  # type: ignore[arg-type]
+    second._on_connection(True)
+    assert second.lamps.fading and second.lamps.fade.seconds == 1200
+    await _done(second.lamps)
+
+
+@pytest.fixture
+def restarted_mid_fade(store):
+    """What a Cadence stopped half-way through a 20-minute lamp fade saved: the look applied, the fade's plan."""
+    store.put(
+        KIND_RUNTIME,
+        "state",
+        {
+            "applied": {"date": "2026-09-22", "chapter_id": "daytime_am", "variant_key": "sunny", "at": NINE.isoformat()},
+            "lamps": {
+                "targets": {"light.a": {"brightness": 40, "colour": {"kelvin": 2700}}, "light.b": {"brightness": 0, "colour": {"kelvin": 2700}}},
+                "by_hand": [],
+                "fade": {"started": time.time() - 600, "seconds": 1200, "starts": {"light.a": {"brightness": 0}}},
+            },
+        },
+    )
+
+
+async def test_the_tick_carries_on_a_fade_resumed_at_start_up(restarted_mid_fade, engine, fake_ha):
+    # The engine fixture connects from plain code, with no event loop running: the fade waits for the first tick.
+    assert engine.lamps.fading
+    _lamps(engine, fake_ha, fade=20)
+    _freeze(engine, NINE)
+    await engine.tick()
+    assert not [c for c in fake_ha.calls if c[0] == "scene"]  # the look was applied before the restart
+    await asyncio.sleep(0.01)  # the fade's first pass
+    await engine.lamps.settle()
+    assert _pct(fake_ha, "light.a") == 20  # half-way along its line
+    await _done(engine.lamps)
+
+
+async def test_a_lamp_error_never_stops_the_rest_of_a_state_change(engine, fake_ha, monkeypatch, caplog):
+    _lamps(engine, fake_ha)
+
+    def broken(*_args):
+        raise RuntimeError("lamp state broke")
+
+    monkeypatch.setattr(engine.lamps, "watched", lambda: {"binary_sensor.motion"})
+    monkeypatch.setattr(engine.lamps, "on_state", broken)
+    with caplog.at_level(logging.WARNING):
+        await fake_ha.fire("binary_sensor.motion", "on")
+    assert "binary_sensor.motion" in engine.motion_last_on  # the rest of the state change ran
+    assert any(rec.levelno == logging.WARNING and "lamp" in rec.getMessage() for rec in caplog.records)

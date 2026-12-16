@@ -388,6 +388,10 @@ class Engine:
             except Exception:  # noqa: BLE001
                 self.tz = ZoneInfo("UTC")
             self._journal_live = True  # the clock reads local time from here on: the journal can record
+            try:
+                self.lamps.resume()  # a lamp fade saved before a restart, or under way across a reconnect, carries on
+            except Exception:  # noqa: BLE001 — the lamps must never stop the engine from starting
+                log.warning("the lamp fade could not be resumed", exc_info=True)
             lat, lon = cfg.get("latitude"), cfg.get("longitude")
             if lat is not None and lon is not None:
                 self.sun = Sun(float(lat), float(lon), tzname, float(cfg.get("elevation") or 0))
@@ -397,8 +401,11 @@ class Engine:
         self.wake()
 
     async def _on_state(self, entity_id: str, old: dict | None, new: dict | None) -> None:
-        if entity_id in self.lamps.watched():
-            self.lamps.on_state(entity_id, old, new)  # a lamp newly changed by hand needs nothing more here yet
+        try:
+            if entity_id in self.lamps.watched():
+                self.lamps.on_state(entity_id, old, new)  # a lamp newly changed by hand needs nothing more here yet
+        except Exception:  # noqa: BLE001 — the lamps must never stop the rest of a state change
+            log.warning("a lamp's state change could not be handled: %s", entity_id, exc_info=True)
         s = self.settings()
         watched = {s.sky.lux_entity, s.motion_entity, s.asleep_entity, s.auto_entity, "sun.sun"}
         for rule in s.rules:
@@ -1365,6 +1372,7 @@ class Engine:
                     await self.apply(chapter_obj, variant, current, entering_chapter=chapter_changed, ctx=ctx)
         # Cadence is running the look: a lamp that comes back is sent its level.
         self.lamps.running = can_apply and not self.hold.active and (presence is None or presence.state == "in_use")
+        self.lamps.ensure_stepping()  # a fade resumed at start-up, before the event loop ran, steps from the first tick
 
         if current and chapter_obj and not carried:
             # The running chapter's row shows the music of the variant that was applied (a hold, or a chapter
@@ -1594,8 +1602,9 @@ class Engine:
         applied_on = resolved.start[:10] if resolved.start else self.now().date().isoformat()
         self._music_tries += 1
         heard = partial(self._music_result, f"{applied_on}|{chapter.id}", self._music_tries)
+        lamp_fading = False
         try:
-            self.lamps.apply(self._lamp_targets(chosen), fade_seconds)  # returns at once: the lamps leave with the keypads
+            lamp_fading = self.lamps.apply(self._lamp_targets(chosen), fade_seconds)  # returns at once: the lamps leave with the keypads
         except Exception as exc:  # noqa: BLE001 — the lamps must never stop the rest of the look
             self._lamps_broke(exc)
         for sc in chosen:
@@ -1609,10 +1618,11 @@ class Engine:
             )
             new_leds.update(leds)
         self._expect_leds(new_leds, until)
-        # A slow fade is under way only when the Lutron Scene Fade integration took one on: not in a dry run, nor
-        # when every scene fired directly (the integration is missing, or the lights were already there).
+        # A slow fade is under way only when the Lutron Scene Fade integration took one on or the lamps started one:
+        # not in a dry run, nor when everything was sent directly (the integration is missing, or the lights were
+        # already there).
         self.transition = None
-        if transition and fade_seconds >= MIN_LUTRON_FADE_S and self.exec.lutron_fades:
+        if transition and fade_seconds >= MIN_LUTRON_FADE_S and (self.exec.lutron_fades or lamp_fading):
             since = self.now().replace(microsecond=0)
             if fade_seconds_override is not None:
                 what = "template"

@@ -21,7 +21,8 @@ def _quick_checks(monkeypatch):
 
 def _runner(fake_ha, dry: bool = False) -> LampRunner:
     for eid in ("light.a", "light.b", "light.c"):
-        fake_ha.lamp(eid)
+        if eid not in fake_ha.lamps:  # a lamp already set up keeps its state: a second runner is a restart, say
+            fake_ha.lamp(eid)
     groups = [LampGroup(id="lounge", name="Lounge", entities=["light.a", "light.b", "light.c"], min_percent=10)]
     logged: list[dict] = []
     changes: list[set[str]] = []  # `owed` each time the runner said something changed
