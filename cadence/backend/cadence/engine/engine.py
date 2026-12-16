@@ -30,6 +30,8 @@ from ..models import (
     DayPlan,
     DayView,
     EngineStatus,
+    LampGroup,
+    LampScene,
     ManualHold,
     MusicAction,
     PresenceConfig,
@@ -70,6 +72,8 @@ KIND_SCENE = "scene"
 KIND_TEMPLATE = "template"
 KIND_PLAN = "plan"
 KIND_RUNTIME = "runtime"
+KIND_LAMP_GROUP = "lamp_group"
+KIND_LAMP_SCENE = "lamp_scene"
 KIND_AWAY = "away"  # away periods, one document each
 MAX_AWAY_DAYS = 366
 AWAY_EXIT_GRACE_S = 300.0  # "go to away lights now": the least time the sensors are ignored while people walk out
@@ -306,6 +310,41 @@ class Engine:
 
     def scenes(self) -> dict[str, CadenceScene]:
         return {d["id"]: CadenceScene(**d) for d in self.store.list(KIND_SCENE)}
+
+    def lamp_groups(self) -> list[LampGroup]:
+        return [LampGroup(**d) for d in self.store.list(KIND_LAMP_GROUP)]
+
+    def lamp_scenes(self) -> dict[str, LampScene]:
+        return {d["id"]: LampScene(**d) for d in self.store.list(KIND_LAMP_SCENE)}
+
+    def save_lamp_group(self, g: LampGroup) -> LampGroup:
+        for other in self.lamp_groups():
+            if other.id == g.id:
+                continue
+            for lamp in g.entities:
+                if lamp in other.entities:
+                    raise ValueError(f"{lamp} is already in {other.name}")
+        self.store.put(KIND_LAMP_GROUP, g.id, g.model_dump())
+        self.wake()
+        return g
+
+    def delete_lamp_group(self, group_id: str) -> bool:
+        deleted = self.store.delete(KIND_LAMP_GROUP, group_id)
+        self.wake()
+        return deleted
+
+    def save_lamp_scene(self, s: LampScene) -> LampScene:
+        self.store.put(KIND_LAMP_SCENE, s.id, s.model_dump())
+        self.wake()
+        return s
+
+    def delete_lamp_scene(self, scene_id: str) -> bool:
+        used = [d["name"] for d in self.store.list(KIND_SCENE) if scene_id in d.get("lamp_scene_ids", [])]
+        if used:
+            raise LookupError(f"used by scene(s): {', '.join(used)}")
+        deleted = self.store.delete(KIND_LAMP_SCENE, scene_id)
+        self.wake()
+        return deleted
 
     def templates(self) -> dict[str, Template]:
         return {d["id"]: Template(**d) for d in self.store.list(KIND_TEMPLATE)}

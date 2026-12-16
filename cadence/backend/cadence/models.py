@@ -6,6 +6,11 @@ Vocabulary
   (RA2 phantom-button scenes, native HA scenes for WiZ bulbs, ...) plus music actions.
   Each linked HA scene may name the RA2 keypad LED switch that lights when that scene is active,
   which is how Cadence tracks fades and detects manual changes.
+* **Lamp** — any Home Assistant `light.` entity that is not a Lutron zone.
+* **Lamp group** — a named set of lamps with one shared floor: the lowest brightness (percent) at which
+  the lamps in it still work. A lamp belongs to at most one group.
+* **Lamp scene** — a named look for lamps: a brightness (and optionally a colour) per lamp, plus an
+  optional **tone**, the colour the whole scene is drawn in. A Cadence Scene lists the lamp scenes it uses.
 * **Variant** — one of the sub-looks of a chapter ("Sunny", "Cloudy", "Dark", "Motion", ...),
   chosen by a condition on the outside world. A variant activates one or more Cadence Scenes.
 * **Chapter** — a block of the day with a start trigger (clock, sun, motion, asleep) and its variants.
@@ -86,6 +91,51 @@ class MusicAction(BaseModel):
     delay_seconds: float = 0  # wait before running this action
 
 
+class LampColour(BaseModel):
+    """A lamp's colour: a white temperature in kelvin, or a hue and saturation. Exactly one."""
+
+    kelvin: int | None = Field(default=None, ge=1000, le=10000)
+    hs: tuple[float, float] | None = None
+
+    @model_validator(mode="after")
+    def _one_of(self) -> LampColour:
+        if (self.kelvin is None) == (self.hs is None):
+            raise ValueError("a colour is either kelvin or hue and saturation, not both or neither")
+        if self.hs is not None and not (0 <= self.hs[0] <= 360 and 0 <= self.hs[1] <= 100):
+            raise ValueError("hue is 0-360 and saturation 0-100")
+        return self
+
+
+class LampLevel(BaseModel):
+    brightness: int = Field(ge=0, le=100)  # 0 = off
+    colour: LampColour | None = None
+
+
+class LampScene(BaseModel):
+    id: str
+    name: str
+    description: str = ""
+    color: str | None = None
+    tone: LampColour | None = None
+    levels: dict[str, LampLevel] = Field(default_factory=dict)  # light entity id -> level
+
+
+class LampGroup(BaseModel):
+    id: str
+    name: str
+    entities: list[str] = Field(default_factory=list)
+    min_percent: int = Field(default=1, ge=1, le=100)
+
+    @field_validator("entities")
+    @classmethod
+    def _v_entities(cls, v: list[str]) -> list[str]:
+        if any(not e.startswith("light.") for e in v):
+            raise ValueError("a lamp group holds light entities only")
+        if len(v) != len(set(v)):
+            raise ValueError("a lamp is listed twice")
+        return v
+
+
 class CadenceScene(BaseModel):
     id: str
     name: str
@@ -95,6 +145,7 @@ class CadenceScene(BaseModel):
     music: list[MusicAction] = Field(default_factory=list)
     extra_actions: list[HAAction] = Field(default_factory=list)
     zone_levels: dict[str, float] = Field(default_factory=dict)  # optional declared glow levels 0-100
+    lamp_scene_ids: list[str] = Field(default_factory=list)  # lamp scenes this look also applies
 
 
 # ----------------------------------------------------------------------------- chapters

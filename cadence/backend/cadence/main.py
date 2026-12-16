@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 
 from . import __version__
 from .api import auth as auth_mod
-from .api import routes, ws
+from .api import lamps, routes, ws
 from .config import load_options
 from .engine.engine import Engine
 from .ha.client import HAClient
@@ -63,6 +63,7 @@ async def auth_gate(request: Request, call_next):
 
 app.include_router(auth_mod.build_router(auth))
 app.include_router(routes.build_router(engine))
+app.include_router(lamps.build_lamp_router(engine))
 
 
 @app.websocket("/api/ws")

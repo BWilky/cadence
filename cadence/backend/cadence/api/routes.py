@@ -7,7 +7,7 @@ from datetime import date, timedelta
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel
 
-from ..engine.engine import KIND_PLAN, KIND_SCENE, KIND_TEMPLATE, Engine
+from ..engine.engine import KIND_LAMP_SCENE, KIND_PLAN, KIND_SCENE, KIND_TEMPLATE, Engine
 from ..models import CadenceScene, DayPlan, Settings, Template, TemplateRule
 from ..seed import available_seeds, load_seed
 
@@ -92,6 +92,9 @@ def build_router(engine: Engine) -> APIRouter:
     async def put_scene(scene_id: str, scene: CadenceScene) -> CadenceScene:
         if scene.id != scene_id:
             raise HTTPException(400, "id mismatch")
+        unknown = [i for i in scene.lamp_scene_ids if not store.get(KIND_LAMP_SCENE, i)]
+        if unknown:
+            raise HTTPException(400, f"unknown lamp scene(s): {', '.join(unknown)}")
         store.put(KIND_SCENE, scene_id, scene.model_dump())
         engine.wake()
         return scene
