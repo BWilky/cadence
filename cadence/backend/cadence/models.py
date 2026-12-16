@@ -601,3 +601,7 @@ class EngineStatus(BaseModel):
     last_apply: dict | None = None
     presence: dict | None = None  # run only when occupied: {state, since, last_activity, active, timeout_minutes, off_at, ...}
     away: dict | None = None  # away mode: {configured, active, state, periods, until, template, normal_template, back_at, ...}
+    events: list[dict] = Field(default_factory=list)  # today's settled journal events, oldest first: {t, type, band, ...}
+    events_dropped: int = 0  # how many older events the journal's cap removed today
+    tomorrow: dict | None = None
+    transition: dict | None = None

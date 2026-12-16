@@ -45,6 +45,7 @@ from ..models import (
 )
 from ..store import Store
 from .actions import LAND_MARGIN_S, LUTRON_FADE, LUTRON_FADE_FINISHED, LUTRON_FADE_RELEASED, MIN_LUTRON_FADE_S, Executor
+from .journal import Journal
 from .presence import timeout_minutes
 from .publish import COMMAND_EVENT, Publisher, build_entities
 from .rules import match_rule
@@ -117,6 +118,10 @@ class Engine:
         self._away_warned: str | None = None
         self._away_saved: str | None = None
         self._away_go = False  # "go to away lights now" was asked for
+        # The day journal: today's events for the activity timeline, and what the engine last saw.
+        self.journal = Journal.load(store.get(KIND_RUNTIME, "journal"))
+        self._journal_saved = self.journal.dump()
+        self._first_tick = True  # the next tick is the first since start-up
         self.active_hold: dict | None = None
         self.motion_last_on: dict[str, float] = {}
         self.expected_leds: dict[str, tuple[str, float]] = {}  # led -> (state, grace_until_ts)
@@ -174,6 +179,53 @@ class Engine:
         entry = self.store.log(level, kind, message, detail)
         self.emit({"type": "log", "entry": entry})
         getattr(log, level if level != "warn" else "warning", log.info)("%s: %s", kind, message)
+
+    # ------------------------------------------------------------------ day journal
+    def _save_journal(self) -> None:
+        raw = self.journal.dump()
+        if raw != self._journal_saved:
+            self.store.put(KIND_RUNTIME, "journal", raw)
+            self._journal_saved = raw
+
+    def _event(self, type: str, **fields) -> None:
+        """Record an event in today's journal. The next tick stamps it with the band it leaves the building in."""
+        now = self.now()
+        self.journal.roll(now.date().isoformat())
+        self.journal.add(now, type, **fields)
+        self._save_journal()
+
+    def _band(self, auto_active: bool, current: ResolvedChapter | None) -> str:
+        """The state the building is in from now on, as the day journal stamps it."""
+        if self.away:
+            if self.away.state == "visit":
+                return "hold" if self.hold.active else "lit"
+            return "fading" if self.away.state == "returning" else "away"
+        if not auto_active or current is None:
+            return "off"
+        if self.presence and self.presence.state == "empty":
+            return "empty"
+        if self.presence and self.presence.state == "fading_off":
+            return "fading"
+        return "hold" if self.hold.active else "lit"
+
+    def _journal_detect(
+        self, day: date, tmpl: Template | None, current: ResolvedChapter | None, src_day: date, auto_active: bool, auto_reason: str
+    ) -> None:
+        """Record chapter, template and auto changes against what the journal last saw. The first tick after
+        start-up only takes note. A new day's own template is not a change, nor is Away swapping templates."""
+        m = self.journal.marks
+        new_day = self.journal.roll(day.isoformat())
+        chapter = f"{src_day.isoformat()}|{current.chapter_id}" if current else None
+        template = tmpl.id if tmpl else None
+        away = self.away is not None
+        if not self._first_tick:
+            if current and chapter != m.get("chapter"):
+                self._event("chapter", id=current.chapter_id, name=current.name, color=current.color)
+            if tmpl and template != m.get("template") and not (away or m.get("away") or new_day):
+                self._event("template", name=tmpl.name)
+            if "auto" in m and auto_active != m["auto"]:
+                self._event("auto", on=auto_active, why=auto_reason)
+        m.update(chapter=chapter, template=template, auto=auto_active, away=away)
 
     # ------------------------------------------------------------------ config access
     def settings(self) -> Settings:
@@ -1041,6 +1093,7 @@ class Engine:
         pcfg = None if self.away else self._presence_config(tmpl, plan, s)
         self._presence_members = self._sensor_members(pcfg.sensor, s) | self._sensor_members(pcfg.keep_awake, s) if pcfg else set()
         auto_active, auto_reason = self._auto_state(day, s, plan, now, presence=pcfg is not None, away=self._away_on)
+        self._journal_detect(day, tmpl, current, add_days(day, -1) if carried else day, auto_active, auto_reason)
         pickup: str | None = None
         if pcfg and auto_active:
             if self.ha.connected.is_set():
@@ -1171,6 +1224,12 @@ class Engine:
         self.last_status.chapter_hold = self.active_hold
         self.last_status.presence = self._presence_status(pcfg, s, now) if presence else None
         self.last_status.away = self._away_status(s, now, day)
+        # The day starts with an event, and so does every start-up.
+        self.journal.settle(now, self._band(auto_active, current), force=self._first_tick or not self.journal.events)
+        self._first_tick = False
+        self._save_journal()
+        self.last_status.events = self.journal.published()
+        self.last_status.events_dropped = self.journal.dropped
         self.emit({"type": "status", "status": self.last_status.model_dump()})
         self._publish(day, s, plan)
 
