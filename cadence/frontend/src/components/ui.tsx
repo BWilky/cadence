@@ -468,8 +468,8 @@ export function Fold(props: { open: boolean; onToggle: () => void; head: React.R
   );
 }
 
-/** Centred dialog with a backdrop. */
-export function Dialog(props: { open: boolean; onClose: () => void; title: React.ReactNode; icon?: string; children: React.ReactNode; sm?: boolean; head?: React.ReactNode; foot?: React.ReactNode }) {
+/** Centred dialog with a backdrop. `label` names it for assistive technology when the title is not plain text. */
+export function Dialog(props: { open: boolean; onClose: () => void; title: React.ReactNode; label?: string; icon?: string; children: React.ReactNode; sm?: boolean; head?: React.ReactNode; foot?: React.ReactNode }) {
   useEffect(() => {
     if (!props.open) return;
     const key = (e: KeyboardEvent) => e.key === "Escape" && props.onClose();
@@ -480,7 +480,7 @@ export function Dialog(props: { open: boolean; onClose: () => void; title: React
   return (
     <>
       <div className="backdrop" onMouseDown={props.onClose} />
-      <div className={"dialog" + (props.sm ? " sm" : "")} role="dialog" aria-label={typeof props.title === "string" ? props.title : undefined}>
+      <div className={"dialog" + (props.sm ? " sm" : "")} role="dialog" aria-label={props.label ?? (typeof props.title === "string" ? props.title : undefined)}>
         <header className="content-head">
           {props.icon ? <Icon path={props.icon} className="muted" /> : null}
           <h2>{props.title}</h2>

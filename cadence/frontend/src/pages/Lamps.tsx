@@ -71,11 +71,15 @@ export function Lamps() {
   const scene = sel?.kind === "scene" ? sceneList.find((s) => s.id === sel.id) ?? null : null;
   const group = sel?.kind === "group" ? groups.find((g) => g.id === sel.id) ?? null : null;
   const dirty = !!(scene && draft && sceneKey(draft) !== sceneKey(scene));
+  const unsavedNew = !!(fresh && !scenes.some((s) => s.id === fresh.id)); // a new lamp scene that only this page holds
+  const unsaved = dirty || unsavedNew;
 
-  // Unsaved changes: choosing another item, adding one, or leaving the page asks first.
-  const guard = (go: () => void) => (dirty ? setLeave(() => go) : go());
+  // Unsaved changes: choosing another item or adding one asks first; so does leaving the page, or a second new lamp
+  // scene, while a new one is not saved yet (it would be dropped).
+  const ask = (needed: boolean, go: () => void) => (needed ? setLeave(() => go) : go());
+  const guard = (go: () => void) => ask(dirty, go);
   useEffect(() => {
-    if (!dirty) return;
+    if (!unsaved) return;
     const unload = (e: BeforeUnloadEvent) => {
       e.preventDefault();
       e.returnValue = "";
@@ -95,7 +99,7 @@ export function Lamps() {
       window.removeEventListener("beforeunload", unload);
       document.removeEventListener("click", click, true);
     };
-  }, [dirty]);
+  }, [unsaved]);
 
   const choose = (next: Selection) => {
     if (next && sel && next.kind === sel.kind && next.id === sel.id) return;
@@ -140,9 +144,10 @@ export function Lamps() {
       toast((e as Error).message, true); // a lamp scene a Cadence scene uses is refused, naming the scene
     }
   };
+  // Reloaded first, so that a new lamp scene is already in the list when it stops being "fresh": its editor stays mounted.
   const sceneSaved = async (saved: LampScene) => {
-    if (fresh?.id === saved.id) setFresh(null);
     await reload();
+    if (fresh?.id === saved.id) setFresh(null);
     setDraft(saved);
   };
 
@@ -150,7 +155,7 @@ export function Lamps() {
     <Page title="Lamps" icon={mdiLampOutline}>
       <div className="cols split">
         <div className="col">
-          <Section icon={mdiLampOutline} title="Lamp scenes" count={`${scenes.length}`} actions={<IconBtn icon={mdiPlus} label="New lamp scene" size="sm" soft onClick={() => guard(createScene)} />}>
+          <Section icon={mdiLampOutline} title="Lamp scenes" count={`${scenes.length}`} actions={<IconBtn icon={mdiPlus} label="New lamp scene" size="sm" soft onClick={() => ask(unsaved, createScene)} />}>
             <p className="help">A lamp scene holds a level for each of its lamps: brightness, and a tone or colour. A Cadence scene can include lamp scenes.</p>
             <div className="list">
               {sceneList.map((s) => {
@@ -247,7 +252,7 @@ export function Lamps() {
           </>
         }
       >
-        <p className="help">"{draft?.name}" has changes that are not saved.</p>
+        <p className="help">{dirty ? `"${draft?.name}" has changes that are not saved.` : `"${fresh?.name}" is new and has not been saved.`}</p>
       </Dialog>
     </Page>
   );
@@ -347,10 +352,15 @@ function LampSceneEditor(props: {
   onDelete: () => void;
 }) {
   const d = props.draft;
-  const setD = props.onDraft;
   const [previewOn, setPreviewOn] = useState(false);
   const [dragK, setDragK] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
+  const [grabbing, setGrabbing] = useState(false);
+  const grabbingNow = useRef(false); // read by the edit paths, which may run before a re-render
+  // While a grab is running the editor is inert: an edit made then would be overwritten by the grab's answer.
+  const setD = (next: LampScene) => {
+    if (!grabbingNow.current) props.onDraft(next);
+  };
   const [review, setReview] = useState<{ diff: LampDiff; draft: LampScene } | null>(null);
   const lastKelvin = useRef(d.tone?.kelvin ?? 2700);
   const lastHs = useRef<[number, number]>(d.tone?.hs ?? [30, 70]);
@@ -370,10 +380,17 @@ function LampSceneEditor(props: {
   // Grab: the lamps' live levels become the draft. Nothing is saved.
   const grab = () =>
     step(async () => {
-      const r = await lampsApi.grab(d);
-      setD(r.scene);
-      const n = r.unreachable.length;
-      toast(n ? `Grabbed. ${n} unreachable lamp${n === 1 ? " kept its" : "s kept their"} saved level` : "Current levels grabbed: Save to keep them");
+      grabbingNow.current = true;
+      setGrabbing(true);
+      try {
+        const r = await lampsApi.grab(d);
+        props.onDraft(r.scene);
+        const n = r.unreachable.length;
+        toast(n ? `Grabbed. ${n} unreachable lamp${n === 1 ? " kept its" : "s kept their"} saved level` : "Current levels grabbed: Save to keep them");
+      } finally {
+        grabbingNow.current = false;
+        setGrabbing(false);
+      }
     });
   const tryIt = () =>
     step(async () => {
@@ -420,7 +437,7 @@ function LampSceneEditor(props: {
 
   // Preview: each committed change sends just the lamps it changed, as they would be sent (a following lamp takes the tone).
   const preview = (levels: Record<string, LampLevel>) => {
-    if (!previewOn || Object.keys(levels).length === 0) return;
+    if (!previewOn || grabbingNow.current || Object.keys(levels).length === 0) return;
     lampsApi.preview(levels).catch((e) => {
       if (e instanceof ApiError && e.status === 400) toast(e.message, true);
     });
@@ -454,7 +471,7 @@ function LampSceneEditor(props: {
   const toneMode: ToneMode = !tone ? "none" : tone.kelvin != null ? "tone" : "colour";
 
   return (
-    <div className="flex min-w-0 flex-col gap-3.5">
+    <div className={"flex min-w-0 flex-col gap-3.5" + (grabbing ? " pointer-events-none opacity-60" : "")} aria-busy={grabbing}>
       <Section>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <input type="text" className="input title flex-1" value={d.name} onChange={(e) => setD({ ...d, name: e.target.value })} aria-label="Lamp scene name" />

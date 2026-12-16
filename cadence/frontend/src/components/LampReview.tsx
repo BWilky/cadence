@@ -25,6 +25,11 @@ function LevelText({ l, tone }: { l: LampLevel | null; tone: LampColour | null }
   );
 }
 
+/** Whether a level is on and follows the scene's tone. */
+function follows(l: LampLevel | null): boolean {
+  return !!l && l.brightness > 0 && !l.colour;
+}
+
 /** How a tone moves: "warmer 300 K", "cooler 300 K", or "" when it is not two kelvins. */
 function toneMove(before: LampColour | null, after: LampColour | null): string {
   if (before?.kelvin == null || after?.kelvin == null || before.kelvin === after.kelvin) return "";
@@ -47,11 +52,30 @@ export function LampReview(props: { open: boolean; diff: LampDiff | null; name: 
   }, [diff]);
   if (!diff) return null;
 
+  // What Confirm stores, and so what is shown: with the tone line unticked the saved tone stays.
   const toneBefore = diff.tone ? diff.tone.before : props.tone;
-  const toneAfter = diff.tone ? diff.tone.after : props.tone;
+  const toneAfter = diff.tone ? (keepTone ? diff.tone.before : diff.tone.after) : props.tone;
+  const newTone = !!diff.tone && !keepTone; // the scene's tone changes on Confirm
   const own = diff.changes.filter((c) => c.kind === "changed" || c.kind === "added" || c.kind === "removed");
   const withTone = diff.changes.filter((c) => c.kind === "tone");
   const same = diff.changes.filter((c) => c.kind === "same");
+  /** A row as Confirm will store it: the level after, what changes, and whether the lamp changes at all. */
+  const outcome = (c: LampChange): { after: LampLevel | null; summary: string; changes: boolean; dim: boolean } => {
+    if (c.kind === "tone") return keepTone ? { after: c.before, summary: "keeps the saved tone", changes: false, dim: true } : { after: c.after, summary: c.summary, changes: true, dim: false };
+    if (unticked.has(c.entity_id)) {
+      // Back to the saved level (an added lamp is left out); one that follows the scene still takes a new tone.
+      const takesTone = newTone && follows(c.before);
+      return { after: c.before, summary: takesTone ? "still takes the new tone" : c.kind === "added" ? "left out" : "keeps its saved level", changes: takesTone, dim: true };
+    }
+    if (diff.tone && keepTone && follows(c.after)) {
+      // The server's summary is "brightness · tone"; the tone part was judged against the draft's tone, which is not stored.
+      const parts = c.summary ? c.summary.split(" · ") : [];
+      const brightness = parts.filter((p) => p.startsWith("▲") || p.startsWith("▼"));
+      return { after: c.after, summary: [...brightness, ...(brightness.length < parts.length ? ["keeps the saved tone"] : [])].join(" · "), changes: true, dim: false };
+    }
+    return { after: c.after, summary: c.summary, changes: true, dim: false };
+  };
+  const changing = [...own, ...withTone].filter((c) => outcome(c).changes).length;
   const tick = (entity: string, on: boolean) => {
     const next = new Set(unticked);
     if (on) next.delete(entity);
@@ -73,24 +97,27 @@ export function LampReview(props: { open: boolean; diff: LampDiff | null; name: 
       </span>
     </label>
   );
-  const line = (c: LampChange, box: React.ReactNode, dim = false) =>
-    row(
+  const line = (c: LampChange, box: React.ReactNode) => {
+    const o = c.kind === "same" ? { after: c.before, summary: "", changes: false, dim: true } : outcome(c);
+    return row(
       c.entity_id,
       box,
       c.name,
       <>
         <LevelText l={c.before} tone={toneBefore} />
-        {c.kind === "same" ? null : (
+        {o.changes ? (
           <>
             {" → "}
-            <LevelText l={c.after} tone={toneAfter} />
+            <LevelText l={o.after} tone={toneAfter} />
           </>
-        )}
+        ) : null}
       </>,
-      c.summary,
-      dim,
+      o.summary,
+      o.dim,
       c.entity_id,
     );
+  };
+  const title = `Save "${props.name}"? ${changing} of ${diff.total} lamps change`;
 
   return (
     <Dialog
@@ -98,9 +125,10 @@ export function LampReview(props: { open: boolean; diff: LampDiff | null; name: 
       open={props.open}
       onClose={props.onCancel}
       icon={mdiContentSaveOutline}
+      label={title}
       title={
         <span className="block whitespace-normal">
-          Save "{props.name}"? <span className="whitespace-nowrap">{`${diff.changed} of ${diff.total} lamps change`}</span>
+          Save "{props.name}"? <span className="whitespace-nowrap">{`${changing} of ${diff.total} lamps change`}</span>
         </span>
       }
       foot={
@@ -134,12 +162,12 @@ export function LampReview(props: { open: boolean; diff: LampDiff | null; name: 
                 <p className="pl-8 help">
                   {keepTone ? "Unticked: the saved tone is kept, and these lamps stay as they are." : "These lamps follow the scene's tone, so they change with it."}
                 </p>
-                {withTone.map((c) => line(c, null, keepTone))}
+                {withTone.map((c) => line(c, null))}
               </>
             ) : null}
           </div>
         ) : null}
-        {own.map((c) => line(c, <input type="checkbox" checked={!unticked.has(c.entity_id)} onChange={(e) => tick(c.entity_id, e.target.checked)} aria-label={`Save the change to ${c.name}`} />, unticked.has(c.entity_id)))}
+        {own.map((c) => line(c, <input type="checkbox" checked={!unticked.has(c.entity_id)} onChange={(e) => tick(c.entity_id, e.target.checked)} aria-label={`Save the change to ${c.name}`} />))}
         {same.length ? (
           <>
             <div className="pl-8">
@@ -148,7 +176,7 @@ export function LampReview(props: { open: boolean; diff: LampDiff | null; name: 
                 <Icon path={showSame ? mdiChevronDown : mdiChevronRight} size="sm" />
               </button>
             </div>
-            {showSame ? same.map((c) => line(c, null, true)) : null}
+            {showSame ? same.map((c) => line(c, null)) : null}
           </>
         ) : null}
       </div>
