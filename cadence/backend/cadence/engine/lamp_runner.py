@@ -102,6 +102,11 @@ def _batches(commands: Commands) -> list[tuple[str, list[str], dict]]:
     return [(service, sorted(ids), data) for service, ids, data in by_payload.values()]
 
 
+def _described(commands: Commands) -> list[dict]:
+    """The calls `commands` make, for the Activity log: one per distinct payload."""
+    return [{"service": f"light.{service}", "entity_id": ids, "data": data} for service, ids, data in _batches(commands)]
+
+
 class LampRunner:
     def __init__(
         self,
@@ -455,31 +460,35 @@ class LampRunner:
             return
         self._hand_over(targets, send=False)
 
-    def preview(self, levels: dict[str, LampTarget]) -> None:
+    def preview(self, levels: dict[str, LampTarget]) -> set[str]:
         """Send these levels now, with no check (the editor's sliders): every lamp's command together, one call per
         distinct payload. The lamps sent to count as changed by hand and leave a fade under way; any check still
         dealing with them lets them go. The look's targets do not change, and a hold does not stop the send. A lamp
         that cannot be reached is skipped. Previews are not logged; in a dry run nothing is sent or marked, and what
-        would be sent is said at most once every DRY_PREVIEW_QUIET_S, however often a slider moves."""
+        would be sent is said at most once every DRY_PREVIEW_QUIET_S, however often a slider moves. Returns the lamps
+        sent to (none in a dry run). What is saved is written only when it changed: not again as a slider moves on."""
         if not levels or self._shut:
-            return
+            return set()
         commands = self._commands(levels, owe=False)
         if not commands:
-            return
+            return set()
         if self.is_dry_run():
             now = self.clock()
             if self._dry_preview_said is None or not 0 <= now - self._dry_preview_said < DRY_PREVIEW_QUIET_S:
                 self._dry_preview_said = now
-                sends = [{"service": f"light.{service}", "entity_id": ids, "data": data} for service, ids, data in _batches(commands)]
-                self._log("info", f"DRY RUN — would preview {_lamps(len(commands))}", {"commands": sends})
-            return
-        self._release(commands.keys())
-        if self.fade is not None:
-            self.fade.dropped |= commands.keys() & self.fade.starts.keys()
-        self.by_hand |= commands.keys()
-        self.owed -= commands.keys()
-        self.on_change()
+                self._log("info", f"DRY RUN — would preview {_lamps(len(commands))}", {"commands": _described(commands)})
+            return set()
+        sent = set(commands)
+        self._release(sent)
+        dropped = (sent & self.fade.starts.keys()) - self.fade.dropped if self.fade is not None else set()
+        if dropped or sent - self.by_hand or sent & self.owed:
+            if self.fade is not None:
+                self.fade.dropped |= dropped
+            self.by_hand |= sent
+            self.owed -= sent
+            self.on_change()
         self._spawn(self._send(commands, {}), False)
+        return sent
 
     def _release(self, lamps: Iterable[str]) -> None:
         """Take these lamps from every check under way: they have been given other levels since."""
@@ -503,8 +512,7 @@ class LampRunner:
         if not commands:
             return
         if self.is_dry_run():
-            sends = [{"service": f"light.{service}", "entity_id": ids, "data": data} for service, ids, data in _batches(commands)]
-            self._log("info", f"DRY RUN — would send {_lamps(len(commands))} their levels", {"commands": sends})
+            self._log("info", f"DRY RUN — would send {_lamps(len(commands))} their levels", {"commands": _described(commands)})
             return
         errors: dict[str, str] = {}
         started = asyncio.get_running_loop().time()

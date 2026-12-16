@@ -178,12 +178,26 @@ def _same_colour(a: LampColour, b: LampColour) -> bool:
     return False  # a white and a colour
 
 
+def _sent_colour(colour: LampColour | None, caps: LampCaps | None) -> LampColour | None:
+    """What a lamp would be sent for `colour`, as `command` sends it: a kelvin clamped to the lamp's range, or None if
+    the lamp cannot show it. With what the lamp can do unknown (`caps` None), the colour as it is."""
+    if colour is None or caps is None:
+        return colour
+    kelvin = _kelvin_for(colour, caps)
+    if kelvin is not None:
+        return LampColour(kelvin=min(10000, max(1000, kelvin)))
+    if colour.hs is not None and caps.colour:
+        return colour
+    return None
+
+
 def grab(scene: LampScene, groups: list[LampGroup], states: dict) -> tuple[LampScene, list[str]]:
     """The scene with each lamp's live level: the lamps it owns, or, for a scene with no levels yet, every lamp in the
     groups. A live brightness between 1 and the group's `min_percent` is raised to it. A lamp whose live tone or colour
-    matches the scene's tone follows it (`colour` None); one that differs keeps its own; one with no live colour (an
-    effect, a plain bulb) gives its brightness only. A lamp that cannot be read keeps its saved level (none, if it had
-    none) and is named in the list returned. A lamp in no group is left as it is: the editor offers to remove it."""
+    matches the scene's tone as that lamp would be sent it (clamped to its kelvin range) follows it (`colour` None); one
+    that differs keeps its own; one with no live colour (an effect, a plain bulb) gives its brightness only. A lamp that
+    cannot be read keeps its saved level (none, if it had none) and is named in the list returned. A lamp in no group
+    is left as it is: the editor offers to remove it."""
     floors = min_percent_of(groups)
     lamps = list(scene.levels) if scene.levels else [e for group in groups for e in group.entities]
     levels: dict[str, LampLevel] = {}
@@ -194,7 +208,8 @@ def grab(scene: LampScene, groups: list[LampGroup], states: dict) -> tuple[LampS
             if saved is not None:
                 levels[entity] = saved
             continue
-        live = read_level(states.get(entity))
+        state = states.get(entity)
+        live = read_level(state)
         if live is None:
             unreachable.append(entity)
             if saved is not None:
@@ -202,15 +217,28 @@ def grab(scene: LampScene, groups: list[LampGroup], states: dict) -> tuple[LampS
             continue
         brightness = max(live.brightness, floors[entity]) if live.brightness > 0 else 0
         colour = live.colour
-        if colour is not None and scene.tone is not None and _same_colour(colour, scene.tone):
+        tone = _sent_colour(scene.tone, caps_of(state.get("attributes") or {}))
+        if colour is not None and tone is not None and _same_colour(colour, tone):
             colour = None
         levels[entity] = LampLevel(brightness=brightness, colour=colour)
     return scene.model_copy(update={"levels": levels}), unreachable
 
 
-def _summary(before: LampLevel | None, before_tone: LampColour | None, after: LampLevel | None, after_tone: LampColour | None) -> str:
-    """The review's short text for one lamp: how its brightness moves, then its tone or colour (while it stays on)."""
-    was, now = before.brightness if before else 0, after.brightness if after else 0
+def _colour_change(old: LampColour | None, new: LampColour | None, caps: LampCaps | None) -> str:
+    """How a lamp that stays on moves from showing `old` to `new`: "warmer 300 K", "cooler 300 K" or "colour"; "" when
+    it would show no difference (the same once sent to this lamp, or nothing to send: it keeps its own)."""
+    old, new = _sent_colour(old, caps), _sent_colour(new, caps)
+    if new is None or old == new:
+        return ""
+    if old is not None and old.kelvin is not None and new.kelvin is not None:
+        return f"warmer {old.kelvin - new.kelvin} K" if new.kelvin < old.kelvin else f"cooler {new.kelvin - old.kelvin} K"
+    return "colour"
+
+
+def _summary(before: LampLevel, before_tone: LampColour | None, after: LampLevel, after_tone: LampColour | None, caps: LampCaps | None) -> str:
+    """The review's short text for a changed lamp: how its brightness moves, then its tone or colour (while it stays
+    on); "" when the lamp would show no difference."""
+    was, now = before.brightness, after.brightness
     parts: list[str] = []
     if was == 0 and now > 0:
         parts.append("▲ on")
@@ -218,20 +246,29 @@ def _summary(before: LampLevel | None, before_tone: LampColour | None, after: La
         parts.append("▼ off")
     elif now != was:
         parts.append(f"▲ {now - was}" if now > was else f"▼ {was - now}")
-    if before and after and was > 0 and now > 0:
-        old, new = before.colour or before_tone, after.colour or after_tone
-        if old != new:
-            if old is not None and new is not None and old.kelvin is not None and new.kelvin is not None:
-                parts.append(f"warmer {old.kelvin - new.kelvin} K" if new.kelvin < old.kelvin else f"cooler {new.kelvin - old.kelvin} K")
-            else:
-                parts.append("colour")
+    if was > 0 and now > 0 and (colour := _colour_change(before.colour or before_tone, after.colour or after_tone, caps)):
+        parts.append(colour)
     return " · ".join(parts)
 
 
-def diff(saved: LampScene | None, draft: LampScene, groups: list[LampGroup], names: dict[str, str]) -> dict:
+def diff(
+    saved: LampScene | None,
+    draft: LampScene,
+    groups: list[LampGroup],
+    names: dict[str, str],
+    *,
+    caps: dict[str, LampCaps] | None = None,
+) -> dict:
     """What saving `draft` over `saved` (None: a new lamp scene) changes, one row per lamp either holds: the grouped
-    lamps in group order, then any in no group. Levels are compared as stored. A lamp leaving the scene is "removed"
-    with no summary: it is left as it is from then on. `tone` is given only when the scene's tone changes."""
+    lamps in group order, then any in no group.
+
+    `kind` compares the stored levels: "added", "removed", "changed" or "same"; and "tone" for a lamp whose stored
+    level is unchanged but which follows the scene's tone, and the tone changed so that the lamp will show something
+    else. `summary` says what changes on the lamp; it is empty for a removed lamp (left as it is from then on), for a
+    same one, and for a changed one that would show no difference. `caps` (what each lamp can do, where known) lets the
+    summaries and the "tone" rows judge colours as each lamp would be sent them; a lamp missing from it is judged on
+    the colours as stored. `tone` is given only when the scene's tone changes."""
+    caps = caps or {}
     before_levels = saved.levels if saved else {}
     before_tone = saved.tone if saved else None
     grouped = [(e, group.name) for group in groups for e in group.entities]
@@ -242,19 +279,19 @@ def diff(saved: LampScene | None, draft: LampScene, groups: list[LampGroup], nam
         before, after = before_levels.get(entity), draft.levels.get(entity)
         if before is None and after is None:
             continue
+        summary = ""
         if before is None:
             kind = "added"
+            summary = "▲ on" if after and after.brightness > 0 else "▼ off"
         elif after is None:
             kind = "removed"
+        elif before != after:
+            kind = "changed"
+            summary = _summary(before, before_tone, after, draft.tone, caps.get(entity))
+        elif after.colour is None and after.brightness > 0 and (summary := _colour_change(before_tone, draft.tone, caps.get(entity))):
+            kind = "tone"
         else:
-            kind = "same" if before == after else "changed"
-        summary = ""
-        if kind == "added":
-            summary = "▲ on" if after and after.brightness > 0 else "▼ off"
-        elif kind == "changed":
-            # Stored differently but alike on the lamp (its own colour equal to the tone, or an off lamp's colour):
-            # the change is to its colour setting.
-            summary = _summary(before, before_tone, after, draft.tone) or "colour"
+            kind = "same"
         changes.append(
             {
                 "entity_id": entity,

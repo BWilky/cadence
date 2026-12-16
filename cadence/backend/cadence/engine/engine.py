@@ -423,12 +423,11 @@ class Engine:
         Returns at once. A lamp in no group is refused (ValueError) and nothing is sent."""
         targets = self._editor_targets(LampScene(id="preview", name="Preview", levels=levels))
         try:
-            self.lamps.preview(targets)
+            sent = self.lamps.preview(targets)  # none in a dry run, nor any it could not reach
         except Exception as exc:  # noqa: BLE001 — a broken preview is said, never raised to the editor
             self._lamps_broke(exc)
             return
-        if not self.is_dry_run():  # (in a dry run nothing was sent)
-            self._lamps_handed_over(targets)
+        self._lamps_handed_over({e: t for e, t in targets.items() if e in sent})
 
     def lamp_try(self, scene: LampScene) -> None:
         """Send a lamp scene as the editor holds it, saved or not, as a burst with its check (Try it); its lamps count as
@@ -452,11 +451,14 @@ class Engine:
         return {"scene": got, "unreachable": unreachable}
 
     def lamp_diff(self, scene: LampScene) -> dict:
-        """What saving this lamp scene would change against the stored one with its id (see `diff`)."""
+        """What saving this lamp scene would change against the stored one with its id (see `diff`), each lamp's colours
+        judged by what it can do where Home Assistant says (a lamp it says nothing of is judged on the colours as stored)."""
         groups = self.lamp_groups()
         saved = self.lamp_scenes().get(scene.id)
         lamps = {e for group in groups for e in group.entities} | scene.levels.keys() | (saved.levels.keys() if saved else set())
-        return diff(saved, scene, groups, {e: self._lamp_name(e) for e in lamps})
+        attrs = {e: (self.ha.states.get(e) or {}).get("attributes") or {} for e in lamps}
+        caps = {e: caps_of(a) for e, a in attrs.items() if a.get("supported_color_modes")}  # where Home Assistant says
+        return diff(saved, scene, groups, {e: self._lamp_name(e) for e in lamps}, caps=caps)
 
     # ------------------------------------------------------------------ lamp scenes as Home Assistant scenes
     def _mirror_one(self, scene_id: str, name: str) -> None:

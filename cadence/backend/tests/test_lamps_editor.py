@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 
 from cadence.api.lamps import build_lamp_router
 from cadence.engine import lamp_runner
-from cadence.engine.lamps import LampTarget, diff, grab
+from cadence.engine.lamps import LampCaps, LampTarget, diff, grab
 from cadence.models import LampColour, LampGroup, LampLevel, LampScene
 
 from .test_engine import _freeze
@@ -140,6 +140,16 @@ def test_grab_of_a_scene_takes_only_the_lamps_it_owns(fake_ha):
     assert unreachable == []
 
 
+def test_grab_compares_the_tone_as_the_lamp_would_be_sent_it(fake_ha):
+    fake_ha.lamp("light.a", "on", brightness=102, **CT)  # 2700 K: as warm as it goes
+    fake_ha.lamp("light.b", "on", brightness=102, color_mode="color_temp", color_temp_kelvin=3000)
+    fake_ha.lamp("light.c", "off")
+    very_warm = SAVED.model_copy(update={"tone": LampColour(kelvin=2200)})
+    got, _ = grab(very_warm, [LOUNGE], fake_ha.states)
+    assert got.levels["light.a"] == LampLevel(brightness=40)  # follows the scene: 2200 K is sent to it as 2700 K
+    assert got.levels["light.b"] == LampLevel(brightness=40, colour=LampColour(kelvin=3000))
+
+
 def test_grab_raises_a_level_under_the_floor(fake_ha):
     fake_ha.lamp("light.a", "on", brightness=10, **CT)  # 4% in a group whose lamps dim to 10
     fake_ha.lamp("light.b", "off")
@@ -226,12 +236,58 @@ def test_diff_against_nothing_is_all_added():
     assert d["tone"] == {"before": None, "after": WARM}
 
 
+TUNABLE = LampCaps(dim=True, tone=True, colour=False, min_kelvin=2700, max_kelvin=5000)
+DIM_ONLY = LampCaps(dim=True, tone=False, colour=False, min_kelvin=None, max_kelvin=None)
+
+
 def test_diff_reports_a_changed_tone():
-    saved = LampScene(id="evening", name="Evening lamps", tone=WARM, levels={"light.a": LampLevel(brightness=40)})
+    saved = LampScene(
+        id="evening",
+        name="Evening lamps",
+        tone=WARM,
+        levels={
+            "light.a": LampLevel(brightness=40),  # follows the tone: it changes on the lamp
+            "light.b": LampLevel(brightness=0),  # off before and after
+            "light.c": LampLevel(brightness=40, colour=LampColour(kelvin=4000)),  # its own colour
+            "light.d": LampLevel(brightness=40),  # cannot do tone at all
+            "light.e": LampLevel(brightness=40),  # what it can do is not known: judged on the tones as stored
+        },
+    )
     draft = saved.model_copy(update={"tone": LampColour(kelvin=3000)})
-    d = diff(saved, draft, GROUPS, NAMES)
+    d = diff(saved, draft, GROUPS, NAMES, caps={"light.a": TUNABLE, "light.c": TUNABLE, "light.d": DIM_ONLY})
     assert d["tone"] == {"before": WARM, "after": LampColour(kelvin=3000)}
-    assert d["changes"][0]["kind"] == "same" and d["changed"] == 0 and d["total"] == 1
+    by = {c["entity_id"]: c for c in d["changes"]}
+    assert (by["light.a"]["kind"], by["light.a"]["summary"]) == ("tone", "cooler 300 K")
+    assert by["light.a"]["before"] == by["light.a"]["after"] == LampLevel(brightness=40)  # the stored levels
+    assert (by["light.e"]["kind"], by["light.e"]["summary"]) == ("tone", "cooler 300 K")
+    assert all((by[e]["kind"], by[e]["summary"]) == ("same", "") for e in ("light.b", "light.c", "light.d"))
+    assert d["changed"] == 2 and d["total"] == 5
+
+
+def test_diff_judges_a_tone_as_the_lamp_would_be_sent_it():
+    saved = LampScene(id="evening", name="Evening lamps", tone=LampColour(kelvin=2200), levels={"light.a": LampLevel(brightness=40)})
+    warmer = saved.model_copy(update={"tone": LampColour(kelvin=2500)})  # both below the lamp's 2700 K: no change on it
+    d = diff(saved, warmer, GROUPS, NAMES, caps={"light.a": TUNABLE})
+    assert (d["changes"][0]["kind"], d["changes"][0]["summary"]) == ("same", "") and d["changed"] == 0
+    assert d["tone"] == {"before": LampColour(kelvin=2200), "after": LampColour(kelvin=2500)}
+    cooler = saved.model_copy(update={"tone": LampColour(kelvin=3000)})
+    assert diff(saved, cooler, GROUPS, NAMES, caps={"light.a": TUNABLE})["changes"][0]["summary"] == "cooler 300 K"  # from 2700
+    coloured = saved.model_copy(update={"tone": LampColour(hs=(30.0, 80.0))})
+    assert diff(saved, coloured, GROUPS, NAMES)["changes"][0]["summary"] == "colour"
+    assert diff(saved, coloured, GROUPS, NAMES, caps={"light.a": TUNABLE})["changes"][0]["kind"] == "same"  # keeps its own
+
+
+def test_diff_a_changed_lamp_that_looks_the_same_has_no_summary():
+    saved = LampScene(
+        id="evening",
+        name="Evening lamps",
+        tone=WARM,
+        levels={"light.a": LampLevel(brightness=0, colour=LampColour(kelvin=4000)), "light.b": LampLevel(brightness=40, colour=WARM)},
+    )
+    draft = saved.model_copy(update={"levels": {"light.a": LampLevel(brightness=0), "light.b": LampLevel(brightness=40)}})
+    d = diff(saved, draft, GROUPS, NAMES)
+    assert [(c["kind"], c["summary"]) for c in d["changes"]] == [("changed", ""), ("changed", "")]  # stored levels did change
+    assert d["changed"] == 2
 
 
 def test_diff_lists_a_lamp_in_no_group_after_the_groups():
@@ -330,6 +386,20 @@ async def test_preview_skips_an_unreachable_lamp(engine, fake_ha):
     await engine.lamps.settle()
     assert not _sent_to(fake_ha, "light.a") and engine.lamps.by_hand == {"light.b"}
     assert not engine.lamps.owed
+
+
+async def test_a_repeated_preview_saves_nothing_more(engine, fake_ha):
+    _lamps(engine, fake_ha)
+    changes: list[int] = []
+    engine.lamps.on_change = lambda: changes.append(1)
+    engine.lamp_preview({"light.a": LampLevel(brightness=60)})
+    assert changes == [1]
+    engine.lamp_preview({"light.a": LampLevel(brightness=70)})  # the slider moves on
+    await engine.lamps.settle()
+    assert changes == [1] and _pct(fake_ha, "light.a") == 70
+    engine.lamp_preview({"light.a": LampLevel(brightness=70), "light.b": LampLevel(brightness=50)})  # a lamp newly by hand
+    await engine.lamps.settle()
+    assert changes == [1, 1]
 
 
 async def test_a_hold_does_not_stop_a_preview(engine, fake_ha):
@@ -449,6 +519,18 @@ async def test_preview_or_try_turning_a_lamp_on_during_the_fade_off_stops_it(eng
     await engine.lamps.settle()
     assert engine.presence.state == "in_use"
     assert _pct(fake_ha, "light.a") == 50 and _pct(fake_ha, "light.b") == 60  # they stay as the editor set them
+
+
+async def test_a_preview_that_reaches_no_lamp_touches_nothing_in_the_fade_off(engine, fake_ha):
+    now = [START]
+    await _fading(engine, fake_ha, now)
+    engine.lamp_preview({"light.b": LampLevel(brightness=0)})  # previewed off: by hand, nothing touched
+    await engine.lamps.settle()
+    assert "light.b" in engine.lamps.by_hand and engine.presence.touched == []
+    fake_ha.set("light.b", "unavailable")  # then it drops off the network
+    engine.lamp_preview({"light.b": LampLevel(brightness=60)})  # not sent: nothing someone would turn up for
+    await engine.lamps.settle()
+    assert engine.presence.touched == [] and engine.presence.state == "fading_off"
 
 
 # ----------------------------------------------------------------------------- grab and diff routes
