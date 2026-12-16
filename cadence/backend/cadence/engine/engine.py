@@ -45,7 +45,7 @@ from ..models import (
 )
 from ..store import Store
 from .actions import LAND_MARGIN_S, LUTRON_FADE, LUTRON_FADE_FINISHED, LUTRON_FADE_RELEASED, MIN_LUTRON_FADE_S, Executor
-from .journal import Journal
+from .journal import REPEAT_SECONDS, Journal
 from .presence import timeout_minutes
 from .publish import COMMAND_EVENT, Publisher, build_entities
 from .rules import match_rule
@@ -74,6 +74,11 @@ KIND_AWAY = "away"  # away periods, one document each
 MAX_AWAY_DAYS = 366
 AWAY_EXIT_GRACE_S = 300.0  # "go to away lights now": the least time the sensors are ignored while people walk out
 MAX_MUSIC_ERROR = 200  # characters of a refused music action's error kept for the status entity
+
+
+def _minutes(m: float | None) -> float | int | None:
+    """Minutes for the day journal: a whole number as an int (15, not 15.0), a fraction as it is."""
+    return int(m) if m is not None and float(m).is_integer() else m
 
 
 class Engine:
@@ -122,6 +127,7 @@ class Engine:
         self.journal = Journal.load(store.get(KIND_RUNTIME, "journal"))
         self._journal_saved = self.journal.dump()
         self._first_tick = True  # the next tick is the first since start-up
+        self._sensor_back: dict[str, datetime] = {}  # sensor -> when it came back, while the journal still has it down
         self.active_hold: dict | None = None
         self.motion_last_on: dict[str, float] = {}
         self.expected_leds: dict[str, tuple[str, float]] = {}  # led -> (state, grace_until_ts)
@@ -193,6 +199,24 @@ class Engine:
         self.journal.roll(now.date().isoformat())
         self.journal.add(now, type, **fields)
         self._save_journal()
+
+    def _sensor_trouble(self, which: str, down: bool, now: datetime) -> None:
+        """Journal a sensor's trouble from its first drop until it has been steady again for a minute, so a
+        flapping sensor is one `down` and one `back`. `marks["sensor_<which>"]` is set while the journal has it down."""
+        key, marks = f"sensor_{which}", self.journal.marks
+        if down:
+            self._sensor_back.pop(which, None)
+            if not marks.get(key):
+                marks[key] = True
+                self._event("sensor", which=which, down=True)
+            return
+        if not marks.get(key):
+            return
+        since = self._sensor_back.setdefault(which, now)
+        if (now - since).total_seconds() >= REPEAT_SECONDS:
+            del self._sensor_back[which]
+            del marks[key]
+            self._event("sensor", which=which, down=False)
 
     def _band(self, auto_active: bool, current: ResolvedChapter | None) -> str:
         """The state the building is in from now on, as the day journal stamps it."""
@@ -422,11 +446,14 @@ class Engine:
         self.exec.stop_lutron_fades_soon()
         self._persist_runtime()
         self._log("warning", "override", f"Manual change detected: {reason}. Holding until {until or 'next chapter'}.")
+        self._event("hold", reason=reason, until=datetime.fromisoformat(until).isoformat(timespec="seconds") if until else None)
         self._emit_status_soon()
 
-    def release_hold(self, reason: str = "released") -> None:
+    def release_hold(self, reason: str = "released", why: str = "other") -> None:
+        """End a manual hold. `why` is the day journal's code for what ended it (see the hold_released event)."""
         if self.hold.active:
             self._log("info", "override", f"Manual hold {reason}")
+            self._event("hold_released", why=why)
         self.hold = ManualHold()
         self._persist_runtime()
         self.wake()
@@ -1171,11 +1198,17 @@ class Engine:
         if self.hold.active and (
             chapter_changed or (self.hold.until and now >= datetime.fromisoformat(self.hold.until) and s.hold_mode == "timeout")
         ):
-            self.release_hold("released at chapter change" if chapter_changed else "timeout elapsed")
+            if chapter_changed:
+                self.release_hold("released at chapter change", "chapter")
+            else:
+                self.release_hold("timeout elapsed", "timeout")
 
         if can_apply and swap and swap_applies:
             if self.hold.active:
-                self.release_hold("released by away mode" if swap.get("away") else "released by template change")
+                if swap.get("away"):
+                    self.release_hold("released by away mode", "away")
+                else:
+                    self.release_hold("released by template change", "template")
             # music auto: when the new look's music is what already plays, it is left playing
             same_music = self._music_signature(variant.scene_ids if variant else []) == self._music_signature(self._playing())
             skip_music = swap["music"] == "keep" or (swap["music"] == "auto" and same_music)
@@ -1192,7 +1225,8 @@ class Engine:
             )
         elif can_apply and pickup:
             if self.hold.active:
-                self.release_hold("released: the building is in use again")
+                self.release_hold("released: the building is in use again", "in_use")
+            self._event("lights_on", cause=pickup)
             await self.apply(chapter_obj, variant, current, entering_chapter=True, ctx=ctx, quick=True, prefix=f"In use ({pickup}) → ")
         elif can_apply and not self.hold.active and (presence is None or presence.state == "in_use"):
             want = {"date": src_iso, "chapter_id": current.chapter_id, "variant_key": vkey}
@@ -1297,7 +1331,7 @@ class Engine:
             self.set_auto_override(mode)
             return True, {"on": "Auto mode on for today", "off": "Auto mode off for today", "none": "Auto mode back on its schedule"}[mode]
         if cmd in ("resume", "release"):
-            self.release_hold("released from Home Assistant")
+            self.release_hold("released from Home Assistant", "resume")
             return True, "Hold released"
         if cmd == "apply":
             ok = await self.manual_apply(data.get("chapter_id") or None, data.get("variant_key") or data.get("variant") or None)
@@ -1665,6 +1699,7 @@ class Engine:
                 p.last_activity = iso
             self._log("info", "presence", "The presence sensor is back")
             self._persist_runtime()
+        self._sensor_trouble("presence", on is None, now)
 
         if p.state == "empty":
             if on:
@@ -1684,6 +1719,7 @@ class Engine:
                     self.expected_leds.pop(off_led, None)
                 self._presence_hold_pending = "lights switched on in the empty building"
                 self._log("info", "presence", "In use (a light was switched on by hand)")
+                self._event("lights_on", by_hand=True)
                 self._persist_runtime()
             return None
 
@@ -1695,7 +1731,7 @@ class Engine:
                 # Everything on the off button is off again and nobody is on the sensors: whoever switched
                 # lights on has switched them off and gone. Back to empty, so the next arrival gets the look.
                 self._log("info", "presence", "Everything was switched off by hand")
-                self._presence_empty(now, off_led)
+                self._presence_empty(now, off_led, by_hand=True)
                 return None
             if on or awake:
                 p.last_activity = iso
@@ -1743,7 +1779,7 @@ class Engine:
         if not started:
             await self.exec.apply_scene(scene, entering_chapter=True, music_only_on_entry=False)
             self._log("info", "presence", f"Quiet for {limit:g} min → lights off")
-            self._presence_empty(now, off_led)
+            self._presence_empty(now, off_led, quiet=limit)
             return
         for link in pressed:
             data = {"transition": link.transition} if link.transition is not None else None
@@ -1752,6 +1788,7 @@ class Engine:
         p.fade_ends = (now + timedelta(seconds=seconds + LAND_MARGIN_S)).isoformat()
         p.by_hand, p.snapshot, p.touched, p.touched_at = self.hold.active, snapshot, [], None
         self._log("info", "presence", f"Quiet for {limit:g} min → fading off over {cfg.fade_off_minutes:g} min", {"lights": len(snapshot)})
+        self._event("fading_off", quiet=_minutes(limit), fade=_minutes(cfg.fade_off_minutes))
         self._persist_runtime()
 
     def _levels(self, entities: list[str]) -> dict[str, int | str]:
@@ -1786,15 +1823,17 @@ class Engine:
         for (domain, service), ents in others.items():
             await self.exec.call(domain, service, {"entity_id": ents})
 
-    def _presence_empty(self, now: datetime, off_led: str | None) -> None:
+    def _presence_empty(self, now: datetime, off_led: str | None, *, quiet: float | None = None, by_hand: bool | None = None) -> None:
+        """The building is empty. `quiet` (the timeout that ran out) or `by_hand` say why, for the day journal."""
         p = self.presence
         assert p
         p.state, p.since = "empty", now.isoformat()
         p.by_hand, p.fade_ends, p.snapshot, p.touched, p.touched_at = False, None, {}, [], None
         p.led_confirmed = bool(off_led and self.ha.is_on(off_led))
         if self.hold.active:
-            self.release_hold("released: the building is empty")
+            self.release_hold("released: the building is empty", "empty")
         self._log("info", "presence", "Empty · lights off")
+        self._event("empty", quiet=_minutes(quiet), by_hand=by_hand)
         self._persist_runtime()
 
     async def _presence_return(self, cfg: PresenceConfig, s: Settings, now: datetime, ref: str | None = None) -> str | None:
@@ -1810,6 +1849,7 @@ class Engine:
             return cause
         await self._restore(snapshot, set())
         self._log("info", "presence", f"In use ({cause}) → lights back as they were set by hand")
+        self._event("lights_on", cause=cause)
         return None
 
     async def _presence_hand_return(self, now: datetime) -> None:
@@ -1823,6 +1863,7 @@ class Engine:
         n = len(touched)
         self._presence_hold_pending = f"{n} light{'s' if n != 1 else ''} changed by hand during the fade-off"
         self._log("info", "presence", "In use (a light was changed by hand) → fade-off stopped, the other lights are back as they were")
+        self._event("lights_on", by_hand=True)
         self._persist_runtime()
         self.wake()
 
@@ -2110,6 +2151,7 @@ class Engine:
                 a.last_activity = iso
             self._log("info", "away", "The Away sensor is back")
             self._persist_runtime()
+        self._sensor_trouble("away", on is None, now)
 
         if a.state == "visit":
             if go:
@@ -2231,7 +2273,7 @@ class Engine:
             ch = next((c for c in self._chapters_for(day, live=True) if c.id == target_res.chapter_id), None)
             if not ch:
                 return False
-            self.release_hold("released by manual apply")
+            self.release_hold("released by manual apply", "other")
             if self.presence:
                 # A look applied by hand counts as someone being there: the timeout starts from now.
                 self._presence_in_use(self.now(), "a look was applied by hand")

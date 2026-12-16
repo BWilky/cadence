@@ -303,7 +303,7 @@ def build_router(engine: Engine) -> APIRouter:
 
     @r.post("/engine/hold/release")
     async def release() -> dict:
-        engine.release_hold("released from the panel")
+        engine.release_hold("released from the panel", "resume")
         return {"ok": True}
 
     @r.post("/engine/auto")
