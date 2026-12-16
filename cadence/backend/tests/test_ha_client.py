@@ -8,7 +8,7 @@ import json
 import pytest
 from aiohttp import web
 
-from cadence.ha.client import HAClient
+from cadence.ha.client import HAClient, HAError
 
 
 async def _fake_ha(app_calls: list) -> web.Application:
@@ -72,6 +72,32 @@ async def _fake_ha(app_calls: list) -> web.Application:
     app.router.add_get("/api/websocket", ws_handler)
     app.router.add_post("/api/states/{entity_id}", set_state)
     return app
+
+
+SCENE_CALLS = web.AppKey("scene_calls", list)
+
+
+@pytest.fixture
+async def rest_server(aiohttp_unused_port):
+    """Home Assistant's scene configuration API, recording each call as (method, config id, body)."""
+
+    async def scene_config(request: web.Request) -> web.Response:
+        if request.headers.get("Authorization") != "Bearer secret":
+            return web.json_response({"message": "unauthorized"}, status=401)
+        body = await request.json() if request.can_read_body else None
+        request.app[SCENE_CALLS].append((request.method, request.match_info["config_id"], body))
+        return web.json_response({"result": "ok"})
+
+    app = web.Application()
+    app[SCENE_CALLS] = []
+    app.router.add_post("/api/config/scene/config/{config_id}", scene_config)
+    app.router.add_delete("/api/config/scene/config/{config_id}", scene_config)
+    port = aiohttp_unused_port()
+    runner = web.AppRunner(app)
+    await runner.setup()
+    await web.TCPSite(runner, "127.0.0.1", port).start()
+    yield app, port
+    await runner.cleanup()
 
 
 @pytest.fixture
@@ -184,3 +210,25 @@ async def test_client_custom_events_and_set_state(fake_server):
         await bad.stop()
     finally:
         await client.stop()
+
+
+async def test_rest_calls_and_their_refusals(rest_server):
+    app, port = rest_server
+    client = HAClient("ws://unused", "secret", f"http://127.0.0.1:{port}/api")
+    bad = HAClient("ws://unused", "wrong", f"http://127.0.0.1:{port}/api")
+    try:
+        cfg = {"id": "cadence_lamps_x", "name": "Lamps: X", "entities": {}}
+        assert await client.rest("POST", "/config/scene/config/cadence_lamps_x", cfg) == {"result": "ok"}
+        await client.rest("DELETE", "/config/scene/config/cadence_lamps_x")
+        assert app[SCENE_CALLS] == [("POST", "cadence_lamps_x", cfg), ("DELETE", "cadence_lamps_x", None)]
+        with pytest.raises(HAError, match="401") as refused:
+            await bad.rest("POST", "/config/scene/config/cadence_lamps_x", cfg)
+        assert refused.value.status == 401
+        with pytest.raises(HAError) as missing:
+            await client.rest("GET", "/nothing/here")
+        assert missing.value.status == 404
+        with pytest.raises(HAError, match="no REST URL"):
+            await HAClient("ws://unused", "secret").rest("GET", "/config")
+    finally:
+        await client.stop()
+        await bad.stop()

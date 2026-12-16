@@ -442,15 +442,30 @@ class LampRunner:
         if self.is_dry_run():
             self._burst(self._commands(targets, owe=False), targets, look=False)
             return
+        self._hand_over(targets, send=True)
+
+    def activated(self, targets: dict[str, LampTarget]) -> None:
+        """A lamp scene's Home Assistant scene was activated by something else (a script, a dashboard): Home Assistant
+        has sent these levels, so only the check follows, as after a Test, re-sending to the lamps not there and naming
+        those that never get there. The lamps then count as changed by hand; the look's targets do not change. In a
+        dry run it does nothing."""
+        if not targets or self._shut or self.is_dry_run():
+            return
+        self._hand_over(targets, send=False)
+
+    def _hand_over(self, targets: dict[str, LampTarget], *, send: bool) -> None:
+        """Count these lamps as changed by hand and check them against `targets`, apart from the look (a hold does not
+        stop it), sending them their levels first if `send`."""
         self.by_hand |= targets.keys()
         self.owed -= targets.keys()
         self.on_change()
-        self._burst(self._commands(targets, owe=False), targets, look=False)
+        self._burst(self._commands(targets, owe=False), targets, look=False, send=send)
 
-    def _burst(self, commands: Commands, targets: dict[str, LampTarget], *, look: bool, through_hold: bool = False) -> None:
-        """Send `commands` at once, then check them against `targets`, in the background. A look's check (`look`)
-        leaves lamps changed by hand alone and owes those it finds unreachable; a test's check does neither. A hold
-        (`stop`) stops a look's burst and check unless `through_hold`; a new look stops every one."""
+    def _burst(self, commands: Commands, targets: dict[str, LampTarget], *, look: bool, through_hold: bool = False, send: bool = True) -> None:
+        """Send `commands` at once (unless not `send`: they were sent already), then check them against `targets`, in
+        the background. A look's check (`look`) leaves lamps changed by hand alone and owes those it finds unreachable;
+        a test's check does neither. A hold (`stop`) stops a look's burst and check unless `through_hold`; a new look
+        stops every one."""
         if not commands:
             return
         if self.is_dry_run():
@@ -461,7 +476,8 @@ class LampRunner:
         started = asyncio.get_running_loop().time()
         check = _Check(set(commands), look)  # in the check window from the moment the burst leaves
         stoppable = look and not through_hold
-        self._spawn(self._send(commands, errors), stoppable)
+        if send:
+            self._spawn(self._send(commands, errors), stoppable)
         task = self._spawn(self._check(dict(targets), check, started, errors), stoppable)
         self._checks[task] = check
         task.add_done_callback(lambda done: self._checks.pop(done, None))

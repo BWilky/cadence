@@ -22,7 +22,9 @@ EventListener = Callable[[dict], Awaitable[None] | None]
 
 
 class HAError(RuntimeError):
-    pass
+    def __init__(self, message: str = "", status: int | None = None) -> None:
+        super().__init__(message)
+        self.status = status  # the HTTP status of a refused REST call
 
 
 class HAClient:
@@ -232,6 +234,24 @@ class HAClient:
         ) as resp:
             if resp.status >= 400:
                 raise HAError(f"set_state {entity_id}: HTTP {resp.status} {(await resp.text())[:200]}")
+
+    async def rest(self, method: str, path: str, json: dict | None = None) -> Any:
+        """Call Home Assistant's REST API: `path` is relative to the REST URL (`/config/scene/config/<id>`). Returns
+        the answer's JSON (None for an empty one); raises HAError, with the HTTP status, on 4xx/5xx."""
+        if not self.http_url:
+            raise HAError("no REST URL configured")
+        if not self._session or self._session.closed:
+            self._session = aiohttp.ClientSession()
+        async with self._session.request(
+            method,
+            f"{self.http_url}{path}",
+            json=json,
+            headers={"Authorization": f"Bearer {self.token}"},
+            timeout=aiohttp.ClientTimeout(total=10),
+        ) as resp:
+            if resp.status >= 400:
+                raise HAError(f"{method} {path}: HTTP {resp.status} {(await resp.text())[:200]}", status=resp.status)
+            return await resp.json(content_type=None)
 
     async def render_template(self, template: str) -> Any:
         return await self._send("render_template", template=template, report_errors=True, timeout=5)

@@ -48,6 +48,7 @@ from ..models import (
 )
 from ..store import Store
 from .actions import LAND_MARGIN_S, LUTRON_FADE, LUTRON_FADE_FINISHED, LUTRON_FADE_RELEASED, MIN_LUTRON_FADE_S, Executor
+from .ha_scenes import HASceneSync, was_activated
 from .journal import REPEAT_SECONDS, Journal
 from .lamp_runner import LampRunner
 from .lamps import LampTarget, read_level, resolve
@@ -81,6 +82,7 @@ KIND_AWAY = "away"  # away periods, one document each
 MAX_AWAY_DAYS = 366
 AWAY_EXIT_GRACE_S = 300.0  # "go to away lights now": the least time the sensors are ignored while people walk out
 MAX_MUSIC_ERROR = 200  # characters of a refused music action's error kept for the status entity
+MIRROR_WAIT_S = 5.0  # how long a lamp route waits for Home Assistant's scenes to be written before it answers
 
 
 def _minutes(m: float | None) -> float | int | None:
@@ -114,6 +116,11 @@ class Engine:
             self.lamp_groups,
             self._persist_runtime,
         )
+        # The lamp scenes mirrored as Home Assistant scenes. Written in the background, one change at a time and in
+        # order: `_mirror_last` is the latest, which the next waits for.
+        self.ha_scenes = HASceneSync(ha, lambda level, message, detail=None: self._log(level, "system", message, detail))
+        self._mirror_tasks: set[asyncio.Task] = set()
+        self._mirror_last: asyncio.Task | None = None
         self.tz = ZoneInfo("UTC")
         self.sun: Sun | None = None
         self.sky = SkyClassifier(Settings().sky)
@@ -192,6 +199,10 @@ class Engine:
         self._wake.set()
         self.exec.cancel_all_fades()
         self.lamps.shutdown()  # keeps a lamp fade's saved plan for the restart, whatever is saved on the way out
+        mirroring = list(self._mirror_tasks)
+        for task in mirroring:
+            task.cancel()  # the reconcile at the next start-up catches up
+        await asyncio.gather(*mirroring, return_exceptions=True)
         if self._task:
             self._task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
@@ -342,16 +353,19 @@ class Engine:
                 if lamp in other.entities:
                     raise ValueError(f"{lamp} is already in {other.name}")
         self.store.put(KIND_LAMP_GROUP, g.id, g.model_dump())
+        self._mirror_all()  # a lamp joining or leaving, or a new floor, changes what they hold
         self.wake()
         return g
 
     def delete_lamp_group(self, group_id: str) -> bool:
         deleted = self.store.delete(KIND_LAMP_GROUP, group_id)
+        self._mirror_all()
         self.wake()
         return deleted
 
     def save_lamp_scene(self, s: LampScene) -> LampScene:
         self.store.put(KIND_LAMP_SCENE, s.id, s.model_dump())
+        self._mirror_one(s.id, s.name)
         self.wake()
         return s
 
@@ -359,9 +373,62 @@ class Engine:
         used = [d["name"] for d in self.store.list(KIND_SCENE) if scene_id in d.get("lamp_scene_ids", [])]
         if used:
             raise LookupError(f"used by scene(s): {', '.join(used)}")
+        gone = self.lamp_scenes().get(scene_id)
         deleted = self.store.delete(KIND_LAMP_SCENE, scene_id)
+        self._mirror_one(scene_id, gone.name if gone else scene_id)
         self.wake()
         return deleted
+
+    # ------------------------------------------------------------------ lamp scenes as Home Assistant scenes
+    def _mirror_one(self, scene_id: str, name: str) -> None:
+        """Bring one lamp scene's Home Assistant scene into step with the store: written, or removed if it is gone."""
+
+        async def job() -> None:
+            scene = self.lamp_scenes().get(scene_id)
+            if scene is None:
+                await self.ha_scenes.delete(scene_id)
+            else:
+                await self.ha_scenes.put(scene, self.lamp_groups())
+
+        self._mirror(job, f"Lamp scene {name}")
+
+    def _mirror_all(self) -> None:
+        """Write every lamp scene's Home Assistant scene and remove those whose lamp scene is gone."""
+        self._mirror(lambda: self.ha_scenes.reconcile(self.lamp_scenes().values(), self.lamp_groups()), "The lamp scenes")
+
+    def _mirror(self, job: Callable[[], Any], what: str) -> None:
+        """Run `job` (it writes Home Assistant's scenes) in the background, after the one before it; if it fails, `what`
+        could not be kept in step. With no event loop running it does nothing: the reconcile at the next connect catches
+        up. Returns at once."""
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        task = asyncio.create_task(self._mirroring(job, what, self._mirror_last))
+        self._mirror_last = task
+        self._mirror_tasks.add(task)
+        task.add_done_callback(self._mirror_tasks.discard)
+
+    async def _mirroring(self, job: Callable[[], Any], what: str, before: asyncio.Task | None) -> None:
+        if before is not None and not before.done() and before.get_loop() is asyncio.get_running_loop():
+            await asyncio.wait([before])  # one change at a time, in order: a save then a delete arrive in that order
+        try:
+            await job()
+        except Exception as exc:  # noqa: BLE001 — Home Assistant's scenes must never fail a save
+            log.debug("Home Assistant's scenes not written", exc_info=True)
+            why = str(exc) or type(exc).__name__
+            self._log("error", "system", f"{what} could not be kept in step with Home Assistant: {why}", {"error": why})
+
+    async def mirrored(self, timeout: float | None = None) -> None:
+        """Wait, MIRROR_WAIT_S at most, for Home Assistant's scenes to be written (the lamp routes answer after). A
+        failure is logged where it happens; running out of time is logged here, and the writing carries on."""
+        loop = asyncio.get_running_loop()
+        tasks = {task for task in self._mirror_tasks if task.get_loop() is loop}
+        if not tasks:
+            return
+        _, pending = await asyncio.wait(tasks, timeout=MIRROR_WAIT_S if timeout is None else timeout)
+        if pending:
+            log.warning("Home Assistant's lamp scenes are still being written; they carry on in the background")
 
     def templates(self) -> dict[str, Template]:
         return {d["id"]: Template(**d) for d in self.store.list(KIND_TEMPLATE)}
@@ -385,6 +452,7 @@ class Engine:
                 self.lamps.resume()  # a lamp fade saved before a restart, or under way across a reconnect, carries on
             except Exception:  # noqa: BLE001 — the lamps must never stop the engine from starting
                 log.warning("the lamp fade could not be resumed", exc_info=True)
+            self._mirror_all()  # changed while Cadence was away, or made by scene.create: lost with a restart
         # A Lutron fade is forgotten with the rest (at start-up too: none is tracked across a restart); a lamp fade
         # carries on, and the transition with it.
         if self.transition and not self.lamps.fading:
@@ -415,6 +483,11 @@ class Engine:
                     self.wake()  # on or off: the building may have gone dark, or stopped being dark
         except Exception:  # noqa: BLE001 — the lamps must never stop the rest of a state change
             log.warning("a lamp's state change could not be handled: %s", entity_id, exc_info=True)
+        try:
+            if entity_id.startswith("scene.") and was_activated(old, new):
+                self._lamp_scene_activated(entity_id, new)
+        except Exception:  # noqa: BLE001 — as above
+            log.warning("a lamp scene's activation could not be handled: %s", entity_id, exc_info=True)
         s = self.settings()
         watched = {s.sky.lux_entity, s.motion_entity, s.asleep_entity, s.auto_entity, "sun.sun"}
         for rule in s.rules:
@@ -2249,6 +2322,18 @@ class Engine:
         # Not tied to a job Cadence tracks: after a restart it tracks none, and the fade-off is the only fade there is.
         if p and p.state == "fading_off" and data.get("reason") == "override" and eid in p.snapshot:
             self._touched(eid)
+
+    def _lamp_scene_activated(self, entity_id: str, new: dict | None) -> None:
+        """Something other than Cadence activated a lamp scene's Home Assistant scene (Cadence never does): check its
+        lamps get there, and leave them as it set them until the next look."""
+        scene_id = self.ha_scenes.lamp_scene_id(entity_id, new)
+        scene = self.lamp_scenes().get(scene_id) if scene_id is not None else None
+        if scene is None:
+            return
+        targets = resolve([scene], self.lamp_groups())
+        said = f"'{scene.name}' was activated in Home Assistant: its lamps stay as it set them until the next look"
+        self._log("info", "scene", said, {"entity_id": entity_id, "lamps": sorted(targets), "dry_run": self.is_dry_run()})
+        self.lamps.activated(targets)
 
     def _lamp_by_hand(self, entity_id: str) -> None:
         """A lamp was newly changed by hand. During the fade-off that counts as a light changed by hand."""

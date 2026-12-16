@@ -1,0 +1,349 @@
+"""Lamp scenes mirrored as Home Assistant scenes: what each holds, keeping them in step, and noticing when something
+other than Cadence activates one."""
+
+from __future__ import annotations
+
+import asyncio
+import warnings
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from cadence.api.lamps import build_lamp_router
+from cadence.engine import engine as engine_module
+from cadence.engine import lamp_runner
+from cadence.engine.ha_scenes import CONFIG_PREFIX, HASceneSync, scene_config
+from cadence.models import LampColour, LampGroup, LampLevel, LampScene
+
+CT = {"color_mode": "color_temp", "color_temp_kelvin": 2700}  # a tunable white lamp's colour attributes
+PATH = "/config/scene/config/cadence_lamps_evening"
+EVENING = LampScene(
+    id="evening",
+    name="Evening lamps",
+    tone=LampColour(kelvin=2700),
+    levels={"light.a": LampLevel(brightness=40), "light.b": LampLevel(brightness=0)},
+)
+
+
+@pytest.fixture(autouse=True)
+def _quick_checks(monkeypatch):
+    monkeypatch.setattr(lamp_runner, "CHECK_AT", (0.05, 0.10, 0.15))
+    monkeypatch.setattr(lamp_runner, "FINAL_LOOK_S", 0.05)
+
+
+def _evening(engine, fake_ha) -> None:
+    """Lamps light.a and light.b in one group; the lamp scene "evening" takes light.a to 40% at 2700 K and light.b off."""
+    for eid in ("light.a", "light.b"):
+        fake_ha.lamp(eid)
+    engine.save_lamp_group(LampGroup(id="lounge", name="Lounge", entities=["light.a", "light.b"], min_percent=10))
+    engine.save_lamp_scene(EVENING)
+
+
+def _client(engine) -> TestClient:
+    app = FastAPI()
+    app.include_router(build_lamp_router(engine))
+    return TestClient(app)
+
+
+def _paths(fake_ha) -> list[tuple[str, str]]:
+    return [c[:2] for c in fake_ha.rest_calls]
+
+
+# ---------------------------------------------------------------------- what a mirrored scene holds
+def test_scene_config_resolves_tone_floor_and_capabilities(fake_ha):
+    fake_ha.lamp("light.a")
+    fake_ha.lamp("light.plain", modes=("onoff",))
+    g = [LampGroup(id="g", name="G", entities=["light.a", "light.b", "light.plain"], min_percent=10)]
+    s = LampScene(
+        id="evening",
+        name="Evening lamps",
+        tone=LampColour(kelvin=2700),
+        levels={"light.a": LampLevel(brightness=3), "light.b": LampLevel(brightness=0), "light.plain": LampLevel(brightness=50)},
+    )
+    cfg = scene_config(s, g, fake_ha.states)
+    assert cfg["id"] == "cadence_lamps_evening" and cfg["name"] == "Lamps: Evening lamps"
+    assert cfg["entities"]["light.a"] == {"state": "on", "brightness": 26, "color_mode": "color_temp", "color_temp_kelvin": 2700}
+    assert cfg["entities"]["light.b"] == {"state": "off"} and cfg["entities"]["light.plain"] == {"state": "on"}
+
+
+def test_scene_config_colour_range_ungrouped_and_unknown_lamps(fake_ha):
+    fake_ha.lamp("light.colour", modes=("color_temp", "hs"))
+    fake_ha.lamp("light.warm")  # 2700 to 5000 K
+    g = [LampGroup(id="g", name="G", entities=["light.colour", "light.warm", "light.gone", "light.away"])]
+    s = LampScene(
+        id="party",
+        name="Party",
+        tone=LampColour(kelvin=2200),
+        levels={
+            "light.colour": LampLevel(brightness=100, colour=LampColour(hs=(30, 80))),
+            "light.warm": LampLevel(brightness=50),
+            "light.gone": LampLevel(brightness=20, colour=LampColour(hs=(200, 50))),  # no state: as stored
+            "light.away": LampLevel(brightness=20),  # no state: brightness and tone as stored
+            "light.loose": LampLevel(brightness=60),  # in no group: not the scene's
+        },
+    )
+    ents = scene_config(s, g, fake_ha.states)["entities"]
+    assert ents["light.colour"] == {"state": "on", "brightness": 255, "color_mode": "hs", "hs_color": [30, 80]}
+    assert ents["light.warm"] == {"state": "on", "brightness": 128, "color_mode": "color_temp", "color_temp_kelvin": 2700}
+    assert ents["light.gone"] == {"state": "on", "brightness": 51, "color_mode": "hs", "hs_color": [200, 50]}
+    assert ents["light.away"] == {"state": "on", "brightness": 51, "color_mode": "color_temp", "color_temp_kelvin": 2200}
+    assert set(ents) == {"light.colour", "light.warm", "light.gone", "light.away"}
+
+
+def test_which_lamp_scene_an_entity_mirrors(fake_ha):
+    sync = HASceneSync(fake_ha, lambda *a: None)
+    assert sync.lamp_scene_id("scene.lounge", {"attributes": {"id": "cadence_lamps_evening"}}) == "evening"
+    assert sync.lamp_scene_id("scene.cadence_lamps_party", {"attributes": {}}) == "party"  # made by scene.create: no id
+    assert sync.lamp_scene_id("scene.cadence_lamps_party", None) == "party"
+    assert sync.lamp_scene_id("scene.cadence_lamps_x", {"attributes": {"id": "1700000000"}}) is None  # someone else's
+    assert sync.lamp_scene_id("scene.lounge", {"attributes": {"id": "1700000000"}}) is None
+    assert sync.lamp_scene_id("light.cadence_lamps_x", {"attributes": {"id": "cadence_lamps_x"}}) is None
+    assert CONFIG_PREFIX == "cadence_lamps_"
+
+
+# ---------------------------------------------------------------------- keeping them in step
+async def test_saving_a_lamp_scene_writes_the_ha_scene(engine, fake_ha):
+    _evening(engine, fake_ha)
+    await engine.mirrored()
+    assert ("POST", PATH) == fake_ha.rest_calls[-1][:2]
+    body = fake_ha.rest_calls[-1][2]
+    assert body["id"] == "cadence_lamps_evening" and body["name"] == "Lamps: Evening lamps"
+    assert body["entities"] == {
+        "light.a": {"state": "on", "brightness": 102, "color_mode": "color_temp", "color_temp_kelvin": 2700},
+        "light.b": {"state": "off"},
+    }
+
+
+async def test_deleting_removes_it(engine, fake_ha):
+    _evening(engine, fake_ha)
+    await engine.mirrored()
+    assert engine.delete_lamp_scene("evening")
+    await engine.mirrored()
+    assert fake_ha.rest_calls[-1] == ("DELETE", PATH, None)
+
+
+async def test_changing_a_group_rewrites_the_scenes(engine, fake_ha):
+    _evening(engine, fake_ha)
+    await engine.mirrored()
+    engine.save_lamp_group(LampGroup(id="lounge", name="Lounge", entities=["light.a", "light.b"], min_percent=50))
+    await engine.mirrored()
+    assert fake_ha.rest_calls[-1][:2] == ("POST", PATH)
+    assert fake_ha.rest_calls[-1][2]["entities"]["light.a"]["brightness"] == 128  # raised to the new floor
+    engine.delete_lamp_group("lounge")
+    await engine.mirrored()
+    assert fake_ha.rest_calls[-1][:2] == ("POST", PATH) and fake_ha.rest_calls[-1][2]["entities"] == {}
+
+
+async def test_changes_reach_home_assistant_one_at_a_time_in_order(engine, fake_ha):
+    answered: list[str] = []
+
+    async def slow_post(method, path, json=None):
+        if method == "POST":
+            await asyncio.sleep(0.05)  # the write is slow; the delete after it must still land after it
+        answered.append(method)
+
+    fake_ha.rest = slow_post
+    engine.save_lamp_scene(EVENING)
+    await asyncio.sleep(0.01)  # the write is under way
+    engine.delete_lamp_scene("evening")
+    await engine.mirrored()
+    assert answered == ["POST", "DELETE"]
+
+
+async def test_refused_config_api_falls_back_to_scene_create(engine, fake_ha):
+    fake_ha.rest_refused = 401
+    _evening(engine, fake_ha)
+    engine.save_lamp_scene(EVENING.model_copy(update={"name": "Evening"}))
+    await engine.mirrored()
+    creates = [c for c in fake_ha.calls if c[:2] == ("scene", "create")]
+    assert ("scene", "create") in [c[:2] for c in fake_ha.calls]
+    assert creates[-1][3]["scene_id"] == "cadence_lamps_evening" and creates[-1][3]["entities"]["light.b"] == {"state": "off"}
+    n = len(fake_ha.rest_calls)
+    engine.save_lamp_scene(EVENING)
+    await engine.mirrored()
+    assert len(fake_ha.rest_calls) == n  # remembered: the configuration API is not asked again this session
+    assert len([e for e in engine.store.recent_log() if "scene.create" in e["message"]]) == 1
+    assert not [e for e in engine.store.recent_log() if e["level"] == "error"]
+
+
+async def test_reconnect_reconciles_and_drops_orphans(engine, fake_ha):
+    _evening(engine, fake_ha)
+    await engine.mirrored()
+    fake_ha.rest_calls.clear()
+    fake_ha.set("scene.lamps_old", "2026-01-01T00:00:00+00:00", id="cadence_lamps_gone")
+    fake_ha.set("scene.cadence_lamps_made", "2026-01-01T00:00:00+00:00")  # made by scene.create, lamp scene gone
+    fake_ha.set("scene.lamps_evening", "2026-01-01T00:00:00+00:00", id="cadence_lamps_evening")
+    fake_ha.set("scene.welcome", "2026-01-01T00:00:00+00:00", id="1700000000")  # someone else's
+    engine._on_connection(True)
+    await engine.mirrored()
+    calls = _paths(fake_ha)
+    assert ("POST", PATH) in calls
+    assert ("DELETE", "/config/scene/config/cadence_lamps_gone") in calls
+    assert ("DELETE", "/config/scene/config/cadence_lamps_made") in calls
+    assert len(calls) == 3
+
+
+async def test_a_dry_run_still_writes_the_scenes(engine, fake_ha):
+    s = engine.settings()
+    s.dry_run = True
+    engine.save_settings(s)
+    _evening(engine, fake_ha)
+    await engine.mirrored()
+    assert ("POST", PATH) in _paths(fake_ha)
+
+
+def test_a_failed_sync_does_not_fail_the_save(engine, fake_ha):
+    fake_ha.rest_refused = 500
+    c = _client(engine)
+    assert c.put("/api/lamp-groups/lounge", json={"id": "lounge", "name": "Lounge", "entities": ["light.a"]}).status_code == 200
+    before = [e for e in engine.store.recent_log() if e["level"] == "error"]
+    r = c.put("/api/lamp-scenes/evening", json=EVENING.model_dump())
+    assert r.status_code == 200 and r.json()["name"] == "Evening lamps"
+    errors = [e for e in engine.store.recent_log() if e["level"] == "error"]
+    assert len(errors) == len(before) + 1 and "Evening lamps" in errors[0]["message"] and "500" in errors[0]["message"]
+    assert not [c for c in fake_ha.calls if c[:2] == ("scene", "create")]  # a 500 is no refusal: no fallback
+
+
+def test_routes_write_the_scene_before_answering(engine, fake_ha):
+    c = _client(engine)
+    c.put("/api/lamp-groups/lounge", json={"id": "lounge", "name": "Lounge", "entities": ["light.a"]})
+    c.put("/api/lamp-scenes/evening", json=EVENING.model_dump())
+    assert fake_ha.rest_calls[-1][:2] == ("POST", PATH)
+    c.put("/api/lamp-groups/lounge", json={"id": "lounge", "name": "Lounge", "entities": ["light.a"], "min_percent": 50})
+    assert fake_ha.rest_calls[-1][2]["entities"]["light.a"]["brightness"] == 128
+    c.delete("/api/lamp-scenes/evening")
+    assert fake_ha.rest_calls[-1][:2] == ("DELETE", PATH)
+    n = len(fake_ha.rest_calls)
+    c.delete("/api/lamp-groups/lounge")
+    assert len(fake_ha.rest_calls) == n  # no lamp scene left to write
+
+
+def test_with_no_event_loop_the_next_connect_catches_up(engine, fake_ha):
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")  # no coroutine left un-awaited
+        _evening(engine, fake_ha)
+        engine.delete_lamp_scene("evening")
+    assert fake_ha.rest_calls == []
+
+
+async def test_a_slow_home_assistant_holds_the_route_only_so_long(engine, fake_ha, monkeypatch):
+    monkeypatch.setattr(engine_module, "MIRROR_WAIT_S", 0.05)
+    answered = asyncio.Event()
+
+    async def slow(method, path, json=None):
+        await answered.wait()
+
+    fake_ha.rest = slow
+    engine.save_lamp_scene(EVENING)
+    await asyncio.wait_for(engine.mirrored(), 1)  # gives up waiting, raises nothing
+    answered.set()
+    await engine.mirrored()
+
+
+async def test_stopping_cancels_the_mirroring(engine, fake_ha):
+    started = asyncio.Event()
+
+    async def hang(method, path, json=None):
+        started.set()
+        await asyncio.sleep(3600)
+
+    fake_ha.rest = hang
+    engine.save_lamp_scene(EVENING)
+    await asyncio.wait_for(started.wait(), 1)
+    await asyncio.wait_for(engine.stop(), 1)
+    assert not engine._mirror_tasks
+
+
+# ---------------------------------------------------------------------- something else activates one
+async def test_outside_activation_is_checked_and_left_alone(engine, fake_ha):
+    _evening(engine, fake_ha)
+    fake_ha.lamp("light.a", "on", brightness=255, **CT)  # light.a missed what Home Assistant sent it
+    fake_ha.lamp("light.b", "off")  # light.b got there
+    fake_ha.set("scene.lamps_evening", "2026-12-15T20:00:00+00:00", id="cadence_lamps_evening")
+    await fake_ha.fire("scene.lamps_evening", "2026-12-16T12:00:00+00:00", id="cadence_lamps_evening")
+    assert not [c for c in fake_ha.calls if c[0] == "light"]  # no first send: Home Assistant sent the scene
+    await engine.lamps.settle()
+    assert fake_ha.attr("light.a", "brightness") == 102  # the re-send got it there
+    assert [c[2]["entity_id"] for c in fake_ha.calls if c[0] == "light"] == [["light.a"]]
+    assert {"light.a", "light.b"} <= engine.lamps.by_hand
+    assert engine.lamps.targets == {}  # the look's targets are not the scene's
+
+
+async def test_renamed_entity_is_still_recognised(engine, fake_ha):
+    _evening(engine, fake_ha)
+    fake_ha.lamp("light.a", "on", brightness=255, **CT)
+    fake_ha.set("scene.hall_lamps_off", "unknown", id="cadence_lamps_evening")  # never activated yet
+    await fake_ha.fire("scene.hall_lamps_off", "2026-12-16T12:00:00+00:00", id="cadence_lamps_evening")
+    await engine.lamps.settle()
+    assert fake_ha.attr("light.a", "brightness") == 102 and {"light.a", "light.b"} <= engine.lamps.by_hand
+    await engine.mirrored()
+    fake_ha.rest_calls.clear()
+    engine._on_connection(True)
+    await engine.mirrored()
+    assert _paths(fake_ha) == [("POST", PATH)]  # still the lamp scene's: not taken for an orphan
+
+
+@pytest.mark.parametrize(
+    "old,new",
+    [
+        (None, "2026-12-16T12:00:00+00:00"),  # first sight
+        ("unavailable", "2026-12-16T12:00:00+00:00"),  # back from unavailable
+        ("2026-12-16T12:00:00+00:00", "unavailable"),
+        ("2026-12-16T12:00:00+00:00", "2026-12-16T12:00:00+00:00"),  # re-created with its old time after a rewrite
+        ("2026-12-16T12:00:00+00:00", "2026-12-15T12:00:00+00:00"),  # older
+        ("2026-12-16T12:00:00+00:00", "unknown"),
+        ("2026-12-16T12:00:00+00:00", "not a time"),
+    ],
+)
+async def test_what_is_not_an_activation(engine, fake_ha, old, new):
+    _evening(engine, fake_ha)
+    fake_ha.lamp("light.a", "on", brightness=255, **CT)
+    if old is not None:
+        fake_ha.set("scene.lamps_evening", old, id="cadence_lamps_evening")
+    await fake_ha.fire("scene.lamps_evening", new, id="cadence_lamps_evening")
+    await engine.lamps.settle()
+    assert not engine.lamps.by_hand and not [c for c in fake_ha.calls if c[0] == "light"]
+
+
+async def test_an_activation_in_a_dry_run_does_nothing(engine, fake_ha):
+    s = engine.settings()
+    s.dry_run = True
+    engine.save_settings(s)
+    _evening(engine, fake_ha)
+    fake_ha.lamp("light.a", "on", brightness=255, **CT)
+    fake_ha.set("scene.lamps_evening", "2026-12-15T20:00:00+00:00", id="cadence_lamps_evening")
+    await fake_ha.fire("scene.lamps_evening", "2026-12-16T12:00:00+00:00", id="cadence_lamps_evening")
+    await engine.lamps.settle()
+    assert not engine.lamps.by_hand and not [c for c in fake_ha.calls if c[0] == "light"]
+
+
+async def test_a_hold_leaves_an_activations_check_running(engine, fake_ha):
+    _evening(engine, fake_ha)
+    fake_ha.lamp("light.a", "on", brightness=255, **CT)
+    fake_ha.set("scene.lamps_evening", "2026-12-15T20:00:00+00:00", id="cadence_lamps_evening")
+    await fake_ha.fire("scene.lamps_evening", "2026-12-16T12:00:00+00:00", id="cadence_lamps_evening")
+    engine.lamps.stop()  # a manual hold
+    await engine.lamps.settle()
+    assert fake_ha.attr("light.a", "brightness") == 102
+
+
+async def test_a_broken_activation_hand_over_leaves_the_rest_of_the_state_change(engine, fake_ha, monkeypatch):
+    _evening(engine, fake_ha)
+
+    tried: list[bool] = []
+
+    def broken(targets):
+        tried.append(True)
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(engine.lamps, "activated", broken)
+    woken: list[bool] = []
+    monkeypatch.setattr(engine, "wake", lambda: woken.append(True))
+    s = engine.settings()
+    s.motion_entity = "scene.lamps_evening"  # watched as well: the rest of the state change must still run
+    engine.save_settings(s)
+    woken.clear()
+    fake_ha.set("scene.lamps_evening", "2026-12-15T20:00:00+00:00", id="cadence_lamps_evening")
+    await fake_ha.fire("scene.lamps_evening", "2026-12-16T12:00:00+00:00", id="cadence_lamps_evening")
+    assert tried and woken

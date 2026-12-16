@@ -8,6 +8,7 @@ import pytest
 
 from cadence.config import Options
 from cadence.engine.engine import Engine
+from cadence.ha.client import HAError
 from cadence.seed import load_seed
 from cadence.store import Store
 
@@ -33,6 +34,8 @@ class FakeHA:
         self.lamps: dict[str, dict] = {}  # lamp -> what it can do (supported_color_modes, kelvin range)
         self.deaf: set[str] = set()  # lamps that ignore commands (the call still succeeds)
         self.hang: dict[str, float] = {}  # lamp -> seconds before it changes; a call returns after its slowest lamp
+        self.rest_calls: list[tuple] = []  # REST calls: (method, path, json)
+        self.rest_refused: int | None = None  # the HTTP status every REST call is refused with; None = answered
         self._job_ids = 0
         self._listeners = []
         self._conn = []
@@ -50,6 +53,12 @@ class FakeHA:
     async def set_state(self, entity_id, state, attributes=None):
         self.posted = getattr(self, "posted", [])
         self.posted.append((entity_id, state, attributes or {}))
+
+    async def rest(self, method, path, json=None):
+        self.rest_calls.append((method, path, json))
+        if self.rest_refused is not None:
+            raise HAError(f"{method} {path}: HTTP {self.rest_refused}", status=self.rest_refused)
+        return {"result": "ok"}
 
     async def call_service(self, domain, service, *, target=None, data=None, return_response=False):
         refusal = self.failing.get((domain, service))
