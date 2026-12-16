@@ -1,18 +1,20 @@
-import { mdiClose, mdiLightbulbGroupOutline, mdiMusicNote, mdiPaletteOutline, mdiPlay, mdiPlus, mdiSpeakerMultiple, mdiSpotify, mdiTrashCanOutline, mdiTuneVertical } from "@mdi/js";
+import { mdiClose, mdiLampOutline, mdiLightbulbGroupOutline, mdiMusicNote, mdiPaletteOutline, mdiPlay, mdiPlus, mdiSpeakerMultiple, mdiSpotify, mdiTrashCanOutline, mdiTuneVertical } from "@mdi/js";
 import { useEffect, useRef, useState } from "react";
-import { api, slug } from "../api";
+import { api, lampsApi, slug } from "../api";
 import { MusicRow } from "../components/MusicRow";
 import { Btn, COLORS, Chip, ColorDots, Confirm, EntityPicker, Field, Fold, Icon, IconBtn, NumberInput, Page, Section, Slider, loadEntities, toast, useEntities } from "../components/ui";
-import type { CadenceScene, HAAction, MusicAction, MusicKind, SceneLink, Settings } from "../types";
+import type { CadenceScene, HAAction, LampScene, MusicAction, MusicKind, SceneLink, Settings } from "../types";
 
 export function Scenes() {
   const [list, setList] = useState<CadenceScene[]>([]);
   const [sel, setSel] = useState<string | null>(null);
   const [settings, setSettings] = useState<Settings | null>(null);
+  const [lampScenes, setLampScenes] = useState<LampScene[]>([]);
   const reload = async () => {
-    const [s, st] = await Promise.all([api.get<CadenceScene[]>("api/scenes"), api.get<Settings>("api/settings")]);
+    const [s, st, ls] = await Promise.all([api.get<CadenceScene[]>("api/scenes"), api.get<Settings>("api/settings"), lampsApi.scenes()]);
     setList(s);
     setSettings(st);
+    setLampScenes(ls);
   };
   useEffect(() => {
     reload().catch((e) => toast(e.message, true));
@@ -53,6 +55,7 @@ export function Scenes() {
             key={current.id}
             scene={current}
             settings={settings}
+            lampScenes={lampScenes}
             onSaved={reload}
             onDeleted={() => {
               setSel(null);
@@ -77,7 +80,7 @@ const BOSE_BULK: [string, (e: string) => MusicAction][] = [
   ["Set every zone's source", (e) => ({ kind: "source" as MusicKind, entity_id: e, source: "Sonos", delay_seconds: 0 })],
 ];
 
-function SceneEditor(props: { scene: CadenceScene; settings: Settings; onSaved: () => Promise<void>; onDeleted: () => void }) {
+function SceneEditor(props: { scene: CadenceScene; settings: Settings; lampScenes: LampScene[]; onSaved: () => Promise<void>; onDeleted: () => void }) {
   const [s, setS] = useState<CadenceScene>(props.scene);
   const [saving, setSaving] = useState(false);
   const [extraOpen, setExtraOpen] = useState(false);
@@ -199,6 +202,41 @@ function SceneEditor(props: { scene: CadenceScene; settings: Settings; onSaved: 
         <button type="button" className="add-tile" onClick={() => setS({ ...s, ha_scenes: [...s.ha_scenes, { entity_id: "", led_entity: null, transition: null }] })}>
           <Icon path={mdiPlus} /> Add HA scene
         </button>
+      </Section>
+
+      <Section icon={mdiLampOutline} title="Lamp scenes" count={`${s.lamp_scene_ids.length}`} intro="Levels for lamps, made on the Lamps page. They follow this scene wherever it is applied. If two of them hold the same lamp, the later one in the list wins.">
+        {s.lamp_scene_ids.map((id, i) => {
+          const ls = props.lampScenes.find((x) => x.id === id);
+          return (
+            <div key={id} className="flex items-center gap-2">
+              <span className="val w-5 shrink-0 text-right">{i + 1}</span>
+              <span className="swatch" style={{ background: ls?.color ?? "#556" }} />
+              <span className="lbl min-w-0 flex-1 truncate">{ls ? ls.name : id}</span>
+              {ls ? null : (
+                <Chip sm tone="warn">
+                  not found
+                </Chip>
+              )}
+              <IconBtn icon={mdiClose} size="sm" danger label="Remove" onClick={() => setS({ ...s, lamp_scene_ids: s.lamp_scene_ids.filter((_, j) => j !== i) })} />
+            </div>
+          );
+        })}
+        <select
+          className="select sm w-full"
+          value=""
+          aria-label="Add a lamp scene"
+          disabled={props.lampScenes.every((x) => s.lamp_scene_ids.includes(x.id))}
+          onChange={(e) => e.target.value && setS({ ...s, lamp_scene_ids: [...s.lamp_scene_ids, e.target.value] })}
+        >
+          <option value="">{props.lampScenes.length ? "Add a lamp scene…" : "No lamp scenes yet: make one on the Lamps page"}</option>
+          {props.lampScenes
+            .filter((x) => !s.lamp_scene_ids.includes(x.id))
+            .map((x) => (
+              <option key={x.id} value={x.id}>
+                {x.name}
+              </option>
+            ))}
+        </select>
       </Section>
 
       <Section icon={mdiMusicNote} title="Music" count={`${s.music.length}`} intro="Runs when the scene is applied. Fades ramp the player's volume level over the given minutes. Playlist starts only run when a chapter is entered (see the chapter's behaviour settings).">

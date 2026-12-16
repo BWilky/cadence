@@ -1,11 +1,27 @@
-import { mdiClose, mdiLampOutline, mdiLightbulbGroupOutline, mdiPlus, mdiTrashCanOutline } from "@mdi/js";
+import { mdiClose, mdiContentSaveOutline, mdiEyedropper, mdiLampOutline, mdiLightbulbGroupOutline, mdiPlay, mdiPlus, mdiTrashCanOutline } from "@mdi/js";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { ApiError, api, lampsApi, slug } from "../api";
-import { ColourInput, LampRow, dimmable, levelText } from "../components/LampRow";
-import { Btn, COLORS, Chip, ColorDots, Confirm, EntityPicker, Field, IconBtn, NumberInput, Page, Section, Segmented, Slider, Toggle, toast } from "../components/ui";
-import type { CadenceScene, LampColour, LampGroup, LampLevel, LampLive, LampScene } from "../types";
+import { LampReview } from "../components/LampReview";
+import { COLOUR_HELP, ColourInput, LampRow, dimmable, levelText } from "../components/LampRow";
+import { Btn, COLORS, Chip, ColorDots, Confirm, Dialog, EntityPicker, Field, IconBtn, NumberInput, Page, Section, Segmented, Slider, Toggle, toast } from "../components/ui";
+import type { CadenceScene, LampColour, LampDiff, LampGroup, LampLevel, LampLive, LampScene } from "../types";
 
 type Selection = { kind: "scene" | "group"; id: string } | null;
+
+/** A colour without its empty keys: the server sends {"kelvin": 2700, "hs": null}, the editor writes {kelvin: 2700}. */
+function sameColour(c: LampColour | null | undefined): LampColour | null {
+  if (c?.kelvin != null) return { kelvin: c.kelvin };
+  if (c?.hs) return { hs: [c.hs[0], c.hs[1]] };
+  return null;
+}
+
+/** A lamp scene written so that two that hold the same things compare equal (null keys dropped, levels sorted). */
+function sceneKey(s: LampScene): string {
+  const levels = Object.keys(s.levels)
+    .sort()
+    .map((e) => [e, s.levels[e].brightness, sameColour(s.levels[e].colour)]);
+  return JSON.stringify([s.id, s.name, s.description, s.color ?? null, sameColour(s.tone), levels]);
+}
 
 export function Lamps() {
   const [groups, setGroups] = useState<LampGroup[]>([]);
@@ -14,6 +30,9 @@ export function Lamps() {
   const [live, setLive] = useState<LampLive[]>([]);
   const [fresh, setFresh] = useState<LampScene | null>(null); // a new lamp scene, not saved yet
   const [sel, setSel] = useState<Selection>(null);
+  const [draft, setDraft] = useState<LampScene | null>(null); // the selected lamp scene as edited, until it is saved
+  const [leave, setLeave] = useState<(() => void) | null>(null); // what to do once unsaved changes may be dropped
+  const liveSeq = useRef({ asked: 0, shown: 0 });
 
   const reload = async () => {
     const [g, s, c] = await Promise.all([lampsApi.groups(), lampsApi.scenes(), api.get<CadenceScene[]>("api/scenes")]);
@@ -21,18 +40,70 @@ export function Lamps() {
     setScenes(s);
     setLooks(c);
   };
-  const refreshLive = () =>
-    lampsApi
+  // An answer older than one already shown is dropped, so a slow request never puts back stale levels.
+  const refreshLive = () => {
+    const n = ++liveSeq.current.asked;
+    return lampsApi
       .live()
-      .then(setLive)
+      .then((l) => {
+        if (n < liveSeq.current.shown) return;
+        liveSeq.current.shown = n;
+        setLive(l);
+      })
       .catch(() => undefined);
+  };
   useEffect(() => {
     reload().catch((e) => toast(e.message, true));
-    refreshLive();
-    const id = window.setInterval(refreshLive, 2000);
-    return () => window.clearInterval(id);
+    let alive = true;
+    let timer = 0;
+    const poll = async () => {
+      await refreshLive();
+      if (alive) timer = window.setTimeout(poll, 2000); // the next one is asked only once this one has answered
+    };
+    poll();
+    return () => {
+      alive = false;
+      window.clearTimeout(timer);
+    };
   }, []);
 
+  const sceneList = fresh && !scenes.some((s) => s.id === fresh.id) ? [...scenes, fresh] : scenes;
+  const scene = sel?.kind === "scene" ? sceneList.find((s) => s.id === sel.id) ?? null : null;
+  const group = sel?.kind === "group" ? groups.find((g) => g.id === sel.id) ?? null : null;
+  const dirty = !!(scene && draft && sceneKey(draft) !== sceneKey(scene));
+
+  // Unsaved changes: choosing another item, adding one, or leaving the page asks first.
+  const guard = (go: () => void) => (dirty ? setLeave(() => go) : go());
+  useEffect(() => {
+    if (!dirty) return;
+    const unload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    const click = (e: MouseEvent) => {
+      const a = (e.target as Element | null)?.closest?.("a[href^='#/']");
+      const href = a?.getAttribute("href");
+      if (!a || !href || href === "#/lamps" || a.getAttribute("target") || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      e.preventDefault();
+      setLeave(() => () => {
+        location.hash = href;
+      });
+    };
+    window.addEventListener("beforeunload", unload);
+    document.addEventListener("click", click, true);
+    return () => {
+      window.removeEventListener("beforeunload", unload);
+      document.removeEventListener("click", click, true);
+    };
+  }, [dirty]);
+
+  const choose = (next: Selection) => {
+    if (next && sel && next.kind === sel.kind && next.id === sel.id) return;
+    guard(() => {
+      setSel(next);
+      setDraft(next?.kind === "scene" ? sceneList.find((s) => s.id === next.id) ?? null : null);
+    });
+  };
   const createGroup = async () => {
     const name = window.prompt("Group name", "Lounge lamps");
     if (!name) return;
@@ -41,45 +112,51 @@ export function Lamps() {
     await lampsApi.putGroup({ id, name, entities: [], min_percent: 1 });
     await reload();
     setSel({ kind: "group", id });
+    setDraft(null);
   };
   const createScene = () => {
     const name = window.prompt("Lamp scene name", "New lamp scene");
     if (!name) return;
     let id = slug(name);
     if (scenes.some((s) => s.id === id)) id += "_" + Date.now().toString(36);
-    setFresh({ id, name, description: "", color: COLORS[scenes.length % COLORS.length], tone: null, levels: {} });
+    const s: LampScene = { id, name, description: "", color: COLORS[scenes.length % COLORS.length], tone: null, levels: {} };
+    setFresh(s);
     setSel({ kind: "scene", id });
+    setDraft(s);
   };
   const deleteScene = async (s: LampScene) => {
     if (fresh?.id === s.id) {
       setFresh(null);
       setSel(null);
+      setDraft(null);
       return;
     }
     try {
       await lampsApi.delScene(s.id);
       setSel(null);
+      setDraft(null);
       await reload();
     } catch (e) {
       toast((e as Error).message, true); // a lamp scene a Cadence scene uses is refused, naming the scene
     }
   };
-
-  const sceneList = fresh && !scenes.some((s) => s.id === fresh.id) ? [...scenes, fresh] : scenes;
-  const scene = sel?.kind === "scene" ? sceneList.find((s) => s.id === sel.id) ?? null : null;
-  const group = sel?.kind === "group" ? groups.find((g) => g.id === sel.id) ?? null : null;
+  const sceneSaved = async (saved: LampScene) => {
+    if (fresh?.id === saved.id) setFresh(null);
+    await reload();
+    setDraft(saved);
+  };
 
   return (
     <Page title="Lamps" icon={mdiLampOutline}>
       <div className="cols split">
         <div className="col">
-          <Section icon={mdiLampOutline} title="Lamp scenes" count={`${scenes.length}`} actions={<IconBtn icon={mdiPlus} label="New lamp scene" size="sm" soft onClick={createScene} />}>
+          <Section icon={mdiLampOutline} title="Lamp scenes" count={`${scenes.length}`} actions={<IconBtn icon={mdiPlus} label="New lamp scene" size="sm" soft onClick={() => guard(createScene)} />}>
             <p className="help">A lamp scene holds a level for each of its lamps: brightness, and a tone or colour. A Cadence scene can include lamp scenes.</p>
             <div className="list">
               {sceneList.map((s) => {
                 const n = Object.keys(s.levels).length;
                 return (
-                  <button key={s.id} type="button" className={"list-item" + (sel?.kind === "scene" && s.id === sel.id ? " on" : "")} onClick={() => setSel({ kind: "scene", id: s.id })}>
+                  <button key={s.id} type="button" className={"list-item" + (sel?.kind === "scene" && s.id === sel.id ? " on" : "")} onClick={() => choose({ kind: "scene", id: s.id })}>
                     <span className="swatch" style={{ background: s.color ?? "#556" }} />
                     <span className="lt">
                       <span>{s.name}</span>
@@ -95,11 +172,11 @@ export function Lamps() {
               {sceneList.length === 0 ? <div className="empty">No lamp scenes yet.</div> : null}
             </div>
           </Section>
-          <Section icon={mdiLightbulbGroupOutline} title="Groups" count={`${groups.length}`} actions={<IconBtn icon={mdiPlus} label="New group" size="sm" soft onClick={() => createGroup().catch((e) => toast(e.message, true))} />}>
+          <Section icon={mdiLightbulbGroupOutline} title="Groups" count={`${groups.length}`} actions={<IconBtn icon={mdiPlus} label="New group" size="sm" soft onClick={() => guard(() => createGroup().catch((e) => toast(e.message, true)))} />}>
             <p className="help">Lamps are Home Assistant lights. Each is in one group at most; a lamp scene lists its lamps under their group.</p>
             <div className="list">
               {groups.map((g) => (
-                <button key={g.id} type="button" className={"list-item" + (sel?.kind === "group" && g.id === sel.id ? " on" : "")} onClick={() => setSel({ kind: "group", id: g.id })}>
+                <button key={g.id} type="button" className={"list-item" + (sel?.kind === "group" && g.id === sel.id ? " on" : "")} onClick={() => choose({ kind: "group", id: g.id })}>
                   <span className="lt">
                     <span>{g.name}</span>
                     <small>
@@ -112,8 +189,20 @@ export function Lamps() {
             </div>
           </Section>
         </div>
-        {scene ? (
-          <LampSceneEditor key={scene.id} scene={scene} isNew={scene === fresh} groups={groups} live={live} usedBy={looks.filter((c) => c.lamp_scene_ids.includes(scene.id))} onDelete={() => deleteScene(scene)} />
+        {scene && draft?.id === scene.id ? (
+          <LampSceneEditor
+            key={scene.id}
+            draft={draft}
+            onDraft={setDraft}
+            dirty={dirty}
+            onDiscard={() => setDraft(scene)}
+            isNew={scene === fresh}
+            groups={groups}
+            live={live}
+            usedBy={looks.filter((c) => c.lamp_scene_ids.includes(scene.id))}
+            onSaved={sceneSaved}
+            onDelete={() => deleteScene(scene)}
+          />
         ) : group ? (
           <GroupEditor
             key={group.id}
@@ -133,6 +222,33 @@ export function Lamps() {
           </Section>
         )}
       </div>
+      <Dialog
+        sm
+        open={leave != null}
+        onClose={() => setLeave(null)}
+        icon={mdiTrashCanOutline}
+        title="Discard unsaved changes?"
+        foot={
+          <>
+            <span className="flex-1" />
+            <Btn variant="ghost" onClick={() => setLeave(null)}>
+              Keep editing
+            </Btn>
+            <Btn
+              variant="danger"
+              onClick={() => {
+                const go = leave;
+                setLeave(null);
+                go?.();
+              }}
+            >
+              Discard
+            </Btn>
+          </>
+        }
+      >
+        <p className="help">"{draft?.name}" has changes that are not saved.</p>
+      </Dialog>
     </Page>
   );
 }
@@ -218,14 +334,78 @@ type ToneMode = "none" | "tone" | "colour";
 
 const NO_CAN = { dim: false, tone: false, colour: false, min_kelvin: null, max_kelvin: null };
 
-function LampSceneEditor(props: { scene: LampScene; isNew: boolean; groups: LampGroup[]; live: LampLive[]; usedBy: CadenceScene[]; onDelete: () => void }) {
-  const [d, setD] = useState<LampScene>(props.scene);
+function LampSceneEditor(props: {
+  draft: LampScene;
+  onDraft: (d: LampScene) => void;
+  dirty: boolean;
+  onDiscard: () => void;
+  isNew: boolean;
+  groups: LampGroup[];
+  live: LampLive[];
+  usedBy: CadenceScene[];
+  onSaved: (saved: LampScene) => Promise<void>;
+  onDelete: () => void;
+}) {
+  const d = props.draft;
+  const setD = props.onDraft;
   const [previewOn, setPreviewOn] = useState(false);
   const [dragK, setDragK] = useState<number | null>(null);
-  const lastKelvin = useRef(props.scene.tone?.kelvin ?? 2700);
-  const lastHs = useRef<[number, number]>(props.scene.tone?.hs ?? [30, 70]);
-  const dirty = JSON.stringify(d) !== JSON.stringify(props.scene);
+  const [busy, setBusy] = useState(false);
+  const [review, setReview] = useState<{ diff: LampDiff; draft: LampScene } | null>(null);
+  const lastKelvin = useRef(d.tone?.kelvin ?? 2700);
+  const lastHs = useRef<[number, number]>(d.tone?.hs ?? [30, 70]);
   const tone = d.tone ?? null;
+
+  /** Runs one server step with the buttons held; a refusal is said in a toast. */
+  const step = async (run: () => Promise<void>) => {
+    setBusy(true);
+    try {
+      await run();
+    } catch (e) {
+      toast((e as Error).message, true);
+    } finally {
+      setBusy(false);
+    }
+  };
+  // Grab: the lamps' live levels become the draft. Nothing is saved.
+  const grab = () =>
+    step(async () => {
+      const r = await lampsApi.grab(d);
+      setD(r.scene);
+      const n = r.unreachable.length;
+      toast(n ? `Grabbed. ${n} unreachable lamp${n === 1 ? " kept its" : "s kept their"} saved level` : "Current levels grabbed: Save to keep them");
+    });
+  const tryIt = () =>
+    step(async () => {
+      const r = await lampsApi.tryScene(d);
+      toast(r.dry_run ? "Dry run: actions logged under Activity" : "Sent to the lamps");
+    });
+  // Save: the review shows what would change; nothing is stored until Confirm.
+  const save = () =>
+    step(async () => {
+      const diff = await lampsApi.diff(d);
+      if (diff.changed > 0 || diff.tone) return setReview({ diff, draft: d });
+      if (!props.isNew && !props.dirty) return toast("Nothing to save");
+      await put(d); // only the name, description or colour changed (or a new scene with no lamps): no lamp to review
+    });
+  const put = async (s: LampScene) => {
+    const saved = await lampsApi.putScene(s);
+    await props.onSaved(saved);
+    toast("Lamp scene saved");
+  };
+  // Confirm: an unticked change keeps its saved level (an added lamp is left out again, a removed one kept).
+  const confirm = (keepSaved: string[], keepTone: boolean) => {
+    if (!review) return;
+    const { diff, draft } = review;
+    setReview(null);
+    const levels = { ...draft.levels };
+    for (const c of diff.changes) {
+      if (!keepSaved.includes(c.entity_id)) continue;
+      if (c.before) levels[c.entity_id] = c.before;
+      else delete levels[c.entity_id];
+    }
+    step(() => put({ ...draft, levels, tone: keepTone && diff.tone ? diff.tone.before : draft.tone }));
+  };
   const liveOf = new Map(props.live.map((l) => [l.entity_id, l]));
   const grouped = new Set(props.groups.flatMap((g) => g.entities));
   const strays = Object.keys(d.levels)
@@ -279,6 +459,12 @@ function LampSceneEditor(props: { scene: LampScene; isNew: boolean; groups: Lamp
         <div className="flex flex-wrap items-center justify-between gap-3">
           <input type="text" className="input title flex-1" value={d.name} onChange={(e) => setD({ ...d, name: e.target.value })} aria-label="Lamp scene name" />
           <div className="flex flex-wrap items-center gap-2">
+            <Btn icon={mdiEyedropper} onClick={grab} disabled={busy} title="Put every lamp's live level into the editor (nothing is saved)">
+              Grab current levels
+            </Btn>
+            <Btn variant="on" icon={mdiPlay} onClick={tryIt} disabled={busy} title="Send the lamp scene as it stands here to the lamps (respects dry run)">
+              Try it
+            </Btn>
             <Confirm text={props.isNew ? "Discard it?" : "Delete lamp scene?"} onYes={props.onDelete} icon={mdiTrashCanOutline}>
               {props.isNew ? "Discard" : "Delete"}
             </Confirm>
@@ -288,7 +474,7 @@ function LampSceneEditor(props: { scene: LampScene; isNew: boolean; groups: Lamp
           <Chip sm className="mono">
             {d.id}
           </Chip>
-          {props.isNew || dirty ? (
+          {props.isNew || props.dirty ? (
             <Chip sm tone="warn">
               Not saved
             </Chip>
@@ -327,7 +513,10 @@ function LampSceneEditor(props: { scene: LampScene; isNew: boolean; groups: Lamp
               <span className="val w-14 shrink-0 text-right">{dragK ?? tone.kelvin} K</span>
             </div>
           ) : tone?.hs ? (
-            <ColourInput hs={tone.hs} onChange={(hs) => setTone({ hs })} label="Colour for all lamps" />
+            <div className="flex items-center gap-2">
+              <ColourInput hs={tone.hs} onChange={(hs) => setTone({ hs })} label="Colour for all lamps" />
+              <span className="help">{COLOUR_HELP}</span>
+            </div>
           ) : null}
         </div>
         <Toggle checked={previewOn} onChange={setPreviewOn} label="Preview on the lamps while I edit" help="Each change you make is sent to that lamp at once. Lamps touched this way count as changed by hand." />
@@ -377,6 +566,18 @@ function LampSceneEditor(props: { scene: LampScene; isNew: boolean; groups: Lamp
           ))}
         </Section>
       ) : null}
+
+      <div className="savebar">
+        <Btn variant="primary" icon={mdiContentSaveOutline} disabled={busy} onClick={save}>
+          Save
+        </Btn>
+        {props.dirty && !props.isNew ? (
+          <Btn variant="ghost" onClick={props.onDiscard}>
+            Discard
+          </Btn>
+        ) : null}
+      </div>
+      <LampReview open={review != null} diff={review?.diff ?? null} name={review?.draft.name ?? d.name} tone={review?.draft.tone ?? null} onCancel={() => setReview(null)} onConfirm={confirm} />
     </div>
   );
 }

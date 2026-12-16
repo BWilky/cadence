@@ -58,6 +58,9 @@ export function dimmable(lamp: LampLive): boolean {
   return lamp.can.dim || !known;
 }
 
+/** Said beside a colour picker: a committed colour snaps to its full-brightness form. */
+export const COLOUR_HELP = "Colours are shown at full brightness";
+
 /** A colour picker that reports only the committed colour (the native change event), not every move. */
 export function ColourInput(props: { hs: [number, number]; onChange: (hs: [number, number]) => void; label: string }) {
   const ref = useRef<HTMLInputElement>(null);
@@ -187,7 +190,14 @@ export function LampRow(props: { lamp: LampLive; level: LampLevel | undefined; t
                 <span className="val w-14 shrink-0 text-right">{dragK ?? kelvin} K</span>
               </div>
             ) : null}
-            {mode === "colour" && can.colour && level.colour?.hs ? <ColourInput hs={level.colour.hs} onChange={(hs) => set({ colour: { hs } })} label={`${lamp.name} colour`} /> : null}
+            {mode === "colour" && can.colour && level.colour?.hs ? (
+              <>
+                <ColourInput hs={level.colour.hs} onChange={(hs) => set({ colour: { hs } })} label={`${lamp.name} colour`} />
+                <span className="help">{COLOUR_HELP}</span>
+              </>
+            ) : null}
+            {!known && mode === "tone" ? <span className="val">{kelvin} K</span> : null}
+            {!known && mode === "colour" && level.colour?.hs ? <span className="swatch" style={{ background: hsToHex(level.colour.hs) }} title="Its own colour" /> : null}
             {keepsOwn ? <span className="help">keeps its own tone</span> : null}
           </div>
         ) : null}

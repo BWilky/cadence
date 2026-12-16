@@ -283,12 +283,12 @@ export function SettingsPage({ live }: { live: ReturnType<typeof useLive> }) {
         ) : null}
       </Section>
 
-      <Section icon={mdiLightbulbOnOutline} title="Lighting fades">
+      <Section icon={mdiLightbulbOnOutline} title="Slow fades">
         <Toggle
           checked={s.lutron_fade ?? true}
           onChange={(v) => setS({ ...s, lutron_fade: v })}
-          label="Fade Lutron scenes over each chapter's fade time"
-          help="Needs the Lutron Scene Fade integration in Home Assistant (github.com/BWilky/lutron_scene_fade). Without it, or with this off, a keypad scene fires with the fade programmed on its button. A look applied by hand always comes on at once."
+          label="Fade Lutron scenes and lamps over each chapter's fade time"
+          help="Covers Lutron scenes and lamps. Lutron scenes need the Lutron Scene Fade integration in Home Assistant (github.com/BWilky/lutron_scene_fade); without it, or with this off, a keypad scene fires with the fade programmed on its button. Lamps fade in small steps when the fade is a minute or longer; with this off they take their levels at once. A look applied by hand always comes on at once."
           icon={mdiLightbulbOnOutline}
         />
       </Section>
