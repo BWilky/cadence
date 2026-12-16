@@ -160,7 +160,7 @@ class LampRunner:
 
     def stop(self) -> None:
         """Stop the look's sends, checks and fade (a manual hold): the lamps stay where the fade had them. A Test's
-        burst and its check run to their end."""
+        burst and its check run to their end, as do a `restore`'s."""
         if self._shut:
             return
         self._cancel(self._look_tasks)
@@ -413,6 +413,21 @@ class LampRunner:
         self.on_change()
         self._burst(commands, lamps, look=True)
 
+    def restore(self, levels: dict[str, LampLevel], skip: set[str]) -> None:
+        """Put lamps back as they were (someone turned up during the fade-off): a burst, with its check, to `levels`,
+        which become the look's targets; the lamps in `skip` (changed by hand meanwhile) are left alone and are not
+        targets. The burst and its check run to their end through a manual hold (lights changed by hand during the
+        fade-off start one at once); a new look stops them."""
+        if self._shut:
+            return
+        self.stop()  # whatever is left of the fade-off ends where it is
+        self.targets = {e: LampTarget(level.brightness, level.colour) for e, level in levels.items() if e not in skip}
+        self.by_hand -= self.targets.keys()
+        self.owed.clear()  # owed by the fade-off: put back from here, or no longer the look's
+        commands = self._commands(self.targets)
+        self.on_change()
+        self._burst(commands, self.targets, look=True, through_hold=True)
+
     def try_now(self, targets: dict[str, LampTarget]) -> None:
         """Send these levels now, as a burst with its check (a scene's Test button). The lamps then count as changed
         by hand, so the look leaves them as the test set them; the look's own targets do not change. In a dry run it
@@ -427,9 +442,10 @@ class LampRunner:
         self.on_change()
         self._burst(self._commands(targets, owe=False), targets, look=False)
 
-    def _burst(self, commands: Commands, targets: dict[str, LampTarget], *, look: bool) -> None:
+    def _burst(self, commands: Commands, targets: dict[str, LampTarget], *, look: bool, through_hold: bool = False) -> None:
         """Send `commands` at once, then check them against `targets`, in the background. A look's check (`look`)
-        leaves lamps changed by hand alone and owes those it finds unreachable; a test's check does neither."""
+        leaves lamps changed by hand alone and owes those it finds unreachable; a test's check does neither. A hold
+        (`stop`) stops a look's burst and check unless `through_hold`; a new look stops every one."""
         if not commands:
             return
         if self.is_dry_run():
@@ -439,8 +455,9 @@ class LampRunner:
         errors: dict[str, str] = {}
         started = asyncio.get_running_loop().time()
         check = _Check(set(commands), look)  # in the check window from the moment the burst leaves
-        self._spawn(self._send(commands, errors), look)
-        task = self._spawn(self._check(dict(targets), check, started, errors), look)
+        stoppable = look and not through_hold
+        self._spawn(self._send(commands, errors), stoppable)
+        task = self._spawn(self._check(dict(targets), check, started, errors), stoppable)
         self._checks[task] = check
         task.add_done_callback(lambda done: self._checks.pop(done, None))
 
@@ -581,7 +598,8 @@ class LampRunner:
                 last_sent = None
                 break
             resent |= again.keys()
-            self._spawn(self._send(again, errors), check.look)  # in the background: a hanging call never delays the next look
+            # In the background: a hanging call never delays the next look. It is stopped by whatever stops its check.
+            self._spawn(self._send(again, errors), asyncio.current_task() in self._look_tasks)
             last_sent = loop.time()
         missed: list[str] = []
         if last_sent is not None:  # the last re-send went out: give it FINAL_LOOK_S, then name the lamps still wrong

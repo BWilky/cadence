@@ -279,7 +279,8 @@ class PresenceRuntime(BaseModel):
     lit: bool = False  # in use: the off scene's LED has been seen dark, so something really is on
     fade_ends: str | None = None
     snapshot: dict[str, int | str] = Field(default_factory=dict)  # light -> brightness 0-255, switch -> on/off
-    touched: list[str] = Field(default_factory=list)  # lights changed by hand during the fade-off
+    lamp_snapshot: dict[str, dict] = Field(default_factory=dict)  # lamp -> its LampLevel (dumped) when the fade-off began
+    touched: list[str] = Field(default_factory=list)  # lights (and lamps) changed by hand during the fade-off
     touched_at: str | None = None
     cause: str = ""
 

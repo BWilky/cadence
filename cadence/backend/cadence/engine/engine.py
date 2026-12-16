@@ -10,7 +10,7 @@ import logging
 import math
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from datetime import date, datetime, timedelta
 from functools import partial
 from typing import Any
@@ -31,6 +31,7 @@ from ..models import (
     DayView,
     EngineStatus,
     LampGroup,
+    LampLevel,
     LampScene,
     ManualHold,
     MusicAction,
@@ -49,7 +50,7 @@ from ..store import Store
 from .actions import LAND_MARGIN_S, LUTRON_FADE, LUTRON_FADE_FINISHED, LUTRON_FADE_RELEASED, MIN_LUTRON_FADE_S, Executor
 from .journal import REPEAT_SECONDS, Journal
 from .lamp_runner import LampRunner
-from .lamps import LampTarget, resolve
+from .lamps import LampTarget, read_level, resolve
 from .presence import timeout_minutes
 from .publish import COMMAND_EVENT, Publisher, build_entities
 from .rules import match_rule
@@ -141,6 +142,7 @@ class Engine:
         self.transition: dict | None = rt.get("transition")
         self.lamps.load(rt.get("lamps"))
         self._presence_members: set[str] = set()
+        self._off_lamps: set[str] = set()  # the lamps the off scene owns: one on means the building is not dark
         self._presence_warned: str | None = None
         self._presence_hold_pending: str | None = None
         self._presence_saved: str | None = None
@@ -406,7 +408,10 @@ class Engine:
     async def _on_state(self, entity_id: str, old: dict | None, new: dict | None) -> None:
         try:
             if entity_id in self.lamps.watched():
-                self.lamps.on_state(entity_id, old, new)  # a lamp newly changed by hand needs nothing more here yet
+                if self.lamps.on_state(entity_id, old, new) == "by_hand":
+                    self._lamp_by_hand(entity_id)
+                if entity_id in self._off_lamps and ((old or {}).get("state") == "on") != ((new or {}).get("state") == "on"):
+                    self.wake()  # on or off: the building may have gone dark, or stopped being dark
         except Exception:  # noqa: BLE001 — the lamps must never stop the rest of a state change
             log.warning("a lamp's state change could not be handled: %s", entity_id, exc_info=True)
         s = self.settings()
@@ -1902,14 +1907,30 @@ class Engine:
         iso = now.isoformat()
         p.state, p.since, p.last_activity, p.cause = "in_use", iso, iso, cause
         p.by_hand, p.led_confirmed, p.fade_ends, p.snapshot, p.touched, p.touched_at = False, False, None, {}, [], None
-        p.lit = False
+        p.lit, p.lamp_snapshot = False, {}
+
+    def _owned_lamps(self, scene: CadenceScene) -> set[str]:
+        """The lamps a Cadence scene's lamp scenes set (those in a group)."""
+        try:
+            return set(self._lamp_targets([scene]))
+        except Exception:  # noqa: BLE001 — the lamps must never stop the building's state from moving on
+            log.warning("the off scene's lamps could not be worked out; whether the building is dark reads its LED alone", exc_info=True)
+            return set()
+
+    def _is_dark(self, off_led: str | None) -> bool | None:
+        """Is the building dark? Not while any lamp the off scene owns is on (one unreachable counts as off); else
+        what the off scene's LED says: lit means every Lutron light is off. None when the LED is unknown or missing."""
+        if any(self.ha.is_on(e) for e in self._off_lamps):
+            return False
+        return self.ha.is_on(off_led) if off_led else None
 
     async def _presence_step(self, cfg: PresenceConfig, s: Settings, now: datetime) -> str | None:
         """Advance empty / in use / fading off. Returns what brought the building into use when the current
         look should come up right now (a pickup), else None."""
         scene = self.scenes()[cfg.off_scene_id]
         off_led = next((ln.led_entity for ln in scene.ha_scenes if ln.led_entity), None)
-        led_on = self.ha.is_on(off_led) if off_led else None
+        self._off_lamps = self._owned_lamps(scene)
+        dark = self._is_dark(off_led)
         st = self._sensor_state(cfg.sensor, s)
         on = True if st == "on" else False if st == "off" else None
         awake = self._kept_awake(cfg, s)  # counts only while the building is in use or fading off
@@ -1920,16 +1941,16 @@ class Engine:
             if on:
                 p = PresenceRuntime(state="in_use", since=iso, last_activity=iso, cause=self._presence_cause(cfg, s))
                 self._log("info", "presence", f"Run only when occupied: in use ({p.cause})")
-                if led_on:
+                if dark:
                     # Someone is there and the building is dark: they get the look now, like any arrival.
                     self.presence = p
                     self._persist_runtime()
                     return p.cause
-            elif led_on:
+            elif dark:
                 p = PresenceRuntime(state="empty", since=iso, last_activity=iso, led_confirmed=True)
                 self._log("info", "presence", "Run only when occupied: empty, lights off")
             else:
-                p = PresenceRuntime(state="in_use", since=iso, last_activity=iso, cause="lights already on", lit=led_on is False)
+                p = PresenceRuntime(state="in_use", since=iso, last_activity=iso, cause="lights already on", lit=dark is False)
                 self._log("info", "presence", "Run only when occupied: lights are on with nobody on the sensors; they get the usual timeout")
                 self._presence_hold_pending = "lights were on when run only when occupied started"
             self.presence = p
@@ -1954,11 +1975,11 @@ class Engine:
                 self._presence_in_use(now, cause)
                 self._persist_runtime()
                 return cause
-            if led_on and not p.led_confirmed:
+            if dark and not p.led_confirmed:
                 p.led_confirmed = True
                 self._persist_runtime()
-            elif led_on is False and p.led_confirmed:
-                # The off scene's LED went dark with nobody on the sensors: someone switched a light on.
+            elif dark is False and p.led_confirmed:
+                # The building stopped being dark with nobody on the sensors: someone switched a light (or a lamp) on.
                 self._presence_in_use(now, "a light was switched on")
                 p.lit = True
                 if off_led:
@@ -1971,11 +1992,11 @@ class Engine:
             return None
 
         if p.state == "in_use":
-            if led_on is False and not p.lit:
+            if dark is False and not p.lit:
                 p.lit = True
                 self._persist_runtime()
-            if p.lit and led_on and not on:
-                # Everything on the off button is off again and nobody is on the sensors: whoever switched
+            if p.lit and dark and not on:
+                # Everything on the off button (and its lamps) is off again and nobody is on the sensors: whoever switched
                 # lights on has switched them off and gone. Back to empty, so the next arrival gets the look.
                 self._log("info", "presence", "Everything was switched off by hand")
                 self._presence_empty(now, off_led, by_hand=True)
@@ -2011,20 +2032,32 @@ class Engine:
         self.transition = None  # the look's own fade stops here, and the fade-off is not a transition
         seconds = cfg.fade_off_minutes * 60
         snapshot: dict[str, int | str] = {}
+        lamp_snapshot: dict[str, dict] = {}
         pressed = []
-        started = False
+        started = lamps_fading = False
         if seconds >= MIN_LUTRON_FADE_S:
             lights: list[str] = []
             for link in scene.ha_scenes:
                 lights += await self.exec.lutron_scene_lights(link.entity_id)
             snapshot = self._levels(lights)
+            try:
+                lamps = self._lamp_targets([scene])
+                lamp_snapshot = self._lamp_levels(lamps)
+                lamps_fading = self.lamps.apply(lamps, seconds)  # returns at once: a fade, or a burst if no lamp has far to go
+            except Exception as exc:  # noqa: BLE001 — the lamps must never stop the Lutron side of the fade-off
+                self._lamps_broke(exc)
             for link in scene.ha_scenes:
                 if await self.exec.fade_lutron_scene(link.entity_id, seconds, land=False):
                     started = True
                 else:
                     pressed.append(link)
         self._expect_leds({off_led} if off_led else set(), time.time() + seconds + max(s.override_grace_seconds, 60))
-        if not started:
+        if not started and not lamps_fading:
+            if seconds < MIN_LUTRON_FADE_S:  # (from a minute they were sent above, as a burst: none had far to go)
+                try:
+                    self.lamps.apply(self._lamp_targets([scene]), 0)  # a burst, alongside the off scene
+                except Exception as exc:  # noqa: BLE001 — the lamps must never stop the off scene
+                    self._lamps_broke(exc)
             await self.exec.apply_scene(scene, entering_chapter=True, music_only_on_entry=False)
             self._log("info", "presence", f"Quiet for {limit:g} min → lights off")
             self._presence_empty(now, off_led, quiet=limit)
@@ -2035,9 +2068,30 @@ class Engine:
         p.state, p.since = "fading_off", now.isoformat()
         p.fade_ends = (now + timedelta(seconds=seconds + LAND_MARGIN_S)).isoformat()
         p.by_hand, p.snapshot, p.touched, p.touched_at = self.hold.active, snapshot, [], None
-        self._log("info", "presence", f"Quiet for {limit:g} min → fading off over {cfg.fade_off_minutes:g} min", {"lights": len(snapshot)})
+        p.lamp_snapshot = lamp_snapshot
+        detail = {"lights": len(snapshot), "lamps": len(lamp_snapshot)}
+        self._log("info", "presence", f"Quiet for {limit:g} min → fading off over {cfg.fade_off_minutes:g} min", detail)
         self._event("fading_off", quiet=_minutes(limit), fade=_minutes(cfg.fade_off_minutes))
         self._persist_runtime()
+
+    def _lamp_levels(self, lamps: Iterable[str]) -> dict[str, dict]:
+        """What the lamps are at right now, with their tone or colour, to put them back if someone turns up during the
+        fade-off. A lamp that cannot be reached is left out: there is nothing to put back."""
+        snap: dict[str, dict] = {}
+        for e in lamps:
+            level = read_level(self.ha.states.get(e))
+            if level is not None:
+                snap[e] = level.model_dump()
+        return snap
+
+    def _restore_lamps(self, snapshot: dict[str, dict], skip: set[str]) -> None:
+        """Put the lamps back from the fade-off's snapshot, but for those in `skip`. Returns at once."""
+        if not snapshot:
+            return
+        try:
+            self.lamps.restore({e: LampLevel(**level) for e, level in snapshot.items()}, skip)
+        except Exception as exc:  # noqa: BLE001 — the lamps must never stop the Lutron lights coming back
+            self._lamps_broke(exc)
 
     def _levels(self, entities: list[str]) -> dict[str, int | str]:
         """What the lights are at right now, to put them back if someone turns up during the fade-off."""
@@ -2076,8 +2130,10 @@ class Engine:
         p = self.presence
         assert p
         p.state, p.since = "empty", now.isoformat()
-        p.by_hand, p.fade_ends, p.snapshot, p.touched, p.touched_at = False, None, {}, [], None
-        p.led_confirmed = bool(off_led and self.ha.is_on(off_led))
+        p.by_hand, p.fade_ends, p.snapshot, p.touched, p.touched_at, p.lamp_snapshot = False, None, {}, [], None, {}
+        # Darkness has to be seen before a light coming on counts: after a fade-off a lamp that missed its off command
+        # keeps the building from being dark, so it cannot bring it back into use either.
+        p.led_confirmed = bool(self._is_dark(off_led))
         self.transition = None  # the lights are off, by the off scene or by hand: no fade of the look is left
         if self.hold.active:
             self.release_hold("released: the building is empty", "empty")
@@ -2091,11 +2147,12 @@ class Engine:
         assert p
         await self._stop_off_fade()
         cause = self._presence_cause(cfg, s, ref)
-        by_hand, snapshot = p.by_hand and self.hold.active, p.snapshot
+        by_hand, snapshot, lamp_snapshot = p.by_hand and self.hold.active, p.snapshot, p.lamp_snapshot
         self._presence_in_use(now, cause)
         self._persist_runtime()
         if not by_hand:
-            return cause
+            return cause  # the look comes back, its lamps with it
+        self._restore_lamps(lamp_snapshot, set())  # returns at once: the lamps leave with the Lutron lights
         await self._restore(snapshot, set())
         self._log("info", "presence", f"In use ({cause}) → lights back as they were set by hand")
         self._event("lights_on", cause=cause)
@@ -2105,9 +2162,10 @@ class Engine:
         """Someone changed a light during the fade-off: their lights stay, the rest go back to where they were."""
         p = self.presence
         assert p
-        touched, snapshot = set(p.touched), p.snapshot
+        touched, snapshot, lamp_snapshot = set(p.touched), p.snapshot, p.lamp_snapshot
         await self._stop_off_fade()
         self._presence_in_use(now, "a light was changed by hand")
+        self._restore_lamps(lamp_snapshot, touched)  # returns at once: the lamps leave with the Lutron lights
         await self._restore(snapshot, touched)
         n = len(touched)
         self._presence_hold_pending = f"{n} light{'s' if n != 1 else ''} changed by hand during the fade-off"
@@ -2143,8 +2201,12 @@ class Engine:
 
     async def _stop_off_fade(self) -> None:
         """Stop the fade-off. After a restart or a reconnect Cadence no longer tracks the fade, but Home
-        Assistant is still running it: stop it by the lights it was started on."""
+        Assistant is still running it: stop it by the lights it was started on. The lamps stop where they are."""
         p = self.presence
+        try:
+            self.lamps.stop()
+        except Exception:  # noqa: BLE001 — the lamps must never stop the Lutron fade from being stopped
+            log.warning("the lamp fade-off could not be stopped", exc_info=True)
         if self.exec.lutron_fades:
             await self.exec.stop_lutron_fades()
         elif p and p.snapshot:
@@ -2164,13 +2226,28 @@ class Engine:
         self.exec.lutron_released(data)
         p, eid = self.presence, data.get("entity_id")
         # Not tied to a job Cadence tracks: after a restart it tracks none, and the fade-off is the only fade there is.
-        if p and p.state == "fading_off" and data.get("reason") == "override" and eid in p.snapshot and eid not in p.touched:
-            p.touched.append(eid)
-            if not p.touched_at:
-                p.touched_at = self.now().isoformat()
-                with contextlib.suppress(RuntimeError):
-                    asyncio.get_running_loop().call_later(2.2, self.wake)
-            self._persist_runtime()
+        if p and p.state == "fading_off" and data.get("reason") == "override" and eid in p.snapshot:
+            self._touched(eid)
+
+    def _lamp_by_hand(self, entity_id: str) -> None:
+        """A lamp was newly changed by hand. During the fade-off that counts as a light changed by hand."""
+        p = self.presence
+        if p and p.state == "fading_off" and entity_id in p.lamp_snapshot:
+            self._touched(entity_id)
+
+    def _touched(self, entity_id: str) -> None:
+        """A light or lamp was changed by hand during the fade-off. Others changed with it are gathered for two seconds;
+        then the fade-off stops (see `_presence_hand_return`)."""
+        p = self.presence
+        assert p
+        if entity_id in p.touched:
+            return
+        p.touched.append(entity_id)
+        if not p.touched_at:
+            p.touched_at = self.now().isoformat()
+            with contextlib.suppress(RuntimeError):
+                asyncio.get_running_loop().call_later(2.2, self.wake)
+        self._persist_runtime()
 
     # ------------------------------------------------------------------ away mode
     def _away_setup(self, s: Settings) -> tuple[AwayConfig | None, Template | None, str | None]:
