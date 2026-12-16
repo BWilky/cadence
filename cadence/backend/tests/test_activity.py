@@ -15,7 +15,7 @@ from cadence.models import Chapter, ChapterStart, Template, Variant, VariantCond
 from .test_away import SENSOR as AWAY_SENSOR
 from .test_away import _setup as away_setup
 from .test_engine import _configure, _freeze, _hold_template
-from .test_presence import SENSOR, _setup
+from .test_presence import OFF_LED, SENSOR, _setup
 
 TZ = ZoneInfo("America/Vancouver")
 
@@ -224,7 +224,7 @@ async def test_entering_a_chapter_with_a_fade_sets_a_transition(engine, fake_ha)
     assert until - since == timedelta(minutes=20)
     assert tr["since"] == (LOBBY_DAY + timedelta(seconds=5)).isoformat(timespec="seconds")
     assert not any(e["type"] == "fade" for e in engine.last_status.events)
-    assert engine.store.get(KIND_RUNTIME, "state")["transition"] == tr  # a restart keeps it
+    assert engine.store.get(KIND_RUNTIME, "state")["transition"] == tr  # saved with the runtime state
 
 
 @pytest.mark.parametrize("why", ["dry run", "no Lutron Scene Fade", "Lutron fade setting off"])
@@ -254,6 +254,37 @@ async def test_transition_clears_when_it_ends_and_when_a_hold_starts(engine, fak
     await engine.tick()
     assert engine.last_status.transition is None
     assert engine.store.get(KIND_RUNTIME, "state")["transition"] is None
+
+
+async def test_transition_clears_when_everything_is_switched_off_by_hand(engine, fake_ha):
+    _setup(engine, fake_ha, led="off", sensor="on")  # someone is there at 09:00: the look fades in over 20 min
+    nine = engine.now()
+    await engine.tick()
+    assert engine.last_status.transition["what"] == "chapter"
+    _freeze(engine, nine + timedelta(minutes=1))
+    await engine.tick()  # the lights are on
+    # Mid-fade, everything on the off button is switched off and nobody is on the sensors. Set, not fired: the
+    # tick finds the LED lit without the state event (a fired one would also start a hold, which clears it too).
+    fake_ha.set(SENSOR, "off")
+    fake_ha.set(OFF_LED, "on")
+    _freeze(engine, nine + timedelta(minutes=2))
+    await engine.tick()
+    assert kinds(engine)[-1] == ("empty", "empty") and engine.last_status.events[-1]["by_hand"] is True
+    assert engine.last_status.transition is None
+    assert engine.store.get(KIND_RUNTIME, "state")["transition"] is None
+
+
+@pytest.mark.parametrize("up", [True, False])
+async def test_transition_clears_when_home_assistant_reconnects(engine, fake_ha, up):
+    await _into_lobby_day(engine, fake_ha)
+    assert engine.last_status.transition is not None
+    engine._on_connection(up)  # Cadence forgets the fades it was tracking
+    assert engine.transition is None
+    assert engine.store.get(KIND_RUNTIME, "state")["transition"] is None
+    if up:
+        _freeze(engine, LOBBY_DAY + timedelta(minutes=5))  # mid-fade
+        await engine.tick()
+        assert engine.last_status.transition is None
 
 
 async def test_pickup_is_not_a_transition(engine, fake_ha):

@@ -288,6 +288,9 @@ class Engine:
     def _on_connection(self, up: bool) -> None:
         self.publisher.reset()  # state-only entities vanish when Home Assistant restarts: post them again
         self.exec.forget_lutron_fades()
+        if self.transition:  # its fade is forgotten with the rest (at start-up too: no fade is tracked across a restart)
+            self.transition = None
+            self._persist_runtime()
         if up:
             cfg = self.ha.config or {}
             tzname = cfg.get("time_zone") or "UTC"
@@ -1881,6 +1884,7 @@ class Engine:
         p.state, p.since = "empty", now.isoformat()
         p.by_hand, p.fade_ends, p.snapshot, p.touched, p.touched_at = False, None, {}, [], None
         p.led_confirmed = bool(off_led and self.ha.is_on(off_led))
+        self.transition = None  # the lights are off, by the off scene or by hand: no fade of the look is left
         if self.hold.active:
             self.release_hold("released: the building is empty", "empty")
         self._log("info", "presence", "Empty · lights off")
@@ -1956,7 +1960,6 @@ class Engine:
         p = self.presence
         if p and p.state == "fading_off":
             await self._stop_off_fade()
-            self.transition = None
         self.presence = None
         self._presence_hold_pending = None
         self._log("info", "presence", f"Run only when occupied stopped: {why}")
