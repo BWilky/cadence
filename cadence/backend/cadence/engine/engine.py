@@ -112,6 +112,9 @@ class Engine:
         self._music_heard: dict[tuple[str, str], int] = {}  # (chapter key, action) -> the try last heard from
         # Run only when occupied: where the building is (empty / in use / fading off). None while the mode is off.
         self.presence: PresenceRuntime | None = PresenceRuntime(**rt["presence"]) if rt.get("presence") else None
+        # A slow fade of a minute or more under way: {since, until, what, label}. Set when it starts, cleared when
+        # it is cancelled or its end has passed; nothing in it ticks.
+        self.transition: dict | None = rt.get("transition")
         self._presence_members: set[str] = set()
         self._presence_warned: str | None = None
         self._presence_hold_pending: str | None = None
@@ -128,6 +131,7 @@ class Engine:
         self._journal_saved = self.journal.dump()
         self._first_tick = True  # the next tick is the first since start-up
         self._sensor_back: dict[str, datetime] = {}  # sensor -> when it came back, while the journal still has it down
+        self._started_by: dict[str, str] = {}  # chapter id -> what started it this tick, for its `chapter` event
         self.active_hold: dict | None = None
         self.motion_last_on: dict[str, float] = {}
         self.expected_leds: dict[str, tuple[str, float]] = {}  # led -> (state, grace_until_ts)
@@ -176,6 +180,7 @@ class Engine:
                 "music_failed": self.music_failed,
                 "presence": self.presence.model_dump() if self.presence else None,
                 "away": self.away.model_dump() if self.away else None,
+                "transition": self.transition,
             },
         )
         self._presence_saved = self.presence.last_activity if self.presence else None
@@ -244,12 +249,14 @@ class Engine:
         away = self.away is not None
         if not self._first_tick:
             if current and chapter != m.get("chapter"):
-                self._event("chapter", id=current.chapter_id, name=current.name, color=current.color)
+                by = self._started_by.get(current.chapter_id)
+                self._event("chapter", id=current.chapter_id, name=current.name, color=current.color, by=by)
             if tmpl and template != m.get("template") and not (away or m.get("away") or new_day):
                 self._event("template", name=tmpl.name)
             if "auto" in m and auto_active != m["auto"]:
                 self._event("auto", on=auto_active, why=auto_reason)
         m.update(chapter=chapter, template=template, auto=auto_active, away=away)
+        self._started_by = {}
 
     # ------------------------------------------------------------------ config access
     def settings(self) -> Settings:
@@ -444,6 +451,7 @@ class Engine:
         self.hold = ManualHold(active=True, since=now.isoformat(), until=until, reason=reason)
         self.exec.cancel_all_fades()
         self.exec.stop_lutron_fades_soon()
+        self.transition = None
         self._persist_runtime()
         self._log("warning", "override", f"Manual change detected: {reason}. Holding until {until or 'next chapter'}.")
         self._event("hold", reason=reason, until=datetime.fromisoformat(until).isoformat(timespec="seconds") if until else None)
@@ -860,10 +868,20 @@ class Engine:
                 fired = True
                 what = ch.start.kind if ch.start.kind != "sensor" else f"{self._sensor_label(ch.start.entity_id, s)} → {ch.start.to_state}"
                 self._log("info", "chapter", f"'{r.name}' triggered by {what}" + ("" if cond else " (hard start reached)"))
+                self._started_by[r.chapter_id] = self._start_cause(ch, s) if cond else "hard start"
         if fired:
             self._prune_runtime(day)
             self._persist_runtime()
         return fired
+
+    def _start_cause(self, ch: Chapter, s: Settings) -> str:
+        """What started a conditional chapter, for the day journal: the start sensor by name, or motion / asleep."""
+        if ch.start.kind != "sensor":
+            return ch.start.kind
+        eid = ch.start.entity_id
+        if eid and not eid.startswith("group:"):
+            return str(self.ha.attr(eid, "friendly_name") or eid)
+        return self._sensor_label(eid, s) or "sensor"
 
     def _prune_runtime(self, day: date) -> None:
         keep = {day.isoformat(), add_days(day, -1).isoformat()}
@@ -938,6 +956,10 @@ class Engine:
             if (end is None or now < end)
             else f"'{ch.name}' hold reached its hard end",
         )
+        if self.active_hold and self.active_hold["chapter_id"] == ch.id:
+            # Only a hold that was holding is released: one whose sensor was clear when the next chapter came due
+            # never held anything back.
+            self._event("chapter_hold_released", name=ch.name, why="sensor_cleared" if (end is None or now < end) else "hard_end")
         return False, release, end
 
     def _apply_holds(
@@ -1258,6 +1280,10 @@ class Engine:
         self.last_status.chapter_hold = self.active_hold
         self.last_status.presence = self._presence_status(pcfg, s, now) if presence else None
         self.last_status.away = self._away_status(s, now, day)
+        if self.transition and now >= datetime.fromisoformat(self.transition["until"]):
+            self.transition = None
+            self._persist_runtime()
+        self.last_status.transition = self.transition
         # The day starts with an event, and so does every start-up.
         self.journal.settle(now, self._band(auto_active, current), force=self._first_tick or not self.journal.events)
         self._first_tick = False
@@ -1386,6 +1412,13 @@ class Engine:
                 "dry_run": self.is_dry_run(),
             },
         )
+        if manual:
+            self._event("applied", name=chapter.name, variant=variant.label if variant else None)
+        elif not entering_chapter:
+            # The chapter is the one already applied (else it would be an entry): its applied variant is the one left.
+            was = (self.applied or {}).get("variant_key")
+            left = next((v.label for v in chapter.variants if v.key == was), None)
+            self._event("variant", **{"from": left, "to": variant.label if variant else None})  # `from` is a keyword
         s = self.settings()
         new_leds: set[str] = set()
         # A look applied by hand should be there at once; the schedule's own changes take the chapter's fade.
@@ -1411,6 +1444,23 @@ class Engine:
             )
             new_leds.update(leds)
         self._expect_leds(new_leds, until)
+        # A slow fade is under way only when the Lutron Scene Fade integration took one on: not in a dry run, nor
+        # when every scene fired directly (the integration is missing, or the lights were already there).
+        self.transition = None
+        if fade_seconds >= MIN_LUTRON_FADE_S and self.exec.lutron_fades:
+            since = self.now().replace(microsecond=0)
+            if fade_seconds_override is not None:
+                what = "template"
+            elif manual or quick:
+                what = "other"
+            else:
+                what = "chapter" if entering_chapter else "variant"
+            self.transition = {
+                "since": since.isoformat(),
+                "until": (since + timedelta(seconds=fade_seconds)).isoformat(timespec="seconds"),
+                "what": what,
+                "label": variant.label if what == "variant" and variant else chapter.name,
+            }
         music_ran = not skip_music and (entering_chapter or not chapter.music_only_on_entry) and any(c.music for c in chosen)
         playing = [c.id for c in chosen] if music_ran else self._playing()
         self.applied = {
@@ -1761,6 +1811,7 @@ class Engine:
         p = self.presence
         assert p
         await self.exec.stop_lutron_fades()
+        self.transition = None  # the look's own fade stops here, and the fade-off is not a transition
         seconds = cfg.fade_off_minutes * 60
         snapshot: dict[str, int | str] = {}
         pressed = []
@@ -1905,6 +1956,7 @@ class Engine:
         p = self.presence
         if p and p.state == "fading_off":
             await self._stop_off_fade()
+            self.transition = None
         self.presence = None
         self._presence_hold_pending = None
         self._log("info", "presence", f"Run only when occupied stopped: {why}")
@@ -2295,6 +2347,9 @@ class Engine:
         """Fire one Cadence Scene right now, outside the schedule (respects dry run)."""
         self._log("info", "scene", f"Test: firing '{scene.name}'", {"scene_id": scene.id, "dry_run": self.is_dry_run()})
         await self.exec.stop_lutron_fades()
+        if self.transition:
+            self.transition = None
+            self._persist_runtime()
         leds = await self.exec.apply_scene(scene, entering_chapter=True, music_only_on_entry=False)
         until = time.time() + self.settings().override_grace_seconds
         for led in leds:

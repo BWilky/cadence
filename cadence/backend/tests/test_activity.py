@@ -6,13 +6,15 @@ import time
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
+import pytest
+
 from cadence.config import Options
-from cadence.engine.engine import KIND_TEMPLATE, Engine
-from cadence.models import Template
+from cadence.engine.engine import KIND_RUNTIME, KIND_TEMPLATE, Engine
+from cadence.models import Chapter, ChapterStart, Template, Variant, VariantCondition
 
 from .test_away import SENSOR as AWAY_SENSOR
 from .test_away import _setup as away_setup
-from .test_engine import _configure, _freeze
+from .test_engine import _configure, _freeze, _hold_template
 from .test_presence import SENSOR, _setup
 
 TZ = ZoneInfo("America/Vancouver")
@@ -153,3 +155,223 @@ async def test_flapping_away_sensor_is_one_down_then_one_back_when_steady(engine
     await engine.tick()
     assert engine.away is not None
     await _flap_then_steady(engine, fake_ha, AWAY_SENSOR, "away", "off")
+
+
+# ----------------------------------------------------------------------------- transitions, variants, manual apply
+LIGHTS = ["light.bar", "light.lounge"]
+EIGHT = datetime(2026, 9, 22, 8, 0, tzinfo=TZ)
+LOBBY_DAY = datetime(2026, 9, 22, 8, 30, tzinfo=TZ)  # the second chapter's start
+
+
+def _fade_day(engine, fake_ha, lux: str = "500"):
+    """Early (00:00, no fade), Lobby Day (08:30, a 20 min fade, sunny or cloudy), Evening (18:30). Every look but
+    Early's is a Lutron keypad scene, so the Lutron Scene Fade integration fades it."""
+    _configure(engine, fake_ha)
+    t = Template(
+        id="standard_day",
+        name="Fade day",
+        chapters=[
+            Chapter(
+                id="early",
+                name="Early",
+                start=ChapterStart(kind="clock", time="00:00"),
+                variants=[Variant(key="q", label="Quiet", scene_ids=["nightlight_quiet"])],
+            ),
+            Chapter(
+                id="lobby_day",
+                name="Lobby Day",
+                start=ChapterStart(kind="clock", time="08:30"),
+                fade_minutes=20,
+                variants=[
+                    Variant(key="sunny", label="Sunny", when=VariantCondition(sky=["sunny"]), scene_ids=["day_sunny"]),
+                    Variant(key="cloudy", label="Cloudy", scene_ids=["day_cloudy"]),
+                ],
+            ),
+            Chapter(
+                id="evening",
+                name="Evening",
+                start=ChapterStart(kind="clock", time="18:30"),
+                fade_minutes=20,
+                variants=[Variant(key="dark", label="Dark", scene_ids=["evening_dark"])],
+            ),
+        ],
+    )
+    engine.store.put(KIND_TEMPLATE, "standard_day", t.model_dump())
+    s = engine.settings()
+    s.lutron_fade = True
+    s.sky.min_dwell_minutes = 0
+    engine.save_settings(s)
+    fake_ha.set("sensor.lux", lux, device_class="illuminance")
+    fake_ha.lutron_scenes = {"scene.day_sunny": LIGHTS, "scene.day_cloudy": LIGHTS, "scene.evening": LIGHTS}
+
+
+async def _into_lobby_day(engine, fake_ha, lux: str = "500"):
+    """Early runs at 08:00; Lobby Day starts at 08:30 and the tick 5 s later fades into it."""
+    _fade_day(engine, fake_ha, lux)
+    _freeze(engine, EIGHT)
+    await engine.tick()
+    assert engine.last_status.transition is None  # Early has no fade
+    _freeze(engine, LOBBY_DAY + timedelta(seconds=5))
+    await engine.tick()
+
+
+async def test_entering_a_chapter_with_a_fade_sets_a_transition(engine, fake_ha):
+    await _into_lobby_day(engine, fake_ha)
+    tr = engine.last_status.transition
+    assert tr is not None
+    assert (tr["what"], tr["label"]) == ("chapter", "Lobby Day")
+    since, until = datetime.fromisoformat(tr["since"]), datetime.fromisoformat(tr["until"])
+    assert until - since == timedelta(minutes=20)
+    assert tr["since"] == (LOBBY_DAY + timedelta(seconds=5)).isoformat(timespec="seconds")
+    assert not any(e["type"] == "fade" for e in engine.last_status.events)
+    assert engine.store.get(KIND_RUNTIME, "state")["transition"] == tr  # a restart keeps it
+
+
+@pytest.mark.parametrize("why", ["dry run", "no Lutron Scene Fade", "Lutron fade setting off"])
+async def test_no_transition_when_nothing_fades_slowly(engine, fake_ha, why):
+    _fade_day(engine, fake_ha)
+    s = engine.settings()
+    s.dry_run = why == "dry run"
+    s.lutron_fade = why != "Lutron fade setting off"
+    engine.save_settings(s)
+    if why == "no Lutron Scene Fade":
+        fake_ha.lutron_scenes = {}  # every scene fires at once
+    _freeze(engine, LOBBY_DAY + timedelta(seconds=5))
+    await engine.tick()
+    assert engine.last_status.chapter["name"] == "Lobby Day"
+    assert engine.last_status.transition is None
+
+
+@pytest.mark.parametrize("ending", ["its end passes", "a hold starts"])
+async def test_transition_clears_when_it_ends_and_when_a_hold_starts(engine, fake_ha, ending):
+    await _into_lobby_day(engine, fake_ha)
+    assert engine.last_status.transition is not None
+    if ending == "its end passes":
+        _freeze(engine, LOBBY_DAY + timedelta(minutes=21))
+    else:
+        _freeze(engine, LOBBY_DAY + timedelta(minutes=5))  # mid-fade
+        engine._begin_hold("switch.led_day_sunny turned off by hand")
+    await engine.tick()
+    assert engine.last_status.transition is None
+    assert engine.store.get(KIND_RUNTIME, "state")["transition"] is None
+
+
+async def test_pickup_is_not_a_transition(engine, fake_ha):
+    # Someone is there at 09:00: the look fades in over 20 min. They leave; a 5 min quiet time runs out mid-fade.
+    _setup(engine, fake_ha, led="off", sensor="on", timeouts=[{"start": "00:00", "minutes": 5}])
+    nine = engine.now()
+    await engine.tick()
+    assert engine.last_status.transition["what"] == "chapter"
+    await fake_ha.fire(SENSOR, "off")
+    _freeze(engine, nine + timedelta(minutes=6))
+    await engine.tick()
+    assert kinds(engine)[-1] == ("fading_off", "fading")
+    assert engine.last_status.transition is None  # the fade-off is not a transition, and it stops the one running
+    _freeze(engine, nine + timedelta(minutes=17))
+    await engine.tick()
+    assert engine.presence.state == "empty"
+    await fake_ha.fire(SENSOR, "on")  # an arrival in the empty building
+    await engine.tick()
+    assert kinds(engine)[-1] == ("lights_on", "lit")
+    assert engine.last_status.transition is None
+
+
+async def test_variant_change_names_both_labels(engine, fake_ha):
+    await _into_lobby_day(engine, fake_ha, lux="100")
+    assert engine.last_status.variant["key"] == "cloudy"
+    fake_ha.set("sensor.lux", "500", device_class="illuminance")
+    _freeze(engine, LOBBY_DAY + timedelta(minutes=30))
+    await engine.tick()
+    assert engine.last_status.variant["key"] == "sunny"
+    e = engine.last_status.events[-1]
+    assert (e["type"], e["from"], e["to"]) == ("variant", "Cloudy", "Sunny")
+    tr = engine.last_status.transition
+    assert (tr["what"], tr["label"]) == ("variant", "Sunny")
+
+
+async def test_manual_apply_is_an_applied_event(engine, fake_ha):
+    await _into_lobby_day(engine, fake_ha)
+    assert engine.last_status.transition is not None
+    nxt = engine.last_status.next_chapter
+    assert await engine.handle_command({"command": "apply", "chapter_id": nxt["id"]})
+    assert engine.transition is None  # a look applied by hand comes up at once
+    await engine.tick()  # settles the event (and, as before this change, brings the clock's chapter back)
+    applied = [e for e in engine.last_status.events if e["type"] == "applied"]
+    assert len(applied) == 1
+    assert (applied[0]["name"], applied[0]["variant"]) == (nxt["name"], "Dark")
+
+
+def _sensor_day(engine, fake_ha):
+    """Nightlight from 00:00, then Coffee Bar when the Kitchen sensor turns on (06:00 at the earliest, 06:45 at the latest)."""
+    _configure(engine, fake_ha)
+    t = Template(
+        id="standard_day",
+        name="Sensor day",
+        chapters=[
+            Chapter(
+                id="night",
+                name="Nightlight",
+                start=ChapterStart(kind="clock", time="00:00"),
+                variants=[Variant(key="q", label="Quiet", scene_ids=["nightlight_quiet"])],
+            ),
+            Chapter(
+                id="coffee",
+                name="Coffee Bar",
+                start=ChapterStart(kind="sensor", entity_id="binary_sensor.occ", to_state="on", earliest="06:00", latest="06:45"),
+                variants=[Variant(key="l", label="Light", scene_ids=["day_sunny"])],
+            ),
+        ],
+    )
+    engine.store.put(KIND_TEMPLATE, "standard_day", t.model_dump())
+    fake_ha.set("binary_sensor.occ", "off", _age_s=3600, friendly_name="Kitchen Occupancy")
+
+
+async def test_conditional_chapter_says_what_started_it(engine, fake_ha):
+    _sensor_day(engine, fake_ha)
+    _freeze(engine, datetime(2026, 9, 22, 6, 10, tzinfo=TZ))
+    await engine.tick()
+    fake_ha.set("binary_sensor.occ", "on", friendly_name="Kitchen Occupancy")
+    _freeze(engine, datetime(2026, 9, 22, 6, 20, tzinfo=TZ))
+    await engine.tick()
+    e = next(e for e in engine.last_status.events if e["type"] == "chapter")
+    assert (e["name"], e["by"]) == ("Coffee Bar", "Kitchen Occupancy")
+
+
+async def test_conditional_chapter_at_its_hard_start_says_so(engine, fake_ha):
+    _sensor_day(engine, fake_ha)
+    _freeze(engine, datetime(2026, 9, 22, 6, 10, tzinfo=TZ))
+    await engine.tick()
+    _freeze(engine, datetime(2026, 9, 22, 6, 50, tzinfo=TZ))  # the sensor never turned on
+    await engine.tick()
+    e = next(e for e in engine.last_status.events if e["type"] == "chapter")
+    assert (e["name"], e["by"]) == ("Coffee Bar", "hard start")
+    _freeze(engine, datetime(2026, 9, 22, 6, 51, tzinfo=TZ))
+    await engine.tick()
+    assert [e.get("by") for e in engine.last_status.events if e["type"] == "chapter"] == ["hard start"]
+
+
+async def test_chapter_hold_release_is_an_event(engine, fake_ha):
+    _configure(engine, fake_ha)
+    _hold_template(engine)
+    fake_ha.set("binary_sensor.lounge", "on")
+    _freeze(engine, datetime(2026, 9, 22, 22, 30, tzinfo=TZ))
+    await engine.tick()
+    fake_ha.set("binary_sensor.lounge", "off")  # the lounge empties: Wind down may start
+    _freeze(engine, datetime(2026, 9, 22, 22, 40, tzinfo=TZ))
+    await engine.tick()
+    await engine.tick()
+    released = [e for e in engine.last_status.events if e["type"] == "chapter_hold_released"]
+    assert [(e["name"], e["why"]) for e in released] == [("Late Night Crowd", "sensor_cleared")]
+
+
+async def test_chapter_hold_reaching_its_hard_end_is_an_event(engine, fake_ha):
+    _configure(engine, fake_ha)
+    _hold_template(engine)
+    fake_ha.set("binary_sensor.lounge", "on")
+    fake_ha.set("sun.sun", "below_horizon", elevation=-30.0)
+    _freeze(engine, datetime(2026, 9, 23, 0, 30, tzinfo=TZ))
+    await engine.tick()
+    _freeze(engine, datetime(2026, 9, 23, 1, 35, tzinfo=TZ))  # still occupied, past the 01:30 hard end
+    await engine.tick()
+    released = [e for e in engine.last_status.events if e["type"] == "chapter_hold_released"]
+    assert [(e["name"], e["why"]) for e in released] == [("Late Night Crowd", "hard_end")]
