@@ -1842,7 +1842,9 @@ class Engine:
     async def handle_command(self, data: dict, context: dict | None = None) -> bool:
         cmd = str(data.get("command") or "").strip().lower()
         who = (context or {}).get("user_id")
-        named = _named_storyline(data)
+        # Called directly, the caller has already chosen this engine: no storyline named means this one. (The event from
+        # Home Assistant is routed by `_on_command`, where none named means main.)
+        named = str(data.get("storyline") or "").strip() or self.storyline
         try:
             if named != self.storyline:  # never acted on here: only the storyline's own engine acts on it
                 ok = False

@@ -161,6 +161,15 @@ async def test_a_command_for_an_unknown_storyline_is_answered_by_main(engine, st
     assert engine.auto_override == "none" and ext.auto_override == "none" and ext.last_command is None
 
 
+async def test_a_direct_command_with_no_storyline_is_for_that_engine(engine, store, fake_ha, tmp_path):
+    ext = _storyline(store, fake_ha, tmp_path)
+    assert await ext.handle_command({"command": "auto", "mode": "off"}, {}) is True
+    assert ext.auto_override == "off" and engine.auto_override == "none"
+    assert ext.last_command["ok"] is True
+    assert await ext.handle_command({"command": "auto", "mode": "on", "storyline": "main"}, {}) is False
+    assert ext.auto_override == "off"
+
+
 async def test_the_mirror_keeps_every_storylines_lamp_scenes(engine, store, fake_ha, tmp_path):
     ext = _storyline(store, fake_ha, tmp_path)
     # main has lamp group 'm_lamps' and lamp scene 'm_glow'; ext has 'x_lamps' and 'x_glow' (saved through each engine).
