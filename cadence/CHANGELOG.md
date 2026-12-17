@@ -31,7 +31,8 @@
   one **Add music** menu replaces the three buttons. A chapter variant shows only the scenes it
   activates and the conditions that are set, each with a menu to add more. *Run only when occupied*
   folds to a line saying what it does. Moving and removing a chapter sit in a menu on its row.
-  Colours are one dot that opens the palette and takes any hex colour. Longer explanations wait
+  Colours are one dot that opens the palette and takes any hex colour, and the tone sliders show
+  the tones they pick, warm to white. Longer explanations wait
   behind a small "i". The list on the left stays in view beside a long editor.
 - `transition` on `sensor.cadence_status` is also set while only a lamp fade runs.
 - For a building that adds no lamps, nothing changes: existing scenes load as they are, and there is
