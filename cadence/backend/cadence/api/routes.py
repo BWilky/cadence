@@ -5,10 +5,10 @@ from __future__ import annotations
 from datetime import date, timedelta
 
 from fastapi import APIRouter, HTTPException, Query, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from ..engine.engine import KIND_LAMP_SCENE, KIND_PLAN, KIND_SCENE, KIND_TEMPLATE, Engine
-from ..models import CadenceScene, DayPlan, Settings, Template, TemplateRule
+from ..models import CadenceScene, DayPlan, Settings, SkyConfig, Template, TemplateRule
 from ..seed import available_seeds, load_seed
 
 
@@ -94,7 +94,15 @@ def build_router(engine: Engine) -> APIRouter:
 
     @r.put("/settings")
     async def put_settings(s: Settings) -> Settings:
-        dropped = {lv.key for lv in engine.settings().sky.levels} - {lv.key for lv in s.sky.levels}
+        stored = engine.settings()
+        if "levels" not in s.sky.model_fields_set:
+            # A page from before light levels (0.11, still open in a browser) sends the old thresholds and no levels:
+            # what it does not know of the sky is kept as stored, rather than reset to the defaults.
+            try:
+                s.sky = SkyConfig(**{**stored.sky.model_dump(), **s.sky.model_dump(include=s.sky.model_fields_set)})
+            except ValidationError as exc:
+                raise HTTPException(422, str(exc)) from exc
+        dropped = {lv.key for lv in stored.sky.levels} - {lv.key for lv in s.sky.levels}
         if dropped:
             # A chapter's look names its light level by key; a removed key would leave it never matching.
             used = _chapters_using_levels(store, dropped)

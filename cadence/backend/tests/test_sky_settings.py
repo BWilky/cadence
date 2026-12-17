@@ -1,7 +1,8 @@
 import pytest
 
 from cadence.migrate import migrate_settings
-from cadence.models import Settings, SkyConfig
+from cadence.models import Settings, SkyConfig, SkyLevel
+from cadence.seed import load_seed
 
 
 def test_defaults():
@@ -66,6 +67,49 @@ def test_migration_never_yields_overlapping_bands(store):
     assert lv[1].low < lv[1].high <= lv[2].low < lv[2].high
 
 
+def _owner_levels() -> list[SkyLevel]:
+    return [
+        SkyLevel(key="dark", name="Dark"),
+        SkyLevel(key="overcast", name="Overcast", low=10, high=90, slide=True),
+        SkyLevel(key="level_3", name="Bright overcast", low=150, high=250),
+        SkyLevel(key="sunny", name="Sunny", low=300, high=500),
+    ]
+
+
+def _stored_at_schema_1(store, **sky) -> None:
+    """Settings of today's shape, marked as version 1: a 0.11 page still open saved them, or a file was put back."""
+    s = Settings()
+    s.sky.levels = _owner_levels()
+    s.sky.no_sensor_level = "overcast"
+    raw = s.model_dump()
+    raw["schema_version"] = 1
+    raw["sky"].update(sky)
+    store.put("settings", "main", raw)
+
+
+def test_migration_run_again_keeps_the_owner_s_levels(store):
+    _stored_at_schema_1(store, dark_lux=30, sunny_lux=400)
+    migrate_settings(store)  # the engine runs this at every start
+    s = Settings(**store.get("settings", "main"))
+    assert [lv.key for lv in s.sky.levels] == ["dark", "overcast", "level_3", "sunny"]
+    assert (s.schema_version, s.sky.no_sensor_level) == (2, "overcast")
+
+
+@pytest.mark.parametrize("bad", [None, 0, -5, "", "lots", True, [30], {"lux": 30}, "nan", "inf"])
+def test_a_threshold_that_is_no_use_gives_its_band_the_default(store, bad):
+    store.put("settings", "main", {"schema_version": 1, "sky": {"dark_lux": bad, "sunny_lux": bad}})
+    migrate_settings(store)
+    lv = Settings(**store.get("settings", "main")).sky.levels
+    assert [(x.low, x.high) for x in lv[1:]] == [(10, 90), (300, 500)]
+
+
+def test_one_threshold_that_is_no_use_leaves_the_other(store):
+    store.put("settings", "main", {"schema_version": 1, "sky": {"dark_lux": -1, "sunny_lux": "800"}})
+    migrate_settings(store)
+    lv = Settings(**store.get("settings", "main")).sky.levels
+    assert [(x.low, x.high) for x in lv[1:]] == [(10, 90), (600, 1000)]
+
+
 # ----------------------------------------------------------------------------- removing a level in use
 def _client(engine):
     from fastapi import FastAPI
@@ -121,3 +165,50 @@ def test_a_day_plans_own_chapters_count_too(engine):
     engine.store.put(KIND_PLAN, "2026-12-20", {"date": "2026-12-20", "chapters": [own]})
     r = _client(engine).put("/api/settings", json=_without(engine, "sunny"))
     assert r.status_code == 409 and "Garden party" in r.json()["detail"]
+
+
+# ----------------------------------------------------------------------------- what is written is today's shape
+def _0_11_body(engine) -> dict:
+    """What a 0.11 page still open in a browser sends: schema 1, the old thresholds, no levels."""
+    body = engine.settings().model_dump()
+    body["schema_version"] = 1
+    for k in ("levels", "smooth_minutes", "min_stay_minutes", "quiet_end_minutes", "no_sensor_level", "light_elevation", "window_elevation"):
+        body["sky"].pop(k)
+    body["sky"].update(dark_lux=30, sunny_lux=400, hysteresis_pct=15, min_dwell_minutes=10)
+    return body
+
+
+def test_settings_are_stored_at_the_current_schema_whatever_the_body_says(engine):
+    body = engine.settings().model_dump()
+    body["schema_version"] = 1
+    r = _client(engine).put("/api/settings", json=body)
+    assert r.status_code == 200 and r.json()["schema_version"] == 2
+    assert engine.store.get("settings", "main")["schema_version"] == 2
+
+
+def test_a_0_11_page_saving_keeps_the_light_levels(engine):
+    s = engine.settings()
+    s.sky.levels = _owner_levels()
+    s.sky.no_sensor_level = "overcast"
+    s.sky.smooth_minutes = 20
+    engine.save_settings(s)
+    body = _0_11_body(engine)
+    body["sky"]["lux_entity"] = "sensor.porch_lux"  # what the old page does know is taken
+    r = _client(engine).put("/api/settings", json=body)
+    assert r.status_code == 200
+    stored = engine.store.get("settings", "main")
+    assert stored["schema_version"] == 2
+    assert [lv["key"] for lv in stored["sky"]["levels"]] == ["dark", "overcast", "level_3", "sunny"]
+    assert (stored["sky"]["no_sensor_level"], stored["sky"]["smooth_minutes"], stored["sky"]["lux_entity"]) == ("overcast", 20, "sensor.porch_lux")
+
+
+def test_save_settings_and_a_seed_import_write_the_current_schema(engine):
+    s = engine.settings()
+    s.schema_version = 1
+    engine.save_settings(s)
+    assert engine.store.get("settings", "main")["schema_version"] == 2
+    raw = engine.store.get("settings", "main")
+    raw["schema_version"] = 1
+    engine.store.put("settings", "main", raw)
+    load_seed(engine.store, "starter")
+    assert engine.store.get("settings", "main")["schema_version"] == 2

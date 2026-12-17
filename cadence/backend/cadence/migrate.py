@@ -5,11 +5,15 @@ guest-day and a vacant-day template. Those become template rules; the vacant-day
 the default (what runs when no rule matches).
 
 Version 1 → 2: the sky's fixed dark / sunny lux thresholds become an ordered list of light levels with bands.
+
+Every step is safe to run again on a document it has already changed, and never raises for a stored value: a
+settings file put back from before an upgrade must not wipe what was set since, nor stop the add-on starting.
 """
 
 from __future__ import annotations
 
 import logging
+import math
 
 from .models import RuleCondition, Settings, TemplateRule
 from .store import Store
@@ -73,13 +77,29 @@ def _v0_to_v1(raw: dict) -> dict:
     return out
 
 
+def _lux(v: object, default: float) -> float:
+    """An old threshold as a positive number of lux; missing, zero, negative or not a number is the default."""
+    if isinstance(v, bool) or not isinstance(v, (int, float, str)):
+        return default
+    try:
+        x = float(v)
+    except ValueError:
+        return default
+    return x if math.isfinite(x) and x > 0 else default
+
+
 def _v1_to_v2(raw: dict) -> dict:
     out = dict(raw)
     sky = dict(out.get("sky") or {})
-    dark_lux = float(sky.pop("dark_lux", None) or 30.0)
-    sunny_lux = float(sky.pop("sunny_lux", None) or 400.0)
+    dark_lux = _lux(sky.pop("dark_lux", None), 30.0)
+    sunny_lux = _lux(sky.pop("sunny_lux", None), 400.0)
     for gone in ("hysteresis_pct", "min_dwell_minutes"):
         sky.pop(gone, None)
+    if sky.get("levels"):
+        # Levels already there: this ran before, and the document came back marked as version 1 (an older page still
+        # open, a settings file put back). They are the owner's, and stay as they are.
+        out["sky"] = sky
+        return out
     # The old single thresholds become bands around them: the cloudy band spans a third to three times the dark
     # threshold, the sunny band a quarter either side of the sunny one. Bands never overlap.
     c_low, c_high = dark_lux / 3, dark_lux * 3

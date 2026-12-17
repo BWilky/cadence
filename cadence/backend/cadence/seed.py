@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 from importlib import resources
 
+from .migrate import CURRENT
 from .models import CadenceScene, Settings, Template
 from .store import Store
 
@@ -54,6 +55,7 @@ def load_seed(store: Store, name: str, *, replace: bool = False) -> dict:
     if "default_template_id" not in merged and templates:
         merged["default_template_id"] = templates[0].id
     s = Settings(**merged)
+    s.schema_version = CURRENT  # what is written is in today's shape, whatever the seed or the stored copy said
     store.put(KIND_SETTINGS, "main", s.model_dump())
     return {"seed": name, **added, "default_template_id": s.default_template_id}
 

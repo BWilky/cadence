@@ -20,6 +20,7 @@ from zoneinfo import ZoneInfo
 from .. import __version__
 from ..config import Options
 from ..ha.client import HAClient
+from ..migrate import CURRENT as SETTINGS_SCHEMA
 from ..migrate import migrate_settings
 from ..models import (
     AwayConfig,
@@ -350,6 +351,9 @@ class Engine:
         return Settings(**raw) if raw else Settings()
 
     def save_settings(self, s: Settings) -> None:
+        # Settings are always written in today's shape: a body still marked with an older schema_version (a page left
+        # open from before an upgrade) would otherwise have the migration run over it again at the next start.
+        s.schema_version = SETTINGS_SCHEMA
         self.store.put(KIND_SETTINGS, "main", s.model_dump())
         self.sky.cfg = s.sky
         self.wake()
