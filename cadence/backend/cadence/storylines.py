@@ -1,0 +1,140 @@
+"""A per-storyline view of the document store.
+
+Each storyline (a building's day of chapters) gets a ``StorylineStore`` that shows only its own
+documents. For ``main`` the view is the plain store: same keys, nothing added to any document.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from pydantic import ValidationError
+
+from .models import STORYLINE_FIELDS, Storyline
+from .store import Store
+
+MAIN = "main"
+KIND_STORYLINE = "storyline"
+
+_TAGGED = {"scene", "template", "lamp_group", "lamp_scene"}  # documents carrying a storyline_id
+_KEYED = {"plan", "runtime"}  # documents kept under a kind of their own per storyline
+
+
+class StorylineConflict(Exception):
+    """An id is already held by another storyline's document."""
+
+    def __init__(self, kind: str, id_: str, owner: str) -> None:
+        super().__init__(f"{kind} {id_!r} belongs to storyline {owner!r}")
+        self.kind = kind
+        self.id = id_
+        self.owner = owner
+
+
+def _owner(doc: dict) -> str:
+    return doc.get("storyline_id") or MAIN
+
+
+class StorylineStore:
+    """The ``Store`` methods, seen from one storyline."""
+
+    def __init__(self, base: Store, storyline: str) -> None:
+        self.base = base
+        self.storyline = storyline
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.base, name)
+
+    # ------------------------------------------------------------------ helpers
+    def _kind(self, kind: str) -> str:
+        if kind in _KEYED and self.storyline != MAIN:
+            return f"{kind}:{self.storyline}"
+        return kind
+
+    def _mine(self, doc: dict) -> bool:
+        return _owner(doc) == self.storyline
+
+    def _own_settings(self) -> dict:
+        doc = self.base.get(KIND_STORYLINE, self.storyline)
+        return dict(doc.get("settings") or {}) if doc else {}
+
+    # ------------------------------------------------------------------ documents
+    def get(self, kind: str, id_: str) -> dict | None:
+        if kind == "settings" and id_ == "main" and self.storyline != MAIN:
+            shared = self.base.get("settings", "main")
+            own = self._own_settings()
+            if shared is None and not own:
+                return None
+            merged = {k: v for k, v in (shared or {}).items() if k not in STORYLINE_FIELDS}
+            merged.update(own)
+            return merged
+        doc = self.base.get(self._kind(kind), id_)
+        if doc is not None and kind in _TAGGED and not self._mine(doc):
+            return None
+        return doc
+
+    def list(self, kind: str) -> list[dict]:
+        docs = self.base.list(self._kind(kind))
+        return [d for d in docs if self._mine(d)] if kind in _TAGGED else docs
+
+    def list_range(self, kind: str, lo: str, hi: str) -> list[dict]:
+        docs = self.base.list_range(self._kind(kind), lo, hi)
+        return [d for d in docs if self._mine(d)] if kind in _TAGGED else docs
+
+    def put(self, kind: str, id_: str, body: dict) -> None:
+        if kind == "settings" and id_ == "main" and self.storyline != MAIN:
+            self._put_settings(body)
+            return
+        if kind in _TAGGED:
+            existing = self.base.get(kind, id_)
+            if existing is not None and not self._mine(existing):
+                raise StorylineConflict(kind, id_, _owner(existing))
+            if self.storyline != MAIN:
+                body = {**body, "storyline_id": self.storyline}
+        self.base.put(self._kind(kind), id_, body)
+
+    def _put_settings(self, body: dict) -> None:
+        own = {k: v for k, v in body.items() if k in STORYLINE_FIELDS}
+        site = {k: v for k, v in body.items() if k not in STORYLINE_FIELDS}
+        stored = self.base.get("settings", "main") or {}
+        keep = {k: v for k, v in stored.items() if k in STORYLINE_FIELDS}
+        self.base.put("settings", "main", {**site, **keep})
+        doc = self.base.get(KIND_STORYLINE, self.storyline) or {"id": self.storyline, "name": self.storyline}
+        doc.setdefault("name", self.storyline)
+        doc["settings"] = own
+        self.base.put(KIND_STORYLINE, self.storyline, doc)
+
+    def delete(self, kind: str, id_: str) -> bool:
+        if kind in _TAGGED:
+            existing = self.base.get(kind, id_)
+            if existing is not None and not self._mine(existing):
+                return False
+        return self.base.delete(self._kind(kind), id_)
+
+    # ------------------------------------------------------------------ log
+    def log(self, level: str, kind: str, message: str, detail: Any = None) -> dict:
+        if self.storyline == MAIN:
+            return self.base.log(level, kind, message, detail)
+        return self.base.log(level, kind, message, detail, storyline=self.storyline)
+
+
+def scoped(store: Store | StorylineStore, storyline: str = MAIN) -> StorylineStore:
+    """The view of ``store`` for one storyline (``store`` itself if it already is that view)."""
+    if isinstance(store, StorylineStore):
+        if store.storyline == storyline:
+            return store
+        store = store.base
+    return StorylineStore(store, storyline)
+
+
+def storyline_ids(base: Store) -> list[str]:
+    """``main`` first, then the valid stored storylines by (order, id)."""
+    found: list[Storyline] = []
+    for doc in base.list(KIND_STORYLINE):
+        try:
+            s = Storyline(**doc)
+        except (ValidationError, TypeError):
+            continue
+        if s.id != MAIN:
+            found.append(s)
+    found.sort(key=lambda s: (s.order, s.id))
+    return [MAIN] + [s.id for s in found]

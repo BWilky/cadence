@@ -31,6 +31,8 @@ class Store:
                  seq INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL NOT NULL, level TEXT NOT NULL,
                  kind TEXT NOT NULL, message TEXT NOT NULL, detail TEXT)"""
         )
+        if "storyline" not in {r["name"] for r in self._conn.execute("PRAGMA table_info(log)")}:
+            self._conn.execute("ALTER TABLE log ADD COLUMN storyline TEXT")  # logs from before 0.14
         self._conn.commit()
 
     def close(self) -> None:
@@ -63,14 +65,20 @@ class Store:
         return cur.rowcount > 0
 
     # ---------------------------------------------------------------- log
-    def log(self, level: str, kind: str, message: str, detail: Any = None) -> dict:
+    def log(self, level: str, kind: str, message: str, detail: Any = None, storyline: str | None = None) -> dict:
         ts = time.time()
         det = json.dumps(detail) if detail is not None else None
-        cur = self._conn.execute("INSERT INTO log(ts,level,kind,message,detail) VALUES(?,?,?,?,?)", (ts, level, kind, message, det))
+        cur = self._conn.execute(
+            "INSERT INTO log(ts,level,kind,message,detail,storyline) VALUES(?,?,?,?,?,?)",
+            (ts, level, kind, message, det, storyline),
+        )
         self._conn.commit()
         # Keep the log bounded.
         self._conn.execute("DELETE FROM log WHERE seq < (SELECT MAX(seq) FROM log) - 5000")
-        return {"seq": cur.lastrowid, "ts": ts, "level": level, "kind": kind, "message": message, "detail": detail}
+        entry = {"seq": cur.lastrowid, "ts": ts, "level": level, "kind": kind, "message": message, "detail": detail}
+        if storyline is not None:
+            entry["storyline"] = storyline
+        return entry
 
     def recent_log(self, limit: int = 200, before: int | None = None) -> list[dict]:
         if before:
@@ -79,14 +87,15 @@ class Store:
             rows = self._conn.execute("SELECT * FROM log ORDER BY seq DESC LIMIT ?", (limit,)).fetchall()
         out = []
         for r in rows:
-            out.append(
-                {
-                    "seq": r["seq"],
-                    "ts": r["ts"],
-                    "level": r["level"],
-                    "kind": r["kind"],
-                    "message": r["message"],
-                    "detail": json.loads(r["detail"]) if r["detail"] else None,
-                }
-            )
+            row = {
+                "seq": r["seq"],
+                "ts": r["ts"],
+                "level": r["level"],
+                "kind": r["kind"],
+                "message": r["message"],
+                "detail": json.loads(r["detail"]) if r["detail"] else None,
+            }
+            if r["storyline"] is not None:
+                row["storyline"] = r["storyline"]
+            out.append(row)
         return out

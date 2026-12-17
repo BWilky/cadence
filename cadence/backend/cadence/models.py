@@ -635,6 +635,40 @@ class SensorGroup(BaseModel):
     description: str = ""
 
 
+STORYLINE_ID = r"^[a-z0-9_]{1,32}$"
+# The Settings fields a storyline keeps for itself; every other field is the site's and is shared.
+STORYLINE_FIELDS: tuple[str, ...] = (
+    "default_template_id",
+    "rules",
+    "rule_scan_until",
+    "auto_source",
+    "auto_schedule",
+    "auto_entity",
+    "motion_entity",
+    "asleep_entity",
+    "away",
+    "lutron_fade",
+    "hold_mode",
+    "hold_timeout_minutes",
+    "override_grace_seconds",
+)
+
+
+class Storyline(BaseModel):
+    """One parallel day of lighting chapters. ``main`` is the first and is not stored as a document."""
+
+    id: str = Field(pattern=STORYLINE_ID)
+    name: str
+    color: str | None = None
+    order: int = 0
+    settings: dict = Field(default_factory=dict)  # only STORYLINE_FIELDS keys are kept
+
+    @field_validator("settings")
+    @classmethod
+    def _own_fields_only(cls, v: dict) -> dict:
+        return {k: val for k, val in v.items() if k in STORYLINE_FIELDS}
+
+
 class Settings(BaseModel):
     schema_version: int = 2  # bumped by cadence.migrate when stored settings change shape
     default_template_id: str | None = None  # runs on any day no rule or manual choice takes; None -> nothing runs
