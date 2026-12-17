@@ -81,8 +81,8 @@ export const lampsApi = {
 };
 
 type WsMessage =
-  | { type: "status"; status: EngineStatus }
-  | { type: "log"; entry: LogEntry }
+  | { type: "status"; status: EngineStatus; storyline?: string }
+  | { type: "log"; entry: LogEntry; storyline?: string }
   | { type: "pong" };
 
 /** Live engine status over the WebSocket, with REST fallback and auto-reconnect. */
@@ -110,6 +110,8 @@ export function useLive(): { status: EngineStatus | null; connected: boolean; lo
       ws.onmessage = (ev) => {
         const msg = JSON.parse(ev.data) as WsMessage;
         if (msg.type === "status") {
+          // Another storyline's status is not this page's; only "main" is shown until the app has a switcher.
+          if (msg.storyline && msg.storyline !== "main") return;
           setSiteTimezone(msg.status.timezone);
           setStatus(msg.status);
         } else if (msg.type === "log") {

@@ -585,6 +585,7 @@ export interface LogEntry {
   kind: string;
   message: string;
   detail: unknown;
+  storyline?: string;
 }
 
 export interface Boot {

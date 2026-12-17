@@ -13,6 +13,7 @@ from cadence.config import Options
 from cadence.engine import lamp_runner
 from cadence.engine.engine import Engine
 from cadence.models import CadenceScene, LampColour, LampGroup, LampLevel, LampScene
+from cadence.seed import load_seed
 
 from .conftest import make_engine
 from .test_engine import TZ, _configure, _freeze  # main at 09:00 on 2026-09-22 is in Day, sunny
@@ -224,3 +225,20 @@ async def test_shared_lines_are_written_once(engine, store, fake_ha, tmp_path):
     _storyline(store, fake_ha, tmp_path)
     connected = [row for row in store.recent_log(100) if row["message"].startswith("Connected to Home Assistant")]
     assert len(connected) == 1 and "storyline" not in connected[0]
+
+
+async def test_a_0_13_store_runs_as_before_and_gains_nothing(store, fake_ha, tmp_path):
+    """The whole point of stage 1: an upgraded site has one storyline and its stored documents are untouched."""
+    load_seed(store, "starter")
+    before = {kind: store.list(kind) for kind in ("settings", "scene", "template", "lamp_group", "lamp_scene")}
+    eng = make_engine(store, fake_ha, tmp_path)
+    await eng.tick()
+    s = eng.settings()
+    eng.save_settings(s)
+    for tpl in eng.templates().values():
+        eng.store.put("template", tpl.id, tpl.model_dump())
+    after = {kind: store.list(kind) for kind in before}
+    assert after == before
+    assert store.list("storyline") == []
+    assert eng.settings().schema_version == 2
+    assert all("storyline" not in row for row in store.recent_log(200))

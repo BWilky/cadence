@@ -39,6 +39,8 @@ Cadence does not hold the Lutron light levels. Those live in the keypad scenes o
 
 It also steps back when people take over. If someone presses a keypad or changes a lamp, Cadence holds off until the next chapter. It can leave an empty building dark and bring the look up when someone walks in, and it can run a separate Away template while the site is closed.
 
+A building can have more than one **storyline**: parallel days that run side by side, each with its own templates, scenes, plans and chapters. Everything described below is one storyline, `main`, which always exists. A site that has only `main` behaves as it did before storylines existed. Another storyline is added by writing a `storyline` document (section 6); the app has no page for that yet.
+
 ## 2. Words
 
 | Word | Meaning | Model |
@@ -61,6 +63,8 @@ It also steps back when people take over. If someone presses a keypad or changes
 | Chapter hold | A chapter that stays on, and keeps later chapters waiting, while a sensor is in a state. | `ChapterHold` |
 | Auto mode | Whether Cadence is driving the building right now. | – |
 | Tick | One pass of the engine's loop. | `Engine.tick` |
+| Storyline | A parallel day with its own templates, scenes, lamp groups, lamp scenes, plans and runtime state. `main` always exists. Settings are shared, except the fields in `STORYLINE_FIELDS`. | `Storyline` |
+| Site | All the storylines' engines, run one after another under one lock. | `Site` |
 
 ## 3. The system around it
 
@@ -113,6 +117,7 @@ cadence/                      the add-on
       __main__.py  main.py    start uvicorn; wire everything; serve the UI
       config.py               add-on options and environment
       store.py                SQLite document store
+      storylines.py           one storyline's view of the store
       models.py               every data shape (pydantic)
       migrate.py              settings schema versions; music moved from scenes to chapters
       seed.py  seed_data/     starter configurations
@@ -120,6 +125,7 @@ cadence/                      the add-on
       api/                    auth.py, routes.py, lamps.py, ws.py
       engine/
         engine.py             the engine (about 3,300 lines)
+        site.py               the engines of every storyline, and the loop that ticks them
         schedule.py           chapters to times
         rules.py              template rules
         suntimes.py           sunrise, sunset, sun elevation (astral)
@@ -142,9 +148,9 @@ cadence/                      the add-on
 
 `run.sh` runs `python -m cadence`. `__main__.py` reads the options, sets up logging and starts uvicorn on `cadence.main:app`, port 8099.
 
-**Wiring.** `main.py` builds everything at import time, in this order: options, the WebSocket `Broadcaster`, the `Store` (`<data_dir>/cadence.db`), the `HAClient`, the `Engine`, the `Auth` object. `Engine.__init__` runs the settings migration, loads the saved runtime state and registers its listeners on the client.
+**Wiring.** `main.py` builds everything at import time, in this order: options, the WebSocket `Broadcaster`, the `Store` (`<data_dir>/cadence.db`), the `HAClient`, the `Site`, the `Auth` object. `Site.__init__` builds the `main` engine first, then one engine for each `storyline` document. A storyline whose engine cannot be built is left out and named in the activity log; it does not stop the others. `Engine.__init__` loads the saved runtime state and registers its listeners on the client. The primary engine (`main`) also runs the settings migration and the music migration.
 
-**Start-up** (`lifespan`): load the starter seed if there are no templates at all, start the client, start the engine loop. **Shutdown:** stop the engine (which marks the two status entities unavailable), stop the client, close the store.
+**Start-up** (`lifespan`): load the starter seed if there are no templates at all, start the client, start the site's loop. **Shutdown:** stop the site, which stops each engine (each marks its two status entities unavailable), stop the client, close the store.
 
 **Options** (`config.py`, from `/data/options.json` and the environment):
 
@@ -169,6 +175,17 @@ There are two dry-run switches: the add-on option and `Settings.dry_run` in the 
 
 Everything is a JSON document keyed by `(kind, id)` in one SQLite table, `docs`. A second table, `log`, holds the activity log (the newest 5,000 or so rows). `store.py` only moves JSON on and off disk; the pydantic models give documents their shape.
 
+Each engine reads and writes through a view of the store (`storylines.py`, `StorylineStore`) that shows only its storyline's documents. For `main` the view is the plain store: the same keys, and nothing added to any document. For another storyline:
+
+| Kind | What the view does |
+|---|---|
+| `scene`, `template`, `lamp_group`, `lamp_scene` | Lists and gets only documents whose `storyline_id` is the storyline's (no `storyline_id` means `main`). A save adds `storyline_id`. A save or delete of an id that belongs to another storyline is refused (`StorylineConflict`). |
+| `plan` | Kept under the kind `plan:<id>`, because plans are keyed by date. |
+| `runtime` | Kept under the kind `runtime:<id>`. |
+| `settings` | One flat view: the site's fields from `settings/main`, and the storyline's own fields (`STORYLINE_FIELDS`) from its `storyline` document. A save is split the same way. |
+| log | Rows carry the storyline's id in a `storyline` column. `main`'s rows leave it empty. |
+| everything else (`away`, `storyline`) | The plain store. |
+
 | Kind | Id | Holds |
 |---|---|---|
 | `settings` | `main` | The `Settings` model: default template, rules, auto mode, sensors, sky, sensor groups, Away settings, and so on. |
@@ -180,6 +197,8 @@ Everything is a JSON document keyed by `(kind, id)` in one SQLite table, `docs`.
 | `away` | short random id | One `AwayPeriod` each. Kept apart from settings so a card adding a period and a Settings save cannot overwrite each other. |
 | `runtime` | `state` | What the engine must remember across a restart (below). |
 | `runtime` | `journal` | Today's journal. |
+| `storyline` | the storyline's id | A `Storyline`: name, colour, order, and its own settings. Never one for `main`. |
+| `plan:<id>`, `runtime:<id>` | as `plan`, `runtime` | Another storyline's plans and runtime records. |
 
 **The runtime record** is written whole by `Engine._persist_runtime` and read in `Engine.__init__`:
 
@@ -254,13 +273,13 @@ Things worth knowing:
 
 ### 8.1 The loop
 
-`Engine.run` calls `tick()` under `self._lock`, then waits for `tick_seconds` (15 by default, never less than 5) or until `wake()` is called. A failed tick is logged and the loop carries on.
+The loop belongs to the site (`Site._run`). Each pass ticks every engine in turn, each under the one shared lock, then waits for `tick_seconds` (15 by default, never less than 5, taken from `main`'s settings) or until any engine calls `wake()`. They share one wake event. A failed tick is logged and the loop carries on with the next engine, so a storyline that fails does not stop another. The engines' own `Engine.run` is not started when a site runs them; with a lone `Engine` it works as before.
 
 `wake()` is called when a watched entity changes (`_on_state`), when the connection to Home Assistant comes or goes, after a command, and after most saves. So a person walking into a dark building does not wait for the next 15-second tick.
 
 `_on_state` is the single state-change listener. It decides whether the entity matters: a lamp in a group, a mirrored lamp scene, a keypad LED, a presence or Away sensor, the lux, motion, asleep or auto entity, `sun.sun`, a sensor a rule or chapter reads.
 
-`_on_connection` runs on every connect and disconnect. On connect it takes the building's time zone and position from Home Assistant, builds the `Sun`, lets the journal record, resumes a lamp fade and rewrites the mirrored lamp scenes. Until the first connect the engine's clock is UTC.
+`_on_connection` runs on every connect and disconnect. On connect it takes the building's time zone and position from Home Assistant, builds the `Sun`, lets the journal record and resumes a lamp fade. Only the primary engine rewrites the mirrored lamp scenes and writes the "Connected to" and "Lost connection to Home Assistant" lines (and the light sensor's offline and back lines). Until the first connect the engine's clock is UTC.
 
 ### 8.2 One tick
 
@@ -498,7 +517,7 @@ State listeners are awaited inline in the WebSocket reader. A listener that wait
 
 When the connection drops, calls in flight fail with `HAError`, the engine is told, and the client retries with a delay that doubles up to 30 seconds.
 
-**What Cadence publishes** (`engine/publish.py`). Two state-only entities, posted over REST:
+**What Cadence publishes** (`engine/publish.py`). Two state-only entities for each storyline, posted over REST. `main` has `sensor.cadence_status` and `sensor.cadence_chapter`. Another storyline has `sensor.cadence_<id>_status` and `sensor.cadence_<id>_chapter`, with friendly names "Cadence (<name>)" and "Cadence chapter (<name>)". The two below are `main`'s:
 
 - `sensor.cadence_status`: state `auto`, `hold`, `off` or `idle`, and attributes with everything a dashboard card needs (the chapter, the variant, the next chapter, today's timeline with music, hold, presence, Away, today's events, tomorrow, the last command's answer).
 - `sensor.cadence_chapter`: the chapter's name, with a few attributes.
@@ -509,7 +528,7 @@ Rules for these entities:
 - The attributes are kept under 14,000 bytes. The recorder stores none at all past 16 kB. When a day gets close, `_TRIMS` cuts in a fixed order: music details, older events, tomorrow, the music, the rest of the events. Today's chapters are never cut.
 - State-only entities vanish when Home Assistant restarts, so they are posted again after every reconnect, and marked `unavailable` when Cadence stops.
 
-**Commands to Cadence.** Home Assistant fires the bus event `cadence_command` with a `command` and its fields. `Engine.handle_command` runs it and puts the answer in `last_command` on the status entity, because an event returns nothing to whoever fired it.
+**Commands to Cadence.** Home Assistant fires the bus event `cadence_command` with a `command` and its fields. An optional `storyline` field names the storyline it is for; none means `main`. Every engine hears the event and acts only on its own storyline. The primary engine answers `Unknown storyline '<id>'` for one that does not exist, and `Storyline '<id>' is not running` for one that is stored but has no engine. `Engine.handle_command` runs it and puts the answer in `last_command` on the status entity, because an event returns nothing to whoever fired it.
 
 | Command | Fields | Does |
 |---|---|---|
@@ -521,18 +540,24 @@ Rules for these entities:
 | `recompute` | – | Tick now. |
 | `show` | `tab`, `screens` | Ask the cards to open. |
 
+Called directly (as the API's Away routes do) with no `storyline`, `handle_command` is for the engine it was called on.
+
 Only admins may fire events from a browser, so the cards call a Home Assistant script, `script.cadence_command`, that fires the event for them. The script is defined in the card repository's README, not here.
 
 Cadence also listens for `lutron_scene_fade_finished` and `lutron_scene_fade_released`.
+
+**Mirrored lamp scenes.** `_mirror_all`, run from any engine, reconciles every storyline's lamp scenes in one pass, each storyline's scenes against its own lamp groups (`HASceneSync.reconcile` takes `(scenes, groups)` pairs). On connect only the primary engine does it, so the work is not repeated.
 
 ## 13. The web API
 
 `api/routes.py` and `api/lamps.py`, all under `/api`. Read those files for the full list; the groups are:
 
+Every handler takes an optional `storyline` query parameter, and no parameter means `main`. An unknown storyline is a 404. A save that meets an id held by another storyline is a 409 (`ConflictRoute` maps it in one place). `GET /api/storylines` lists the storylines that have an engine, as `id`, `name`, `color` and `order`. The log is the whole site's whatever storyline is named. Saving Settings checks every storyline's chapters before it lets a light level go.
+
 | Group | Paths | Notes |
 |---|---|---|
 | Health and identity | `GET /health`, `GET /me` | `/health` is open. |
-| Status | `GET /status`, `WS /ws` | The WebSocket sends the latest status on connect, then `status` and `log` messages. |
+| Status | `GET /status`, `WS /ws` | The WebSocket sends the latest status on connect, then `status` and `log` messages. A message from another storyline carries `"storyline": "<id>"`; `main`'s messages are unchanged. The first message is `main`'s status. The page ignores other storylines' status messages. |
 | Settings | `GET` / `PUT /settings` | A save that drops a light level a chapter still uses is refused (409). A page from before light levels keeps the stored ones. |
 | Scenes | `GET /scenes`, `PUT` / `DELETE /scenes/{id}`, `POST /scenes/{id}/test` | A scene a template uses cannot be deleted. |
 | Templates | `GET /templates`, `PUT` / `DELETE /templates/{id}` | The default template, one a rule uses, and the Away template cannot be deleted. A chapter sent with no `music` or `pace` key at all (a page loaded before 0.13) keeps what is stored (`_keep_unsent`); `null` removes it. The same holds for a day's own chapters. |
@@ -620,6 +645,8 @@ These hold across the engine. Keep them when you add to it.
 - **A tick that fails is logged and the loop carries on.**
 - **Dry run is honoured in one place per sender**: `Executor.call_error` for scenes, music and extra calls, and the lamp runner's burst and fade.
 - **Only the tick applies the schedule.** Anything that wants the building to change (a template change, Away, a pickup) sets up state and lets the tick carry it out, so holds, presence and Away always agree.
+- **A storyline that fails does not stop another.** The site ticks each engine in its own `try`, and builds each one apart from the rest.
+- **An engine reads and writes only through its store view.** It never uses the plain store, so it cannot see or change another storyline's documents.
 - **An unavailable presence or Away sensor never switches lights off.** It stops a fade-off from starting; it does not count as "nobody here". (The keep-awake sensor is the other way round: unavailable counts as nobody, so it can never hold the lights on.)
 
 ## 18. Tests
@@ -666,6 +693,7 @@ The front end has no tests. `npm run typecheck` and `npm run build` are the chec
 | What a chapter's music is or when it runs | `ChapterMusic.actions`, `Engine._start_music` and `_enrich_music` must agree: the timeline shows what `_start_music` would run. Keep `ref` stable, since refused actions are remembered by it. |
 | Something keyed by a chapter | Use `Engine._ck`, so the Away template's chapters keep their own keys. |
 | The light levels | Refer to a level by its key, never its position. |
+| Something a second storyline must not share (a stored key, an entity id, a listener's reaction) | Give it the storyline in its key or id (see `storylines.py` and `publish.entity_ids`), act only on your own storyline's events, and let only the primary engine do what must happen once. Test it with two storylines. |
 | Behaviour a user can see | `DOCS.md` and `CHANGELOG.md`, in plain words. |
 
 Use `Engine.now()` for anything about the schedule. It is in the building's time zone and it is what the tests replace.
@@ -677,6 +705,7 @@ Found while writing this file, and true of 0.13.0. None is fixed yet.
 - **The reconnect delay to Home Assistant never goes back to 1 second.** It doubles on every drop up to 30 seconds and stays there (`HAClient._run`).
 - **`GET /api/status` can run a tick outside the engine's lock**, when no status exists yet.
 - **Deleting a Cadence Scene checks templates only.** A detached day's own chapters may still name it. The missing scene is then skipped when the look is applied.
+- **Storylines can only be added by writing a `storyline` document.** The app has no page for it yet.
 - **The Planner does not refresh from the WebSocket.** A day changed from a card or another browser shows after the next fetch.
 - **For about two seconds after a start, the status can name the wrong chapter**, because the clock is UTC until Home Assistant connects. Nothing is sent.
 - **The web UI loads its fonts from Google Fonts** (`index.html`).

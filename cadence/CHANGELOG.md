@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.14.0
+
+- **Nothing changes for your building yet.** The same chapters, looks, music and lamps run as in 0.13,
+  and no page looks different.
+- **Underneath, Cadence can now run more than one storyline.** Each storyline is a parallel day with
+  its own templates, scenes, lamp groups and plans, and its own status entities. Later versions will
+  let you add one from the app. Until then there is only the one you already have.
+- **Activity lines from another storyline are marked** with its name, so they can be told apart. Your
+  own storyline's lines stay as they are.
+
 ## 0.13.0
 
 - **Music belongs to the chapter.** A chapter's music is set once, in the chapter editor under
