@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from cadence.config import Options
+from cadence.engine import lamp_runner
 from cadence.engine.engine import Engine
 from cadence.ha.client import HAError
 from cadence.seed import load_seed
@@ -201,6 +202,13 @@ class FakeHA:
             res = cb(eid, old, new)
             if asyncio.iscoroutine(res):
                 await res
+
+
+@pytest.fixture
+def slow_checks(monkeypatch):
+    """Wider gaps, for a test that must act between two moments of a check whatever the machine's speed."""
+    monkeypatch.setattr(lamp_runner, "CHECK_AT", (0.2, 0.4, 0.6))
+    monkeypatch.setattr(lamp_runner, "FINAL_LOOK_S", 0.2)
 
 
 @pytest.fixture

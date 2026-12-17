@@ -26,13 +26,6 @@ def _quick_checks(monkeypatch):
     monkeypatch.setattr(lamp_runner, "FINAL_LOOK_S", 0.05)
 
 
-@pytest.fixture
-def slow_checks(monkeypatch):
-    """Wider gaps, for a test that must act between two moments of a check whatever the machine's speed."""
-    monkeypatch.setattr(lamp_runner, "CHECK_AT", (0.2, 0.4, 0.6))
-    monkeypatch.setattr(lamp_runner, "FINAL_LOOK_S", 0.2)
-
-
 def _lamps(engine, fake_ha, fade: float = 0):
     """Lamps light.a and light.b in one group; day_sunny's look takes light.a to 40% at 2700 K and light.b off.
     Every chapter fades over `fade` minutes (none by default: the look arrives as a burst)."""

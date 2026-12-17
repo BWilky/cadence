@@ -59,11 +59,11 @@ async def test_a_lamp_already_at_its_level_is_still_sent(fake_ha):
     assert ("light", "turn_off", {"entity_id": ["light.c"]}, None) in fake_ha.calls
 
 
-async def test_a_lamp_that_missed_is_sent_again(fake_ha):
+async def test_a_lamp_that_missed_is_sent_again(fake_ha, slow_checks):
     r = _runner(fake_ha)
     fake_ha.deaf = {"light.b"}
     r.apply(T)
-    await asyncio.sleep(0.02)
+    await asyncio.sleep(0.1)
     fake_ha.deaf = set()  # deaf for the burst, hearing by the first check
     await r.settle()
     resent = [c for c in fake_ha.calls if c[:2] == ("light", "turn_on") and c[2]["entity_id"] == ["light.b"]]
@@ -84,11 +84,11 @@ async def test_a_lamp_that_never_gets_there_is_named_once(fake_ha):
     assert len(r.logged) == 1  # the one summary line
 
 
-async def test_a_lamp_that_takes_the_last_resend_is_not_named(fake_ha):
+async def test_a_lamp_that_takes_the_last_resend_is_not_named(fake_ha, slow_checks):
     r = _runner(fake_ha)
     fake_ha.deaf = {"light.b"}
     r.apply(T)
-    await asyncio.sleep(0.125)  # past the second re-send, before the third
+    await asyncio.sleep(0.5)  # past the second re-send, before the third
     fake_ha.deaf = set()
     await r.settle()
     assert len([c for c in fake_ha.calls if c[2] == {"entity_id": ["light.b"]}]) == 3  # three re-sends; the last one landed
@@ -96,11 +96,11 @@ async def test_a_lamp_that_takes_the_last_resend_is_not_named(fake_ha):
     assert [(e["level"], e["message"]) for e in r.logged] == [("info", "1 lamp needed a second send")]
 
 
-async def test_a_lamp_unreachable_at_the_last_look_is_owed_not_named(fake_ha):
+async def test_a_lamp_unreachable_at_the_last_look_is_owed_not_named(fake_ha, slow_checks):
     r = _runner(fake_ha)
     fake_ha.deaf = {"light.b"}
     r.apply(T)
-    await asyncio.sleep(0.17)  # after the third re-send, before the last look
+    await asyncio.sleep(0.7)  # after the third re-send, before the last look
     fake_ha.set("light.b", "unavailable")
     await r.settle()
     assert r.owed == {"light.b"}
@@ -127,24 +127,24 @@ async def test_unreachable_lamp_is_owed_not_resent(fake_ha):
     assert fake_ha.state("light.a") == "on" and not r.logged
 
 
-async def test_a_lamp_that_drops_off_during_the_check_is_owed(fake_ha):
+async def test_a_lamp_that_drops_off_during_the_check_is_owed(fake_ha, slow_checks):
     r = _runner(fake_ha)
     fake_ha.deaf = {"light.b"}
     r.apply(T)
-    await asyncio.sleep(0.02)
+    await asyncio.sleep(0.1)
     fake_ha.set("light.b", "unavailable")
     await r.settle()
     assert not [c for c in fake_ha.calls if c[2] == {"entity_id": ["light.b"]}]
     assert r.owed == {"light.b"}
 
 
-async def test_a_lamp_found_unreachable_is_reported_at_once(fake_ha):
+async def test_a_lamp_found_unreachable_is_reported_at_once(fake_ha, slow_checks):
     r = _runner(fake_ha)
     fake_ha.deaf = {"light.a", "light.b"}
     r.apply(T)
-    await asyncio.sleep(0.02)
+    await asyncio.sleep(0.1)
     fake_ha.set("light.b", "unavailable")
-    await asyncio.sleep(0.05)  # past the first check; light.a still has rounds to go
+    await asyncio.sleep(0.2)  # past the first check; light.a still has rounds to go
     assert {"light.b"} in r.changes
     r.stop()
     await r.settle()
@@ -196,14 +196,14 @@ async def test_a_dead_lamp_never_blocks_the_tick(fake_ha):
     await r.settle()
 
 
-async def test_the_checks_run_on_time_while_a_call_hangs(fake_ha):
+async def test_the_checks_run_on_time_while_a_call_hangs(fake_ha, slow_checks):
     r = _runner(fake_ha)
     fake_ha.hang = {"light.a": 10.0}
     fake_ha.deaf = {"light.b"}
     r.apply(T)
-    await asyncio.sleep(0.02)
+    await asyncio.sleep(0.1)
     fake_ha.deaf = set()
-    await asyncio.sleep(0.06)  # past the first check, long before the hanging call returns
+    await asyncio.sleep(0.2)  # past the first check, long before the hanging call returns
     assert fake_ha.state("light.b") == "on"
     sent_b = [c for c in fake_ha.calls if c[:2] == ("light", "turn_on") and "light.b" in c[2]["entity_id"]]
     assert len(sent_b) == 2  # the burst, and the re-send at the first check (with light.a, still not there)
@@ -223,11 +223,11 @@ async def test_a_failing_call_touches_only_its_own_lamps(fake_ha):
     assert warn[0]["detail"]["errors"] == {"light.c": "light.c did not answer"}
 
 
-async def test_a_new_look_stops_the_last_ones_checks(fake_ha):
+async def test_a_new_look_stops_the_last_ones_checks(fake_ha, slow_checks):
     r = _runner(fake_ha)
     fake_ha.deaf = {"light.b"}
     r.apply(T)
-    await asyncio.sleep(0.02)
+    await asyncio.sleep(0.1)
     r.apply({"light.a": LampTarget(0, None)})
     await r.settle()
     assert not [c for c in fake_ha.calls if c[2] == {"entity_id": ["light.b"]}]
