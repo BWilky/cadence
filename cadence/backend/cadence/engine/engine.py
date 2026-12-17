@@ -557,7 +557,7 @@ class Engine:
 
     async def _on_state(self, entity_id: str, old: dict | None, new: dict | None) -> None:
         try:
-            if entity_id in self.lamps.watched():
+            if entity_id.startswith("light.") and entity_id in self.lamps.watched():  # the prefix first: this runs on every change
                 if self.lamps.on_state(entity_id, old, new) == "by_hand":
                     self._lamp_by_hand(entity_id)
                 if entity_id in self._off_lamps and ((old or {}).get("state") == "on") != ((new or {}).get("state") == "on"):

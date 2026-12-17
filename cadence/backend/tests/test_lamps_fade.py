@@ -692,9 +692,24 @@ async def test_a_lamp_error_never_stops_the_rest_of_a_state_change(engine, fake_
     def broken(*_args):
         raise RuntimeError("lamp state broke")
 
-    monkeypatch.setattr(engine.lamps, "watched", lambda: {"binary_sensor.motion"})
     monkeypatch.setattr(engine.lamps, "on_state", broken)
+    s = engine.settings()
+    s.motion_entity = "light.a"  # watched as well: the rest of the state change must still run
+    engine.save_settings(s)
     with caplog.at_level(logging.WARNING):
-        await fake_ha.fire("binary_sensor.motion", "on")
-    assert "binary_sensor.motion" in engine.motion_last_on  # the rest of the state change ran
+        await fake_ha.fire("light.a", "on", **fake_ha.lamps["light.a"], brightness=255, **CT)
+    assert "light.a" in engine.motion_last_on  # the rest of the state change ran
     assert any(rec.levelno == logging.WARNING and "lamp" in rec.getMessage() for rec in caplog.records)
+
+
+async def test_only_a_light_is_looked_for_among_the_lamps(engine, fake_ha, monkeypatch):
+    _lamps(engine, fake_ha)
+    asked: list[str] = []
+    watched = engine.lamps.watched
+    monkeypatch.setattr(engine.lamps, "watched", lambda: asked.append("watched") or watched())
+    await fake_ha.fire("sensor.lux", "400", device_class="illuminance")
+    await fake_ha.fire("binary_sensor.motion", "on")
+    await fake_ha.fire("scene.welcome", "2026-12-16T12:00:00+00:00")
+    assert asked == []  # every other state change in Home Assistant passes the lamps by
+    await fake_ha.fire("light.a", "on", **fake_ha.lamps["light.a"], brightness=255, **CT)
+    assert asked == ["watched"]
