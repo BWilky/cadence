@@ -227,7 +227,10 @@ deleted; the message names the scenes that use it.
 **Lamps follow the look.** Wherever Cadence applies a Cadence scene (a chapter start, a variant
 change, a template change, Away, someone arriving, **Apply now**, the off scene of *Run only when
 occupied*), its lamps go with it. A new look takes every lamp it holds again, including those
-changed by hand under the last one.
+changed by hand under the last one. A lamp goes off only where a lamp scene holds it at 0%: a look
+whose lamp scenes do not hold it leaves it as it is. So the off scene of *Run only when occupied*,
+the night look of an Away template and any other look meant to be dark each need a lamp scene that
+turns the lamps off; without one the lamps stay on in a building Cadence counts as dark.
 
 - **Slow fades.** When a look has a fade of a minute or more (a chapter's **Fade (min)**, a template
   change, Away), the lamps fade over that time, alongside the Lutron lights; they do not need Lutron
@@ -290,7 +293,7 @@ minute however often a slider moves.
   scene of the off scene.
 - **A lamp that goes unavailable** while the building is in use was not switched off by hand: lamps
   dropping off the network together (a Wi-Fi drop, Home Assistant restarting) leave the building in
-  use, and the usual timeout takes it off.
+  use until the usual timeout fades it off.
 - **A lamp coming on in an empty building** (switched on, back after a power cut, a Try or a preview)
   counts as a light switched on by hand: the building is in use, a manual hold leaves it as it is
   and the rest of the building stays dark, and the usual timeout takes the lamp off again. If it is
@@ -357,9 +360,9 @@ keypad scene starts a manual hold as a press on the keypad would, and the lamps 
   only.
 - **Save** opens a review first: one line per lamp with its saved level, its new level and what
   changes, the unchanged lamps folded away. Untick a line to keep that lamp's saved level. When the
-  tone for all lamps changes, the lamps that follow it are listed under the tone line and go with its
-  tick; unticking it keeps the saved tone. Nothing is stored until **Confirm**. A save that changes
-  only the name, the description or the colour dot is stored at once.
+  tone or colour for all lamps changes, the lamps that follow it are listed under the tone line and
+  go with its tick; unticking it keeps the saved tone. Nothing is stored until **Confirm**. A save
+  that changes only the name, the description or the colour dot is stored at once.
 - **Try it** sends the lamp scene as it stands in the editor, saved or not.
 - **Preview on the lamps while I edit** (off by default) sends each change to its lamp as you make
   it, so the room shows what you are setting.
