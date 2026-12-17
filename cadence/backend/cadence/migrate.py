@@ -8,19 +8,26 @@ Version 1 → 2: the sky's fixed dark / sunny lux thresholds become an ordered l
 
 Every step is safe to run again on a document it has already changed, and never raises for a stored value: a
 settings file put back from before an upgrade must not wipe what was set since, nor stop the add-on starting.
+
+Music (not a settings change, so it has no schema version): music actions used to sit in Cadence Scenes, and so in
+every look that named the scene. They belong to the chapter now. `migrate_music` moves them; see there.
 """
 
 from __future__ import annotations
 
+import json
 import logging
 import math
 
-from .models import RuleCondition, Settings, TemplateRule
+from .models import ChapterMusic, HAAction, RuleCondition, Settings, TemplateRule
 from .store import Store
 
 log = logging.getLogger(__name__)
 
 KIND_SETTINGS = "settings"
+KIND_SCENE = "scene"
+KIND_TEMPLATE = "template"
+KIND_PLAN = "plan"
 CURRENT = 2
 
 
@@ -115,3 +122,144 @@ def _v1_to_v2(raw: dict) -> dict:
     ]
     out["sky"] = sky
     return out
+
+
+# ----------------------------------------------------------------------------- music: from the looks to the chapter
+
+
+def migrate_music(store: Store) -> list[str]:
+    """Move music from the Cadence Scenes of a chapter's looks onto the chapter. Returns what to tell the owner.
+
+    A chapter saved before chapters had music has no `music` key at all; one saved since always has it (it may be
+    null). Only the first kind is touched, so this is safe on every start, and a template put back from before the
+    upgrade is moved again. For that reason the old `music` list is left on the stored scenes: it is ignored when a
+    scene is read and goes when the scene is next saved.
+
+    A chapter whose looks all carried the same music gets that music. Where the looks differed, the music of the look
+    that did the most is kept (between equals, the default look's) and a note says so.
+
+    A scene that "run only when occupied" presses to switch the building off may have carried music too (a pause, a
+    mute). It keeps doing that: those actions become the scene's extra service calls, once."""
+    notes: list[str] = []
+    try:
+        scenes = {d["id"]: d for d in store.list(KIND_SCENE) if isinstance(d, dict) and d.get("id")}
+    except Exception:  # noqa: BLE001 — a stored value must never stop the add-on starting
+        log.exception("music was not moved to the chapters: the scenes could not be read")
+        return notes
+    off_scenes: set[str] = set()
+    for kind in (KIND_TEMPLATE, KIND_PLAN):
+        for raw in store.list(kind):
+            try:
+                doc_id = raw.get("id") if kind == KIND_TEMPLATE else raw.get("date")
+                if not doc_id:
+                    continue
+                presence = raw.get("presence") or {}
+                if isinstance(presence, dict) and presence.get("off_scene_id"):
+                    off_scenes.add(presence["off_scene_id"])
+                where = f"template '{raw.get('name') or doc_id}'" if kind == KIND_TEMPLATE else f"the day {doc_id}"
+                changed = False
+                for key in ("chapters", "extra_chapters"):
+                    for ch in raw.get(key) or []:
+                        if isinstance(ch, dict) and lift_chapter_music(ch, scenes, notes, where):
+                            changed = True
+                if changed:
+                    store.put(kind, doc_id, raw)
+            except Exception:  # noqa: BLE001
+                log.exception("music was not moved to the chapters of a stored %s", kind)
+    for sid in sorted(off_scenes):
+        try:
+            raw = scenes.get(sid)
+            if not raw or raw.get("music_as_extra") or not raw.get("music"):
+                continue
+            extras = [e for e in (_as_extra(m) for m in raw["music"]) if e]
+            raw["extra_actions"] = [*(raw.get("extra_actions") or []), *extras]
+            raw["music_as_extra"] = True
+            store.put(KIND_SCENE, sid, raw)
+            name = raw.get("name") or sid
+            notes.append(f"Scene '{name}' switches the building off: its {len(extras)} music action(s) are now extra service calls on the scene")
+        except Exception:  # noqa: BLE001
+            log.exception("the music of off scene %s was not kept", sid)
+    for note in notes:
+        log.info("music: %s", note)
+    return notes
+
+
+def lift_chapter_music(ch: dict, scenes: dict[str, dict], notes: list[str] | None = None, where: str = "") -> bool:
+    """Give a chapter saved before chapters had music the music of its looks. True when the chapter was changed."""
+    if "music" in ch:
+        return False
+    ch.pop("music_only_on_entry", None)
+    per_look: list[tuple[dict, list[dict]]] = []
+    for v in ch.get("variants") or []:
+        if not isinstance(v, dict):
+            continue
+        actions = [m for sid in v.get("scene_ids") or [] for m in (scenes.get(sid) or {}).get("music") or [] if isinstance(m, dict)]
+        per_look.append((v, actions))
+    with_music = [(v, a) for v, a in per_look if a]
+    ch["music"] = None
+    if not with_music:
+        return True
+    # A scene that held nothing but music has nothing left to do in a look: it is taken out of the chapter's looks.
+    # The scene itself stays, for the owner to delete.
+    for v, _ in per_look:
+        ids = v.get("scene_ids") or []
+        emptied = [sid for sid in ids if _only_music(scenes.get(sid))]
+        if emptied:
+            v["scene_ids"] = [sid for sid in ids if sid not in emptied]
+            for sid in emptied:
+                name = scenes[sid].get("name") or sid
+                note = f"Scene '{name}' held only music, which its chapters now carry: it was taken out of their looks and can be deleted"
+                if notes is not None and note not in notes:
+                    notes.append(note)
+    # Where the looks differed, the one that did the most is kept (the evening look that also started the playlist,
+    # the night look that muted the zones); between equals, the default look.
+    default = next((x for x in per_look if not any(val is not None for val in (x[0].get("when") or {}).values())), per_look[0])
+    look, actions = max(with_music, key=lambda x: (len(x[1]), x is default))
+    try:
+        ch["music"] = ChapterMusic(plays=actions).model_dump()  # the model puts each action in the half its kind belongs to
+    except Exception:  # noqa: BLE001 — an odd stored action: the chapter keeps its lights and loses that music
+        log.exception("the music of chapter %s could not be read", ch.get("id"))
+        if notes is not None:
+            notes.append(f"Chapter '{ch.get('name') or ch.get('id')}' in {where}: its music could not be read and was left out")
+        return True
+    signatures = {_signature(a) for _, a in per_look}
+    if notes is not None and len(signatures) > 1:
+        notes.append(
+            f"Chapter '{ch.get('name') or ch.get('id')}' in {where}: its looks had different music. "
+            f"The chapter keeps the music of '{look.get('label') or look.get('key')}'; music no longer changes with the look"
+        )
+    return True
+
+
+def _only_music(scene: dict | None) -> bool:
+    return bool(scene and scene.get("music") and not (scene.get("ha_scenes") or scene.get("lamp_scene_ids") or scene.get("extra_actions")))
+
+
+def _signature(actions: list[dict]) -> str:
+    return json.dumps([{k: v for k, v in m.items() if k not in ("label", "image")} for m in actions], sort_keys=True, default=str)
+
+
+def _as_extra(m: dict) -> dict | None:
+    """A music action as a plain service call, for a scene that switches the building off. A fade becomes a jump to
+    its level: an extra service call is one call."""
+    kind, eid = m.get("kind"), m.get("entity_id")
+    if not kind or not eid:
+        return None
+    target = {"entity_id": eid}
+    label = f"Music: {str(kind).replace('_', ' ')}"
+    simple = {"play": "media_play", "pause": "media_pause", "stop": "media_stop"}
+    if kind in simple:
+        act = HAAction(domain="media_player", service=simple[kind], target=target, label=label)
+    elif kind in ("mute", "unmute"):
+        act = HAAction(domain="media_player", service="volume_mute", target=target, data={"is_volume_muted": kind == "mute"}, label=label)
+    elif kind in ("volume_set", "volume_fade"):
+        level = {"volume_level": m.get("volume") or 0.0}
+        act = HAAction(domain="media_player", service="volume_set", target=target, data=level, label="Music: volume")
+    elif kind == "source":
+        act = HAAction(domain="media_player", service="select_source", target=target, data={"source": m.get("source")}, label=label)
+    elif kind == "service" and m.get("service") and "." in str(m["service"]):
+        domain, _, service = str(m["service"]).partition(".")
+        act = HAAction(domain=domain, service=service, target=target, data=m.get("data"), label=m.get("label") or label)
+    else:
+        return None  # starting a playlist is not something a scene that switches the building off did
+    return act.model_dump()

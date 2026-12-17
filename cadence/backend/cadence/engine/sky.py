@@ -42,6 +42,7 @@ class SkyTracker:
         self.level: int | None = None
         self.changed_at: datetime | None = None
         self.last_move: datetime | None = None  # the first pick is not a move, so it leaves this unset
+        self._min_stay: float = cfg.min_stay_minutes  # the stay the reading in hand is judged with (see `update`)
         self.armed: set[int] = set()  # slide bands still crossed upward at their middle in daylight
         self.seen_offline = False  # the sensor is offline, or back but not yet live for a whole smoothing window
         self.mode: Mode | None = None
@@ -85,8 +86,12 @@ class SkyTracker:
         rising: bool | None,
         *,
         configured: bool = True,
+        min_stay: float | None = None,
     ) -> SkyReading:
+        """`min_stay` (minutes) takes the place of the settings' minimum stay for this reading: the chapter that is
+        running may keep a level longer than the building does, or follow more closely."""
         cfg = self.cfg
+        self._min_stay = cfg.min_stay_minutes if min_stay is None else min_stay
         levels = cfg.levels
         top = len(levels) - 1
 
@@ -261,7 +266,7 @@ class SkyTracker:
             while new > 0 and down_past(new):
                 new -= 1
         if new != level and mode == "day" and self.last_move is not None:
-            if now - self.last_move < timedelta(minutes=cfg.min_stay_minutes):
+            if now - self.last_move < timedelta(minutes=self._min_stay):
                 return level, f"{reason} (staying)"
         return new, reason
 

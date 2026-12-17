@@ -22,20 +22,25 @@ def _swap(**kw) -> dict:
 
 
 def _templates(engine, fake_ha, *, same_ids=True, music=None, occ_music=None):
-    """Standard day is the default; "Occupied Day" runs a different look in the Daytime chapter."""
+    """Standard day is the default; "Occupied Day" runs a different look in the Daytime chapter.
+    `music` is the Daytime chapter's music on the standard day, `occ_music` on the occupied one."""
+    from cadence.models import ChapterMusic
+
     _configure(engine, fake_ha)
-    occ = CadenceScene(id="occ_day", name="Occupied day", ha_scenes=[SceneLink(entity_id="scene.occupied_day")], music=occ_music or [])
+    occ = CadenceScene(id="occ_day", name="Occupied day", ha_scenes=[SceneLink(entity_id="scene.occupied_day")])
     engine.store.put(KIND_SCENE, "occ_day", occ.model_dump())
-    if music:
-        sc = engine.store.get(KIND_SCENE, "day_sunny")
-        sc["music"] = [m.model_dump() for m in music]
-        engine.store.put(KIND_SCENE, "day_sunny", sc)
-    t = copy.deepcopy(engine.store.get(KIND_TEMPLATE, "standard_day"))
+    std = engine.store.get(KIND_TEMPLATE, "standard_day")
+    t = copy.deepcopy(std)
+    for c in std["chapters"]:
+        if c["id"] == "daytime_am":
+            c["music"] = ChapterMusic(plays=music).model_dump() if music else None
+    engine.store.put(KIND_TEMPLATE, "standard_day", std)
     t["id"], t["name"], t["presence"] = "occupied", "Occupied Day", None
     for c in t["chapters"]:
         if c["id"] == "daytime_am":
             for v in c["variants"]:
                 v["scene_ids"] = ["occ_day"]
+            c["music"] = ChapterMusic(plays=occ_music).model_dump() if occ_music else None
         if not same_ids:
             c["id"] += "_o"
     engine.store.put(KIND_TEMPLATE, "occupied", t)

@@ -2652,3 +2652,199 @@ label.row.toggle-row {
   user-select: none;
   -webkit-user-select: none;
 }
+
+/* ------------------------------------------------- decision lists: a chapter's music and its looks */
+.dlg-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 110;
+}
+.decide {
+  display: flex;
+  flex-direction: column;
+  border-radius: 12px;
+  box-shadow: inset 0 0 0 1px var(--divider);
+}
+.decide-row {
+  display: flex;
+  flex-wrap: wrap; /* in a narrow pane the buttons drop under the text */
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  min-width: 0;
+}
+.decide-row + .decide-row {
+  border-top: 1px solid var(--divider);
+}
+.decide-tag {
+  flex: none;
+  width: 58px;
+  margin-top: 2px;
+  padding: 3px 0;
+  border-radius: 6px;
+  background: var(--soft);
+  color: var(--text-2);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-align: center;
+  text-transform: uppercase;
+}
+.decide-tag.if {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent);
+}
+.decide-main {
+  flex: 1 1 220px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.decide-when {
+  font-size: 13px;
+  color: var(--text-2);
+}
+.decide-when b {
+  color: var(--text);
+  font-weight: 600;
+}
+.decide-what {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 13px;
+}
+.decide-what > .icon {
+  flex: none;
+  color: var(--text-2);
+}
+.decide-what > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.decide-check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--text-2);
+  cursor: pointer;
+}
+.decide-check > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.decide-acts {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+}
+.decide-add {
+  display: grid;
+  gap: 8px;
+}
+.decide-add.two {
+  grid-template-columns: 1fr 1fr;
+}
+.decide-add.three {
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+}
+.warn-text {
+  color: var(--warn);
+}
+/* The chapter as a flow (read only): a rail down the left, a question and its answer on each line. */
+.flow {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.flow-start {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  align-self: flex-start;
+  gap: 8px;
+  padding: 9px 16px;
+  border-radius: 999px;
+  background: var(--soft);
+  font-size: 13px;
+}
+.flow-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-left: 18px;
+  padding: 2px 0 2px 18px;
+  border-left: 2px solid var(--divider);
+}
+.flow-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-left: -29px;
+  font-size: 13px;
+  color: var(--text-2);
+}
+.flow-title > .icon {
+  background: var(--bg);
+  color: var(--text);
+  box-shadow: 0 0 0 4px var(--bg);
+}
+.flow-title b {
+  color: var(--text);
+}
+.flow-step {
+  display: grid;
+  grid-template-columns: minmax(150px, 36%) 18px 1fr;
+  align-items: center;
+}
+.flow-step::after {
+  content: "→";
+  grid-column: 2;
+  grid-row: 1;
+  text-align: center;
+  color: var(--text-2);
+}
+.flow-q {
+  grid-column: 1;
+  grid-row: 1;
+  padding: 8px 10px;
+  border-radius: 10px;
+  box-shadow: inset 0 0 0 1px var(--accent);
+  font-size: 13px;
+}
+.flow-step.last .flow-q {
+  box-shadow: inset 0 0 0 1px var(--divider);
+  color: var(--text-2);
+}
+.flow-a {
+  grid-column: 3;
+  grid-row: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--soft);
+  font-size: 13px;
+}
+.flow-a > span {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--text-2);
+}
+.flow-a .icon {
+  flex: none;
+}

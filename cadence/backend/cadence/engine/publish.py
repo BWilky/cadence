@@ -107,6 +107,7 @@ def _drop_tomorrow(attrs: dict) -> None:
 def _drop_music(attrs: dict) -> None:
     for row in attrs["timeline"]:
         del row["music"]  # as on versions before music was published
+        row.pop("music_name", None)
 
 
 # What goes, in order, while the status is over MAX_ATTR_BYTES. Why a music action failed goes before the
@@ -182,6 +183,8 @@ def build_entities(
             "forced": r.forced_variant,
             "variants": [{"key": v.get("key"), "label": v.get("label")} for v in r.variants],
             "music": music_summary(r.music),
+            # Only when a music condition applies on the day ("Christmas"): the chapter's own music has no name.
+            **({"music_name": r.music_name} if r.music_name else {}),
         }
         for r in st.timeline
     ]

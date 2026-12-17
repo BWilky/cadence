@@ -12,24 +12,6 @@
           "entity_id": "scene.kp_phantomscenes_station_off_common",
           "led_entity": "switch.kp_phantomscenes_station_off_common"
         }
-      ],
-      "music": [
-        {
-          "kind": "mute",
-          "entity_id": "media_player.bose_csp_diningroom"
-        },
-        {
-          "kind": "mute",
-          "entity_id": "media_player.bose_csp_foyer"
-        },
-        {
-          "kind": "mute",
-          "entity_id": "media_player.bose_csp_lounge"
-        },
-        {
-          "kind": "mute",
-          "entity_id": "media_player.bose_csp_pavilion"
-        }
       ]
     },
     {
@@ -54,56 +36,6 @@
           "entity_id": "scene.kp_phantomscenes_station_day_cloudy",
           "led_entity": "switch.kp_phantomscenes_station_day_cloudy"
         }
-      ],
-      "music": [
-        {
-          "kind": "unmute",
-          "entity_id": "media_player.bose_csp_diningroom"
-        },
-        {
-          "kind": "unmute",
-          "entity_id": "media_player.bose_csp_foyer"
-        },
-        {
-          "kind": "unmute",
-          "entity_id": "media_player.bose_csp_lounge"
-        },
-        {
-          "kind": "unmute",
-          "entity_id": "media_player.bose_csp_pavilion"
-        },
-        {
-          "kind": "volume_fade",
-          "entity_id": "media_player.bose_csp_diningroom",
-          "volume": 0.08,
-          "minutes": 20
-        },
-        {
-          "kind": "volume_fade",
-          "entity_id": "media_player.bose_csp_foyer",
-          "volume": 0.08,
-          "minutes": 20
-        },
-        {
-          "kind": "volume_fade",
-          "entity_id": "media_player.bose_csp_lounge",
-          "volume": 0.08,
-          "minutes": 20
-        },
-        {
-          "kind": "volume_fade",
-          "entity_id": "media_player.bose_csp_pavilion",
-          "volume": 0.08,
-          "minutes": 20
-        },
-        {
-          "kind": "spotify_context",
-          "entity_id": "media_player.spotifyplus_the_station",
-          "media_content_id": "spotify:playlist:REPLACE_ME_MORNING",
-          "media_content_type": "playlist",
-          "shuffle": true,
-          "delay_seconds": 5
-        }
       ]
     },
     {
@@ -116,56 +48,6 @@
           "entity_id": "scene.kp_phantomscenes_station_evening",
           "led_entity": "switch.kp_phantomscenes_station_evening"
         }
-      ],
-      "music": [
-        {
-          "kind": "unmute",
-          "entity_id": "media_player.bose_csp_diningroom"
-        },
-        {
-          "kind": "unmute",
-          "entity_id": "media_player.bose_csp_foyer"
-        },
-        {
-          "kind": "unmute",
-          "entity_id": "media_player.bose_csp_lounge"
-        },
-        {
-          "kind": "unmute",
-          "entity_id": "media_player.bose_csp_pavilion"
-        },
-        {
-          "kind": "volume_fade",
-          "entity_id": "media_player.bose_csp_diningroom",
-          "volume": 0.08,
-          "minutes": 20
-        },
-        {
-          "kind": "volume_fade",
-          "entity_id": "media_player.bose_csp_foyer",
-          "volume": 0.08,
-          "minutes": 20
-        },
-        {
-          "kind": "volume_fade",
-          "entity_id": "media_player.bose_csp_lounge",
-          "volume": 0.08,
-          "minutes": 20
-        },
-        {
-          "kind": "volume_fade",
-          "entity_id": "media_player.bose_csp_pavilion",
-          "volume": 0.08,
-          "minutes": 20
-        },
-        {
-          "kind": "spotify_context",
-          "entity_id": "media_player.spotifyplus_the_station",
-          "media_content_id": "spotify:playlist:REPLACE_ME_MORNING",
-          "media_content_type": "playlist",
-          "shuffle": true,
-          "delay_seconds": 5
-        }
       ]
     },
     {
@@ -176,32 +58,6 @@
         {
           "entity_id": "scene.kp_phantomscenes_station_day_cloudy",
           "led_entity": "switch.kp_phantomscenes_station_day_cloudy"
-        }
-      ],
-      "music": [
-        {
-          "kind": "volume_fade",
-          "entity_id": "media_player.bose_csp_diningroom",
-          "volume": 0.12,
-          "minutes": 10
-        },
-        {
-          "kind": "volume_fade",
-          "entity_id": "media_player.bose_csp_foyer",
-          "volume": 0.12,
-          "minutes": 10
-        },
-        {
-          "kind": "volume_fade",
-          "entity_id": "media_player.bose_csp_lounge",
-          "volume": 0.12,
-          "minutes": 10
-        },
-        {
-          "kind": "volume_fade",
-          "entity_id": "media_player.bose_csp_pavilion",
-          "volume": 0.12,
-          "minutes": 10
         }
       ]
     },
@@ -214,32 +70,6 @@
           "entity_id": "scene.kp_phantomscenes_station_evening",
           "led_entity": "switch.kp_phantomscenes_station_evening"
         }
-      ],
-      "music": [
-        {
-          "kind": "volume_fade",
-          "entity_id": "media_player.bose_csp_diningroom",
-          "volume": 0.12,
-          "minutes": 10
-        },
-        {
-          "kind": "volume_fade",
-          "entity_id": "media_player.bose_csp_foyer",
-          "volume": 0.12,
-          "minutes": 10
-        },
-        {
-          "kind": "volume_fade",
-          "entity_id": "media_player.bose_csp_lounge",
-          "volume": 0.12,
-          "minutes": 10
-        },
-        {
-          "kind": "volume_fade",
-          "entity_id": "media_player.bose_csp_pavilion",
-          "volume": 0.12,
-          "minutes": 10
-        }
       ]
     },
     {
@@ -250,32 +80,6 @@
         {
           "entity_id": "scene.kp_phantomscenes_station_day_sunny",
           "led_entity": "switch.kp_phantomscenes_station_day_sunny"
-        }
-      ],
-      "music": [
-        {
-          "kind": "volume_fade",
-          "entity_id": "media_player.bose_csp_diningroom",
-          "volume": 0.1,
-          "minutes": 5
-        },
-        {
-          "kind": "volume_fade",
-          "entity_id": "media_player.bose_csp_foyer",
-          "volume": 0.1,
-          "minutes": 5
-        },
-        {
-          "kind": "volume_fade",
-          "entity_id": "media_player.bose_csp_lounge",
-          "volume": 0.1,
-          "minutes": 5
-        },
-        {
-          "kind": "volume_fade",
-          "entity_id": "media_player.bose_csp_pavilion",
-          "volume": 0.1,
-          "minutes": 5
         }
       ]
     },
@@ -288,32 +92,6 @@
           "entity_id": "scene.kp_phantomscenes_station_day_cloudy",
           "led_entity": "switch.kp_phantomscenes_station_day_cloudy"
         }
-      ],
-      "music": [
-        {
-          "kind": "volume_fade",
-          "entity_id": "media_player.bose_csp_diningroom",
-          "volume": 0.1,
-          "minutes": 5
-        },
-        {
-          "kind": "volume_fade",
-          "entity_id": "media_player.bose_csp_foyer",
-          "volume": 0.1,
-          "minutes": 5
-        },
-        {
-          "kind": "volume_fade",
-          "entity_id": "media_player.bose_csp_lounge",
-          "volume": 0.1,
-          "minutes": 5
-        },
-        {
-          "kind": "volume_fade",
-          "entity_id": "media_player.bose_csp_pavilion",
-          "volume": 0.1,
-          "minutes": 5
-        }
       ]
     },
     {
@@ -324,32 +102,6 @@
         {
           "entity_id": "scene.kp_phantomscenes_station_day_sunny",
           "led_entity": "switch.kp_phantomscenes_station_day_sunny"
-        }
-      ],
-      "music": [
-        {
-          "kind": "volume_fade",
-          "entity_id": "media_player.bose_csp_diningroom",
-          "volume": 0.14,
-          "minutes": 5
-        },
-        {
-          "kind": "volume_fade",
-          "entity_id": "media_player.bose_csp_foyer",
-          "volume": 0.14,
-          "minutes": 5
-        },
-        {
-          "kind": "volume_fade",
-          "entity_id": "media_player.bose_csp_lounge",
-          "volume": 0.14,
-          "minutes": 5
-        },
-        {
-          "kind": "volume_fade",
-          "entity_id": "media_player.bose_csp_pavilion",
-          "volume": 0.14,
-          "minutes": 5
         }
       ]
     },
@@ -362,32 +114,6 @@
           "entity_id": "scene.kp_phantomscenes_station_day_cloudy",
           "led_entity": "switch.kp_phantomscenes_station_day_cloudy"
         }
-      ],
-      "music": [
-        {
-          "kind": "volume_fade",
-          "entity_id": "media_player.bose_csp_diningroom",
-          "volume": 0.14,
-          "minutes": 5
-        },
-        {
-          "kind": "volume_fade",
-          "entity_id": "media_player.bose_csp_foyer",
-          "volume": 0.14,
-          "minutes": 5
-        },
-        {
-          "kind": "volume_fade",
-          "entity_id": "media_player.bose_csp_lounge",
-          "volume": 0.14,
-          "minutes": 5
-        },
-        {
-          "kind": "volume_fade",
-          "entity_id": "media_player.bose_csp_pavilion",
-          "volume": 0.14,
-          "minutes": 5
-        }
       ]
     },
     {
@@ -398,32 +124,6 @@
         {
           "entity_id": "scene.kp_phantomscenes_station_evening",
           "led_entity": "switch.kp_phantomscenes_station_evening"
-        }
-      ],
-      "music": [
-        {
-          "kind": "volume_fade",
-          "entity_id": "media_player.bose_csp_diningroom",
-          "volume": 0.14,
-          "minutes": 5
-        },
-        {
-          "kind": "volume_fade",
-          "entity_id": "media_player.bose_csp_foyer",
-          "volume": 0.14,
-          "minutes": 5
-        },
-        {
-          "kind": "volume_fade",
-          "entity_id": "media_player.bose_csp_lounge",
-          "volume": 0.14,
-          "minutes": 5
-        },
-        {
-          "kind": "volume_fade",
-          "entity_id": "media_player.bose_csp_pavilion",
-          "volume": 0.14,
-          "minutes": 5
         }
       ]
     },
@@ -436,32 +136,6 @@
           "entity_id": "scene.kp_phantomscenes_station_day_cloudy",
           "led_entity": "switch.kp_phantomscenes_station_day_cloudy"
         }
-      ],
-      "music": [
-        {
-          "kind": "volume_fade",
-          "entity_id": "media_player.bose_csp_diningroom",
-          "volume": 0.12,
-          "minutes": 10
-        },
-        {
-          "kind": "volume_fade",
-          "entity_id": "media_player.bose_csp_foyer",
-          "volume": 0.12,
-          "minutes": 10
-        },
-        {
-          "kind": "volume_fade",
-          "entity_id": "media_player.bose_csp_lounge",
-          "volume": 0.12,
-          "minutes": 10
-        },
-        {
-          "kind": "volume_fade",
-          "entity_id": "media_player.bose_csp_pavilion",
-          "volume": 0.12,
-          "minutes": 10
-        }
       ]
     },
     {
@@ -473,40 +147,6 @@
           "entity_id": "scene.kp_phantomscenes_station_evening",
           "led_entity": "switch.kp_phantomscenes_station_evening"
         }
-      ],
-      "music": [
-        {
-          "kind": "volume_fade",
-          "entity_id": "media_player.bose_csp_diningroom",
-          "volume": 0.12,
-          "minutes": 10
-        },
-        {
-          "kind": "volume_fade",
-          "entity_id": "media_player.bose_csp_foyer",
-          "volume": 0.12,
-          "minutes": 10
-        },
-        {
-          "kind": "volume_fade",
-          "entity_id": "media_player.bose_csp_lounge",
-          "volume": 0.12,
-          "minutes": 10
-        },
-        {
-          "kind": "volume_fade",
-          "entity_id": "media_player.bose_csp_pavilion",
-          "volume": 0.12,
-          "minutes": 10
-        },
-        {
-          "kind": "spotify_context",
-          "entity_id": "media_player.spotifyplus_the_station",
-          "media_content_id": "spotify:playlist:REPLACE_ME_EVENING",
-          "media_content_type": "playlist",
-          "shuffle": true,
-          "delay_seconds": 5
-        }
       ]
     },
     {
@@ -517,32 +157,6 @@
         {
           "entity_id": "scene.kp_phantomscenes_station_evening_late",
           "led_entity": "switch.kp_phantomscenes_station_evening_late"
-        }
-      ],
-      "music": [
-        {
-          "kind": "volume_fade",
-          "entity_id": "media_player.bose_csp_diningroom",
-          "volume": 0.06,
-          "minutes": 15
-        },
-        {
-          "kind": "volume_fade",
-          "entity_id": "media_player.bose_csp_foyer",
-          "volume": 0.06,
-          "minutes": 15
-        },
-        {
-          "kind": "volume_fade",
-          "entity_id": "media_player.bose_csp_lounge",
-          "volume": 0.06,
-          "minutes": 15
-        },
-        {
-          "kind": "volume_fade",
-          "entity_id": "media_player.bose_csp_pavilion",
-          "volume": 0.06,
-          "minutes": 15
         }
       ]
     },
@@ -556,26 +170,58 @@
           "led_entity": "switch.kp_phantomscenes_station_off_all"
         }
       ],
-      "music": [
+      "extra_actions": [
         {
-          "kind": "mute",
-          "entity_id": "media_player.bose_csp_diningroom"
+          "domain": "media_player",
+          "service": "volume_mute",
+          "target": {
+            "entity_id": "media_player.bose_csp_diningroom"
+          },
+          "data": {
+            "is_volume_muted": true
+          },
+          "label": "Music: mute"
         },
         {
-          "kind": "mute",
-          "entity_id": "media_player.bose_csp_foyer"
+          "domain": "media_player",
+          "service": "volume_mute",
+          "target": {
+            "entity_id": "media_player.bose_csp_foyer"
+          },
+          "data": {
+            "is_volume_muted": true
+          },
+          "label": "Music: mute"
         },
         {
-          "kind": "mute",
-          "entity_id": "media_player.bose_csp_lounge"
+          "domain": "media_player",
+          "service": "volume_mute",
+          "target": {
+            "entity_id": "media_player.bose_csp_lounge"
+          },
+          "data": {
+            "is_volume_muted": true
+          },
+          "label": "Music: mute"
         },
         {
-          "kind": "mute",
-          "entity_id": "media_player.bose_csp_pavilion"
+          "domain": "media_player",
+          "service": "volume_mute",
+          "target": {
+            "entity_id": "media_player.bose_csp_pavilion"
+          },
+          "data": {
+            "is_volume_muted": true
+          },
+          "label": "Music: mute"
         },
         {
-          "kind": "pause",
-          "entity_id": "media_player.spotifyplus_the_station"
+          "domain": "media_player",
+          "service": "media_pause",
+          "target": {
+            "entity_id": "media_player.spotifyplus_the_station"
+          },
+          "label": "Music: pause"
         }
       ]
     }
@@ -618,7 +264,27 @@
               ],
               "note": ""
             }
-          ]
+          ],
+          "music": {
+            "setup": [
+              {
+                "kind": "mute",
+                "entity_id": "media_player.bose_csp_diningroom"
+              },
+              {
+                "kind": "mute",
+                "entity_id": "media_player.bose_csp_foyer"
+              },
+              {
+                "kind": "mute",
+                "entity_id": "media_player.bose_csp_lounge"
+              },
+              {
+                "kind": "mute",
+                "entity_id": "media_player.bose_csp_pavilion"
+              }
+            ]
+          }
         },
         {
           "id": "coffee",
@@ -651,7 +317,60 @@
               ],
               "note": ""
             }
-          ]
+          ],
+          "music": {
+            "plays": [
+              {
+                "kind": "spotify_context",
+                "entity_id": "media_player.spotifyplus_the_station",
+                "media_content_id": "spotify:playlist:REPLACE_ME_MORNING",
+                "shuffle": true,
+                "delay_seconds": 5.0
+              }
+            ],
+            "setup": [
+              {
+                "kind": "unmute",
+                "entity_id": "media_player.bose_csp_diningroom"
+              },
+              {
+                "kind": "unmute",
+                "entity_id": "media_player.bose_csp_foyer"
+              },
+              {
+                "kind": "unmute",
+                "entity_id": "media_player.bose_csp_lounge"
+              },
+              {
+                "kind": "unmute",
+                "entity_id": "media_player.bose_csp_pavilion"
+              },
+              {
+                "kind": "volume_fade",
+                "entity_id": "media_player.bose_csp_diningroom",
+                "volume": 0.08,
+                "minutes": 20.0
+              },
+              {
+                "kind": "volume_fade",
+                "entity_id": "media_player.bose_csp_foyer",
+                "volume": 0.08,
+                "minutes": 20.0
+              },
+              {
+                "kind": "volume_fade",
+                "entity_id": "media_player.bose_csp_lounge",
+                "volume": 0.08,
+                "minutes": 20.0
+              },
+              {
+                "kind": "volume_fade",
+                "entity_id": "media_player.bose_csp_pavilion",
+                "volume": 0.08,
+                "minutes": 20.0
+              }
+            ]
+          }
         },
         {
           "id": "breakfast",
@@ -684,7 +403,35 @@
               ],
               "note": ""
             }
-          ]
+          ],
+          "music": {
+            "setup": [
+              {
+                "kind": "volume_fade",
+                "entity_id": "media_player.bose_csp_diningroom",
+                "volume": 0.12,
+                "minutes": 10.0
+              },
+              {
+                "kind": "volume_fade",
+                "entity_id": "media_player.bose_csp_foyer",
+                "volume": 0.12,
+                "minutes": 10.0
+              },
+              {
+                "kind": "volume_fade",
+                "entity_id": "media_player.bose_csp_lounge",
+                "volume": 0.12,
+                "minutes": 10.0
+              },
+              {
+                "kind": "volume_fade",
+                "entity_id": "media_player.bose_csp_pavilion",
+                "volume": 0.12,
+                "minutes": 10.0
+              }
+            ]
+          }
         },
         {
           "id": "daytime_am",
@@ -719,7 +466,35 @@
               ],
               "note": ""
             }
-          ]
+          ],
+          "music": {
+            "setup": [
+              {
+                "kind": "volume_fade",
+                "entity_id": "media_player.bose_csp_diningroom",
+                "volume": 0.1,
+                "minutes": 5.0
+              },
+              {
+                "kind": "volume_fade",
+                "entity_id": "media_player.bose_csp_foyer",
+                "volume": 0.1,
+                "minutes": 5.0
+              },
+              {
+                "kind": "volume_fade",
+                "entity_id": "media_player.bose_csp_lounge",
+                "volume": 0.1,
+                "minutes": 5.0
+              },
+              {
+                "kind": "volume_fade",
+                "entity_id": "media_player.bose_csp_pavilion",
+                "volume": 0.1,
+                "minutes": 5.0
+              }
+            ]
+          }
         },
         {
           "id": "meal_lunch",
@@ -767,7 +542,35 @@
               ],
               "note": ""
             }
-          ]
+          ],
+          "music": {
+            "setup": [
+              {
+                "kind": "volume_fade",
+                "entity_id": "media_player.bose_csp_diningroom",
+                "volume": 0.14,
+                "minutes": 5.0
+              },
+              {
+                "kind": "volume_fade",
+                "entity_id": "media_player.bose_csp_foyer",
+                "volume": 0.14,
+                "minutes": 5.0
+              },
+              {
+                "kind": "volume_fade",
+                "entity_id": "media_player.bose_csp_lounge",
+                "volume": 0.14,
+                "minutes": 5.0
+              },
+              {
+                "kind": "volume_fade",
+                "entity_id": "media_player.bose_csp_pavilion",
+                "volume": 0.14,
+                "minutes": 5.0
+              }
+            ]
+          }
         },
         {
           "id": "daytime_pm",
@@ -802,7 +605,35 @@
               ],
               "note": ""
             }
-          ]
+          ],
+          "music": {
+            "setup": [
+              {
+                "kind": "volume_fade",
+                "entity_id": "media_player.bose_csp_diningroom",
+                "volume": 0.1,
+                "minutes": 5.0
+              },
+              {
+                "kind": "volume_fade",
+                "entity_id": "media_player.bose_csp_foyer",
+                "volume": 0.1,
+                "minutes": 5.0
+              },
+              {
+                "kind": "volume_fade",
+                "entity_id": "media_player.bose_csp_lounge",
+                "volume": 0.1,
+                "minutes": 5.0
+              },
+              {
+                "kind": "volume_fade",
+                "entity_id": "media_player.bose_csp_pavilion",
+                "volume": 0.1,
+                "minutes": 5.0
+              }
+            ]
+          }
         },
         {
           "id": "meal_dinner",
@@ -850,7 +681,35 @@
               ],
               "note": ""
             }
-          ]
+          ],
+          "music": {
+            "setup": [
+              {
+                "kind": "volume_fade",
+                "entity_id": "media_player.bose_csp_diningroom",
+                "volume": 0.14,
+                "minutes": 5.0
+              },
+              {
+                "kind": "volume_fade",
+                "entity_id": "media_player.bose_csp_foyer",
+                "volume": 0.14,
+                "minutes": 5.0
+              },
+              {
+                "kind": "volume_fade",
+                "entity_id": "media_player.bose_csp_lounge",
+                "volume": 0.14,
+                "minutes": 5.0
+              },
+              {
+                "kind": "volume_fade",
+                "entity_id": "media_player.bose_csp_pavilion",
+                "volume": 0.14,
+                "minutes": 5.0
+              }
+            ]
+          }
         },
         {
           "id": "evening",
@@ -883,7 +742,44 @@
               ],
               "note": ""
             }
-          ]
+          ],
+          "music": {
+            "plays": [
+              {
+                "kind": "spotify_context",
+                "entity_id": "media_player.spotifyplus_the_station",
+                "media_content_id": "spotify:playlist:REPLACE_ME_EVENING",
+                "shuffle": true,
+                "delay_seconds": 5.0
+              }
+            ],
+            "setup": [
+              {
+                "kind": "volume_fade",
+                "entity_id": "media_player.bose_csp_diningroom",
+                "volume": 0.12,
+                "minutes": 10.0
+              },
+              {
+                "kind": "volume_fade",
+                "entity_id": "media_player.bose_csp_foyer",
+                "volume": 0.12,
+                "minutes": 10.0
+              },
+              {
+                "kind": "volume_fade",
+                "entity_id": "media_player.bose_csp_lounge",
+                "volume": 0.12,
+                "minutes": 10.0
+              },
+              {
+                "kind": "volume_fade",
+                "entity_id": "media_player.bose_csp_pavilion",
+                "volume": 0.12,
+                "minutes": 10.0
+              }
+            ]
+          }
         },
         {
           "id": "late_night",
@@ -908,7 +804,35 @@
               ],
               "note": ""
             }
-          ]
+          ],
+          "music": {
+            "setup": [
+              {
+                "kind": "volume_fade",
+                "entity_id": "media_player.bose_csp_diningroom",
+                "volume": 0.06,
+                "minutes": 15.0
+              },
+              {
+                "kind": "volume_fade",
+                "entity_id": "media_player.bose_csp_foyer",
+                "volume": 0.06,
+                "minutes": 15.0
+              },
+              {
+                "kind": "volume_fade",
+                "entity_id": "media_player.bose_csp_lounge",
+                "volume": 0.06,
+                "minutes": 15.0
+              },
+              {
+                "kind": "volume_fade",
+                "entity_id": "media_player.bose_csp_pavilion",
+                "volume": 0.06,
+                "minutes": 15.0
+              }
+            ]
+          }
         },
         {
           "id": "nightlight_late",
@@ -943,7 +867,27 @@
               ],
               "note": ""
             }
-          ]
+          ],
+          "music": {
+            "setup": [
+              {
+                "kind": "mute",
+                "entity_id": "media_player.bose_csp_diningroom"
+              },
+              {
+                "kind": "mute",
+                "entity_id": "media_player.bose_csp_foyer"
+              },
+              {
+                "kind": "mute",
+                "entity_id": "media_player.bose_csp_lounge"
+              },
+              {
+                "kind": "mute",
+                "entity_id": "media_player.bose_csp_pavilion"
+              }
+            ]
+          }
         }
       ]
     }
@@ -1048,9 +992,24 @@
       "weather_entity": "weather.barnabas",
       "dark_elevation": -3.0,
       "levels": [
-        {"key": "dark", "name": "Dark"},
-        {"key": "cloudy", "name": "Cloudy", "low": 10, "high": 90, "slide": true},
-        {"key": "sunny", "name": "Sunny", "low": 300, "high": 500, "slide": false}
+        {
+          "key": "dark",
+          "name": "Dark"
+        },
+        {
+          "key": "cloudy",
+          "name": "Cloudy",
+          "low": 10,
+          "high": 90,
+          "slide": true
+        },
+        {
+          "key": "sunny",
+          "name": "Sunny",
+          "low": 300,
+          "high": 500,
+          "slide": false
+        }
       ],
       "stale_minutes": 30
     },

@@ -2,12 +2,12 @@
 
 Cadence gives a building a daily storyline. The day is split into **chapters** (Coffee Bar,
 Breakfast, Daytime, Daytime Meal, Default Evening, Late Night Crowd, Nightlight…). Each chapter has
-**variants** picked by what is happening outside — a light level (dark, cloudy and sunny to begin with) from a lux sensor and the
-sun's elevation, motion, whether the building is asleep, whether the day is occupied. A variant
+**looks** (variants) picked by what is happening outside — a light level (dark, cloudy and sunny to begin with) from a lux sensor and the
+sun's elevation, motion, whether the building is asleep, whether the day is occupied. A look
 activates one or more **Cadence Scenes**, and each Cadence Scene fires RA2 phantom-button scenes,
-native Home Assistant scenes, **lamp scenes** (levels for ordinary Home Assistant lights, which
-fade with the Lutron lights) and music actions (Bose CSP zone fades, mute, source, SpotifyPlus
-playlists, Sonos players).
+native Home Assistant scenes and **lamp scenes** (levels for ordinary Home Assistant lights, which
+fade with the Lutron lights). The chapter itself carries the **music** (Bose CSP zone fades, mute,
+source, SpotifyPlus playlists, Sonos players), so every look of a chapter plays the same thing.
 
 Cadence only drives the building while **auto mode** is active: a weekly schedule, an external
 Home Assistant entity (a template `binary_sensor` you define), or either of them.
@@ -46,7 +46,7 @@ section and put a reverse proxy with TLS in front of it.
 
 ### Cadence Scenes
 
-A Cadence Scene is a named look. It contains:
+A Cadence Scene is a named set of lights. It contains:
 
 - **Home Assistant scenes** — anything from `scene.*`. For RA2 phantom buttons choose the keypad
   **LED switch** (`switch.kp_…`) that lights when that scene is active. Cadence uses it to see when
@@ -54,9 +54,9 @@ A Cadence Scene is a named look. It contains:
   below for how the fade itself is done.
 - **Lamp scenes** (`lamp_scene_ids`) — levels for lamps, made on the **Lamps** page, in order: if two
   of them hold the same lamp, the later one wins. See *Lamps* below.
-- **Music actions** — fade a player's volume over N minutes, set volume, mute/unmute, select a
-  source, start a playlist URI, play/pause/stop, or any custom `media_player`-style service.
 - **Extra service calls** — anything else.
+
+A scene holds no music: music belongs to the chapter (see *Music* below).
 
 Use **Test now** in the scene editor to fire it immediately (dry run respected). Its lamps are sent
 their levels too, and are then left as the test set them until the next look.
@@ -86,96 +86,95 @@ the chapter's start means the next morning, so *Late Night Crowd, hold while the
 group is on, hard end 01:30* runs past midnight and the next day's Nightlight waits for it. The
 planner draws the previous day's chapter continuing into the early hours ("← Late Night Crowd").
 
-Cadence only changes what a chapter explicitly says. If Coffee Bar starts a playlist and Breakfast's
-scenes carry no music actions, Breakfast changes the lights and leaves the music exactly as it is.
+Cadence only changes what a chapter explicitly says. If Coffee Bar starts a playlist and Breakfast
+has no music, Breakfast changes the lights and leaves the music exactly as it is.
 
-Variants are checked top to bottom; the first whose conditions match wins. A variant with no
-conditions is the fallback. Conditions: the **light level** (any of the levels set under
-**Settings → Sky**: Dark, Cloudy and Sunny to begin with), light/dark (*Light: dark* is the first
-level; *Light: light* is every other), motion/quiet, occupied/vacant, asleep/awake.
+A chapter with one look simply shows its scenes. **Add a look** and the chapter becomes a short
+list of decisions: each new look has an **If** line with its conditions, and the look you started
+with becomes the **Default**, used when no look above it matches. The looks with conditions are
+checked top to bottom and the first that matches wins. Conditions: the **light level** (any of the
+levels set under **Settings → Sky**: Dark, Cloudy and Sunny to begin with), light/dark (*Light: dark*
+is the first level; *Light: light* is every other), motion/quiet, occupied/vacant, asleep/awake.
+**Show as a flow** opens a picture of the whole chapter: its music and its looks, each as a question
+and what follows from it.
 
-Templates made before 0.12 keep working as they are. A variant with *Light: dark* matches the first
-level, and the fallback variant takes every other level, so a building with only a dark look and a
+**Light levels** opens the building's light levels in a pop-up, without leaving the chapter: rename a
+level, change where it begins and where it is fully reached, add a new one, and set how long the
+reading is judged over and how long a level is kept. The levels belong to the whole building, so
+every chapter sees the same list, and the pop-up saves them at once (the chapter itself is still
+saved with its template or day). A new level changes nothing until a look asks for it. To make one
+for a look in one step, press **+ Condition** on the look and choose **New light level…**: the level
+you add becomes that look's condition. Choosing a named level takes the place of a plain *dark
+outside* or *light outside* on the same look. The sliders icon beside a look's levels opens the same
+pop-up.
+
+The Default is the look with no conditions. It is the last resort wherever it sits in a template
+saved by an earlier version: a look with conditions is always tried first.
+
+Templates made before 0.12 keep working as they are. A look with *Light: dark* matches the first
+level, and the Default takes every other level, so a building with only a dark look and a
 light look sees no change. Add looks for the levels in between whenever you like.
 
-If **Switch variant mid-chapter** is on, a change of light level or motion swaps the variant while
-the chapter runs. The music carries on through such a change: playlist starts, pauses, stops and
-fades from zero are skipped, unless you turn off **Start/stop music only when entering the chapter**.
-Set volume, mute, source and fades from the current level still run. Near the end of a
-chapter, and during a slow fade, a change of light level waits (see *Sky* below).
-
-### Templates, rules and refining a day
-
-Every day runs one **template**. Which one is decided in this order:
-
-1. a template **chosen by hand** for that date in the planner's day pane (rules leave it alone),
-2. the first **rule** (Templates → Rules) whose conditions all hold on that day,
-3. the **default template** (Settings → Story), or nothing at all if none is set.
-
-A **rule** names a template (or *Nothing*, for closed days) and a list of conditions that must all
-hold: a calendar event whose title, location or description contains / is exactly / matches a regex
-(optionally only all-day or timed events, only certain calendars, or *must not* for "no event
-today"); days of the week; a date range; a binary sensor or sensor group being on or off; a numeric
-sensor above or below a value (a UniFi client count, say). Dates and ranges take `YYYY-MM-DD`, or
-`MM-DD` to recur every year. A rule can also be limited to a validity window, and can set the day's
-occupancy flag, force auto mode on or off, and leave a note for the team. Rules are checked top to
-bottom and the first match wins, so put *Arrow Camp* above *Arrow*; when more than one matches the
-planner shows ⚠ on the day and the activity log says which lost. **Check the next 90 days** in the
-rule editor lists the dates a rule would take on its own.
-
-Calendar, weekday and date conditions are known in advance, so the planner shows those days ahead
-of time (in italics, as a prediction). Sensor conditions can only be judged on the day: the default
-template is **provisional** and the engine keeps checking sensor rules every tick until the cut-off
-in Settings → Story (12:00 by default). If a rule matches, it **takes the day**: the decision is
-recorded on that date, the new template's current chapter is applied at once, and nothing — a
-deleted calendar event, a sensor dropping again — changes it for the rest of the day. The day pane
-shows which rule decided and when, with **Undo** to let rules decide again. A rule that reads a
-sensor and could still take an open day is listed in the pane and marked ? in the header.
-
-A day counts as **occupied** (for variant conditions) whenever a template runs on it, unless the
-rule that took it says otherwise or you mark it occupied or vacant in the day pane. Days that run
-nothing are drawn faint.
-
-The **Planner** is a week: seven columns, hours down the page, ‹ Today › to move between weeks and
-a calendar icon that opens a month grid for jumping to a date. Each column is tinted with its
-template's colour (set in the template editor) and headed by the template and how it was chosen:
-*Standard day · Camps*, *Arrow · chosen*, *Nothing runs*. Clicking a day opens a slide-over pane
-with the day's template, occupancy, auto mode, notes and chapters.
-
-Refining a day never edits or creates a template. The first change to any chapter (drag its top
-edge, right-click → variant / move / add / remove, or **Customise** in the pane) gives that date its
-**own copy** of the chapters it was following. From then on that date runs exactly those chapters;
-later template edits do not touch it, and nothing else can reference them. **Reset** in the pane
-puts the day back under rules and the default. To reuse a refined day, **copy** it (right-click the
-column or the pane's Copy day button), tick the target days in the week header or navigate with
-‹ ›, then **Paste**. Pasted days get their own copy of the chapters and are marked occupied.
-
-Upgrading from 0.2: the guest-day / vacant-day split becomes rules automatically. Your calendar
-keywords turn into a *Guests on the calendar* rule and the occupied sensor into an *Occupied
-sensor* rule, both pointing at the old guest-day template; the vacant-day template (or nothing)
-becomes the default.
-
-### Right-click in the Planner
-
-Drag a chapter's top edge to move its start (5-minute snapping). Right-click a chapter for: edit,
-force a variant for that day, move the start to the clicked time, duplicate or add a new chapter
-there, apply now (today), remove from this day. Right-click empty space for: add a chapter, open
-the day, copy day, paste, reset to template / let rules decide again, recompute (today).
+If **Change look while the chapter runs** is on, a change of light level or motion swaps the look
+while the chapter runs. The music is not touched by such a change: it belongs to the chapter and
+started when the chapter came on. Near the end of a chapter, and during a slow fade, a change of
+light level waits (see *Sky* below).
 
 ### Music
 
-Music actions belong to Cadence Scenes, so they follow the chapters. Each track shows a subtle
-strip along the bottom: a tinted band while something is playing (from a Spotify/play action to
-the next pause/stop), a line following the target zone volume (fades ramp it), and a dot at each
-chapter that changes the music.
+Music belongs to the **chapter**, not to its looks. It is set once, under **Music** in the chapter
+editor (Templates, or a day in the Planner), and it starts once, when the chapter comes on. A change
+of look during the chapter, someone walking back into an empty building or a look picked by hand
+leaves it playing. A chapter with no music leaves whatever is playing alone.
 
-- **Play on Spotify** searches playlists, albums and artists through the SpotifyPlus integration
-  and plays the chosen context on a Spotify Connect device (or the active one), optionally
+A chapter's music has two halves:
+
+- **What plays**: **Play on Spotify** searches playlists, albums and artists through the SpotifyPlus
+  integration and plays the chosen one on a Spotify Connect device (or the active one), optionally
   shuffled. Set the SpotifyPlus player under **Settings → Music** or let Cadence detect it.
-- **Fade volume** ramps a player to a percent over N minutes, starting from the current level or
-  from zero. A fade from zero is how music comes in: it runs when the chapter is entered, and not
-  again when only the look changes. **Set volume**, **Mute**, **Unmute** and **Select source** cover
-  the Bose CSP zones; **Add music** in the scene editor can add an action for every zone at once.
+  **Resume**, **Pause** and **Stop** act on a player.
+- **Zones, fades and inputs**: **Fade volume** ramps a player to a percent over N minutes, from the
+  current level or from zero (a fade from zero is how music comes in). **Set volume**, **Mute**,
+  **Unmute** and **Select source** cover the Bose CSP zones; the *For every Bose CSP zone* buttons
+  add an action for every zone at once.
+
+The pencil opens both halves in one pop-up.
+
+**Conditions** let a chapter play something else on some days. **Add a condition** adds an **If**
+line above the chapter's own music, which becomes the **Default**:
+
+- A condition has a name ("Christmas"), one or more tests that must all hold (a date range, a day of
+  the week, a calendar event, a sensor being on or off, a number above or below) and its own music.
+  A date range written as `MM-DD` repeats every year: `12-01` to `12-26`.
+- **What plays** is the condition's own unless *Same as the chapter* is on.
+- **Zones, fades and inputs** are the chapter's by default: the box on the condition's line stays
+  ticked. Untick it and the editor opens with a copy of the chapter's to change. Ticking it again
+  goes back to the chapter's; the copy is kept in case you untick it later.
+- Conditions are checked top to bottom when the chapter comes on. The first that holds is used;
+  otherwise the Default. A sensor is read at that moment only: the music does not change part-way
+  through a chapter.
+
+Each track shows a subtle strip along the bottom: a tinted band while something is playing (from a
+Spotify/play action to the next pause/stop), a line following the target zone volume (fades ramp
+it), and a dot at each chapter that changes the music. The strip and the dashboard cards show the
+music a day will get, so a December day shows the Christmas playlist. For a day other than today a
+condition on a sensor cannot be told in advance and is passed over.
+
+**Starting a chapter by hand** with no look chosen (*Apply now* or *Re-apply current chapter* on the
+Now page, a card's start button) starts its music again, which is also the way to retry music that
+Home Assistant refused. Picking one of the running chapter's looks by hand changes the lights only.
+
+**Upgrading from 0.12 or earlier.** Music used to sit in Cadence Scenes. At the first start Cadence
+moves it onto the chapters whose looks used those scenes, once, and says what it did in the Activity
+log:
+
+- When every look of a chapter had the same music (the usual case), the chapter gets it.
+- When the looks differed, the chapter gets the music of the look that had the most, and the log
+  names the chapter so you can check it.
+- A scene that held nothing but music is taken out of the looks. It is left on the Scenes page for
+  you to delete.
+- The scene a template turns on when the building empties (*Run only when occupied*) keeps what it
+  did to the music: its mutes, pauses and volume changes become extra service calls on that scene.
 
 ### Sky
 
@@ -207,6 +206,16 @@ so a single bright flash or a shadow is ignored.
 **Staying put.** Once the light level has changed, it stays at least **Stay at least** minutes (30
 to begin with) before it changes again in the middle of the day.
 
+**A chapter's own timing.** These two times, **Stay at least** and **No change in the last (min) of
+a chapter**, are the building's. A chapter can have its own: open the chapter's **Motion &
+behaviour** and turn off **Sky timing: same as the building**. A pop-up opens on a copy of the
+building's two numbers; change them and they are saved with the chapter. A long daytime chapter can
+keep a level for an hour, an evening chapter can follow the sky within a few minutes. Turn the
+switch back on to return to the building's. What counts as each light level is the building's
+either way, and so is how long the reading is judged over. While a chapter with its own timing
+runs, the building's light level itself (on the Now page and the cards) moves at that chapter's
+pace. The switch is shown only while **Change look while the chapter runs** is on.
+
 **Dawn and dusk.** The sun decides the time of day. Below **Dark below sun °** it is night and the
 level is the first one, whatever the sensor says. From there to **Dawn and dusk end at sun °** the
 sun is low, and Cadence moves the level one way only: up in the morning, down in the evening. This
@@ -234,7 +243,8 @@ when the wait is over, the look comes up for whatever the level is then.
   it is. When the fade has landed, the look
   follows the level at once.
 - *Near the end of a chapter.* In the last **No change in the last (min) of a chapter** minutes
-  (30 to begin with), or the length of the chapter's own fade if that is longer, before the next
+  (30 to begin with, or the chapter's own number when it has its own sky timing), or the length of
+  the chapter's own fade if that is longer, before the next
   chapter starts, the look stays put, because the next chapter is about to change it anyway. A
   next chapter that is waiting for a sensor counts from its hard start; with no hard start it is
   not known when it begins, so the rule does not apply. The same goes for a chapter that is being
@@ -598,7 +608,8 @@ Things worth knowing:
 - **If the sensor is unavailable** during a visit the building stays as it is, and the Activity log
   says so.
 - **Music** is not touched by Away itself. If the day's template starts music during a visit and the
-  Away template should silence it, give an Away scene a pause or volume action.
+  Away template should silence it, give a chapter of the Away template music that pauses or turns
+  the zones down.
 - **A restart** of the add-on keeps the period and where it stands.
 - The Planner marks the days of a period *Away*; the columns keep showing each day's own template,
   which is what a visitor gets.
@@ -671,8 +682,10 @@ the chapter has a latest start, `latest`: the time it starts whatever the condit
 after midnight). `latest` is `null` on every other row.
 
 Each row of `timeline` is one of today's chapters, and its `music` lists the music actions that
-chapter runs, in the order its scenes list them (an empty list when it runs none), so a dashboard can show which chapters
-start music, what plays and how the zones fade:
+chapter runs: zones, fades and inputs first, then what plays (an empty list when it runs none), so a
+dashboard can show which chapters start music, what plays and how the zones fade. A row whose music
+comes from one of the chapter's music conditions also has `music_name`, the condition's name
+("Christmas"); the key is absent when the chapter's own music plays.
 
 | Key | On | Meaning |
 | --- | --- | --- |
@@ -684,13 +697,12 @@ start music, what plays and how the zones fade:
 | `source` | `source` | The source selected |
 | `failed`, `error` | an action Home Assistant refused | `true`, and what Home Assistant answered (cut to 200 characters) |
 
-A key appears only when it is set. For the chapter running now the list is the music of the
-variant Cadence applied (or would apply, while auto mode is off or the building is empty); for
-the other chapters, of the variant they are most likely to run.
+A key appears only when it is set. The list is the music the chapter gets on the day: its own, or
+that of the first music condition that holds. For the chapter running now it is the music that was
+started.
 `failed` appears on today's row of the chapter that ran the action, once it has run, and goes
-when that action works on a later try: the chapter is applied again, or changes variant (which
-runs zone actions again, and playlist starts and fades from zero only on chapters set to restart
-music then). It says
+when that action works on a later try: the chapter is started again by hand, or the `template`
+command runs its music again. It says
 Home Assistant refused the call; it cannot tell whether a call that was accepted is audible. A
 playlist is reported on whether it started, not on whether shuffle could be set. A fade is
 reported only on the jump to zero it may begin with, not on its steps. Nothing is reported in a
@@ -846,7 +858,7 @@ today's chapters come from the new template.
 | `template_id` | id or name | required | Names are matched without regard to case. `default` or empty hands the day back to its rule or the default template (a template whose own id is `default` is chosen instead; send empty to clear). |
 | `when` | `now`, `next_chapter` | `now` | `now` applies the new template's current chapter at once, even when it has the same chapter id as the one running. `next_chapter` changes nothing visible until the next chapter starts. |
 | `fade_minutes` | number, 0 or more | the chapter's own fade | For `when: now`. `0` is instant. Lutron keypad scenes fade over this time (under a minute they fire directly); other scenes use their own transition. |
-| `music` | `auto`, `keep`, `restart` | `auto` | `auto` restarts music only when the new look plays something different from what is playing. `keep` leaves music alone. `restart` runs the chapter's music as on entry. |
+| `music` | `auto`, `keep`, `restart` | `auto` | `auto` starts the new chapter's music only when it differs from the music that is on. `keep` leaves music alone. `restart` runs the chapter's music as on entry. |
 | `replace_own` | `true`, `false` | `false` | A day with its own chapters is refused unless this is true; true drops them (and the day's chapter tweaks) and keeps its notes, auto mode and occupancy. |
 | `date` | `YYYY-MM-DD` | today | Sets another day's template. Stored only: nothing is applied. |
 

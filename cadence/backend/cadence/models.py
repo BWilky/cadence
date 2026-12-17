@@ -3,7 +3,7 @@
 Vocabulary
 ----------
 * **Cadence Scene** — a named look for the building. Maps to one or more Home Assistant scenes
-  (RA2 phantom-button scenes, native HA scenes for WiZ bulbs, ...) plus music actions.
+  (RA2 phantom-button scenes, native HA scenes for WiZ bulbs, ...). It carries no music.
   Each linked HA scene may name the RA2 keypad LED switch that lights when that scene is active,
   which is how Cadence tracks fades and detects manual changes.
 * **Lamp** — any Home Assistant `light.` entity that is not a Lutron zone.
@@ -13,7 +13,10 @@ Vocabulary
   optional **tone**, the colour the whole scene is drawn in. A Cadence Scene lists the lamp scenes it uses.
 * **Variant** — one of the sub-looks of a chapter ("Sunny", "Cloudy", "Dark", "Motion", ...),
   chosen by a condition on the outside world. A variant activates one or more Cadence Scenes.
-* **Chapter** — a block of the day with a start trigger (clock, sun, motion, asleep) and its variants.
+* **Chapter** — a block of the day with a start trigger (clock, sun, motion, asleep), its variants and its music.
+* **Chapter music** — what a chapter plays and how the zones are set, run once when the chapter comes on.
+  It may hold **music choices**: other music for the days that pass their conditions (a date range, a weekday,
+  a calendar event, a sensor). The first that matches is used; otherwise the chapter's own.
 * **Template** — a full day's ordered list of chapters.
 * **DayPlan** — per-date override: a different template, tweaked chapter starts, forced variants,
   an auto-mode override.
@@ -146,9 +149,114 @@ class CadenceScene(BaseModel):
     description: str = ""
     color: str | None = None
     ha_scenes: list[SceneLink] = Field(default_factory=list)
-    music: list[MusicAction] = Field(default_factory=list)
     extra_actions: list[HAAction] = Field(default_factory=list)
     lamp_scene_ids: list[str] = Field(default_factory=list)  # lamp scenes this look also applies
+
+
+# ----------------------------------------------------------------------------- conditions on a day
+
+RuleConditionKind = Literal["calendar", "weekday", "date_range", "entity", "numeric"]
+DATE_OR_MMDD = re.compile(r"^(\d{4}-)?\d{2}-\d{2}$")
+
+
+def _check_rule_date(v: str | None) -> str | None:
+    if v is None or v == "":
+        return None
+    if not DATE_OR_MMDD.match(v):
+        raise ValueError(f"expected YYYY-MM-DD or MM-DD, got {v!r}")
+    return v
+
+
+class RuleCondition(BaseModel):
+    """One test a day must pass for a rule to apply. ``negate`` flips it ("no matching event today")."""
+
+    kind: RuleConditionKind = "calendar"
+    negate: bool = False
+    # calendar: an event on the day whose `field` matches any of `terms` (empty terms = any event)
+    calendars: list[str] = Field(default_factory=list)  # empty = every configured calendar
+    field: Literal["summary", "location", "description"] = "summary"
+    match: Literal["contains", "exact", "regex"] = "contains"
+    terms: list[str] = Field(default_factory=list)  # regex: terms[0] is the pattern
+    all_day: bool | None = None  # None = all-day or timed
+    # weekday: Monday == 0
+    weekdays: list[int] = Field(default_factory=list)
+    # date_range: inclusive; YYYY-MM-DD, or MM-DD to recur every year (end before start wraps the new year)
+    start: str | None = None
+    end: str | None = None
+    # entity: a binary entity or sensor group (group:<id>) in `state`; numeric: a sensor above / below
+    entity_id: str | None = None
+    state: str = "on"
+    above: float | None = None
+    below: float | None = None
+
+    _v = field_validator("start", "end")(classmethod(lambda cls, v: _check_rule_date(v)))
+
+    @property
+    def live(self) -> bool:
+        """True when the condition reads a live sensor and so can only be judged on the day itself."""
+        return self.kind in ("entity", "numeric")
+
+
+# ----------------------------------------------------------------------------- chapter music
+
+# What plays: these start or stop the music. Everything else sets up where and how loud it is heard.
+PLAY_KINDS: tuple[str, ...] = ("spotify_context", "play_playlist", "play", "pause", "stop")
+
+
+def _sorted_music(plays: list[MusicAction], setup: list[MusicAction]) -> tuple[list[MusicAction], list[MusicAction]]:
+    """Each action in the list its kind belongs to, whichever list it was written in. Order is kept."""
+    both = [*setup, *plays]
+    return [m for m in both if m.kind in PLAY_KINDS], [m for m in both if m.kind not in PLAY_KINDS]
+
+
+class MusicChoice(BaseModel):
+    """Other music for a chapter on the days that pass every condition. With no conditions it always applies."""
+
+    id: str
+    name: str = ""
+    when: list[RuleCondition] = Field(default_factory=list)
+    plays: list[MusicAction] = Field(default_factory=list)  # what plays instead of the chapter's own
+    inherit_plays: bool = False  # True: play what the chapter plays (only the set-up differs)
+    setup: list[MusicAction] = Field(default_factory=list)  # its own zones, fades and inputs, when inherit_setup is off
+    inherit_setup: bool = True  # True: use the chapter's zones, fades and inputs
+
+    @model_validator(mode="after")
+    def _sort(self) -> MusicChoice:
+        self.plays, self.setup = _sorted_music(self.plays, self.setup)
+        return self
+
+
+class ChapterMusic(BaseModel):
+    """A chapter's music. It runs once, when the chapter comes on; a change of look never touches it.
+
+    `plays` is what plays (a playlist, play, pause, stop). `setup` is where and how loud: zone fades, volumes, mutes,
+    inputs. `choices` are checked top to bottom on the day; the first whose conditions all hold is used in place of
+    the chapter's own, and it inherits whichever half it does not set itself."""
+
+    plays: list[MusicAction] = Field(default_factory=list)
+    setup: list[MusicAction] = Field(default_factory=list)
+    choices: list[MusicChoice] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _sort(self) -> ChapterMusic:
+        self.plays, self.setup = _sorted_music(self.plays, self.setup)
+        ids = [c.id for c in self.choices]
+        if len(ids) != len(set(ids)):
+            raise ValueError("two music conditions share an id")
+        return self
+
+    def is_empty(self) -> bool:
+        return not (self.plays or self.setup or self.choices)
+
+    def actions(self, choice: MusicChoice | None) -> list[tuple[str, MusicAction]]:
+        """What runs with `choice` (None: the chapter's own), in order: the set-up, then what plays. Each action comes
+        with where it sits (`<choice id, or empty>/<setup or plays>#<position>`), which tells two actions on one
+        player apart and stays the same while the list is not edited."""
+        own_setup = choice is not None and not choice.inherit_setup
+        own_plays = choice is not None and not choice.inherit_plays
+        setup, setup_of = (choice.setup, choice.id) if own_setup else (self.setup, "")
+        plays, plays_of = (choice.plays, choice.id) if own_plays else (self.plays, "")
+        return [(f"{setup_of}/setup#{i}", m) for i, m in enumerate(setup)] + [(f"{plays_of}/plays#{i}", m) for i, m in enumerate(plays)]
 
 
 # ----------------------------------------------------------------------------- chapters
@@ -208,6 +316,14 @@ class ChapterHold(BaseModel):
     _v = field_validator("latest")(classmethod(lambda cls, v: _check_hhmm(v)))
 
 
+class ChapterPace(BaseModel):
+    """A chapter's own times for following the sky, in place of the building's (`SkyConfig.min_stay_minutes` and
+    `quiet_end_minutes`). What a light level is stays the building's; this only says how soon the chapter acts on it."""
+
+    stay_minutes: float = Field(default=30.0, ge=0)  # a light level is kept at least this long while the chapter runs
+    quiet_end_minutes: float = Field(default=30.0, ge=0)  # no sky step this close to the chapter's end (or within its fade, if longer)
+
+
 class Chapter(BaseModel):
     id: str
     name: str
@@ -221,7 +337,8 @@ class Chapter(BaseModel):
     motion_entity: str | None = None  # override the global motion entity for this chapter
     motion_hold_minutes: float = 5  # how long "motion" stays true after the sensor clears
     reevaluate: bool = True  # switch variant mid-chapter when the sky/motion changes
-    music_only_on_entry: bool = True  # a look change inside the chapter skips starts, stops and fades from zero
+    music: ChapterMusic | None = None  # runs once when the chapter comes on; its looks carry no music
+    pace: ChapterPace | None = None  # its own times for following the sky; None: the building's
 
 
 class TimeoutBand(BaseModel):
@@ -349,48 +466,6 @@ class AwayRuntime(BaseModel):
 
 
 # ----------------------------------------------------------------------------- template rules
-
-RuleConditionKind = Literal["calendar", "weekday", "date_range", "entity", "numeric"]
-DATE_OR_MMDD = re.compile(r"^(\d{4}-)?\d{2}-\d{2}$")
-
-
-def _check_rule_date(v: str | None) -> str | None:
-    if v is None or v == "":
-        return None
-    if not DATE_OR_MMDD.match(v):
-        raise ValueError(f"expected YYYY-MM-DD or MM-DD, got {v!r}")
-    return v
-
-
-class RuleCondition(BaseModel):
-    """One test a day must pass for a rule to apply. ``negate`` flips it ("no matching event today")."""
-
-    kind: RuleConditionKind = "calendar"
-    negate: bool = False
-    # calendar: an event on the day whose `field` matches any of `terms` (empty terms = any event)
-    calendars: list[str] = Field(default_factory=list)  # empty = every configured calendar
-    field: Literal["summary", "location", "description"] = "summary"
-    match: Literal["contains", "exact", "regex"] = "contains"
-    terms: list[str] = Field(default_factory=list)  # regex: terms[0] is the pattern
-    all_day: bool | None = None  # None = all-day or timed
-    # weekday: Monday == 0
-    weekdays: list[int] = Field(default_factory=list)
-    # date_range: inclusive; YYYY-MM-DD, or MM-DD to recur every year (end before start wraps the new year)
-    start: str | None = None
-    end: str | None = None
-    # entity: a binary entity or sensor group (group:<id>) in `state`; numeric: a sensor above / below
-    entity_id: str | None = None
-    state: str = "on"
-    above: float | None = None
-    below: float | None = None
-
-    _v = field_validator("start", "end")(classmethod(lambda cls, v: _check_rule_date(v)))
-
-    @property
-    def live(self) -> bool:
-        """True when the condition reads a live sensor and so can only be judged on the day itself."""
-        return self.kind in ("entity", "numeric")
-
 
 class TemplateRule(BaseModel):
     """Apply a template to any day that passes every condition. Rules are checked top to bottom; the first
@@ -627,7 +702,8 @@ class ResolvedChapter(BaseModel):
     enabled: bool = True
     note: str = ""
     source: Literal["template", "day", "own"] = "template"  # own = the day's detached chapters
-    music: list[dict] = Field(default_factory=list)  # representative music actions, for the timeline strip
+    music: list[dict] = Field(default_factory=list)  # the chapter's music actions as they would run, for the timeline strip
+    music_name: str | None = None  # the music choice those belong to; None for the chapter's own music
     hold: dict | None = None  # {entity_id, while_state, latest} when the chapter can hold the following ones
     held_by: str | None = None  # name of the chapter currently holding this one back (today only)
     start_entity: str | None = None  # sensor kind: the entity being watched

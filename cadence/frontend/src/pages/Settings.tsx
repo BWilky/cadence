@@ -25,10 +25,11 @@ import { useEffect, useState } from "react";
 import { api, awayApi, boot, fmtDate, slug, todayISO, type useLive } from "../api";
 import { AWAY_ICON, awayRange } from "../components/Away";
 import { SensorRef, invalidateSensorGroups, levelName } from "../components/SensorRef";
+import { SkyLevelsEditor, SkyNow, levelsInOrder } from "../components/SkyLevels";
 import { WindowsEditor } from "../components/StartEditor";
 import { TimeoutBands, timeoutsProblem } from "../components/TimeoutBands";
 import { Btn, Chip, Confirm, EntityPicker, Field, Icon, IconBtn, Loading, NumberInput, Page, Row, Section, Toggle, toast, useEntities } from "../components/ui";
-import type { AwayConfig, AwayResult, AwayStatus, EngineStatus, SensorGroup, Settings, SkyConfig, SkyLevel, Template } from "../types";
+import type { AwayConfig, AwayResult, AwayStatus, SensorGroup, Settings, Template } from "../types";
 
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const NO_AWAY: AwayConfig = { template_id: null, sensor: null, timeouts: [], fade_back_minutes: 10 };
@@ -70,7 +71,7 @@ export function SettingsPage({ live }: { live: ReturnType<typeof useLive> }) {
       const r = await api.put<Settings>("api/settings", sorted);
       setS(r);
       setOrig(r);
-      invalidateSensorGroups(r.sensor_groups ?? [], r.sky.levels);
+      invalidateSensorGroups(r.sensor_groups ?? [], r.sky);
       toast("Settings saved");
     } catch (e) {
       toast((e as Error).message, true);
@@ -386,113 +387,6 @@ export function SettingsPage({ live }: { live: ReturnType<typeof useLive> }) {
         </div>
       </Section>
     </Page>
-  );
-}
-
-/** The key a new light level gets from its name: lower-case letters, digits and underscores, unique in the list. */
-function levelKey(name: string, taken: string[]): string {
-  const base = name.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 28) || "level";
-  let key = base;
-  for (let n = 2; taken.includes(key); n++) key = `${base}_${n}`;
-  return key;
-}
-
-/** The levels after the first in order of "Begins at", then "Fully reached at", as the engine wants them; or what stops
- *  that, naming the level whose band is not filled in. The first level stays first: it has no band. */
-function levelsInOrder(sky: SkyConfig): SkyConfig | string {
-  const [first, ...rest] = sky.levels;
-  const blank = rest.find((lv) => typeof lv.low !== "number" || typeof lv.high !== "number" || Number.isNaN(lv.low) || Number.isNaN(lv.high));
-  if (blank) return `fill in "Begins at" and "Fully reached at" for ${levelName(blank)}, so it can be put in order`;
-  const sorted = [...rest].sort((a, b) => (a.low as number) - (b.low as number) || (a.high as number) - (b.high as number));
-  return { ...sky, levels: [first, ...sorted] };
-}
-
-/** The light levels, dimmest first. The first has no band and cannot be removed; at least two stay. A new level is
- *  named first and its key is made from that name; a key never changes. Saving puts the levels in order of their bands. */
-function SkyLevelsEditor({ sky, onChange }: { sky: SkyConfig; onChange: (s: SkyConfig) => void }) {
-  const levels = sky.levels;
-  const [newName, setNewName] = useState("");
-  const setLevel = (i: number, patch: Partial<SkyLevel>) => onChange({ ...sky, levels: levels.map((x, j) => (j === i ? { ...x, ...patch } : x)) });
-  const add = () => {
-    const name = newName.trim();
-    if (!name) return;
-    const last = levels[levels.length - 1];
-    const low = last.high != null ? Math.round(last.high * 2) : 10;
-    const lv: SkyLevel = { key: levelKey(name, levels.map((x) => x.key)), name, low, high: low * 3, slide: false };
-    onChange({ ...sky, levels: [...levels, lv] });
-    setNewName("");
-  };
-  const remove = (i: number) => {
-    const rest = levels.filter((_, j) => j !== i);
-    // The no-sensor level must stay a daylight level that exists.
-    const gone = levels[i].key === sky.no_sensor_level;
-    onChange({ ...sky, levels: rest, no_sensor_level: gone ? rest[1].key : sky.no_sensor_level });
-  };
-  return (
-    <div className="flex flex-col gap-2">
-      <div className="label">Light levels, dimmest first</div>
-      {levels.map((lv, i) => (
-        <div key={lv.key} className="fields top">
-          <Field label="Name">
-            <input type="text" className="input sm" value={lv.name} onChange={(e) => setLevel(i, { name: e.target.value })} />
-          </Field>
-          {i > 0 ? (
-            <>
-              <Field label="Begins at (lux)">
-                <NumberInput value={lv.low} min={0} onChange={(v) => setLevel(i, { low: v })} />
-              </Field>
-              <Field label="Fully reached at (lux)">
-                <NumberInput value={lv.high} min={0} onChange={(v) => setLevel(i, { high: v })} />
-              </Field>
-              <Field
-                label="At dawn and dusk"
-                help={lv.slide ? `For now the look changes once, at the middle of the band${middle(lv)}. Sliding between the two looks comes with Lutron Scene Fade 0.2.` : undefined}
-              >
-                <select className="select sm" value={lv.slide ? "slide" : "step"} onChange={(e) => setLevel(i, { slide: e.target.value === "slide" })}>
-                  <option value="slide">Change with the sky</option>
-                  <option value="step">Change when it is reached</option>
-                </select>
-              </Field>
-            </>
-          ) : null}
-          {i > 0 ? <IconBtn icon={mdiClose} label={`Remove ${levelName(lv)}`} size="sm" disabled={levels.length <= 2} onClick={() => remove(i)} /> : null}
-        </div>
-      ))}
-      <div className="fields">
-        <input
-          type="text"
-          className="input sm"
-          placeholder="Name of the new level"
-          aria-label="Name of the new light level"
-          value={newName}
-          onChange={(e) => setNewName(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") add();
-          }}
-        />
-        <Btn sm icon={mdiPlus} onClick={add} disabled={!newName.trim()}>
-          Add a light level
-        </Btn>
-      </div>
-      <p className="help">A new level is added as the brightest. To put it between two others, give it a band between theirs: when you save, the levels are put in order of "Begins at".</p>
-    </div>
-  );
-}
-
-/** " (about N lux)" for a band's middle, worked out as the engine does (the geometric mean); empty while the band is incomplete. */
-function middle(lv: SkyLevel): string {
-  if (typeof lv.low !== "number" || typeof lv.high !== "number" || !(lv.low > 0) || !(lv.high > 0)) return "";
-  return ` (about ${Math.round(Math.sqrt(lv.low * lv.high))} lux)`;
-}
-
-/** The "Right now" line: the level, why, the mode, and a sensor that is offline. Every part can be missing while Home Assistant is not answering. */
-function SkyNow({ sky }: { sky: EngineStatus["sky"] }) {
-  const parts = [sky.reason, sky.mode, sky.sensor === "offline" ? "light sensor offline, following the sun" : null].filter(Boolean);
-  return (
-    <p className="help">
-      Right now: <b>{sky.name?.trim() || sky.state || "—"}</b>
-      {parts.length ? ` — ${parts.join(" · ")}` : ""}
-    </p>
   );
 }
 

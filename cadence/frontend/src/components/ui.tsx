@@ -1,5 +1,6 @@
 import { mdiCheck, mdiChevronDown, mdiClose, mdiInformationOutline, mdiLoading, mdiMagnify } from "@mdi/js";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { api } from "../api";
 import type { HAEntity } from "../types";
 
@@ -528,17 +529,24 @@ export function Fold(props: { open: boolean; onToggle: () => void; head: React.R
   );
 }
 
-/** Centred dialog with a backdrop. `label` names it for assistive technology when the title is not plain text. */
+/** Centred dialog with a backdrop. `label` names it for assistive technology when the title is not plain text.
+ * It is drawn in its own layer at the end of the page, so one opened from a pane or from another dialog sits on top
+ * of it and is not clipped by it. */
 export function Dialog(props: { open: boolean; onClose: () => void; title: React.ReactNode; label?: string; icon?: string; children: React.ReactNode; sm?: boolean; head?: React.ReactNode; foot?: React.ReactNode }) {
+  const layer = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!props.open) return;
-    const key = (e: KeyboardEvent) => e.key === "Escape" && props.onClose();
+    // Escape closes the dialog on top only: one opened from another leaves the one under it open.
+    const key = (e: KeyboardEvent) => {
+      const layers = document.querySelectorAll(".dlg-layer");
+      if (e.key === "Escape" && layers[layers.length - 1] === layer.current) props.onClose();
+    };
     document.addEventListener("keydown", key);
     return () => document.removeEventListener("keydown", key);
   }, [props.open, props.onClose]);
   if (!props.open) return null;
-  return (
-    <>
+  return createPortal(
+    <div className="dlg-layer" ref={layer}>
       <div className="backdrop" onMouseDown={props.onClose} />
       <div className={"dialog" + (props.sm ? " sm" : "")} role="dialog" aria-label={props.label ?? (typeof props.title === "string" ? props.title : undefined)}>
         <header className="content-head">
@@ -552,7 +560,8 @@ export function Dialog(props: { open: boolean; onClose: () => void; title: React
         <div className="body">{props.children}</div>
         {props.foot ? <div className="pane-foot">{props.foot}</div> : null}
       </div>
-    </>
+    </div>,
+    document.body,
   );
 }
 

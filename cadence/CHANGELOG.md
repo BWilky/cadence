@@ -1,5 +1,57 @@
 # Changelog
 
+## 0.13.0
+
+- **Music belongs to the chapter.** A chapter's music is set once, in the chapter editor under
+  **Music**, and no longer in each Cadence Scene. Every look of a chapter plays the same thing, and
+  there is one place to change it.
+- **It starts once.** The music starts when the chapter comes on. A change of look, someone walking
+  back into an empty building or a look picked by hand leaves it playing. The *Start/stop music only
+  when entering the chapter* switch is gone: it is simply how music works now. A chapter with no
+  music leaves whatever is playing alone, as before.
+- **Two halves.** A chapter's music is **what plays** (a Spotify playlist, resume, pause, stop) and
+  its **zones, fades and inputs** (fade or set a volume, mute, unmute, select a source). Both are
+  edited in one pop-up.
+- **Conditions.** **Add a condition** makes a chapter play something else on some days: a Christmas
+  playlist from `12-01` to `12-26`, something quieter on a Sunday, something else while a calendar
+  event runs or a sensor is on. The chapter's own music becomes the **Default**. A condition has its
+  own *what plays* (or the chapter's) and uses the chapter's zones, fades and inputs unless you
+  untick the box on its line, which opens the editor on a copy to change. Conditions are checked top
+  to bottom when the chapter comes on; the first that holds is used.
+- **Looks as a list of decisions.** A chapter with one look shows just that look. **Add a look** and
+  the first becomes the **Default**; every other look has an **If** line. **Show as a flow** opens a
+  picture of the chapter: its music and its looks, each as a question and what follows.
+- **Light levels from the chapter.** A **Light levels** button in the chapter editor opens the
+  building's light levels in a pop-up: add a level, change its numbers, set how long the reading is
+  judged over and how long a level is kept. **+ Condition → New light level…** on a look makes a
+  level and uses it as that look's condition. The levels are still shared by every chapter and are
+  saved at once. Choosing a named level on a look now replaces a plain *dark outside* / *light
+  outside* there, which used to leave two conditions that could contradict each other.
+- **A chapter's own sky timing.** Under **Motion & behaviour**, **Sky timing: same as the building**
+  can be turned off to give a chapter its own **keep a light level at least** and **no change in the
+  last minutes of the chapter**. A long daytime chapter can hold a look for an hour while an evening
+  chapter follows the sky closely. The levels themselves stay the building's.
+- **The Default look is the last resort.** A look with no conditions is used only when no look with
+  conditions matches, wherever it sits in the list. Before, a look with no conditions placed above
+  the others hid them.
+- **By hand.** Starting a chapter by hand (*Apply now*, *Re-apply current chapter*, a card's start
+  button) starts its music again. Picking one of the running chapter's looks changes the lights
+  only.
+- **The `template` command's `music: auto`** now compares the new chapter's music with the music
+  that is on, not the looks' scenes.
+- **`music_name`** is a new key on a `timeline` row of `sensor.cadence_status`, present only when a
+  music condition applies on the day. `music` keeps its shape (zones, fades and inputs now come
+  before what plays), so the dashboard cards need no change.
+- **On upgrade** Cadence moves the music out of your scenes onto the chapters that used them, once,
+  and writes what it did to the Activity log. Where every look of a chapter had the same music, the
+  chapter gets it. Where the looks differed, it gets the music of the look that had the most, and
+  the log names the chapter: check it. A scene that held only music is taken out of the looks and
+  left on the Scenes page for you to delete. The scene a template turns on when the building empties
+  keeps what it did to the music, as extra service calls.
+- The Scenes page no longer has a music section.
+- Saving a rule or making a template the default no longer puts back settings changed elsewhere
+  since the Templates page was opened.
+
 ## 0.12.0
 
 - **Looks follow the sky.** The building now has **light levels**: Dark, Cloudy and Sunny to begin

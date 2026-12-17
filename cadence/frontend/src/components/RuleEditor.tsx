@@ -6,7 +6,7 @@ import { SensorRef } from "./SensorRef";
 import { Btn, Chip, Confirm, EntityPicker, Field, IconBtn, NumberInput, Section, Segmented, Toggle, toast } from "./ui";
 
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-const KIND_LABEL: Record<RuleConditionKind, string> = {
+export const KIND_LABEL: Record<RuleConditionKind, string> = {
   calendar: "Calendar event",
   weekday: "Day of the week",
   date_range: "Date range",
@@ -221,7 +221,7 @@ export function RuleEditor(props: {
   );
 }
 
-function ConditionRow({ c, calendars, onChange, onRemove }: { c: RuleCondition; calendars: string[]; onChange: (p: Partial<RuleCondition>) => void; onRemove: () => void }) {
+export function ConditionRow({ c, calendars, onChange, onRemove }: { c: RuleCondition; calendars: string[]; onChange: (p: Partial<RuleCondition>) => void; onRemove: () => void }) {
   return (
     <div className="sub">
       <div className="flex flex-wrap items-center gap-2">

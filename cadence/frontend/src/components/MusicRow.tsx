@@ -78,7 +78,7 @@ export function musicLine(m: MusicAction): string {
 }
 
 /** One music action: a single line while closed, the whole form while open. */
-export function MusicRow({ m, open, onToggle, onChange, onRemove }: { m: MusicAction; open: boolean; onToggle: () => void; onChange: (p: Partial<MusicAction>) => void; onRemove: () => void }) {
+export function MusicRow({ m, open, onToggle, onChange, onRemove, kinds }: { m: MusicAction; open: boolean; onToggle: () => void; onChange: (p: Partial<MusicAction>) => void; onRemove: () => void; kinds?: MusicKind[] }) {
   const players = useEntities("media_player");
   const player = players.find((p) => p.entity_id === m.entity_id);
   const [search, setSearch] = useState(false);
@@ -124,7 +124,7 @@ export function MusicRow({ m, open, onToggle, onChange, onRemove }: { m: MusicAc
       <div className="fields top">
         <Field label="Action">
           <select className="select sm w-48" value={m.kind} onChange={(e) => onChange({ kind: e.target.value as MusicKind })}>
-            {MUSIC_KINDS.map((k) => (
+            {MUSIC_KINDS.filter((k) => !kinds || kinds.includes(k.k) || k.k === m.kind).map((k) => (
               <option key={k.k} value={k.k}>
                 {k.label}
               </option>

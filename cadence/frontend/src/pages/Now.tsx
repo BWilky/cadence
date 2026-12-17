@@ -259,7 +259,7 @@ export function Now({ live }: { live: Live }) {
               <p className="help">No manual hold. Pressing a keypad scene by hand pauses Cadence until the next chapter.</p>
             )}
             <div className="act-grid">
-              <Act icon={mdiRefresh} title="Re-apply current chapter" sub="Fires the chapter's scenes again" disabled={busy} onClick={() => act(() => api.post("api/engine/apply", {}), "Re-applied the current chapter")} />
+              <Act icon={mdiRefresh} title="Re-apply current chapter" sub="Fires the chapter's scenes and starts its music again" disabled={busy} onClick={() => act(() => api.post("api/engine/apply", {}), "Re-applied the current chapter")} />
               <Act icon={mdiCalculatorVariantOutline} title="Recompute" sub="Re-reads sensors and the plan" disabled={busy} onClick={() => act(() => api.post("api/engine/recompute"), "Recomputed")} />
             </div>
             {st.dry_run ? (

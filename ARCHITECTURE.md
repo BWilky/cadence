@@ -2,7 +2,7 @@
 
 How the Cadence add-on works inside, for someone (a person or an agent) who has to change it and has not seen the code before. `cadence/DOCS.md` is the manual for people who use Cadence; this file is about the code.
 
-Written on 2026-12-17 against Cadence 0.12.0. Names of files, classes and functions are given so you can search for them; line numbers are left out because they drift. If you change how a part works, change its section here in the same commit.
+Written on 2026-12-17 against Cadence 0.13.0. Names of files, classes and functions are given so you can search for them; line numbers are left out because they drift. If you change how a part works, change its section here in the same commit.
 
 This repository is public. Keep the details of any one site (host names, addresses, dashboard names) out of this file.
 
@@ -33,7 +33,7 @@ This repository is public. Keep the details of any one site (host names, address
 
 ## 1. What Cadence does
 
-Cadence gives a building a daily storyline. A day is a list of **chapters** (Coffee Bar, Breakfast, Daytime, Evening, Nightlight). Each chapter has one or more **looks**, and Cadence picks the look that fits the moment: how light it is outside, whether anyone is moving, whether the building is asleep or occupied. Applying a look presses Lutron RadioRA 2 keypad scenes, sets ordinary Home Assistant lamps, and runs music actions.
+Cadence gives a building a daily storyline. A day is a list of **chapters** (Coffee Bar, Breakfast, Daytime, Evening, Nightlight). Each chapter has one or more **looks**, and Cadence picks the look that fits the moment: how light it is outside, whether anyone is moving, whether the building is asleep or occupied. Applying a look presses Lutron RadioRA 2 keypad scenes and sets ordinary Home Assistant lamps. The chapter itself carries the music, which starts once, when the chapter comes on.
 
 Cadence does not hold the Lutron light levels. Those live in the keypad scenes on the Lutron repeater; Cadence chooses which scene to press and how slowly to arrive at it. Lamps are the exception: their levels are kept in Cadence as lamp scenes.
 
@@ -43,12 +43,14 @@ It also steps back when people take over. If someone presses a keypad or changes
 
 | Word | Meaning | Model |
 |---|---|---|
-| Cadence Scene | A named look: Home Assistant scenes to turn on (each with an optional keypad LED switch), lamp scenes, music actions, extra service calls. | `CadenceScene` |
+| Cadence Scene | A named look: Home Assistant scenes to turn on (each with an optional keypad LED switch), lamp scenes, extra service calls. It holds no music. | `CadenceScene` |
 | Lamp | Any `light.` entity that is not a Lutron zone. | – |
 | Lamp group | A set of lamps with a shared floor, the lowest brightness at which they still work. | `LampGroup` |
 | Lamp scene | A brightness and optional colour per lamp, plus an optional tone for the whole scene. | `LampScene` |
-| Chapter | A block of the day: how it starts, an optional hold, a fade time, its variants. | `Chapter` |
-| Variant | One look of a chapter: a condition and the Cadence Scenes it applies. The code says *variant*; the manual says *look*. | `Variant`, `VariantCondition` |
+| Chapter | A block of the day: how it starts, an optional hold, a fade time, its music, its variants. | `Chapter` |
+| Chapter music | What a chapter plays (`plays`) and how the zones are set (`setup`), plus its music choices. | `ChapterMusic` |
+| Music choice | Other music for the days that pass its conditions ("Christmas"). The manual says *condition*. | `MusicChoice` |
+| Variant | One look of a chapter: a condition and the Cadence Scenes it applies. The one with no condition is the default. The code says *variant*; the manual says *look*. | `Variant`, `VariantCondition` |
 | Template | A whole day's chapters, plus optional "run only when occupied" settings. | `Template` |
 | Day plan | What is different about one date: a chosen template, moved starts, forced variants, or the day's own copy of the chapters. | `DayPlan` |
 | Detached day | A date that runs its own copy of the chapters (`DayPlan.chapters` is set). | – |
@@ -112,7 +114,7 @@ cadence/                      the add-on
       config.py               add-on options and environment
       store.py                SQLite document store
       models.py               every data shape (pydantic)
-      migrate.py              settings schema versions
+      migrate.py              settings schema versions; music moved from scenes to chapters
       seed.py  seed_data/     starter configurations
       ha/client.py            Home Assistant WebSocket and REST client
       api/                    auth.py, routes.py, lamps.py, ws.py
@@ -122,7 +124,7 @@ cadence/                      the add-on
         rules.py              template rules
         suntimes.py           sunrise, sunset, sun elevation (astral)
         sky.py                the light level tracker
-        actions.py            Executor: scenes, music, Lutron fades
+        actions.py            Executor: scenes, music actions, Lutron fades
         lamps.py              lamp arithmetic (pure)
         lamp_runner.py        sending lamps their levels, fades, checks
         ha_scenes.py          lamp scenes mirrored as Home Assistant scenes
@@ -183,7 +185,7 @@ Everything is a JSON document keyed by `(kind, id)` in one SQLite table, `docs`.
 
 | Key | What |
 |---|---|
-| `applied` | The look that is on: `date`, `chapter_id`, `variant_key`, `at`, `scenes`, `music_scenes`, `sky` (the light level it was chosen with). `noted` marks a chapter counted as current without being sent (empty building); `deferred` marks one waiting for the next chapter after a template change. |
+| `applied` | The look that is on: `date`, `chapter_id`, `variant_key`, `at`, `scenes`, `music` (the music that is on, see section 11), `sky` (the light level it was chosen with). `noted` marks a chapter counted as current without being sent (empty building); `deferred` marks one waiting for the next chapter after a template change. |
 | `hold` | The manual hold. |
 | `auto_override`, `auto_override_date` | Today's auto on/off chosen by hand. |
 | `triggered` | When a conditional chapter started: `"<date>\|<chapter id>"` to an ISO time. |
@@ -197,7 +199,9 @@ Everything is a JSON document keyed by `(kind, id)` in one SQLite table, `docs`.
 
 Keys for the Away template's chapters carry an `away:` prefix (`Engine._ck`), so a chapter that shares an id with one on the day's template does not start with it. `triggered`, `released` and `music_failed` are pruned to today and yesterday.
 
-**Settings have a schema version** (`migrate.py`, `CURRENT = 2`). `migrate_settings` runs once at start. Each step must be safe to run twice and must never raise on a stored value. Settings are always written at the current version (`Engine.save_settings`, `load_seed`). Only settings are migrated; no other kind has a migration.
+**Settings have a schema version** (`migrate.py`, `CURRENT = 2`). `migrate_settings` runs once at start. Each step must be safe to run twice and must never raise on a stored value. Settings are always written at the current version (`Engine.save_settings`, `load_seed`). Only settings have a schema version.
+
+**Music moved from scenes to chapters in 0.13** (`migrate_music`, also run once at start, before anything reads a template). It needs no version number: a chapter saved before 0.13 has no `music` key at all, and one saved since always has one (`null` when it has no music), so a chapter is moved once and an owner who later removes a chapter's music does not get it back. For each such chapter, in templates and in detached days, `lift_chapter_music` collects the music of each look's scenes. If the looks agree the chapter gets it; if not, it gets the music of the look with the most actions (the default look on a tie) and a note is written to the activity log. A scene that held only music is taken out of the looks. The scene documents keep their old `music` key until they are next saved, which is what lets a second run find nothing to do. A template's off scene (section 8.10) keeps what it did to the music: `_as_extra` turns its music actions into `extra_actions`, marked `music_as_extra` so it happens once.
 
 **Seeds** (`seed.py`, `seed_data/*.json`) are packaged starter configurations: scenes, templates and a settings patch. `starter` loads by itself on an empty database. Importing a seed writes only what is missing unless `replace` is asked for.
 
@@ -217,12 +221,15 @@ Template ──► chapters: Chapter[]
 
 Chapter ──► start: ChapterStart   (clock | sun | motion | asleep | sensor)
         ──► hold: ChapterHold
+        ──► pace: ChapterPace   (its own stay and end-of-chapter quiet time)
+        ──► music: ChapterMusic ──► plays, setup: MusicAction[]
+                                ──► choices: MusicChoice[] ──► when: RuleCondition[]
+                                                           ──► plays, setup, inherit_plays, inherit_setup
         ──► variants: Variant[] ──► when: VariantCondition
                                 ──► scene_ids ──► CadenceScene
 
 CadenceScene ──► ha_scenes: SceneLink[]   (scene entity, LED switch, transition)
              ──► lamp_scene_ids ──► LampScene ──► levels per lamp
-             ──► music: MusicAction[]
              ──► extra_actions: HAAction[]
 
 DayPlan (per date) ──► template_id | chapters (own copy) | chapter_overrides
@@ -233,8 +240,10 @@ DayPlan (per date) ──► template_id | chapters (own copy) | chapter_overrid
 Things worth knowing:
 
 - **Chapter starts.** `clock` has a time. `sun` has an event (sunrise, sunset, dawn, dusk, or an elevation with a direction), an offset and a fallback time. `motion`, `asleep` and `sensor` wait for a condition between `earliest` and a hard start, `latest`; a `latest` at or before `earliest` means the next morning.
-- **Variant conditions.** `sky` (a list of light level keys), `light` (`dark` is the first level, `light` is any other), `motion`, `asleep`, `occupied`. Every set field must match. An empty condition is the fallback.
-- **`Chapter.reevaluate`** ("Switch variant mid-chapter") decides whether a change of sky or motion swaps the look while the chapter runs. **`music_only_on_entry`** keeps music that starts or stops what plays from running again on such a swap (section 11).
+- **Variant conditions.** `sky` (a list of light level keys), `light` (`dark` is the first level, `light` is any other), `motion`, `asleep`, `occupied`. Every set field must match. An empty condition is the default look: the last resort, wherever it sits in the list.
+- **`Chapter.reevaluate`** ("Change look while the chapter runs") decides whether a change of sky or motion swaps the look while the chapter runs. The music is not part of a look, so such a swap never touches it.
+- **`ChapterMusic`** has two halves, and a validator puts each action in the half its kind belongs to (`PLAY_KINDS`): `plays` is what starts or stops something (`spotify_context`, `play_playlist`, `play`, `pause`, `stop`), `setup` is everything else (volumes, fades, mute, source, a custom service). A `MusicChoice` has the same two halves, a list of conditions that must all hold (the `RuleCondition` of template rules: calendar, weekday, date range, sensor, number) and two switches: `inherit_plays` (default off) and `inherit_setup` (default on) take that half from the chapter. `ChapterMusic.actions(choice)` returns what runs, set-up first, each with a `ref` such as `/setup#0` or `<choice id>/plays#0` that names its place.
+- **`Chapter.pace`** (`ChapterPace`, or `None` for the building's) gives a chapter its own `stay_minutes` and `quiet_end_minutes` for following the sky (section 8.6). It changes how soon the chapter acts on a light level, never what a level is.
 - **`Chapter.fade_minutes`** is the real length of the fade into the chapter, for Lutron scenes and lamps alike.
 - **`DayPlan.extra_chapters`** is legacy. New edits detach the day instead. The code still honours it.
 - **Views built for the API**, not stored: `ResolvedChapter` (a chapter with its times for one date), `DayView` (a date as the planner shows it), `EngineStatus` (the live status).
@@ -320,12 +329,12 @@ The engine then adjusts the result:
 - The reading is smoothed: the median over `smooth_minutes`.
 - Each level but the first has a band. Going up, a level is taken above the top of its band; going down, it is left below the bottom. Between the two nothing moves.
 - At dawn the level only goes up, and at dusk only down. A band marked `slide` is crossed at its middle then (the geometric mean of its two ends). Such bands are *armed* when a morning begins and stay crossed at the middle later that day.
-- In the day a level is kept at least `min_stay_minutes`.
+- In the day a level is kept at least `min_stay_minutes`. A chapter with a pace of its own (`Chapter.pace.stay_minutes`) replaces that number while it runs: the engine passes it to `SkyTracker.update(min_stay=…)`. The tracker runs before the tick knows the current chapter, so the engine remembers the running chapter's stay at the end of each tick (`_chapter_stay`, in memory only) and a new chapter's stay counts from the tick after it came on.
 - A sensor that drops out is waited for (`smooth_minutes`); after that the sun leads, never past `no_sensor_level`. Once the sun leads it leads until the sensor is live again.
 - While Home Assistant is not answering, `held()` keeps the level and nothing is read.
 - The level and the armed bands are held by key, so editing the level list never points them at another level.
 
-**Two quiet rules** (`Engine._sky_quiet`). A new level does not move the lights during a fade Cadence started on purpose, or when the next chapter can start within `quiet_end_minutes` (or within the chapter's own fade, if longer). The tick does this by putting the level from the `applied` record back into the context, so the same variant is chosen. Only the sky is held; motion, asleep and occupied still act at once. A look that is not on yet is never held.
+**Two quiet rules** (`Engine._sky_quiet`). A new level does not move the lights during a fade Cadence started on purpose, or when the next chapter can start within `quiet_end_minutes` (the chapter's own `pace.quiet_end_minutes` if it has a pace, else the building's; or within the chapter's own fade, if longer). The tick does this by putting the level from the `applied` record back into the context, so the same variant is chosen. Only the sky is held; motion, asleep and occupied still act at once. A look that is not on yet is never held.
 
 **Motion** (`_motion`). The chapter's own motion entity, else the global one. It stays true for the chapter's `motion_hold_minutes` after the sensor clears. With "run only when occupied" running, motion means "the building is in use"; in an away period it means "someone is visiting".
 
@@ -335,7 +344,7 @@ The engine then adjusts the result:
 
 ### 8.7 Choosing the look
 
-`Engine.choose_variant`: a variant forced for the day wins. Otherwise the first variant whose condition matches the context, top to bottom. Otherwise the first variant with an empty condition. Otherwise the first variant.
+`Engine.choose_variant`: a variant forced for the day wins. Otherwise the first variant with a condition that matches the context, top to bottom. Otherwise the default: the last variant with an empty condition. Otherwise the first variant. The chapter editor draws the same order (`ordered()` in `ChapterEditor.tsx`): looks with conditions as "If" lines, the default last.
 
 ### 8.8 Applying a look
 
@@ -345,10 +354,11 @@ The engine then adjusts the result:
 2. Work out the fade: the chapter's `fade_minutes`, but none for a look applied by hand or a pickup, and none when `Settings.lutron_fade` is off. A template change can give its own.
 3. Stop any Lutron fade still running.
 4. Send the lamps their targets (`LampRunner.apply`); it returns at once.
-5. For each Cadence Scene, `Executor.apply_scene`: the Home Assistant scenes (through Lutron Scene Fade when the fade is a minute or more), the extra service calls, the music.
+5. For each Cadence Scene, `Executor.apply_scene`: the Home Assistant scenes (through Lutron Scene Fade when the fade is a minute or more), the extra service calls.
 6. Note which keypad LEDs should now light and which should go dark (`_expect_leds`), with a grace time as long as the fade plus a margin.
 7. Set `transition` if a slow fade really started.
-8. Write the `applied` record.
+8. Start the chapter's music if it is due (`_start_music`, section 11).
+9. Write the `applied` record, with the music that is on.
 
 A Cadence Scene id that no longer exists is skipped without an error.
 
@@ -402,7 +412,7 @@ Every move is carried out by the tick as a template change, so it goes through t
 
 ### 8.12 Changing today's template
 
-`Engine.swap_template` (the `template` command). It writes the choice onto the day plan, then runs a tick with `_swap` set. The tick does the applying, because only the tick knows which chapter is current. Options: `when` (`now` or `next_chapter`), `music` (`auto`, `keep`, `restart`), `fade_minutes`, `replace_own`, `date`.
+`Engine.swap_template` (the `template` command). It writes the choice onto the day plan, then runs a tick with `_swap` set. The tick does the applying, because only the tick knows which chapter is current. Options: `when` (`now` or `next_chapter`), `music` (`auto`, `keep`, `restart`; `auto` starts the new chapter's music only when its signature differs from the one in `applied.music`, section 11), `fade_minutes`, `replace_own`, `date`.
 
 ### 8.13 The activity log and the day journal
 
@@ -450,7 +460,7 @@ The lamp editor's endpoints are in `api/lamps.py`: live levels, preview while ed
 
 ## 11. Music
 
-Music belongs to Cadence Scenes, so it follows the chapters. `Executor.run_music` turns each `MusicAction` into a service call:
+Music belongs to the chapter (`Chapter.music`, section 7), not to its looks or their scenes. `Executor.run_music_actions` takes the list from `ChapterMusic.actions` and `Executor.run_music` turns each `MusicAction` into a service call:
 
 | Kind | Call |
 |---|---|
@@ -466,7 +476,19 @@ Each action runs as its own background task, after `delay_seconds` if set. A ref
 
 Volume fades run on the real clock in memory. They are not saved; a restart ends them.
 
-When only the look changes inside a chapter and `music_only_on_entry` is on (the default), actions that start or stop what plays are skipped, so the music carries on: `spotify_context`, `play_playlist`, `play`, `pause`, `stop`, and a `volume_fade` that starts from zero. The rule is one function, `starts_or_stops` in `actions.py`. Actions that adjust what plays (`volume_set`, `mute`, `unmute`, `source`, a fade from the current level, `service`) run again with the new look. Entering a chapter, a look applied by hand and a template change with `music: restart` run all of it.
+**Which music.** `Engine._music_choice` walks the chapter's music choices top to bottom and takes the first whose conditions all hold; none means the chapter's own music. It is judged once, in `_start_music`, on the chapter's own date and with sensors as they are at that moment. For the planner and the timeline, `_enrich_music` judges it for any date; a condition on a sensor can only be read for today, and a choice that needs one is passed over for other dates. A choice with no conditions always holds.
+
+**When it runs.** `Engine.apply` takes `music`:
+
+| Mode | Used by | Runs the music |
+|---|---|---|
+| `once` (the default) | A chapter coming on, a change of look, a pickup in an empty building, a look picked by hand. | Unless this chapter's music is already the music that is on. |
+| `run` | A chapter started by hand with no look named; a template change that should start music. | Always. |
+| `keep` | A template change with `music: keep`, or `auto` when nothing differs. | Never. |
+
+What is on is kept in the `applied` record as `music`: `key` (`"<date>|<chapter id>"`, the chapter whose music has been settled), `ran` (whether that chapter started music of its own), `choice` (the music choice it ran with) and `sig`. `sig` is `_music_signature`: a hash of the actions without their labels and cover art, so two chapters that play the same thing compare equal. A chapter with no music keeps the `sig` of what was already playing. An `applied` record written before 0.13 has `music_scenes` instead; `_music_on` reads it as "this chapter's music has been started", so an upgrade in the middle of a chapter does not start the music again.
+
+Because the key is the chapter and not the look, a change of look never runs music, and a restart of the add-on does not either.
 
 ## 12. Talking to Home Assistant
 
@@ -513,7 +535,7 @@ Cadence also listens for `lutron_scene_fade_finished` and `lutron_scene_fade_rel
 | Status | `GET /status`, `WS /ws` | The WebSocket sends the latest status on connect, then `status` and `log` messages. |
 | Settings | `GET` / `PUT /settings` | A save that drops a light level a chapter still uses is refused (409). A page from before light levels keeps the stored ones. |
 | Scenes | `GET /scenes`, `PUT` / `DELETE /scenes/{id}`, `POST /scenes/{id}/test` | A scene a template uses cannot be deleted. |
-| Templates | `GET /templates`, `PUT` / `DELETE /templates/{id}` | The default template, one a rule uses, and the Away template cannot be deleted. |
+| Templates | `GET /templates`, `PUT` / `DELETE /templates/{id}` | The default template, one a rule uses, and the Away template cannot be deleted. A chapter sent with no `music` or `pace` key at all (a page loaded before 0.13) keeps what is stored (`_keep_unsent`); `null` removes it. The same holds for a day's own chapters. |
 | Days | `GET /days`, `GET` / `PUT` / `DELETE /plans/{day}`, `POST /plans/{day}/detach` / `reset` / `occupied`, `POST /plans/copy` | |
 | Rules | `POST /rules/preview` | The dates a rule would take. |
 | Away | `GET /away`, `POST /away/periods`, `DELETE /away/periods/{id}`, `POST /away/end`, `POST /away/now` | These go through `handle_command`. |
@@ -541,10 +563,12 @@ React 18, TypeScript and Vite in `cadence/frontend`. No router library, no state
 | Now | The current chapter, today's track, auto mode, hold, the sky. | At once (commands). |
 | Planner | A week of days; drag and right-click to refine a day. | Grid edits at once; the day pane with "Save day". |
 | Templates | Templates with their chapters; rules. | "Save template", "Save rule". |
-| Scenes | Cadence Scenes. | "Save scene". |
+| Scenes | Cadence Scenes (lights only; music is on the chapter). | "Save scene". |
 | Lamps | Lamp groups and lamp scenes, with live levels. | "Save group"; a lamp scene through a review of what changes. |
 | Settings | Everything in `Settings`, plus away periods and seeds. | "Save settings"; away periods at once. |
 | Log | The activity log. | Read only. |
+
+**The chapter editor** (`components/ChapterEditor.tsx`, used by Templates and by a day in the Planner) shows a chapter's music and its looks as two decision lists: "If" lines for music choices and for looks with conditions, then "Default". A chapter with one look and no music choices shows neither tag. `components/ChapterMusic.tsx` holds the music list and its pop-up editors; the same pop-up edits the chapter's own music and a choice's. `ChapterFlow` is the read-only "Show as a flow" picture. `components/SkyLevels.tsx` holds the light level editor that Settings shows, and `SkyLevelsDialog`, the same editor as a pop-up for anywhere a level is picked (the chapter editor opens it). The pop-up reads the settings when it opens and writes the levels and their two times onto the settings as they are when it saves; `invalidateSensorGroups` then hands the new levels to every open `useSkyLevels`. `Dialog` renders into `document.body` through a portal, so a pop-up opened from inside a pane or another pop-up is not clipped by it.
 
 The first edit to a day in the Planner detaches it: the template's chapters are copied onto the date, and the edit is made to the copy.
 
@@ -616,7 +640,7 @@ ruff check . && pytest -q
 
 Time is not frozen by a library. A test sets `engine.now = lambda: when` and calls `await engine.tick()`. Code that reads `time.time()` directly (LED grace times, the motion memory, lamp fades) is not moved by that.
 
-Tests by area: `test_engine`, `test_schedule`, `test_rules`, `test_presence`, `test_away`, `test_sky*`, `test_lamps_*`, `test_lutron_fade`, `test_journal`, `test_activity`, `test_publish`, `test_template_command*`, `test_ha_client`, `test_ha_scenes`, `test_music_failed`, `test_music_look_change`, `test_old_documents` (data saved by an earlier version still loads). API tests build a bare FastAPI app with the routers and no auth gate.
+Tests by area: `test_engine`, `test_schedule`, `test_rules`, `test_presence`, `test_away`, `test_sky*`, `test_lamps_*`, `test_lutron_fade`, `test_journal`, `test_activity`, `test_publish`, `test_template_command*`, `test_ha_client`, `test_ha_scenes`, `test_music_failed`, `test_chapter_music` (chapter music, music choices and the move out of scenes), `test_chapter_pace` (a chapter's own sky timing), `test_old_documents` (data saved by an earlier version still loads). API tests build a bare FastAPI app with the routers and no auth gate.
 
 The front end has no tests. `npm run typecheck` and `npm run build` are the checks.
 
@@ -639,6 +663,7 @@ The front end has no tests. `npm run typecheck` and `npm run build` are the chec
 | `EngineStatus` | `types.ts`, the pages that read it, and `publish.build_entities` if the cards should see it. |
 | A new thing that sends to the building | Send it from the tick or from `apply`, honour dry run, and make sure a manual hold, an empty building and an away period all stop it. |
 | A new state listener | It runs in the WebSocket reader. Do not await a Home Assistant reply there; spawn a task. |
+| What a chapter's music is or when it runs | `ChapterMusic.actions`, `Engine._start_music` and `_enrich_music` must agree: the timeline shows what `_start_music` would run. Keep `ref` stable, since refused actions are remembered by it. |
 | Something keyed by a chapter | Use `Engine._ck`, so the Away template's chapters keep their own keys. |
 | The light levels | Refer to a level by its key, never its position. |
 | Behaviour a user can see | `DOCS.md` and `CHANGELOG.md`, in plain words. |
@@ -647,12 +672,11 @@ Use `Engine.now()` for anything about the schedule. It is in the building's time
 
 ## 21. Known quirks
 
-Found while writing this file, and true of 0.12.0. None is fixed yet.
+Found while writing this file, and true of 0.13.0. None is fixed yet.
 
 - **The reconnect delay to Home Assistant never goes back to 1 second.** It doubles on every drop up to 30 seconds and stays there (`HAClient._run`).
 - **`GET /api/status` can run a tick outside the engine's lock**, when no status exists yet.
 - **Deleting a Cadence Scene checks templates only.** A detached day's own chapters may still name it. The missing scene is then skipped when the look is applied.
-- **The Templates page saves rules by sending back the whole settings it loaded.** A settings change made elsewhere in the meantime is overwritten.
 - **The Planner does not refresh from the WebSocket.** A day changed from a card or another browser shows after the next fetch.
 - **For about two seconds after a start, the status can name the wrong chapter**, because the clock is UTC until Home Assistant connects. Nothing is sent.
 - **The web UI loads its fonts from Google Fonts** (`index.html`).

@@ -17,8 +17,9 @@ from ..store import Store
 
 log = logging.getLogger(__name__)
 
-# Hears how a scene's music action went once it has run: (where, action, error or None).
-# `where` is "<scene id>#<position in the scene's music>", which tells two actions on one player apart.
+# Hears how a chapter's music action went once it has run: (where, action, error or None).
+# `where` is the action's place in the chapter's music (see ChapterMusic.actions), which tells two actions on one
+# player apart.
 MusicResult = Callable[[str, MusicAction, "str | None"], Any]
 
 LUTRON_FADE = "lutron_scene_fade"  # github.com/BWilky/lutron_scene_fade
@@ -26,16 +27,6 @@ LUTRON_FADE_FINISHED = f"{LUTRON_FADE}_finished"
 LUTRON_FADE_RELEASED = f"{LUTRON_FADE}_released"
 MIN_LUTRON_FADE_S = 60.0  # anything shorter is left to the keypad button's own programmed fade
 LAND_MARGIN_S = 3.0
-START_STOP_KINDS = ("spotify_context", "play_playlist", "play", "pause", "stop")
-
-
-def starts_or_stops(m: MusicAction) -> bool:
-    """Whether a music action starts or stops what plays, as opposed to adjusting it.
-
-    These run when a chapter is entered. When only the look changes inside a chapter they are skipped
-    (unless the chapter restarts music then), so music that is playing carries on. A fade from zero
-    is one of them: it is how music comes in, and running it again would drop the zone to silence."""
-    return m.kind in START_STOP_KINDS or (m.kind == "volume_fade" and m.from_zero)
 
 
 @dataclass
@@ -85,21 +76,12 @@ class Executor:
             return str(exc) or type(exc).__name__
 
     # ------------------------------------------------------------------ scenes
-    async def apply_scene(
-        self,
-        scene: CadenceScene,
-        *,
-        entering_chapter: bool,
-        music_only_on_entry: bool,
-        fade_seconds: float = 0.0,
-        skip_music: bool = False,
-        on_music: MusicResult | None = None,
-    ) -> list[str]:
+    async def apply_scene(self, scene: CadenceScene, *, fade_seconds: float = 0.0) -> list[str]:
         """Fire every HA scene + action in a Cadence Scene. Returns the LED entities expected to light.
 
         With `fade_seconds`, Lutron keypad scenes are faded over that time by the Lutron Scene Fade
         integration; every other scene (and every scene when the integration is missing) fires as usual.
-        Music runs in the background; `on_music` hears how each action went once it has run."""
+        A Cadence Scene carries no music: that belongs to the chapter (see `run_music_actions`)."""
         leds: list[str] = []
         for link in scene.ha_scenes:
             if not (fade_seconds >= MIN_LUTRON_FADE_S and await self.fade_lutron_scene(link.entity_id, fade_seconds)):
@@ -109,11 +91,13 @@ class Executor:
                 leds.append(link.led_entity)
         for extra in scene.extra_actions:
             await self.run_extra(extra)
-        for i, m in enumerate([] if skip_music else scene.music):
-            if not entering_chapter and music_only_on_entry and starts_or_stops(m):
-                continue
-            self.schedule_music(m, partial(on_music, f"{scene.id}#{i}") if on_music else None)
         return leds
+
+    def run_music_actions(self, actions: list[tuple[str, MusicAction]], on_music: MusicResult | None = None) -> None:
+        """Start a chapter's music: each action with where it sits in the chapter's music. They run in the
+        background; `on_music` hears how each went once it has run."""
+        for where, m in actions:
+            self.schedule_music(m, partial(on_music, where) if on_music else None)
 
     # ------------------------------------------------------------------ slow Lutron fades
     async def fade_lutron_scene(self, entity_id: str, seconds: float, *, land: bool = True) -> bool:

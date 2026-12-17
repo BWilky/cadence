@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
 import json
 import logging
 import math
@@ -21,7 +22,7 @@ from .. import __version__
 from ..config import Options
 from ..ha.client import HAClient
 from ..migrate import CURRENT as SETTINGS_SCHEMA
-from ..migrate import migrate_settings
+from ..migrate import migrate_music, migrate_settings
 from ..models import (
     AwayConfig,
     AwayPeriod,
@@ -37,6 +38,7 @@ from ..models import (
     LampScene,
     ManualHold,
     MusicAction,
+    MusicChoice,
     PresenceConfig,
     PresenceRuntime,
     ResolvedChapter,
@@ -56,7 +58,7 @@ from .lamp_runner import LampRunner
 from .lamps import LampCaps, LampTarget, caps_of, diff, grab, read_level, resolve
 from .presence import timeout_minutes
 from .publish import COMMAND_EVENT, Publisher, build_entities
-from .rules import match_rule
+from .rules import eval_condition, match_rule
 from .schedule import (
     add_days,
     at,
@@ -108,6 +110,7 @@ class Engine:
         self.opts = opts
         self.emit = emit
         migrate_settings(store)
+        music_notes = migrate_music(store)  # music saved inside looks moves to the chapters; told to Activity below
         self.exec = Executor(ha, store, self.is_dry_run, emit)
         # The lamps of the look: bursts, checks and lamps changed by hand. Every change to what it keeps is saved.
         # What it sends is logged as the executor's actions are.
@@ -127,6 +130,7 @@ class Engine:
         self.sun: Sun | None = None
         # The light level, on the saved level list: the level restored below is saved by its key and read against it.
         self.sky = SkyTracker(self.settings().sky)
+        self._chapter_stay: float | None = None  # the running chapter's own minimum stay for a light level, if it has one
         self.sky_reading: SkyReading | None = None
         self._sky_down = False  # the light sensor was offline at the last reading, as Activity last said
         self._wake = asyncio.Event()
@@ -196,6 +200,8 @@ class Engine:
         self.ha.on_event(COMMAND_EVENT, self._on_command)
         self.ha.on_event(LUTRON_FADE_FINISHED, lambda ev: self.exec.lutron_finished(ev.get("data") or {}))
         self.ha.on_event(LUTRON_FADE_RELEASED, self._on_lutron_released)
+        for note in music_notes:  # the upgrade that moved music from the looks to the chapters, said once
+            self._log("info", "music", note)
 
     # ------------------------------------------------------------------ lifecycle
     def start(self) -> None:
@@ -647,41 +653,44 @@ class Engine:
         t = self._template_for(day)
         return list(t.chapters if t else []) + list(p.extra_chapters if p else [])
 
-    @staticmethod
-    def _representative_variant(ch: Chapter, forced: str | None) -> Variant | None:
-        if not ch.variants:
+    def _music_choice(self, ch: Chapter | None, day: date, s: Settings, *, live: bool) -> MusicChoice | None:
+        """Which of a chapter's music choices `day` gets: the first whose conditions all hold, top to bottom.
+        None is the chapter's own music. `live` reads sensors as they are now; without it (another date) a
+        condition on a sensor cannot be judged, and a choice that needs one is passed over."""
+        if not ch or not ch.music or not ch.music.choices:
             return None
-        if forced:
-            for v in ch.variants:
-                if v.key == forced:
-                    return v
-        for v in ch.variants:
-            if v.when.is_empty():
-                return v
-        return ch.variants[0]
+        events = self._cached_events(day) if s.calendars else []
+        sensor = (lambda ref: self._sensor_state(ref, s)) if live else None
+        numeric = self.ha.numeric if live else None
+        for choice in ch.music.choices:
+            if all(eval_condition(c, day, events, sensor, numeric)[0] is True for c in choice.when):
+                return choice
+        return None
 
     @staticmethod
-    def _variant_music(v: Variant | None, scenes: dict[str, CadenceScene]) -> list[dict]:
-        """A variant's music actions in the order they run, each with the name of the scene it belongs to."""
+    def _music_rows(ch: Chapter | None, choice: MusicChoice | None) -> list[dict]:
+        """A chapter's music actions in the order they run with `choice`, each with where it sits (`ref`)."""
         out: list[dict] = []
-        for sid in v.scene_ids if v else []:
-            sc = scenes.get(sid)
-            if not sc:
-                continue
-            for i, m in enumerate(sc.music):
-                d = m.model_dump(exclude_none=True)
-                d["scene"] = sc.name
-                d["ref"] = f"{sid}#{i}"  # where it sits, as Executor.apply_scene reports it
-                out.append(d)
+        for ref, m in ch.music.actions(choice) if ch and ch.music else []:
+            d = m.model_dump(exclude_none=True)
+            d["ref"] = ref  # as Executor.run_music_actions reports it
+            out.append(d)
         return out
 
-    def _enrich_music(self, chapters: list[ResolvedChapter], by_id: dict[str, Chapter], scenes: dict[str, CadenceScene]) -> None:
-        """Attach the music actions of each chapter's likely variant, for the planner's music strip
-        and the timeline on sensor.cadence_status."""
+    @staticmethod
+    def _choice_name(choice: MusicChoice | None) -> str | None:
+        return (choice.name.strip() or "Other music") if choice else None
+
+    def _enrich_music(self, chapters: list[ResolvedChapter], by_id: dict[str, Chapter], day: date, s: Settings) -> None:
+        """Attach each chapter's music as it would run on `day`, for the planner's music strip and the timeline
+        on sensor.cadence_status. Sensors are read for today only."""
+        live = day == self.now().date()
         for r in chapters:
             ch = by_id.get(r.chapter_id)
             if ch:
-                r.music = self._variant_music(self._representative_variant(ch, r.forced_variant), scenes)
+                choice = self._music_choice(ch, day, s, live=live)
+                r.music = self._music_rows(ch, choice)
+                r.music_name = self._choice_name(choice)
 
     def _is_chapter_motion(self, entity_id: str) -> bool:
         return any(ch.motion_entity == entity_id for ch in self._chapters_for(self.now().date(), live=True))
@@ -948,8 +957,9 @@ class Engine:
         """Why a change of light level must not move the lights right now, else None.
         "transition": a fade Cadence started on purpose is under way (a chapter's, a variant's, a template change's, the
         fade back to the away lights). Once it has landed the look follows the level as it then is, with no extra wait.
-        "chapter_end": the next chapter can start within `quiet_end_minutes`, or within this chapter's fade if that is
-        longer. It comes up on the look for the level as it then is, so nothing is lost; a step now would only be a
+        "chapter_end": the next chapter can start within `quiet_end_minutes` (the chapter's own, if it has a pace of its
+        own, else the building's), or within this chapter's fade if that is longer.
+        It comes up on the look for the level as it then is, so nothing is lost; a step now would only be a
         second change minutes before the first. A next chapter that is armed and waiting for its condition counts from
         its hard start (`latest`): it could start any moment, but a chapter waiting for motion all day must not keep the
         sky quiet all day. With no hard start, or while a chapter hold keeps this chapter on past the next one's start,
@@ -961,7 +971,8 @@ class Engine:
         if nxt is not None and self.active_hold is None:
             armed = nxt.start is None and now >= datetime.fromisoformat(nxt.nominal)
             ends = nxt.latest if armed else nxt.start or nxt.nominal
-            if ends and datetime.fromisoformat(ends) - now < timedelta(minutes=max(s.sky.quiet_end_minutes, chapter.fade_minutes)):
+            quiet = chapter.pace.quiet_end_minutes if chapter.pace else s.sky.quiet_end_minutes
+            if ends and datetime.fromisoformat(ends) - now < timedelta(minutes=max(quiet, chapter.fade_minutes)):
                 return "chapter_end"
         return None
 
@@ -1081,11 +1092,12 @@ class Engine:
             for v in chapter.variants:
                 if v.key == forced:
                     return v
+        # The looks with conditions, top to bottom: the first that matches. Then the default, the look with no
+        # condition (the last such, as the editor lists it), wherever it sits in the list. Then the first look.
         for v in chapter.variants:
-            if self._cond_matches(v.when, ctx):
+            if not v.when.is_empty() and self._cond_matches(v.when, ctx):
                 return v
-        # fall back to an explicit default (empty condition) or the first
-        for v in chapter.variants:
+        for v in reversed(chapter.variants):
             if v.when.is_empty():
                 return v
         return chapter.variants[0]
@@ -1143,7 +1155,7 @@ class Engine:
                 r.hold["label"] = self._sensor_label(r.hold.get("entity_id"), s)
         if with_music:
             # _chapters_for: a day with its own chapters (detached) has music too
-            self._enrich_music(chapters, {c.id: c for c in self._chapters_for(day, live=live)}, self.scenes())
+            self._enrich_music(chapters, {c.id: c for c in self._chapters_for(day, live=live)}, day, s)
         # Apply previously triggered conditional starts.
         for r in chapters:
             key = self._ck(day, r.chapter_id, away=look is not None)
@@ -1424,7 +1436,9 @@ class Engine:
         if self.ha.connected.is_set():
             lux, lux_age = self._lux(s)
             el = self._elevation()
-            self.sky_reading = self.sky.update(now, lux, lux_age, el, self._rising(now), configured=bool(s.sky.lux_entity))
+            self.sky_reading = self.sky.update(
+                now, lux, lux_age, el, self._rising(now), configured=bool(s.sky.lux_entity), min_stay=self._chapter_stay
+            )
             if self.sky.dump() != self._sky_saved:  # a new level (the first pick too), armed bands, the sensor offline or back, the sun's mode
                 self._persist_runtime()
             self._sky_sensor(self.sky_reading, now)
@@ -1580,7 +1594,7 @@ class Engine:
                 "variant_key": vkey,
                 "at": now.isoformat(),
                 "scenes": [],
-                "music_scenes": self._playing(),
+                "music": self._music_on(),
                 "deferred": True,
             }
             self._persist_runtime()
@@ -1606,9 +1620,11 @@ class Engine:
                     self.release_hold("released by away mode", "away")
                 else:
                     self.release_hold("released by template change", "template")
-            # music auto: when the new look's music is what already plays, it is left playing
-            same_music = self._music_signature(variant.scene_ids if variant else []) == self._music_signature(self._playing())
-            skip_music = swap["music"] == "keep" or (swap["music"] == "auto" and same_music)
+            # music auto: when the new chapter's music is what already plays, it is left playing
+            src_day = add_days(day, -1) if carried else day
+            wanted = chapter_obj.music.actions(self._music_choice(chapter_obj, src_day, s, live=True)) if chapter_obj.music else []
+            same_music = self._music_signature(wanted) == self._music_on().get("sig")
+            keep_music = swap["music"] == "keep" or (swap["music"] == "auto" and same_music)
             swap.update(outcome="applied", chapter=current.chapter_id, variant=vkey)
             await self.apply(
                 chapter_obj,
@@ -1617,7 +1633,7 @@ class Engine:
                 entering_chapter=True,
                 ctx=ctx,
                 fade_seconds_override=swap["fade_seconds"],
-                skip_music=skip_music,
+                music="keep" if keep_music else "run",
                 prefix=swap.get("prefix") or "Template change → ",
                 transition=swap.get("transition", True),
             )
@@ -1641,17 +1657,16 @@ class Engine:
             log.warning("the lamp fade could not be carried on", exc_info=True)
 
         if current and chapter_obj and not carried:
-            # The running chapter's row shows the music of the variant that was applied (a hold, or a chapter
-            # that keeps its variant, can leave that behind the one chosen now). While nothing of the chapter
-            # has been applied (auto mode off, an empty building, a template change waiting for the next
-            # chapter), it shows the music of the variant Cadence would run.
-            have = self.applied or {}
-            is_applied = (have.get("date"), have.get("chapter_id")) == (src_iso, current.chapter_id) and not (
-                have.get("noted") or have.get("deferred")
-            )
-            shown_key = have.get("variant_key") if is_applied else vkey
-            shown = next((v for v in chapter_obj.variants if v.key == shown_key), None) or variant
-            current.music = self._variant_music(shown, self.scenes())
+            # The running chapter's row shows the music that was started for it: a condition on a sensor may no
+            # longer hold, and the music does not change while the chapter runs. While the chapter's music has not
+            # run (auto mode off, an empty building, a template change that kept what was playing), the row keeps
+            # the music Cadence would run now.
+            on = self._music_on()
+            if on.get("ran") and on.get("key") == f"{src_iso}|{current.chapter_id}" and chapter_obj.music:
+                ran = next((c for c in chapter_obj.music.choices if c.id == on.get("choice")), None)
+                if ran or on.get("choice") is None:
+                    current.music = self._music_rows(chapter_obj, ran)
+                    current.music_name = self._choice_name(ran)
         self._mark_failed_music(day, chapters)
 
         self.last_status = self._build_status(
@@ -1659,6 +1674,9 @@ class Engine:
         )
         self.last_status.occupied_reason = occupied_reason  # type: ignore[assignment]
         self.last_status.sky["held"] = held
+        # The running chapter's own minimum stay, for the tracker's next reading (the tracker runs before the tick
+        # knows which chapter is current, so a new chapter's stay counts from the tick after it came on).
+        self._chapter_stay = chapter_obj.pace.stay_minutes if chapter_obj and chapter_obj.pace else None
         self.last_status.carry_over = carry_over
         self.last_status.chapter_hold = self.active_hold
         self.last_status.presence = self._presence_status(pcfg, s, now) if presence else None
@@ -1828,11 +1846,16 @@ class Engine:
         quick: bool = False,
         prefix: str | None = None,
         fade_seconds_override: float | None = None,
-        skip_music: bool = False,
+        music: str = "once",
         transition: bool = True,
     ) -> None:
-        """Apply a chapter's variant. `transition` False keeps a slow fade out of the status's `transition` (the
-        fade back to the away lights, which has its own state); it changes nothing in what is sent."""
+        """Apply a chapter's variant, and start the chapter's music if it is due.
+
+        `music` says when the chapter's music runs: "once" (the default) runs it unless this chapter's music is
+        the music already on, so it starts when the chapter comes on and a change of look, someone walking back
+        in or a look picked by hand leaves it alone; "run" starts it whatever is on; "keep" leaves what plays.
+        `transition` False keeps a slow fade out of the status's `transition` (the fade back to the away
+        lights, which has its own state); it changes nothing in what is sent."""
         scenes = self.scenes()
         chosen = [scenes[sid] for sid in (variant.scene_ids if variant else []) if sid in scenes]
         label = f"'{chapter.name}'" + (f" · {variant.label}" if variant else "")
@@ -1867,22 +1890,13 @@ class Engine:
         until = time.time() + grace
         await self.exec.stop_lutron_fades()
         applied_on = resolved.start[:10] if resolved.start else self.now().date().isoformat()
-        self._music_tries += 1
-        heard = partial(self._music_result, f"{applied_on}|{chapter.id}", self._music_tries)
         lamp_fading = False
         try:
             lamp_fading = self.lamps.apply(self._lamp_targets(chosen), fade_seconds)  # returns at once: the lamps leave with the keypads
         except Exception as exc:  # noqa: BLE001 — the lamps must never stop the rest of the look
             self._lamps_broke(exc)
         for sc in chosen:
-            leds = await self.exec.apply_scene(
-                sc,
-                entering_chapter=entering_chapter,
-                music_only_on_entry=chapter.music_only_on_entry,
-                fade_seconds=fade_seconds,
-                skip_music=skip_music,
-                on_music=heard,
-            )
+            leds = await self.exec.apply_scene(sc, fade_seconds=fade_seconds)
             new_leds.update(leds)
         self._expect_leds(new_leds, until)
         # A slow fade is under way only when the Lutron Scene Fade integration took one on or the lamps started one:
@@ -1903,18 +1917,47 @@ class Engine:
                 "what": what,
                 "label": variant.label if what == "variant" and variant else chapter.name,
             }
-        music_ran = not skip_music and (entering_chapter or not chapter.music_only_on_entry) and any(c.music for c in chosen)
-        playing = [c.id for c in chosen] if music_ran else self._playing()
+        music_on = self._start_music(chapter, applied_on, s, music)
         self.applied = {
             "date": applied_on,
             "chapter_id": chapter.id,
             "variant_key": variant.key if variant else None,
             "at": self.now().isoformat(),
             "scenes": [c.id for c in chosen],
-            "music_scenes": playing,
+            "music": music_on,
             "sky": ctx.get("sky"),  # the light level the look was chosen with: what it is held at while the sky is quiet
         }
         self._persist_runtime()
+
+    def _start_music(self, chapter: Chapter, applied_on: str, s: Settings, mode: str) -> dict:
+        """Start the chapter's music if it is due (see `apply`), and return what is on for the applied record:
+        `key` is the chapter whose music has been settled ("<date>|<chapter id>"), `ran` whether that chapter's own
+        music was started, `choice` the music choice it ran with, `sig` what plays (see `_music_signature`).
+
+        The music choice is judged here, once: on the chapter's own date, with sensors as they are now."""
+        on = self._music_on()
+        key = f"{applied_on}|{chapter.id}"
+        if mode == "keep" or (mode != "run" and on.get("key") == key):
+            return {**on, "key": key}
+        try:
+            day_of = date.fromisoformat(applied_on)
+        except ValueError:
+            day_of = self.now().date()
+        choice = self._music_choice(chapter, day_of, s, live=True)
+        actions = chapter.music.actions(choice) if chapter.music else []
+        if not actions:
+            # A chapter with no music of its own: whatever was playing carries on, and is still what is on.
+            return {**on, "key": key, "ran": False, "choice": None}
+        self._music_tries += 1
+        name = self._choice_name(choice)
+        self._log(
+            "info",
+            "music",
+            f"Music for '{chapter.name}'" + (f" · {name}" if name else ""),
+            {"chapter_id": chapter.id, "choice": choice.id if choice else None, "actions": len(actions), "dry_run": self.is_dry_run()},
+        )
+        self.exec.run_music_actions(actions, partial(self._music_result, key, self._music_tries))
+        return {"key": key, "ran": True, "choice": choice.id if choice else None, "sig": self._music_signature(actions)}
 
     @staticmethod
     def _music_ref(where: str, kind: str, entity_id: str) -> str:
@@ -1982,16 +2025,25 @@ class Engine:
             "variant_key": variant.key if variant else None,
             "at": now.isoformat(),
             "scenes": [],
-            "music_scenes": self._playing(),
+            "music": self._music_on(),
             "noted": True,  # counted as current, never applied
             "sky": sky,
         }
         self._persist_runtime()
 
-    def _playing(self) -> list[str]:
-        """The scenes whose music was last started: what is playing, as far as Cadence knows."""
+    def _music_on(self) -> dict:
+        """The music that is on, as far as Cadence knows (see `_start_music` for the keys). It is carried from one
+        applied record to the next, so a chapter that is only noted (an empty building) or waiting (a template
+        change from the next chapter) still knows what plays and has not had its own music yet."""
         have = self.applied or {}
-        return list(have.get("music_scenes", have.get("scenes") or []))
+        rec = have.get("music")
+        if isinstance(rec, dict):
+            return dict(rec)
+        # A record from before chapters had music. A look that was really applied had its music run with it, so
+        # that chapter's music is settled; what it was is not known.
+        if have.get("chapter_id") and not (have.get("noted") or have.get("deferred")):
+            return {"key": f"{have.get('date')}|{have.get('chapter_id')}", "ran": False, "choice": None, "sig": None}
+        return {"key": None, "ran": False, "choice": None, "sig": None}
 
     # ------------------------------------------------------------------ swapping today's template
     async def swap_template(self, data: dict, who: str | None = None) -> tuple[bool, str]:
@@ -2117,15 +2169,13 @@ class Engine:
         chosen = [lamp_scenes[i] for sc in scenes for i in sc.lamp_scene_ids if i in lamp_scenes]
         return resolve(chosen, self.lamp_groups())
 
-    def _music_signature(self, scene_ids: list[str]) -> frozenset:
-        """Everything a set of scenes does to music, to tell whether a swap would change what plays."""
-        scenes = self.scenes()
-        return frozenset(
-            json.dumps(m.model_dump(exclude={"label", "image"}), sort_keys=True, default=str)
-            for sid in scene_ids
-            if sid in scenes
-            for m in scenes[sid].music
-        )
+    @staticmethod
+    def _music_signature(actions: list[tuple[str, MusicAction]]) -> str:
+        """Everything a chapter's music does, to tell whether a swap would change what plays. Empty for no music."""
+        if not actions:
+            return ""
+        each = sorted(json.dumps(m.model_dump(exclude={"label", "image"}), sort_keys=True, default=str) for _, m in actions)
+        return hashlib.sha1("\n".join(each).encode()).hexdigest()[:16]  # noqa: S324 — a fingerprint, not a secret
 
     # ------------------------------------------------------------------ run only when occupied
     def _presence_config(self, tmpl: Template | None, plan: DayPlan | None, s: Settings) -> PresenceConfig | None:
@@ -2297,7 +2347,7 @@ class Engine:
                     self.lamps.apply(lamps, 0)
             except Exception as exc:  # noqa: BLE001 — the lamps must never stop the off scene
                 self._lamps_broke(exc)
-            await self.exec.apply_scene(scene, entering_chapter=True, music_only_on_entry=False)
+            await self.exec.apply_scene(scene)
             self._presence_empty(now, off_led)
         return None
 
@@ -2334,7 +2384,7 @@ class Engine:
                     self.lamps.apply(self._lamp_targets([scene]), 0)  # a burst, alongside the off scene
                 except Exception as exc:  # noqa: BLE001 — the lamps must never stop the off scene
                     self._lamps_broke(exc)
-            await self.exec.apply_scene(scene, entering_chapter=True, music_only_on_entry=False)
+            await self.exec.apply_scene(scene)
             self._log("info", "presence", f"Quiet for {limit:g} min → lights off")
             self._presence_empty(now, off_led, quiet=limit)
             return
@@ -2936,7 +2986,9 @@ class Engine:
                 else:
                     self.triggered[self._ck(day, ch.id)] = self.now().isoformat()
                 target_res.start = self.now().isoformat()
-            await self.apply(ch, variant, target_res, entering_chapter=True, ctx=ctx, manual=True)
+            # Starting a chapter by hand starts its music too (and tries again music that was refused). Picking one of
+            # its looks is a change of look: the music is left alone if it is this chapter's that is on.
+            await self.apply(ch, variant, target_res, entering_chapter=True, ctx=ctx, manual=True, music="once" if variant_key else "run")
             self.wake()
             return True
 
@@ -2951,7 +3003,7 @@ class Engine:
             self.lamps.try_now(self._lamp_targets([scene]))
         except Exception as exc:  # noqa: BLE001 — the lamps must never stop the rest of the test
             self._lamps_broke(exc)
-        leds = await self.exec.apply_scene(scene, entering_chapter=True, music_only_on_entry=False)
+        leds = await self.exec.apply_scene(scene)
         until = time.time() + self.settings().override_grace_seconds
         for led in leds:
             if not self.ha.is_on(led):

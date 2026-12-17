@@ -456,9 +456,9 @@ async def test_an_event_just_after_midnight_does_not_make_the_new_days_template_
 
 async def test_refused_music_is_one_event(engine, fake_ha):
     _configure(engine, fake_ha)
-    _give_music(engine, "day_sunny", [{"kind": "play_playlist", "entity_id": "media_player.lobby", "media_content_id": "x", "label": "Morning Mix"}])
+    _give_music(engine, "daytime_am", [{"kind": "play_playlist", "entity_id": "media_player.lobby", "media_content_id": "x", "label": "Morning Mix"}])
     fake_ha.failing[("media_player", "play_media")] = "no such device"
-    _freeze(engine, datetime(2026, 9, 22, 9, 0, tzinfo=TZ))  # Daytime, sunny: entering it runs day_sunny's music
+    _freeze(engine, datetime(2026, 9, 22, 9, 0, tzinfo=TZ))  # Daytime: entering it runs the chapter's music
     for _ in range(3):
         await engine.tick()
         await _let_music_run()
@@ -596,8 +596,8 @@ async def test_a_heavy_day_stays_under_the_limit_and_keeps_todays_chapters(engin
     _configure(engine, fake_ha)
     art = "https://example.com/" + "a" * 400
     many = [{"kind": "spotify_context", "entity_id": f"media_player.spotify_{i}", "label": f"Playlist {i}", "image": art} for i in range(12)]
-    _give_music(engine, "day_sunny", many)
-    _give_music(engine, "day_cloudy", many)
+    _give_music(engine, "daytime_am", many)
+    _give_music(engine, "daytime_pm", many)
     _freeze(engine, datetime(2026, 9, 22, 9, 0, tzinfo=TZ))
     for i in range(60):
         engine._event("variant", to=f"Variant {i} " + "x" * 40, **{"from": "y" * 40})

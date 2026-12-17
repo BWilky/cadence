@@ -42,7 +42,8 @@ export function Templates() {
   };
   const saveRules = async (rules: TemplateRule[]) => {
     if (!settings) return;
-    const r = await api.put<Settings>("api/settings", { ...settings, rules });
+    // Onto the settings as they are now, not as this page loaded them: a light level added from a chapter must not be lost.
+    const r = await api.put<Settings>("api/settings", { ...(await api.get<Settings>("api/settings")), rules });
     setSettings(r);
   };
   const createRule = async () => {
@@ -177,7 +178,8 @@ function TemplateEditor(props: { template: Template; scenes: CadenceScene[]; set
     setSaving(true);
     try {
       const sorted = t.presence ? { ...t.presence, timeouts: [...t.presence.timeouts].sort((a, b) => a.start.localeCompare(b.start)) } : t.presence;
-      await api.put(`api/templates/${t.id}`, { ...t, presence: sorted });
+      // The draft becomes what was stored: the server fills in defaults, and the draft would otherwise still look unsaved.
+      setT(await api.put<Template>(`api/templates/${t.id}`, { ...t, presence: sorted }));
       await props.onSaved();
       toast("Template saved");
     } catch (e) {
@@ -188,7 +190,7 @@ function TemplateEditor(props: { template: Template; scenes: CadenceScene[]; set
   };
   const makeDefault = async () => {
     try {
-      await api.put("api/settings", { ...props.settings, default_template_id: t.id });
+      await api.put("api/settings", { ...(await api.get<Settings>("api/settings")), default_template_id: t.id });
       await props.onSaved();
       toast(`${t.name} now runs on every day no rule takes`);
     } catch (e) {
@@ -218,7 +220,8 @@ function TemplateEditor(props: { template: Template; scenes: CadenceScene[]; set
       motion_entity: null,
       motion_hold_minutes: 5,
       reevaluate: true,
-      music_only_on_entry: true,
+      music: null,
+      pace: null,
     };
     setT({ ...t, chapters: [...t.chapters, c] });
     setOpen(id);
@@ -280,7 +283,8 @@ function TemplateEditor(props: { template: Template; scenes: CadenceScene[]; set
                 <span className="ft">{c.name}</span>
                 <span className="fs">{describeStart(c.start, props.settings.sensor_groups)}</span>
                 <span className="fs">
-                  {c.variants.length} variant{c.variants.length === 1 ? "" : "s"}
+                  {c.variants.length} look{c.variants.length === 1 ? "" : "s"}
+                  {c.music ? " · ♫ music" : ""}
                   {c.fade_minutes ? ` · ${c.fade_minutes} min fade` : ""}
                 </span>
               </>

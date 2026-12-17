@@ -91,17 +91,9 @@ async def test_f3_music_auto_same_spotify_context_keeps_playing(engine, fake_ha)
     assert music == []
 
 
-async def test_f3b_music_auto_same_playlist_when_not_only_on_entry(engine, fake_ha):
+async def test_f3b_music_auto_same_playlist_keeps_playing(engine, fake_ha):
     same = [MusicAction(kind="play_playlist", entity_id="media_player.hall", media_content_id="spotify:playlist:A")]
-    _templates(engine, fake_ha, music=same, occ_music=same)
-    for tid in ("standard_day", "occupied"):
-        t = engine.store.get(KIND_TEMPLATE, tid)
-        for c in t["chapters"]:
-            c["music_only_on_entry"] = False
-        engine.store.put(KIND_TEMPLATE, tid, t)
-    await engine.tick()
-    await _settle()
-    fake_ha.calls.clear()
+    await _running(engine, fake_ha, music=same, occ_music=same)
     assert await engine.handle_command(_swap(fade_minutes=0))
     await _settle()
     music = [c for c in fake_ha.calls if c[0] == "media_player"]
@@ -266,14 +258,11 @@ async def test_f13_music_auto_after_a_variant_change(engine, fake_ha):
     s.sky.smooth_minutes = 0
     s.sky.min_stay_minutes = 0
     engine.save_settings(s)
-    sc = engine.store.get(KIND_SCENE, "day_cloudy")
-    sc["music"] = [m.model_dump() for m in b]
-    engine.store.put(KIND_SCENE, "day_cloudy", sc)
-    await engine.tick()  # sunny: playlist A starts
+    await engine.tick()  # the chapter comes on: playlist A starts
     await _settle()
     fake_ha.set("sensor.lux", "100")
     _freeze(engine, datetime(2026, 9, 22, 9, 20, tzinfo=TZ))
-    await engine.tick()  # cloudy variant: lights change, A keeps playing (music only on entry)
+    await engine.tick()  # cloudy variant: lights change, A keeps playing (a look has no music)
     await _settle()
     assert [c[3]["media_content_id"] for c in fake_ha.calls if c[1] == "play_media"] == ["spotify:playlist:A"]
     fake_ha.calls.clear()

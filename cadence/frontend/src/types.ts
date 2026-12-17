@@ -57,7 +57,6 @@ export interface CadenceScene {
   description: string;
   color?: string | null;
   ha_scenes: SceneLink[];
-  music: MusicAction[];
   extra_actions: HAAction[];
   lamp_scene_ids: string[]; // lamp scenes this look also applies
 }
@@ -181,7 +180,35 @@ export interface Chapter {
   motion_entity?: string | null;
   motion_hold_minutes: number;
   reevaluate: boolean;
-  music_only_on_entry: boolean;
+  music: ChapterMusic | null; // always sent, null included: a save without it keeps the stored music
+  pace: ChapterPace | null; // its own times for following the sky; null: the building's. Always sent, as music is
+}
+
+/** A chapter's own times for following the sky, in place of the building's (Settings → Sky). */
+export interface ChapterPace {
+  stay_minutes: number;
+  quiet_end_minutes: number;
+}
+
+/** The kinds that start or stop what plays. Every other kind sets up where and how loud it is heard. */
+export const PLAY_KINDS: MusicKind[] = ["spotify_context", "play_playlist", "play", "pause", "stop"];
+
+/** Other music for a chapter on the days that pass every condition. */
+export interface MusicChoice {
+  id: string;
+  name: string;
+  when: RuleCondition[];
+  plays: MusicAction[];
+  inherit_plays: boolean; // play what the chapter plays
+  setup: MusicAction[];
+  inherit_setup: boolean; // use the chapter's zones, fades and inputs
+}
+
+/** A chapter's music: it runs once, when the chapter comes on. Choices are checked top to bottom. */
+export interface ChapterMusic {
+  plays: MusicAction[]; // what plays
+  setup: MusicAction[]; // zones, fades, inputs
+  choices: MusicChoice[];
 }
 
 export interface TimeoutBand {
@@ -425,7 +452,8 @@ export interface ResolvedChapter {
   enabled: boolean;
   note: string;
   source: "template" | "day" | "own";
-  music: (MusicAction & { scene?: string })[];
+  music: (MusicAction & { ref?: string })[];
+  music_name?: string | null; // the music condition that applies on the day; null for the chapter's own music
   hold?: ChapterHold | null;
   held_by?: string | null;
   start_entity?: string | null;

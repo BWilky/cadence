@@ -37,10 +37,10 @@ async def _rows(engine, fake_ha):
 
 async def test_a_refused_music_action_is_marked_on_its_chapters_row(engine, fake_ha):
     _configure(engine, fake_ha)
-    _give_music(engine, "day_sunny", [ZONE, PLAYLIST])
-    _give_music(engine, "day_cloudy", [ZONE, PLAYLIST])  # the afternoon's likely look: the same music
+    _give_music(engine, "daytime_am", [ZONE, PLAYLIST])
+    _give_music(engine, "daytime_pm", [ZONE, PLAYLIST])  # the afternoon: the same music
     fake_ha.failing[PLAY] = REFUSED
-    _freeze(engine, datetime(2026, 9, 22, 9, 0, tzinfo=TZ))  # Daytime, sunny: runs day_sunny's music
+    _freeze(engine, datetime(2026, 9, 22, 9, 0, tzinfo=TZ))  # Daytime: runs the morning chapter's music
     rows = await _rows(engine, fake_ha)
     zone, playlist = rows["daytime_am"]["music"]
     assert playlist["failed"] is True and "SpotifyConnectUsername" in playlist["error"]
@@ -51,17 +51,17 @@ async def test_a_refused_music_action_is_marked_on_its_chapters_row(engine, fake
 
 async def test_an_action_that_works_leaves_another_ones_mark_alone(engine, fake_ha):
     _configure(engine, fake_ha)
-    _give_music(engine, "day_sunny", [PLAYLIST, ZONE])  # the refused one first, the working one after it
+    _give_music(engine, "daytime_am", [PLAYLIST, ZONE])
     fake_ha.failing[PLAY] = REFUSED
     _freeze(engine, datetime(2026, 9, 22, 9, 0, tzinfo=TZ))
     rows = await _rows(engine, fake_ha)
-    playlist, zone = rows["daytime_am"]["music"]
+    zone, playlist = rows["daytime_am"]["music"]  # the set-up runs first, then what plays
     assert playlist["failed"] is True and "failed" not in zone
 
 
 async def test_a_playlist_that_started_is_not_marked_for_a_refused_shuffle(engine, fake_ha):
     _configure(engine, fake_ha)
-    _give_music(engine, "day_sunny", [{"kind": "play_playlist", "entity_id": "media_player.sonos", "media_content_id": "x", "shuffle": True}])
+    _give_music(engine, "daytime_am", [{"kind": "play_playlist", "entity_id": "media_player.sonos", "media_content_id": "x", "shuffle": True}])
     fake_ha.failing[("media_player", "shuffle_set")] = "does not support this service"
     _freeze(engine, datetime(2026, 9, 22, 9, 0, tzinfo=TZ))
     rows = await _rows(engine, fake_ha)
@@ -72,7 +72,7 @@ async def test_a_playlist_that_started_is_not_marked_for_a_refused_shuffle(engin
 async def test_two_actions_on_one_player_are_marked_apart(engine, fake_ha):
     _configure(engine, fake_ha)
     quiet = {"kind": "volume_set", "entity_id": "media_player.zone_a", "volume": 0.0}
-    _give_music(engine, "day_sunny", [quiet, ZONE])  # zone_a to 0, then to 0.4
+    _give_music(engine, "daytime_am", [quiet, ZONE])  # zone_a to 0, then to 0.4
     fake_ha.failing[("media_player", "volume_set")] = lambda target, data: "zone busy" if data["volume_level"] == 0.4 else None
     _freeze(engine, datetime(2026, 9, 22, 9, 0, tzinfo=TZ))
     rows = await _rows(engine, fake_ha)
@@ -82,7 +82,7 @@ async def test_two_actions_on_one_player_are_marked_apart(engine, fake_ha):
 
 async def test_a_slow_refusal_does_not_overwrite_a_later_try_that_worked(engine, fake_ha):
     _configure(engine, fake_ha)
-    _give_music(engine, "day_sunny", [PLAYLIST])
+    _give_music(engine, "daytime_am", [PLAYLIST])
     give_up = asyncio.Event()
     tries = []
 
@@ -106,7 +106,7 @@ async def test_a_slow_refusal_does_not_overwrite_a_later_try_that_worked(engine,
 
 async def test_a_dry_run_does_not_clear_a_real_mark(engine, fake_ha):
     _configure(engine, fake_ha)
-    _give_music(engine, "day_sunny", [PLAYLIST])
+    _give_music(engine, "daytime_am", [PLAYLIST])
     fake_ha.failing[PLAY] = REFUSED
     _freeze(engine, datetime(2026, 9, 22, 9, 0, tzinfo=TZ))
     await _rows(engine, fake_ha)
@@ -138,7 +138,7 @@ async def test_errors_are_dropped_before_cover_art_near_the_recorders_limit(engi
 
     async def published(pad):
         art = "https://example.com/" + "a" * pad
-        _give_music(engine, "day_sunny", [{**PLAYLIST, "media_content_id": f"spotify:playlist:{i}", "image": art} for i in range(8)])
+        _give_music(engine, "daytime_am", [{**PLAYLIST, "media_content_id": f"spotify:playlist:{i}", "image": art} for i in range(8)])
         rows = await _rows(engine, fake_ha)
         return rows, len(json.dumps(_last(fake_ha, STATUS_ENTITY)[2]))
 
@@ -158,7 +158,7 @@ async def test_errors_are_dropped_before_cover_art_near_the_recorders_limit(engi
 
 async def test_the_mark_goes_when_the_action_works_on_a_later_try(engine, fake_ha):
     _configure(engine, fake_ha)
-    _give_music(engine, "day_sunny", [PLAYLIST])
+    _give_music(engine, "daytime_am", [PLAYLIST])
     fake_ha.failing[PLAY] = REFUSED
     _freeze(engine, datetime(2026, 9, 22, 9, 0, tzinfo=TZ))
     rows = await _rows(engine, fake_ha)
@@ -171,7 +171,7 @@ async def test_the_mark_goes_when_the_action_works_on_a_later_try(engine, fake_h
 
 async def test_the_mark_survives_a_restart(engine, fake_ha, store, tmp_path):
     _configure(engine, fake_ha)
-    _give_music(engine, "day_sunny", [PLAYLIST])
+    _give_music(engine, "daytime_am", [PLAYLIST])
     fake_ha.failing[PLAY] = REFUSED
     _freeze(engine, datetime(2026, 9, 22, 9, 0, tzinfo=TZ))
     await _rows(engine, fake_ha)
@@ -185,7 +185,7 @@ async def test_the_mark_survives_a_restart(engine, fake_ha, store, tmp_path):
 
 async def test_yesterdays_marks_are_not_shown_today(engine, fake_ha):
     _configure(engine, fake_ha)
-    _give_music(engine, "day_sunny", [PLAYLIST])
+    _give_music(engine, "daytime_am", [PLAYLIST])
     fake_ha.failing[PLAY] = REFUSED
     _freeze(engine, datetime(2026, 9, 22, 9, 0, tzinfo=TZ))
     await _rows(engine, fake_ha)
@@ -200,7 +200,7 @@ async def test_yesterdays_marks_are_not_shown_today(engine, fake_ha):
 
 async def test_a_long_error_is_cut_short(engine, fake_ha):
     _configure(engine, fake_ha)
-    _give_music(engine, "day_sunny", [PLAYLIST])
+    _give_music(engine, "daytime_am", [PLAYLIST])
     fake_ha.failing[PLAY] = "x" * 5000
     _freeze(engine, datetime(2026, 9, 22, 9, 0, tzinfo=TZ))
     rows = await _rows(engine, fake_ha)
@@ -209,7 +209,7 @@ async def test_a_long_error_is_cut_short(engine, fake_ha):
 
 async def test_a_failed_action_started_after_a_delay_is_marked_too(engine, fake_ha):
     _configure(engine, fake_ha)
-    _give_music(engine, "day_sunny", [{**PLAYLIST, "delay_seconds": 0.01}])
+    _give_music(engine, "daytime_am", [{**PLAYLIST, "delay_seconds": 0.01}])
     fake_ha.failing[PLAY] = REFUSED
     _freeze(engine, datetime(2026, 9, 22, 9, 0, tzinfo=TZ))
     await engine.tick()

@@ -27,7 +27,7 @@ function musicEnvelope(chapters: ResolvedChapter[], starts: number[]): { segment
   const active = chapters.map((c, i) => ({ c, s: starts[i] })).filter((x) => x.c.enabled);
   active.forEach((x, i) => {
     const e = i + 1 < active.length ? active[i + 1].s : 1440;
-    const music: (MusicAction & { scene?: string })[] = x.c.music ?? [];
+    const music: MusicAction[] = x.c.music ?? [];
     if (music.length) cues.push(x.s);
     let fadeMin = 0;
     const targets: number[] = [];

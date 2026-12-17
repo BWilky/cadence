@@ -8,7 +8,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, ValidationError
 
 from ..engine.engine import KIND_LAMP_SCENE, KIND_PLAN, KIND_SCENE, KIND_TEMPLATE, Engine
-from ..models import CadenceScene, DayPlan, Settings, SkyConfig, Template, TemplateRule
+from ..models import CadenceScene, ChapterMusic, ChapterPace, DayPlan, Settings, SkyConfig, Template, TemplateRule
 from ..seed import available_seeds, load_seed
 
 
@@ -24,6 +24,21 @@ def _chapters_using_levels(store, keys: set[str]) -> list[str]:
             if c.get("name") not in names:
                 names.append(c.get("name"))
     return names
+
+
+def _keep_unsent(chapters, stored: list[dict] | None) -> None:
+    """A page loaded before chapters had music, or times of their own for following the sky, sends chapters with no
+    `music` or `pace` at all (today's page always sends both, null included). Such a chapter keeps what it has in the
+    store, so an old page left open cannot wipe it."""
+    have = {c.get("id"): c for c in stored or [] if isinstance(c, dict)}
+    for ch in chapters or []:
+        for field, model in (("music", ChapterMusic), ("pace", ChapterPace)):
+            kept = (have.get(ch.id) or {}).get(field)
+            if field not in ch.model_fields_set and kept:
+                try:
+                    setattr(ch, field, model(**kept))
+                except (ValidationError, TypeError):
+                    pass
 
 
 class ApplyBody(BaseModel):
@@ -161,6 +176,7 @@ def build_router(engine: Engine) -> APIRouter:
             raise HTTPException(400, "duplicate chapter ids")
         if t.presence and t.presence.enabled and not store.get(KIND_SCENE, t.presence.off_scene_id or ""):
             raise HTTPException(400, "run only when occupied: off scene not found")
+        _keep_unsent(t.chapters, (store.get(KIND_TEMPLATE, template_id) or {}).get("chapters"))
         store.put(KIND_TEMPLATE, template_id, t.model_dump())
         engine.wake()
         return t
@@ -228,6 +244,7 @@ def build_router(engine: Engine) -> APIRouter:
     async def put_plan(day: str, plan: DayPlan) -> DayPlan:
         if plan.date != day:
             raise HTTPException(400, "date mismatch")
+        _keep_unsent(plan.chapters, (store.get(KIND_PLAN, day) or {}).get("chapters"))
         store.put(KIND_PLAN, day, plan.model_dump())
         engine.wake()
         return plan

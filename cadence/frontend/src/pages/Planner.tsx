@@ -559,7 +559,8 @@ function newChapter(at: string, p: DayPlan): Chapter {
     motion_entity: null,
     motion_hold_minutes: 5,
     reevaluate: true,
-    music_only_on_entry: true,
+    music: null,
+    pace: null,
   };
 }
 
@@ -583,6 +584,7 @@ function ChapterDetail({ res, fade }: { res: ResolvedChapter | undefined; fade: 
   return (
     <div className="flex flex-col gap-0.5 pl-6 text-[11px] muted">
       {fade ? <div>fade {fade} min</div> : null}
+      {res?.music_name ? <div>♫ music for: {res.music_name}</div> : null}
       {[...groups.entries()].map(([text, zones], i) => (
         <div key={i} className="truncate">
           <span className="opacity-70">♫</span> {text}
@@ -606,7 +608,8 @@ function DayPane(props: { view: DayView; templates: Template[]; scenes: CadenceS
     focusRef.current?.scrollIntoView({ block: "center" });
   }, [props.focusChapter]);
   useEffect(() => {
-    const key = (e: KeyboardEvent) => e.key === "Escape" && props.onClose();
+    // Escape closes the pane, unless a pop-up is open over it: then it closes that.
+    const key = (e: KeyboardEvent) => e.key === "Escape" && !document.querySelector(".dlg-layer") && props.onClose();
     document.addEventListener("keydown", key);
     return () => document.removeEventListener("keydown", key);
   }, [props]);
