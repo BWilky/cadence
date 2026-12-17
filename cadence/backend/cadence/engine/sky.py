@@ -35,7 +35,7 @@ class SkyReading:
 
 class SkyTracker:
     def __init__(self, cfg: SkyConfig) -> None:
-        self.cfg = cfg
+        self._cfg = cfg
         self.level: int | None = None
         self.changed_at: datetime | None = None
         self.last_move: datetime | None = None  # the first pick is not a move, so it leaves this unset
@@ -47,12 +47,23 @@ class SkyTracker:
         self._after_load = False  # a level came from load(): wait for a window of our own readings
 
     @property
+    def cfg(self) -> SkyConfig:
+        return self._cfg
+
+    @cfg.setter
+    def cfg(self, cfg: SkyConfig) -> None:
+        """The engine swaps in the saved settings at every tick. The level and the armed bands are held by key, so an
+        edited level list never points them at another level; a level whose key is gone is picked again from the next
+        reading, as on a first call."""
+        old = self._cfg.levels
+        if self.level is not None:
+            self.level = cfg.index(old[self.level].key)
+        self.armed = {i for i in (cfg.index(old[a].key) for a in self.armed) if i}
+        self._cfg = cfg
+
+    @property
     def state(self) -> str | None:
         return None if self.level is None else self.cfg.levels[self.level].key
-
-    @state.setter
-    def state(self, key: str | None) -> None:
-        self.level = None if key is None else self.cfg.index(key)
 
     # ---- one reading -------------------------------------------------------------------------------------------
 
@@ -69,12 +80,9 @@ class SkyTracker:
         cfg = self.cfg
         levels = cfg.levels
         top = len(levels) - 1
-        if self.level is not None and self.level > top:  # the levels were edited down since the last reading
-            self.level = top
-        self.armed = {i for i in self.armed if 0 < i <= top}
 
         mode = self._mode(elevation, rising)
-        if mode == "dawn" and self.mode == "night":
+        if mode == "dawn" and self.mode in ("night", None):  # a first reading at dawn is a morning begun
             self.armed = {i for i in range(1 + (self.level or 0), top + 1) if levels[i].slide}
         elif mode == "dusk" and self.mode != "dusk":
             self.armed = set()
@@ -98,6 +106,7 @@ class SkyTracker:
         moved = True
         if mode == "night":
             new, reason = 0, f"sun {elevation:.1f}° below {cfg.dark_elevation:g}°"
+            moved = prev is not None
         elif usable and smoothed is not None:
             if prev is None:
                 new, moved = self._first_pick(smoothed), False
@@ -111,8 +120,7 @@ class SkyTracker:
             moved = prev is not None
 
         if new != prev:
-            if prev is not None:
-                self.armed -= set(range(prev + 1, new + 1))  # crossed upward: disarmed
+            self.armed -= set(range((prev or 0) + 1, new + 1))  # crossed upward, or reached by a first pick: disarmed
             self.level = new
             self.changed_at = now
             if moved:
@@ -132,10 +140,6 @@ class SkyTracker:
             sensor=sensor,
             changed_at=self.changed_at,
         )
-
-    def classify(self, now: datetime, lux: float | None, lux_age_s: float | None, elevation: float | None) -> SkyReading:
-        """The stand-in's call, kept until the engine passes whether the sun is rising."""
-        return self.update(now, lux, lux_age_s, elevation, None)
 
     # ---- the rules ---------------------------------------------------------------------------------------------
 
@@ -250,7 +254,3 @@ class SkyTracker:
         self._readings = []
         self._live_since = None
         self._after_load = self.level is not None
-
-
-# The engine's name for it until it is rewired to the tracker.
-SkyClassifier = SkyTracker

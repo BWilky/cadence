@@ -643,7 +643,7 @@ def _ended_while_stopped(store, applied_on: str, target: int) -> None:
 async def _first_tick_before_the_connection(engine, fake_ha) -> None:
     """As at a real start-up: the first tick runs before the websocket is up, with no states read yet. Then Home
     Assistant answers. (With no sensors the sky is read as it was last: sunny here, so the variant stays.)"""
-    engine.sky.state = "sunny"
+    engine.sky.load({"level": "sunny"})  # as restored from the runtime saved before the stop
     states, fake_ha.states = fake_ha.states, {}
     fake_ha.connected.clear()
     await engine.tick()

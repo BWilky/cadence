@@ -149,3 +149,114 @@ def test_dump_and_load_keep_the_level_and_the_last_move():
     b.load(a.dump())
     r = b.update(t(5), 600, 0, 40, None)
     assert r.state == "cloudy" and "staying" in r.reason
+
+
+def test_a_first_reading_at_dawn_arms_the_slide_bands_as_night_does():
+    k = mk(**quick)
+    assert k.update(t(0), 20, 0, 5, True).state == "dark"  # under the cloudy band's middle
+    assert k.update(t(1), 26, 0, 12, True).state == "dark"  # daytime now
+    assert k.update(t(2), 31, 0, 12, True).state == "cloudy"  # crossed at 30, not at 90
+
+
+def test_a_first_reading_at_dawn_arms_only_the_bands_above_its_level():
+    k = mk(**quick)
+    assert k.update(t(0), 50, 0, 5, True).state == "cloudy"
+    assert k.armed == set()  # sunny steps; cloudy is reached already
+    assert k.update(t(1), 9, 0, 12, True).state == "dark"
+    assert k.update(t(2), 31, 0, 12, True).state == "dark"  # up again needs > 90
+
+
+def test_a_first_reading_at_night_is_not_a_move():
+    k = mk(**quick)
+    assert k.update(t(0), 0, 0, -6, True).state == "dark"
+    assert k.last_move is None
+
+
+def test_no_word_on_the_sun_s_direction_is_dusk_only_after_day_or_dusk():
+    assert mk().update(t(0), 100, 0, 5, None).mode == "dawn"  # a first reading
+    k = mk()
+    k.update(t(0), 0, 0, -6, None)
+    assert k.update(t(1), 0, 0, 5, None).mode == "dawn"  # after night
+    k = mk()
+    k.update(t(0), 600, 0, 40, None)
+    assert k.update(t(1), 600, 0, 5, None).mode == "dusk"  # after day
+    assert k.update(t(2), 600, 0, 4, None).mode == "dusk"  # after dusk
+
+
+def test_dusk_clears_the_armed_bands():
+    k = mk(**quick)
+    k.update(t(0), 0, 0, -6, True)
+    k.update(t(1), 20, 0, 5, True)
+    assert k.armed == {1}
+    k.update(t(2), 20, 0, 5, False)
+    assert k.armed == set()
+    assert k.update(t(3), 31, 0, 12, None).state == "dark"  # daytime again: up needs > 90
+
+
+def test_the_minimum_stay_holds_an_armed_crossing_in_daylight():
+    k = mk(smooth_minutes=0)
+    k.update(t(0), 600, 0, 40, True)  # sunny, a first pick
+    k.update(t(1), 0, 0, -6, True)  # night: dark, a move
+    k.update(t(2), 20, 0, 5, True)  # dawn arms cloudy
+    r = k.update(t(3), 31, 0, 12, True)
+    assert r.state == "dark" and "staying" in r.reason
+    assert k.update(t(31), 31, 0, 12, True).state == "cloudy"  # still armed: crossed at the middle
+
+
+def test_a_change_made_by_the_sun_alone_is_a_move():
+    k = mk(**quick)
+    k.update(t(0), None, None, 40, None)  # cloudy on the sun alone: a first pick
+    assert k.last_move is None
+    assert k.update(t(1), None, None, -1, False).state == "dark"
+    assert k.last_move == t(1)
+
+
+def test_dump_and_load_keep_the_armed_bands_and_the_offline_flag():
+    a = mk(**quick)
+    a.update(t(0), 0, 0, -6, True)
+    a.update(t(1), None, None, -1, True)  # dawn arms cloudy; the sun alone is not yet past the middle of its span
+    b = mk(**quick)
+    b.load(a.dump())
+    assert (b.armed, b.seen_offline) == ({1}, True)
+
+
+def _levels(*keys_and_bands):
+    out = [{"key": "dark", "name": "Dark"}]
+    for key, low, high, slide in keys_and_bands:
+        out.append({"key": key, "name": key.title(), "low": low, "high": high, "slide": slide})
+    return out
+
+
+def test_the_level_is_held_by_key_when_a_level_is_inserted_below_it():
+    k = mk(**quick)
+    k.update(t(0), 600, 0, 40, None)  # sunny, index 2
+    k.cfg = SkyConfig(**quick, levels=_levels(("dim", 2, 8, False), ("cloudy", 10, 90, True), ("sunny", 300, 500, False)))
+    assert (k.state, k.level) == ("sunny", 3)
+    assert k.update(t(1), 600, 0, 40, None).state == "sunny"
+
+
+def test_the_armed_bands_are_held_by_key():
+    k = mk(**quick)
+    k.update(t(0), 0, 0, -6, True)
+    k.update(t(1), 5, 0, 5, True)  # dawn arms cloudy (index 1)
+    k.cfg = SkyConfig(**quick, levels=_levels(("dim", 2, 8, False), ("cloudy", 10, 90, True), ("sunny", 300, 500, False)))
+    assert k.armed == {2}
+    assert k.update(t(2), 9, 0, 12, True).state == "dim"  # dim steps: > 8
+    assert k.update(t(3), 31, 0, 12, True).state == "cloudy"  # cloudy still armed: crossed at 30
+
+
+def test_a_level_whose_key_is_gone_is_picked_again_from_the_reading():
+    k = mk(**quick)
+    k.update(t(0), 100, 0, 40, None)  # cloudy
+    k.cfg = SkyConfig(**quick, no_sensor_level="overcast", levels=_levels(("overcast", 10, 90, True), ("sunny", 300, 500, False)))
+    assert k.level is None
+    r = k.update(t(1), 400, 0, 40, None)
+    assert r.state == "sunny" and k.last_move is None  # by the band middles, as a first pick
+
+
+def test_a_level_list_edited_down_leaves_a_valid_level():
+    k = mk(**quick)
+    k.update(t(0), 600, 0, 40, None)  # sunny
+    k.cfg = SkyConfig(**quick, levels=_levels(("cloudy", 10, 90, True)))
+    r = k.update(t(1), 600, 0, 40, None)
+    assert (r.state, r.level) == ("cloudy", 1)

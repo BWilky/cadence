@@ -161,7 +161,7 @@ class VariantCondition(BaseModel):
     """All set fields must match. An empty condition always matches (use as the default)."""
 
     sky: list[str] | None = None
-    light: Literal["light", "dark"] | None = None  # light == sky in (sunny, cloudy)
+    light: Literal["light", "dark"] | None = None  # light: any light level but the first (the darkest)
     motion: bool | None = None
     asleep: bool | None = None
     occupied: bool | None = None  # calendar/occupancy flag for the day

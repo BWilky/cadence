@@ -44,6 +44,10 @@ class Sun:
     def elevation_now(self, when: datetime) -> float:
         return self.loc.solar_elevation(when)
 
+    def rising(self, when: datetime) -> bool:
+        """Whether the sun is still climbing: before the day's solar noon."""
+        return when < self.loc.noon(when.astimezone(self.tz).date(), local=True)
+
     def resolve(self, day: date, sun_event: str | None, elevation: float | None, direction: str, offset_min: int):
         if sun_event == "elevation" or (sun_event is None and elevation is not None):
             base = self.at_elevation(day, elevation if elevation is not None else 0.0, direction)

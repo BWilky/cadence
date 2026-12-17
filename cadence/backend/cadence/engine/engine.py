@@ -67,7 +67,7 @@ from .schedule import (
     resolve_day,
     window_active,
 )
-from .sky import SkyClassifier, SkyReading
+from .sky import SkyReading, SkyTracker
 from .suntimes import Sun
 
 log = logging.getLogger(__name__)
@@ -124,8 +124,10 @@ class Engine:
         self._mirror_last: asyncio.Task | None = None
         self.tz = ZoneInfo("UTC")
         self.sun: Sun | None = None
-        self.sky = SkyClassifier(Settings().sky)
+        # The light level, on the saved level list: the level restored below is saved by its key and read against it.
+        self.sky = SkyTracker(self.settings().sky)
         self.sky_reading: SkyReading | None = None
+        self._sky_down = False  # the light sensor was offline at the last reading, as Activity last said
         self._wake = asyncio.Event()
         self._task: asyncio.Task | None = None
         self._stop = False
@@ -149,6 +151,8 @@ class Engine:
         # it is cancelled or its end has passed; nothing in it ticks.
         self.transition: dict | None = rt.get("transition")
         self.lamps.load(rt.get("lamps"))
+        self.sky.load(rt.get("sky"))
+        self._sky_saved = self.sky.dump()
         self._presence_members: set[str] = set()
         self._off_lamps: set[str] = set()  # the lamps the off scene turns off: one on means the building is not dark
         self._off_lamps_failed: str | None = None  # why they last could not be worked out, logged once
@@ -229,8 +233,10 @@ class Engine:
                 "away": self.away.model_dump() if self.away else None,
                 "transition": self.transition,
                 "lamps": self.lamps.dump(),
+                "sky": self.sky.dump(),
             },
         )
+        self._sky_saved = self.sky.dump()
         self._presence_saved = self.presence.last_activity if self.presence else None
         self._away_saved = self.away.last_activity if self.away else None
 
@@ -286,6 +292,17 @@ class Engine:
             del self._sensor_back[which]
             del marks[key]
             self._event("sensor", which=which, down=False)
+
+    def _sky_sensor(self, reading: SkyReading, now: datetime) -> None:
+        """Say once each way when the light sensor goes offline and comes back, and journal it as the other sensors are."""
+        down = reading.sensor == "offline"
+        if down != self._sky_down:
+            self._sky_down = down
+            if down:
+                self._log("warning", "sky", "light sensor offline, following the sun")
+            elif reading.sensor == "live":
+                self._log("info", "sky", "light sensor back")
+        self._sensor_trouble("sky", down, now)
 
     def _band(self, auto_active: bool, current: ResolvedChapter | None) -> str:
         """The state the building is in from now on, as the day journal stamps it."""
@@ -879,10 +896,13 @@ class Engine:
         return out
 
     def _lux(self, s: Settings) -> tuple[float | None, float | None]:
+        """The light sensor's reading and its age in seconds. None when it is unavailable, unknown or not a number."""
         eid = s.sky.lux_entity
         if not eid:
             return None, None
         val = self.ha.numeric(eid)
+        if val is not None and not math.isfinite(val):
+            val = None
         st = self.ha.states.get(eid) or {}
         age = None
         lu = st.get("last_updated") or st.get("last_changed")
@@ -903,6 +923,19 @@ class Engine:
         if self.sun:
             return self.sun.elevation_now(self.now())
         return None
+
+    def _rising(self, now: datetime) -> bool | None:
+        """Whether the sun is climbing: Home Assistant's word for it, else the sun's own geometry."""
+        r = self.ha.attr("sun.sun", "rising")
+        if isinstance(r, bool):
+            return r
+        return self.sun.rising(now) if self.sun else None
+
+    def _sky_ctx(self, key: str | None) -> dict:
+        """The sky's part of a variant's context: the level's key, and whether it is light (any level but the first).
+        Before a level is known, or for a key the level list no longer has, it is neither light nor dark."""
+        i = self.sky.cfg.index(key) if key is not None else None
+        return {"sky": key, "light": None if i is None else i > 0}
 
     def _motion(self, s: Settings, chapter: Chapter | None) -> tuple[bool | None, str | None]:
         eid = (chapter.motion_entity if chapter and chapter.motion_entity else None) or s.motion_entity
@@ -1034,8 +1067,8 @@ class Engine:
         if c.sky is not None and ctx.get("sky") not in c.sky:
             return False
         if c.light is not None:
-            is_light = ctx.get("sky") in ("sunny", "cloudy")
-            if (c.light == "light") != is_light:
+            light = ctx.get("light")
+            if light is None or (c.light == "light") != light:
                 return False
         if c.motion is not None and bool(ctx.get("motion")) != c.motion:
             return False
@@ -1362,7 +1395,10 @@ class Engine:
         # Senses
         lux, lux_age = self._lux(s)
         el = self._elevation()
-        self.sky_reading = self.sky.classify(now, lux, lux_age, el)
+        self.sky_reading = self.sky.update(now, lux, lux_age, el, self._rising(now), configured=bool(s.sky.lux_entity))
+        if self.sky.dump() != self._sky_saved:  # a new level (the first pick too), armed bands, the sensor seen offline
+            self._persist_runtime()
+        self._sky_sensor(self.sky_reading, now)
         asleep = self.ha.is_on(s.asleep_entity) if s.asleep_entity else None
         occupied, occupied_reason = (False, "none") if on_away else self._occupancy(day, s, plan)
 
@@ -1452,7 +1488,7 @@ class Engine:
             motion, motion_entity = self.away.state == "visit", self._sensor_label(s.away.sensor, s)
         else:
             motion, motion_entity = self._motion(s, chapter_obj)
-        ctx = {"sky": self.sky_reading.state, "motion": motion, "asleep": asleep, "occupied": occupied}
+        ctx = {**self._sky_ctx(self.sky_reading.state), "motion": motion, "asleep": asleep, "occupied": occupied}
         variant = self.choose_variant(chapter_obj, current.forced_variant if current else None, ctx) if chapter_obj else None
 
         if presence and current and (presence.state != "in_use" or self._presence_hold_pending):
@@ -2826,7 +2862,7 @@ class Engine:
             if self.presence:
                 # A look applied by hand counts as someone being there: the timeout starts from now.
                 self._presence_in_use(self.now(), "a look was applied by hand")
-            ctx = {"sky": self.sky.state, "motion": True if self.presence else None, "asleep": None, "occupied": None}
+            ctx = {**self._sky_ctx(self.sky.state), "motion": True if self.presence else None, "asleep": None, "occupied": None}
             variant = self.choose_variant(ch, variant_key or target_res.forced_variant, ctx)
             if chapter_id and target_res.pending_condition:
                 # Manually starting a waiting chapter counts as its trigger and releases any hold on it.
@@ -2993,6 +3029,11 @@ class Engine:
             ),
             sky={
                 "state": sky.state if sky else None,
+                "level": sky.level if sky else None,
+                "name": sky.name if sky else None,
+                "mode": sky.mode if sky else None,
+                "sensor": sky.sensor if sky else None,
+                "smoothed": sky.smoothed if sky else None,
                 "lux": sky.lux if sky else None,
                 "elevation": sky.elevation if sky else None,
                 "reason": sky.reason if sky else "",
