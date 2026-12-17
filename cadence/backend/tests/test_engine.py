@@ -50,7 +50,8 @@ async def test_tick_applies_current_chapter_and_variant(engine, fake_ha):
 async def test_variant_reevaluates_when_sky_changes(engine, fake_ha):
     _configure(engine, fake_ha)
     s = engine.settings()
-    s.sky.min_dwell_minutes = 0
+    s.sky.smooth_minutes = 0
+    s.sky.min_stay_minutes = 0
     engine.save_settings(s)
     _freeze(engine, datetime(2026, 9, 22, 9, 0, tzinfo=TZ))
     await engine.tick()

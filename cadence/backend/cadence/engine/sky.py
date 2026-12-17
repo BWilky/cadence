@@ -1,9 +1,9 @@
-"""Sunny / Cloudy / Dark classification with hysteresis and dwell time."""
+"""Sunny / Cloudy / Dark classification (stand-in until the tracker lands)."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime
 
 from ..models import SkyConfig, SkyState
 
@@ -34,8 +34,11 @@ class SkyClassifier:
     ) -> SkyReading:
         cfg = self.cfg
         lux_ok = lux is not None and (lux_age_s is None or lux_age_s <= cfg.stale_minutes * 60)
-        h = cfg.hysteresis_pct / 100.0
         prev = self.state
+        # Until the tracker replaces this: the middle of the cloudy band is the dark threshold, the middle of the
+        # sunny band the sunny one. No hysteresis or dwell.
+        dark_at = cfg.levels[1].mid
+        sunny_at = cfg.levels[-1].mid
 
         # 1. Dark from the sun: authoritative when the sun is well below the horizon.
         if elevation is not None and elevation < cfg.dark_elevation:
@@ -43,19 +46,7 @@ class SkyClassifier:
             reason = f"sun {elevation:.1f}° below {cfg.dark_elevation:g}°"
         elif lux_ok:
             assert lux is not None
-            # 2. Lux with hysteresis: thresholds move depending on where we currently are.
-            dark_up = cfg.dark_lux * (1 + h)
-            dark_down = cfg.dark_lux * (1 - h)
-            sunny_up = cfg.sunny_lux * (1 + h)
-            sunny_down = cfg.sunny_lux * (1 - h)
-            if prev == "dark":
-                new = "dark" if lux < dark_up else ("sunny" if lux >= sunny_up else "cloudy")
-            elif prev == "sunny":
-                new = "sunny" if lux >= sunny_down else ("dark" if lux < dark_down else "cloudy")
-            elif prev == "cloudy":
-                new = "sunny" if lux >= sunny_up else ("dark" if lux < dark_down else "cloudy")
-            else:
-                new = "dark" if lux < cfg.dark_lux else ("sunny" if lux >= cfg.sunny_lux else "cloudy")
+            new = "dark" if lux < dark_at else ("sunny" if lux >= sunny_at else "cloudy")
             reason = f"lux {lux:.0f}"
         elif elevation is not None:
             # 3. No usable lux: sun-only. Low sun counts as cloudy-ish light, high sun as sunny.
@@ -64,12 +55,6 @@ class SkyClassifier:
         else:
             new = prev or "cloudy"
             reason = "no sensors"
-
-        # 4. Dwell: don't bounce sunny<->cloudy faster than min_dwell.
-        if prev is not None and new != prev and {prev, new} == {"sunny", "cloudy"} and self.changed_at:
-            if now - self.changed_at < timedelta(minutes=cfg.min_dwell_minutes):
-                new = prev
-                reason += " (dwell)"
 
         if new != prev:
             self.state = new

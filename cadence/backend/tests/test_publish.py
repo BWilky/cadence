@@ -175,7 +175,8 @@ async def test_timeline_rows_carry_the_chapters_music(engine, fake_ha):
 async def test_running_chapters_music_is_the_applied_variants(engine, fake_ha):
     _configure(engine, fake_ha)
     s = engine.settings()
-    s.sky.min_dwell_minutes = 0
+    s.sky.smooth_minutes = 0
+    s.sky.min_stay_minutes = 0
     engine.save_settings(s)
     _give_music(engine, "day_sunny", SUNNY_MUSIC)
     _give_music(engine, "day_cloudy", CLOUDY_MUSIC)
@@ -263,7 +264,8 @@ async def test_empty_buildings_running_row_is_the_variant_it_would_run(engine, f
 
     _setup(engine, fake_ha)  # run only when occupied, nobody there, 09:00
     s = engine.settings()
-    s.sky.min_dwell_minutes = 0
+    s.sky.smooth_minutes = 0
+    s.sky.min_stay_minutes = 0
     engine.save_settings(s)
     _give_music(engine, "day_sunny", SUNNY_MUSIC)
     _give_music(engine, "day_cloudy", CLOUDY_MUSIC)
@@ -280,7 +282,8 @@ async def test_empty_buildings_running_row_is_the_variant_it_would_run(engine, f
 async def test_running_row_while_a_template_change_waits_for_the_next_chapter(engine, fake_ha):
     _configure(engine, fake_ha)
     s = engine.settings()
-    s.sky.min_dwell_minutes = 0
+    s.sky.smooth_minutes = 0
+    s.sky.min_stay_minutes = 0
     engine.save_settings(s)
     _give_music(engine, "day_sunny", SUNNY_MUSIC)
     _give_music(engine, "day_cloudy", CLOUDY_MUSIC)

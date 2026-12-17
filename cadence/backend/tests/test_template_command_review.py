@@ -140,7 +140,8 @@ async def test_f5_default_hands_the_day_to_a_matching_rule_and_shows_its_look(en
 async def test_f6_next_chapter_survives_a_sky_change(engine, fake_ha):
     await _running(engine, fake_ha)
     s = engine.settings()
-    s.sky.min_dwell_minutes = 0
+    s.sky.smooth_minutes = 0
+    s.sky.min_stay_minutes = 0
     engine.save_settings(s)
     t = engine.store.get(KIND_TEMPLATE, "occupied")
     for c in t["chapters"]:
@@ -262,7 +263,8 @@ async def test_f13_music_auto_after_a_variant_change(engine, fake_ha):
     b = [MusicAction(kind="play_playlist", entity_id="media_player.hall", media_content_id="spotify:playlist:B")]
     _templates(engine, fake_ha, music=a, occ_music=b)
     s = engine.settings()
-    s.sky.min_dwell_minutes = 0
+    s.sky.smooth_minutes = 0
+    s.sky.min_stay_minutes = 0
     engine.save_settings(s)
     sc = engine.store.get(KIND_SCENE, "day_cloudy")
     sc["music"] = [m.model_dump() for m in b]

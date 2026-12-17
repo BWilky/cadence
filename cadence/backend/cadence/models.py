@@ -21,6 +21,7 @@ Vocabulary
 
 from __future__ import annotations
 
+import math
 import re
 from typing import Literal
 
@@ -153,13 +154,13 @@ class CadenceScene(BaseModel):
 
 # ----------------------------------------------------------------------------- chapters
 
-SkyState = Literal["sunny", "cloudy", "dark"]
+SkyState = str  # a light level key (see SkyConfig.levels); "dark", "cloudy" and "sunny" by default
 
 
 class VariantCondition(BaseModel):
     """All set fields must match. An empty condition always matches (use as the default)."""
 
-    sky: list[SkyState] | None = None
+    sky: list[str] | None = None
     light: Literal["light", "dark"] | None = None  # light == sky in (sunny, cloudy)
     motion: bool | None = None
     asleep: bool | None = None
@@ -478,15 +479,76 @@ class DayPlan(BaseModel):
 # ----------------------------------------------------------------------------- settings
 
 
+class SkyLevel(BaseModel):
+    """One light level. ``low`` to ``high`` is its band: it begins at ``low`` and is fully reached at ``high``.
+
+    The first level (the darkest) has no band. ``slide`` marks a band the engine crosses as a slide rather than a
+    step; this stage still steps, at the middle of the band, one way.
+    """
+
+    key: str = Field(pattern=r"^[a-z0-9_]{1,32}$")
+    name: str
+    low: float | None = None
+    high: float | None = None
+    slide: bool = False
+
+    @property
+    def mid(self) -> float:
+        """Middle of the band, on the lux scale's log feel: the geometric mean of ``low`` and ``high``."""
+        if self.low is None or self.high is None:
+            raise ValueError(f"light level {self.key!r} has no band")
+        return math.sqrt(self.low * self.high)
+
+
+def _default_levels() -> list[SkyLevel]:
+    return [
+        SkyLevel(key="dark", name="Dark"),
+        SkyLevel(key="cloudy", name="Cloudy", low=10, high=90, slide=True),
+        SkyLevel(key="sunny", name="Sunny", low=300, high=500),
+    ]
+
+
 class SkyConfig(BaseModel):
     lux_entity: str | None = None
     weather_entity: str | None = None  # informational only, shown on the tablet
     dark_elevation: float = -3.0  # sun below this -> dark, regardless of lux
-    dark_lux: float = 30.0  # lux below this -> dark even with the sun up
-    sunny_lux: float = 400.0  # lux above this -> sunny; between dark and sunny -> cloudy
-    hysteresis_pct: float = 15.0  # % band around each threshold before we flip
-    min_dwell_minutes: float = 10.0  # don't flip sunny<->cloudy faster than this
+    light_elevation: float = 3.0  # sun above this -> the day has begun
+    window_elevation: float = 10.0  # sun above this -> it can reach the windows
+    levels: list[SkyLevel] = Field(default_factory=_default_levels)  # darkest first; the first has no band
+    smooth_minutes: float = 15.0  # how long the lux is averaged over
+    min_stay_minutes: float = 30.0  # a level is kept at least this long before the next change
+    quiet_end_minutes: float = 30.0  # how long the sky must hold still before a change settles
+    no_sensor_level: str = "cloudy"  # the level to follow when the light sensor is offline
     stale_minutes: float = 30.0  # lux older than this is ignored (sun-only classification)
+
+    @model_validator(mode="after")
+    def _check_levels(self) -> SkyConfig:
+        lv = self.levels
+        if len(lv) < 2:
+            raise ValueError("there must be at least two light levels")
+        keys = [x.key for x in lv]
+        for k in keys:
+            if keys.count(k) > 1:
+                raise ValueError(f"light level {k!r} is listed twice")
+        if lv[0].low is not None or lv[0].high is not None:
+            raise ValueError("the first level has no band")
+        for x in lv[1:]:
+            if x.low is None or x.high is None:
+                raise ValueError(f"light level {x.name!r} needs a band")
+            if x.low <= 0 or x.low >= x.high:
+                raise ValueError(f"{x.name!r}: begins at must be below fully reached at (and above zero)")
+        for a, b in zip(lv[1:], lv[2:], strict=False):
+            if b.low < a.high:  # type: ignore[operator]
+                raise ValueError(f"the bands of {a.name!r} and {b.name!r} overlap")
+        if self.no_sensor_level not in keys[1:]:
+            raise ValueError("the no-sensor level must be a daylight level (any level but the first)")
+        return self
+
+    def index(self, key: str) -> int | None:
+        for i, x in enumerate(self.levels):
+            if x.key == key:
+                return i
+        return None
 
 
 class SensorGroup(BaseModel):
@@ -508,7 +570,7 @@ class ZoneGlow(BaseModel):
 
 
 class Settings(BaseModel):
-    schema_version: int = 1  # bumped by cadence.migrate when stored settings change shape
+    schema_version: int = 2  # bumped by cadence.migrate when stored settings change shape
     default_template_id: str | None = None  # runs on any day no rule or manual choice takes; None -> nothing runs
     rules: list[TemplateRule] = Field(default_factory=list)  # checked top to bottom, first match wins
     rule_scan_until: str = "12:00"  # today's provisional default can still be taken by a rule until this time

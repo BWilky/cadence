@@ -208,7 +208,8 @@ def _fade_day(engine, fake_ha, lux: str = "500"):
     engine.store.put(KIND_TEMPLATE, "standard_day", t.model_dump())
     s = engine.settings()
     s.lutron_fade = True
-    s.sky.min_dwell_minutes = 0
+    s.sky.smooth_minutes = 0
+    s.sky.min_stay_minutes = 0
     engine.save_settings(s)
     fake_ha.set("sensor.lux", lux, device_class="illuminance")
     fake_ha.lutron_scenes = {"scene.day_sunny": LIGHTS, "scene.day_cloudy": LIGHTS, "scene.evening": LIGHTS}

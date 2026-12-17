@@ -102,7 +102,8 @@ async def test_a_lamp_that_cannot_be_read_says_nothing(engine, fake_ha):
 
 async def test_a_look_without_lamps_after_one_with_them_lets_them_go(engine, fake_ha):
     s = engine.settings()
-    s.sky.min_dwell_minutes = 0
+    s.sky.smooth_minutes = 0
+    s.sky.min_stay_minutes = 0
     engine.save_settings(s)
     await _by_hand(engine, fake_ha)
     fake_ha.set("sensor.lux", "100")  # day_cloudy has no lamp scenes
@@ -178,7 +179,8 @@ async def test_a_lamp_reporting_its_own_level_again_is_not_by_hand(engine, fake_
 
 async def test_next_look_takes_every_lamp_again(engine, fake_ha):
     s = engine.settings()
-    s.sky.min_dwell_minutes = 0
+    s.sky.smooth_minutes = 0
+    s.sky.min_stay_minutes = 0
     engine.save_settings(s)
     await _by_hand(engine, fake_ha)
     _give(engine, "day_cloudy", "evening")

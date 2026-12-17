@@ -96,7 +96,7 @@ def test_migration_turns_occupancy_evidence_into_rules(tmp_path):
         )
         assert migrate_settings(store) is True
         s = Settings(**store.get("settings", "main"))
-        assert s.schema_version == 1 and s.default_template_id == "vacant" and s.site_name == "X"
+        assert s.schema_version == 2 and s.default_template_id == "vacant" and s.site_name == "X"
         assert [r.id for r in s.rules] == ["guests_on_calendar", "occupied_sensor"]
         assert s.rules[0].template_id == "standard_day" and s.rules[0].conditions[0].terms == ["retreat", "camp"] and s.rules[0].set_occupied
         assert s.rules[1].conditions[0].entity_id == "input_boolean.occ"

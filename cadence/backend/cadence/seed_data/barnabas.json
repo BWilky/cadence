@@ -1047,10 +1047,11 @@
       "lux_entity": "sensor.lux",
       "weather_entity": "weather.barnabas",
       "dark_elevation": -3.0,
-      "dark_lux": 30,
-      "sunny_lux": 400,
-      "hysteresis_pct": 15,
-      "min_dwell_minutes": 10,
+      "levels": [
+        {"key": "dark", "name": "Dark"},
+        {"key": "cloudy", "name": "Cloudy", "low": 10, "high": 90, "slide": true},
+        {"key": "sunny", "name": "Sunny", "low": 300, "high": 500, "slide": false}
+      ],
       "stale_minutes": 30
     },
     "calendars": [],
