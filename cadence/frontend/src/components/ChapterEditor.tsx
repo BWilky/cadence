@@ -1,8 +1,8 @@
 import { mdiArrowDown, mdiArrowUp, mdiClose, mdiFormatListNumbered, mdiMotionSensor, mdiMusicNote, mdiPlus, mdiPower, mdiSwapHorizontal } from "@mdi/js";
 import { useState } from "react";
 import { slug } from "../api";
-import type { CadenceScene, Chapter, SkyState, Variant, VariantCondition } from "../types";
-import { SensorRef } from "./SensorRef";
+import type { CadenceScene, Chapter, Variant, VariantCondition } from "../types";
+import { SensorRef, useSkyLevels } from "./SensorRef";
 import { StartEditor } from "./StartEditor";
 import { Chip, ColorPicker, Confirm, DropMenu, EntityPicker, Field, Fold, Icon, IconBtn, NumberInput, Toggle } from "./ui";
 import type { DropItem } from "./ui";
@@ -131,15 +131,15 @@ export function ChapterEditor({ chapter: c, scenes, onChange }: { chapter: Chapt
   );
 }
 
-const SKIES: SkyState[] = ["sunny", "cloudy", "dark"];
 const sel = (v: string | boolean | null | undefined) => (v == null ? "" : String(v));
 
 /** A variant's conditions: only the ones that are set, and a menu to add another. Setting one back to "any" takes it away. */
 function Conditions({ when, onChange }: { when: VariantCondition; onChange: (w: VariantCondition) => void }) {
+  const levels = useSkyLevels();
   const set = (patch: Partial<VariantCondition>) => onChange({ ...when, ...patch });
   const flag = (v: string) => (v === "" ? null : v === "true");
   const more: DropItem[] = [];
-  if (!when.sky?.length) more.push({ group: "Sky", chips: SKIES.map((sky) => ({ label: sky, onClick: () => set({ sky: [sky] }) })) });
+  if (!when.sky?.length) more.push({ group: "Sky", chips: levels.map((lv) => ({ label: lv.name, onClick: () => set({ sky: [lv.key] }) })) });
   if (when.light == null)
     more.push({
       group: "Daylight",
@@ -179,23 +179,40 @@ function Conditions({ when, onChange }: { when: VariantCondition; onChange: (w: 
       {when.sky?.length ? (
         <>
           <span>sky is</span>
-          {SKIES.map((sky) => {
-            const on = when.sky!.includes(sky);
+          {levels.map((lv) => {
+            const on = when.sky!.includes(lv.key);
             return (
               <Chip
-                key={sky}
+                key={lv.key}
                 active={on}
                 onClick={() => {
                   const cur = new Set(when.sky);
-                  if (on) cur.delete(sky);
-                  else cur.add(sky);
+                  if (on) cur.delete(lv.key);
+                  else cur.add(lv.key);
                   set({ sky: cur.size ? [...cur] : null });
                 }}
               >
-                {sky}
+                {lv.name}
               </Chip>
             );
           })}
+          {/* A key the level list no longer has: shown struck through, with a way to take it out. */}
+          {when.sky
+            .filter((k) => !levels.some((lv) => lv.key === k))
+            .map((k) => (
+              <span key={k} className="inline-text" title="This light level no longer exists">
+                <span style={{ textDecoration: "line-through" }}>{k}</span>
+                <IconBtn
+                  icon={mdiClose}
+                  label={`Remove ${k}`}
+                  size="xs"
+                  onClick={() => {
+                    const cur = when.sky!.filter((x) => x !== k);
+                    set({ sky: cur.length ? cur : null });
+                  }}
+                />
+              </span>
+            ))}
         </>
       ) : null}
       {when.light != null ? (

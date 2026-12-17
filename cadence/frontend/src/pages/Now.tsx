@@ -29,16 +29,21 @@ import { api, awayApi, fmtTime, type useLive } from "../api";
 import { AWAY_ICON, awayText } from "../components/Away";
 import { presenceText } from "../components/Presence";
 import { Track } from "../components/Track";
-import { Act, Btn, Chip, Confirm, Icon, IconBtn, Loading, Page, Row, SKY_LABEL, Section, toast } from "../components/ui";
+import { useSkyLevels } from "../components/SensorRef";
+import { Act, Btn, Chip, Confirm, Icon, IconBtn, Loading, Page, Row, Section, toast } from "../components/ui";
 import type { AwayResult, ResolvedChapter } from "../types";
 
 const OCC_REASON: Record<string, string> = { forced: "forced on", forced_off: "forced off", rule: "set by rule", template: "a template runs" };
-const SKY_ICON: Record<string, string> = { sunny: mdiWeatherSunny, cloudy: mdiWeatherCloudy, dark: mdiWeatherNight };
 
 type Live = ReturnType<typeof useLive>;
 
 export function Now({ live }: { live: Live }) {
   const st = live.status;
+  const levels = useSkyLevels();
+  // Night for the first level, sunny for the last, cloudy for any between. No level yet (or levels not loaded): partly cloudy.
+  const skyLevel = st?.sky.level ?? null;
+  const skyLast = skyLevel != null && levels.length > 0 && skyLevel === levels.length - 1;
+  const skyIcon = skyLevel == null ? mdiWeatherPartlyCloudy : skyLevel === 0 ? mdiWeatherNight : skyLast ? mdiWeatherSunny : mdiWeatherCloudy;
   const [busy, setBusy] = useState(false);
   const [pick, setPick] = useState<ResolvedChapter | null>(null);
 
@@ -267,11 +272,27 @@ export function Now({ live }: { live: Live }) {
           <Section icon={mdiWeatherPartlyCloudy} title="Outside">
             <div className="rows">
               <Row
-                icon={st.sky.state ? SKY_ICON[st.sky.state] : mdiWeatherPartlyCloudy}
-                tone={st.sky.state === "sunny" ? "warn" : st.sky.state === "dark" ? "on" : undefined}
-                title={st.sky.state ? SKY_LABEL[st.sky.state] : "—"}
-                sub={st.sky.reason}
-                right={<span className="row-val">{st.sky.lux != null ? `${Math.round(st.sky.lux)} lx` : st.sky.lux_entity ? "stale / unavailable" : "no sensor"}</span>}
+                icon={skyIcon}
+                tone={skyLast ? "warn" : st.sky.level === 0 ? "on" : undefined}
+                title={st.sky.name ?? "—"}
+                sub={
+                  <>
+                    {st.sky.reason}
+                    {st.sky.held ? <div>{st.sky.held === "transition" ? "holding until this change has finished" : "holding until the next chapter"}</div> : null}
+                  </>
+                }
+                right={
+                  <span className="row-val">
+                    {st.sky.lux != null
+                      ? `${Math.round(st.sky.lux)} lx`
+                      : st.sky.sensor === "unknown"
+                        ? "—"
+                        : st.sky.lux_entity
+                          ? "stale / unavailable"
+                          : "no sensor"}
+                    {st.sky.smoothed != null ? ` · ${Math.round(st.sky.smoothed)} lx smoothed` : ""}
+                  </span>
+                }
               />
               <Row
                 icon={mdiWhiteBalanceSunny}

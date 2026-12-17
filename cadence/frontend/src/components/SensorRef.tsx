@@ -1,29 +1,49 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
-import type { SensorGroup, Settings } from "../types";
+import type { SensorGroup, Settings, SkyLevel } from "../types";
 import { EntityPicker } from "./ui";
 
-let cache: { at: number; groups: SensorGroup[] } | null = null;
-const listeners = new Set<(g: SensorGroup[]) => void>();
+let cache: { at: number; groups: SensorGroup[]; levels: SkyLevel[] } | null = null;
+const listeners = new Set<(g: SensorGroup[], l: SkyLevel[]) => void>();
 
-export function invalidateSensorGroups(groups?: SensorGroup[]): void {
-  cache = groups ? { at: Date.now(), groups } : null;
-  if (groups) listeners.forEach((l) => l(groups));
+export function invalidateSensorGroups(groups?: SensorGroup[], levels?: SkyLevel[]): void {
+  cache = groups ? { at: Date.now(), groups, levels: levels ?? cache?.levels ?? [] } : null;
+  if (cache) listeners.forEach((l) => l(cache!.groups, cache!.levels));
+}
+
+/** Settings' light levels, dimmest first (cached with the sensor groups; Settings saves refresh it). Empty until loaded. */
+export function useSkyLevels(): SkyLevel[] {
+  const [levels, setLevels] = useState<SkyLevel[]>(cache?.levels ?? []);
+  useEffect(() => {
+    const l = (_g: SensorGroup[], lv: SkyLevel[]) => setLevels(lv);
+    listeners.add(l);
+    if (!cache || Date.now() - cache.at > 60_000) {
+      api
+        .get<Settings>("api/settings")
+        .then((s) => invalidateSensorGroups(s.sensor_groups ?? [], s.sky.levels))
+        .catch(() => undefined);
+    }
+    return () => {
+      listeners.delete(l);
+    };
+  }, []);
+  return levels;
 }
 
 /** Cadence sensor groups from Settings (cached for a minute; Settings saves refresh it). */
 export function useSensorGroups(): SensorGroup[] {
   const [groups, setGroups] = useState<SensorGroup[]>(cache?.groups ?? []);
   useEffect(() => {
-    listeners.add(setGroups);
+    const l = (g: SensorGroup[]) => setGroups(g);
+    listeners.add(l);
     if (!cache || Date.now() - cache.at > 60_000) {
       api
         .get<Settings>("api/settings")
-        .then((s) => invalidateSensorGroups(s.sensor_groups ?? []))
+        .then((s) => invalidateSensorGroups(s.sensor_groups ?? [], s.sky.levels))
         .catch(() => undefined);
     }
     return () => {
-      listeners.delete(setGroups);
+      listeners.delete(l);
     };
   }, []);
   return groups;

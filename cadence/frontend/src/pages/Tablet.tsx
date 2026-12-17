@@ -4,7 +4,7 @@ import daylightImg from "../assets/daylight.jpg";
 import nightImg from "../assets/night.jpg";
 import { awayText } from "../components/Away";
 import { presenceText } from "../components/Presence";
-import { SKY_LABEL, chapterColor, toast } from "../components/ui";
+import { chapterColor, toast } from "../components/ui";
 import type { ResolvedChapter } from "../types";
 import "./tablet.css";
 
@@ -191,7 +191,7 @@ export function Tablet({ live, query }: { live: Live; query: URLSearchParams }) 
       <div className="outside">
         <span className="tpill" title={st?.sky.reason}>
           <span className="k">Sky</span>
-          <span className="v">{st?.sky.state ? SKY_LABEL[st.sky.state] : "—"}</span>
+          <span className="v">{st?.sky.name ?? "—"}</span>
         </span>
         <span className={"tpill" + (st?.motion.active ? " on" : "")}>
           <span className="k">Motion</span>

@@ -556,7 +556,6 @@ export function Dialog(props: { open: boolean; onClose: () => void; title: React
   );
 }
 
-export const SKY_LABEL: Record<string, string> = { sunny: "Sunny", cloudy: "Cloudy", dark: "Dark" };
 
 export function chapterColor(c: string | null | undefined): { base: string; fill: string; line: string } {
   const hex = c && /^#[0-9a-f]{6}$/i.test(c) ? c : "#7fb1d6";

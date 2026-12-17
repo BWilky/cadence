@@ -29,7 +29,7 @@ import { SensorRef, invalidateSensorGroups } from "../components/SensorRef";
 import { WindowsEditor } from "../components/StartEditor";
 import { TimeoutBands, timeoutsProblem } from "../components/TimeoutBands";
 import { Btn, Chip, Confirm, EntityPicker, Field, Icon, IconBtn, Loading, NumberInput, Page, Row, Section, Toggle, toast, useEntities } from "../components/ui";
-import type { AwayConfig, AwayResult, AwayStatus, SensorGroup, Settings, Template, ZoneGlow } from "../types";
+import type { AwayConfig, AwayResult, AwayStatus, EngineStatus, SensorGroup, Settings, SkyConfig, SkyLevel, Template, ZoneGlow } from "../types";
 
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const NO_AWAY: AwayConfig = { template_id: null, sensor: null, timeouts: [], fade_back_minutes: 10 };
@@ -66,7 +66,7 @@ export function SettingsPage({ live }: { live: ReturnType<typeof useLive> }) {
       const r = await api.put<Settings>("api/settings", sorted);
       setS(r);
       setOrig(r);
-      invalidateSensorGroups(r.sensor_groups ?? []);
+      invalidateSensorGroups(r.sensor_groups ?? [], r.sky.levels);
       toast("Settings saved");
     } catch (e) {
       toast((e as Error).message, true);
@@ -247,7 +247,11 @@ export function SettingsPage({ live }: { live: ReturnType<typeof useLive> }) {
         <AwayPeriods live={live.status?.away} saved={orig} unsaved={awayDirty} />
       </Section>
 
-      <Section icon={mdiWeatherSunny} title="Sky" intro="Dark when the sun is below the dark elevation or lux is under the dark threshold. Above the sunny threshold is sunny; between is cloudy. Hysteresis and dwell stop it flapping.">
+      <Section
+        icon={mdiWeatherSunny}
+        title="Sky"
+        intro="Cadence picks each chapter's look from how light it is outside. A level begins at one reading and is fully reached at another; between the two the look does not change in the daytime, so a passing cloud is ignored."
+      >
         <div className="form-grid">
           <Field label="Lux sensor">
             <EntityPicker value={s.sky.lux_entity} onChange={(v) => setS({ ...s, sky: { ...s.sky, lux_entity: v } })} domain="sensor" filter={(e) => e.device_class === "illuminance" || /lux|illum/i.test(e.entity_id + e.name)} />
@@ -256,31 +260,40 @@ export function SettingsPage({ live }: { live: ReturnType<typeof useLive> }) {
             <EntityPicker value={s.sky.weather_entity} onChange={(v) => setS({ ...s, sky: { ...s.sky, weather_entity: v } })} domain="weather" />
           </Field>
         </div>
+        <SkyLevelsEditor sky={s.sky} onChange={(sky) => setS({ ...s, sky })} />
         <div className="fields">
           <Field label="Dark below sun °">
             <NumberInput value={s.sky.dark_elevation} onChange={(v) => setS({ ...s, sky: { ...s.sky, dark_elevation: v ?? -3 } })} step={0.5} />
           </Field>
-          <Field label="Dark below lux">
-            <NumberInput value={s.sky.dark_lux} onChange={(v) => setS({ ...s, sky: { ...s.sky, dark_lux: v ?? 30 } })} />
+          <Field label="Light by sun ° (no sensor)">
+            <NumberInput value={s.sky.light_elevation} onChange={(v) => setS({ ...s, sky: { ...s.sky, light_elevation: v ?? 3 } })} step={0.5} />
           </Field>
-          <Field label="Sunny above lux">
-            <NumberInput value={s.sky.sunny_lux} onChange={(v) => setS({ ...s, sky: { ...s.sky, sunny_lux: v ?? 400 } })} />
+          <Field label="Dawn and dusk end at sun °">
+            <NumberInput value={s.sky.window_elevation} onChange={(v) => setS({ ...s, sky: { ...s.sky, window_elevation: v ?? 10 } })} step={0.5} />
           </Field>
-          <Field label="Hysteresis %">
-            <NumberInput value={s.sky.hysteresis_pct} onChange={(v) => setS({ ...s, sky: { ...s.sky, hysteresis_pct: v ?? 15 } })} />
+          <Field label="Judge the reading over (min)">
+            <NumberInput value={s.sky.smooth_minutes} min={0} onChange={(v) => setS({ ...s, sky: { ...s.sky, smooth_minutes: v ?? 15 } })} />
           </Field>
-          <Field label="Dwell min">
-            <NumberInput value={s.sky.min_dwell_minutes} onChange={(v) => setS({ ...s, sky: { ...s.sky, min_dwell_minutes: v ?? 10 } })} />
+          <Field label="Stay at least (min)">
+            <NumberInput value={s.sky.min_stay_minutes} min={0} onChange={(v) => setS({ ...s, sky: { ...s.sky, min_stay_minutes: v ?? 30 } })} />
           </Field>
-          <Field label="Stale after min">
-            <NumberInput value={s.sky.stale_minutes} onChange={(v) => setS({ ...s, sky: { ...s.sky, stale_minutes: v ?? 30 } })} />
+          <Field label="No change in the last (min) of a chapter">
+            <NumberInput value={s.sky.quiet_end_minutes} min={0} onChange={(v) => setS({ ...s, sky: { ...s.sky, quiet_end_minutes: v ?? 30 } })} />
+          </Field>
+          <Field label="Without a sensor use">
+            <select className="select sm" value={s.sky.no_sensor_level} onChange={(e) => setS({ ...s, sky: { ...s.sky, no_sensor_level: e.target.value } })}>
+              {s.sky.levels.slice(1).map((lv) => (
+                <option key={lv.key} value={lv.key}>
+                  {lv.name}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Stale after (min)">
+            <NumberInput value={s.sky.stale_minutes} min={0} onChange={(v) => setS({ ...s, sky: { ...s.sky, stale_minutes: v ?? 30 } })} />
           </Field>
         </div>
-        {live.status ? (
-          <p className="help">
-            Right now: <b>{live.status.sky.state}</b> — {live.status.sky.reason}
-          </p>
-        ) : null}
+        {live.status ? <SkyNow sky={live.status.sky} /> : null}
       </Section>
 
       <Section icon={mdiLightbulbOnOutline} title="Slow fades">
@@ -390,6 +403,81 @@ export function SettingsPage({ live }: { live: ReturnType<typeof useLive> }) {
         <p className="help">For the wall tablets, add a Webpage card to their dashboard pointing at the Cadence ingress URL with #/tablet, or open the Tablet view in Fully Kiosk.</p>
       </Section>
     </Page>
+  );
+}
+
+/** The key a new light level gets from its name: lower-case letters, digits and underscores, unique in the list. */
+function levelKey(name: string, taken: string[]): string {
+  const base = name.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 28) || "level";
+  let key = base;
+  for (let n = 2; taken.includes(key); n++) key = `${base}_${n}`;
+  return key;
+}
+
+/** The light levels, dimmest first. The first has no band and cannot be removed; at least two stay. A key never changes. */
+function SkyLevelsEditor({ sky, onChange }: { sky: SkyConfig; onChange: (s: SkyConfig) => void }) {
+  const levels = sky.levels;
+  const setLevel = (i: number, patch: Partial<SkyLevel>) => onChange({ ...sky, levels: levels.map((x, j) => (j === i ? { ...x, ...patch } : x)) });
+  const add = () => {
+    const last = levels[levels.length - 1];
+    const low = last.high != null ? Math.round(last.high * 2) : 10;
+    const name = `Level ${levels.length}`;
+    const lv: SkyLevel = { key: levelKey(name, levels.map((x) => x.key)), name, low, high: low * 3, slide: false };
+    onChange({ ...sky, levels: [...levels, lv] });
+  };
+  const remove = (i: number) => {
+    const rest = levels.filter((_, j) => j !== i);
+    // The no-sensor level must stay a daylight level that exists.
+    const gone = levels[i].key === sky.no_sensor_level;
+    onChange({ ...sky, levels: rest, no_sensor_level: gone ? rest[1].key : sky.no_sensor_level });
+  };
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="label">Light levels, dimmest first</div>
+      {levels.map((lv, i) => (
+        <div key={lv.key} className="fields top">
+          <Field label="Name">
+            <input type="text" className="input sm" value={lv.name} onChange={(e) => setLevel(i, { name: e.target.value })} />
+          </Field>
+          {i > 0 ? (
+            <>
+              <Field label="Begins at (lux)">
+                <NumberInput value={lv.low} min={0} onChange={(v) => setLevel(i, { low: v })} />
+              </Field>
+              <Field label="Fully reached at (lux)">
+                <NumberInput value={lv.high} min={0} onChange={(v) => setLevel(i, { high: v })} />
+              </Field>
+              <Field
+                label="At dawn and dusk"
+                help={lv.slide ? "For now the look changes once, half-way through the band. Sliding between the two looks comes with Lutron Scene Fade 0.2." : undefined}
+              >
+                <select className="select sm" value={lv.slide ? "slide" : "step"} onChange={(e) => setLevel(i, { slide: e.target.value === "slide" })}>
+                  <option value="slide">Change with the sky</option>
+                  <option value="step">Change when it is reached</option>
+                </select>
+              </Field>
+            </>
+          ) : null}
+          {i > 0 ? <IconBtn icon={mdiClose} label={`Remove ${lv.name}`} size="sm" disabled={levels.length <= 2} onClick={() => remove(i)} /> : null}
+        </div>
+      ))}
+      <div>
+        <Btn sm icon={mdiPlus} onClick={add}>
+          Add a light level
+        </Btn>
+      </div>
+    </div>
+  );
+}
+
+/** The "Right now" line: the level, why, the mode, and a sensor that is offline. Every part can be missing while Home Assistant is not answering. */
+function SkyNow({ sky }: { sky: EngineStatus["sky"] }) {
+  const parts = [sky.reason, sky.mode, sky.sensor === "offline" ? "light sensor offline, following the sun" : null].filter(Boolean);
+  return (
+    <p className="help">
+      Right now: <b>{sky.name ?? "—"}</b>
+      {parts.length ? ` — ${parts.join(" · ")}` : ""}
+    </p>
   );
 }
 

@@ -33,7 +33,13 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
     let detail = res.statusText;
     try {
       const j = await res.json();
-      detail = typeof j.detail === "string" ? j.detail : JSON.stringify(j.detail ?? j);
+      // A 422 from validation carries a list of problems; show their messages as they come, not the raw JSON.
+      detail =
+        typeof j.detail === "string"
+          ? j.detail
+          : Array.isArray(j.detail) && j.detail.every((d: { msg?: unknown }) => typeof d?.msg === "string")
+            ? j.detail.map((d: { msg: string }) => d.msg.replace(/^Value error, /, "")).join("; ")
+            : JSON.stringify(j.detail ?? j);
     } catch {
       /* ignore */
     }

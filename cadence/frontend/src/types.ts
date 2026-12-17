@@ -1,6 +1,7 @@
 // Mirrors cadence/backend/cadence/models.py
 
-export type SkyState = "sunny" | "cloudy" | "dark";
+// A light level's key (Settings -> Sky): the levels are the user's own list, so this is any key in it.
+export type SkyState = string;
 export type StartKind = "clock" | "sun" | "motion" | "asleep" | "sensor";
 
 export interface HAAction {
@@ -360,11 +361,23 @@ export interface SkyConfig {
   lux_entity?: string | null;
   weather_entity?: string | null;
   dark_elevation: number;
-  dark_lux: number;
-  sunny_lux: number;
-  hysteresis_pct: number;
-  min_dwell_minutes: number;
+  light_elevation: number;
+  window_elevation: number;
+  levels: SkyLevel[]; // dimmest first; the first has no band
+  smooth_minutes: number;
+  min_stay_minutes: number;
+  quiet_end_minutes: number;
+  no_sensor_level: string;
   stale_minutes: number;
+}
+
+/** One light level: it begins at `low` lux and is fully reached at `high`. */
+export interface SkyLevel {
+  key: string;
+  name: string;
+  low: number | null;
+  high: number | null;
+  slide: boolean;
 }
 
 export interface SensorGroup {
@@ -503,7 +516,22 @@ export interface EngineStatus {
   variant: { key: string; label: string } | null;
   scenes: { id: string; name: string; color?: string | null }[];
   next_chapter: { id: string; name: string; at: string; pending_condition: boolean; kind: StartKind } | null;
-  sky: { state: SkyState | null; lux: number | null; elevation: number | null; reason: string; weather: string | null; lux_entity: string | null };
+  // While Home Assistant is not answering the engine holds the level: `sensor` is "unknown", `mode`, `lux`, `smoothed`
+  // and `elevation` are null, and before a first level is picked `state`, `level` and `name` are null too.
+  sky: {
+    state: SkyState | null;
+    level: number | null;
+    name: string | null;
+    mode: "night" | "dawn" | "day" | "dusk" | null;
+    sensor: "live" | "offline" | "none" | "unknown" | null;
+    smoothed: number | null;
+    lux: number | null;
+    elevation: number | null;
+    reason: string;
+    weather: string | null;
+    lux_entity: string | null;
+    held: "transition" | "chapter_end" | null;
+  };
   motion: { active: boolean | null; entity: string | null; last_on: string | null };
   asleep: boolean | null;
   occupied: boolean | null;
