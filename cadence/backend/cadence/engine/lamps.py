@@ -27,6 +27,8 @@ class LampCaps:
     colour: bool
     min_kelvin: int | None
     max_kelvin: int | None
+    # A colour lamp without the color_temp mode: Home Assistant sends it a kelvin as a colour, which it then reports.
+    kelvin_as_hs: bool = False
 
 
 @dataclass(frozen=True)
@@ -47,6 +49,7 @@ def caps_of(attrs: dict) -> LampCaps:
         colour=colour,
         min_kelvin=attrs.get("min_color_temp_kelvin"),
         max_kelvin=attrs.get("max_color_temp_kelvin"),
+        kelvin_as_hs=colour and "color_temp" not in modes,
     )
 
 
@@ -129,7 +132,8 @@ def _hue_gap(a: float, b: float) -> float:
 
 
 def is_there(live: LampLevel | None, target: LampTarget, caps: LampCaps) -> bool:
-    """Has the lamp arrived? Compares only what `command` would send to it."""
+    """Has the lamp arrived? Compares only what `command` would send to it. A lamp that shows a kelvin as a colour
+    (`kelvin_as_hs`) and reports one is judged on its brightness alone: that colour is not the kelvin's to compare."""
     if live is None:
         return False
     if target.brightness <= 0:
@@ -143,6 +147,8 @@ def is_there(live: LampLevel | None, target: LampTarget, caps: LampCaps) -> bool
         return True
     kelvin = _kelvin_for(colour, caps)
     if kelvin is not None:
+        if caps.kelvin_as_hs and live.colour is not None and live.colour.hs is not None:
+            return True
         return live.colour is not None and live.colour.kelvin is not None and abs(live.colour.kelvin - kelvin) <= KELVIN_TOLERANCE
     if colour.hs is not None and caps.colour:
         if live.colour is None or live.colour.hs is None:

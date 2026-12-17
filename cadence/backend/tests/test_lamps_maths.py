@@ -23,7 +23,8 @@ def test_caps():
     assert caps_of(RGB).colour and caps_of({}).dim
     assert caps_of({"supported_color_modes": ["brightness"]}) == LampCaps(True, False, False, None, None)
     assert caps_of({"supported_color_modes": ["white"]}).dim
-    assert caps_of({"supported_color_modes": ["xy"]}) == LampCaps(True, True, True, None, None)
+    assert caps_of({"supported_color_modes": ["xy"]}) == LampCaps(True, True, True, None, None, kelvin_as_hs=True)
+    assert not caps_of(RGB).kelvin_as_hs and not caps_of(TW).kelvin_as_hs
     assert caps_of({}) == LampCaps(True, False, False, None, None)
 
 
@@ -82,6 +83,18 @@ def test_is_there_tolerances():
     assert is_there(LampLevel(brightness=40, colour=LampColour(kelvin=4000)), hs, c)             # TW lamp: colour not asked of it
     assert not is_there(LampLevel(brightness=40, colour=LampColour(hs=(30, 80))), hs, caps_of(RGB))
     assert not is_there(LampLevel(brightness=40, colour=LampColour(hs=(355, 60))), hs, caps_of(RGB))
+
+
+def test_a_colour_lamp_without_the_tone_mode_is_there_for_a_tone_by_its_brightness():
+    # Home Assistant shows a kelvin as a colour on a lamp without the color_temp mode: that colour is not compared
+    hs_only = caps_of({"supported_color_modes": ["hs"]})
+    warm = LampTarget(40, LampColour(kelvin=2700))
+    shown = LampColour(hs=(28.0, 65.0))
+    assert is_there(LampLevel(brightness=40, colour=shown), warm, hs_only)
+    assert not is_there(LampLevel(brightness=60, colour=shown), warm, hs_only)  # brightness and on/off still decide
+    assert not is_there(LampLevel(brightness=0), warm, hs_only)
+    # a lamp with the color_temp mode showing a colour where a tone was asked has not arrived
+    assert not is_there(LampLevel(brightness=40, colour=shown), warm, caps_of(RGB))
 
 
 def test_is_there_off_and_clamped_kelvin():

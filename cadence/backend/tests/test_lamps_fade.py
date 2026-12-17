@@ -348,6 +348,21 @@ async def test_a_colour_step_waits_for_5_degrees_of_hue(fake_ha):
     await _done(r)
 
 
+async def test_a_colour_lamp_without_the_tone_mode_follows_a_tone_fade(fake_ha):
+    # Home Assistant shows the fade's kelvin as a colour on this lamp: that is not someone's doing
+    fake_ha.lamp("light.a", "on", modes=("hs",), brightness=26, color_mode="hs", hs_color=[200.0, 40.0])  # 10%
+    now = [1000.0]
+    r = _fading(fake_ha, now)
+    assert r.apply({"light.a": LampTarget(80, WARM)}, 600) is True
+    for t in (1060.0, 1120.0, 1180.0):
+        await _step(r, now, t)
+    assert _pct(fake_ha, "light.a") == 31 and fake_ha.attr("light.a", "color_mode") == "hs"
+    assert not r.by_hand and r.fade.dropped == set()
+    await _step(r, now, 1601.0)
+    assert _pct(fake_ha, "light.a") == 80 and r.fade is None
+    assert not r.by_hand and not r.logged  # landed and checked: nothing re-sent, nothing named
+
+
 def _dry(r: LampRunner) -> list[bool]:
     """Let the test switch dry run on and off: set `[0]` of the list returned."""
     dry = [False]

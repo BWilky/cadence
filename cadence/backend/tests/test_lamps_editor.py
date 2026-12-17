@@ -314,12 +314,12 @@ async def test_live_lists_a_vanished_lamp_as_unreachable(engine, fake_ha):
     row = next(r for r in rows if r["entity_id"] == "light.gone")
     assert row["reachable"] is False and row["level"] is None
     assert row["name"] == "light.gone" and row["group_name"] == "Hall" and row["min_percent"] == 1
-    assert row["can"] == {"dim": False, "tone": False, "colour": False, "min_kelvin": None, "max_kelvin": None}
+    assert row["can"] == {"dim": False, "tone": False, "colour": False, "min_kelvin": None, "max_kelvin": None, "kelvin_as_hs": False}
     assert row["target"] is None and row["by_hand"] is False
     a = next(r for r in rows if r["entity_id"] == "light.a")
     assert a["name"] == "Bookshelf left" and a["group_id"] == "lounge" and a["min_percent"] == 10
     assert a["reachable"] is True and a["level"] == {"brightness": 40, "colour": {"kelvin": 2700, "hs": None}}
-    assert a["can"] == {"dim": True, "tone": True, "colour": False, "min_kelvin": 2700, "max_kelvin": 5000}
+    assert a["can"] == {"dim": True, "tone": True, "colour": False, "min_kelvin": 2700, "max_kelvin": 5000, "kelvin_as_hs": False}
     assert a["target"] == {"brightness": 40, "colour": {"kelvin": 2700, "hs": None}}
     b = next(r for r in rows if r["entity_id"] == "light.b")
     assert b["level"] == {"brightness": 0, "colour": None} and b["target"]["brightness"] == 0

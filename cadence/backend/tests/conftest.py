@@ -136,7 +136,11 @@ class FakeHA:
             attrs["brightness"] = round(data["brightness_pct"] * 255 / 100)
         elif attrs.get("brightness") is None:
             attrs["brightness"] = 255
-        if "color_temp_kelvin" in data:
+        if "color_temp_kelvin" in data and "color_temp" not in caps["supported_color_modes"]:
+            # A colour lamp without the color_temp mode: Home Assistant sends it the kelvin as a colour, and it reports
+            # that colour (worked out from the kelvin; the numbers do not matter here).
+            attrs.update(color_mode="hs", hs_color=[30.0, 60.0], color_temp_kelvin=None)
+        elif "color_temp_kelvin" in data:
             attrs.update(color_mode="color_temp", color_temp_kelvin=data["color_temp_kelvin"], hs_color=None)
         elif "hs_color" in data:
             attrs.update(color_mode="hs", hs_color=list(data["hs_color"]), color_temp_kelvin=None)

@@ -107,6 +107,16 @@ async def test_a_lamp_unreachable_at_the_last_look_is_owed_not_named(fake_ha):
     assert [(e["level"], e["message"]) for e in r.logged] == [("info", "1 lamp needed a second send")]
 
 
+async def test_a_colour_lamp_without_the_tone_mode_takes_a_tone_in_one_send(fake_ha):
+    fake_ha.lamp("light.a", modes=("hs",))  # Home Assistant shows the kelvin it is sent as a colour
+    r = _runner(fake_ha)
+    r.apply({"light.a": LampTarget(40, LampColour(kelvin=2700))})
+    await r.settle()
+    assert fake_ha.attr("light.a", "brightness") == 102 and fake_ha.attr("light.a", "color_mode") == "hs"
+    assert len([c for c in fake_ha.calls if c[:2] == ("light", "turn_on")]) == 1  # no re-send
+    assert not r.logged
+
+
 async def test_unreachable_lamp_is_owed_not_resent(fake_ha):
     r = _runner(fake_ha)
     fake_ha.set("light.b", "unavailable")
