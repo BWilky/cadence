@@ -25,7 +25,7 @@ import {
 import { useEffect, useState } from "react";
 import { api, awayApi, boot, fmtDate, slug, todayISO, type useLive } from "../api";
 import { AWAY_ICON, awayRange } from "../components/Away";
-import { SensorRef, invalidateSensorGroups } from "../components/SensorRef";
+import { SensorRef, invalidateSensorGroups, levelName } from "../components/SensorRef";
 import { WindowsEditor } from "../components/StartEditor";
 import { TimeoutBands, timeoutsProblem } from "../components/TimeoutBands";
 import { Btn, Chip, Confirm, EntityPicker, Field, Icon, IconBtn, Loading, NumberInput, Page, Row, Section, Toggle, toast, useEntities } from "../components/ui";
@@ -60,9 +60,14 @@ export function SettingsPage({ live }: { live: ReturnType<typeof useLive> }) {
       toast(`Away mode: ${problem}`, true);
       return;
     }
+    const sky = levelsInOrder(s.sky);
+    if (typeof sky === "string") {
+      toast(`Light levels: ${sky}`, true);
+      return;
+    }
     setSaving(true);
     try {
-      const sorted = s.away ? { ...s, away: { ...s.away, timeouts: [...s.away.timeouts].sort((a, b) => a.start.localeCompare(b.start)) } } : s;
+      const sorted = { ...s, sky, ...(s.away ? { away: { ...s.away, timeouts: [...s.away.timeouts].sort((a, b) => a.start.localeCompare(b.start)) } } : {}) };
       const r = await api.put<Settings>("api/settings", sorted);
       setS(r);
       setOrig(r);
@@ -284,7 +289,7 @@ export function SettingsPage({ live }: { live: ReturnType<typeof useLive> }) {
             <select className="select sm" value={s.sky.no_sensor_level} onChange={(e) => setS({ ...s, sky: { ...s.sky, no_sensor_level: e.target.value } })}>
               {s.sky.levels.slice(1).map((lv) => (
                 <option key={lv.key} value={lv.key}>
-                  {lv.name}
+                  {levelName(lv)}
                 </option>
               ))}
             </select>
@@ -414,16 +419,30 @@ function levelKey(name: string, taken: string[]): string {
   return key;
 }
 
-/** The light levels, dimmest first. The first has no band and cannot be removed; at least two stay. A key never changes. */
+/** The levels after the first in order of "Begins at", then "Fully reached at", as the engine wants them; or what stops
+ *  that, naming the level whose band is not filled in. The first level stays first: it has no band. */
+function levelsInOrder(sky: SkyConfig): SkyConfig | string {
+  const [first, ...rest] = sky.levels;
+  const blank = rest.find((lv) => typeof lv.low !== "number" || typeof lv.high !== "number" || Number.isNaN(lv.low) || Number.isNaN(lv.high));
+  if (blank) return `fill in "Begins at" and "Fully reached at" for ${levelName(blank)}, so it can be put in order`;
+  const sorted = [...rest].sort((a, b) => (a.low as number) - (b.low as number) || (a.high as number) - (b.high as number));
+  return { ...sky, levels: [first, ...sorted] };
+}
+
+/** The light levels, dimmest first. The first has no band and cannot be removed; at least two stay. A new level is
+ *  named first and its key is made from that name; a key never changes. Saving puts the levels in order of their bands. */
 function SkyLevelsEditor({ sky, onChange }: { sky: SkyConfig; onChange: (s: SkyConfig) => void }) {
   const levels = sky.levels;
+  const [newName, setNewName] = useState("");
   const setLevel = (i: number, patch: Partial<SkyLevel>) => onChange({ ...sky, levels: levels.map((x, j) => (j === i ? { ...x, ...patch } : x)) });
   const add = () => {
+    const name = newName.trim();
+    if (!name) return;
     const last = levels[levels.length - 1];
     const low = last.high != null ? Math.round(last.high * 2) : 10;
-    const name = `Level ${levels.length}`;
     const lv: SkyLevel = { key: levelKey(name, levels.map((x) => x.key)), name, low, high: low * 3, slide: false };
     onChange({ ...sky, levels: [...levels, lv] });
+    setNewName("");
   };
   const remove = (i: number) => {
     const rest = levels.filter((_, j) => j !== i);
@@ -458,14 +477,26 @@ function SkyLevelsEditor({ sky, onChange }: { sky: SkyConfig; onChange: (s: SkyC
               </Field>
             </>
           ) : null}
-          {i > 0 ? <IconBtn icon={mdiClose} label={`Remove ${lv.name}`} size="sm" disabled={levels.length <= 2} onClick={() => remove(i)} /> : null}
+          {i > 0 ? <IconBtn icon={mdiClose} label={`Remove ${levelName(lv)}`} size="sm" disabled={levels.length <= 2} onClick={() => remove(i)} /> : null}
         </div>
       ))}
-      <div>
-        <Btn sm icon={mdiPlus} onClick={add}>
+      <div className="fields">
+        <input
+          type="text"
+          className="input sm"
+          placeholder="Name of the new level"
+          aria-label="Name of the new light level"
+          value={newName}
+          onChange={(e) => setNewName(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") add();
+          }}
+        />
+        <Btn sm icon={mdiPlus} onClick={add} disabled={!newName.trim()}>
           Add a light level
         </Btn>
       </div>
+      <p className="help">A new level is added as the brightest. To put it between two others, give it a band between theirs: when you save, the levels are put in order of "Begins at".</p>
     </div>
   );
 }

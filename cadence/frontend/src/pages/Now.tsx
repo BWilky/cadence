@@ -278,6 +278,7 @@ export function Now({ live }: { live: Live }) {
                 sub={
                   <>
                     {st.sky.reason}
+                    {st.sky.sensor === "offline" ? <div>light sensor offline, following the sun</div> : null}
                     {st.sky.held ? <div>{st.sky.held === "transition" ? "holding until this change has finished" : "holding until the next chapter"}</div> : null}
                   </>
                 }
