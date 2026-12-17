@@ -221,7 +221,7 @@ above the bottom as the top is above it. For 10 to 90 that is 30, which is three
 three times 30; the plain average, 50, would sit too near the top. Sliding smoothly between two
 looks comes with Lutron Scene Fade 0.2. A band that is half crossed when dawn ends is still crossed
 at its middle later that day. That holds too on a morning whose dawn Cadence did not see, because it
-or Home Assistant was down from the night until after dawn.
+or Home Assistant was down through the night or through dawn.
 
 **Two quiet rules.** A new light level never moves the lights in these two cases. Nothing is lost:
 when the wait is over, the look comes up for whatever the level is then.
@@ -271,12 +271,16 @@ minutes is only counted as stale when the sun is above this number.
 **Home Assistant not answering.** While Home Assistant is not answering (a restart, say), the light
 level is kept as it is. That is not treated as the light sensor going offline. When Home Assistant
 answers again the readings start afresh: the readings from before are not used, and the level is
-kept until the new ones cover **Judge the reading over**, as after a Cadence restart.
+kept until the new ones cover **Judge the reading over**, as after a Cadence restart. A light sensor
+that was already offline, with the sun followed, is not waited for again, and nothing more is
+written about it.
 
 **After a Cadence restart.** The level is saved and kept, and so is the time of day (night, dawn,
 day or dusk), so a restart in the morning is not taken for a new morning. The sensor is not followed
-again until its readings cover **Judge the reading over**, and a sensor that is offline at the
-restart is waited for that long before the sun is followed, so a restart changes nothing by itself.
+again until its readings cover **Judge the reading over**. A sensor that goes offline at the restart
+is waited for that long before the sun is followed; one that was already offline, with the sun
+followed, stays so, with no new wait and no second Activity line. A restart changes nothing by
+itself.
 
 **Removing a level.** A light level that a chapter's variant still uses cannot be removed in
 Settings: the save is refused and names the chapters. Change those variants first.

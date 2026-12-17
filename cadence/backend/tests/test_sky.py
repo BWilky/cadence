@@ -1,5 +1,7 @@
 from datetime import UTC, datetime, timedelta
 
+import pytest
+
 from cadence.engine.sky import SkyTracker
 from cadence.models import SkyConfig
 
@@ -360,18 +362,30 @@ def test_night_straight_to_day_arms_the_slide_bands():
     assert k.update(t(200), 40, 0, 12, True).state == "cloudy"  # dawn went by unseen: crossed at 30, not at 90
 
 
-def test_a_restart_in_the_dawn_window_does_not_arm_again():
+def test_a_restart_in_the_dawn_window_keeps_the_saved_mode_and_armed_bands():
     a = mk(**quick)
     a.update(t(0), 0, 0, -6, True)
-    a.update(t(1), 40, 0, 5, True)  # dawn: cloudy, crossed at its middle
-    a.update(t(2), 9, 0, 12, True)  # day: dark again, below 10
-    a.update(t(3), 9, 0, 8, True)  # the sun back inside the window, still rising
+    a.update(t(1), 9, 0, 5, True)  # dawn arms cloudy
     b = mk(**quick)
     b.load(a.dump())
-    assert b.mode == "dawn"
-    b.update(t(4), 9, 0, 8, True)  # a restart, still at dawn: not a morning begun
-    assert b.armed == set()
-    assert b.update(t(5), 40, 0, 12, True).state == "dark"  # daytime: up again needs > 90
+    assert (b.mode, b.armed) == ("dawn", {1})
+    b.update(t(2), 9, 0, 6, True)
+    assert b.armed == {1}
+    assert b.update(t(3), 31, 0, 12, True).state == "cloudy"  # crossed at 30
+
+
+@pytest.mark.parametrize("evening", [(5, False), (40, None)], ids=["saved-at-dusk", "saved-in-the-day"])
+def test_a_restart_at_dawn_after_a_night_unseen_arms(evening):
+    """Cadence down from the evening until the next dawn: the saved mode is stale, and dawn is still a morning begun."""
+    a = mk(**quick)
+    a.update(t(0), 600, 0, 40, None)
+    a.update(t(1), 5, 0, *evening)  # dark, at dusk or in the day
+    assert a.state == "dark"
+    b = mk(**quick)
+    b.load(a.dump())
+    b.update(t(900), 9, 0, 5, True)  # the next dawn
+    assert b.armed == {1}
+    assert b.update(t(901), 40, 0, 12, True).state == "cloudy"  # crossed at 30, not at 90
 
 
 def test_after_home_assistant_was_not_answering_the_readings_start_afresh():

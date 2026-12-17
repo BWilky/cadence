@@ -154,6 +154,7 @@ class Engine:
         self.lamps.load(rt.get("lamps"))
         self.sky.load(rt.get("sky"))
         self._sky_saved = self.sky.dump()
+        self._sky_down = self.sky.sun_leads  # "offline" was said before the restart: not said again, and no false "back"
         self._presence_members: set[str] = set()
         self._off_lamps: set[str] = set()  # the lamps the off scene turns off: one on means the building is not dark
         self._off_lamps_failed: str | None = None  # why they last could not be worked out, logged once
@@ -298,6 +299,8 @@ class Engine:
         """Say once each way when the light sensor goes offline and comes back, and journal it as the other sensors are.
         Offline means the sun is being followed: a dropout still inside the wait (`waiting`) says nothing, so one that
         ends before the wait is over writes no line either way."""
+        if reading.sensor == "waiting":
+            return  # neither down nor back: the mark and the journal stay as they are
         down = reading.sensor == "offline"
         if down != self._sky_down:
             self._sky_down = down

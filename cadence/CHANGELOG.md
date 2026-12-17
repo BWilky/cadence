@@ -19,8 +19,8 @@
 - **Dawn and dusk.** While the sun is low, the level moves one way only: up in the morning, down in
   the evening, so a low bright sun or a dark horizon does not send the lights back and forth. The
   sun decides when it is dawn or dusk (**Dark below sun °**, **Dawn and dusk end at sun °**). A
-  morning whose dawn Cadence did not see (it or Home Assistant was down through it) counts as a
-  morning too.
+  morning whose dawn Cadence did not see (it or Home Assistant was down through the night or
+  through dawn) counts as a morning too.
 - **Change with the sky.** A band can be set to *Change with the sky* or *Change when it is
   reached* at dawn and dusk. For now *Change with the sky* changes the look once, at the middle of
   the band (about 30 lux for Cloudy's 10 to 90, about 387 for Sunny's 300 to 500); sliding between
@@ -50,6 +50,7 @@
   and this is not counted as the light sensor going offline; when it answers again the readings
   start afresh. After a Cadence restart the saved level and time of day are kept, and the sensor is
   not followed again until its readings cover the judging time: a restart changes nothing by itself.
+  A light sensor already offline before either is not waited for again, nor said offline twice.
 - **Older pages.** A Cadence page left open from 0.11 can still save its settings without resetting
   the light levels; reload it to see them.
 - **Settings and the Now page.** **Settings → Sky** has the levels and every number above, and

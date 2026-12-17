@@ -48,7 +48,9 @@ class SkyTracker:
         self._readings: list[tuple[datetime, float]] = []  # live readings inside the smoothing window
         self._live_since: datetime | None = None  # start of the current unbroken run of live readings
         self._offline_since: datetime | None = None  # start of the current unbroken run of readings that are not live
-        self._sun_leads = False  # the sensor was offline a whole smoothing window: the sun may move the level
+        # The sun leads: the sensor was offline a whole smoothing window, or there was no level to keep. It leads until
+        # the sensor is live again; nothing else ends it (saved, and kept through held()).
+        self.sun_leads = False
         # A level came from load(), or readings stopped while Home Assistant was not answering (held()): wait for a
         # window of our own readings before the sensor moves it.
         self._after_load = False
@@ -91,8 +93,9 @@ class SkyTracker:
         mode = self._mode(elevation, rising)
         # A morning begun: from night into dawn, or straight into day when dawn went by unseen (Cadence or Home
         # Assistant down through it), or a first reading at dawn. The mode is saved, so a restart later in the morning
-        # does not arm again.
-        if (self.mode == "night" and mode in ("dawn", "day")) or (self.mode is None and mode == "dawn"):
+        # does not arm again. Day or dusk straight into dawn is a night gone by unseen (with the sun's direction known,
+        # dawn follows day or dusk only after a night): a morning too.
+        if (self.mode == "night" and mode in ("dawn", "day")) or (mode == "dawn" and self.mode in (None, "day", "dusk")):
             self.armed = {i for i in range(1 + (self.level or 0), top + 1) if levels[i].slide}
         elif mode == "dusk" and self.mode != "dusk":
             self.armed = set()
@@ -105,25 +108,25 @@ class SkyTracker:
         smoothed = self._smooth(now, lux if live else None)
         if live:
             self._offline_since = None
+            self.sun_leads = False  # back: the level is kept while the sensor settles, then the sensor leads
         else:
             self.seen_offline = True
             if self._offline_since is None:
                 self._offline_since = now
-            if now - self._offline_since >= timedelta(minutes=cfg.smooth_minutes):  # at once when smooth_minutes is 0
-                self._sun_leads = True
+            # Offline a whole smoothing window (at once when smooth_minutes is 0), or no level to keep: the sun leads.
+            if configured and (self.level is None or now - self._offline_since >= timedelta(minutes=cfg.smooth_minutes)):
+                self.sun_leads = True
         streak = live and (
             cfg.smooth_minutes <= 0 or (self._live_since is not None and now - self._live_since >= timedelta(minutes=cfg.smooth_minutes))
         )
         usable = live and (not self.seen_offline or streak)
         if streak:  # live for a whole window: back, and our own readings judge the sky again
             self.seen_offline = False
-            self._sun_leads = False
             self._after_load = False
 
         prev = self.level
-        # Not live, and the level kept for the wait: the sensor is not yet said to be offline. The sun leads at once
-        # with no level yet, or when there is no wait (smooth_minutes 0 sets _sun_leads at once).
-        waiting = configured and not live and prev is not None and not self._sun_leads
+        # Not live, and the level kept for the wait: the sensor is not yet said to be offline.
+        waiting = configured and not live and not self.sun_leads
         moved = True
         if mode == "night":
             new, reason = 0, f"sun {elevation:.1f}° below {cfg.dark_elevation:g}°"
@@ -136,7 +139,7 @@ class SkyTracker:
                 new, reason = prev, f"smoothed {smoothed:.0f} lx; waiting {cfg.smooth_minutes:g} min after a restart"
             else:
                 new, reason = self._follow(now, prev, smoothed, mode)
-        elif prev is None or not configured or self._sun_leads:
+        elif prev is None or not configured or self.sun_leads:
             new, reason = self._follow_sun(prev, elevation, mode, live, configured)
             moved = prev is not None
         else:
@@ -174,12 +177,12 @@ class SkyTracker:
         as Home Assistant not answering. None before a level has been picked.
 
         The readings from before the gap are dropped and what follows is treated as after a restart: the sensor moves
-        the level again only once its new readings span ``smooth_minutes``, and a sensor still offline afterwards is
-        waited for again before the sun leads. A reading kept from before a long gap is no median of the sky now."""
+        the level again only once its new readings span ``smooth_minutes``, and a sensor live before the gap and offline
+        after it is waited for as any dropout. A sun that led before the gap leads after it, with no new wait. A reading
+        kept from before a long gap is no median of the sky now."""
         self._readings = []
         self._live_since = None
         self._offline_since = None
-        self._sun_leads = False
         self._after_load = self.level is not None
         if self.level is None:
             return None
@@ -293,11 +296,12 @@ class SkyTracker:
             "armed": sorted(levels[i].key for i in self.armed if i < len(levels)),
             "seen_offline": self.seen_offline,
             "mode": self.mode,  # so a restart in the morning does not take it for a morning begun
+            "sun_leads": self.sun_leads,  # so a restart during a long dropout neither waits again nor says it twice
         }
 
     def load(self, raw: dict | None) -> None:
-        """Readings are not saved: a loaded level holds until the tracker's own readings span ``smooth_minutes``, and
-        with the sensor offline it is kept that long before the sun leads."""
+        """Readings are not saved: a loaded level holds until the tracker's own readings span ``smooth_minutes``. With the
+        sensor offline it is kept that long before the sun leads, unless the sun led already when it was saved."""
         if not raw:
             return
 
@@ -315,5 +319,5 @@ class SkyTracker:
         self._readings = []
         self._live_since = None
         self._offline_since = None
-        self._sun_leads = False
+        self.sun_leads = bool(raw.get("sun_leads"))
         self._after_load = self.level is not None

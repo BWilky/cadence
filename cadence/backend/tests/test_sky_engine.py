@@ -294,3 +294,66 @@ async def test_a_dropout_longer_than_the_wait_is_said_once_each_way(engine, fake
         await engine.tick()
     assert sorted(_sky_lines(engine)) == ["light sensor back", "light sensor offline, following the sun"]
     assert _sensor_events(engine) == [("sky", True), ("sky", False)]
+
+
+async def _a_long_dropout(engine, fake_ha) -> list[str]:
+    """Sunny, then the light sensor offline from 09:01 to 09:29: the sun leads from 09:16."""
+    _configure(engine, fake_ha)
+    _freeze(engine, datetime(2026, 9, 22, 9, 0, tzinfo=TZ))
+    await engine.tick()
+    fake_ha.set("sensor.lux", "unavailable")
+    seen = []
+    for minute in range(1, 30):
+        _freeze(engine, datetime(2026, 9, 22, 9, minute, tzinfo=TZ))
+        await engine.tick()
+        seen.append(engine.last_status.sky["sensor"])
+    assert seen[-1] == "offline"
+    return seen
+
+
+def _never_offline_then_waiting(seen: list[str]) -> bool:
+    return not any(a == "offline" and b == "waiting" for a, b in zip(seen, seen[1:], strict=False))
+
+
+async def test_home_assistant_away_during_a_long_dropout_says_nothing_again(engine, fake_ha):
+    seen = await _a_long_dropout(engine, fake_ha)
+    fake_ha.connected.clear()
+    for minute in range(30, 35):
+        _freeze(engine, datetime(2026, 9, 22, 9, minute, tzinfo=TZ))
+        await engine.tick()
+    fake_ha.connected.set()
+    for minute in range(35, 59):
+        _freeze(engine, datetime(2026, 9, 22, 9, minute, tzinfo=TZ))
+        await engine.tick()
+        seen.append(engine.last_status.sky["sensor"])
+    assert seen[-24:] == ["offline"] * 24 and _never_offline_then_waiting(seen)  # the sun still leads: no new wait
+    assert _sky_lines(engine) == ["light sensor offline, following the sun"] and _sensor_events(engine) == [("sky", True)]
+
+
+async def test_a_restart_during_a_long_dropout_says_nothing_again(store, fake_ha, tmp_path, engine):
+    seen = await _a_long_dropout(engine, fake_ha)
+    again = make_engine(store, fake_ha, tmp_path)
+    for minute in range(30, 59):
+        _freeze(again, datetime(2026, 9, 22, 9, minute, tzinfo=TZ))
+        await again.tick()
+        seen.append(again.last_status.sky["sensor"])
+    assert seen[-29:] == ["offline"] * 29 and _never_offline_then_waiting(seen)
+    assert _sky_lines(again) == ["light sensor offline, following the sun"]  # the one line, from before the restart
+    assert _sensor_events(again) == [("sky", True)]
+    fake_ha.set("sensor.lux", "500")
+    for minute in range(0, 3):
+        _freeze(again, datetime(2026, 9, 22, 10, minute, tzinfo=TZ))
+        await again.tick()
+    assert _sensor_events(again) == [("sky", True), ("sky", False)]  # back only once it is live
+
+
+async def test_a_first_start_with_the_light_sensor_offline_says_so_once(engine, fake_ha):
+    _configure(engine, fake_ha)
+    fake_ha.set("sensor.lux", "unavailable")
+    seen = []
+    for minute in range(0, 30):
+        _freeze(engine, datetime(2026, 9, 22, 9, minute, tzinfo=TZ))
+        await engine.tick()
+        seen.append(engine.last_status.sky["sensor"])
+    assert seen == ["offline"] * 30  # the sun made the first pick: it leads from the start
+    assert _sky_lines(engine) == ["light sensor offline, following the sun"] and _sensor_events(engine) == [("sky", True)]
