@@ -51,6 +51,7 @@ from ..models import (
     VariantCondition,
 )
 from ..store import Store
+from ..storylines import KIND_STORYLINE, MAIN, StorylineStore, scoped, storyline_ids
 from .actions import LAND_MARGIN_S, LUTRON_FADE, LUTRON_FADE_FINISHED, LUTRON_FADE_RELEASED, MIN_LUTRON_FADE_S, Executor
 from .ha_scenes import HASceneSync, was_activated
 from .journal import REPEAT_SECONDS, Journal
@@ -103,14 +104,43 @@ def _same_chapter(seen: Any, running: list | None) -> bool:
     return seen == running
 
 
+def _named_storyline(data: dict) -> str:
+    """The storyline a `cadence_command` is for: its `storyline` field, `main` when that is missing or empty."""
+    return str(data.get("storyline") or "").strip() or MAIN
+
+
+def _tagged(emit: Callable[[dict], Any], storyline: str) -> Callable[[dict], Any]:
+    """`emit`, with every message saying which storyline it is for."""
+    return lambda message: emit({**message, "storyline": storyline})
+
+
 class Engine:
-    def __init__(self, ha: HAClient, store: Store, opts: Options, emit: Callable[[dict], Any]) -> None:
+    def __init__(
+        self,
+        ha: HAClient,
+        store: Store | StorylineStore,
+        opts: Options,
+        emit: Callable[[dict], Any],
+        storyline: str = MAIN,
+        *,
+        lock: asyncio.Lock | None = None,
+        wake: asyncio.Event | None = None,
+    ) -> None:
+        # The engine sees only its own storyline's documents; main's view is the plain store, and main's messages are
+        # sent as they always were.
+        store = scoped(store, storyline)
+        if storyline != MAIN:
+            emit = _tagged(emit, storyline)
         self.ha = ha
         self.store = store
+        self.storyline = storyline
+        self.primary = storyline == MAIN  # says the lines about the whole site, and runs what is done once for it
         self.opts = opts
         self.emit = emit
-        migrate_settings(store)
-        music_notes = migrate_music(store)  # music saved inside looks moves to the chapters; told to Activity below
+        music_notes: list[str] = []
+        if self.primary:  # once for the site: a storyline made after these migrations has no older documents
+            migrate_settings(store)
+            music_notes = migrate_music(store)  # music saved inside looks moves to the chapters; told to Activity below
         self.exec = Executor(ha, store, self.is_dry_run, emit)
         # The lamps of the look: bursts, checks and lamps changed by hand. Every change to what it keeps is saved.
         # What it sends is logged as the executor's actions are.
@@ -133,10 +163,10 @@ class Engine:
         self._chapter_stay: float | None = None  # the running chapter's own minimum stay for a light level, if it has one
         self.sky_reading: SkyReading | None = None
         self._sky_down = False  # the light sensor was offline at the last reading, as Activity last said
-        self._wake = asyncio.Event()
+        self._wake = wake if wake is not None else asyncio.Event()  # shared, when given, by the engines of one site
         self._task: asyncio.Task | None = None
         self._stop = False
-        self._lock = asyncio.Lock()
+        self._lock = lock if lock is not None else asyncio.Lock()
 
         # Runtime state (persisted lightly so a restart doesn't re-fire the current chapter)
         rt = store.get(KIND_RUNTIME, "state") or {}
@@ -310,9 +340,9 @@ class Engine:
         down = reading.sensor == "offline"
         if down != self._sky_down:
             self._sky_down = down
-            if down:
+            if self.primary and down:  # one light sensor for the whole site: only the primary engine says it
                 self._log("warning", "sky", "light sensor offline, following the sun")
-            elif reading.sensor == "live":
+            elif self.primary and reading.sensor == "live":
                 self._log("info", "sky", "light sensor back")
         self._sensor_trouble("sky", down, now)
 
@@ -368,6 +398,13 @@ class Engine:
         self.store.put(KIND_SETTINGS, "main", s.model_dump())
         self.sky.cfg = s.sky
         self.wake()
+
+    def storyline_name(self) -> str:
+        """What this storyline is called: the site's name for `main`, another's own name."""
+        if self.primary:
+            return self.settings().site_name
+        doc = self.store.base.get(KIND_STORYLINE, self.storyline) or {}
+        return doc.get("name") or self.storyline
 
     def scenes(self) -> dict[str, CadenceScene]:
         return {d["id"]: CadenceScene(**d) for d in self.store.list(KIND_SCENE)}
@@ -506,8 +543,19 @@ class Engine:
         self._mirror(job, f"Lamp scene {name}")
 
     def _mirror_all(self) -> None:
-        """Write every lamp scene's Home Assistant scene and remove those whose lamp scene is gone."""
-        self._mirror(lambda: self.ha_scenes.reconcile(self.lamp_scenes().values(), self.lamp_groups()), "The lamp scenes")
+        """Write every lamp scene's Home Assistant scene and remove those whose lamp scene is gone. The reconcile removes
+        every mirrored scene it is not handed, so it is handed every storyline's, whichever engine asks."""
+
+        async def job() -> None:
+            scenes: list[LampScene] = []
+            groups: list[LampGroup] = []
+            for sid in storyline_ids(self.store.base):
+                view = scoped(self.store.base, sid)
+                scenes += [LampScene(**d) for d in view.list(KIND_LAMP_SCENE)]
+                groups += [LampGroup(**d) for d in view.list(KIND_LAMP_GROUP)]
+            await self.ha_scenes.reconcile(scenes, groups)
+
+        self._mirror(job, "The lamp scenes")
 
     def _mirror(self, job: Callable[[], Any], what: str) -> None:
         """Run `job` (it writes Home Assistant's scenes) in the background, after the one before it; if it fails, `what`
@@ -565,7 +613,8 @@ class Engine:
                 self.lamps.resume()  # a lamp fade saved before a restart, or under way across a reconnect, carries on
             except Exception:  # noqa: BLE001 — the lamps must never stop the engine from starting
                 log.warning("the lamp fade could not be resumed", exc_info=True)
-            self._mirror_all()  # changed while Cadence was away, or made by scene.create: lost with a restart
+            if self.primary:  # every storyline's scenes, once for the site
+                self._mirror_all()  # changed while Cadence was away, or made by scene.create: lost with a restart
         # A Lutron fade is forgotten with the rest (at start-up too: none is tracked across a restart); a lamp fade
         # carries on, and the transition with it.
         if self.transition and not self.lamps.fading:
@@ -582,8 +631,9 @@ class Engine:
             lat, lon = cfg.get("latitude"), cfg.get("longitude")
             if lat is not None and lon is not None:
                 self.sun = Sun(float(lat), float(lon), tzname, float(cfg.get("elevation") or 0))
-            self._log("info", "system", f"Connected to Home Assistant ({tzname}, {lat}, {lon})")
-        else:
+            if self.primary:  # one connection for the whole site: said once
+                self._log("info", "system", f"Connected to Home Assistant ({tzname}, {lat}, {lon})")
+        elif self.primary:
             self._log("warning", "system", "Lost connection to Home Assistant")
         self.wake()
 
@@ -1766,6 +1816,8 @@ class Engine:
                 ),
                 day_detached=bool(plan and plan.chapters is not None),
                 last_command=self.last_command,
+                storyline=self.storyline,
+                storyline_name=self.storyline_name(),
             )
         except Exception:  # noqa: BLE001 — publishing must never break a tick
             log.exception("could not build Home Assistant entities")
@@ -1776,16 +1828,29 @@ class Engine:
     def _on_command(self, event: dict) -> None:
         """`cadence_command` events: fired by the Lovelace card (through script.cadence_command for
         non-admin accounts) or by any automation. Run off the websocket reader: handlers take the
-        engine lock, and a tick holding it may be waiting on a reply that same reader delivers."""
-        task = asyncio.create_task(self.handle_command(event.get("data") or {}, event.get("context") or {}))
+        engine lock, and a tick holding it may be waiting on a reply that same reader delivers.
+        Each engine takes the commands for its own storyline; the primary engine also answers one naming a storyline
+        that does not exist, so whoever sent it hears why nothing happened."""
+        data = event.get("data") or {}
+        named = _named_storyline(data)
+        if named != self.storyline and not (self.primary and named not in storyline_ids(self.store.base)):
+            return  # another storyline's engine takes it
+        task = asyncio.create_task(self.handle_command(data, event.get("context") or {}))
         self._command_tasks.add(task)
         task.add_done_callback(self._command_tasks.discard)
 
     async def handle_command(self, data: dict, context: dict | None = None) -> bool:
         cmd = str(data.get("command") or "").strip().lower()
         who = (context or {}).get("user_id")
+        named = _named_storyline(data)
         try:
-            ok, message = await self._run_command(cmd, data, who)
+            if named != self.storyline:  # never acted on here: only the storyline's own engine acts on it
+                ok = False
+                known = named in storyline_ids(self.store.base)
+                message = f"Storyline '{named}' has an engine of its own" if known else f"Unknown storyline '{named}'"
+                self._log("warning", "command", message, {"command": cmd, "data": data, "user_id": who})
+            else:
+                ok, message = await self._run_command(cmd, data, who)
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001 — whoever asked still gets an answer

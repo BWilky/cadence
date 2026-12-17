@@ -28,6 +28,7 @@ from collections.abc import Callable
 from typing import Any
 
 from ..models import EngineStatus, TimeWindow
+from ..storylines import MAIN
 
 log = logging.getLogger(__name__)
 
@@ -151,6 +152,13 @@ def status_state(st: EngineStatus) -> str:
     return "auto"
 
 
+def entity_ids(storyline: str) -> tuple[str, str]:
+    """The status and chapter entities of a storyline: `main` keeps the names it has always had."""
+    if storyline == MAIN:
+        return STATUS_ENTITY, CHAPTER_ENTITY
+    return f"sensor.cadence_{storyline}_status", f"sensor.cadence_{storyline}_chapter"
+
+
 def build_entities(
     st: EngineStatus,
     *,
@@ -163,8 +171,13 @@ def build_entities(
     templates: list[dict] | None = None,
     day_detached: bool = False,
     last_command: dict | None = None,
+    storyline: str = MAIN,
+    storyline_name: str | None = None,
 ) -> dict[str, tuple[str, dict[str, Any]]]:
-    """{entity_id: (state, attributes)} for the current status."""
+    """{entity_id: (state, attributes)} for the current status. Another storyline than `main` gets entities of its
+    own, named for it."""
+    status_entity, chapter_entity = entity_ids(storyline)
+    suffix = "" if storyline == MAIN else f" ({storyline_name or storyline})"
     ch = st.chapter or None
     nxt = st.next_chapter or None
     timeline = [
@@ -190,7 +203,7 @@ def build_entities(
     ]
     state = status_state(st)
     attrs: dict[str, Any] = {
-        "friendly_name": "Cadence",
+        "friendly_name": f"Cadence{suffix}",
         "icon": {"auto": "mdi:robot-outline", "hold": "mdi:hand-back-left-outline", "off": "mdi:robot-off-outline"}.get(state, "mdi:movie-open-play"),
         "version": version,
         "date": st.date,
@@ -258,7 +271,7 @@ def build_entities(
         size = _size(attrs)
     _warn_if_over(size)
     chapter_attrs: dict[str, Any] = {
-        "friendly_name": "Cadence chapter",
+        "friendly_name": f"Cadence chapter{suffix}",
         "icon": "mdi:book-open-page-variant-outline",
         "chapter_id": ch.get("id") if ch else None,
         "color": ch.get("color") if ch else None,
@@ -271,8 +284,8 @@ def build_entities(
         "template_id": None if day_detached else st.template_id,
     }
     return {
-        STATUS_ENTITY: (state, attrs),
-        CHAPTER_ENTITY: ((ch.get("name") or "none") if ch else "none", chapter_attrs),
+        status_entity: (state, attrs),
+        chapter_entity: ((ch.get("name") or "none") if ch else "none", chapter_attrs),
     }
 
 

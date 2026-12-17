@@ -1,0 +1,196 @@
+"""Several storylines, one engine each: every engine keeps to its own documents, keypad LEDs, lamps, entities and
+commands, and a site with only `main` behaves as before."""
+
+from __future__ import annotations
+
+import asyncio
+import time
+from datetime import datetime
+
+import pytest
+
+from cadence.config import Options
+from cadence.engine import lamp_runner
+from cadence.engine.engine import Engine
+from cadence.models import CadenceScene, LampColour, LampGroup, LampLevel, LampScene
+
+from .conftest import make_engine
+from .test_engine import TZ, _configure, _freeze  # main at 09:00 on 2026-09-22 is in Day, sunny
+
+CT = {"color_mode": "color_temp", "color_temp_kelvin": 2700}  # a tunable white lamp's colour attributes
+
+
+@pytest.fixture(autouse=True)
+def _quick_checks(monkeypatch):
+    monkeypatch.setattr(lamp_runner, "CHECK_AT", (0.05, 0.10, 0.15))
+    monkeypatch.setattr(lamp_runner, "FINAL_LOOK_S", 0.05)
+
+
+def _storyline(store, fake_ha, tmp_path, sid="exterior", *, connect=True) -> Engine:
+    """An engine for a second storyline with one template: a 00:00 chapter 'night' whose look is the Cadence
+    Scene 'x_night' (Home Assistant scene scene.x_night, LED switch.led_x_night). It also has a scene 'x_late'
+    (LED switch.led_x_late) that no chapter uses. Calling it again is a restart."""
+    if store.get("storyline", sid) is None:
+        store.put("storyline", sid, {"id": sid, "name": "Exterior"})
+    events: list[dict] = []
+    eng = Engine(fake_ha, store, Options(dry_run=False, data_dir=tmp_path), events.append, sid)  # type: ignore[arg-type]
+    eng.events = events  # type: ignore[attr-defined]
+    if not eng.templates():
+        for sid_, name in (("x_night", "Night"), ("x_late", "Late")):
+            links = [{"entity_id": f"scene.{sid_}", "led_entity": f"switch.led_{sid_}"}]
+            eng.store.put("scene", sid_, {"id": sid_, "name": name, "ha_scenes": links})
+            fake_ha.set(f"switch.led_{sid_}", "off")
+        night = {
+            "id": "night",
+            "name": "Night",
+            "start": {"kind": "clock", "time": "00:00"},
+            "variants": [{"key": "on", "label": "On", "scene_ids": ["x_night"]}],
+        }
+        eng.store.put("template", "x_day", {"id": "x_day", "name": "Exterior day", "chapters": [night]})
+        s = eng.settings()
+        s.default_template_id = "x_day"
+        s.auto_source = "always"
+        eng.save_settings(s)
+    if connect:
+        eng._on_connection(True)
+    return eng
+
+
+def _posted(fake_ha) -> dict:
+    return {eid: (state, attrs) for eid, state, attrs in getattr(fake_ha, "posted", [])}
+
+
+def _lamp_scene(eng: Engine, group_id: str, scene_id: str, lamp: str) -> None:
+    """Through the engine, as the lamp routes do: a group holding `lamp` and a lamp scene setting it to 60 %."""
+    eng.save_lamp_group(LampGroup(id=group_id, name=group_id, entities=[lamp]))
+    eng.save_lamp_scene(LampScene(id=scene_id, name=scene_id, tone=LampColour(kelvin=2700), levels={lamp: LampLevel(brightness=60)}))
+
+
+async def test_each_storyline_applies_its_own_look(engine, store, fake_ha, tmp_path):
+    ext = _storyline(store, fake_ha, tmp_path)
+    await engine.tick()
+    await ext.tick()
+    assert any("scene.x_night" in str(t) for d, sv, t, _ in fake_ha.calls if (d, sv) == ("scene", "turn_on"))
+    assert ext.applied["chapter_id"] == "night"
+    assert engine.applied is None or engine.applied["chapter_id"] != "night"
+    assert store.get("runtime:exterior", "state")["applied"]["chapter_id"] == "night"
+    assert (store.get("runtime", "state") or {}).get("applied") == engine.applied  # main's record is main's
+
+
+async def test_a_keypad_press_holds_only_its_own_storyline(engine, store, fake_ha, tmp_path):
+    _configure(engine, fake_ha)
+    ext = _storyline(store, fake_ha, tmp_path)
+    now = datetime(2026, 9, 22, 9, 0, tzinfo=TZ)
+    _freeze(engine, now)
+    _freeze(ext, now)
+    await engine.tick()
+    await ext.tick()
+    await fake_ha.fire("switch.led_day_sunny", "on")  # each storyline's own LED, inside its grace
+    await fake_ha.fire("switch.led_x_night", "on")
+    assert "switch.led_x_night" in ext.active_leds and "switch.led_x_night" not in engine.active_leds
+    assert not engine.hold.active and not ext.hold.active
+    for eng in (engine, ext):
+        for k in list(eng.expected_leds):
+            eng.expected_leds[k] = (eng.expected_leds[k][0], time.time() - 1)
+    await fake_ha.fire("switch.led_x_late", "on")  # someone presses the second storyline's other scene
+    assert ext.hold.active and not engine.hold.active
+    await fake_ha.fire("switch.led_evening", "on")  # and the building's Evening
+    assert engine.hold.active and "led_evening" in engine.hold.reason
+    assert "led_x_late" in ext.hold.reason
+
+
+async def test_a_lamp_belongs_to_its_storylines_engine(engine, store, fake_ha, tmp_path):
+    ext = _storyline(store, fake_ha, tmp_path)
+    fake_ha.lamp("light.x_porch")
+    # Through the engine, as the lamp routes do: ext gets lamp group 'x_lamps' holding light.x_porch, a lamp scene
+    # 'x_glow' that sets the group to 60 %, and its Cadence Scene x_night lists 'x_glow' in lamp_scene_ids.
+    _lamp_scene(ext, "x_lamps", "x_glow", "light.x_porch")
+    night = CadenceScene(**ext.store.get("scene", "x_night"))
+    night.lamp_scene_ids = ["x_glow"]
+    ext.store.put("scene", "x_night", night.model_dump())
+    assert [g.id for g in ext.lamp_groups()] == ["x_lamps"] and engine.lamp_groups() == []
+    assert "light.x_porch" in ext.lamps.watched() and "light.x_porch" not in engine.lamps.watched()
+    await engine.tick()
+    await ext.tick()
+    await ext.lamps.settle()  # the burst goes out in the background
+    assert fake_ha.is_on("light.x_porch")
+    # Once the lamp runner's checks are over (as tests/test_lamps_engine.py waits), someone dims it by hand:
+    await engine.lamps.settle()
+    await fake_ha.fire("light.x_porch", "on", **fake_ha.lamps["light.x_porch"], brightness=200, **CT)
+    assert "light.x_porch" in ext.lamps.by_hand and not engine.lamps.by_hand
+
+
+async def test_a_restart_restores_each_storyline_its_own_state(engine, store, fake_ha, tmp_path):
+    ext = _storyline(store, fake_ha, tmp_path)
+    await engine.tick()
+    await ext.tick()
+    assert ext.applied["chapter_id"] == "night"
+    ext.set_auto_override("off")
+    main2, ext2 = make_engine(store, fake_ha, tmp_path), _storyline(store, fake_ha, tmp_path)
+    assert ext2.auto_override == "off" and ext2.applied == ext.applied
+    assert main2.auto_override == "none" and main2.applied == engine.applied
+
+
+async def test_entities_are_named_for_the_storyline(engine, store, fake_ha, tmp_path):
+    ext = _storyline(store, fake_ha, tmp_path)
+    await engine.tick()
+    await ext.tick()
+    await asyncio.sleep(0.05)  # the publishers post in the background
+    posted = _posted(fake_ha)
+    assert posted["sensor.cadence_exterior_status"][1]["friendly_name"] == "Cadence (Exterior)"
+    assert posted["sensor.cadence_exterior_chapter"][1]["friendly_name"] == "Cadence chapter (Exterior)"
+    assert posted["sensor.cadence_status"][1]["friendly_name"] == "Cadence"
+    assert posted["sensor.cadence_chapter"][1]["friendly_name"] == "Cadence chapter"
+
+
+async def test_a_command_goes_to_the_storyline_it_names(engine, store, fake_ha, tmp_path):
+    ext = _storyline(store, fake_ha, tmp_path)
+    await fake_ha.emit_event("cadence_command", {"command": "auto", "mode": "off", "storyline": "exterior"})
+    await asyncio.gather(*engine._command_tasks, *ext._command_tasks)
+    assert ext.auto_override == "off" and engine.auto_override == "none"
+    await fake_ha.emit_event("cadence_command", {"command": "auto", "mode": "off"})
+    await asyncio.gather(*engine._command_tasks, *ext._command_tasks)
+    assert engine.auto_override == "off"
+
+
+async def test_a_command_for_an_unknown_storyline_is_answered_by_main(engine, store, fake_ha, tmp_path):
+    ext = _storyline(store, fake_ha, tmp_path)
+    await fake_ha.emit_event("cadence_command", {"command": "auto", "mode": "off", "storyline": "nowhere"})
+    await asyncio.gather(*engine._command_tasks, *ext._command_tasks)
+    assert engine.last_command["ok"] is False and "nowhere" in engine.last_command["message"]
+    assert engine.auto_override == "none" and ext.auto_override == "none" and ext.last_command is None
+
+
+async def test_the_mirror_keeps_every_storylines_lamp_scenes(engine, store, fake_ha, tmp_path):
+    ext = _storyline(store, fake_ha, tmp_path)
+    # main has lamp group 'm_lamps' and lamp scene 'm_glow'; ext has 'x_lamps' and 'x_glow' (saved through each engine).
+    fake_ha.lamp("light.m_lamp")
+    fake_ha.lamp("light.x_porch")
+    _lamp_scene(engine, "m_lamps", "m_glow", "light.m_lamp")
+    _lamp_scene(ext, "x_lamps", "x_glow", "light.x_porch")
+    await engine.mirrored()
+    await ext.mirrored()
+    both = {"/config/scene/config/cadence_lamps_m_glow", "/config/scene/config/cadence_lamps_x_glow"}
+    engine._on_connection(True)
+    await engine.mirrored()
+    assert both <= set(fake_ha.scene_configs)
+    ext._on_connection(True)
+    await ext.mirrored()
+    assert both <= set(fake_ha.scene_configs)
+    ext.save_lamp_group(ext.lamp_groups()[0])  # a group save rewrites the scenes: all of them
+    await ext.mirrored()
+    assert both <= set(fake_ha.scene_configs)
+
+
+async def test_messages_say_which_storyline_they_are_for(engine, store, fake_ha, tmp_path):
+    ext = _storyline(store, fake_ha, tmp_path)
+    await engine.tick()
+    await ext.tick()
+    assert ext.events and all(m["storyline"] == "exterior" for m in ext.events)
+    assert engine.events and all("storyline" not in m for m in engine.events)
+
+
+async def test_shared_lines_are_written_once(engine, store, fake_ha, tmp_path):
+    _storyline(store, fake_ha, tmp_path)
+    connected = [row for row in store.recent_log(100) if row["message"].startswith("Connected to Home Assistant")]
+    assert len(connected) == 1 and "storyline" not in connected[0]
