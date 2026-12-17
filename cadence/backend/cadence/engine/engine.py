@@ -1393,12 +1393,17 @@ class Engine:
         tmpl, plan, chapters = self._resolve(day, s, with_music=True, live=True)
 
         # Senses
-        lux, lux_age = self._lux(s)
-        el = self._elevation()
-        self.sky_reading = self.sky.update(now, lux, lux_age, el, self._rising(now), configured=bool(s.sky.lux_entity))
-        if self.sky.dump() != self._sky_saved:  # a new level (the first pick too), armed bands, the sensor seen offline
-            self._persist_runtime()
-        self._sky_sensor(self.sky_reading, now)
+        if self.ha.connected.is_set():
+            lux, lux_age = self._lux(s)
+            el = self._elevation()
+            self.sky_reading = self.sky.update(now, lux, lux_age, el, self._rising(now), configured=bool(s.sky.lux_entity))
+            if self.sky.dump() != self._sky_saved:  # a new level (the first pick too), armed bands, the sensor seen offline
+                self._persist_runtime()
+            self._sky_sensor(self.sky_reading, now)
+        else:
+            # Home Assistant is not answering (at start-up, the first tick runs before it does): no states, or stale
+            # ones, are not the light sensor going offline. The level holds as it is until there is a reading.
+            self.sky_reading = self.sky.held("waiting for Home Assistant")
         asleep = self.ha.is_on(s.asleep_entity) if s.asleep_entity else None
         occupied, occupied_reason = (False, "none") if on_away else self._occupancy(day, s, plan)
 
@@ -1488,7 +1493,7 @@ class Engine:
             motion, motion_entity = self.away.state == "visit", self._sensor_label(s.away.sensor, s)
         else:
             motion, motion_entity = self._motion(s, chapter_obj)
-        ctx = {**self._sky_ctx(self.sky_reading.state), "motion": motion, "asleep": asleep, "occupied": occupied}
+        ctx = {**self._sky_ctx(self.sky.state), "motion": motion, "asleep": asleep, "occupied": occupied}
         variant = self.choose_variant(chapter_obj, current.forced_variant if current else None, ctx) if chapter_obj else None
 
         if presence and current and (presence.state != "in_use" or self._presence_hold_pending):

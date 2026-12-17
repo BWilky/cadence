@@ -28,8 +28,8 @@ class SkyReading:
     lux_age_s: float | None
     elevation: float | None
     reason: str
-    mode: Mode
-    sensor: Literal["live", "offline", "none"]  # none: no lux entity is set
+    mode: Mode | None  # None: held with no reading since a start-up
+    sensor: Literal["live", "offline", "none", "unknown"]  # none: no lux entity is set; unknown: not read (see held)
     changed_at: datetime | None = None
 
 
@@ -138,6 +138,26 @@ class SkyTracker:
             reason=reason,
             mode=mode,
             sensor=sensor,
+            changed_at=self.changed_at,
+        )
+
+    def held(self, reason: str) -> SkyReading | None:
+        """The level as it stands, with nothing read and nothing changed: for a moment with no readings to give, such
+        as Home Assistant not answering. None before a level has been picked."""
+        if self.level is None:
+            return None
+        lv = self.cfg.levels[self.level]
+        return SkyReading(
+            state=lv.key,
+            level=self.level,
+            name=lv.name,
+            lux=None,
+            smoothed=None,
+            lux_age_s=None,
+            elevation=None,
+            reason=reason,
+            mode=self.mode,
+            sensor="unknown",
             changed_at=self.changed_at,
         )
 

@@ -236,13 +236,15 @@ def fake_ha() -> FakeHA:
     return ha
 
 
-def make_engine(store: Store, fake_ha: FakeHA, tmp_path: Path) -> Engine:
-    """An engine on `store`, connected: what the `engine` fixture gives, and a restart when called again."""
+def make_engine(store: Store, fake_ha: FakeHA, tmp_path: Path, *, connect: bool = True) -> Engine:
+    """An engine on `store`, connected: what the `engine` fixture gives, and a restart when called again.
+    With `connect=False` Home Assistant has not answered yet, as at a real start-up."""
     opts = Options(dry_run=False, data_dir=tmp_path)
     events: list[dict] = []
     eng = Engine(fake_ha, store, opts, events.append)  # type: ignore[arg-type]
     eng.events = events  # type: ignore[attr-defined]
-    eng._on_connection(True)
+    if connect:
+        eng._on_connection(True)
     return eng
 
 

@@ -6,6 +6,7 @@ from datetime import datetime
 
 from cadence.engine.engine import KIND_RUNTIME, KIND_TEMPLATE
 from cadence.models import SkyLevel, Variant, VariantCondition
+from cadence.seed import load_seed
 from tests.conftest import make_engine
 from tests.test_engine import TZ, _configure, _freeze
 
@@ -71,6 +72,64 @@ async def test_restart_keeps_the_level_and_sends_nothing(store, fake_ha, tmp_pat
     _freeze(again, datetime(2026, 9, 22, 9, 1, tzinfo=TZ))
     await again.tick()
     assert again.sky.state == "sunny" and len(fake_ha.calls) == n  # one low reading, 15-minute median, restored level
+
+
+def _sky_lines(engine):
+    return [e["message"] for e in engine.store.recent_log() if e["kind"] == "sky"]
+
+
+async def test_a_tick_before_home_assistant_answers_keeps_the_restored_level(store, fake_ha, tmp_path, engine):
+    _configure(engine, fake_ha)
+    _light_dark_variants(engine)
+    fake_ha.set("sensor.lux", "5")
+    _freeze(engine, datetime(2026, 9, 22, 9, 0, tzinfo=TZ))
+    await engine.tick()
+    assert engine.sky.state == "dark" and engine.last_status.variant["key"] == "dim"
+    n = len(fake_ha.calls)
+    # A restart as it really happens: the engine ticks at once, before the websocket is up and with no states.
+    again = make_engine(store, fake_ha, tmp_path, connect=False)
+    _freeze(again, datetime(2026, 9, 22, 9, 1, tzinfo=TZ))
+    states, fake_ha.states = fake_ha.states, {}
+    fake_ha.connected.clear()
+    await again.tick()
+    assert again.sky.state == "dark" and again.last_status.sky["state"] == "dark"  # the status builds, on the held level
+    fake_ha.states = states
+    fake_ha.connected.set()
+    again._on_connection(True)
+    _freeze(again, datetime(2026, 9, 22, 9, 2, tzinfo=TZ))
+    await again.tick()
+    assert again.sky.state == "dark" and again.last_status.variant["key"] == "dim"
+    assert len(fake_ha.calls) == n
+    assert _sky_lines(again) == []
+    assert again.store.get(KIND_RUNTIME, "state")["sky"]["seen_offline"] is False
+
+
+async def test_home_assistant_dropping_is_not_the_light_sensor_going_offline(engine, fake_ha):
+    _configure(engine, fake_ha)
+    _freeze(engine, datetime(2026, 9, 22, 9, 0, tzinfo=TZ))
+    await engine.tick()  # sunny
+    states, fake_ha.states = fake_ha.states, {}
+    fake_ha.connected.clear()
+    for minute in (5, 10):
+        _freeze(engine, datetime(2026, 9, 22, 9, minute, tzinfo=TZ))
+        await engine.tick()
+        assert engine.last_status.sky["state"] == "sunny"
+    fake_ha.states = states
+    fake_ha.connected.set()
+    _freeze(engine, datetime(2026, 9, 22, 9, 15, tzinfo=TZ))
+    await engine.tick()
+    assert engine.sky.state == "sunny" and not engine.sky.seen_offline
+    assert _sky_lines(engine) == []
+    assert not [e for e in engine.journal.events if e["type"] == "sensor"]
+
+
+async def test_a_first_start_before_home_assistant_answers_has_no_level_yet(store, fake_ha, tmp_path):
+    load_seed(store, "starter")
+    eng = make_engine(store, fake_ha, tmp_path, connect=False)
+    fake_ha.connected.clear()
+    _freeze(eng, datetime(2026, 9, 22, 9, 0, tzinfo=TZ))
+    await eng.tick()
+    assert eng.sky.state is None and eng.last_status.sky["state"] is None
 
 
 async def test_a_level_change_is_saved(engine, fake_ha):
