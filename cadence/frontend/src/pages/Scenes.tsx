@@ -2,7 +2,7 @@ import { mdiClose, mdiLampOutline, mdiLightbulbGroupOutline, mdiMusicNote, mdiPa
 import { useEffect, useRef, useState } from "react";
 import { api, lampsApi, slug } from "../api";
 import { MusicRow } from "../components/MusicRow";
-import { Btn, COLORS, Chip, ColorDots, Confirm, EntityPicker, Field, Fold, Icon, IconBtn, NumberInput, Page, Section, Slider, loadEntities, toast, useEntities } from "../components/ui";
+import { Btn, COLORS, Chip, ColorPicker, Confirm, EntityPicker, Field, Fold, Icon, IconBtn, NumberInput, Page, Section, Slider, loadEntities, toast, useEntities } from "../components/ui";
 import type { CadenceScene, HAAction, LampScene, MusicAction, MusicKind, SceneLink, Settings } from "../types";
 
 export function Scenes() {
@@ -167,7 +167,7 @@ function SceneEditor(props: { scene: CadenceScene; settings: Settings; lampScene
           <Chip sm className="mono">
             {s.id}
           </Chip>
-          <ColorDots value={s.color} onChange={(col) => setS({ ...s, color: col })} />
+          <ColorPicker value={s.color} onChange={(col) => setS({ ...s, color: col })} />
         </div>
         <textarea className="textarea w-full" value={s.description} onChange={(e) => setS({ ...s, description: e.target.value })} placeholder="What does this look like, when is it used?" />
       </Section>

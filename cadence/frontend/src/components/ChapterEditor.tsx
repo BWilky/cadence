@@ -4,7 +4,7 @@ import { slug } from "../api";
 import type { CadenceScene, Chapter, SkyState, Variant } from "../types";
 import { SensorRef } from "./SensorRef";
 import { StartEditor } from "./StartEditor";
-import { Chip, ColorDots, Confirm, EntityPicker, Field, Fold, Icon, IconBtn, NumberInput, Toggle } from "./ui";
+import { Chip, ColorPicker, Confirm, EntityPicker, Field, Fold, Icon, IconBtn, NumberInput, Toggle } from "./ui";
 
 export function ChapterEditor({ chapter: c, scenes, onChange }: { chapter: Chapter; scenes: CadenceScene[]; onChange: (p: Partial<Chapter>) => void }) {
   const [moreOpen, setMoreOpen] = useState(false);
@@ -25,7 +25,7 @@ export function ChapterEditor({ chapter: c, scenes, onChange }: { chapter: Chapt
           <input type="text" className="input sm w-full" value={c.name} onChange={(e) => onChange({ name: e.target.value })} />
         </Field>
         <Field label="Colour">
-          <ColorDots value={c.color} onChange={(col) => onChange({ color: col })} />
+          <ColorPicker value={c.color} onChange={(col) => onChange({ color: col })} />
         </Field>
         <Field label="Fade (min)">
           <NumberInput value={c.fade_minutes} onChange={(v) => onChange({ fade_minutes: v ?? 0 })} step={1} min={0} width={80} />

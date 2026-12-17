@@ -532,12 +532,106 @@ export function chapterVars(c: string | null | undefined): React.CSSProperties {
 
 export const COLORS = ["#3a4a7a", "#e8b45a", "#f0c86a", "#7fb1d6", "#9cc9a0", "#e89a5a", "#c4706e", "#9a6ab8", "#6ed3c6", "#8a9bb0", "#2a3350"];
 
-export function ColorDots({ value, onChange }: { value: string | null | undefined; onChange: (c: string) => void }) {
+/** A hex colour as typed, made into the `#rrggbb` form everything else expects; null when it is not one yet. */
+export function parseHex(text: string): string | null {
+  const t = text.trim().replace(/^#/, "").toLowerCase();
+  return /^[0-9a-f]{6}$/.test(t) ? "#" + t : null;
+}
+
+/** One dot showing the colour; pressing it opens the palette and a field for any other colour as hex. */
+export function ColorPicker({ value, onChange, label }: { value: string | null | undefined; onChange: (c: string) => void; label?: string }) {
+  const [open, setOpen] = useState(false);
+  const [text, setText] = useState("");
+  const [fromRight, setFromRight] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  const current = parseHex(value ?? "");
+  const custom = current != null && !COLORS.includes(current);
+  useEffect(() => {
+    if (!open) return;
+    const out = (ev: MouseEvent) => {
+      if (!ref.current?.contains(ev.target as Node)) setOpen(false);
+    };
+    const key = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("mousedown", out);
+    document.addEventListener("keydown", key);
+    return () => {
+      document.removeEventListener("mousedown", out);
+      document.removeEventListener("keydown", key);
+    };
+  }, [open]);
+  const typed = parseHex(text);
   return (
-    <div className="flex flex-wrap items-center gap-1.5">
-      {COLORS.map((col) => (
-        <button key={col} type="button" className={"color-dot" + (value === col ? " on" : "")} style={{ background: col }} onClick={() => onChange(col)} aria-label={col} aria-pressed={value === col} />
-      ))}
+    <div className="relative" ref={ref}>
+      <button
+        type="button"
+        className={"color-pick" + (open ? " on" : "")}
+        aria-label={label ?? "Colour"}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        title={current ?? "No colour"}
+        onClick={() => {
+          setText(current ?? "");
+          // near the right edge the palette opens leftwards, so it never runs off the page
+          const left = ref.current?.getBoundingClientRect().left ?? 0;
+          setFromRight(left + 230 > window.innerWidth);
+          setOpen((o) => !o);
+        }}
+      >
+        <span className={"color-dot" + (current ? "" : " none")} style={current ? { background: current } : undefined} />
+        <Icon path={mdiChevronDown} />
+      </button>
+      {open ? (
+        <div className={"menu color-menu absolute top-full z-50 mt-1 " + (fromRight ? "right-0" : "left-0")} role="dialog" aria-label={label ?? "Colour"}>
+          <div className="color-grid">
+            {COLORS.map((col) => (
+              <button
+                key={col}
+                type="button"
+                className={"color-dot" + (current === col ? " on" : "")}
+                style={{ background: col }}
+                aria-label={col}
+                aria-pressed={current === col}
+                onClick={() => {
+                  onChange(col);
+                  setOpen(false);
+                }}
+              />
+            ))}
+          </div>
+          <div className="menu-sep" />
+          <label className="color-hex">
+            <span>Custom</span>
+            <input
+              type="color"
+              aria-label="Pick a custom colour"
+              value={typed ?? current ?? "#7fb1d6"}
+              onChange={(e) => {
+                setText(e.target.value);
+                onChange(e.target.value);
+              }}
+            />
+            <input
+              type="text"
+              className={"input sm mono" + (text.trim() && !typed ? " bad" : "") + (custom ? " on" : "")}
+              aria-label="Custom colour as hex"
+              placeholder="#rrggbb"
+              spellCheck={false}
+              maxLength={7}
+              value={text}
+              onChange={(e) => {
+                setText(e.target.value);
+                const hex = parseHex(e.target.value);
+                if (hex) onChange(hex);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && typed) setOpen(false);
+              }}
+            />
+          </label>
+        </div>
+      ) : null}
     </div>
   );
 }

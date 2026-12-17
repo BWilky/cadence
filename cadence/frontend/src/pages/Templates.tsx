@@ -5,7 +5,7 @@ import { ChapterEditor } from "../components/ChapterEditor";
 import { PresenceEditor, presenceProblem } from "../components/Presence";
 import { RuleEditor, describeCondition, emptyRule } from "../components/RuleEditor";
 import { defaultStart } from "../components/StartEditor";
-import { Btn, COLORS, Chip, ColorDots, Confirm, Fold, Icon, IconBtn, Page, Section, toast } from "../components/ui";
+import { Btn, COLORS, Chip, ColorPicker, Confirm, Fold, Icon, IconBtn, Page, Section, toast } from "../components/ui";
 import type { CadenceScene, Chapter, Settings, Template, TemplateRule } from "../types";
 
 export function Templates() {
@@ -261,7 +261,7 @@ function TemplateEditor(props: { template: Template; scenes: CadenceScene[]; set
         <textarea className="textarea w-full" value={t.description} onChange={(e) => setT({ ...t, description: e.target.value })} placeholder="What kind of day is this?" />
         <div className="inline-text">
           <span>Colour in the planner</span>
-          <ColorDots value={t.color} onChange={(c) => setT({ ...t, color: c })} />
+          <ColorPicker value={t.color} onChange={(c) => setT({ ...t, color: c })} />
         </div>
       </Section>
 

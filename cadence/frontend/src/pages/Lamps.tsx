@@ -3,7 +3,7 @@ import { Fragment, useEffect, useRef, useState } from "react";
 import { ApiError, api, lampsApi, slug } from "../api";
 import { LampReview } from "../components/LampReview";
 import { COLOUR_HELP, ColourInput, LampRow, dimmable, levelText } from "../components/LampRow";
-import { Btn, COLORS, Chip, ColorDots, Confirm, Dialog, EntityPicker, Field, IconBtn, NumberInput, Page, Section, Segmented, Slider, Toggle, toast, toneTrack } from "../components/ui";
+import { Btn, COLORS, Chip, ColorPicker, Confirm, Dialog, EntityPicker, Field, IconBtn, NumberInput, Page, Section, Segmented, Slider, Toggle, toast, toneTrack } from "../components/ui";
 import type { CadenceScene, LampColour, LampDiff, LampGroup, LampLevel, LampLive, LampScene } from "../types";
 
 type Selection = { kind: "scene" | "group"; id: string } | null;
@@ -496,7 +496,7 @@ function LampSceneEditor(props: {
               Not saved
             </Chip>
           ) : null}
-          <ColorDots value={d.color} onChange={(col) => setD({ ...d, color: col })} />
+          <ColorPicker value={d.color} onChange={(col) => setD({ ...d, color: col })} />
         </div>
         <textarea className="textarea w-full" value={d.description} onChange={(e) => setD({ ...d, description: e.target.value })} placeholder="What does this look like, when is it used?" />
         <div className="fields">
