@@ -207,10 +207,13 @@ not apply at dawn and dusk.
 **Change with the sky.** Each band has a setting for dawn and dusk. *Change when it is reached*
 changes the look at the top of the band going up and at the bottom going down, as in the day.
 *Change with the sky* is for the long slow changes of light at dawn and dusk. In this version the
-look changes once, half-way through the band (Cloudy at about 30 lux, half-way between 10 and 90 on
-the lux scale), and in one direction only. Sliding smoothly between two looks comes with Lutron
-Scene Fade 0.2. A band that is half crossed when dawn ends is still crossed at its half-way point
-later that day.
+look changes once, at the middle of the band, and in one direction only. For Cloudy (10 to 90) the
+middle is about 30 lux, and for Sunny (300 to 500) about 387 lux. The middle of a band is not the
+plain average: the eye judges light by ratio, so the middle is the number that is as many times
+above the bottom as the top is above it. For 10 to 90 that is 30, which is three times 10, and 90 is
+three times 30; the plain average, 50, would sit too near the top. Sliding smoothly between two
+looks comes with Lutron Scene Fade 0.2. A band that is half crossed when dawn ends is still crossed
+at its middle later that day.
 
 **Two quiet rules.** A new light level never moves the lights in these two cases. Nothing is lost:
 when the wait is over, the look comes up for whatever the level is then.
@@ -229,13 +232,19 @@ When a look is held back like this, the sky shows the level it is really in; the
 one that was chosen before.
 
 **If the light sensor goes offline.** If the sensor is unavailable, or its reading is older than
-**Stale after** minutes (in daylight; at night it reads zero and says nothing), Cadence follows
+**Stale after** minutes (counted only once the sun is above **Light by sun °**; below that, as at night, the sensor reads zero and says nothing), Cadence follows
 the sun instead: dark while the sun is low, and **Without a sensor use** (Cloudy to begin with)
 once it is up. The sun alone never goes brighter than that level and never takes a brighter level
 down in daylight. Cadence writes "light sensor offline, following the sun" in the Activity log,
 and "light sensor back" when it returns, and journals both. When the sensor returns, Cadence waits
 until its readings cover **Judge the reading over** before it follows them again. With no lux
 sensor chosen at all, the sun does the work as well.
+
+**Light by sun ° (no sensor)** (3° to begin with) has two jobs. Without a sensor, Cadence goes from
+dark to **Without a sensor use** when the sun is half-way between **Dark below sun °** and this
+number: 0° with the first settings, the middle of -3° and 3°. In the evening it goes back to dark
+when the sun drops below that same point. And a reading that has not changed for **Stale after**
+minutes is only counted as stale when the sun is above this number.
 
 **Home Assistant not answering.** While Home Assistant is not answering (a restart, say), the light
 level is kept as it is. That is not treated as the light sensor going offline.

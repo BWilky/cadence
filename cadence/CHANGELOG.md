@@ -18,9 +18,10 @@
   the evening, so a low bright sun or a dark horizon does not send the lights back and forth. The
   sun decides when it is dawn or dusk (**Dark below sun °**, **Dawn and dusk end at sun °**).
 - **Change with the sky.** A band can be set to *Change with the sky* or *Change when it is
-  reached* at dawn and dusk. For now *Change with the sky* changes the look once, half-way through
-  the band; sliding between two looks comes with Lutron Scene Fade 0.2. A band left half-crossed at
-  the end of dawn is still crossed at its half-way point later that day.
+  reached* at dawn and dusk. For now *Change with the sky* changes the look once, at the middle of
+  the band (about 30 lux for Cloudy's 10 to 90, about 387 for Sunny's 300 to 500); sliding between
+  two looks comes with Lutron Scene Fade 0.2. A band left half-crossed at the end of dawn is still
+  crossed at its middle later that day.
 - **Two quiet rules.** A new level does not move the lights during a slow fade Cadence started on
   purpose (it follows as soon as the fade has landed), nor in the last **No change in the last
   (min) of a chapter** minutes (30, or the chapter's own fade if longer) before the next chapter,
@@ -35,7 +36,7 @@
   and this is not counted as the light sensor going offline. After a Cadence restart the saved level
   is kept, and the sensor is not followed again until its readings cover the judging time.
 - **Settings and the Now page.** **Settings → Sky** has the levels and every number above, and
-  shows the level, the mode and the sensor's state right now. A light level that a chapter still
+  shows the level, the reason for it and the mode right now, with a warning when the sensor is offline. A light level that a chapter still
   uses cannot be removed: the save is refused and names the chapters. The chapter editor and the
   Now page show levels by their names.
 - **`sensor.cadence_status`** gains `sky_mode` (`night`, `dawn`, `day` or `dusk`) and `sky_sensor`

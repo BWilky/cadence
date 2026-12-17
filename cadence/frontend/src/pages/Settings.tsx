@@ -449,7 +449,7 @@ function SkyLevelsEditor({ sky, onChange }: { sky: SkyConfig; onChange: (s: SkyC
               </Field>
               <Field
                 label="At dawn and dusk"
-                help={lv.slide ? "For now the look changes once, half-way through the band. Sliding between the two looks comes with Lutron Scene Fade 0.2." : undefined}
+                help={lv.slide ? `For now the look changes once, at the middle of the band${middle(lv)}. Sliding between the two looks comes with Lutron Scene Fade 0.2.` : undefined}
               >
                 <select className="select sm" value={lv.slide ? "slide" : "step"} onChange={(e) => setLevel(i, { slide: e.target.value === "slide" })}>
                   <option value="slide">Change with the sky</option>
@@ -468,6 +468,12 @@ function SkyLevelsEditor({ sky, onChange }: { sky: SkyConfig; onChange: (s: SkyC
       </div>
     </div>
   );
+}
+
+/** " (about N lux)" for a band's middle, worked out as the engine does (the geometric mean); empty while the band is incomplete. */
+function middle(lv: SkyLevel): string {
+  if (typeof lv.low !== "number" || typeof lv.high !== "number" || !(lv.low > 0) || !(lv.high > 0)) return "";
+  return ` (about ${Math.round(Math.sqrt(lv.low * lv.high))} lux)`;
 }
 
 /** The "Right now" line: the level, why, the mode, and a sensor that is offline. Every part can be missing while Home Assistant is not answering. */
