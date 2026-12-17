@@ -5,18 +5,19 @@
 - **Lamp scenes.** Ordinary Home Assistant lights (Wi-Fi bulbs in floor and bookshelf lamps, say)
   can now be part of the looks. A new **Lamps** page holds lamp groups (a set of lamps and the
   lowest level they can dim to) and lamp scenes (a brightness per lamp, and a tone or colour where
-  the lamp can show it, with one tone for all lamps if you like). A Cadence scene gains **Lamp
-  scenes** (`lamp_scene_ids`), and its lamps then go wherever it is applied: chapter starts, variant
-  and template changes, Away, someone walking in, **Apply now**, **Test now**.
+  the lamp can show it, with one tone or colour for all lamps if you like). A Cadence scene gains
+  **Lamp scenes** (`lamp_scene_ids`), and its lamps then go wherever it is applied: chapter starts,
+  variant and template changes, Away, someone walking in, **Apply now**, **Test now**.
 - **Slow fades for lamps.** A fade of a minute or more moves the lamps in small steps over the same
   time as the Lutron lights, and carries on through a restart. Everything else (a shorter fade,
   someone walking in, a look applied by hand) is one burst, sent with the keypad scene, then
   checked at 3, 7 and 15 seconds: a lamp that is not there is sent its level again, and any still
   wrong after that is named in the Activity log. **Settings → Lighting fades** is now **Slow fades**
-  and covers lamps too.
-- **Lamps are left to people.** A lamp changed by hand stays as it is until the next look, without
-  holding the rest of the building. A lamp switched off at its own switch is sent its level when it
-  comes back.
+  and covers lamps too; the fade-off of *Run only when occupied* fades them whatever it says.
+- **Lamps are left to people.** A lamp changed by hand stays as it is until the next look. On its
+  own it does not hold the rest of the building, except on a day that runs only when occupied, in an
+  empty building or during the fade-off, where it starts a manual hold as a light does. A lamp
+  switched off at its own switch is sent its level when it comes back.
 - **Run only when occupied** fades the off scene's lamps off with the Lutron lights and brings them
   back with them. The building now counts as dark only when the off scene's LED is lit and none of
   the lamps that scene turns off is on, so a lamp switched on in an empty building counts as a light

@@ -196,7 +196,9 @@ levels and the keypad LED lights.
   scene.
 - A fade in progress is lost if Home Assistant restarts. Cadence applies the chapter again at the
   next variant change or chapter start.
-- **Settings → Slow fades** turns this off, and the slow fades of lamps with it (see *Lamps*).
+- **Settings → Slow fades** turns this off, and the slow fades of lamps with it (see *Lamps*). The
+  fade-off of *Run only when occupied* still fades the lamps over *Fade off over*, whatever this
+  setting is.
 
 ### Lamps
 
@@ -212,8 +214,8 @@ page.
   dim to. A lamp is in one group at most. A lamp in no group is left alone.
 - A **lamp scene** is a named set of levels, one for each lamp it holds: a brightness (0% is off)
   and, where the lamp can show it, a tone (how warm its white is, in kelvin) or a colour. A lamp
-  scene can set one **tone for all lamps**; every lamp follows it unless its row is set to its own
-  tone or colour. A lamp the lamp scene does not hold is left as it is.
+  scene can set one **tone or colour for all lamps**; every lamp follows it unless its row is set to
+  its own tone or colour. A lamp the lamp scene does not hold is left as it is.
 
 To bring lamps into a look: make a group under **Lamps → Groups** and add its lamps, make a lamp
 scene, then open a Cadence scene under **Scenes** and add the lamp scene under **Lamp scenes**. A
@@ -235,7 +237,8 @@ changed by hand under the last one.
   switched off at the end. At the end each lamp is sent its exact level and checked, as after a
   burst. A fade carries on from where it should be by then if Cadence restarts or loses Home
   Assistant for a while. A manual hold stops it where it is; turning auto mode off does not, as for
-  Lutron fades. With **Settings → Slow fades** off the lamps take their levels at once.
+  Lutron fades. With **Settings → Slow fades** off the lamps take their levels at once (the fade-off
+  of *Run only when occupied* is not affected: see below).
 - **Bursts, with a check.** Everything else arrives at once: someone walking into an empty building,
   a look applied by hand, a fade under a minute. Every lamp is sent its level at the same moment as
   the keypad scene, all together. Cadence then looks at each lamp 3, 7 and 15 seconds later and sends
@@ -254,8 +257,11 @@ has a short fade of its own, set in its maker's app, that can soften the jump.
 
 **Changed by hand.** Once a lamp has reached its level and the check is done with it, a lamp that
 changes (dimmed in the Home Assistant app, say) is left as it is until the next look. A lamp changed
-during a slow fade leaves the fade and the others carry on. This never starts a manual hold: the rest
-of the building carries on with the schedule. Cadence remembers these lamps through a restart.
+during a slow fade leaves the fade and the others carry on. On its own this does not start a manual
+hold: the rest of the building carries on with the schedule. The exception is a day that runs only
+when occupied, where a lamp switched on in an empty building, or changed by hand during the
+fade-off, starts one just as a light would (see *With Run only when occupied* below). Cadence
+remembers these lamps through a restart.
 
 **A lamp switched off at its own switch** shows as unavailable in Home Assistant, and Cadence sends it
 nothing. When it comes back:
@@ -272,7 +278,9 @@ nothing. When it comes back:
 **Test, Try it and preview.** **Test now** on a Cadence scene and **Try it** on a lamp scene send the
 lamps their levels as a burst, with the check. Lamps set by them, or by a preview, count as changed
 by hand, so the look leaves them as you set them until the next look. In a dry run nothing is sent to
-a lamp and nothing is marked; the Activity log says once per burst or fade what would have been sent.
+a lamp and nothing is marked. The Activity log gets one line per burst, with what would have been
+sent; one per slow fade, naming the lamps and how long it takes; and, for previews, one at most every
+minute however often a slider moves.
 
 **With *Run only when occupied*.**
 
@@ -281,16 +289,16 @@ a lamp and nothing is marked; the Activity log says once per burst or fade what 
   as off. A lamp the off scene leaves on (a night light) never counts, nor does a lamp in no lamp
   scene of the off scene.
 - **A lamp coming on in an empty building** (switched on, back after a power cut, a Try or a preview)
-  counts as a light switched on by hand: the building is in use, the rest of it stays dark, and the
-  usual timeout takes the lamp off again. If it is switched off first, with nobody on the sensors,
-  the building is empty again.
+  counts as a light switched on by hand: the building is in use, a manual hold leaves it as it is
+  and the rest of the building stays dark, and the usual timeout takes the lamp off again. If it is
+  switched off first, with nobody on the sensors, the building is empty again.
 - **The Lutron lights switched off while lamps are on** leave the building in use; once the sensors
   have been quiet for the timeout, the fade-off takes the lamps off.
-- **The fade-off** fades the off scene's lamps alongside the Lutron lights over *Fade off over*;
-  either fading is enough for the building to count as fading off. Movement during it brings the
-  lamps back with the lights. A lamp changed by hand during it stops it like a light does: that lamp
-  stays, and the others go back to where they were. At the end, lamps whose fade was lost are sent
-  their levels once more.
+- **The fade-off** fades the off scene's lamps alongside the Lutron lights over *Fade off over*,
+  whatever **Settings → Slow fades** says; either fading is enough for the building to count as
+  fading off. Movement during it brings the lamps back with the lights. A lamp changed by hand during
+  it stops it like a light does: that lamp stays, the others go back to where they were, and a manual
+  hold begins. At the end, lamps whose fade was lost are sent their levels once more.
 
 **Lamp scenes in Home Assistant.** Each lamp scene is also a Home Assistant scene, named
 "Lamps: *lamp scene name*", holding each of its lamps at its level, with the tone, the lowest level
@@ -352,8 +360,9 @@ keypad scene starts a manual hold as a press on the keypad would, and the lamps 
 - **Try it** sends the lamp scene as it stands in the editor, saved or not.
 - **Preview on the lamps while I edit** (off by default) sends each change to its lamp as you make
   it, so the room shows what you are setting.
-- Only lamps in a group can be previewed or tried. Levels held for a lamp in no group are listed
-  under *Not in a group*, with a button to remove them; Cadence ignores them.
+- Levels held for a lamp in no group are listed under *Not in a group*, with a button to remove
+  them; a look ignores them. While a lamp scene holds any, **Try it** sends nothing at all and says
+  which lamp is in no group: remove the level, or put the lamp in a group, first.
 - Saving a lamp scene the current look uses does not move the lamps. They take the new levels at the
   next look, or with **Try it**.
 - **Used by** lists the Cadence scenes that include the lamp scene.
