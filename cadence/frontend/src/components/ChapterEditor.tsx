@@ -74,7 +74,7 @@ export function ChapterEditor({ chapter: c, scenes, onChange }: { chapter: Chapt
           </Field>
         </div>
         <Toggle icon={mdiSwapHorizontal} checked={c.reevaluate} onChange={(v) => onChange({ reevaluate: v })} label="Switch variant mid-chapter" help="When the sky or motion changes during this chapter, move to the matching variant. Off = only evaluate on entry." />
-        <Toggle icon={mdiMusicNote} checked={c.music_only_on_entry} onChange={(v) => onChange({ music_only_on_entry: v })} label="Start/stop music only when entering the chapter" help="Variant swaps still run volume, mute and source changes, but won't restart a playlist." />
+        <Toggle icon={mdiMusicNote} checked={c.music_only_on_entry} onChange={(v) => onChange({ music_only_on_entry: v })} label="Start/stop music only when entering the chapter" help="A look change inside the chapter still runs volume, mute and source changes, but won't start a playlist again or fade a zone up from zero again." />
         <Toggle icon={mdiPower} tone={c.enabled ? "ok" : undefined} color="ok" checked={c.enabled} onChange={(v) => onChange({ enabled: v })} label="Chapter enabled" />
       </Fold>
 

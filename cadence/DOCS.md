@@ -99,7 +99,9 @@ level, and the fallback variant takes every other level, so a building with only
 light look sees no change. Add looks for the levels in between whenever you like.
 
 If **Switch variant mid-chapter** is on, a change of light level or motion swaps the variant while
-the chapter runs (playlist starts are skipped on swaps unless you turn that off). Near the end of a
+the chapter runs. The music carries on through such a change: playlist starts, pauses, stops and
+fades from zero are skipped, unless you turn off **Start/stop music only when entering the chapter**.
+Set volume, mute, source and fades from the current level still run. Near the end of a
 chapter, and during a slow fade, a change of light level waits (see *Sky* below).
 
 ### Templates, rules and refining a day
@@ -171,8 +173,9 @@ chapter that changes the music.
   and plays the chosen context on a Spotify Connect device (or the active one), optionally
   shuffled. Set the SpotifyPlus player under **Settings → Music** or let Cadence detect it.
 - **Fade volume** ramps a player to a percent over N minutes, starting from the current level or
-  from zero. **Set volume**, **Mute**, **Unmute** and **Select source** cover the Bose CSP zones;
-  **Add music** in the scene editor can add an action for every zone at once.
+  from zero. A fade from zero is how music comes in: it runs when the chapter is entered, and not
+  again when only the look changes. **Set volume**, **Mute**, **Unmute** and **Select source** cover
+  the Bose CSP zones; **Add music** in the scene editor can add an action for every zone at once.
 
 ### Sky
 
@@ -693,7 +696,8 @@ variant Cadence applied (or would apply, while auto mode is off or the building 
 the other chapters, of the variant they are most likely to run.
 `failed` appears on today's row of the chapter that ran the action, once it has run, and goes
 when that action works on a later try: the chapter is applied again, or changes variant (which
-runs zone actions again, and playlist starts only on chapters set to restart music then). It says
+runs zone actions again, and playlist starts and fades from zero only on chapters set to restart
+music then). It says
 Home Assistant refused the call; it cannot tell whether a call that was accepted is audible. A
 playlist is reported on whether it started, not on whether shuffle could be set. A fade is
 reported only on the jump to zero it may begin with, not on its steps. Nothing is reported in a

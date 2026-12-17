@@ -222,7 +222,7 @@ class Chapter(BaseModel):
     motion_entity: str | None = None  # override the global motion entity for this chapter
     motion_hold_minutes: float = 5  # how long "motion" stays true after the sensor clears
     reevaluate: bool = True  # switch variant mid-chapter when the sky/motion changes
-    music_only_on_entry: bool = True  # don't re-run playlist starts on a variant swap
+    music_only_on_entry: bool = True  # a look change inside the chapter skips starts, stops and fades from zero
 
 
 class TimeoutBand(BaseModel):

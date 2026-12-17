@@ -26,6 +26,16 @@ LUTRON_FADE_FINISHED = f"{LUTRON_FADE}_finished"
 LUTRON_FADE_RELEASED = f"{LUTRON_FADE}_released"
 MIN_LUTRON_FADE_S = 60.0  # anything shorter is left to the keypad button's own programmed fade
 LAND_MARGIN_S = 3.0
+START_STOP_KINDS = ("spotify_context", "play_playlist", "play", "pause", "stop")
+
+
+def starts_or_stops(m: MusicAction) -> bool:
+    """Whether a music action starts or stops what plays, as opposed to adjusting it.
+
+    These run when a chapter is entered. When only the look changes inside a chapter they are skipped
+    (unless the chapter restarts music then), so music that is playing carries on. A fade from zero
+    is one of them: it is how music comes in, and running it again would drop the zone to silence."""
+    return m.kind in START_STOP_KINDS or (m.kind == "volume_fade" and m.from_zero)
 
 
 @dataclass
@@ -100,7 +110,7 @@ class Executor:
         for extra in scene.extra_actions:
             await self.run_extra(extra)
         for i, m in enumerate([] if skip_music else scene.music):
-            if not entering_chapter and music_only_on_entry and m.kind in ("play_playlist", "play", "pause", "stop"):
+            if not entering_chapter and music_only_on_entry and starts_or_stops(m):
                 continue
             self.schedule_music(m, partial(on_music, f"{scene.id}#{i}") if on_music else None)
         return leds

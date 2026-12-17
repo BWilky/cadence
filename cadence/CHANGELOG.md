@@ -64,6 +64,14 @@
   and the fallback variant takes every other level, until you add looks for the levels in between.
   Two settings that 0.11 had (the hysteresis and the minimum dwell time) are replaced by the bands
   and **Stay at least**.
+- **Music carries on when the look changes.** A change of look inside a chapter no longer starts a
+  **Play on Spotify** action again, and no longer runs a **Fade volume** that starts from zero
+  (which dropped the zone to silence and faded it up again). Both now run only when the chapter is
+  entered, like playlist starts, pauses and stops already did. Set volume, mute, source and fades
+  from the current level still follow the look. A chapter with **Start/stop music only when
+  entering the chapter** turned off runs all of its music on every change, as before. This matters
+  for a chapter with music and **Switch variant mid-chapter** on, such as a morning chapter that
+  follows the daylight.
 
 ## 0.11.0
 
