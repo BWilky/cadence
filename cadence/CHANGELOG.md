@@ -1,5 +1,50 @@
 # Changelog
 
+## 0.12.0
+
+- **Looks follow the sky.** The building now has **light levels**: Dark, Cloudy and Sunny to begin
+  with, set under **Settings → Sky**, where you can rename them, change their numbers and add more
+  (a level between Cloudy and Sunny, say). A chapter's variants can pick any level. Where a level
+  begins and where it is fully reached are set per level, so a passing cloud no longer makes the
+  lights flap.
+- **Bands.** A level has a **Begins at** and a **Fully reached at**, in lux. Going brighter,
+  Cadence moves up once the light is past the top of the band; going dimmer, down once it is below
+  the bottom; in between the look stays. 0.11 thresholds are converted: Dark below 30 becomes a band
+  of 10 to 90, Sunny above 400 a band of 300 to 500. Nothing to do on upgrade.
+- **A smoothed reading.** The light is judged on its middle value over the last **Judge the reading
+  over** minutes (15), not on one reading, and a level is kept at least **Stay at least** minutes
+  (30) in the middle of the day.
+- **Dawn and dusk.** While the sun is low, the level moves one way only: up in the morning, down in
+  the evening, so a low bright sun or a dark horizon does not send the lights back and forth. The
+  sun decides when it is dawn or dusk (**Dark below sun °**, **Dawn and dusk end at sun °**).
+- **Change with the sky.** A band can be set to *Change with the sky* or *Change when it is
+  reached* at dawn and dusk. For now *Change with the sky* changes the look once, half-way through
+  the band; sliding between two looks comes with Lutron Scene Fade 0.2. A band left half-crossed at
+  the end of dawn is still crossed at its half-way point later that day.
+- **Two quiet rules.** A new level does not move the lights during a slow fade Cadence started on
+  purpose (it follows as soon as the fade has landed), nor in the last **No change in the last
+  (min) of a chapter** minutes (30, or the chapter's own fade if longer) before the next chapter,
+  which is about to change them anyway. A next chapter waiting on a sensor counts from its hard
+  start; with no hard start, or while a chapter is held past the next one's start, the rule does not
+  apply.
+- **The light sensor going offline.** Cadence follows the sun instead, never brighter than
+  **Without a sensor use** (Cloudy), writes "light sensor offline, following the sun" in the
+  Activity log, and "light sensor back" when it returns; it then waits until the readings cover the
+  judging time before following them again. Both are journaled as a `sensor` event (`which: sky`).
+- **Restarts and Home Assistant.** While Home Assistant is not answering, the level is kept as it is
+  and this is not counted as the light sensor going offline. After a Cadence restart the saved level
+  is kept, and the sensor is not followed again until its readings cover the judging time.
+- **Settings and the Now page.** **Settings → Sky** has the levels and every number above, and
+  shows the level, the mode and the sensor's state right now. A light level that a chapter still
+  uses cannot be removed: the save is refused and names the chapters. The chapter editor and the
+  Now page show levels by their names.
+- **`sensor.cadence_status`** gains `sky_mode` (`night`, `dawn`, `day` or `dusk`) and `sky_sensor`
+  (`live`, `offline`, `none` or `unknown`); `sky` is the key of the current level.
+- Existing templates keep working unchanged. A variant with *Light: dark* matches the first level,
+  and the fallback variant takes every other level, until you add looks for the levels in between.
+  Two settings that 0.11 had (the hysteresis and the minimum dwell time) are replaced by the bands
+  and **Stay at least**.
+
 ## 0.11.0
 
 - **Lamp scenes.** Ordinary Home Assistant lights (Wi-Fi bulbs in floor and bookshelf lamps, say)

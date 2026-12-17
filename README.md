@@ -2,7 +2,7 @@
 
 A Home Assistant add-on that gives a building a daily storyline: chapters through the day
 (Coffee Bar, Breakfast, Daytime, Daytime Meal, Default Evening, Late Night Crowd, Nightlight),
-each with variants chosen by sky (lux + sun), motion, sleep and occupancy. Chapters activate
+each with variants chosen by light level (lux + sun), motion, sleep and occupancy. Chapters activate
 Lutron RA2 phantom scenes, native Home Assistant scenes, lamp scenes (levels for ordinary Home
 Assistant lights such as Wi-Fi bulbs, with the same slow fades) and music (Bose CSP zones,
 SpotifyPlus, Sonos), track keypad LEDs to see fades finish and to notice hands-on changes, and show it all on a

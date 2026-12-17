@@ -2,7 +2,7 @@
 
 Cadence gives a building a daily storyline. The day is split into **chapters** (Coffee Bar,
 Breakfast, Daytime, Daytime Meal, Default Evening, Late Night Crowd, Nightlight…). Each chapter has
-**variants** picked by what is happening outside — sunny, cloudy or dark from a lux sensor and the
+**variants** picked by what is happening outside — a light level (dark, cloudy and sunny to begin with) from a lux sensor and the
 sun's elevation, motion, whether the building is asleep, whether the day is occupied. A variant
 activates one or more **Cadence Scenes**, and each Cadence Scene fires RA2 phantom-button scenes,
 native Home Assistant scenes, **lamp scenes** (levels for ordinary Home Assistant lights, which
@@ -90,11 +90,17 @@ Cadence only changes what a chapter explicitly says. If Coffee Bar starts a play
 scenes carry no music actions, Breakfast changes the lights and leaves the music exactly as it is.
 
 Variants are checked top to bottom; the first whose conditions match wins. A variant with no
-conditions is the fallback. Conditions: sky ∈ {sunny, cloudy, dark}, light/dark, motion/quiet,
-occupied/vacant, asleep/awake.
+conditions is the fallback. Conditions: the **light level** (any of the levels set under
+**Settings → Sky**: Dark, Cloudy and Sunny to begin with), light/dark (*Light: dark* is the first
+level; *Light: light* is every other), motion/quiet, occupied/vacant, asleep/awake.
 
-If **Switch variant mid-chapter** is on, a change of sky or motion swaps the variant while the
-chapter runs (playlist starts are skipped on swaps unless you turn that off).
+Templates made before 0.12 keep working as they are. A variant with *Light: dark* matches the first
+level, and the fallback variant takes every other level, so a building with only a dark look and a
+light look sees no change. Add looks for the levels in between whenever you like.
+
+If **Switch variant mid-chapter** is on, a change of light level or motion swaps the variant while
+the chapter runs (playlist starts are skipped on swaps unless you turn that off). Near the end of a
+chapter, and during a slow fade, a change of light level waits (see *Sky* below).
 
 ### Templates, rules and refining a day
 
@@ -170,10 +176,75 @@ chapter that changes the music.
 
 ### Sky
 
-`dark` when the sun is below **Dark below sun °** *or* the lux reading is under **Dark below lux**.
-`sunny` above **Sunny above lux**, `cloudy` in between. Hysteresis widens each threshold so a
-passing cloud doesn't flap the lights, and a dwell time stops sunny↔cloudy changes faster than N
-minutes. If the lux sensor is stale or missing, the sun alone decides.
+Cadence picks each chapter's look from the **light level** outside. A light level is a name for how
+bright it is: **Dark**, **Cloudy** and **Sunny** to begin with. They are set under **Settings →
+Sky**, where you can rename them, change their numbers and add more (a *Bright overcast* between
+Cloudy and Sunny, say). The levels run dimmest first. The first is dark and has no numbers; every
+other level has a **band**.
+
+**Bands.** A level's band runs from **Begins at** to **Fully reached at**, in lux. The first
+settings are Cloudy 10 to 90 and Sunny 300 to 500. Going brighter, Cadence moves up to a level only
+once the light is past the top of its band, and going dimmer it moves down only once the light is
+below the bottom of the band. Between the two the look stays where it is, so a passing cloud does
+not make the lights flap. Buildings upgrading from 0.11 have their old thresholds turned into
+bands: Dark below 30 became a band of 10 to 90 for Cloudy, and Sunny above 400 a band of 300 to
+500 (a building with other thresholds gets bands around them).
+
+**The reading is smoothed.** Cadence does not react to one reading of the sensor. It uses the
+middle value of the readings over the last **Judge the reading over** minutes (15 to begin with),
+so a single bright flash or a shadow is ignored.
+
+**Staying put.** Once the light level has changed, it stays at least **Stay at least** minutes (30
+to begin with) before it changes again in the middle of the day.
+
+**Dawn and dusk.** The sun decides the time of day. Below **Dark below sun °** it is night and the
+level is the first one, whatever the sensor says. From there to **Dawn and dusk end at sun °** the
+sun is low, and Cadence moves the level one way only: up in the morning, down in the evening. This
+keeps a low, bright sun or a dark sky near the horizon from making the lights go back and forth.
+Above that elevation it is day, and bands work both ways as described above. The minimum stay does
+not apply at dawn and dusk.
+
+**Change with the sky.** Each band has a setting for dawn and dusk. *Change when it is reached*
+changes the look at the top of the band going up and at the bottom going down, as in the day.
+*Change with the sky* is for the long slow changes of light at dawn and dusk. In this version the
+look changes once, half-way through the band (Cloudy at about 30 lux, half-way between 10 and 90 on
+the lux scale), and in one direction only. Sliding smoothly between two looks comes with Lutron
+Scene Fade 0.2. A band that is half crossed when dawn ends is still crossed at its half-way point
+later that day.
+
+**Two quiet rules.** A new light level never moves the lights in these two cases. Nothing is lost:
+when the wait is over, the look comes up for whatever the level is then.
+
+- *During a slow fade.* While Cadence is fading the lights on purpose (a chapter's fade, a change of
+  template, the fade back from Away), the look stays as it is. When the fade has landed, the look
+  follows the level at once.
+- *Near the end of a chapter.* In the last **No change in the last (min) of a chapter** minutes
+  (30 to begin with), or the length of the chapter's own fade if that is longer, before the next
+  chapter starts, the look stays put, because the next chapter is about to change it anyway. A
+  next chapter that is waiting for a sensor counts from its hard start; with no hard start it is
+  not known when it begins, so the rule does not apply. The same goes for a chapter that is being
+  held past the next one's start.
+
+When a look is held back like this, the sky shows the level it is really in; the look is still the
+one that was chosen before.
+
+**If the light sensor goes offline.** If the sensor is unavailable, or its reading is older than
+**Stale after** minutes (in daylight; at night it reads zero and says nothing), Cadence follows
+the sun instead: dark while the sun is low, and **Without a sensor use** (Cloudy to begin with)
+once it is up. The sun alone never goes brighter than that level and never takes a brighter level
+down in daylight. Cadence writes "light sensor offline, following the sun" in the Activity log,
+and "light sensor back" when it returns, and journals both. When the sensor returns, Cadence waits
+until its readings cover **Judge the reading over** before it follows them again. With no lux
+sensor chosen at all, the sun does the work as well.
+
+**Home Assistant not answering.** While Home Assistant is not answering (a restart, say), the light
+level is kept as it is. That is not treated as the light sensor going offline.
+
+**After a Cadence restart.** The level is saved and kept. The sensor is not followed again until
+its readings cover **Judge the reading over**, so a restart changes nothing by itself.
+
+**Removing a level.** A light level that a chapter's variant still uses cannot be removed in
+Settings: the save is refused and names the chapters. Change those variants first.
 
 ### Slow fades for Lutron scenes
 
@@ -545,11 +616,20 @@ Cadence publishes two entities for it, and for your own automations:
 
 | Entity | State | Useful attributes |
 | --- | --- | --- |
-| `sensor.cadence_status` | `auto`, `hold`, `off` or `idle` | `auto_active`, `auto_reason`, `auto_override`, `chapter`, `variant`, `next`, `hold`, `timeline`, `auto_windows`, `dry_run`, `template`, `template_id`, `templates`, `day_detached`, `presence`, `away`, `last_command`, `events`, `events_dropped`, `transition`, `tomorrow` |
+| `sensor.cadence_status` | `auto`, `hold`, `off` or `idle` | `auto_active`, `auto_reason`, `auto_override`, `chapter`, `variant`, `next`, `hold`, `timeline`, `auto_windows`, `dry_run`, `template`, `template_id`, `templates`, `day_detached`, `presence`, `away`, `last_command`, `events`, `events_dropped`, `sky`, `sky_mode`, `sky_sensor`, `weather`, `transition`, `tomorrow` |
 | `sensor.cadence_chapter` | current chapter name, or `none` | `variant`, `since`, `next`, `next_at`, `template`, `template_id` |
 
 They are state-only entities: they are not in the entity registry, so they cannot be renamed,
 and they reappear as soon as Cadence reconnects after a Home Assistant restart.
+
+Three attributes say what the light level is (the smoothed reading and the live reading move every
+tick, so they are on the Now page and not in the entity):
+
+| Attribute | Meaning |
+| --- | --- |
+| `sky` | The light level now, by its key: `dark`, `cloudy` or `sunny` to begin with, or the key of any level you add. |
+| `sky_mode` (from 0.12.0) | `night`, `dawn`, `day` or `dusk`, from the sun. |
+| `sky_sensor` (from 0.12.0) | `live`, `offline`, `none` (no lux sensor chosen) or `unknown` (Home Assistant has not answered yet). |
 
 A `timeline` row whose chapter waits on a condition (asleep, motion, a sensor) has `pending: true` and, when
 the chapter has a latest start, `latest`: the time it starts whatever the condition says (it can be
@@ -646,7 +726,7 @@ The events:
 | `auto` | `on`, `why` | Auto mode went on (`true`) or off (`false`); `why` is the reason, as in `auto_reason`. |
 | `music_failed` | `entity_id`, `label`, `error` | Home Assistant refused one of a chapter's music actions (see `failed` above). |
 | `away` | `what`, `cause` | A step of an away period: `started` (the away lights), `visit` (someone is in; `cause` is what saw them), `returning` (fading back to the away lights) or `ended` (`cause` says why, such as `ended early` or `the period is over`). A period that begins with someone in starts with `visit`, without a `started`. |
-| `sensor` | `which`, `down` | The *Run only when occupied* sensor (`presence`) or the Away sensor (`away`) became unavailable (`down: true`) or came back (`down: false`). |
+| `sensor` | `which`, `down` | The *Run only when occupied* sensor (`presence`), the Away sensor (`away`) or the light sensor (`sky`, from 0.12.0) became unavailable (`down: true`) or came back (`down: false`). |
 
 `band` is the state the building is in once the event has happened, until the next event. Cadence
 stamps it within a few seconds, and an event is published only once it has its band. Nothing is
