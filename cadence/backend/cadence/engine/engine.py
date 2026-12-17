@@ -1522,6 +1522,7 @@ class Engine:
         # A look that is not on yet is not held: a new chapter, a template change, someone walking into an empty
         # building get the look for the sky as it is now.
         held: str | None = None
+        live_ctx = ctx
         applied = self.applied or {}
         if (
             chapter_obj
@@ -1529,14 +1530,21 @@ class Engine:
             and not swap_applies
             and not pickup
             and "sky" in applied  # (a look applied before light levels were remembered: not held)
+            and isinstance(applied["sky"], str)
+            and self.sky.cfg.index(applied["sky"]) is not None  # (a level since taken out of Settings: not held)
             and (applied.get("date"), applied.get("chapter_id")) == (src_iso, chapter_obj.id)
             and not (applied.get("noted") or applied.get("deferred"))
         ):
-            quiet = self._sky_quiet(now, chapter_obj, nxt, s)
-            if quiet:
+            held = self._sky_quiet(now, chapter_obj, nxt, s)
+            if held:
                 ctx = {**ctx, **self._sky_ctx(applied["sky"])}
-                held = quiet if applied["sky"] != self.sky.state else None
         variant = self.choose_variant(chapter_obj, current.forced_variant if current else None, ctx) if chapter_obj else None
+        if held and chapter_obj:
+            # Now says "holding" only when it changes something people would see: the live level would choose another
+            # look, and the building's lights are on (run only when occupied keeps them off while it is empty).
+            live = self.choose_variant(chapter_obj, current.forced_variant if current else None, live_ctx)
+            if (live.key if live else None) == (variant.key if variant else None) or (presence is not None and presence.state != "in_use"):
+                held = None
 
         if presence and current and (presence.state != "in_use" or self._presence_hold_pending):
             # Nothing is sent to an empty building, and lights someone set by hand are theirs: the chapter

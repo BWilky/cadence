@@ -5,11 +5,11 @@ from __future__ import annotations
 from datetime import datetime
 
 from cadence.engine.engine import KIND_PLAN, KIND_SCENE, KIND_TEMPLATE
-from cadence.models import AwayRuntime, CadenceScene, ChapterHold, ChapterStart, DayPlan, SceneLink
+from cadence.models import AwayRuntime, CadenceScene, ChapterHold, ChapterStart, DayPlan, SceneLink, SkyLevel
 from tests.test_engine import TZ, _configure, _freeze
 from tests.test_presence import SENSOR
 from tests.test_presence import _setup as _presence_setup
-from tests.test_sky_engine import quick
+from tests.test_sky_engine import _light_dark_variants, quick
 
 LIGHTS = ["light.bar", "light.lounge"]
 
@@ -99,8 +99,9 @@ async def test_motion_is_never_held_back(engine, fake_ha):
     await _at(engine, 6, 0)  # Nightlight, nobody about; Coffee Bar starts at 06:46
     assert _press("scene.nightlight_quiet") in fake_ha.calls
     fake_ha.set("sensor.lux", "100")
-    await _at(engine, 6, 30)
-    assert engine.last_status.sky["held"] == "chapter_end"
+    await _at(engine, 6, 30)  # sixteen minutes before Coffee Bar: the sky is quiet
+    # Nightlight's looks do not depend on the light level, so nothing is said to be held.
+    assert engine.sky.state == "cloudy" and engine.last_status.sky["held"] is None
     n = len(fake_ha.calls)
     fake_ha.set("binary_sensor.motion", "on")
     await _at(engine, 6, 36)
@@ -210,3 +211,49 @@ async def test_an_armed_next_chapter_with_no_hard_start_does_not_quiet_the_sky(e
     await _at(engine, 11, 20)  # armed since 11:00; when it starts is unknown
     assert fake_ha.calls[n:] == [_press("scene.day_cloudy")]
     assert engine.last_status.sky["held"] is None
+
+
+async def test_a_level_taken_out_of_settings_is_not_held(engine, fake_ha):
+    """The applied look's level is replaced in Settings in the last half hour of a chapter whose looks have no
+    fallback: the look follows the level the sky is at now, not the first look of the chapter."""
+    _configure(engine, fake_ha)
+    quick(engine)
+    _light_dark_variants(engine)
+    _link(engine, "evening_dark", "day_cloudy")
+    fake_ha.set("sensor.lux", "100")
+    await _at(engine, 11, 0)
+    assert engine.applied["sky"] == "cloudy" and engine.applied["variant_key"] == "bright"
+    n = len(fake_ha.calls)
+    s = engine.settings()
+    s.sky.levels = [SkyLevel(key="dark", name="Dark"), SkyLevel(key="overcast", name="Overcast", low=10, high=90, slide=True)]
+    s.sky.no_sensor_level = "overcast"
+    engine.save_settings(s)
+    await _at(engine, 11, 20)
+    assert engine.sky.state == "overcast" and fake_ha.calls[n:] == []
+    assert engine.last_status.variant["key"] == "bright" and engine.last_status.sky["held"] is None
+
+
+async def test_holding_is_not_said_when_both_levels_give_the_same_look(engine, fake_ha):
+    _configure(engine, fake_ha)
+    quick(engine)
+    _light_dark_variants(engine)  # Daytime has only a Dim look and a Bright one
+    await _at(engine, 11, 0)  # sunny: Bright
+    fake_ha.set("sensor.lux", "100")
+    await _at(engine, 11, 20)  # cloudy, inside the chapter's last half hour: Bright either way
+    st = engine.last_status
+    assert st.sky["state"] == "cloudy" and st.variant["key"] == "bright" and st.sky["held"] is None
+    fake_ha.set("sensor.lux", "5")
+    await _at(engine, 11, 25)  # dark would choose Dim: that is held back, and said
+    assert engine.last_status.sky["held"] == "chapter_end" and engine.last_status.variant["key"] == "bright"
+
+
+async def test_holding_is_not_said_while_the_building_is_empty(engine, fake_ha):
+    _presence_setup(engine, fake_ha, datetime(2026, 9, 22, 10, 0, tzinfo=TZ), led="off", sensor="on", lutron=False)
+    quick(engine)
+    await engine.tick()  # in use: Daytime, Sunny
+    await fake_ha.fire(SENSOR, "off")
+    await _at(engine, 11, 1)  # an hour quiet: lights off
+    assert engine.presence.state == "empty"
+    fake_ha.set("sensor.lux", "100")
+    await _at(engine, 11, 20)
+    assert engine.sky.state == "cloudy" and engine.last_status.sky["held"] is None
