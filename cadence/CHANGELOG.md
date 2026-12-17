@@ -7,8 +7,9 @@
 - **Underneath, Cadence can now run more than one storyline.** Each storyline is a parallel day with
   its own templates, scenes, lamp groups and plans, and its own status entities. Later versions will
   let you add one from the app. Until then there is only the one you already have.
-- **Activity lines from another storyline are marked** with its name, so they can be told apart. Your
-  own storyline's lines stay as they are.
+- **Activity lines remember which storyline wrote them.** A line from another storyline is saved with
+  that storyline's id; the Activity page does not show it yet. Your own storyline's lines stay as
+  they are.
 
 ## 0.13.0
 

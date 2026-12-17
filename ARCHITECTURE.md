@@ -2,7 +2,7 @@
 
 How the Cadence add-on works inside, for someone (a person or an agent) who has to change it and has not seen the code before. `cadence/DOCS.md` is the manual for people who use Cadence; this file is about the code.
 
-Written on 2026-12-17 against Cadence 0.13.0. Names of files, classes and functions are given so you can search for them; line numbers are left out because they drift. If you change how a part works, change its section here in the same commit.
+Written on 2026-12-17 against Cadence 0.14.0. Names of files, classes and functions are given so you can search for them; line numbers are left out because they drift. If you change how a part works, change its section here in the same commit.
 
 This repository is public. Keep the details of any one site (host names, addresses, dashboard names) out of this file.
 
@@ -39,7 +39,7 @@ Cadence does not hold the Lutron light levels. Those live in the keypad scenes o
 
 It also steps back when people take over. If someone presses a keypad or changes a lamp, Cadence holds off until the next chapter. It can leave an empty building dark and bring the look up when someone walks in, and it can run a separate Away template while the site is closed.
 
-A building can have more than one **storyline**: parallel days that run side by side, each with its own templates, scenes, plans and chapters. Everything described below is one storyline, `main`, which always exists. A site that has only `main` behaves as it did before storylines existed. Another storyline is added by writing a `storyline` document (section 6); the app has no page for that yet.
+A building can have more than one **storyline**: parallel days that run side by side, each with its own templates, scenes, plans and chapters. Everything described below is one storyline, `main`, which always exists. A site that has only `main` behaves as it did before storylines existed. Another storyline is added by writing a `storyline` document (section 6); the app has no page for that yet. Which storylines run is read from those documents at start, so adding, removing or fixing one needs a restart. A document that does not validate, or is stored under a key that is not its id, is not used and is named in the activity log.
 
 ## 2. Words
 
@@ -179,12 +179,14 @@ Each engine reads and writes through a view of the store (`storylines.py`, `Stor
 
 | Kind | What the view does |
 |---|---|
-| `scene`, `template`, `lamp_group`, `lamp_scene` | Lists and gets only documents whose `storyline_id` is the storyline's (no `storyline_id` means `main`). A save adds `storyline_id`. A save or delete of an id that belongs to another storyline is refused (`StorylineConflict`). |
+| `scene`, `template`, `lamp_group`, `lamp_scene` | Lists and gets only documents whose `storyline_id` is the storyline's (no `storyline_id` means `main`). A save adds `storyline_id`. A save over an id that belongs to another storyline is refused with `StorylineConflict` (the API answers 409). A delete of one deletes nothing and returns `False` (the API answers `{"deleted": false}`). |
 | `plan` | Kept under the kind `plan:<id>`, because plans are keyed by date. |
 | `runtime` | Kept under the kind `runtime:<id>`. |
 | `settings` | One flat view: the site's fields from `settings/main`, and the storyline's own fields (`STORYLINE_FIELDS`) from its `storyline` document. A save is split the same way. |
 | log | Rows carry the storyline's id in a `storyline` column. `main`'s rows leave it empty. |
 | everything else (`away`, `storyline`) | The plain store. |
+
+The kinds of document, and what each holds:
 
 | Kind | Id | Holds |
 |---|---|---|
@@ -517,7 +519,7 @@ State listeners are awaited inline in the WebSocket reader. A listener that wait
 
 When the connection drops, calls in flight fail with `HAError`, the engine is told, and the client retries with a delay that doubles up to 30 seconds.
 
-**What Cadence publishes** (`engine/publish.py`). Two state-only entities for each storyline, posted over REST. `main` has `sensor.cadence_status` and `sensor.cadence_chapter`. Another storyline has `sensor.cadence_<id>_status` and `sensor.cadence_<id>_chapter`, with friendly names "Cadence (<name>)" and "Cadence chapter (<name>)". The two below are `main`'s:
+**What Cadence publishes** (`engine/publish.py`). Two state-only entities for each storyline, posted over REST. `main` has `sensor.cadence_status` and `sensor.cadence_chapter`. Another storyline has `sensor.cadence_<id>_status` and `sensor.cadence_<id>_chapter`, with friendly names "Cadence (<name>)" and "Cadence chapter (<name>)", and the same attributes as `main`'s. The two below are `main`'s:
 
 - `sensor.cadence_status`: state `auto`, `hold`, `off` or `idle`, and attributes with everything a dashboard card needs (the chapter, the variant, the next chapter, today's timeline with music, hold, presence, Away, today's events, tomorrow, the last command's answer).
 - `sensor.cadence_chapter`: the chapter's name, with a few attributes.
@@ -646,7 +648,7 @@ These hold across the engine. Keep them when you add to it.
 - **Dry run is honoured in one place per sender**: `Executor.call_error` for scenes, music and extra calls, and the lamp runner's burst and fade.
 - **Only the tick applies the schedule.** Anything that wants the building to change (a template change, Away, a pickup) sets up state and lets the tick carry it out, so holds, presence and Away always agree.
 - **A storyline that fails does not stop another.** The site ticks each engine in its own `try`, and builds each one apart from the rest.
-- **An engine reads and writes only through its store view.** It never uses the plain store, so it cannot see or change another storyline's documents.
+- **An engine reads and writes its own documents only through its store view**, so it does not change another storyline's documents by mistake. It looks at the whole site only where it means to: the list of storylines (`storyline_ids`), to route and answer commands, and its own `storyline` document, to name itself; `_mirror_all`, which reads every storyline's lamp scenes and lamp groups; and `_mirror_one`, which checks whether another storyline holds a lamp scene's id before it removes that scene's mirror. The site's own kinds, `away` and `storyline`, pass through the view to the plain store, and there is one log for the site (the view adds the storyline's id to each row).
 - **An unavailable presence or Away sensor never switches lights off.** It stops a fade-off from starting; it does not count as "nobody here". (The keep-awake sensor is the other way round: unavailable counts as nobody, so it can never hold the lights on.)
 
 ## 18. Tests
@@ -667,7 +669,7 @@ ruff check . && pytest -q
 
 Time is not frozen by a library. A test sets `engine.now = lambda: when` and calls `await engine.tick()`. Code that reads `time.time()` directly (LED grace times, the motion memory, lamp fades) is not moved by that.
 
-Tests by area: `test_engine`, `test_schedule`, `test_rules`, `test_presence`, `test_away`, `test_sky*`, `test_lamps_*`, `test_lutron_fade`, `test_journal`, `test_activity`, `test_publish`, `test_template_command*`, `test_ha_client`, `test_ha_scenes`, `test_music_failed`, `test_chapter_music` (chapter music, music choices and the move out of scenes), `test_chapter_pace` (a chapter's own sky timing), `test_old_documents` (data saved by an earlier version still loads). API tests build a bare FastAPI app with the routers and no auth gate.
+Tests by area: `test_engine`, `test_schedule`, `test_rules`, `test_presence`, `test_away`, `test_sky*`, `test_lamps_*`, `test_lutron_fade`, `test_journal`, `test_activity`, `test_publish`, `test_template_command*`, `test_ha_client`, `test_ha_scenes`, `test_music_failed`, `test_chapter_music` (chapter music, music choices and the move out of scenes), `test_chapter_pace` (a chapter's own sky timing), `test_old_documents` (data saved by an earlier version still loads), `test_storyline_store` (one storyline's view of the store, and which `storyline` documents are used), `test_storylines` (two engines side by side: their looks, keypads, lamps, entities, commands and mirrored lamp scenes), `test_site` (building, ticking and stopping the engines), `test_storylines_api` (the `storyline` query parameter and the 409 for another storyline's id). API tests build a bare FastAPI app with the routers and no auth gate.
 
 The front end has no tests. `npm run typecheck` and `npm run build` are the checks.
 
@@ -682,7 +684,7 @@ The front end has no tests. `npm run typecheck` and `npm run build` are the chec
 
 | If you change | Also |
 |---|---|
-| The shape of `Settings` | Add a step to `migrate.py` and raise `CURRENT` (safe to run twice, never raises). Change the default of `Settings.schema_version`, the seeds, `types.ts`, and `DOCS.md`. |
+| The shape of `Settings` | Add a step to `migrate.py` and raise `CURRENT` (safe to run twice, never raises). Change the default of `Settings.schema_version`, the seeds, `types.ts`, and `DOCS.md`. A migration that touches a field in `STORYLINE_FIELDS` must also reach the `storyline` documents, which hold those fields for every storyline but `main`. A new `Settings` field is the site's, shared by every storyline, unless it is added to `STORYLINE_FIELDS`. |
 | Any model in `models.py` | `frontend/src/types.ts`. A stored document of the old shape must still load: give new fields defaults. A removed field needs no migration (unknown keys are ignored on load and dropped at the next save); add a case to `tests/test_old_documents.py`. |
 | What the engine must remember | Add it to `_persist_runtime` and load it in `Engine.__init__`. |
 | The attributes of `sensor.cadence_status` | The cards read them. Do not rename or remove one without a card release. Publish nothing that changes every tick. Keep the size under the limit. |
@@ -700,12 +702,12 @@ Use `Engine.now()` for anything about the schedule. It is in the building's time
 
 ## 21. Known quirks
 
-Found while writing this file, and true of 0.13.0. None is fixed yet.
+Found while writing this file, and true of 0.14.0. None is fixed yet.
 
 - **The reconnect delay to Home Assistant never goes back to 1 second.** It doubles on every drop up to 30 seconds and stays there (`HAClient._run`).
 - **`GET /api/status` can run a tick outside the engine's lock**, when no status exists yet.
 - **Deleting a Cadence Scene checks templates only.** A detached day's own chapters may still name it. The missing scene is then skipped when the look is applied.
-- **Storylines can only be added by writing a `storyline` document.** The app has no page for it yet.
+- **Storylines can only be added by writing a `storyline` document.** The app has no page for it yet. The documents are read at start, so a new one needs a restart. One that does not validate, or is stored under a key that is not its id, is not used and is named in the activity log.
 - **The Planner does not refresh from the WebSocket.** A day changed from a card or another browser shows after the next fetch.
 - **For about two seconds after a start, the status can name the wrong chapter**, because the clock is UTC until Home Assistant connects. Nothing is sent.
 - **The web UI loads its fonts from Google Fonts** (`index.html`).
