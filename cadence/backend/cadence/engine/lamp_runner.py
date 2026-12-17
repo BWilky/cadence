@@ -316,24 +316,33 @@ class LampRunner:
         return True
 
     def resume(self) -> None:
-        """After a start-up or a reconnect: carry on the fade from where its line is now, or land it if its end has
-        passed; and for RESUME_GRACE_S take no lamp coming back as changed by hand. With no event loop running
-        (the engine still starting) it only sets that up: the stepping starts at the next `ensure_stepping`."""
+        """After a start-up or a reconnect: carry on the fade from where its line is now; and for RESUME_GRACE_S take
+        no lamp coming back as changed by hand. A fade whose end has passed is landed by the engine's next tick (its
+        `ensure_stepping`), which comes after the tick has applied any look that changed meanwhile: that look then
+        takes the lamps instead. With no event loop running (the engine still starting) it only sets that up: the
+        stepping starts at the next `ensure_stepping`."""
         if self._shut:
             return
         self._resumed_at = self.clock()
         self._sent.clear()  # lamps may have missed commands while Home Assistant was away: each is sent the line afresh
         self._previous.clear()
-        self.ensure_stepping()
+        if self.fade is not None and self.clock() < self.fade.ends:
+            self.ensure_stepping()
+
+    def _connected(self) -> bool:
+        return self.ha.connected.is_set()
 
     def ensure_stepping(self) -> None:
         """Make sure a fade under way is stepping: start its loop, or land it if its end has passed (not in a dry run:
-        the plan waits, see `step`). Does nothing with no event loop running; the engine calls it every tick."""
+        the plan waits, see `step`). Does nothing with no event loop running, nor while Home Assistant is not
+        connected (the plan waits for it); the engine calls it every tick."""
         if self._shut or self.fade is None or (self._stepper is not None and not self._stepper.done()):
             return
         try:
             asyncio.get_running_loop()
         except RuntimeError:
+            return
+        if not self._connected():
             return
         if self.clock() >= self.fade.ends and not self.is_dry_run():
             self._land()
@@ -343,8 +352,11 @@ class LampRunner:
         task.add_done_callback(self._steppers.discard)
 
     async def _stepping(self, fade: LampFade) -> None:
-        """The fade's loop: a pass every STEP_EVERY_S until it ends. A pass that fails stops the fade where it is."""
+        """The fade's loop: a pass every STEP_EVERY_S until it ends. A pass that fails stops the fade where it is.
+        With Home Assistant gone the loop stops and the plan stays: `resume` or the engine's tick starts it again."""
         while self.fade is fade:
+            if not self._connected():
+                return
             try:
                 await self.step(self.clock())
             except Exception:  # noqa: BLE001 — a broken step must not loop on its error every second
@@ -360,9 +372,10 @@ class LampRunner:
         """One pass of the fade at `now` (epoch seconds): send, together, every lamp whose place on its line has moved
         a step since its last command, if that command is at least STEP_MIN_S old. Past the end, land the fade.
         In a dry run a pass sends nothing and the plan stays, so the line moves on with the clock; it is said once per
-        fade. When the dry run ends, the next pass sends each lamp where its line is then (or lands the fade)."""
+        fade. When the dry run ends, the next pass sends each lamp where its line is then (or lands the fade).
+        While Home Assistant is not connected a pass does nothing: the plan waits, to carry on or land once it is."""
         fade = self.fade
-        if fade is None or self._shut:
+        if fade is None or self._shut or not self._connected():
             return
         if self.is_dry_run():
             self._sent.clear()  # nothing goes out now: the first pass after the dry run sends every lamp its point

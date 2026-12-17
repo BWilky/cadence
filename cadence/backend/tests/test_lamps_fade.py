@@ -14,6 +14,7 @@ from cadence.engine.engine import KIND_RUNTIME, Engine
 from cadence.engine.lamp_runner import LampRunner
 from cadence.engine.lamps import LampTarget
 from cadence.models import LampColour
+from cadence.seed import load_seed
 
 from .test_engine import _freeze
 from .test_lamps_burst import _runner
@@ -238,8 +239,63 @@ async def test_a_fade_that_ended_while_stopped_lands_once(fake_ha):
     assert r2.fading
     r2.resume()
     await r2.settle()
+    assert r2.fade is not None and not _sent(fake_ha, "light.a")  # it waits for the tick, which may bring a new look
+    r2.ensure_stepping()  # the engine's tick
+    await r2.settle()
     assert _pct(fake_ha, "light.a") == 60 and r2.fade is None
     assert len(_sent(fake_ha, "light.a")) == 1
+
+
+async def test_a_fade_whose_end_passes_while_home_assistant_is_away_lands_when_it_is_back(fake_ha, monkeypatch):
+    monkeypatch.setattr(lamp_runner, "STEP_EVERY_S", 0.01)  # the fade's own loop, quickly
+    now = [1000.0]
+    r = _fading(fake_ha, now)
+    r.apply({"light.a": LampTarget(60, WARM)}, 1200)
+    now[0] = 1900.0
+    await asyncio.sleep(0.05)
+    await r.settle()
+    assert _pct(fake_ha, "light.a") == 45
+    # The connection drops: calls fail, and the lamps' last states stay as they were (none goes unavailable).
+    fake_ha.connected.clear()
+    fake_ha.failing[("light", "turn_on")] = "not connected"
+    now[0] = 2201.0  # the fade's end passes
+    await asyncio.sleep(0.05)
+    r.ensure_stepping()  # the engine's ticks go on meanwhile
+    await r.settle()
+    assert r.fade is not None and not r.logged  # nothing landed into the void, nothing named
+    fake_ha.connected.set()
+    del fake_ha.failing[("light", "turn_on")]
+    now[0] = 2230.0
+    r.resume()  # Home Assistant is back; no lamp reports, since none went unavailable
+    await asyncio.sleep(0.05)
+    await r.settle()
+    assert r.fade is not None and _pct(fake_ha, "light.a") == 45  # landed by the tick, after any new look
+    r.ensure_stepping()  # the engine's tick
+    await r.settle()
+    assert _pct(fake_ha, "light.a") == 60 and r.fade is None and not r.logged
+
+
+async def test_a_fade_sends_nothing_while_home_assistant_is_away_and_carries_on_when_it_is_back(fake_ha, monkeypatch):
+    monkeypatch.setattr(lamp_runner, "STEP_EVERY_S", 0.01)
+    now = [1000.0]
+    r = _fading(fake_ha, now)
+    r.apply({"light.a": LampTarget(60, WARM)}, 1200)
+    now[0] = 1900.0
+    await asyncio.sleep(0.05)
+    await r.settle()
+    n = len(_sent(fake_ha, "light.a"))
+    fake_ha.connected.clear()
+    now[0] = 2000.0  # the line has moved on to 50%
+    await asyncio.sleep(0.05)
+    r.ensure_stepping()  # a tick
+    await r.settle()
+    assert len(_sent(fake_ha, "light.a")) == n and _pct(fake_ha, "light.a") == 45
+    fake_ha.connected.set()
+    r.resume()
+    await asyncio.sleep(0.05)
+    await r.settle()
+    assert _pct(fake_ha, "light.a") == 50 and r.fade is not None  # from where the line is now
+    await _done(r)
 
 
 async def test_a_fade_resumed_with_no_loop_running_steps_once_one_is(fake_ha):
@@ -540,6 +596,70 @@ async def test_the_tick_carries_on_a_fade_resumed_at_start_up(restarted_mid_fade
     await engine.lamps.settle()
     assert _pct(fake_ha, "light.a") == 20  # half-way along its line
     await _done(engine.lamps)
+
+
+def _ended_while_stopped(store, applied_on: str, target: int) -> None:
+    """What a Cadence stopped in the last minutes of a 20-minute lamp fade saved (light.a fading up from off to
+    `target`, the look applied on `applied_on`); the fade has ended since."""
+    load_seed(store, "starter")
+    store.put(
+        KIND_RUNTIME,
+        "state",
+        {
+            "applied": {"date": applied_on, "chapter_id": "daytime_am", "variant_key": "sunny", "at": NINE.isoformat()},
+            "lamps": {
+                "targets": {"light.a": {"brightness": target, "colour": {"kelvin": 2700}}, "light.b": {"brightness": 0, "colour": {"kelvin": 2700}}},
+                "by_hand": [],
+                "fade": {"started": time.time() - 1500, "seconds": 1200, "starts": {"light.a": {"brightness": 0}}},
+            },
+        },
+    )
+
+
+async def _first_tick_before_the_connection(engine, fake_ha) -> None:
+    """As at a real start-up: the first tick runs before the websocket is up, with no states read yet. Then Home
+    Assistant answers. (With no sensors the sky is read as it was last: sunny here, so the variant stays.)"""
+    engine.sky.state = "sunny"
+    states, fake_ha.states = fake_ha.states, {}
+    fake_ha.connected.clear()
+    await engine.tick()
+    fake_ha.states = states
+    fake_ha.connected.set()
+
+
+async def test_a_fade_that_ended_while_stopped_lands_once_home_assistant_answers(store, fake_ha, tmp_path):
+    _ended_while_stopped(store, "2026-09-22", 40)  # the look of today's chapter: nothing new to apply
+    engine = Engine(fake_ha, store, Options(dry_run=False, data_dir=tmp_path), lambda e: None)  # type: ignore[arg-type]
+    _lamps(engine, fake_ha, fade=20)
+    fake_ha.lamp("light.a", "on", brightness=77, **CT)  # 30%: where the fade had it when Cadence stopped
+    _freeze(engine, NINE)
+    await _first_tick_before_the_connection(engine, fake_ha)
+    assert engine.lamps.fading and engine.store.get(KIND_RUNTIME, "state")["lamps"]["fade"] is not None
+    engine._on_connection(True)
+    await asyncio.sleep(0.01)
+    await engine.tick()
+    await engine.lamps.settle()
+    assert _pct(fake_ha, "light.a") == 40 and not engine.lamps.fading
+    assert len(_sent(fake_ha, "light.a")) == 1  # landed once
+    assert engine.store.get(KIND_RUNTIME, "state")["lamps"]["fade"] is None
+
+
+@pytest.mark.parametrize("tick_first", [False, True], ids=["connected_first", "tick_first"])
+async def test_a_new_look_at_start_up_supersedes_a_fade_that_ended_while_stopped(store, fake_ha, tmp_path, tick_first):
+    _ended_while_stopped(store, "2026-09-21", 80)  # yesterday's look: today's chapter is applied at the first tick
+    engine = Engine(fake_ha, store, Options(dry_run=False, data_dir=tmp_path), lambda e: None)  # type: ignore[arg-type]
+    _lamps(engine, fake_ha)  # today's look: light.a to 40%, as a burst
+    fake_ha.lamp("light.a", "on", brightness=153, **CT)  # 60%: where the old fade had it
+    _freeze(engine, NINE)
+    if tick_first:
+        await _first_tick_before_the_connection(engine, fake_ha)
+    engine._on_connection(True)
+    await asyncio.sleep(0.01)  # the engine wakes for its tick a moment after the connection is up
+    await engine.tick()
+    await engine.lamps.settle()
+    assert _pct(fake_ha, "light.a") == 40 and not engine.lamps.fading
+    assert [c[3] for c in _sent(fake_ha, "light.a")] == [{"brightness_pct": 40, "color_temp_kelvin": 2700}]  # never the old 80%
+    assert engine.store.get(KIND_RUNTIME, "state")["lamps"]["fade"] is None
 
 
 async def test_a_lamp_error_never_stops_the_rest_of_a_state_change(engine, fake_ha, monkeypatch, caplog):
