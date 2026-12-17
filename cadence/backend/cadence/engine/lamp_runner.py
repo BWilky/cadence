@@ -78,6 +78,33 @@ def _duration(seconds: float) -> str:
     return f"{seconds / 60:g} min" if seconds % 60 == 0 else f"{seconds:g} s"
 
 
+def _level_said(brightness: int | None, kelvin: int | None = None, hs: Iterable[float] | None = None) -> str:
+    """A level for the Activity log: "off", "40% at 2700 K", "40% at hue 30°, saturation 80%", or "on" (no brightness)."""
+    if brightness == 0:
+        return "off"
+    said = "on" if brightness is None else f"{brightness}%"
+    if kelvin is not None:
+        said += f" at {kelvin} K"
+    elif hs is not None:
+        hue, sat = hs
+        said += f" at hue {hue:g}°, saturation {sat:g}%"
+    return said
+
+
+def _command_said(cmd: tuple[str, dict]) -> str:
+    """What a command asks of a lamp, for the Activity log."""
+    service, data = cmd
+    if service == "turn_off":
+        return "off"
+    return _level_said(data.get("brightness_pct"), data.get("color_temp_kelvin"), data.get("hs_color"))
+
+
+def _live_said(live: LampLevel) -> str:
+    """What a lamp reports, for the Activity log."""
+    colour = live.colour
+    return _level_said(live.brightness, colour.kelvin if colour else None, colour.hs if colour else None)
+
+
 def _moved(last: tuple[str, dict], now: tuple[str, dict]) -> bool:
     """Has a lamp's place on the line moved a whole step since the command it was last sent (or its start)?"""
     (was, before), (service, data) = last, now
@@ -591,6 +618,7 @@ class LampRunner:
         self.by_hand.add(entity_id)
         self.owed.discard(entity_id)
         self.on_change()
+        self._say_by_hand(entity_id, command(target, caps), live)
         return "by_hand"
 
     def _fade_report(self, entity_id: str, live: LampLevel | None, came_back: bool, new: dict | None) -> str | None:
@@ -621,7 +649,16 @@ class LampRunner:
         self.by_hand.add(entity_id)
         self.owed.discard(entity_id)
         self.on_change()
+        self._say_by_hand(entity_id, sent.command, live)
         return "by_hand"
+
+    def _say_by_hand(self, entity_id: str, sent: tuple[str, dict], live: LampLevel) -> None:
+        """A lamp's report made it count as changed by hand: say so, with what Cadence sent it and what it reports.
+        (Lamps a Test, a Try, a preview or an activated scene set are not said here: that was someone's own doing.)"""
+        service, data = sent
+        said = f"{entity_id} was changed by hand (Cadence sent {_command_said(sent)}, it reports {_live_said(live)})"
+        detail = {"entity_id": entity_id, "sent": {"service": f"light.{service}", "data": data}, "reported": live.model_dump()}
+        self._log("info", f"{said}: left as it is until the next look", detail)
 
     def _just_resumed(self) -> bool:
         return self._resumed_at is not None and self.clock() - self._resumed_at < RESUME_GRACE_S

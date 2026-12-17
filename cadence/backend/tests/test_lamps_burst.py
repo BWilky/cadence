@@ -117,6 +117,17 @@ async def test_a_colour_lamp_without_the_tone_mode_takes_a_tone_in_one_send(fake
     assert not r.logged
 
 
+async def test_lamps_set_by_a_try_or_a_preview_are_not_said_to_be_changed_by_hand(fake_ha):
+    r = _runner(fake_ha)
+    fake_ha.on_state(r.on_state)
+    r.apply(T)
+    await r.settle()
+    r.try_now({"light.a": LampTarget(80, None)})  # the user's own doing: said by what they pressed, if anything
+    r.preview({"light.b": LampTarget(10, None)})
+    await r.settle()
+    assert r.by_hand == {"light.a", "light.b"} and not [e for e in r.logged if "changed by hand" in e["message"]]
+
+
 async def test_unreachable_lamp_is_owed_not_resent(fake_ha):
     r = _runner(fake_ha)
     fake_ha.set("light.b", "unavailable")

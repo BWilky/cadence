@@ -132,6 +132,22 @@ async def test_a_lamp_changed_by_hand_leaves_the_fade(fake_ha):
     await _done(r)
 
 
+async def test_a_lamp_changed_by_hand_in_a_fade_is_said_once(fake_ha):
+    now = [1000.0]
+    r = _fading(fake_ha, now)
+    r.apply({"light.a": LampTarget(60, WARM)}, 1200)
+    await _step(r, now, 1300.0)  # 15%
+    await fake_ha.fire("light.a", "on", **fake_ha.lamps["light.a"], brightness=255, **CT)
+    await fake_ha.fire("light.a", "on", **fake_ha.lamps["light.a"], brightness=200, **CT)
+    said = [(e["level"], e["message"]) for e in r.logged if "changed by hand" in e["message"]]
+    message = "light.a was changed by hand (Cadence sent 15% at 2700 K, it reports 100% at 2700 K): left as it is until the next look"
+    assert said == [("info", message)]
+    sent = {"service": "light.turn_on", "data": {"brightness_pct": 15, "color_temp_kelvin": 2700}}
+    reported = {"brightness": 100, "colour": {"kelvin": 2700, "hs": None}}
+    assert [e["detail"] for e in r.logged] == [{"entity_id": "light.a", "sent": sent, "reported": reported}]
+    await _done(r)
+
+
 async def test_a_late_echo_of_the_previous_step_is_not_by_hand(fake_ha):
     now = [1000.0]
     r = _fading(fake_ha, now)

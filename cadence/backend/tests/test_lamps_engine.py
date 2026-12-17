@@ -160,6 +160,13 @@ async def test_lamp_changed_after_landing_is_left_alone(engine, fake_ha):
     assert fake_ha.attr("light.a", "brightness") == 200
 
 
+async def test_a_lamp_changed_by_hand_is_said_in_the_activity_log(engine, fake_ha):
+    await _by_hand(engine, fake_ha)
+    await fake_ha.fire("light.a", "on", **fake_ha.lamps["light.a"], brightness=150, **CT)  # someone's already: not said again
+    said = [(e["level"], e["message"]) for e in engine.store.recent_log() if "changed by hand" in e["message"]]
+    assert said == [("info", "light.a was changed by hand (Cadence sent 40% at 2700 K, it reports 78% at 2700 K): left as it is until the next look")]
+
+
 async def test_a_lamp_reporting_its_own_level_again_is_not_by_hand(engine, fake_ha):
     _lamps(engine, fake_ha)
     _freeze(engine, NINE)

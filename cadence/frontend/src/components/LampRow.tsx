@@ -1,7 +1,7 @@
 import { mdiClose, mdiPlus } from "@mdi/js";
 import { useEffect, useRef, useState } from "react";
 import type { LampColour, LampLevel, LampLive } from "../types";
-import { Btn, IconBtn, Segmented, Slider, Switch } from "./ui";
+import { Btn, Chip, IconBtn, Segmented, Slider, Switch } from "./ui";
 
 // ------------------------------------------------------------------ colour
 //
@@ -101,7 +101,14 @@ export function LampRow(props: { lamp: LampLive; level: LampLevel | undefined; t
       <div className="lbl truncate" title={lamp.entity_id}>
         {lamp.name}
       </div>
-      <div className="val">{nowText(lamp)}</div>
+      <div className="val">
+        {nowText(lamp)}
+        {lamp.by_hand ? (
+          <Chip sm className="ml-1.5" title="Left as it is until the next look">
+            changed by hand
+          </Chip>
+        ) : null}
+      </div>
     </div>
   );
 
