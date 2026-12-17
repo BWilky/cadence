@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 
 from cadence.engine.engine import KIND_PLAN, KIND_SCENE, KIND_TEMPLATE
-from cadence.models import AwayRuntime, CadenceScene, ChapterHold, DayPlan, SceneLink
+from cadence.models import AwayRuntime, CadenceScene, ChapterHold, ChapterStart, DayPlan, SceneLink
 from tests.test_engine import TZ, _configure, _freeze
 from tests.test_presence import SENSOR
 from tests.test_presence import _setup as _presence_setup
@@ -165,3 +165,48 @@ async def test_the_fade_back_to_the_away_lights_is_a_transition(engine):
     assert engine._sky_quiet(now, ch, None, engine.settings()) is None
     engine.away = AwayRuntime(state="returning", since=now.isoformat(), last_activity=now.isoformat())
     assert engine._sky_quiet(now, ch, None, engine.settings()) == "transition"
+
+
+def _meal_waits_on_the_door(engine, fake_ha, latest: str | None) -> None:
+    """Daytime Meal waits for the door from 11:00, with `latest` as its hard start."""
+    start = ChapterStart(kind="sensor", entity_id="binary_sensor.door", to_state="on", earliest="11:00", latest=latest).model_dump()
+    _edit_template(engine, lambda raw: _chapter(raw, "meal_lunch").update(start=start))
+    fake_ha.set("binary_sensor.door", "off")
+
+
+async def test_an_armed_next_chapter_counts_from_its_hard_start(engine, fake_ha):
+    _configure(engine, fake_ha)
+    quick(engine)
+    _meal_waits_on_the_door(engine, fake_ha, "12:30")
+    await _at(engine, 11, 10)
+    assert engine.last_status.next_chapter["id"] == "meal_lunch" and engine.last_status.next_chapter["pending_condition"]
+    n = len(fake_ha.calls)
+    fake_ha.set("sensor.lux", "100")
+    await _at(engine, 11, 20)  # armed since 11:00, 70 minutes before the hard start
+    assert fake_ha.calls[n:] == [_press("scene.day_cloudy")]
+    assert engine.last_status.sky["held"] is None
+
+
+async def test_an_armed_next_chapter_near_its_hard_start_keeps_the_sky_quiet(engine, fake_ha):
+    _configure(engine, fake_ha)
+    quick(engine)
+    _meal_waits_on_the_door(engine, fake_ha, "12:30")
+    await _at(engine, 11, 10)
+    n = len(fake_ha.calls)
+    fake_ha.set("sensor.lux", "100")
+    await _at(engine, 12, 10)  # 20 minutes before the hard start
+    assert len(fake_ha.calls) == n
+    st = engine.last_status
+    assert st.chapter["id"] == "daytime_am" and st.sky["held"] == "chapter_end" and st.variant["key"] == "sunny"
+
+
+async def test_an_armed_next_chapter_with_no_hard_start_does_not_quiet_the_sky(engine, fake_ha):
+    _configure(engine, fake_ha)
+    quick(engine)
+    _meal_waits_on_the_door(engine, fake_ha, None)
+    await _at(engine, 11, 10)
+    n = len(fake_ha.calls)
+    fake_ha.set("sensor.lux", "100")
+    await _at(engine, 11, 20)  # armed since 11:00; when it starts is unknown
+    assert fake_ha.calls[n:] == [_press("scene.day_cloudy")]
+    assert engine.last_status.sky["held"] is None

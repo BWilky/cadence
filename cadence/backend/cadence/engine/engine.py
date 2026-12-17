@@ -943,16 +943,18 @@ class Engine:
         fade back to the away lights). Once it has landed the look follows the level as it then is, with no extra wait.
         "chapter_end": the next chapter can start within `quiet_end_minutes`, or within this chapter's fade if that is
         longer. It comes up on the look for the level as it then is, so nothing is lost; a step now would only be a
-        second change minutes before the first. A next chapter that is armed and waiting can start any moment, so it
-        keeps the sky quiet until it does. While a chapter hold keeps this chapter on past the next one's start, the end
-        is unknown and the rule does not apply."""
+        second change minutes before the first. A next chapter that is armed and waiting for its condition counts from
+        its hard start (`latest`): it could start any moment, but a chapter waiting for motion all day must not keep the
+        sky quiet all day. With no hard start, or while a chapter hold keeps this chapter on past the next one's start,
+        the end is unknown and the rule does not apply."""
         if self.transition and now < datetime.fromisoformat(self.transition["until"]):
             return "transition"
         if self.away and self.away.state == "returning":
             return "transition"
         if nxt is not None and self.active_hold is None:
-            left = datetime.fromisoformat(nxt.start or nxt.nominal) - now
-            if left < timedelta(minutes=max(s.sky.quiet_end_minutes, chapter.fade_minutes)):
+            armed = nxt.start is None and now >= datetime.fromisoformat(nxt.nominal)
+            ends = nxt.latest if armed else nxt.start or nxt.nominal
+            if ends and datetime.fromisoformat(ends) - now < timedelta(minutes=max(s.sky.quiet_end_minutes, chapter.fade_minutes)):
                 return "chapter_end"
         return None
 
