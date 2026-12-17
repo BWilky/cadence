@@ -110,8 +110,9 @@ def test_which_lamp_scene_an_entity_mirrors(fake_ha):
 async def test_saving_a_lamp_scene_writes_the_ha_scene(engine, fake_ha):
     _evening(engine, fake_ha)
     await engine.mirrored()
-    assert ("POST", PATH) == fake_ha.rest_calls[-1][:2]
-    body = fake_ha.rest_calls[-1][2]
+    posts = [c for c in fake_ha.rest_calls if c[:2] == ("POST", PATH)]
+    assert len(posts) == 1  # written once: the save after it found it already there
+    body = posts[0][2]
     assert body["id"] == "cadence_lamps_evening" and body["name"] == "Lamps: Evening lamps"
     assert body["entities"] == {
         "light.a": {"state": "on", "brightness": 102, "color_mode": "color_temp", "color_temp_kelvin": 2700},
@@ -139,10 +140,31 @@ async def test_changing_a_group_rewrites_the_scenes(engine, fake_ha):
     assert fake_ha.rest_calls[-1][:2] == ("POST", PATH) and fake_ha.rest_calls[-1][2]["entities"] == {}
 
 
+async def test_a_scene_home_assistant_already_holds_is_not_written_again(engine, fake_ha):
+    _evening(engine, fake_ha)
+    await engine.mirrored()
+    fake_ha.rest_calls.clear()
+    engine._on_connection(True)  # a reconnect with nothing changed
+    await engine.mirrored()
+    assert _paths(fake_ha) == [("GET", PATH)]  # read, and found as it would be written: no rewrite, no reload
+    engine.save_lamp_scene(EVENING.model_copy(update={"levels": {**EVENING.levels, "light.a": LampLevel(brightness=60)}}))
+    await engine.mirrored()
+    assert _paths(fake_ha) == [("GET", PATH), ("GET", PATH), ("POST", PATH)]  # a changed level: written once
+    assert fake_ha.rest_calls[-1][2]["entities"]["light.a"]["brightness"] == 153
+    fake_ha.scene_configs[PATH]["entities"]["light.a"]["brightness"] = 26  # changed in Home Assistant's scene editor
+    fake_ha.rest_calls.clear()
+    engine._on_connection(True)
+    await engine.mirrored()
+    assert _paths(fake_ha) == [("GET", PATH), ("POST", PATH)]  # Cadence owns it: written back
+    assert fake_ha.scene_configs[PATH]["entities"]["light.a"]["brightness"] == 153
+
+
 async def test_changes_reach_home_assistant_one_at_a_time_in_order(engine, fake_ha):
     answered: list[str] = []
 
     async def slow_post(method, path, json=None):
+        if method == "GET":
+            return None  # a read (none held yet): nothing to keep in order
         if method == "POST":
             await asyncio.sleep(0.05)  # the write is slow; the delete after it must still land after it
         answered.append(method)
@@ -182,7 +204,7 @@ async def test_reconnect_reconciles_and_drops_orphans(engine, fake_ha):
     engine._on_connection(True)
     await engine.mirrored()
     calls = _paths(fake_ha)
-    assert ("POST", PATH) in calls
+    assert ("GET", PATH) in calls and ("POST", PATH) not in calls  # read, and found unchanged: not written again
     assert ("DELETE", "/config/scene/config/cadence_lamps_gone") in calls  # never written by this Home Assistant: 400
     assert ("DELETE", "/config/scene/config/cadence_lamps_made") in calls
     assert len(calls) == 3
@@ -279,7 +301,7 @@ def test_with_no_event_loop_the_next_connect_catches_up(engine, fake_ha):
         await engine.mirrored()
 
     asyncio.run(connect())
-    assert _paths(fake_ha) == [("POST", PATH)]
+    assert _paths(fake_ha) == [("GET", PATH), ("POST", PATH)]
 
 
 async def test_a_slow_home_assistant_holds_the_route_only_so_long(engine, fake_ha, monkeypatch):
@@ -338,7 +360,7 @@ async def test_renamed_entity_is_still_recognised(engine, fake_ha):
     fake_ha.rest_calls.clear()
     engine._on_connection(True)
     await engine.mirrored()
-    assert _paths(fake_ha) == [("POST", PATH)]  # still the lamp scene's: not taken for an orphan
+    assert _paths(fake_ha) == [("GET", PATH)]  # still the lamp scene's: not taken for an orphan (and unchanged)
 
 
 @pytest.mark.parametrize(

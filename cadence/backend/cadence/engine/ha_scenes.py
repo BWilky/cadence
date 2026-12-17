@@ -102,12 +102,25 @@ class HASceneSync:
             {"status": exc.status},
         )
 
+    async def _stored(self, scene_id: str) -> dict | None:
+        """The configuration Home Assistant holds for this lamp scene's scene; None when it holds none (404)."""
+        try:
+            return await self.ha.rest("GET", self._path(scene_id))
+        except HAError as exc:
+            if exc.status == 404:
+                return None
+            raise
+
     async def put(self, scene: LampScene, groups: list[LampGroup]) -> None:
-        """Write the scene mirroring this lamp scene. Refused with 401, 403 or 404, it is made with scene.create from
-        then on."""
+        """Write the scene mirroring this lamp scene, unless Home Assistant already holds it as it would be written
+        (each write makes Home Assistant rewrite its scene file and reload its scenes). Refused with 401, 403 or 404,
+        it is made with scene.create from then on."""
         cfg = scene_config(scene, groups, self.ha.states)
         if not self.fallback:
             try:
+                stored = await self._stored(scene.id)
+                if isinstance(stored, dict) and all(stored.get(key) == cfg[key] for key in ("name", "entities")):
+                    return
                 await self.ha.rest("POST", self._path(scene.id), cfg)
                 return
             except HAError as exc:

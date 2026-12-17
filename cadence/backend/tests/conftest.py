@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import copy
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -57,11 +58,16 @@ class FakeHA:
         self.posted.append((entity_id, state, attributes or {}))
 
     async def rest(self, method, path, json=None):
-        """Home Assistant's REST API, as far as its scene configuration: a configuration posted is kept; a DELETE of
-        one it was never given is answered as Home Assistant does, 400 "Resource not found"."""
+        """Home Assistant's REST API, as far as its scene configuration: a configuration posted is kept, and a GET
+        answers it (404 for one it was never given); a DELETE of one it was never given is answered as Home Assistant
+        does, 400 "Resource not found"."""
         self.rest_calls.append((method, path, json))
         if self.rest_refused is not None:
             raise HAError(f"{method} {path}: HTTP {self.rest_refused}", status=self.rest_refused)
+        if method == "GET":
+            if path not in self.scene_configs:
+                raise HAError(f"{method} {path}: HTTP 404 Resource not found", status=404)
+            return copy.deepcopy(self.scene_configs[path])
         if method == "POST":
             self.scene_configs[path] = json
         elif method == "DELETE" and self.scene_configs.pop(path, None) is None:
