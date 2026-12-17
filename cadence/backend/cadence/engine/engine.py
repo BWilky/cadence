@@ -222,6 +222,7 @@ class Engine:
         self.calendar_cache: dict[str, tuple[float, list[dict]]] = {}
         self.publisher = Publisher(ha)
         self._swap: dict | None = None  # a template change waiting for the tick that carries it out
+        self.running: set[str] | None = None  # the storylines the site built an engine for; None: not built by a site
         self.last_command: dict | None = None  # result of the latest cadence_command, mirrored on sensor.cadence_status
         self.show_request: dict | None = None  # last "show the card" request, mirrored on sensor.cadence_status
         self._command_tasks: set[asyncio.Task] = set()
@@ -1833,6 +1834,20 @@ class Engine:
         that does not exist, so whoever sent it hears why nothing happened."""
         data = event.get("data") or {}
         named = _named_storyline(data)
+        if (
+            self.primary
+            and self.running is not None
+            and named in storyline_ids(self.store.base)
+            and named not in self.running
+        ):
+            message = f"Storyline '{named}' is not running"  # listed, but the site has no engine for it
+            who = (event.get("context") or {}).get("user_id")
+            self._log("warning", "command", message, {"data": data, "user_id": who})
+            cmd = str(data.get("command") or "").strip().lower()
+            now = self.now().isoformat()
+            self.last_command = {"command": cmd, "ok": False, "message": message, "at": now, "user_id": who}
+            self.wake()
+            return
         if named != self.storyline and not (self.primary and named not in storyline_ids(self.store.base)):
             return  # another storyline's engine takes it
         task = asyncio.create_task(self.handle_command(data, event.get("context") or {}))

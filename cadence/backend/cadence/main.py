@@ -13,7 +13,7 @@ from . import __version__
 from .api import auth as auth_mod
 from .api import lamps, routes, ws
 from .config import load_options
-from .engine.engine import Engine
+from .engine.site import Site
 from .ha.client import HAClient
 from .seed import ensure_starter
 from .store import Store
@@ -24,7 +24,8 @@ opts = load_options()
 broadcaster = ws.Broadcaster()
 store = Store(opts.data_dir / "cadence.db")
 ha = HAClient(opts.ha_ws_url, opts.ha_token, opts.ha_http_url)
-engine = Engine(ha, store, opts, broadcaster.emit)
+site = Site(ha, store, opts, broadcaster.emit)
+engine = site.main  # the routers still take the one engine until they take the site
 auth = auth_mod.Auth(opts)
 
 
@@ -32,12 +33,12 @@ auth = auth_mod.Auth(opts)
 async def lifespan(app: FastAPI):
     ensure_starter(store)
     ha.start()
-    engine.start()
-    log.info("Cadence %s up — dry run %s, google login %s", __version__, engine.is_dry_run(), opts.google_enabled)
+    site.start()
+    log.info("Cadence %s up — dry run %s, google login %s", __version__, site.is_dry_run(), opts.google_enabled)
     try:
         yield
     finally:
-        await engine.stop()
+        await site.stop()
         await ha.stop()
         store.close()
 
@@ -62,8 +63,8 @@ async def auth_gate(request: Request, call_next):
 
 
 app.include_router(auth_mod.build_router(auth))
-app.include_router(routes.build_router(engine))
-app.include_router(lamps.build_lamp_router(engine))
+app.include_router(routes.build_router(site.main))
+app.include_router(lamps.build_lamp_router(site.main))
 
 
 @app.websocket("/api/ws")
@@ -73,7 +74,7 @@ async def websocket(sock: WebSocket) -> None:
     if user is None:
         await sock.close(code=4401)
         return
-    initial = engine.last_status.model_dump() if engine.last_status else None
+    initial = site.main.last_status.model_dump() if site.main.last_status else None
     await ws.serve(sock, broadcaster, initial)
 
 

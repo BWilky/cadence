@@ -1,0 +1,103 @@
+"""The site: one engine per storyline, run one after another under one lock.
+
+A site with only the storyline ``main`` behaves as a lone engine always did. The engines' own ``run()`` loops are
+never started: the site's loop below is that loop, taken over every engine.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import logging
+from collections.abc import Callable
+from typing import Any
+
+from ..config import Options
+from ..models import Storyline
+from ..store import Store
+from ..storylines import KIND_STORYLINE, MAIN, storyline_ids
+from .engine import Engine
+
+log = logging.getLogger(__name__)
+
+
+class UnknownStoryline(KeyError):
+    """No engine runs for this storyline."""
+
+
+class Site:
+    def __init__(self, ha: Any, store: Store, opts: Options, emit: Callable[[dict], Any]) -> None:
+        self.store = store
+        self._lock = asyncio.Lock()  # one tick at a time across every storyline
+        self._wake = asyncio.Event()  # any engine's wake() starts the next pass
+        self.skipped: dict[str, str] = {}
+        self._stop = False
+        self._task: asyncio.Task | None = None
+        # main first: if it cannot be built the site cannot start, as before.
+        self.main = Engine(ha, store, opts, emit, MAIN, lock=self._lock, wake=self._wake)
+        self.engines: dict[str, Engine] = {MAIN: self.main}
+        for sid in storyline_ids(store):
+            if sid == MAIN:
+                continue
+            try:
+                self.engines[sid] = Engine(ha, store, opts, emit, sid, lock=self._lock, wake=self._wake)
+            except Exception as exc:  # noqa: BLE001 — one storyline's trouble must not stop the others
+                self.skipped[sid] = str(exc)
+                self.main._log("error", "system", f"Storyline '{sid}' was left out: {exc}")
+        self.main.running = set(self.engines)
+
+    # ------------------------------------------------------------------ lookups
+    def engine(self, storyline: str = MAIN) -> Engine:
+        try:
+            return self.engines[storyline]
+        except KeyError:
+            raise UnknownStoryline(storyline) from None
+
+    def storylines(self) -> list[Storyline]:
+        """``main`` first, then the stored storylines that have an engine, in their order."""
+        out = [Storyline(id=MAIN, name=self.main.settings().site_name)]
+        for sid in self.engines:
+            if sid == MAIN:
+                continue
+            doc = self.store.get(KIND_STORYLINE, sid)
+            out.append(Storyline(**doc) if doc else Storyline(id=sid, name=sid))
+        return out
+
+    def is_dry_run(self) -> bool:
+        return self.main.is_dry_run()
+
+    def wake(self) -> None:
+        self._wake.set()
+
+    # ------------------------------------------------------------------ loop
+    async def tick_all(self) -> None:
+        for eng in list(self.engines.values()):
+            try:
+                async with self._lock:
+                    await eng.tick()
+            except asyncio.CancelledError:
+                raise
+            except Exception:  # noqa: BLE001
+                log.exception("engine tick failed (storyline %s)", eng.storyline)
+
+    async def _run(self) -> None:
+        self.main._log("info", "system", f"Cadence engine starting (dry run: {self.is_dry_run()})")
+        while not self._stop:
+            # Cleared before the pass, not after: a sensor that changes while it runs must start the next one at once.
+            self._wake.clear()
+            await self.tick_all()
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(self._wake.wait(), timeout=max(5, self.main.settings().tick_seconds))
+
+    def start(self) -> None:
+        self._task = asyncio.create_task(self._run(), name="cadence-site")
+
+    async def stop(self) -> None:
+        self._stop = True
+        self._wake.set()
+        if self._task:
+            self._task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await self._task
+        for eng in self.engines.values():
+            await eng.stop()
