@@ -326,8 +326,14 @@ class LampRunner:
         self._resumed_at = self.clock()
         self._sent.clear()  # lamps may have missed commands while Home Assistant was away: each is sent the line afresh
         self._previous.clear()
-        if self.fade is not None and self.clock() < self.fade.ends:
+        if self.fade is None:
+            return
+        if self.clock() < self.fade.ends:
             self.ensure_stepping()
+            return
+        stepper, self._stepper = self._stepper, None  # its next pass would land the fade before the tick: left to it
+        if stepper is not None:
+            stepper.cancel()
 
     def _connected(self) -> bool:
         return self.ha.connected.is_set()
@@ -352,11 +358,8 @@ class LampRunner:
         task.add_done_callback(self._steppers.discard)
 
     async def _stepping(self, fade: LampFade) -> None:
-        """The fade's loop: a pass every STEP_EVERY_S until it ends. A pass that fails stops the fade where it is.
-        With Home Assistant gone the loop stops and the plan stays: `resume` or the engine's tick starts it again."""
+        """The fade's loop: a pass every STEP_EVERY_S until it ends. A pass that fails stops the fade where it is."""
         while self.fade is fade:
-            if not self._connected():
-                return
             try:
                 await self.step(self.clock())
             except Exception:  # noqa: BLE001 — a broken step must not loop on its error every second

@@ -246,20 +246,16 @@ async def test_a_fade_that_ended_while_stopped_lands_once(fake_ha):
     assert len(_sent(fake_ha, "light.a")) == 1
 
 
-async def test_a_fade_whose_end_passes_while_home_assistant_is_away_lands_when_it_is_back(fake_ha, monkeypatch):
-    monkeypatch.setattr(lamp_runner, "STEP_EVERY_S", 0.01)  # the fade's own loop, quickly
+async def test_a_fade_whose_end_passes_while_home_assistant_is_away_lands_when_it_is_back(fake_ha):
     now = [1000.0]
     r = _fading(fake_ha, now)
     r.apply({"light.a": LampTarget(60, WARM)}, 1200)
-    now[0] = 1900.0
-    await asyncio.sleep(0.05)
-    await r.settle()
+    await _step(r, now, 1900.0)
     assert _pct(fake_ha, "light.a") == 45
     # The connection drops: calls fail, and the lamps' last states stay as they were (none goes unavailable).
     fake_ha.connected.clear()
     fake_ha.failing[("light", "turn_on")] = "not connected"
-    now[0] = 2201.0  # the fade's end passes
-    await asyncio.sleep(0.05)
+    await _step(r, now, 2201.0)  # a pass after the fade's end
     r.ensure_stepping()  # the engine's ticks go on meanwhile
     await r.settle()
     assert r.fade is not None and not r.logged  # nothing landed into the void, nothing named
@@ -267,7 +263,6 @@ async def test_a_fade_whose_end_passes_while_home_assistant_is_away_lands_when_i
     del fake_ha.failing[("light", "turn_on")]
     now[0] = 2230.0
     r.resume()  # Home Assistant is back; no lamp reports, since none went unavailable
-    await asyncio.sleep(0.05)
     await r.settle()
     assert r.fade is not None and _pct(fake_ha, "light.a") == 45  # landed by the tick, after any new look
     r.ensure_stepping()  # the engine's tick
@@ -275,26 +270,21 @@ async def test_a_fade_whose_end_passes_while_home_assistant_is_away_lands_when_i
     assert _pct(fake_ha, "light.a") == 60 and r.fade is None and not r.logged
 
 
-async def test_a_fade_sends_nothing_while_home_assistant_is_away_and_carries_on_when_it_is_back(fake_ha, monkeypatch):
-    monkeypatch.setattr(lamp_runner, "STEP_EVERY_S", 0.01)
+async def test_a_fade_sends_nothing_while_home_assistant_is_away_and_carries_on_when_it_is_back(fake_ha):
     now = [1000.0]
     r = _fading(fake_ha, now)
     r.apply({"light.a": LampTarget(60, WARM)}, 1200)
-    now[0] = 1900.0
-    await asyncio.sleep(0.05)
-    await r.settle()
+    await _step(r, now, 1900.0)
     n = len(_sent(fake_ha, "light.a"))
     fake_ha.connected.clear()
-    now[0] = 2000.0  # the line has moved on to 50%
-    await asyncio.sleep(0.05)
+    await _step(r, now, 2000.0)  # the line has moved on to 50%
     r.ensure_stepping()  # a tick
     await r.settle()
-    assert len(_sent(fake_ha, "light.a")) == n and _pct(fake_ha, "light.a") == 45
+    assert len(_sent(fake_ha, "light.a")) == n and _pct(fake_ha, "light.a") == 45 and r.fade is not None
     fake_ha.connected.set()
     r.resume()
-    await asyncio.sleep(0.05)
-    await r.settle()
-    assert _pct(fake_ha, "light.a") == 50 and r.fade is not None  # from where the line is now
+    await _step(r, now, 2000.0)
+    assert _pct(fake_ha, "light.a") == 50  # from where the line is now
     await _done(r)
 
 
