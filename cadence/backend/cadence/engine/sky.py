@@ -3,7 +3,8 @@
 The tracker smooths the sensor (a median over ``smooth_minutes``) and uses each level's band as hysteresis: in
 daylight it goes up past a band's "fully reached at" and down below its "begins at", and keeps a level at least
 ``min_stay_minutes``. While the sun is low it moves one way only (up in the morning, down in the evening), and a
-``slide`` band is crossed at its middle. When the sensor is offline it follows the sun, never past the no-sensor level.
+``slide`` band is crossed at its middle. When the sensor has been offline for ``smooth_minutes`` it follows the sun,
+never past the no-sensor level; a shorter dropout keeps the level as it is.
 """
 
 from __future__ import annotations
@@ -40,11 +41,15 @@ class SkyTracker:
         self.changed_at: datetime | None = None
         self.last_move: datetime | None = None  # the first pick is not a move, so it leaves this unset
         self.armed: set[int] = set()  # slide bands still crossed upward at their middle in daylight
-        self.seen_offline = False
+        self.seen_offline = False  # the sensor is offline, or back but not yet live for a whole smoothing window
         self.mode: Mode | None = None
         self._readings: list[tuple[datetime, float]] = []  # live readings inside the smoothing window
         self._live_since: datetime | None = None  # start of the current unbroken run of live readings
-        self._after_load = False  # a level came from load(): wait for a window of our own readings
+        self._offline_since: datetime | None = None  # start of the current unbroken run of readings that are not live
+        self._sun_leads = False  # the sensor was offline a whole smoothing window: the sun may move the level
+        # A level came from load(), or readings stopped while Home Assistant was not answering (held()): wait for a
+        # window of our own readings before the sensor moves it.
+        self._after_load = False
 
     @property
     def cfg(self) -> SkyConfig:
@@ -82,7 +87,10 @@ class SkyTracker:
         top = len(levels) - 1
 
         mode = self._mode(elevation, rising)
-        if mode == "dawn" and self.mode in ("night", None):  # a first reading at dawn is a morning begun
+        # A morning begun: from night into dawn, or straight into day when dawn went by unseen (Cadence or Home
+        # Assistant down through it), or a first reading at dawn. The mode is saved, so a restart later in the morning
+        # does not arm again.
+        if (self.mode == "night" and mode in ("dawn", "day")) or (self.mode is None and mode == "dawn"):
             self.armed = {i for i in range(1 + (self.level or 0), top + 1) if levels[i].slide}
         elif mode == "dusk" and self.mode != "dusk":
             self.armed = set()
@@ -93,13 +101,21 @@ class SkyTracker:
             lux_age_s is None or lux_age_s <= cfg.stale_minutes * 60 or (elevation is not None and elevation < cfg.light_elevation)
         )
         smoothed = self._smooth(now, lux if live else None)
-        if not live:
+        if live:
+            self._offline_since = None
+        else:
             self.seen_offline = True
+            if self._offline_since is None:
+                self._offline_since = now
+            if now - self._offline_since >= timedelta(minutes=cfg.smooth_minutes):  # at once when smooth_minutes is 0
+                self._sun_leads = True
         streak = live and (
             cfg.smooth_minutes <= 0 or (self._live_since is not None and now - self._live_since >= timedelta(minutes=cfg.smooth_minutes))
         )
         usable = live and (not self.seen_offline or streak)
-        if self._after_load and streak:
+        if streak:  # live for a whole window: back, and our own readings judge the sky again
+            self.seen_offline = False
+            self._sun_leads = False
             self._after_load = False
 
         prev = self.level
@@ -115,9 +131,14 @@ class SkyTracker:
                 new, reason = prev, f"smoothed {smoothed:.0f} lx; waiting {cfg.smooth_minutes:g} min after a restart"
             else:
                 new, reason = self._follow(now, prev, smoothed, mode)
-        else:
+        elif prev is None or not configured or self._sun_leads:
             new, reason = self._follow_sun(prev, elevation, mode, live, configured)
             moved = prev is not None
+        else:
+            # A dropout shorter than the smoothing window (one missed reading, Home Assistant restarting its
+            # integrations) is not the sky changing: the level stays until the sensor is back or the wait is over.
+            new = prev
+            reason = f"sensor {'back' if live else 'offline'}; waiting {cfg.smooth_minutes:g} min"
 
         if new != prev:
             self.armed -= set(range((prev or 0) + 1, new + 1))  # crossed upward, or reached by a first pick: disarmed
@@ -143,7 +164,16 @@ class SkyTracker:
 
     def held(self, reason: str) -> SkyReading | None:
         """The level as it stands, with nothing read and nothing changed: for a moment with no readings to give, such
-        as Home Assistant not answering. None before a level has been picked."""
+        as Home Assistant not answering. None before a level has been picked.
+
+        The readings from before the gap are dropped and what follows is treated as after a restart: the sensor moves
+        the level again only once its new readings span ``smooth_minutes``, and a sensor still offline afterwards is
+        waited for again before the sun leads. A reading kept from before a long gap is no median of the sky now."""
+        self._readings = []
+        self._live_since = None
+        self._offline_since = None
+        self._sun_leads = False
+        self._after_load = self.level is not None
         if self.level is None:
             return None
         lv = self.cfg.levels[self.level]
@@ -255,10 +285,12 @@ class SkyTracker:
             "last_move": self.last_move.isoformat() if self.last_move else None,
             "armed": sorted(levels[i].key for i in self.armed if i < len(levels)),
             "seen_offline": self.seen_offline,
+            "mode": self.mode,  # so a restart in the morning does not take it for a morning begun
         }
 
     def load(self, raw: dict | None) -> None:
-        """Readings are not saved: a loaded level holds until the tracker's own readings span ``smooth_minutes``."""
+        """Readings are not saved: a loaded level holds until the tracker's own readings span ``smooth_minutes``, and
+        with the sensor offline it is kept that long before the sun leads."""
         if not raw:
             return
 
@@ -271,6 +303,10 @@ class SkyTracker:
         self.last_move = when(raw.get("last_move"))
         self.armed = {i for k in raw.get("armed") or [] if (i := self.cfg.index(k))}
         self.seen_offline = bool(raw.get("seen_offline"))
+        mode = raw.get("mode")
+        self.mode = mode if mode in ("night", "dawn", "day", "dusk") else None
         self._readings = []
         self._live_since = None
+        self._offline_since = None
+        self._sun_leads = False
         self._after_load = self.level is not None

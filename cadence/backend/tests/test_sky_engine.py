@@ -202,3 +202,51 @@ async def test_the_sun_entity_s_rising_attribute_is_used_first(engine, fake_ha):
     _freeze(engine, datetime(2026, 9, 22, 7, 30, tzinfo=TZ))
     await engine.tick()
     assert engine.last_status.sky["mode"] == "dusk"
+
+
+async def test_a_restart_long_after_a_sensor_dropout_sends_nothing(store, fake_ha, tmp_path, engine):
+    _configure(engine, fake_ha)
+    _light_dark_variants(engine)
+    fake_ha.set("sun.sun", "above_horizon", elevation=12.0, rising=True)
+    fake_ha.set("sensor.lux", "unavailable")
+    _freeze(engine, datetime(2026, 9, 22, 9, 0, tzinfo=TZ))
+    await engine.tick()  # one offline moment
+    fake_ha.set("sensor.lux", "5")
+    for minute in range(1, 59):  # then a very dark hour
+        _freeze(engine, datetime(2026, 9, 22, 9, minute, tzinfo=TZ))
+        await engine.tick()
+    assert engine.sky.state == "dark" and engine.last_status.variant["key"] == "dim"
+    assert engine.store.get(KIND_RUNTIME, "state")["sky"]["seen_offline"] is False
+    n = len(fake_ha.calls)
+    again = make_engine(store, fake_ha, tmp_path)
+    _freeze(again, datetime(2026, 9, 22, 10, 0, tzinfo=TZ))
+    await again.tick()
+    assert again.sky.state == "dark" and fake_ha.calls[n:] == []
+
+
+async def test_home_assistant_restarting_with_the_light_sensor_slow_to_come_back_sends_nothing(engine, fake_ha):
+    """A gloomy morning: Home Assistant's websocket is back before its lux integration is."""
+    _configure(engine, fake_ha)
+    _light_dark_variants(engine)
+    fake_ha.set("sun.sun", "above_horizon", elevation=5.0, rising=True)
+    fake_ha.set("sensor.lux", "8")
+    for minute in range(0, 20):
+        _freeze(engine, datetime(2026, 9, 22, 9, minute, tzinfo=TZ))
+        await engine.tick()
+    assert engine.sky.state == "dark"
+    n = len(fake_ha.calls)
+    states, fake_ha.states = fake_ha.states, {}
+    fake_ha.connected.clear()
+    _freeze(engine, datetime(2026, 9, 22, 9, 21, tzinfo=TZ))
+    await engine.tick()
+    fake_ha.states = dict(states)
+    fake_ha.set("sensor.lux", "unavailable")
+    fake_ha.connected.set()
+    _freeze(engine, datetime(2026, 9, 22, 9, 22, tzinfo=TZ))
+    await engine.tick()
+    assert engine.sky.state == "dark" and engine.last_status.sky["reason"] == "sensor offline; waiting 15 min"
+    fake_ha.set("sensor.lux", "8")
+    for minute in range(23, 59):
+        _freeze(engine, datetime(2026, 9, 22, 9, minute, tzinfo=TZ))
+        await engine.tick()
+    assert engine.sky.state == "dark" and fake_ha.calls[n:] == []

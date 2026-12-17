@@ -260,3 +260,134 @@ def test_a_level_list_edited_down_leaves_a_valid_level():
     k.cfg = SkyConfig(**quick, levels=_levels(("cloudy", 10, 90, True)))
     r = k.update(t(1), 600, 0, 40, None)
     assert (r.state, r.level) == ("cloudy", 1)
+
+
+# ---- a restart, a dropout, a gap in readings ---------------------------------------------------------------------
+
+
+def test_the_offline_flag_clears_once_the_sensor_has_been_back_a_whole_window():
+    k = mk()
+    k.update(t(0), None, None, 40, None)
+    for m in range(1, 16):
+        k.update(t(m), 200, 0, 40, None)
+    assert k.seen_offline is True  # back, but not yet for 15 minutes
+    k.update(t(16), 200, 0, 40, None)
+    assert k.seen_offline is False
+
+
+def test_a_restart_long_after_the_sensor_came_back_changes_nothing():
+    a = mk()
+    a.update(t(0), None, None, 12, True)  # one offline moment, long ago: cloudy on the sun alone, as a first pick
+    for m in range(1, 120):
+        r = a.update(t(m), 5, 0, 12, True)  # two dark hours of a live sensor
+    assert r.state == "dark"
+    b = mk()
+    b.load(a.dump())
+    r = b.update(t(121), 5, 0, 12, True)
+    assert r.state == "dark" and "restart" in r.reason
+
+
+def test_a_restart_at_dawn_long_after_the_sensor_came_back_changes_nothing():
+    a = mk()
+    a.update(t(0), None, None, -6, True)  # offline once, at night
+    for m in range(1, 60):
+        a.update(t(m), 0, 0, -6, True)
+    for m in range(60, 100):
+        r = a.update(t(m), 8, 0, 5, True)  # a heavy dawn
+    assert r.state == "dark"
+    b = mk()
+    b.load(a.dump())
+    assert b.update(t(101), 8, 0, 5, True).state == "dark"
+
+
+def test_a_short_dropout_keeps_the_level_and_a_long_one_follows_the_sun():
+    k = mk()
+    for m in range(0, 40):
+        k.update(t(m), 5, 0, 12, True)  # dark in daylight
+    r = k.update(t(41), None, None, 12, True)
+    assert (r.state, r.sensor, r.reason) == ("dark", "offline", "sensor offline; waiting 15 min")
+    assert k.update(t(55), None, None, 12, True).state == "dark"
+    assert k.update(t(56), None, None, 12, True).state == "cloudy"  # offline 15 minutes: the sun leads
+
+
+def test_a_one_tick_dropout_at_dawn_does_not_move_the_level():
+    k = mk()
+    for m in range(0, 20):
+        k.update(t(m), 8, 0, 5, True)  # a gloomy dawn
+    assert k.update(t(20), None, None, 5, True).state == "dark"
+    for m in range(21, 60):
+        r = k.update(t(m), 8, 0, 5, True)
+        assert r.state == "dark", (m, r.reason)
+
+
+def test_a_sensor_back_from_a_short_dropout_keeps_the_level_while_it_settles():
+    k = mk()
+    for m in range(0, 20):
+        k.update(t(m), 5, 0, 12, True)
+    k.update(t(20), None, None, 12, True)
+    r = k.update(t(21), 5, 0, 12, True)
+    assert (r.state, r.reason) == ("dark", "sensor back; waiting 15 min")
+
+
+def test_a_restart_with_the_sensor_offline_keeps_the_loaded_level_for_the_wait():
+    a = mk()
+    for m in range(0, 20):
+        a.update(t(m), 5, 0, 12, True)
+    b = mk()
+    b.load(a.dump())
+    assert b.update(t(30), None, None, 12, True).state == "dark"
+    assert b.update(t(44), None, None, 12, True).state == "dark"
+    assert b.update(t(45), None, None, 12, True).state == "cloudy"
+
+
+def test_with_no_sensor_set_the_sun_leads_at_once():
+    k = mk()
+    k.update(t(0), None, None, -6, True, configured=False)
+    assert k.update(t(1), None, None, 1, True, configured=False).state == "cloudy"
+
+
+def test_night_forces_the_first_level_at_once_with_the_sensor_offline():
+    k = mk()
+    k.update(t(0), 600, 0, 40, False)
+    assert k.update(t(1), None, None, -6, False).state == "dark"
+
+
+def test_night_straight_to_day_arms_the_slide_bands():
+    k = mk(**quick)
+    k.update(t(0), 0, 0, -6, True)
+    assert k.update(t(200), 40, 0, 12, True).state == "cloudy"  # dawn went by unseen: crossed at 30, not at 90
+
+
+def test_a_restart_in_the_dawn_window_does_not_arm_again():
+    a = mk(**quick)
+    a.update(t(0), 0, 0, -6, True)
+    a.update(t(1), 40, 0, 5, True)  # dawn: cloudy, crossed at its middle
+    a.update(t(2), 9, 0, 12, True)  # day: dark again, below 10
+    a.update(t(3), 9, 0, 8, True)  # the sun back inside the window, still rising
+    b = mk(**quick)
+    b.load(a.dump())
+    assert b.mode == "dawn"
+    b.update(t(4), 9, 0, 8, True)  # a restart, still at dawn: not a morning begun
+    assert b.armed == set()
+    assert b.update(t(5), 40, 0, 12, True).state == "dark"  # daytime: up again needs > 90
+
+
+def test_after_home_assistant_was_not_answering_the_readings_start_afresh():
+    k = mk(min_stay_minutes=0)
+    for m in range(0, 20):
+        k.update(t(m), 600, 0, 40, None)  # sunny
+    for _ in range(20, 60):  # Home Assistant not answering for forty minutes
+        assert k.held("waiting for Home Assistant").state == "sunny"
+    r = k.update(t(60), 100, 0, 40, None)
+    assert r.state == "sunny" and "waiting" in r.reason  # one reading is no median
+    for m in range(61, 75):
+        assert k.update(t(m), 100, 0, 40, None).state == "sunny"
+    assert k.update(t(75), 100, 0, 40, None).state == "cloudy"
+
+
+def test_after_home_assistant_was_not_answering_night_still_forces_the_first_level():
+    k = mk()
+    for m in range(0, 20):
+        k.update(t(m), 600, 0, 40, None)
+    k.held("waiting for Home Assistant")
+    assert k.update(t(60), 0, 0, -6, False).state == "dark"
