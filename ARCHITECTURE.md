@@ -1,0 +1,671 @@
+# Cadence architecture
+
+How the Cadence add-on works inside, for someone (a person or an agent) who has to change it and has not seen the code before. `cadence/DOCS.md` is the manual for people who use Cadence; this file is about the code.
+
+Written on 2026-12-17 against Cadence 0.12.0. Names of files, classes and functions are given so you can search for them; line numbers are left out because they drift. If you change how a part works, change its section here in the same commit.
+
+This repository is public. Keep the details of any one site (host names, addresses, dashboard names) out of this file.
+
+## Contents
+
+1. What Cadence does
+2. Words
+3. The system around it
+4. Repository map
+5. The process
+6. What is stored
+7. The data model
+8. The engine
+9. Lutron keypad scenes and slow fades
+10. Lamps
+11. Music
+12. Talking to Home Assistant
+13. The web API
+14. The front end
+15. Dashboard cards
+16. What survives a restart
+17. Rules the code keeps
+18. Tests
+19. Build and release
+20. Before you change something
+21. Known quirks
+22. Further reading
+
+## 1. What Cadence does
+
+Cadence gives a building a daily storyline. A day is a list of **chapters** (Coffee Bar, Breakfast, Daytime, Evening, Nightlight). Each chapter has one or more **looks**, and Cadence picks the look that fits the moment: how light it is outside, whether anyone is moving, whether the building is asleep or occupied. Applying a look presses Lutron RadioRA 2 keypad scenes, sets ordinary Home Assistant lamps, and runs music actions.
+
+Cadence does not hold the Lutron light levels. Those live in the keypad scenes on the Lutron repeater; Cadence chooses which scene to press and how slowly to arrive at it. Lamps are the exception: their levels are kept in Cadence as lamp scenes.
+
+It also steps back when people take over. If someone presses a keypad or changes a lamp, Cadence holds off until the next chapter. It can leave an empty building dark and bring the look up when someone walks in, and it can run a separate Away template while the site is closed.
+
+## 2. Words
+
+| Word | Meaning | Model |
+|---|---|---|
+| Cadence Scene | A named look: Home Assistant scenes to turn on (each with an optional keypad LED switch), lamp scenes, music actions, extra service calls. | `CadenceScene` |
+| Lamp | Any `light.` entity that is not a Lutron zone. | – |
+| Lamp group | A set of lamps with a shared floor, the lowest brightness at which they still work. | `LampGroup` |
+| Lamp scene | A brightness and optional colour per lamp, plus an optional tone for the whole scene. | `LampScene` |
+| Chapter | A block of the day: how it starts, an optional hold, a fade time, its variants. | `Chapter` |
+| Variant | One look of a chapter: a condition and the Cadence Scenes it applies. The code says *variant*; the manual says *look*. | `Variant`, `VariantCondition` |
+| Template | A whole day's chapters, plus optional "run only when occupied" settings. | `Template` |
+| Day plan | What is different about one date: a chosen template, moved starts, forced variants, or the day's own copy of the chapters. | `DayPlan` |
+| Detached day | A date that runs its own copy of the chapters (`DayPlan.chapters` is set). | – |
+| Rule | Conditions that give a date its template (calendar event, weekday, date range, sensor). | `TemplateRule` |
+| Light level | How bright it is outside, as a position in the owner's list (Dark, Cloudy, Sunny to begin with). | `SkyLevel` |
+| Sensor group | A named set of binary sensors, referenced as `group:<id>`. | `SensorGroup` |
+| Manual hold | Cadence has seen a hands-on change and is leaving the lights alone. | `ManualHold` |
+| Chapter hold | A chapter that stays on, and keeps later chapters waiting, while a sensor is in a state. | `ChapterHold` |
+| Auto mode | Whether Cadence is driving the building right now. | – |
+| Tick | One pass of the engine's loop. | `Engine.tick` |
+
+## 3. The system around it
+
+```
+                         Home Assistant
+        ┌──────────────────────────────────────────────────────┐
+        │  lutron integration ── RadioRA 2 repeater ── lights  │
+        │  Lutron Scene Fade (custom integration)              │
+        │  light.* lamps     media_player.* / SpotifyPlus      │
+        │  sensors, sun.sun, calendars                         │
+        │  sensor.cadence_status, sensor.cadence_chapter  ◄──┐ │
+        │  event bus: cadence_command ─────────────────────┐ │ │
+        └───────────▲──────────────────────────────────────┼─┼─┘
+        WebSocket + │ REST (Supervisor proxy)               │ │
+        ┌───────────┴──────────────────────────────────────▼─┴─┐
+        │  Cadence add-on (one Python process, port 8099)      │
+        │   HAClient ── Engine ── Store (SQLite)               │
+        │                 │                                    │
+        │   FastAPI: /api, /api/ws, the built web UI           │
+        └───────────▲──────────────────────────────────────────┘
+                    │ ingress (or the optional Google-login port)
+              the web UI in a browser
+
+        Dashboard cards (separate repository) read sensor.cadence_status
+        and send cadence_command events. They never talk to the add-on,
+        except one admin-only fallback (section 15).
+```
+
+Three things outside this repository matter:
+
+- **Lutron Scene Fade**, a Home Assistant custom integration (`github.com/BWilky/lutron_scene_fade`). It fades a keypad scene over minutes. Cadence works without it but then every look arrives at the keypad button's own programmed fade.
+- **SpotifyPlus**, an integration Cadence uses to search Spotify and start playback.
+- **The dashboard cards** (`github.com/BWilky/cadence-card`), which show Cadence on phones and wall tablets.
+
+## 4. Repository map
+
+```
+repository.yaml               add-on repository manifest
+README.md                     install, layout, how to run and release
+ARCHITECTURE.md               this file
+.github/workflows/build.yml   tests, then multi-arch images to GHCR
+cadence/                      the add-on
+  config.yaml                 add-on manifest: version, ingress, options
+  Dockerfile  run.sh          node build of the UI, python runtime
+  DOCS.md  CHANGELOG.md       the manual; what changed per version
+  translations/en.yaml        labels for the add-on options
+  backend/
+    pyproject.toml            version, dependencies, pytest and ruff settings
+    cadence/
+      __main__.py  main.py    start uvicorn; wire everything; serve the UI
+      config.py               add-on options and environment
+      store.py                SQLite document store
+      models.py               every data shape (pydantic)
+      migrate.py              settings schema versions
+      seed.py  seed_data/     starter configurations
+      ha/client.py            Home Assistant WebSocket and REST client
+      api/                    auth.py, routes.py, lamps.py, ws.py
+      engine/
+        engine.py             the engine (about 3,300 lines)
+        schedule.py           chapters to times
+        rules.py              template rules
+        suntimes.py           sunrise, sunset, sun elevation (astral)
+        sky.py                the light level tracker
+        actions.py            Executor: scenes, music, Lutron fades
+        lamps.py              lamp arithmetic (pure)
+        lamp_runner.py        sending lamps their levels, fades, checks
+        ha_scenes.py          lamp scenes mirrored as Home Assistant scenes
+        presence.py           the quiet-time lookup
+        journal.py            the day journal
+        publish.py            the two status entities
+    tests/                    pytest; conftest.py has the fake Home Assistant
+  frontend/                   React 18 + TypeScript + Vite
+    src/App.tsx  api.ts  types.ts  styles.css
+    src/pages/                Now, Planner, Templates, Scenes, Lamps, Settings, Log
+    src/components/           editors and shared pieces
+```
+
+## 5. The process
+
+`run.sh` runs `python -m cadence`. `__main__.py` reads the options, sets up logging and starts uvicorn on `cadence.main:app`, port 8099.
+
+**Wiring.** `main.py` builds everything at import time, in this order: options, the WebSocket `Broadcaster`, the `Store` (`<data_dir>/cadence.db`), the `HAClient`, the `Engine`, the `Auth` object. `Engine.__init__` runs the settings migration, loads the saved runtime state and registers its listeners on the client.
+
+**Start-up** (`lifespan`): load the starter seed if there are no templates at all, start the client, start the engine loop. **Shutdown:** stop the engine (which marks the two status entities unavailable), stop the client, close the store.
+
+**Options** (`config.py`, from `/data/options.json` and the environment):
+
+| Option | Default | Meaning |
+|---|---|---|
+| `dry_run` | `true` | Work everything out and log it, but call no Home Assistant service. |
+| `log_level` | `info` | |
+| `external_url`, `google_client_id`, `google_client_secret`, `allowed_emails`, `session_secret` | empty | The optional Google-login address for the planner. |
+| `CADENCE_DATA_DIR` | `/data` | Where the database and options file live. |
+| `CADENCE_STATIC_DIR` | `/app/static` | The built web UI. |
+| `CADENCE_PORT` | `8099` | |
+| `HA_URL`, `HA_TOKEN` | unset | Development: talk to a Home Assistant directly. Otherwise the Supervisor proxy and `SUPERVISOR_TOKEN` are used. |
+| `CADENCE_DEV_NO_AUTH` | unset | `1` lets every request in as "Developer". |
+
+There are two dry-run switches: the add-on option and `Settings.dry_run` in the app. Either one makes `Engine.is_dry_run()` true.
+
+**Who gets in** (`api/auth.py`, checked in this order): development no-auth; a request from the Supervisor's ingress proxy address that carries the ingress header (Home Assistant has already signed the user in); a signed session cookie from a Google login whose email is on the allow list. `/api/health` and `/auth/*` are open. Everything else under `/api/` answers 401, and pages redirect to the login.
+
+**Serving the UI.** `main.py` serves the built files and falls back to `index.html` for any other path. On the way out it injects `<base href>` and `window.__CADENCE__` (base path, version, user) into the page, which is how one build works both under the ingress path and at `/`.
+
+## 6. What is stored
+
+Everything is a JSON document keyed by `(kind, id)` in one SQLite table, `docs`. A second table, `log`, holds the activity log (the newest 5,000 or so rows). `store.py` only moves JSON on and off disk; the pydantic models give documents their shape.
+
+| Kind | Id | Holds |
+|---|---|---|
+| `settings` | `main` | The `Settings` model: default template, rules, auto mode, sensors, sky, sensor groups, Away settings, and so on. |
+| `scene` | the scene's id | A `CadenceScene`. |
+| `template` | the template's id | A `Template`. |
+| `plan` | the date, `YYYY-MM-DD` | A `DayPlan`. Removed when it holds nothing. |
+| `lamp_group` | slug | A `LampGroup`. |
+| `lamp_scene` | slug | A `LampScene`. |
+| `away` | short random id | One `AwayPeriod` each. Kept apart from settings so a card adding a period and a Settings save cannot overwrite each other. |
+| `runtime` | `state` | What the engine must remember across a restart (below). |
+| `runtime` | `journal` | Today's journal. |
+
+**The runtime record** is written whole by `Engine._persist_runtime` and read in `Engine.__init__`:
+
+| Key | What |
+|---|---|
+| `applied` | The look that is on: `date`, `chapter_id`, `variant_key`, `at`, `scenes`, `music_scenes`, `sky` (the light level it was chosen with). `noted` marks a chapter counted as current without being sent (empty building); `deferred` marks one waiting for the next chapter after a template change. |
+| `hold` | The manual hold. |
+| `auto_override`, `auto_override_date` | Today's auto on/off chosen by hand. |
+| `triggered` | When a conditional chapter started: `"<date>\|<chapter id>"` to an ISO time. |
+| `released` | When a chapter hold let go, same keys. |
+| `music_failed` | Music actions Home Assistant refused, per chapter. |
+| `presence` | Where "run only when occupied" stands (`PresenceRuntime`). |
+| `away` | Where the away period stands (`AwayRuntime`). |
+| `transition` | A slow fade under way: `since`, `until`, `what`, `label`. |
+| `lamps` | The lamps' targets, those changed by hand, and a fade's plan. |
+| `sky` | The light level tracker's state. |
+
+Keys for the Away template's chapters carry an `away:` prefix (`Engine._ck`), so a chapter that shares an id with one on the day's template does not start with it. `triggered`, `released` and `music_failed` are pruned to today and yesterday.
+
+**Settings have a schema version** (`migrate.py`, `CURRENT = 2`). `migrate_settings` runs once at start. Each step must be safe to run twice and must never raise on a stored value. Settings are always written at the current version (`Engine.save_settings`, `load_seed`). Only settings are migrated; no other kind has a migration.
+
+**Seeds** (`seed.py`, `seed_data/*.json`) are packaged starter configurations: scenes, templates and a settings patch. `starter` loads by itself on an empty database. Importing a seed writes only what is missing unless `replace` is asked for.
+
+## 7. The data model
+
+All in `models.py`. The front end mirrors them by hand in `frontend/src/types.ts`.
+
+```
+Settings ──► rules: TemplateRule[] ──► template_id
+         ──► default_template_id
+         ──► sky: SkyConfig ──► levels: SkyLevel[]
+         ──► away: AwayConfig ──► template_id
+         ──► sensor_groups, auto_schedule, ...
+
+Template ──► chapters: Chapter[]
+         ──► presence: PresenceConfig ──► off_scene_id
+
+Chapter ──► start: ChapterStart   (clock | sun | motion | asleep | sensor)
+        ──► hold: ChapterHold
+        ──► variants: Variant[] ──► when: VariantCondition
+                                ──► scene_ids ──► CadenceScene
+
+CadenceScene ──► ha_scenes: SceneLink[]   (scene entity, LED switch, transition)
+             ──► lamp_scene_ids ──► LampScene ──► levels per lamp
+             ──► music: MusicAction[]
+             ──► extra_actions: HAAction[]
+
+DayPlan (per date) ──► template_id | chapters (own copy) | chapter_overrides
+                   ──► decision: TemplateDecision (the rule that took the day)
+                   ──► auto, occupied, notes, presence
+```
+
+Things worth knowing:
+
+- **Chapter starts.** `clock` has a time. `sun` has an event (sunrise, sunset, dawn, dusk, or an elevation with a direction), an offset and a fallback time. `motion`, `asleep` and `sensor` wait for a condition between `earliest` and a hard start, `latest`; a `latest` at or before `earliest` means the next morning.
+- **Variant conditions.** `sky` (a list of light level keys), `light` (`dark` is the first level, `light` is any other), `motion`, `asleep`, `occupied`. Every set field must match. An empty condition is the fallback.
+- **`Chapter.reevaluate`** ("Switch variant mid-chapter") decides whether a change of sky or motion swaps the look while the chapter runs. **`music_only_on_entry`** keeps music that starts or stops what plays from running again on such a swap (section 11).
+- **`Chapter.fade_minutes`** is the real length of the fade into the chapter, for Lutron scenes and lamps alike.
+- **`DayPlan.extra_chapters`** is legacy. New edits detach the day instead. The code still honours it.
+- **Views built for the API**, not stored: `ResolvedChapter` (a chapter with its times for one date), `DayView` (a date as the planner shows it), `EngineStatus` (the live status).
+
+## 8. The engine
+
+`engine/engine.py`, class `Engine`. It decides what the building should be in, applies it, and watches for people changing things.
+
+### 8.1 The loop
+
+`Engine.run` calls `tick()` under `self._lock`, then waits for `tick_seconds` (15 by default, never less than 5) or until `wake()` is called. A failed tick is logged and the loop carries on.
+
+`wake()` is called when a watched entity changes (`_on_state`), when the connection to Home Assistant comes or goes, after a command, and after most saves. So a person walking into a dark building does not wait for the next 15-second tick.
+
+`_on_state` is the single state-change listener. It decides whether the entity matters: a lamp in a group, a mirrored lamp scene, a keypad LED, a presence or Away sensor, the lux, motion, asleep or auto entity, `sun.sun`, a sensor a rule or chapter reads.
+
+`_on_connection` runs on every connect and disconnect. On connect it takes the building's time zone and position from Home Assistant, builds the `Sun`, lets the journal record, resumes a lamp fade and rewrites the mirrored lamp scenes. Until the first connect the engine's clock is UTC.
+
+### 8.2 One tick
+
+`Engine.tick`, in order:
+
+1. Load settings. Take any template change waiting to be carried out (`_swap`).
+2. Refresh the calendar cache for yesterday, today and tomorrow.
+3. `_scan_rules`: if today is still open and a rule matches now, record that it takes the day.
+4. `_away_step`: advance Away mode. It may ask for a move to another template, which the tick then treats as a template change.
+5. `_resolve(day, live=True)`: the template the building runs right now, the day plan, and the chapters with their times.
+6. Senses: the light level (`SkyTracker.update`), asleep, occupied.
+7. `_arm_conditional`: start chapters whose condition has come true or whose hard start has passed.
+8. Resolve yesterday too. `_apply_holds` works out chapter holds, yesterday's last chapter included.
+9. The current chapter is the latest one started today, or yesterday's last chapter carried over if nothing has started yet. The next chapter is found too.
+10. "Run only when occupied": find the day's settings and work out auto mode. Record chapter, template and auto changes in the journal. `_presence_step` advances empty / in use / fading off and may return a *pickup*: someone just walked in.
+11. Build the context: `sky`, `light`, `motion`, `asleep`, `occupied`. Apply the sky's quiet rules (8.6). `choose_variant`.
+12. In an empty building, or under a pending hands-on hold, note the chapter as current without sending anything (`_note_current`).
+13. Settle a template change that cannot be applied now (auto off, disconnected, "from the next chapter").
+14. Release a manual hold at a chapter boundary or when its timeout has passed.
+15. Apply, by the first case that fits: a template change; a pickup (at once, no fade); otherwise, if no hold is active and the building is in use and the look wanted is not the look applied, apply it when the chapter changed, or the chapter allows switching mid-chapter, or nothing has been applied yet.
+16. Tell the lamp runner whether Cadence is running the look, and keep a lamp fade stepping.
+17. Build the status, settle the journal, push the status to the web UI, publish the entities.
+
+Nothing is sent unless `can_apply`: auto mode is on, there is a current chapter, and Home Assistant is connected.
+
+### 8.3 Which template a day runs
+
+`Engine._decide`, in this order:
+
+1. The day's own chapters (a detached day).
+2. A template chosen by hand for the date (`DayPlan.template_id`).
+3. A rule that already took the day (`DayPlan.decision`).
+4. For other dates, a prediction from the rules that can be judged ahead.
+5. The default template, or nothing.
+
+Rules are in `rules.py`. `match_rule` answers true, false or "cannot tell yet". Calendar, weekday and date-range conditions can be judged for any date. Sensor conditions (`entity`, `numeric`) can only be judged live, on the day.
+
+**Today is provisional.** Until `Settings.rule_scan_until` (12:00 by default) `_scan_rules` checks the rules live every tick. The first to match takes the day: the decision is written onto the day plan with the rule's extras (occupied, auto mode, a note), and nothing changes it afterwards.
+
+While the building is on away lights, the "live" template is the Away template on every day, and the day's own plan plays no part (`_away_look`, `_resolve(live=True)`).
+
+### 8.4 From chapters to times
+
+`schedule.py` is pure. `resolve_day` takes the template (or the day's own chapters), applies the day's overrides, and gives each chapter a `start` (a time, or none while it waits on a condition) and a `nominal` time to sort by.
+
+The engine then adjusts the result:
+
+- **Conditional starts** (`_arm_conditional`). From its `earliest` time a waiting chapter is armed. It starts when its condition comes true, or at `latest`. The start is remembered in `triggered`.
+- **Chapter holds** (`_apply_holds`, `_hold_release`). When the next chapter comes due and the holding chapter's sensor is still in its state, later chapters wait. They start when the sensor clears or the hold's hard end passes. The release is remembered in `released`. Yesterday's last chapter can hold into this morning.
+- **Carry-over.** Before today's first chapter starts, yesterday's last chapter is still the current one. A day that runs nothing carries nothing: Cadence leaves the building alone.
+
+### 8.5 Auto mode
+
+`Engine._auto_state` answers "is Cadence driving right now?", by the first that applies:
+
+1. Today's override, set from the Now page or a command. It lasts the day.
+2. The day plan's `auto`: on or off.
+3. "Run only when occupied" or Away is running: on, all day.
+4. `Settings.auto_source`: `always`; `schedule` (the weekly windows, or the day's own); `entity` (a switch in Home Assistant); `either`.
+
+### 8.6 Senses
+
+**The sky** (`engine/sky.py`, `SkyTracker`). Once a tick the engine gives it the lux reading, the reading's age, the sun's elevation and whether the sun is rising. It gives back the light level.
+
+- The sun sets a mode: night (below `dark_elevation`), dawn or dusk (up to `window_elevation`), day.
+- The reading is smoothed: the median over `smooth_minutes`.
+- Each level but the first has a band. Going up, a level is taken above the top of its band; going down, it is left below the bottom. Between the two nothing moves.
+- At dawn the level only goes up, and at dusk only down. A band marked `slide` is crossed at its middle then (the geometric mean of its two ends). Such bands are *armed* when a morning begins and stay crossed at the middle later that day.
+- In the day a level is kept at least `min_stay_minutes`.
+- A sensor that drops out is waited for (`smooth_minutes`); after that the sun leads, never past `no_sensor_level`. Once the sun leads it leads until the sensor is live again.
+- While Home Assistant is not answering, `held()` keeps the level and nothing is read.
+- The level and the armed bands are held by key, so editing the level list never points them at another level.
+
+**Two quiet rules** (`Engine._sky_quiet`). A new level does not move the lights during a fade Cadence started on purpose, or when the next chapter can start within `quiet_end_minutes` (or within the chapter's own fade, if longer). The tick does this by putting the level from the `applied` record back into the context, so the same variant is chosen. Only the sky is held; motion, asleep and occupied still act at once. A look that is not on yet is never held.
+
+**Motion** (`_motion`). The chapter's own motion entity, else the global one. It stays true for the chapter's `motion_hold_minutes` after the sensor clears. With "run only when occupied" running, motion means "the building is in use"; in an away period it means "someone is visiting".
+
+**Asleep.** `Settings.asleep_entity`, if set.
+
+**Occupied** (`_occupancy`). Forced in the planner, or set by the rule that took the day; otherwise a day is occupied whenever something runs on it.
+
+### 8.7 Choosing the look
+
+`Engine.choose_variant`: a variant forced for the day wins. Otherwise the first variant whose condition matches the context, top to bottom. Otherwise the first variant with an empty condition. Otherwise the first variant.
+
+### 8.8 Applying a look
+
+`Engine.apply`:
+
+1. Log it ("Entering", "Variant change", "Manual apply", or a prefix such as "Template change").
+2. Work out the fade: the chapter's `fade_minutes`, but none for a look applied by hand or a pickup, and none when `Settings.lutron_fade` is off. A template change can give its own.
+3. Stop any Lutron fade still running.
+4. Send the lamps their targets (`LampRunner.apply`); it returns at once.
+5. For each Cadence Scene, `Executor.apply_scene`: the Home Assistant scenes (through Lutron Scene Fade when the fade is a minute or more), the extra service calls, the music.
+6. Note which keypad LEDs should now light and which should go dark (`_expect_leds`), with a grace time as long as the fade plus a margin.
+7. Set `transition` if a slow fade really started.
+8. Write the `applied` record.
+
+A Cadence Scene id that no longer exists is skipped without an error.
+
+### 8.9 Hands-on changes and the manual hold
+
+Cadence learns that a look has landed, and that someone has pressed a keypad, from the keypad LED switches.
+
+- `expected_leds` holds the LEDs waiting to change, each with a grace time. `active_leds` holds the LEDs of the look that is on.
+- `_check_led` runs on every LED change. A change that matches what was expected means the look landed. A change inside the grace time is ignored. Any other change (the active look's LED going off, or another scene's LED coming on) is someone's doing.
+- `_begin_hold` then starts a manual hold: music volume fades, Lutron fades and lamp sends stop, and Cadence sends nothing until the hold ends.
+- The hold ends at the next chapter (`hold_mode: next_chapter`) or after `hold_timeout_minutes`. It also ends on a resume command, a look applied by hand, a template change, an away period, or the building going empty.
+
+Lamps have their own version of this: a lamp whose state stops matching what Cadence sent is marked *by hand* and left alone until the next look (section 10).
+
+### 8.10 Run only when occupied
+
+Set per template (`Template.presence`) or per detached day. `PresenceConfig` has a sensor, quiet-time bands by time of day, an off scene, a fade-off time and an optional keep-awake sensor. The state is `Engine.presence` (`PresenceRuntime`), advanced by `_presence_step`.
+
+```
+            sensor on, or a light switched on by hand
+   empty ───────────────────────────────────────────► in use
+     ▲                                                   │ quiet for the
+     │ fade ends,                                        │ timeout
+     │ or everything was                                 ▼
+     └──── switched off by hand ◄──────────────────── fading off
+                                    sensor on, or a light touched:
+                                    back to in use
+```
+
+- **Dark** means the off scene's LED is lit and none of the lamps the off scene turns off is on.
+- **Empty.** Nothing is sent. The current chapter is noted, not applied. When the sensor comes on, the tick applies the current look at once with no fade (a pickup). A light switched on by hand also brings the building into use, under a manual hold.
+- **In use.** The sensor or the keep-awake sensor refreshes `last_activity`. After the quiet time for this hour (`presence.timeout_minutes`) the fade-off starts. A sensor that is unavailable never starts it.
+- **Fading off.** The current levels are snapshotted, then the off scene is faded (Lutron Scene Fade and the lamp runner). If someone turns up, the fade stops: the look comes back, or the snapshot is restored when the lights had been set by hand. If someone touches a light during the fade, their lights stay and the rest go back. At the end the off scene is pressed as a backstop.
+- The keep-awake sensor keeps a building that is in use from fading off and brings the light back during a fade-off. It never lights an empty building.
+
+Presence is set aside during an away period.
+
+### 8.11 Away mode
+
+`Settings.away` (`AwayConfig`: a template, a sensor, quiet-time bands, a fade-back time) and the away periods (whole days, store kind `away`). The state is `Engine.away` (`AwayRuntime`), advanced by `_away_step`.
+
+| State | The building runs | Leaves when |
+|---|---|---|
+| `away` | The Away template. | The sensor comes on: `visit`, at once. |
+| `visit` | The day's own template. | Quiet for the timeout, or "go to away lights now": `returning`. |
+| `returning` | The Away template, fading in. | The fade ends: `away`. The sensor comes on: `visit`. |
+
+"Go to away lights now" ignores the sensors for at least five minutes while people walk out. When the period ends, the building is handed back to the day's own template.
+
+Every move is carried out by the tick as a template change, so it goes through the same code as any other.
+
+### 8.12 Changing today's template
+
+`Engine.swap_template` (the `template` command). It writes the choice onto the day plan, then runs a tick with `_swap` set. The tick does the applying, because only the tick knows which chapter is current. Options: `when` (`now` or `next_chapter`), `music` (`auto`, `keep`, `restart`), `fade_minutes`, `replace_own`, `date`.
+
+### 8.13 The activity log and the day journal
+
+Two different records.
+
+- **The activity log** (`Engine._log`, `Store.log`) is a line of text with a level, a kind and optional detail. It is stored in the `log` table and pushed to the web UI. It is what the Activity page shows.
+- **The day journal** (`journal.py`, `Engine._event`) is today's list of typed events for the dashboard cards' timeline: `chapter`, `variant`, `template`, `auto`, `hold`, `hold_released`, `lights_on`, `fading_off`, `empty`, `away`, `sensor`, `music_failed`, `applied`, `chapter_hold_released`, `state`. Each is stamped with the *band* the building is in from then on (`lit`, `hold`, `off`, `empty`, `fading`, `away`). It keeps at most 60 events and counts the rest as dropped. `marks` holds what the journal last saw, so a restart compares with it.
+
+The journal records nothing until Home Assistant has connected, because until then the clock is UTC.
+
+### 8.14 Status
+
+`Engine._build_status` makes an `EngineStatus` every tick: the chapter, the variant, the next chapter, today's timeline, the sky, motion, hold, presence, Away, the journal's events, tomorrow's chapters. It is pushed to the web UI over the WebSocket and published to Home Assistant (section 12).
+
+## 9. Lutron keypad scenes and slow fades
+
+A `SceneLink` names a Home Assistant scene and, for a Lutron keypad scene, the LED switch that is lit while the scene is active.
+
+`Executor.apply_scene` (`engine/actions.py`) treats each link like this:
+
+- A fade under a minute, a look applied by hand, or `lutron_fade` off: `scene.turn_on`. The button's own programmed fade does the rest.
+- A fade of a minute or more: `Executor.fade_lutron_scene`.
+  1. `lutron_scene_fade.get_scene` reads which lights the scene uses. If this fails (not a Lutron scene, the integration is not installed) the scene is turned on directly.
+  2. `lutron_scene_fade.fade_to_scene` with the scene and the duration. The answer names the job and the lights it will move.
+  3. If no light needs to move, the scene is turned on directly, which costs nothing and lights the LED.
+  4. Otherwise the job is tracked in `Executor.lutron_fades`.
+
+When the integration fires `lutron_scene_fade_finished`, `Executor._land` waits a few seconds and turns the scene on. That settles the exact levels and lights the keypad LED, which is how Cadence knows the look has landed. If a light was changed by hand during the fade (`lutron_scene_fade_released`, reason `override`), the scene is not pressed.
+
+Lutron fades are not saved. After a Home Assistant restart or a reconnect they are forgotten.
+
+## 10. Lamps
+
+Lamps are ordinary Home Assistant lights (Wi-Fi bulbs, for instance). Three modules:
+
+- **`lamps.py`** is arithmetic with no I/O: what a lamp can do (`caps_of`), what a set of lamp scenes asks of each lamp (`resolve`: later scenes win, a group's floor is applied, a lamp in no group is left out), the service call for a target (`command`), whether a lamp has arrived (`is_there`), and where a lamp should be part-way through a fade (`along`).
+- **`lamp_runner.py`**, class `LampRunner`, does the sending. `apply(targets, seconds)` returns at once.
+  - **A burst.** One `light.turn_on` or `light.turn_off` call per distinct set of values. Then a check at 3, 7 and 15 seconds: lamps that have not arrived are sent again, and any still wrong are named in the log.
+  - **A slow fade** (a minute or more). Each lamp moves along a straight line from where it is to its target, stepped once a second but only when the next command would differ by a whole step. It lands with a burst. The plan is saved, so a fade carries on after a restart.
+  - **Unreachable lamps** are *owed*: they are sent their level when they come back, while Cadence is running the look.
+  - **Changed by hand.** A lamp that reports something Cadence did not send is left alone until the next look.
+- **`ha_scenes.py`**, class `HASceneSync`, writes each lamp scene as a real Home Assistant scene (`cadence_lamps_<id>`), so scripts and dashboards can call it. Cadence never activates these itself. If something else does, the engine treats those lamps as changed by hand. It writes through Home Assistant's scene configuration API and falls back to `scene.create` when that is refused.
+
+The lamp editor's endpoints are in `api/lamps.py`: live levels, preview while editing, try a scene, grab the current levels, and a diff of what a save would change.
+
+## 11. Music
+
+Music belongs to Cadence Scenes, so it follows the chapters. `Executor.run_music` turns each `MusicAction` into a service call:
+
+| Kind | Call |
+|---|---|
+| `spotify_context` | `spotifyplus.player_media_play_context` |
+| `volume_fade` | A background task of `media_player.volume_set` steps |
+| `volume_set`, `mute`, `unmute` | `media_player.volume_set`, `media_player.volume_mute` |
+| `source` | `media_player.select_source` |
+| `play_playlist` | `media_player.play_media` (and `shuffle_set` first) |
+| `play`, `pause`, `stop` | `media_player.media_play`, `media_pause`, `media_stop` |
+| `service` | Any service named in the action |
+
+Each action runs as its own background task, after `delay_seconds` if set. A refusal is remembered in `music_failed` and shown on the timeline.
+
+Volume fades run on the real clock in memory. They are not saved; a restart ends them.
+
+When only the look changes inside a chapter and `music_only_on_entry` is on (the default), actions that start or stop what plays are skipped, so the music carries on: `spotify_context`, `play_playlist`, `play`, `pause`, `stop`, and a `volume_fade` that starts from zero. The rule is one function, `starts_or_stops` in `actions.py`. Actions that adjust what plays (`volume_set`, `mute`, `unmute`, `source`, a fade from the current level, `service`) run again with the new look. Entering a chapter, a look applied by hand and a template change with `music: restart` run all of it.
+
+## 12. Talking to Home Assistant
+
+**The client** (`ha/client.py`, `HAClient`). One WebSocket. On connect it fetches the configuration and every state, subscribes to `state_changed` and to the event types the engine registered, then sets `connected`. It keeps `states`, a live copy of every entity's state, which the rest of the code reads through `state`, `attr`, `is_on` and `numeric`. Service calls go through `call_service`. Two REST helpers exist: `set_state` (for the status entities) and `rest` (for the scene configuration API).
+
+State listeners are awaited inline in the WebSocket reader. A listener that waits for a reply from Home Assistant would wait on the task that delivers it. That is why commands run in their own task.
+
+When the connection drops, calls in flight fail with `HAError`, the engine is told, and the client retries with a delay that doubles up to 30 seconds.
+
+**What Cadence publishes** (`engine/publish.py`). Two state-only entities, posted over REST:
+
+- `sensor.cadence_status`: state `auto`, `hold`, `off` or `idle`, and attributes with everything a dashboard card needs (the chapter, the variant, the next chapter, today's timeline with music, hold, presence, Away, today's events, tomorrow, the last command's answer).
+- `sensor.cadence_chapter`: the chapter's name, with a few attributes.
+
+Rules for these entities:
+
+- Only things that change at chapter, variant or mode boundaries are published. Raw lux, motion timestamps and fade progress are left out, because every post with new attributes is a new row in Home Assistant's recorder.
+- The attributes are kept under 14,000 bytes. The recorder stores none at all past 16 kB. When a day gets close, `_TRIMS` cuts in a fixed order: music details, older events, tomorrow, the music, the rest of the events. Today's chapters are never cut.
+- State-only entities vanish when Home Assistant restarts, so they are posted again after every reconnect, and marked `unavailable` when Cadence stops.
+
+**Commands to Cadence.** Home Assistant fires the bus event `cadence_command` with a `command` and its fields. `Engine.handle_command` runs it and puts the answer in `last_command` on the status entity, because an event returns nothing to whoever fired it.
+
+| Command | Fields | Does |
+|---|---|---|
+| `auto` | `mode`: `on`, `off`, `none` | Today's auto override. |
+| `resume` | – | Release the manual hold. |
+| `apply` | `chapter_id`, `variant_key` | Apply a chapter by hand. |
+| `template` | `template_id`, `when`, `music`, `fade_minutes`, `replace_own`, `date` | Change a day's template. |
+| `away` | `action`: `add`, `remove`, `end`, `now` | Away periods. |
+| `recompute` | – | Tick now. |
+| `show` | `tab`, `screens` | Ask the cards to open. |
+
+Only admins may fire events from a browser, so the cards call a Home Assistant script, `script.cadence_command`, that fires the event for them. The script is defined in the card repository's README, not here.
+
+Cadence also listens for `lutron_scene_fade_finished` and `lutron_scene_fade_released`.
+
+## 13. The web API
+
+`api/routes.py` and `api/lamps.py`, all under `/api`. Read those files for the full list; the groups are:
+
+| Group | Paths | Notes |
+|---|---|---|
+| Health and identity | `GET /health`, `GET /me` | `/health` is open. |
+| Status | `GET /status`, `WS /ws` | The WebSocket sends the latest status on connect, then `status` and `log` messages. |
+| Settings | `GET` / `PUT /settings` | A save that drops a light level a chapter still uses is refused (409). A page from before light levels keeps the stored ones. |
+| Scenes | `GET /scenes`, `PUT` / `DELETE /scenes/{id}`, `POST /scenes/{id}/test` | A scene a template uses cannot be deleted. |
+| Templates | `GET /templates`, `PUT` / `DELETE /templates/{id}` | The default template, one a rule uses, and the Away template cannot be deleted. |
+| Days | `GET /days`, `GET` / `PUT` / `DELETE /plans/{day}`, `POST /plans/{day}/detach` / `reset` / `occupied`, `POST /plans/copy` | |
+| Rules | `POST /rules/preview` | The dates a rule would take. |
+| Away | `GET /away`, `POST /away/periods`, `DELETE /away/periods/{id}`, `POST /away/end`, `POST /away/now` | These go through `handle_command`. |
+| Engine | `POST /engine/apply`, `/engine/hold/release`, `/engine/auto`, `/engine/recompute` | |
+| Lamps | `/lamp-groups`, `/lamp-scenes`, `/lamps/live`, `/lamps/preview`, `/lamp-scenes/try` / `grab` / `diff` | |
+| Home Assistant | `GET /ha/entities`, `GET /ha/state/{id}`, `GET /spotify/search`, `GET /spotify/devices` | For the pickers. |
+| Log and seeds | `GET /log`, `GET /seeds`, `POST /seeds/import` | |
+
+Handlers call methods on `Engine`, which save and then `wake()` the loop.
+
+## 14. The front end
+
+React 18, TypeScript and Vite in `cadence/frontend`. No router library, no state library, no tests. `npm run build` writes `dist/`, which the backend serves.
+
+- **Routing** is by URL hash (`useHashRoute` in `api.ts`): `#/now`, `#/planner`, `#/templates`, `#/scenes`, `#/lamps`, `#/settings` and `#/log`. An unknown route shows Now. `App.tsx` is the whole shell. Only the selected page is mounted.
+- **Requests** go through `api.get/put/post/del` in `api.ts`. Paths are written without a leading slash so they resolve against the injected base path. A failure throws `ApiError` with the server's message; callers show it with `toast`.
+- **Live status** comes from `useLive()`, called once in `App`: one `GET api/status`, then the WebSocket, with a reconnect delay that doubles up to 15 seconds. Pages take the status as a prop.
+- **`types.ts`** mirrors `models.py` by hand. A change to a model needs the same change there.
+- **Time** shown is the building's, not the browser's. The time zone arrives in the status; `wallClock` and `siteParts` in `api.ts` do the conversion.
+- **Styling** is one stylesheet, `styles.css`, with plain class names. Tailwind is used for layout utilities only. Icons are Material Design paths from `@mdi/js`, drawn by `<Icon>`.
+- **Shared pieces** are in `components/ui.tsx`: `Page`, `Section`, `Btn`, `Confirm` (press, then press again to confirm), `Field`, `EntityPicker`, `Dialog`, `toast`.
+
+| Page | Shows | Saves |
+|---|---|---|
+| Now | The current chapter, today's track, auto mode, hold, the sky. | At once (commands). |
+| Planner | A week of days; drag and right-click to refine a day. | Grid edits at once; the day pane with "Save day". |
+| Templates | Templates with their chapters; rules. | "Save template", "Save rule". |
+| Scenes | Cadence Scenes. | "Save scene". |
+| Lamps | Lamp groups and lamp scenes, with live levels. | "Save group"; a lamp scene through a review of what changes. |
+| Settings | Everything in `Settings`, plus away periods and seeds. | "Save settings"; away periods at once. |
+| Log | The activity log. | Read only. |
+
+The first edit to a day in the Planner detaches it: the template's chapters are copied onto the date, and the edit is made to the copy.
+
+## 15. Dashboard cards
+
+The cards live in their own repository (`github.com/BWilky/cadence-card`). They are plain JavaScript files loaded as Home Assistant dashboard resources:
+
+| File | Card | For |
+|---|---|---|
+| `cadence-card.js` | `custom:cadence-card` | A tile that opens a sheet with Now, Today, Away. |
+| `station-cadence-view.js` | `custom:station-cadence-view` | The phone view: the day's timeline, a template picker, Away. |
+| `station-cadence-tablet.js` | `custom:station-cadence-tablet` and its toggle tile | The wall-tablet layout. |
+
+They read `sensor.cadence_status` and send commands through `script.cadence_command` (or by firing the event, for admins). They show the answer from `last_command`.
+
+One exception: when the status entity is missing and the user is an admin, `cadence-card.js` reaches the add-on's own REST API through an ingress session (`api/status`, `api/days`, `api/settings`, and the Away and engine endpoints).
+
+So two things in this repository are a contract with code that is not in it: the attributes of `sensor.cadence_status`, and those REST endpoints.
+
+## 16. What survives a restart
+
+| Survives | How |
+|---|---|
+| The look that is on, so it is not sent again. | `applied` |
+| A manual hold. | `hold` |
+| Conditional starts and hold releases. | `triggered`, `released` |
+| Empty / in use / fading off, with the fade-off's snapshot. | `presence` |
+| Where the away period stands. | `away` |
+| A lamp fade: it carries on from where the clock says it should be. | `lamps` |
+| The light level and the sun's lead. The sensor is followed again once its new readings cover `smooth_minutes`. | `sky` |
+| Today's journal. | `runtime/journal` |
+
+| Lost | What happens |
+|---|---|
+| Lutron fades. | Forgotten. The lights stay where the fade left them until the next look. |
+| Music volume fades. | Ended where they were. |
+| Keypad LED expectations and the active LEDs. | Rebuilt at the next apply. |
+| The motion memory. | Read again from the sensor's last change. |
+
+The first tick after a start runs before Home Assistant has connected. It sends nothing (`can_apply` needs the connection), and the sky tracker is not fed.
+
+## 17. Rules the code keeps
+
+These hold across the engine. Keep them when you add to it.
+
+- **The lamps never stop the lights.** Every call into the lamp runner from the tick or from `apply` is wrapped so that a failure is logged and the keypad scenes still go out.
+- **The journal never stops the lights.** `_event` and the journal steps in the tick swallow their errors.
+- **Publishing never breaks a tick.**
+- **A tick that fails is logged and the loop carries on.**
+- **Dry run is honoured in one place per sender**: `Executor.call_error` for scenes, music and extra calls, and the lamp runner's burst and fade.
+- **Only the tick applies the schedule.** Anything that wants the building to change (a template change, Away, a pickup) sets up state and lets the tick carry it out, so holds, presence and Away always agree.
+- **An unavailable presence or Away sensor never switches lights off.** It stops a fade-off from starting; it does not count as "nobody here". (The keep-awake sensor is the other way round: unavailable counts as nobody, so it can never hold the lights on.)
+
+## 18. Tests
+
+`cadence/backend/tests`, run with pytest (`asyncio_mode = auto`, so an `async def test_…` needs no marker).
+
+```bash
+cd cadence/backend
+pip install -e ".[dev]"
+ruff check . && pytest -q
+```
+
+`conftest.py` gives:
+
+- **`FakeHA`**, a stand-in for `HAClient`. `set(entity, state, **attrs)` writes a state; `await fire(...)` writes it and calls the engine's listener; `emit_event` delivers a bus event. Every service call is recorded in `calls`; `failing` makes a service refuse. It also fakes the Lutron Scene Fade services, the scene configuration API, calendars and lamps that obey `light.turn_on`.
+- **`make_engine(store, fake_ha, tmp_path, connect=True)`**. Calling it again on the same store is a restart. `connect=False` is the moment before Home Assistant answers.
+- **Fixtures** `store`, `fake_ha`, `engine` (with the starter seed loaded).
+
+Time is not frozen by a library. A test sets `engine.now = lambda: when` and calls `await engine.tick()`. Code that reads `time.time()` directly (LED grace times, the motion memory, lamp fades) is not moved by that.
+
+Tests by area: `test_engine`, `test_schedule`, `test_rules`, `test_presence`, `test_away`, `test_sky*`, `test_lamps_*`, `test_lutron_fade`, `test_journal`, `test_activity`, `test_publish`, `test_template_command*`, `test_ha_client`, `test_ha_scenes`, `test_music_failed`, `test_music_look_change`, `test_old_documents` (data saved by an earlier version still loads). API tests build a bare FastAPI app with the routers and no auth gate.
+
+The front end has no tests. `npm run typecheck` and `npm run build` are the checks.
+
+## 19. Build and release
+
+- The version is in two places: `cadence/config.yaml` and `cadence/backend/pyproject.toml`. Bump both and add a `CHANGELOG.md` entry.
+- Pushing `main` runs `.github/workflows/build.yml`: ruff, pytest, the front end's type-check and build, then images for `aarch64` and `amd64` pushed to GHCR.
+- The `image:` line in `config.yaml` is commented out, so the Supervisor builds the add-on on the Home Assistant host from the `Dockerfile` (a node stage builds the UI; a `python:3.12-slim` stage runs the backend).
+- Home Assistant offers the update when the version in `config.yaml` changes.
+
+## 20. Before you change something
+
+| If you change | Also |
+|---|---|
+| The shape of `Settings` | Add a step to `migrate.py` and raise `CURRENT` (safe to run twice, never raises). Change the default of `Settings.schema_version`, the seeds, `types.ts`, and `DOCS.md`. |
+| Any model in `models.py` | `frontend/src/types.ts`. A stored document of the old shape must still load: give new fields defaults. A removed field needs no migration (unknown keys are ignored on load and dropped at the next save); add a case to `tests/test_old_documents.py`. |
+| What the engine must remember | Add it to `_persist_runtime` and load it in `Engine.__init__`. |
+| The attributes of `sensor.cadence_status` | The cards read them. Do not rename or remove one without a card release. Publish nothing that changes every tick. Keep the size under the limit. |
+| `/api/status`, `/api/days`, `/api/settings`, the Away and engine endpoints | `cadence-card.js` calls them in its admin fallback. |
+| `EngineStatus` | `types.ts`, the pages that read it, and `publish.build_entities` if the cards should see it. |
+| A new thing that sends to the building | Send it from the tick or from `apply`, honour dry run, and make sure a manual hold, an empty building and an away period all stop it. |
+| A new state listener | It runs in the WebSocket reader. Do not await a Home Assistant reply there; spawn a task. |
+| Something keyed by a chapter | Use `Engine._ck`, so the Away template's chapters keep their own keys. |
+| The light levels | Refer to a level by its key, never its position. |
+| Behaviour a user can see | `DOCS.md` and `CHANGELOG.md`, in plain words. |
+
+Use `Engine.now()` for anything about the schedule. It is in the building's time zone and it is what the tests replace.
+
+## 21. Known quirks
+
+Found while writing this file, and true of 0.12.0. None is fixed yet.
+
+- **The reconnect delay to Home Assistant never goes back to 1 second.** It doubles on every drop up to 30 seconds and stays there (`HAClient._run`).
+- **`GET /api/status` can run a tick outside the engine's lock**, when no status exists yet.
+- **Deleting a Cadence Scene checks templates only.** A detached day's own chapters may still name it. The missing scene is then skipped when the look is applied.
+- **The Templates page saves rules by sending back the whole settings it loaded.** A settings change made elsewhere in the meantime is overwritten.
+- **The Planner does not refresh from the WebSocket.** A day changed from a card or another browser shows after the next fetch.
+- **For about two seconds after a start, the status can name the wrong chapter**, because the clock is UTC until Home Assistant connects. Nothing is sent.
+- **The web UI loads its fonts from Google Fonts** (`index.html`).
+- **`frontend/package.json` carries its own version number**, which nothing reads.
+
+## 22. Further reading
+
+| For | Read |
+|---|---|
+| What each feature does, in the owner's words | `cadence/DOCS.md` |
+| What changed in each version | `cadence/CHANGELOG.md` |
+| The domain words | The top of `cadence/backend/cadence/models.py` |
+| How the status entities are cut down | The top of `engine/publish.py` |
+| The light level tracker's rules | The top of `engine/sky.py`, and `tests/test_sky.py` |
+| The cards and the command script | The README of `github.com/BWilky/cadence-card` |
+| Slow Lutron fades | The README of `github.com/BWilky/lutron_scene_fade` |
