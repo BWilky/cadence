@@ -2161,7 +2161,10 @@ class Engine:
             if dark is False and not p.lit:
                 p.lit = True
                 self._persist_runtime()
-            if p.lit and dark and not on:
+            # A lamp that cannot be reached was not switched off: lamps dropping off the network together (a Wi-Fi drop,
+            # Home Assistant restarting) must not read as everyone leaving. The timeout takes the building off as usual.
+            unreachable = any(self.ha.is_on(e) is None for e in self._off_lamps)
+            if p.lit and dark and not on and not unreachable:
                 # Everything on the off button (and its lamps) is off again and nobody is on the sensors: whoever switched
                 # lights on has switched them off and gone. Back to empty, so the next arrival gets the look.
                 self._log("info", "presence", "Everything was switched off by hand")

@@ -353,12 +353,45 @@ async def test_lamp_switched_off_again_returns_to_empty(engine, fake_ha, now):
     assert engine.presence.state == "empty" and not engine.hold.active
 
 
-async def test_a_lamp_unavailable_counts_as_off(engine, fake_ha, now):
+async def test_a_lamp_gone_unavailable_was_not_switched_off_by_hand(engine, fake_ha, now):
     await _empty_by_hand_light(engine, fake_ha, now)
     assert engine.presence.state == "in_use"
     await fake_ha.fire("light.b", "unavailable")
     await engine.tick()
+    assert engine.presence.state == "in_use"  # it fades off with the timeout, as usual
+
+
+async def test_lamps_dropping_off_together_do_not_empty_the_building(engine, fake_ha, now):
+    await _in_use(engine, fake_ha, now)
+    await engine.tick()
+    await fake_ha.fire(OFF_LED, "on")  # the Lutron lights are off: only light.a is lit
+    await engine.tick()
+    assert engine.presence.state == "in_use"
+    before, hold = _lights_on(engine), engine.hold.reason  # (the keypad's off button pressed by hand holds the look)
+    last = dict(fake_ha.states["light.a"]["attributes"])
+    for eid in ("light.a", "light.b"):  # the network drops: every lamp is unavailable for a while
+        await fake_ha.fire(eid, "unavailable")
+    _freeze(engine, NINE + timedelta(minutes=5))
+    await engine.tick()
+    assert engine.presence.state == "in_use"
+    await fake_ha.fire("light.a", "on", **last)  # and back as they were
+    await fake_ha.fire("light.b", "off", **fake_ha.lamps["light.b"])
+    await engine.tick()
+    await engine.lamps.settle()
+    assert engine.presence.state == "in_use" and engine.hold.reason == hold
+    assert _lights_on(engine) == before  # nobody switched a light on: no new hold
+
+
+async def test_after_the_fade_off_an_unavailable_lamp_still_counts_as_off(engine, fake_ha, now):
+    await _fading(engine, fake_ha, now)
+    await fake_ha.fire("light.a", "unavailable")
+    await _step(engine, now, START + FADE_S + 1)  # the lamp fade lands; light.a is owed its level
+    _freeze(engine, NINE + timedelta(minutes=72))
+    await engine.tick()
     assert engine.presence.state == "empty"
+    await fake_ha.fire(OFF_LED, "on")  # the Lutron side has gone dark
+    await engine.tick()
+    assert engine._is_dark(OFF_LED) is True and engine.presence.led_confirmed
 
 
 async def test_lutron_off_by_hand_with_lamps_on_is_not_empty(engine, fake_ha, now):

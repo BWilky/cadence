@@ -288,6 +288,9 @@ minute however often a slider moves.
   *and* none of the lamps that the off scene's lamp scenes turn off is on. An unavailable lamp counts
   as off. A lamp the off scene leaves on (a night light) never counts, nor does a lamp in no lamp
   scene of the off scene.
+- **A lamp that goes unavailable** while the building is in use was not switched off by hand: lamps
+  dropping off the network together (a Wi-Fi drop, Home Assistant restarting) leave the building in
+  use, and the usual timeout takes it off.
 - **A lamp coming on in an empty building** (switched on, back after a power cut, a Try or a preview)
   counts as a light switched on by hand: the building is in use, a manual hold leaves it as it is
   and the rest of the building stays dark, and the usual timeout takes the lamp off again. If it is
