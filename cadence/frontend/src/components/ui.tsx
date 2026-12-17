@@ -243,8 +243,26 @@ export function Toggle(props: { checked: boolean; onChange: (v: boolean) => void
   );
 }
 
-/** Tile-card style slider (drag anywhere; commits on release). */
-export function Slider(props: { value: number; min?: number; max?: number; step?: number; onChange: (v: number) => void; onInput?: (v: number) => void; disabled?: boolean; label: string; sm?: boolean; color?: string; className?: string }) {
+/** The colour of white light at a colour temperature, as CSS (Tanner Helland's fit to the black-body curve). */
+export function kelvinCss(kelvin: number): string {
+  const t = Math.min(40000, Math.max(1000, kelvin)) / 100;
+  const cap = (n: number) => Math.round(Math.min(255, Math.max(0, n)));
+  const r = t <= 66 ? 255 : 329.698727446 * Math.pow(t - 60, -0.1332047592);
+  const g = t <= 66 ? 99.4708025861 * Math.log(t) - 161.1195681661 : 288.1221695283 * Math.pow(t - 60, -0.0755148492);
+  const b = t >= 66 ? 255 : t <= 19 ? 0 : 138.5177312231 * Math.log(t - 10) - 305.0447927307;
+  return `rgb(${cap(r)}, ${cap(g)}, ${cap(b)})`;
+}
+
+/** A slider track that shows the tones it selects: warm at `min` kelvin through to white at `max`. */
+export function toneTrack(min: number, max: number): string {
+  const n = 8;
+  const stops = Array.from({ length: n + 1 }, (_, i) => kelvinCss(min + ((max - min) * i) / n));
+  return `linear-gradient(to right, ${stops.join(", ")})`;
+}
+
+/** Tile-card style slider (drag anywhere; commits on release). With `track`, the bar is painted with that background
+ *  and only the handle moves over it (a tone slider), where otherwise the bar fills up to the value. */
+export function Slider(props: { value: number; min?: number; max?: number; step?: number; onChange: (v: number) => void; onInput?: (v: number) => void; disabled?: boolean; label: string; sm?: boolean; color?: string; track?: string; className?: string }) {
   const min = props.min ?? 0;
   const max = props.max ?? 100;
   const step = props.step ?? 1;
@@ -261,8 +279,8 @@ export function Slider(props: { value: number; min?: number; max?: number; step?
   return (
     <div
       ref={ref}
-      className={"slider" + (props.sm ? " sm" : "") + (props.disabled ? " disabled" : "") + (drag != null ? " dragging" : "") + (props.className ? " " + props.className : "")}
-      style={props.color ? ({ "--c": props.color } as React.CSSProperties) : undefined}
+      className={"slider" + (props.sm ? " sm" : "") + (props.track ? " track" : "") + (props.disabled ? " disabled" : "") + (drag != null ? " dragging" : "") + (props.className ? " " + props.className : "")}
+      style={props.color || props.track ? ({ ...(props.color ? { "--c": props.color } : {}), ...(props.track ? { "--track": props.track } : {}) } as React.CSSProperties) : undefined}
       role="slider"
       aria-label={props.label}
       aria-valuemin={min}

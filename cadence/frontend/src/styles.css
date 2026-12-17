@@ -1113,6 +1113,21 @@ label.row.toggle-row {
   --m: 4px;
   border-radius: 0 10px 10px 0;
 }
+/* a painted track (the tone slider): the whole bar shows what it selects, and only the handle moves */
+.slider.track::before {
+  background: var(--track);
+  opacity: 1;
+}
+.slider.track .fill {
+  background: transparent;
+}
+.slider.track .fill.empty {
+  display: block;
+}
+.slider.track .fill::after {
+  height: 62%;
+  box-shadow: 0 0 0 1.5px rgba(0, 0, 0, 0.55);
+}
 .slider.disabled {
   opacity: 0.4;
   cursor: default;

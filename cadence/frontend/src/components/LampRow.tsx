@@ -1,7 +1,7 @@
 import { mdiClose, mdiPlus } from "@mdi/js";
 import { useEffect, useRef, useState } from "react";
 import type { LampColour, LampLevel, LampLive } from "../types";
-import { Btn, Chip, IconBtn, Segmented, Slider, Switch } from "./ui";
+import { Btn, Chip, IconBtn, Segmented, Slider, Switch, toneTrack } from "./ui";
 
 // ------------------------------------------------------------------ colour
 //
@@ -187,6 +187,7 @@ export function LampRow(props: { lamp: LampLive; level: LampLevel | undefined; t
                   max={kMax}
                   step={50}
                   value={clampK(kelvin)}
+                  track={toneTrack(kMin, kMax)}
                   label={`${lamp.name} tone`}
                   onInput={setDragK}
                   onChange={(k) => {

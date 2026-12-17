@@ -3,7 +3,7 @@ import { Fragment, useEffect, useRef, useState } from "react";
 import { ApiError, api, lampsApi, slug } from "../api";
 import { LampReview } from "../components/LampReview";
 import { COLOUR_HELP, ColourInput, LampRow, dimmable, levelText } from "../components/LampRow";
-import { Btn, COLORS, Chip, ColorDots, Confirm, Dialog, EntityPicker, Field, IconBtn, NumberInput, Page, Section, Segmented, Slider, Toggle, toast } from "../components/ui";
+import { Btn, COLORS, Chip, ColorDots, Confirm, Dialog, EntityPicker, Field, IconBtn, NumberInput, Page, Section, Segmented, Slider, Toggle, toast, toneTrack } from "../components/ui";
 import type { CadenceScene, LampColour, LampDiff, LampGroup, LampLevel, LampLive, LampScene } from "../types";
 
 type Selection = { kind: "scene" | "group"; id: string } | null;
@@ -520,6 +520,7 @@ function LampSceneEditor(props: {
                 max={6500}
                 step={50}
                 value={tone.kelvin}
+                track={toneTrack(2000, 6500)}
                 label="Tone for all lamps"
                 onInput={setDragK}
                 onChange={(k) => {
