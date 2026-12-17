@@ -74,6 +74,19 @@ def test_a_storyline_that_cannot_be_built_is_left_out(store, fake_ha, tmp_path, 
     assert any("cabins" in row["message"] and row["level"] == "error" for row in store.recent_log(20))
 
 
+def test_a_storyline_document_not_used_is_said(store, fake_ha, tmp_path):
+    store.put("storyline", "exterior", {"id": "exterior", "name": "Exterior"})
+    store.put("storyline", "Bad Id", {"id": "Bad Id", "name": "x"})
+    store.put("storyline", "foo", {"id": "bar", "name": "Bar"})
+    site = _site(store, fake_ha, tmp_path)
+    assert list(site.engines) == ["main", "exterior"]
+    assert set(site.skipped) == {"Bad Id", "foo"}
+    errors = [row["message"] for row in store.recent_log(50) if row["level"] == "error"]
+    for key in ("Bad Id", "foo"):
+        said = [m for m in errors if m.startswith(f"Storyline document '{key}' was not used: ")]
+        assert len(said) == 1 and "\n" not in said[0]
+
+
 async def test_start_and_stop_run_and_end_the_loop(store, fake_ha, tmp_path):
     store.put("storyline", "exterior", {"id": "exterior", "name": "Exterior"})
     site = _site(store, fake_ha, tmp_path)
@@ -84,6 +97,22 @@ async def test_start_and_stop_run_and_end_the_loop(store, fake_ha, tmp_path):
     await site.stop()
     gone = {eid for eid, state, _ in fake_ha.posted if state == "unavailable"}
     assert {"sensor.cadence_status", "sensor.cadence_exterior_status"} <= gone
+
+
+async def test_one_engine_failing_to_stop_does_not_keep_another_running(store, fake_ha, tmp_path):
+    store.put("storyline", "exterior", {"id": "exterior", "name": "Exterior"})
+    site = _site(store, fake_ha, tmp_path)
+    site.start()
+    await asyncio.sleep(0.1)
+    assert site.engine("exterior").last_status is not None  # both have ticked
+
+    async def boom() -> None:
+        raise RuntimeError("no")
+
+    site.main.stop = boom  # type: ignore[method-assign]
+    await site.stop()  # main, first, fails: exterior is still stopped
+    gone = {eid for eid, state, _ in fake_ha.posted if state == "unavailable"}
+    assert "sensor.cadence_exterior_status" in gone
 
 
 async def test_any_engines_wake_starts_the_next_pass(store, fake_ha, tmp_path):

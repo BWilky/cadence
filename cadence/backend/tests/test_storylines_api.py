@@ -76,6 +76,25 @@ def test_an_id_from_another_storyline_is_409(store, fake_ha, tmp_path):
     assert store.get("scene", taken["id"])["name"] == taken["name"]
 
 
+def test_every_tagged_kind_answers_409_for_an_id_main_holds(store, fake_ha, tmp_path):
+    site, c = _site_client(store, fake_ha, tmp_path)
+    group = {"id": "m_lounge", "name": "Lounge lamps", "entities": ["light.bookshelf"], "min_percent": 10}
+    glow = {"id": "m_glow", "name": "Glow", "tone": {"kelvin": 2700}, "levels": {"light.bookshelf": {"brightness": 40}}}
+    assert c.put("/api/lamp-groups/m_lounge", json=group).status_code == 200
+    assert c.put("/api/lamp-scenes/m_glow", json=glow).status_code == 200
+    tpl = c.get("/api/templates").json()[0]
+    cases = [
+        ("template", "templates", {"id": tpl["id"], "name": "Mine", "chapters": []}),
+        ("lamp_group", "lamp-groups", {**group, "name": "Mine", "entities": ["light.porch"]}),
+        ("lamp_scene", "lamp-scenes", {**glow, "name": "Mine", "levels": {}}),
+    ]
+    for kind, path, body in cases:
+        before = store.get(kind, body["id"])
+        r = c.put(f"/api/{path}/{body['id']}", json=body, params={"storyline": "exterior"})
+        assert r.status_code == 409 and "main" in r.json()["detail"], (kind, r.status_code, r.json())
+        assert store.get(kind, body["id"]) == before, kind
+
+
 def test_settings_are_each_storylines_own_flat_view(store, fake_ha, tmp_path):
     site, c = _site_client(store, fake_ha, tmp_path)
     mine = c.get("/api/settings", params={"storyline": "exterior"}).json()

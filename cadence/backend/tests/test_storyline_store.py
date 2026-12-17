@@ -2,7 +2,7 @@ import pytest
 from pydantic import ValidationError
 
 from cadence.models import STORYLINE_FIELDS, Settings, Storyline
-from cadence.storylines import StorylineConflict, scoped, storyline_ids
+from cadence.storylines import StorylineConflict, scoped, storyline_ids, unused_storyline_documents
 
 
 def _two(store):
@@ -108,6 +108,28 @@ def test_storyline_ids_leave_out_what_does_not_validate(store):
     store.put("storyline", "main", {"id": "main", "name": "x"})
     store.put("storyline", "broken", {"nope": 1})
     assert storyline_ids(store) == ["main", "cabins", "exterior"]
+
+
+def test_a_storyline_runs_only_under_its_own_key(store):
+    store.put("storyline", "foo", {"id": "bar", "name": "Bar"})
+    assert storyline_ids(store) == ["main"]
+    store.put("storyline", "bar", {"id": "bar", "name": "Bar"})  # two documents that would both be 'bar'
+    assert storyline_ids(store) == ["main", "bar"]
+
+
+def test_each_unused_storyline_document_is_named_with_why(store):
+    store.put("storyline", "exterior", {"id": "exterior", "name": "Exterior"})
+    store.put("storyline", "Bad Id", {"id": "Bad Id", "name": "x"})
+    store.put("storyline", "noname", {"id": "noname"})
+    store.put("storyline", "foo", {"id": "bar", "name": "Bar"})
+    store.put("storyline", "main", {"id": "main", "name": "x"})
+    unused = unused_storyline_documents(store)
+    assert set(unused) == {"Bad Id", "noname", "foo", "main"}
+    assert "lower-case" in unused["Bad Id"]
+    assert "name" in unused["noname"]
+    assert "'bar'" in unused["foo"] and "'foo'" in unused["foo"]
+    assert "main" in unused["main"]
+    assert all("\n" not in why for why in unused.values())
 
 
 def test_storyline_keeps_only_its_own_settings_fields():

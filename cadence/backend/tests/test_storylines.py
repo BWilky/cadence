@@ -213,6 +213,36 @@ async def test_a_mirrored_scene_holds_only_its_own_storylines_lamps(engine, stor
     assert fake_ha.scene_configs[path] == by_all
 
 
+async def test_a_refused_lamp_scene_delete_leaves_the_other_storylines_mirror(engine, store, fake_ha, tmp_path):
+    ext = _storyline(store, fake_ha, tmp_path)
+    fake_ha.lamp("light.m_lamp")
+    fake_ha.lamp("light.x_porch")
+    _lamp_scene(engine, "m_lamps", "m_glow", "light.m_lamp")
+    _lamp_scene(ext, "x_lamps", "x_glow", "light.x_porch")
+    await engine.mirrored()
+    await ext.mirrored()
+    m_path, x_path = "/config/scene/config/cadence_lamps_m_glow", "/config/scene/config/cadence_lamps_x_glow"
+    assert {m_path, x_path} <= set(fake_ha.scene_configs)
+    assert ext.delete_lamp_scene("m_glow") is False  # main's: the view refuses it
+    await ext.mirrored()
+    assert store.get("lamp_scene", "m_glow") is not None and m_path in fake_ha.scene_configs
+    assert engine.delete_lamp_scene("x_glow") is False  # and the other way round
+    await engine.mirrored()
+    assert store.get("lamp_scene", "x_glow") is not None and x_path in fake_ha.scene_configs
+
+
+async def test_a_lamp_scene_deleted_through_its_own_storyline_loses_its_mirror(engine, store, fake_ha, tmp_path):
+    ext = _storyline(store, fake_ha, tmp_path)
+    fake_ha.lamp("light.x_porch")
+    _lamp_scene(ext, "x_lamps", "x_glow", "light.x_porch")
+    await ext.mirrored()
+    path = "/config/scene/config/cadence_lamps_x_glow"
+    assert path in fake_ha.scene_configs
+    assert ext.delete_lamp_scene("x_glow") is True
+    await ext.mirrored()
+    assert store.get("lamp_scene", "x_glow") is None and path not in fake_ha.scene_configs
+
+
 async def test_messages_say_which_storyline_they_are_for(engine, store, fake_ha, tmp_path):
     ext = _storyline(store, fake_ha, tmp_path)
     await engine.tick()

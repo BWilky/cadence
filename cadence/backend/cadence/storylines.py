@@ -126,15 +126,50 @@ def scoped(store: Store | StorylineStore, storyline: str = MAIN) -> StorylineSto
     return StorylineStore(store, storyline)
 
 
-def storyline_ids(base: Store) -> list[str]:
-    """``main`` first, then the valid stored storylines by (order, id)."""
-    found: list[Storyline] = []
-    for doc in base.list(KIND_STORYLINE):
+def _why_invalid(exc: ValidationError) -> str:
+    """A pydantic error said in a few plain words, on one line."""
+    said: list[str] = []
+    for err in exc.errors():
+        field = ".".join(str(part) for part in err["loc"]) or "document"
+        if err["type"] == "missing":
+            said.append(f"it has no {field}")
+        elif field == "id" and err["type"] == "string_pattern_mismatch":
+            said.append("its id must be 1 to 32 lower-case letters, digits or underscores")
+        else:
+            said.append(f"its {field} is not valid ({err['msg']})")
+    return "; ".join(said)
+
+
+def _read_storylines(base: Store) -> tuple[list[Storyline], dict[str, str]]:
+    """The stored storylines that are used, and every other storyline document's key with why it is not."""
+    used: list[Storyline] = []
+    unused: dict[str, str] = {}
+    for key, doc in base.keyed(KIND_STORYLINE):
         try:
             s = Storyline(**doc)
-        except (ValidationError, TypeError):
+        except ValidationError as exc:
+            unused[key] = _why_invalid(exc)
             continue
-        if s.id != MAIN:
-            found.append(s)
+        except TypeError:
+            unused[key] = "it is not a JSON object"
+            continue
+        if s.id == MAIN:
+            unused[key] = "'main' is the site's own storyline and is not set up by a document"
+        elif s.id != key:
+            unused[key] = f"its id is {s.id!r} but it is stored under {key!r}"
+        else:
+            used.append(s)
+    return used, unused
+
+
+def storyline_ids(base: Store) -> list[str]:
+    """``main`` first, then the valid stored storylines by (order, id): each once, and only a document stored under its
+    own id."""
+    found, _ = _read_storylines(base)
     found.sort(key=lambda s: (s.order, s.id))
     return [MAIN] + [s.id for s in found]
+
+
+def unused_storyline_documents(base: Store) -> dict[str, str]:
+    """Each storyline document that is not run, by the key it is stored under, with why in a few words."""
+    return _read_storylines(base)[1]

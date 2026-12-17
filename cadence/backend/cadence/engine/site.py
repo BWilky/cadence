@@ -15,7 +15,7 @@ from typing import Any
 from ..config import Options
 from ..models import Storyline
 from ..store import Store
-from ..storylines import KIND_STORYLINE, MAIN, storyline_ids
+from ..storylines import KIND_STORYLINE, MAIN, storyline_ids, unused_storyline_documents
 from .engine import Engine
 
 log = logging.getLogger(__name__)
@@ -36,6 +36,9 @@ class Site:
         # main first: if it cannot be built the site cannot start, as before.
         self.main = Engine(ha, store, opts, emit, MAIN, lock=self._lock, wake=self._wake)
         self.engines: dict[str, Engine] = {MAIN: self.main}
+        for key, why in unused_storyline_documents(store).items():  # a hand-written document's mistake is said
+            self.skipped[key] = why
+            self.main._log("error", "system", f"Storyline document '{key}' was not used: {why}")
         for sid in storyline_ids(store):
             if sid == MAIN:
                 continue
@@ -99,5 +102,10 @@ class Site:
             self._task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await self._task
-        for eng in self.engines.values():
-            await eng.stop()
+        for eng in list(self.engines.values()):
+            try:
+                await eng.stop()
+            except asyncio.CancelledError:
+                raise
+            except Exception:  # noqa: BLE001 — one engine's trouble must not leave another running
+                log.exception("engine stop failed (storyline %s)", eng.storyline)

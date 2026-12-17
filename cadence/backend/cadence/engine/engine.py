@@ -532,11 +532,14 @@ class Engine:
 
     # ------------------------------------------------------------------ lamp scenes as Home Assistant scenes
     def _mirror_one(self, scene_id: str, name: str) -> None:
-        """Bring one lamp scene's Home Assistant scene into step with the store: written, or removed if it is gone."""
+        """Bring one lamp scene's Home Assistant scene into step with the store: written, or removed if it is gone. One
+        that another storyline holds is that storyline's to keep in step, and is left alone."""
 
         async def job() -> None:
             scene = self.lamp_scenes().get(scene_id)
             if scene is None:
+                if self.store.base.get(KIND_LAMP_SCENE, scene_id) is not None:
+                    return  # another storyline's (a delete of it was refused): its mirror stays
                 await self.ha_scenes.delete(scene_id)
             else:
                 await self.ha_scenes.put(scene, self.lamp_groups())
