@@ -375,6 +375,15 @@ input[type="radio"] {
   gap: 14px;
   min-width: 0;
 }
+/* the list on the left stays in view while a long editor scrolls beside it */
+@media (min-width: 901px) {
+  .cols.split > :first-child {
+    position: sticky;
+    top: 0;
+    max-height: calc(100dvh - 96px);
+    overflow-y: auto;
+  }
+}
 @media (max-width: 900px) {
   .cols,
   .cols.even,
@@ -500,6 +509,9 @@ input[type="radio"] {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.sec-head .t.fit {
+  flex: 0 1 auto;
 }
 .count {
   margin-left: auto;
@@ -831,6 +843,31 @@ button.chip:disabled {
 }
 .icon-btn:disabled {
   opacity: 0.4;
+}
+/* the small "i" that shows or hides a line of explanation */
+.icon-btn.info {
+  width: 20px;
+  height: 20px;
+}
+.icon-btn.info > .icon {
+  width: 15px;
+  height: 15px;
+}
+.icon-btn.info.on {
+  color: var(--accent);
+}
+.label.with-info {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.label.with-info .icon-btn.info {
+  width: 16px;
+  height: 16px;
+}
+.row-title .icon-btn.info {
+  vertical-align: -4px;
+  margin-left: 4px;
 }
 .close {
   width: 40px;
@@ -1299,6 +1336,13 @@ label.row.toggle-row {
   gap: 12px;
   align-items: flex-end;
 }
+/* rows where some controls carry a caption underneath: line everything up from the label down */
+.fields.top {
+  align-items: flex-start;
+}
+.fields.top > :not(.field) {
+  margin-top: 22px;
+}
 .form-grid {
   display: grid;
   gap: 12px;
@@ -1387,6 +1431,12 @@ label.row.toggle-row {
   height: 1px;
   background: var(--divider);
   margin: 4px 6px;
+}
+.menu-note {
+  padding: 2px 12px 6px;
+}
+.menu-item > .swatch {
+  margin: 0 2px;
 }
 .hint {
   margin-left: auto;
@@ -1520,16 +1570,18 @@ label.row.toggle-row {
     animation: sheet-up 0.28s cubic-bezier(0.25, 1, 0.4, 1);
   }
 }
+/* Reaches down over the page's bottom padding, so nothing shows through underneath while it sticks. */
 .savebar {
   position: sticky;
-  bottom: 0;
+  bottom: -24px;
+  margin-bottom: -24px;
   display: flex;
   align-items: center;
   gap: 10px;
   flex-wrap: wrap;
-  padding: 12px 0 4px;
-  background: var(--bg);
-  border-top: 1px solid var(--divider);
+  padding: 12px 8px 28px;
+  margin-inline: -8px; /* and a little sideways, over the shadow of an open card */
+  background: linear-gradient(var(--divider), var(--divider)) 8px 0 / calc(100% - 16px) 1px no-repeat var(--bg); /* the rule on top stays the column's width */
   z-index: 5;
 }
 
@@ -2519,6 +2571,13 @@ label.row.toggle-row {
 .tile .tt .s {
   font-size: 11px;
   color: var(--text-2);
+}
+.art-xs {
+  width: 22px;
+  height: 22px;
+  border-radius: 5px;
+  object-fit: cover;
+  flex-shrink: 0;
 }
 .art-sm {
   width: 40px;

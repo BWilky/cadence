@@ -27,6 +27,12 @@
   something else activates it, Cadence checks the lamps get there and then leaves them alone.
 - **The editor** grabs what the lamps are doing now, previews changes on the real lamps, tries a
   lamp scene before it is saved, and shows every lamp's before and after for review before saving.
+- **Tidier scene and template editors.** A music action is one line that opens to its form, and
+  one **Add music** menu replaces the three buttons. A chapter variant shows only the scenes it
+  activates and the conditions that are set, each with a menu to add more. *Run only when occupied*
+  folds to a line saying what it does. Moving and removing a chapter sit in a menu on its row.
+  Colours are one dot that opens the palette and takes any hex colour. Longer explanations wait
+  behind a small "i". The list on the left stays in view beside a long editor.
 - `transition` on `sensor.cadence_status` is also set while only a lamp fade runs.
 - For a building that adds no lamps, nothing changes: existing scenes load as they are, and there is
   nothing to set up.

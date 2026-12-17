@@ -166,7 +166,7 @@ chapter that changes the music.
   shuffled. Set the SpotifyPlus player under **Settings → Music** or let Cadence detect it.
 - **Fade volume** ramps a player to a percent over N minutes, starting from the current level or
   from zero. **Set volume**, **Mute**, **Unmute** and **Select source** cover the Bose CSP zones;
-  the *Bose zones ▾* menu in the scene editor adds an action for every zone at once.
+  **Add music** in the scene editor can add an action for every zone at once.
 
 ### Sky
 

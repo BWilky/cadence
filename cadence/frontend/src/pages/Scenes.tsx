@@ -1,8 +1,8 @@
-import { mdiClose, mdiLampOutline, mdiLightbulbGroupOutline, mdiMusicNote, mdiPaletteOutline, mdiPlay, mdiPlus, mdiSpeakerMultiple, mdiSpotify, mdiTrashCanOutline, mdiTuneVertical } from "@mdi/js";
-import { useEffect, useRef, useState } from "react";
+import { mdiClose, mdiLampOutline, mdiLightbulbGroupOutline, mdiMusicNote, mdiPaletteOutline, mdiPlay, mdiPlus, mdiSpotify, mdiTrashCanOutline, mdiTuneVertical } from "@mdi/js";
+import { useEffect, useState } from "react";
 import { api, lampsApi, slug } from "../api";
 import { MusicRow } from "../components/MusicRow";
-import { Btn, COLORS, Chip, ColorPicker, Confirm, EntityPicker, Field, Fold, Icon, IconBtn, NumberInput, Page, Section, Slider, loadEntities, toast, useEntities } from "../components/ui";
+import { Btn, COLORS, Chip, ColorPicker, Confirm, DropMenu, EntityPicker, Field, Fold, Icon, IconBtn, NumberInput, Page, Section, Slider, loadEntities, toast, useEntities } from "../components/ui";
 import type { CadenceScene, HAAction, LampScene, MusicAction, MusicKind, SceneLink, Settings } from "../types";
 
 export function Scenes() {
@@ -41,9 +41,7 @@ export function Scenes() {
                 <span className="swatch" style={{ background: s.color ?? "#556" }} />
                 <span className="lt">
                   <span>{s.name}</span>
-                  <small>
-                    {s.ha_scenes.length} HA scene{s.ha_scenes.length === 1 ? "" : "s"} · {s.music.length} music
-                  </small>
+                  <small>{holds(s)}</small>
                 </span>
               </button>
             ))}
@@ -72,6 +70,13 @@ export function Scenes() {
   );
 }
 
+/** What a scene holds, for its line in the list: only the kinds it has. */
+function holds(s: CadenceScene): string {
+  const n = (count: number, one: string) => (count ? `${count} ${one}${count === 1 ? "" : "s"}` : null);
+  const parts = [n(s.ha_scenes.length, "HA scene"), n(s.lamp_scene_ids.length, "lamp scene"), s.music.length ? `${s.music.length} music` : null].filter(Boolean);
+  return parts.length ? parts.join(" · ") : "Nothing in it yet";
+}
+
 const BOSE_BULK: [string, (e: string) => MusicAction][] = [
   ["Fade all zones to a level", (e) => ({ kind: "volume_fade" as MusicKind, entity_id: e, volume: 0.1, minutes: 10, from_zero: false, delay_seconds: 0 })],
   ["Fade all zones up from zero", (e) => ({ kind: "volume_fade" as MusicKind, entity_id: e, volume: 0.1, minutes: 10, from_zero: true, delay_seconds: 0 })],
@@ -84,25 +89,10 @@ function SceneEditor(props: { scene: CadenceScene; settings: Settings; lampScene
   const [s, setS] = useState<CadenceScene>(props.scene);
   const [saving, setSaving] = useState(false);
   const [extraOpen, setExtraOpen] = useState(false);
-  const [boseOpen, setBoseOpen] = useState(false);
+  const [musicOpen, setMusicOpen] = useState<number | null>(null); // the one music row showing its form
   const [levels, setLevels] = useState<Record<string, number>>({}); // live slider values while dragging
-  const boseRef = useRef<HTMLDivElement>(null);
   const switches = useEntities("switch");
   const dirty = JSON.stringify(s) !== JSON.stringify(props.scene);
-
-  useEffect(() => {
-    if (!boseOpen) return;
-    const down = (e: MouseEvent) => {
-      if (!boseRef.current?.contains(e.target as Node)) setBoseOpen(false);
-    };
-    const key = (e: KeyboardEvent) => e.key === "Escape" && setBoseOpen(false);
-    document.addEventListener("mousedown", down);
-    document.addEventListener("keydown", key);
-    return () => {
-      document.removeEventListener("mousedown", down);
-      document.removeEventListener("keydown", key);
-    };
-  }, [boseOpen]);
 
   const save = async () => {
     setSaving(true);
@@ -142,8 +132,15 @@ function SceneEditor(props: { scene: CadenceScene; settings: Settings; lampScene
   };
   const setMusic = (i: number, patch: Partial<MusicAction>) => setS({ ...s, music: s.music.map((m, j) => (j === i ? { ...m, ...patch } : m)) });
   const setExtra = (i: number, patch: Partial<HAAction>) => setS({ ...s, extra_actions: s.extra_actions.map((m, j) => (j === i ? { ...m, ...patch } : m)) });
+  const addMusic = (m: MusicAction) => {
+    setMusicOpen(s.music.length); // a new row opens, ready to fill in
+    setS({ ...s, music: [...s.music, m] });
+  };
+  const removeMusic = (i: number) => {
+    setMusicOpen((o) => (o == null || o === i ? null : o > i ? o - 1 : o));
+    setS({ ...s, music: s.music.filter((_, j) => j !== i) });
+  };
   const addBose = async (make: (e: string) => MusicAction) => {
-    setBoseOpen(false);
     const players = (await loadEntities("media_player")).filter((p) => p.entity_id.includes("bose_csp"));
     if (!players.length) return toast("No Bose CSP players found", true);
     setS({ ...s, music: [...s.music, ...players.map((p) => make(p.entity_id))] });
@@ -172,11 +169,11 @@ function SceneEditor(props: { scene: CadenceScene; settings: Settings; lampScene
         <textarea className="textarea w-full" value={s.description} onChange={(e) => setS({ ...s, description: e.target.value })} placeholder="What does this look like, when is it used?" />
       </Section>
 
-      <Section icon={mdiLightbulbGroupOutline} title="Home Assistant scenes" count={`${s.ha_scenes.length}`} intro="Each is activated with scene.turn_on. For RA2 phantom buttons, pick the keypad LED switch that lights when the scene is active — Cadence uses it to see fades finish and to notice when someone changes the lights by hand.">
+      <Section icon={mdiLightbulbGroupOutline} title="Home Assistant scenes" count={`${s.ha_scenes.length}`} tuck={s.ha_scenes.length > 0} intro="Each is activated with scene.turn_on. For RA2 phantom buttons, pick the keypad LED switch that lights when the scene is active — Cadence uses it to see fades finish and to notice when someone changes the lights by hand.">
         {s.ha_scenes.map((l, i) => (
           <div key={i} className="sub">
-            <div className="fields">
-              <Field label="Scene" className="min-w-56 flex-1">
+            <div className="fields top">
+              <Field label="Scene" className="flex-1 basis-56">
                 <EntityPicker
                   value={l.entity_id}
                   domain="scene"
@@ -187,7 +184,7 @@ function SceneEditor(props: { scene: CadenceScene; settings: Settings; lampScene
                   }}
                 />
               </Field>
-              <Field label="Active LED (optional)" className="min-w-56 flex-1">
+              <Field label="Active LED (optional)" className="flex-1 basis-56">
                 <EntityPicker value={l.led_entity} domain="switch" onChange={(v) => setLink(i, { led_entity: v })} filter={(e) => !!e.keypad || e.entity_id.includes("kp_")} placeholder="Keypad LED switch…" />
               </Field>
               <Field label="Transition (s)">
@@ -204,7 +201,7 @@ function SceneEditor(props: { scene: CadenceScene; settings: Settings; lampScene
         </button>
       </Section>
 
-      <Section icon={mdiLampOutline} title="Lamp scenes" count={`${s.lamp_scene_ids.length}`} intro="Levels for lamps, made on the Lamps page. They follow this scene wherever it is applied. If two of them hold the same lamp, the later one in the list wins.">
+      <Section icon={mdiLampOutline} title="Lamp scenes" count={`${s.lamp_scene_ids.length}`} tuck={s.lamp_scene_ids.length > 0} intro="Levels for lamps, made on the Lamps page. They follow this scene wherever it is applied. If two of them hold the same lamp, the later one in the list wins.">
         {s.lamp_scene_ids.map((id, i) => {
           const ls = props.lampScenes.find((x) => x.id === id);
           return (
@@ -239,33 +236,26 @@ function SceneEditor(props: { scene: CadenceScene; settings: Settings; lampScene
         </select>
       </Section>
 
-      <Section icon={mdiMusicNote} title="Music" count={`${s.music.length}`} intro="Runs when the scene is applied. Fades ramp the player's volume level over the given minutes. Playlist starts only run when a chapter is entered (see the chapter's behaviour settings).">
+      <Section icon={mdiMusicNote} title="Music" count={`${s.music.length}`} tuck={s.music.length > 0} intro="Runs when the scene is applied. Fades ramp the player's volume level over the given minutes. Playlist starts only run when a chapter is entered (see the chapter's behaviour settings).">
         {s.music.map((m, i) => (
-          <MusicRow key={i} m={m} onChange={(p) => setMusic(i, p)} onRemove={() => setS({ ...s, music: s.music.filter((_, j) => j !== i) })} />
+          <MusicRow key={i} m={m} open={musicOpen === i} onToggle={() => setMusicOpen(musicOpen === i ? null : i)} onChange={(p) => setMusic(i, p)} onRemove={() => removeMusic(i)} />
         ))}
-        <div className="chips">
-          <Btn variant="primary" sm icon={mdiSpotify} onClick={() => setS({ ...s, music: [...s.music, { kind: "spotify_context", entity_id: "", media_content_id: null, media_content_type: "playlist", shuffle: true, delay_seconds: 0 }] })}>
-            Play on Spotify
-          </Btn>
-          <Btn sm icon={mdiPlus} onClick={() => setS({ ...s, music: [...s.music, { kind: "volume_fade", entity_id: "", volume: 0.1, minutes: 10, from_zero: false, delay_seconds: 0 }] })}>
-            Music action
-          </Btn>
-          <div className="relative" ref={boseRef}>
-            <Btn sm icon={mdiSpeakerMultiple} onClick={() => setBoseOpen((v) => !v)}>
-              Bose zones
-            </Btn>
-            {boseOpen ? (
-              <div className="menu absolute left-0 top-full z-30 mt-1 w-64">
-                <div className="menu-title">Add for every Bose CSP zone</div>
-                {BOSE_BULK.map(([label, make]) => (
-                  <button key={label} type="button" className="menu-item" onClick={() => addBose(make)}>
-                    {label}
-                  </button>
-                ))}
-              </div>
-            ) : null}
-          </div>
-        </div>
+        <DropMenu
+          width={280}
+          items={[
+            { label: "Play on Spotify", icon: mdiSpotify, onClick: () => addMusic({ kind: "spotify_context", entity_id: "", media_content_id: null, media_content_type: "playlist", shuffle: true, delay_seconds: 0 }) },
+            { label: "Volume, source or another action", icon: mdiMusicNote, onClick: () => addMusic({ kind: "volume_fade", entity_id: "", volume: 0.1, minutes: 10, from_zero: false, delay_seconds: 0 }) },
+            { divider: true },
+            { title: "For every Bose CSP zone" },
+            ...BOSE_BULK.map(([label, make]) => ({ label, onClick: () => void addBose(make) })),
+          ]}
+        >
+          {({ toggle, open }) => (
+            <button type="button" className="add-tile" aria-haspopup="menu" aria-expanded={open} onClick={toggle}>
+              <Icon path={mdiPlus} /> Add music
+            </button>
+          )}
+        </DropMenu>
       </Section>
 
       <Fold

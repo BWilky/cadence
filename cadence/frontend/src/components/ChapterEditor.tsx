@@ -1,10 +1,11 @@
 import { mdiArrowDown, mdiArrowUp, mdiClose, mdiFormatListNumbered, mdiMotionSensor, mdiMusicNote, mdiPlus, mdiPower, mdiSwapHorizontal } from "@mdi/js";
 import { useState } from "react";
 import { slug } from "../api";
-import type { CadenceScene, Chapter, SkyState, Variant } from "../types";
+import type { CadenceScene, Chapter, SkyState, Variant, VariantCondition } from "../types";
 import { SensorRef } from "./SensorRef";
 import { StartEditor } from "./StartEditor";
-import { Chip, ColorPicker, Confirm, EntityPicker, Field, Fold, Icon, IconBtn, NumberInput, Toggle } from "./ui";
+import { Chip, ColorPicker, Confirm, DropMenu, EntityPicker, Field, Fold, Icon, IconBtn, NumberInput, Toggle } from "./ui";
+import type { DropItem } from "./ui";
 
 export function ChapterEditor({ chapter: c, scenes, onChange }: { chapter: Chapter; scenes: CadenceScene[]; onChange: (p: Partial<Chapter>) => void }) {
   const [moreOpen, setMoreOpen] = useState(false);
@@ -17,11 +18,10 @@ export function ChapterEditor({ chapter: c, scenes, onChange }: { chapter: Chapt
     [arr[i], arr[j]] = [arr[j], arr[i]];
     onChange({ variants: arr });
   };
-  const sel = (v: string | boolean | null | undefined) => (v == null ? "" : String(v));
   return (
     <div className="flex flex-col gap-4 pt-1">
-      <div className="fields">
-        <Field label="Name" className="min-w-48 flex-1">
+      <div className="fields top">
+        <Field label="Name" className="flex-1 basis-48">
           <input type="text" className="input sm w-full" value={c.name} onChange={(e) => onChange({ name: e.target.value })} />
         </Field>
         <Field label="Colour">
@@ -34,7 +34,7 @@ export function ChapterEditor({ chapter: c, scenes, onChange }: { chapter: Chapt
       <Field label="Starts">
         <StartEditor value={c.start} onChange={(s) => onChange({ start: s })} />
       </Field>
-      <Field label="Hold" help="While the sensor is in this state the chapter stays active and the following chapters wait. The hard end is a time of day; one earlier than the chapter's start means the next morning.">
+      <Field label="Hold" tuck help="While the sensor is in this state the chapter stays active and the following chapters wait. The hard end is a time of day; one earlier than the chapter's start means the next morning.">
         <div className="flex flex-col gap-2">
           <Toggle checked={!!c.hold} onChange={(v) => onChange({ hold: v ? { entity_id: "", while_state: "on", latest: "01:00" } : null })} label="Keep this chapter going while a sensor says so" />
           {c.hold ? (
@@ -86,10 +86,7 @@ export function ChapterEditor({ chapter: c, scenes, onChange }: { chapter: Chapt
         <div key={i} className="sub">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <input type="text" className="input sm w-44" value={v.label} onChange={(e) => setVariant(i, { label: e.target.value, key: v.key || slug(e.target.value) })} />
-              <Chip sm className="mono">
-                {v.key}
-              </Chip>
+              <input type="text" className="input sm w-44" value={v.label} title={`Key: ${v.key}`} aria-label="Variant name" onChange={(e) => setVariant(i, { label: e.target.value, key: v.key || slug(e.target.value) })} />
             </div>
             <div className="flex items-center gap-1">
               <IconBtn icon={mdiArrowUp} size="xs" label="Move up" onClick={() => moveV(i, -1)} disabled={i === 0} />
@@ -99,58 +96,29 @@ export function ChapterEditor({ chapter: c, scenes, onChange }: { chapter: Chapt
               </Confirm>
             </div>
           </div>
-          <div className="inline-text">
-            <span>When sky is</span>
-            {(["sunny", "cloudy", "dark"] as SkyState[]).map((s) => {
-              const on = v.when.sky?.includes(s) ?? false;
-              return (
-                <Chip
-                  key={s}
-                  active={on}
-                  onClick={() => {
-                    const cur = new Set(v.when.sky ?? []);
-                    if (on) cur.delete(s);
-                    else cur.add(s);
-                    setVariant(i, { when: { ...v.when, sky: cur.size ? [...cur] : null } });
-                  }}
-                >
-                  {s}
-                </Chip>
-              );
-            })}
-            <select className="select sm" value={sel(v.when.light)} onChange={(e) => setVariant(i, { when: { ...v.when, light: (e.target.value || null) as "light" | "dark" | null } })}>
-              <option value="">any light</option>
-              <option value="light">light outside</option>
-              <option value="dark">dark outside</option>
-            </select>
-            <select className="select sm" value={sel(v.when.motion)} onChange={(e) => setVariant(i, { when: { ...v.when, motion: e.target.value === "" ? null : e.target.value === "true" } })}>
-              <option value="">any motion</option>
-              <option value="true">motion</option>
-              <option value="false">quiet</option>
-            </select>
-            <select className="select sm" value={sel(v.when.occupied)} onChange={(e) => setVariant(i, { when: { ...v.when, occupied: e.target.value === "" ? null : e.target.value === "true" } })}>
-              <option value="">any occupancy</option>
-              <option value="true">occupied</option>
-              <option value="false">vacant</option>
-            </select>
-            <select className="select sm" value={sel(v.when.asleep)} onChange={(e) => setVariant(i, { when: { ...v.when, asleep: e.target.value === "" ? null : e.target.value === "true" } })}>
-              <option value="">asleep or not</option>
-              <option value="true">asleep</option>
-              <option value="false">awake</option>
-            </select>
-          </div>
-          {Object.values(v.when).every((x) => x == null) ? <p className="help">No conditions — this variant is the fallback.</p> : null}
+          <Conditions when={v.when} onChange={(when) => setVariant(i, { when })} />
           <div className="inline-text">
             <span>Activate</span>
-            {scenes.map((s) => {
-              const on = v.scene_ids.includes(s.id);
+            {v.scene_ids.map((id) => {
+              const sc = scenes.find((x) => x.id === id);
               return (
-                <Chip key={s.id} active={on} onClick={() => setVariant(i, { scene_ids: on ? v.scene_ids.filter((x) => x !== s.id) : [...v.scene_ids, s.id] })}>
-                  <span className="swatch" style={{ background: s.color ?? "#556" }} />
-                  {s.name}
+                <Chip key={id} active={!sc} tone="warn" title={sc ? "Remove from this variant" : "This scene no longer exists; press to remove it"} onClick={() => setVariant(i, { scene_ids: v.scene_ids.filter((x) => x !== id) })}>
+                  {sc ? <span className="swatch" style={{ background: sc.color ?? "#556" }} /> : null}
+                  {sc ? sc.name : id}
+                  <Icon path={mdiClose} />
                 </Chip>
               );
             })}
+            {v.scene_ids.length === 0 && scenes.length > 0 ? <span>nothing yet</span> : null}
+            {scenes.some((x) => !v.scene_ids.includes(x.id)) ? (
+              <DropMenu items={scenes.filter((x) => !v.scene_ids.includes(x.id)).map((x) => ({ label: x.name, swatch: x.color ?? null, onClick: () => setVariant(i, { scene_ids: [...v.scene_ids, x.id] }) }))}>
+                {({ toggle }) => (
+                  <Chip auto icon={mdiPlus} onClick={toggle}>
+                    Add scene
+                  </Chip>
+                )}
+              </DropMenu>
+            ) : null}
             {scenes.length === 0 ? <span className="help">No Cadence scenes yet — create some under Scenes.</span> : null}
           </div>
         </div>
@@ -159,6 +127,114 @@ export function ChapterEditor({ chapter: c, scenes, onChange }: { chapter: Chapt
         <Icon path={mdiPlus} />
         Add variant
       </button>
+    </div>
+  );
+}
+
+const SKIES: SkyState[] = ["sunny", "cloudy", "dark"];
+const sel = (v: string | boolean | null | undefined) => (v == null ? "" : String(v));
+
+/** A variant's conditions: only the ones that are set, and a menu to add another. Setting one back to "any" takes it away. */
+function Conditions({ when, onChange }: { when: VariantCondition; onChange: (w: VariantCondition) => void }) {
+  const set = (patch: Partial<VariantCondition>) => onChange({ ...when, ...patch });
+  const flag = (v: string) => (v === "" ? null : v === "true");
+  const more: DropItem[] = [];
+  if (!when.sky?.length) more.push({ group: "Sky", chips: SKIES.map((sky) => ({ label: sky, onClick: () => set({ sky: [sky] }) })) });
+  if (when.light == null)
+    more.push({
+      group: "Daylight",
+      chips: [
+        { label: "light outside", onClick: () => set({ light: "light" }) },
+        { label: "dark outside", onClick: () => set({ light: "dark" }) },
+      ],
+    });
+  if (when.motion == null)
+    more.push({
+      group: "Motion",
+      chips: [
+        { label: "motion", onClick: () => set({ motion: true }) },
+        { label: "quiet", onClick: () => set({ motion: false }) },
+      ],
+    });
+  if (when.occupied == null)
+    more.push({
+      group: "Occupancy",
+      chips: [
+        { label: "occupied", onClick: () => set({ occupied: true }) },
+        { label: "vacant", onClick: () => set({ occupied: false }) },
+      ],
+    });
+  if (when.asleep == null)
+    more.push({
+      group: "Building asleep",
+      chips: [
+        { label: "asleep", onClick: () => set({ asleep: true }) },
+        { label: "awake", onClick: () => set({ asleep: false }) },
+      ],
+    });
+  const none = more.length === 5;
+  return (
+    <div className="inline-text">
+      <span>{none ? "No conditions: this variant is the fallback." : "When"}</span>
+      {when.sky?.length ? (
+        <>
+          <span>sky is</span>
+          {SKIES.map((sky) => {
+            const on = when.sky!.includes(sky);
+            return (
+              <Chip
+                key={sky}
+                active={on}
+                onClick={() => {
+                  const cur = new Set(when.sky);
+                  if (on) cur.delete(sky);
+                  else cur.add(sky);
+                  set({ sky: cur.size ? [...cur] : null });
+                }}
+              >
+                {sky}
+              </Chip>
+            );
+          })}
+        </>
+      ) : null}
+      {when.light != null ? (
+        <select className="select sm" aria-label="Daylight" value={sel(when.light)} onChange={(e) => set({ light: (e.target.value || null) as "light" | "dark" | null })}>
+          <option value="">any light</option>
+          <option value="light">light outside</option>
+          <option value="dark">dark outside</option>
+        </select>
+      ) : null}
+      {when.motion != null ? (
+        <select className="select sm" aria-label="Motion" value={sel(when.motion)} onChange={(e) => set({ motion: flag(e.target.value) })}>
+          <option value="">any motion</option>
+          <option value="true">motion</option>
+          <option value="false">quiet</option>
+        </select>
+      ) : null}
+      {when.occupied != null ? (
+        <select className="select sm" aria-label="Occupancy" value={sel(when.occupied)} onChange={(e) => set({ occupied: flag(e.target.value) })}>
+          <option value="">any occupancy</option>
+          <option value="true">occupied</option>
+          <option value="false">vacant</option>
+        </select>
+      ) : null}
+      {when.asleep != null ? (
+        <select className="select sm" aria-label="Building asleep" value={sel(when.asleep)} onChange={(e) => set({ asleep: flag(e.target.value) })}>
+          <option value="">asleep or not</option>
+          <option value="true">asleep</option>
+          <option value="false">awake</option>
+        </select>
+      ) : null}
+      {more.length ? (
+        <DropMenu items={more} width={250}>
+          {({ toggle }) => (
+            <Chip auto icon={mdiPlus} onClick={toggle}>
+              Condition
+            </Chip>
+          )}
+        </DropMenu>
+      ) : null}
     </div>
   );
 }

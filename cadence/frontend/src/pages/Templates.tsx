@@ -1,11 +1,11 @@
-import { mdiArrowDown, mdiArrowUp, mdiBookOpenPageVariantOutline, mdiClose, mdiContentCopy, mdiFilterOutline, mdiPlus, mdiStarOutline, mdiTrashCanOutline } from "@mdi/js";
+import { mdiArrowDown, mdiArrowUp, mdiBookOpenPageVariantOutline, mdiContentCopy, mdiDotsHorizontal, mdiFilterOutline, mdiPlus, mdiStarOutline, mdiTrashCanOutline } from "@mdi/js";
 import { useEffect, useState } from "react";
 import { api, describeStart, slug } from "../api";
 import { ChapterEditor } from "../components/ChapterEditor";
 import { PresenceEditor, presenceProblem } from "../components/Presence";
 import { RuleEditor, describeCondition, emptyRule } from "../components/RuleEditor";
 import { defaultStart } from "../components/StartEditor";
-import { Btn, COLORS, Chip, ColorPicker, Confirm, Fold, Icon, IconBtn, Page, Section, toast } from "../components/ui";
+import { Btn, COLORS, Chip, ColorPicker, Confirm, DropMenu, Fold, Icon, IconBtn, Page, Section, toast } from "../components/ui";
 import type { CadenceScene, Chapter, Settings, Template, TemplateRule } from "../types";
 
 export function Templates() {
@@ -286,13 +286,18 @@ function TemplateEditor(props: { template: Template; scenes: CadenceScene[]; set
               </>
             }
             right={
-              <>
-                <IconBtn icon={mdiArrowUp} size="xs" label="Move up" disabled={i === 0} onClick={() => move(i, -1)} />
-                <IconBtn icon={mdiArrowDown} size="xs" label="Move down" disabled={i >= t.chapters.length - 1} onClick={() => move(i, 1)} />
-                <Confirm text="Remove?" icon={mdiClose} iconOnly sm onYes={() => setT({ ...t, chapters: t.chapters.filter((x) => x.id !== c.id) })}>
-                  Remove chapter
-                </Confirm>
-              </>
+              <DropMenu
+                width={250}
+                items={[
+                  { label: "Move up", icon: mdiArrowUp, disabled: i === 0, onClick: () => move(i, -1) },
+                  { label: "Move down", icon: mdiArrowDown, disabled: i >= t.chapters.length - 1, onClick: () => move(i, 1) },
+                  { note: "Chapters run in order of their start times. This order only settles chapters that start at the same time." },
+                  { divider: true },
+                  { label: "Remove chapter", icon: mdiTrashCanOutline, danger: true, confirm: "Press again to remove", onClick: () => setT({ ...t, chapters: t.chapters.filter((x) => x.id !== c.id) }) },
+                ]}
+              >
+                {({ toggle }) => <IconBtn icon={mdiDotsHorizontal} size="xs" label={`More for ${c.name}`} onClick={toggle} />}
+              </DropMenu>
             }
           >
             {open === c.id ? <ChapterEditor chapter={c} scenes={props.scenes} onChange={(p) => setChapter(c.id, p)} /> : null}
@@ -312,7 +317,6 @@ function TemplateEditor(props: { template: Template; scenes: CadenceScene[]; set
             Discard
           </Btn>
         ) : null}
-        <span className="help">Chapters are ordered by their start time when the day is resolved; the list order is used for ties.</span>
       </div>
     </div>
   );

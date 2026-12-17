@@ -1,4 +1,4 @@
-import { mdiCheck, mdiChevronDown, mdiClose, mdiLoading, mdiMagnify } from "@mdi/js";
+import { mdiCheck, mdiChevronDown, mdiClose, mdiInformationOutline, mdiLoading, mdiMagnify } from "@mdi/js";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
 import type { HAEntity } from "../types";
@@ -61,19 +61,46 @@ export function Page(props: { title: React.ReactNode; icon?: string; actions?: R
   );
 }
 
-/** Tinted block with an optional icon + title head line, like the sheets' sections. */
-export function Section(props: { icon?: string; title?: React.ReactNode; count?: React.ReactNode; intro?: React.ReactNode; actions?: React.ReactNode; tint?: "danger" | "accent" | "warn" | "ok"; className?: string; children?: React.ReactNode; style?: React.CSSProperties }) {
+/** A small "i" that shows or hides a line of explanation next to it. */
+export function InfoBtn({ open, onToggle }: { open: boolean; onToggle: () => void }) {
+  return (
+    <button
+      type="button"
+      className={"icon-btn info" + (open ? " on" : "")}
+      aria-expanded={open}
+      aria-label={open ? "Hide the explanation" : "What is this?"}
+      title={open ? "Hide the explanation" : "What is this?"}
+      onClick={(e) => {
+        e.stopPropagation();
+        onToggle();
+      }}
+    >
+      <Icon path={mdiInformationOutline} />
+    </button>
+  );
+}
+
+/** Tinted block with an optional icon + title head line, like the sheets' sections. With `tuck`, the intro waits behind an "i" next to the title. */
+export function Section(props: { icon?: string; title?: React.ReactNode; count?: React.ReactNode; intro?: React.ReactNode; tuck?: boolean; actions?: React.ReactNode; tint?: "danger" | "accent" | "warn" | "ok"; className?: string; children?: React.ReactNode; style?: React.CSSProperties }) {
+  const [show, setShow] = useState(false);
+  const tucked = !!props.intro && !!props.tuck;
   return (
     <div className={"section" + (props.tint ? ` ${props.tint}-tint` : "") + (props.className ? " " + props.className : "")} style={props.style}>
       {props.title || props.icon || props.actions ? (
         <div className="sec-head">
           {props.icon ? <Icon path={props.icon} /> : null}
-          <span className="t">{props.title}</span>
+          <span className={"t" + (tucked ? " fit" : "")}>{props.title}</span>
+          {tucked ? (
+            <>
+              <InfoBtn open={show} onToggle={() => setShow((v) => !v)} />
+              <span className="flex-1" />
+            </>
+          ) : null}
           {props.count != null ? <span className="count">{props.count}</span> : null}
           {props.actions}
         </div>
       ) : null}
-      {props.intro ? <p className="help">{props.intro}</p> : null}
+      {props.intro && (!tucked || show) ? <p className="help">{props.intro}</p> : null}
       {props.children}
     </div>
   );
@@ -226,7 +253,9 @@ export function Switch(props: { checked: boolean; onChange: (v: boolean) => void
 }
 
 /** Labelled switch row: title + help on the left, switch on the right. */
-export function Toggle(props: { checked: boolean; onChange: (v: boolean) => void; label: React.ReactNode; help?: React.ReactNode; color?: "warn" | "ok"; disabled?: boolean; icon?: string; tone?: "on" | "ok" | "warn" | "bad" }) {
+export function Toggle(props: { checked: boolean; onChange: (v: boolean) => void; label: React.ReactNode; help?: React.ReactNode; tuck?: boolean; color?: "warn" | "ok"; disabled?: boolean; icon?: string; tone?: "on" | "ok" | "warn" | "bad" }) {
+  const [show, setShow] = useState(false);
+  const tucked = !!props.help && !!props.tuck;
   return (
     <div className="row toggle-row">
       {props.icon ? (
@@ -235,8 +264,11 @@ export function Toggle(props: { checked: boolean; onChange: (v: boolean) => void
         </span>
       ) : null}
       <span className="row-text">
-        <span className="row-title">{props.label}</span>
-        {props.help ? <span className="row-sub">{props.help}</span> : null}
+        <span className="row-title">
+          {props.label}
+          {tucked ? <InfoBtn open={show} onToggle={() => setShow((v) => !v)} /> : null}
+        </span>
+        {props.help && (!tucked || show) ? <span className="row-sub">{props.help}</span> : null}
       </span>
       <Switch checked={props.checked} onChange={props.onChange} disabled={props.disabled} color={props.color} label={typeof props.label === "string" ? props.label : undefined} />
     </div>
@@ -452,12 +484,22 @@ export function NumberInput(props: { value: number | null | undefined; onChange:
   );
 }
 
-export function Field(props: { label: React.ReactNode; help?: React.ReactNode; children: React.ReactNode; className?: string }) {
+/** A labelled control. With `tuck`, the help waits behind an "i" next to the label. */
+export function Field(props: { label: React.ReactNode; help?: React.ReactNode; tuck?: boolean; children: React.ReactNode; className?: string }) {
+  const [show, setShow] = useState(false);
+  const tucked = !!props.help && !!props.tuck;
   return (
     <div className={"field " + (props.className ?? "")}>
-      <label>{props.label}</label>
+      {tucked ? (
+        <span className="label with-info">
+          {props.label}
+          <InfoBtn open={show} onToggle={() => setShow((v) => !v)} />
+        </span>
+      ) : (
+        <label>{props.label}</label>
+      )}
       {props.children}
-      {props.help ? <p className="help">{props.help}</p> : null}
+      {props.help && (!tucked || show) ? <p className="help">{props.help}</p> : null}
     </div>
   );
 }
@@ -530,22 +572,10 @@ export function chapterVars(c: string | null | undefined): React.CSSProperties {
   return { "--c": col.base, "--c-fill": col.fill, "--c-line": col.line } as React.CSSProperties;
 }
 
-export const COLORS = ["#3a4a7a", "#e8b45a", "#f0c86a", "#7fb1d6", "#9cc9a0", "#e89a5a", "#c4706e", "#9a6ab8", "#6ed3c6", "#8a9bb0", "#2a3350"];
-
-/** A hex colour as typed, made into the `#rrggbb` form everything else expects; null when it is not one yet. */
-export function parseHex(text: string): string | null {
-  const t = text.trim().replace(/^#/, "").toLowerCase();
-  return /^[0-9a-f]{6}$/.test(t) ? "#" + t : null;
-}
-
-/** One dot showing the colour; pressing it opens the palette and a field for any other colour as hex. */
-export function ColorPicker({ value, onChange, label }: { value: string | null | undefined; onChange: (c: string) => void; label?: string }) {
+/** Open state for a popover: it closes on a press outside `ref` and on Escape. */
+export function usePopover<T extends HTMLElement = HTMLDivElement>() {
   const [open, setOpen] = useState(false);
-  const [text, setText] = useState("");
-  const [fromRight, setFromRight] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-  const current = parseHex(value ?? "");
-  const custom = current != null && !COLORS.includes(current);
+  const ref = useRef<T>(null);
   useEffect(() => {
     if (!open) return;
     const out = (ev: MouseEvent) => {
@@ -561,6 +591,109 @@ export function ColorPicker({ value, onChange, label }: { value: string | null |
       document.removeEventListener("keydown", key);
     };
   }, [open]);
+  return { open, setOpen, ref };
+}
+
+export type DropItem =
+  | { label: React.ReactNode; onClick: () => void; icon?: string; swatch?: string | null; disabled?: boolean; danger?: boolean; confirm?: string } // `confirm`: press once to arm, again to run
+  | { title: string }
+  | { note: string }
+  | { divider: true }
+  | { group: string; chips: { label: string; onClick: () => void }[] };
+
+/** A button of the caller's making that opens a menu under it; near the right or bottom edge the menu opens the other way. */
+export function DropMenu(props: { items: DropItem[]; children: (p: { open: boolean; toggle: () => void }) => React.ReactNode; width?: number; className?: string }) {
+  const { open, setOpen, ref } = usePopover();
+  const [place, setPlace] = useState({ right: false, up: false });
+  const [armed, setArmed] = useState<number | null>(null);
+  const width = props.width ?? 240;
+  const toggle = () => {
+    const r = ref.current?.getBoundingClientRect();
+    const tall = Math.min(320, props.items.length * 40 + 12);
+    if (r) setPlace({ right: r.left + width + 8 > window.innerWidth, up: r.bottom + tall + 8 > window.innerHeight && r.top > tall + 8 });
+    setArmed(null);
+    setOpen((o) => !o);
+  };
+  return (
+    <div className={"relative " + (props.className ?? "")} ref={ref}>
+      {props.children({ open, toggle })}
+      {open ? (
+        <div className={"menu absolute z-50 " + (place.up ? "bottom-full mb-1 " : "top-full mt-1 ") + (place.right ? "right-0" : "left-0")} role="menu" style={{ width }}>
+          {props.items.map((it, i) => {
+            if ("divider" in it) return <div key={i} className="menu-sep" />;
+            if ("title" in it)
+              return (
+                <div key={i} className="menu-title">
+                  {it.title}
+                </div>
+              );
+            if ("note" in it)
+              return (
+                <p key={i} className="help menu-note">
+                  {it.note}
+                </p>
+              );
+            if ("group" in it)
+              return (
+                <div key={i}>
+                  <div className="menu-title">{it.group}</div>
+                  <div className="chips px-3 pb-2">
+                    {it.chips.map((c) => (
+                      <Chip
+                        key={c.label}
+                        sm
+                        onClick={() => {
+                          setOpen(false);
+                          c.onClick();
+                        }}
+                      >
+                        {c.label}
+                      </Chip>
+                    ))}
+                  </div>
+                </div>
+              );
+            const arm = armed === i;
+            return (
+              <button
+                key={i}
+                type="button"
+                role="menuitem"
+                className={"menu-item" + (it.danger ? " danger" : "")}
+                disabled={it.disabled}
+                onClick={() => {
+                  if (it.confirm && !arm) return setArmed(i);
+                  setOpen(false);
+                  it.onClick();
+                }}
+              >
+                {it.swatch !== undefined ? <span className="swatch" style={{ background: it.swatch ?? "#556" }} /> : null}
+                {it.icon ? <Icon path={arm ? mdiCheck : it.icon} size="sm" /> : null}
+                <span className="truncate">{arm ? it.confirm : it.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+export const COLORS = ["#3a4a7a", "#e8b45a", "#f0c86a", "#7fb1d6", "#9cc9a0", "#e89a5a", "#c4706e", "#9a6ab8", "#6ed3c6", "#8a9bb0", "#2a3350"];
+
+/** A hex colour as typed, made into the `#rrggbb` form everything else expects; null when it is not one yet. */
+export function parseHex(text: string): string | null {
+  const t = text.trim().replace(/^#/, "").toLowerCase();
+  return /^[0-9a-f]{6}$/.test(t) ? "#" + t : null;
+}
+
+/** One dot showing the colour; pressing it opens the palette and a field for any other colour as hex. */
+export function ColorPicker({ value, onChange, label }: { value: string | null | undefined; onChange: (c: string) => void; label?: string }) {
+  const { open, setOpen, ref } = usePopover();
+  const [text, setText] = useState("");
+  const [fromRight, setFromRight] = useState(false);
+  const current = parseHex(value ?? "");
+  const custom = current != null && !COLORS.includes(current);
   const typed = parseHex(text);
   return (
     <div className="relative" ref={ref}>

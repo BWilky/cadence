@@ -1,9 +1,9 @@
-import { mdiClose, mdiMagnify, mdiMusicNote } from "@mdi/js";
+import { mdiClose, mdiCodeBraces, mdiMagnify, mdiMusicNote, mdiPause, mdiPlay, mdiSpotify, mdiStop, mdiVolumeHigh, mdiVolumeMedium, mdiVolumeOff, mdiVolumeSource } from "@mdi/js";
 import { useEffect, useState } from "react";
 import { api } from "../api";
 import type { MusicAction, MusicKind } from "../types";
 import { SpotifySearch } from "./SpotifySearch";
-import { Btn, EntityPicker, Field, Icon, IconBtn, NumberInput, Segmented, Slider, Switch, useEntities } from "./ui";
+import { Btn, Chip, EntityPicker, Field, Fold, Icon, IconBtn, NumberInput, Segmented, Slider, Switch, useEntities } from "./ui";
 
 export const MUSIC_KINDS: { k: MusicKind; label: string }[] = [
   { k: "spotify_context", label: "Play on Spotify" },
@@ -39,7 +39,46 @@ export function musicSummary(m: MusicAction): string {
   }
 }
 
-export function MusicRow({ m, onChange, onRemove }: { m: MusicAction; onChange: (p: Partial<MusicAction>) => void; onRemove: () => void }) {
+const KIND_ICON: Record<MusicKind, string> = {
+  spotify_context: mdiSpotify,
+  volume_fade: mdiVolumeMedium,
+  volume_set: mdiVolumeHigh,
+  mute: mdiVolumeOff,
+  unmute: mdiVolumeHigh,
+  source: mdiVolumeSource,
+  play: mdiPlay,
+  pause: mdiPause,
+  stop: mdiStop,
+  play_playlist: mdiPlay,
+  service: mdiCodeBraces,
+};
+
+/** What a music action does, as the one line a closed row shows next to its player. */
+export function musicLine(m: MusicAction): string {
+  const pct = `${Math.round((m.volume ?? 0) * 100)}%`;
+  const what = (() => {
+    switch (m.kind) {
+      case "spotify_context":
+        return ["Play on Spotify", m.device, m.shuffle ? "shuffle" : null].filter(Boolean).join(" · ");
+      case "volume_fade":
+        return `Fade ${m.from_zero ? "from zero " : ""}to ${pct} over ${m.minutes ?? 0} min`;
+      case "volume_set":
+        return `Set volume to ${pct}`;
+      case "source":
+        return `Select source ${m.source || "(none chosen)"}`;
+      case "play_playlist":
+        return `Play ${m.media_content_id || "(no media chosen)"}`;
+      case "service":
+        return `Call ${m.service || "(no service chosen)"}`;
+      default:
+        return MUSIC_KINDS.find((k) => k.k === m.kind)?.label ?? m.kind;
+    }
+  })();
+  return m.delay_seconds ? `${what} · after ${m.delay_seconds} s` : what;
+}
+
+/** One music action: a single line while closed, the whole form while open. */
+export function MusicRow({ m, open, onToggle, onChange, onRemove }: { m: MusicAction; open: boolean; onToggle: () => void; onChange: (p: Partial<MusicAction>) => void; onRemove: () => void }) {
   const players = useEntities("media_player");
   const player = players.find((p) => p.entity_id === m.entity_id);
   const [search, setSearch] = useState(false);
@@ -61,9 +100,28 @@ export function MusicRow({ m, onChange, onRemove }: { m: MusicAction; onChange: 
   const isSpotify = m.kind === "spotify_context";
   const shownVol = vol ?? m.volume ?? 0;
 
+  const who = isSpotify ? m.label ?? m.media_content_id : player?.name ?? m.entity_id.replace(/^media_player\./, "");
+
   return (
-    <div className="sub">
-      <div className="fields">
+    <Fold
+      open={open}
+      onToggle={onToggle}
+      head={
+        <>
+          {isSpotify && m.image ? <img src={m.image} alt="" className="art-xs" /> : <Icon path={KIND_ICON[m.kind] ?? mdiMusicNote} size="sm" className="muted" />}
+          {who ? (
+            <span className="ft">{who}</span>
+          ) : (
+            <Chip sm tone="attn">
+              {isSpotify ? "nothing chosen" : "no player chosen"}
+            </Chip>
+          )}
+          <span className="fs">{musicLine(m)}</span>
+        </>
+      }
+      right={<IconBtn icon={mdiClose} label="Remove" size="xs" danger onClick={onRemove} />}
+    >
+      <div className="fields top">
         <Field label="Action">
           <select className="select sm w-48" value={m.kind} onChange={(e) => onChange({ kind: e.target.value as MusicKind })}>
             {MUSIC_KINDS.map((k) => (
@@ -110,7 +168,7 @@ export function MusicRow({ m, onChange, onRemove }: { m: MusicAction; onChange: 
             <SpotifySearch open={search} onClose={() => setSearch(false)} initial={m.label ?? ""} onPick={(it) => onChange({ media_content_id: it.uri, label: it.name, image: it.image ?? it.image_large ?? null, media_content_type: it.type, entity_id: m.entity_id || spotifyEntity || "" })} />
           </>
         ) : (
-          <Field label="Player" className="min-w-56 flex-1">
+          <Field label="Player" className="flex-1 basis-56">
             <EntityPicker value={m.entity_id} domain="media_player" allowClear={false} onChange={(v) => v && onChange({ entity_id: v })} />
           </Field>
         )}
@@ -155,7 +213,7 @@ export function MusicRow({ m, onChange, onRemove }: { m: MusicAction; onChange: 
         ) : null}
         {m.kind === "play_playlist" ? (
           <>
-            <Field label="Media URI" className="min-w-64 flex-1">
+            <Field label="Media URI" className="flex-1 basis-64">
               <input type="text" className="input sm mono w-full" value={m.media_content_id ?? ""} onChange={(e) => onChange({ media_content_id: e.target.value })} placeholder="spotify:playlist:…" />
             </Field>
             <Field label="Type">
@@ -193,8 +251,7 @@ export function MusicRow({ m, onChange, onRemove }: { m: MusicAction; onChange: 
         <Field label="Delay (s)">
           <NumberInput value={m.delay_seconds ?? 0} onChange={(v) => onChange({ delay_seconds: v ?? 0 })} step={1} min={0} width={76} />
         </Field>
-        <IconBtn icon={mdiClose} label="Remove" size="sm" danger onClick={onRemove} />
       </div>
-    </div>
+    </Fold>
   );
 }
