@@ -71,7 +71,8 @@ def test_command_gives_a_lamp_only_what_it_can_do():
 
 
 def test_is_there_tolerances():
-    c = caps_of(TW); t = LampTarget(40, LampColour(kelvin=2700))
+    c = caps_of(TW)
+    t = LampTarget(40, LampColour(kelvin=2700))
     assert is_there(LampLevel(brightness=42, colour=LampColour(kelvin=2790)), t, c)
     assert not is_there(LampLevel(brightness=43, colour=LampColour(kelvin=2700)), t, c)
     assert not is_there(LampLevel(brightness=40, colour=LampColour(kelvin=2900)), t, c)
