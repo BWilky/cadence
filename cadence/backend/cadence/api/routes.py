@@ -12,6 +12,20 @@ from ..models import CadenceScene, DayPlan, Settings, Template, TemplateRule
 from ..seed import available_seeds, load_seed
 
 
+def _chapters_using_levels(store, keys: set[str]) -> list[str]:
+    """Names of the chapters (each once) whose variants name one of these light levels: in any template, and in
+    a day plan's own chapters (`chapters`, or the legacy `extra_chapters` that still run on a template day)."""
+    chapters = [c for t in store.list(KIND_TEMPLATE) for c in t.get("chapters") or []]
+    for d in store.list(KIND_PLAN):
+        chapters += (d.get("chapters") or []) + (d.get("extra_chapters") or [])
+    names: list[str] = []
+    for c in chapters:
+        if any(keys & set((v.get("when") or {}).get("sky") or []) for v in c.get("variants") or []):
+            if c.get("name") not in names:
+                names.append(c.get("name"))
+    return names
+
+
 class ApplyBody(BaseModel):
     chapter_id: str | None = None
     variant_key: str | None = None
@@ -80,6 +94,12 @@ def build_router(engine: Engine) -> APIRouter:
 
     @r.put("/settings")
     async def put_settings(s: Settings) -> Settings:
+        dropped = {lv.key for lv in engine.settings().sky.levels} - {lv.key for lv in s.sky.levels}
+        if dropped:
+            # A chapter's look names its light level by key; a removed key would leave it never matching.
+            used = _chapters_using_levels(store, dropped)
+            if used:
+                raise HTTPException(409, f"light level is used by chapter(s): {', '.join(used)}")
         engine.save_settings(s)
         return s
 

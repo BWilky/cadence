@@ -7,7 +7,7 @@ import json
 import logging
 from datetime import datetime
 
-from cadence.engine.publish import CHAPTER_ENTITY, STATUS_ENTITY
+from cadence.engine.publish import CHAPTER_ENTITY, STATUS_ENTITY, build_entities
 
 from .test_engine import TZ, _configure, _freeze
 
@@ -455,3 +455,30 @@ def test_a_status_still_over_the_limit_after_every_trim_is_logged_once_per_run(c
         attrs_of(small)  # back under the limit
         attrs_of(huge)
         assert len(warnings()) == 2  # a new run is logged again
+
+
+async def test_status_says_the_skys_mode_and_sensor_but_not_the_readings(engine, fake_ha):
+    _configure(engine, fake_ha)
+    _freeze(engine, datetime(2026, 9, 22, 9, 0, tzinfo=TZ))
+    await engine.tick()
+    await _settle()
+    _, _, attrs = _last(fake_ha, STATUS_ENTITY)
+    assert attrs["sky"] == "sunny" and attrs["sky_mode"] == "day" and attrs["sky_sensor"] == "live"
+    assert "smoothed" not in attrs and "lux" not in attrs
+    n = len(fake_ha.posted)
+    fake_ha.set("sensor.lux", "530")  # only the reading moved
+    _freeze(engine, datetime(2026, 9, 22, 9, 1, tzinfo=TZ))
+    await engine.tick()
+    await _settle()
+    assert len(fake_ha.posted) == n
+
+
+async def test_status_publishes_while_the_sky_is_held_for_want_of_home_assistant(engine, fake_ha):
+    _configure(engine, fake_ha)
+    _freeze(engine, datetime(2026, 9, 22, 9, 0, tzinfo=TZ))
+    await engine.tick()
+    st = engine.last_status
+    st.sky = {**st.sky, "sensor": "unknown", "mode": None, "held": True}
+    attrs = build_entities(st, version="t", auto_mode="windows", auto_windows=[], auto_source="always")[STATUS_ENTITY][1]
+    assert attrs["sky_mode"] is None and attrs["sky_sensor"] == "unknown"
+    json.dumps(attrs)

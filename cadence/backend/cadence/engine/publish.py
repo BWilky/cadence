@@ -218,6 +218,9 @@ def build_entities(
         ),
         "carry_over": st.carry_over.model_dump() if st.carry_over else None,
         "sky": (st.sky or {}).get("state"),
+        # Only the two facts that change rarely. The smoothed lux and the reading move every tick and stay out.
+        "sky_mode": (st.sky or {}).get("mode"),
+        "sky_sensor": (st.sky or {}).get("sensor"),
         "weather": (st.sky or {}).get("weather"),
         "motion": (st.motion or {}).get("active"),
         # Run only when occupied. Without last_activity: it moves every tick while someone is there.
