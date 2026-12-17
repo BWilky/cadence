@@ -30,7 +30,9 @@ class SkyReading:
     elevation: float | None
     reason: str
     mode: Mode | None  # None: held with no reading since a start-up
-    sensor: Literal["live", "offline", "none", "unknown"]  # none: no lux entity is set; unknown: not read (see held)
+    # live: read and in use (or back and settling); waiting: not live, the level kept for the wait; offline: not live
+    # and the sun followed; none: no lux entity is set; unknown: not read (see held)
+    sensor: Literal["live", "waiting", "offline", "none", "unknown"]
     changed_at: datetime | None = None
 
 
@@ -119,6 +121,9 @@ class SkyTracker:
             self._after_load = False
 
         prev = self.level
+        # Not live, and the level kept for the wait: the sensor is not yet said to be offline. The sun leads at once
+        # with no level yet, or when there is no wait (smooth_minutes 0 sets _sun_leads at once).
+        waiting = configured and not live and prev is not None and not self._sun_leads
         moved = True
         if mode == "night":
             new, reason = 0, f"sun {elevation:.1f}° below {cfg.dark_elevation:g}°"
@@ -147,7 +152,9 @@ class SkyTracker:
             if moved:
                 self.last_move = now
         lv = levels[new]
-        sensor: Literal["live", "offline", "none"] = "none" if not configured else ("live" if live else "offline")
+        sensor: Literal["live", "waiting", "offline", "none"] = (
+            "none" if not configured else "live" if live else "waiting" if waiting else "offline"
+        )
         return SkyReading(
             state=lv.key,
             level=new,

@@ -295,7 +295,9 @@ class Engine:
             self._event("sensor", which=which, down=False)
 
     def _sky_sensor(self, reading: SkyReading, now: datetime) -> None:
-        """Say once each way when the light sensor goes offline and comes back, and journal it as the other sensors are."""
+        """Say once each way when the light sensor goes offline and comes back, and journal it as the other sensors are.
+        Offline means the sun is being followed: a dropout still inside the wait (`waiting`) says nothing, so one that
+        ends before the wait is over writes no line either way."""
         down = reading.sensor == "offline"
         if down != self._sky_down:
             self._sky_down = down

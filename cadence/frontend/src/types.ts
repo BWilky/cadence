@@ -523,7 +523,7 @@ export interface EngineStatus {
     level: number | null;
     name: string | null;
     mode: "night" | "dawn" | "day" | "dusk" | null;
-    sensor: "live" | "offline" | "none" | "unknown" | null;
+    sensor: "live" | "waiting" | "offline" | "none" | "unknown" | null;
     smoothed: number | null;
     lux: number | null;
     elevation: number | null;

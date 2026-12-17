@@ -250,10 +250,11 @@ restarting its integrations, say) changes nothing. If the sensor is still offlin
 Cadence follows the sun instead: dark while the sun is low, and **Without a sensor use** (Cloudy to
 begin with) once it is up. The sun alone never goes brighter than that level and never takes a
 brighter level down in daylight. Night is the exception to the wait: below **Dark below sun °** the
-level is the first one at once. Cadence writes "light sensor offline, following the sun" in the
-Activity log as soon as the sensor goes offline, and "light sensor back" when it returns, and
-journals both. The Now page and **Settings → Sky** say "light sensor offline, following the sun"
-while it is. When the sensor returns, Cadence waits until its readings cover **Judge the reading
+level is the first one at once. Once the wait is over and Cadence has begun to follow the sun, it
+writes "light sensor offline, following the sun" in the Activity log, and "light sensor back" when
+the sensor returns, and journals both; a dropout shorter than the wait writes nothing. During the
+wait, Now and **Settings → Sky** give the reason "sensor offline; waiting 15 min"; once the sun is
+followed they say "light sensor offline, following the sun". When the sensor returns, Cadence waits until its readings cover **Judge the reading
 over** before it follows them again, and the level stays as it is meanwhile. The phone view does not
 list the light sensor's dropouts yet (see the dashboard card below).
 
@@ -663,7 +664,7 @@ tick, so they are on the Now page and not in the entity):
 | --- | --- |
 | `sky` | The light level now, by its key: `dark`, `cloudy` or `sunny` to begin with, or the key of any level you add. |
 | `sky_mode` (from 0.12.0) | `night`, `dawn`, `day` or `dusk`, from the sun. |
-| `sky_sensor` (from 0.12.0) | `live`, `offline`, `none` (no lux sensor chosen) or `unknown` (Home Assistant has not answered yet). |
+| `sky_sensor` (from 0.12.0) | `live` (also while it settles after coming back), `waiting` (not answering, and the level kept for the **Judge the reading over** wait), `offline` (not answering, and the sun followed), `none` (no lux sensor chosen) or `unknown` (Home Assistant has not answered yet). |
 
 A `timeline` row whose chapter waits on a condition (asleep, motion, a sensor) has `pending: true` and, when
 the chapter has a latest start, `latest`: the time it starts whatever the condition says (it can be
@@ -760,7 +761,7 @@ The events:
 | `auto` | `on`, `why` | Auto mode went on (`true`) or off (`false`); `why` is the reason, as in `auto_reason`. |
 | `music_failed` | `entity_id`, `label`, `error` | Home Assistant refused one of a chapter's music actions (see `failed` above). |
 | `away` | `what`, `cause` | A step of an away period: `started` (the away lights), `visit` (someone is in; `cause` is what saw them), `returning` (fading back to the away lights) or `ended` (`cause` says why, such as `ended early` or `the period is over`). A period that begins with someone in starts with `visit`, without a `started`. |
-| `sensor` | `which`, `down` | The *Run only when occupied* sensor (`presence`), the Away sensor (`away`) or the light sensor (`sky`, from 0.12.0) became unavailable (`down: true`) or came back (`down: false`). The light sensor's events are not published in `events` yet: the phone view would show them as the presence sensors. Cadence's Activity page shows them, and `sky_sensor` says `offline` while the light sensor is. |
+| `sensor` | `which`, `down` | The *Run only when occupied* sensor (`presence`), the Away sensor (`away`) or the light sensor (`sky`, from 0.12.0) became unavailable (`down: true`) or came back (`down: false`). The light sensor's events are not published in `events` yet: the phone view would show them as the presence sensors. Cadence's Activity page shows them, and `sky_sensor` says `offline` while the light sensor is. The light sensor's `down: true` is recorded once Cadence has begun to follow the sun, after the **Judge the reading over** wait, so a dropout shorter than that records nothing. |
 
 `band` is the state the building is in once the event has happened, until the next event. Cadence
 stamps it within a few seconds, and an event is published only once it has its band. Nothing is

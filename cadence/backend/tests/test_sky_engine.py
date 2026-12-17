@@ -250,3 +250,47 @@ async def test_home_assistant_restarting_with_the_light_sensor_slow_to_come_back
         _freeze(engine, datetime(2026, 9, 22, 9, minute, tzinfo=TZ))
         await engine.tick()
     assert engine.sky.state == "dark" and fake_ha.calls[n:] == []
+
+
+def _sensor_events(engine):
+    return [(e["which"], e["down"]) for e in engine.journal.events if e["type"] == "sensor"]
+
+
+async def test_a_dropout_shorter_than_the_wait_writes_nothing(engine, fake_ha):
+    _configure(engine, fake_ha)
+    _freeze(engine, datetime(2026, 9, 22, 9, 0, tzinfo=TZ))
+    await engine.tick()  # sunny
+    fake_ha.set("sensor.lux", "unavailable")
+    for minute in range(1, 6):
+        _freeze(engine, datetime(2026, 9, 22, 9, minute, tzinfo=TZ))
+        await engine.tick()
+        assert engine.last_status.sky["sensor"] == "waiting"
+    fake_ha.set("sensor.lux", "500")
+    for minute in range(6, 30):
+        _freeze(engine, datetime(2026, 9, 22, 9, minute, tzinfo=TZ))
+        await engine.tick()
+    assert _sky_lines(engine) == [] and _sensor_events(engine) == []
+
+
+async def test_a_dropout_longer_than_the_wait_is_said_once_each_way(engine, fake_ha):
+    _configure(engine, fake_ha)
+    _freeze(engine, datetime(2026, 9, 22, 9, 0, tzinfo=TZ))
+    await engine.tick()  # sunny
+    fake_ha.set("sensor.lux", "unavailable")
+    for minute in range(1, 16):
+        _freeze(engine, datetime(2026, 9, 22, 9, minute, tzinfo=TZ))
+        await engine.tick()
+    assert engine.last_status.sky["sensor"] == "waiting" and _sky_lines(engine) == [] and _sensor_events(engine) == []
+    _freeze(engine, datetime(2026, 9, 22, 9, 16, tzinfo=TZ))
+    await engine.tick()  # offline the whole wait: the sun leads now
+    assert engine.last_status.sky["sensor"] == "offline"
+    assert _sky_lines(engine) == ["light sensor offline, following the sun"] and _sensor_events(engine) == [("sky", True)]
+    for minute in range(17, 25):
+        _freeze(engine, datetime(2026, 9, 22, 9, minute, tzinfo=TZ))
+        await engine.tick()
+    fake_ha.set("sensor.lux", "500")
+    for minute in range(25, 45):
+        _freeze(engine, datetime(2026, 9, 22, 9, minute, tzinfo=TZ))
+        await engine.tick()
+    assert sorted(_sky_lines(engine)) == ["light sensor back", "light sensor offline, following the sun"]
+    assert _sensor_events(engine) == [("sky", True), ("sky", False)]

@@ -305,9 +305,11 @@ def test_a_short_dropout_keeps_the_level_and_a_long_one_follows_the_sun():
     for m in range(0, 40):
         k.update(t(m), 5, 0, 12, True)  # dark in daylight
     r = k.update(t(41), None, None, 12, True)
-    assert (r.state, r.sensor, r.reason) == ("dark", "offline", "sensor offline; waiting 15 min")
-    assert k.update(t(55), None, None, 12, True).state == "dark"
-    assert k.update(t(56), None, None, 12, True).state == "cloudy"  # offline 15 minutes: the sun leads
+    assert (r.state, r.sensor, r.reason) == ("dark", "waiting", "sensor offline; waiting 15 min")
+    r = k.update(t(55), None, None, 12, True)
+    assert (r.state, r.sensor) == ("dark", "waiting")
+    r = k.update(t(56), None, None, 12, True)
+    assert (r.state, r.sensor) == ("cloudy", "offline")  # offline 15 minutes: the sun leads, and the sensor is said offline
 
 
 def test_a_one_tick_dropout_at_dawn_does_not_move_the_level():
@@ -391,3 +393,19 @@ def test_after_home_assistant_was_not_answering_night_still_forces_the_first_lev
         k.update(t(m), 600, 0, 40, None)
     k.held("waiting for Home Assistant")
     assert k.update(t(60), 0, 0, -6, False).state == "dark"
+
+
+def test_the_sensor_is_said_offline_at_once_where_there_is_no_wait():
+    assert mk().update(t(0), None, None, 40, None).sensor == "offline"  # no level yet: the sun's first pick
+    k = mk(**quick)
+    k.update(t(0), 600, 0, 40, None)
+    assert k.update(t(1), None, None, 40, None).sensor == "offline"  # smooth_minutes 0
+    assert mk().update(t(0), None, None, 40, None, configured=False).sensor == "none"
+
+
+def test_a_sensor_back_and_settling_is_live():
+    k = mk()
+    for m in range(0, 20):
+        k.update(t(m), 5, 0, 12, True)
+    assert k.update(t(20), None, None, 12, True).sensor == "waiting"
+    assert k.update(t(21), 5, 0, 12, True).sensor == "live"

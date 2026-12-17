@@ -37,8 +37,9 @@
 - **The light sensor going offline.** Cadence keeps the level as it is for the **Judge the reading
   over** time, so a sensor that drops out for a moment changes nothing; if it is still offline, it
   follows the sun instead, never brighter than **Without a sensor use** (Cloudy). Night is dark at
-  once, as always. Cadence writes "light sensor offline, following the sun" in the Activity log,
-  and "light sensor back" when it returns; it then waits until the readings cover the judging time
+  once, as always. Once the wait is over and Cadence has begun to follow the sun, it writes "light
+  sensor offline, following the sun" in the Activity log, and "light sensor back" when the sensor
+  returns (a shorter dropout writes nothing); it then waits until the readings cover the judging time
   before following them again. Both are journaled as a `sensor` event (`which: sky`), which the
   phone view does not list yet: the status entity leaves it out of `events` until a card release
   knows it, and `sky_sensor` says `offline`.
@@ -56,7 +57,8 @@
   uses cannot be removed: the save is refused and names the chapters. The chapter editor and the
   Now page show levels by their names.
 - **`sensor.cadence_status`** gains `sky_mode` (`night`, `dawn`, `day` or `dusk`) and `sky_sensor`
-  (`live`, `offline`, `none` or `unknown`); `sky` is the key of the current level.
+  (`live`, `waiting`, `offline`, `none` or `unknown`; `waiting` while the level is kept for the
+  **Judge the reading over** wait); `sky` is the key of the current level.
 - Existing templates keep working unchanged. A variant with *Light: dark* matches the first level,
   and the fallback variant takes every other level, until you add looks for the levels in between.
   Two settings that 0.11 had (the hysteresis and the minimum dwell time) are replaced by the bands
