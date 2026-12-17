@@ -182,6 +182,13 @@ Sky**, where you can rename them, change their numbers and add more (a *Bright o
 Cloudy and Sunny, say). The levels run dimmest first. The first is dark and has no numbers; every
 other level has a **band**.
 
+**Adding a level.** Type the new level's name beside **Add a light level** and press it. The new
+level goes in as the brightest; to put it between two others, give it a band between theirs (for a
+*Bright overcast* between Cloudy and Sunny, 150 to 250, say). When you save, the levels are put in
+order of **Begins at**, and the page shows them in that order. A level whose **Begins at** or
+**Fully reached at** is empty stops the save, with a message naming it. A level's name can be
+changed at any time; the key Cadence stores for it is made from the first name and never changes.
+
 **Bands.** A level's band runs from **Begins at** to **Fully reached at**, in lux. The first
 settings are Cloudy 10 to 90 and Sunny 300 to 500. Going brighter, Cadence moves up to a level only
 once the light is past the top of its band, and going dimmer it moves down only once the light is
@@ -213,13 +220,15 @@ plain average: the eye judges light by ratio, so the middle is the number that i
 above the bottom as the top is above it. For 10 to 90 that is 30, which is three times 10, and 90 is
 three times 30; the plain average, 50, would sit too near the top. Sliding smoothly between two
 looks comes with Lutron Scene Fade 0.2. A band that is half crossed when dawn ends is still crossed
-at its middle later that day.
+at its middle later that day. That holds too on a morning whose dawn Cadence did not see, because it
+or Home Assistant was down from the night until after dawn.
 
 **Two quiet rules.** A new light level never moves the lights in these two cases. Nothing is lost:
 when the wait is over, the look comes up for whatever the level is then.
 
 - *During a slow fade.* While Cadence is fading the lights on purpose (a chapter's fade, a change of
-  template, the fade back from Away), the look stays as it is. When the fade has landed, the look
+  look within a chapter, a change of template, the fade back to the away lights), the look stays as
+  it is. When the fade has landed, the look
   follows the level at once.
 - *Near the end of a chapter.* In the last **No change in the last (min) of a chapter** minutes
   (30 to begin with), or the length of the chapter's own fade if that is longer, before the next
@@ -229,16 +238,28 @@ when the wait is over, the look comes up for whatever the level is then.
   held past the next one's start.
 
 When a look is held back like this, the sky shows the level it is really in; the look is still the
-one that was chosen before.
+one that was chosen before. The Now page says "holding until the next chapter" (or "until this
+change has finished") only when the new level would bring another look, and not while *Run only
+when occupied* has the building's lights off.
 
 **If the light sensor goes offline.** If the sensor is unavailable, or its reading is older than
-**Stale after** minutes (counted only once the sun is above **Light by sun °**; below that, as at night, the sensor reads zero and says nothing), Cadence follows
-the sun instead: dark while the sun is low, and **Without a sensor use** (Cloudy to begin with)
-once it is up. The sun alone never goes brighter than that level and never takes a brighter level
-down in daylight. Cadence writes "light sensor offline, following the sun" in the Activity log,
-and "light sensor back" when it returns, and journals both. When the sensor returns, Cadence waits
-until its readings cover **Judge the reading over** before it follows them again. With no lux
-sensor chosen at all, the sun does the work as well.
+**Stale after** minutes (counted only once the sun is above **Light by sun °**; below that, as at
+night, the sensor reads zero and says nothing), Cadence first waits: the level is kept as it is for
+**Judge the reading over** minutes, so a sensor that drops out for a moment (Home Assistant
+restarting its integrations, say) changes nothing. If the sensor is still offline after that,
+Cadence follows the sun instead: dark while the sun is low, and **Without a sensor use** (Cloudy to
+begin with) once it is up. The sun alone never goes brighter than that level and never takes a
+brighter level down in daylight. Night is the exception to the wait: below **Dark below sun °** the
+level is the first one at once. Cadence writes "light sensor offline, following the sun" in the
+Activity log as soon as the sensor goes offline, and "light sensor back" when it returns, and
+journals both. The Now page and **Settings → Sky** say "light sensor offline, following the sun"
+while it is. When the sensor returns, Cadence waits until its readings cover **Judge the reading
+over** before it follows them again, and the level stays as it is meanwhile. The phone view does not
+list the light sensor's dropouts yet (see the dashboard card below).
+
+With no lux sensor chosen at all, the sun does the work, at once, with no wait. Here too it never
+goes brighter than **Without a sensor use**: with the first settings, a building with no sensor is
+Dark or Cloudy, never Sunny.
 
 **Light by sun ° (no sensor)** (3° to begin with) has two jobs. Without a sensor, Cadence goes from
 dark to **Without a sensor use** when the sun is half-way between **Dark below sun °** and this
@@ -247,10 +268,14 @@ when the sun drops below that same point. And a reading that has not changed for
 minutes is only counted as stale when the sun is above this number.
 
 **Home Assistant not answering.** While Home Assistant is not answering (a restart, say), the light
-level is kept as it is. That is not treated as the light sensor going offline.
+level is kept as it is. That is not treated as the light sensor going offline. When Home Assistant
+answers again the readings start afresh: the readings from before are not used, and the level is
+kept until the new ones cover **Judge the reading over**, as after a Cadence restart.
 
-**After a Cadence restart.** The level is saved and kept. The sensor is not followed again until
-its readings cover **Judge the reading over**, so a restart changes nothing by itself.
+**After a Cadence restart.** The level is saved and kept, and so is the time of day (night, dawn,
+day or dusk), so a restart in the morning is not taken for a new morning. The sensor is not followed
+again until its readings cover **Judge the reading over**, and a sensor that is offline at the
+restart is waited for that long before the sun is followed, so a restart changes nothing by itself.
 
 **Removing a level.** A light level that a chapter's variant still uses cannot be removed in
 Settings: the save is refused and names the chapters. Change those variants first.
