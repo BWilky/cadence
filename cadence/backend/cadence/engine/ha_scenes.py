@@ -158,13 +158,14 @@ class HASceneSync:
         name = entity_id[len("scene.") :]
         return name[len(CONFIG_PREFIX) :] if name.startswith(CONFIG_PREFIX) else None
 
-    async def reconcile(self, scenes: Iterable[LampScene], groups: list[LampGroup]) -> None:
-        """Write every lamp scene and remove each mirrored scene whose lamp scene is gone. Each is tried; any that
-        failed are named together afterwards, in one HAError."""
-        scenes = list(scenes)
-        keep = {scene.id for scene in scenes}
+    async def reconcile(self, sets: Iterable[tuple[Iterable[LampScene], list[LampGroup]]]) -> None:
+        """Write every lamp scene and remove each mirrored scene whose lamp scene is gone. `sets` holds each storyline's
+        lamp scenes with the lamp groups they are resolved against (their own, as `put` is given them one at a time).
+        Each is tried; any that failed are named together afterwards, in one HAError."""
+        pairs = [(scene, groups) for scenes, groups in sets for scene in scenes]
+        keep = {scene.id for scene, _ in pairs}
         failed: list[str] = []
-        for scene in scenes:
+        for scene, groups in pairs:
             try:
                 await self.put(scene, groups)
             except Exception as exc:  # noqa: BLE001 — one scene refused must not keep the others out of step

@@ -191,6 +191,27 @@ async def test_the_mirror_keeps_every_storylines_lamp_scenes(engine, store, fake
     assert both <= set(fake_ha.scene_configs)
 
 
+async def test_a_mirrored_scene_holds_only_its_own_storylines_lamps(engine, store, fake_ha, tmp_path):
+    ext = _storyline(store, fake_ha, tmp_path)
+    fake_ha.lamp("light.m_lamp")
+    fake_ha.lamp("light.x_porch")
+    ext.save_lamp_group(LampGroup(id="x_lamps", name="x_lamps", entities=["light.x_porch"]))
+    engine.save_lamp_group(LampGroup(id="m_lamps", name="m_lamps", entities=["light.m_lamp"]))
+    # main's lamp scene names its own lamp and, directly, a lamp that is only in the second storyline's group
+    levels = {"light.m_lamp": LampLevel(brightness=60), "light.x_porch": LampLevel(brightness=60)}
+    engine.save_lamp_scene(LampScene(id="m_glow", name="m_glow", tone=LampColour(kelvin=2700), levels=levels))
+    await engine.mirrored()
+    await ext.mirrored()
+    path = "/config/scene/config/cadence_lamps_m_glow"
+    engine._mirror_all()
+    await engine.mirrored()
+    by_all = fake_ha.scene_configs[path]
+    assert "light.m_lamp" in by_all["entities"] and "light.x_porch" not in by_all["entities"]
+    engine._mirror_one("m_glow", "m_glow")
+    await engine.mirrored()
+    assert fake_ha.scene_configs[path] == by_all
+
+
 async def test_messages_say_which_storyline_they_are_for(engine, store, fake_ha, tmp_path):
     ext = _storyline(store, fake_ha, tmp_path)
     await engine.tick()

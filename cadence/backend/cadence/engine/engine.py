@@ -544,16 +544,16 @@ class Engine:
 
     def _mirror_all(self) -> None:
         """Write every lamp scene's Home Assistant scene and remove those whose lamp scene is gone. The reconcile removes
-        every mirrored scene it is not handed, so it is handed every storyline's, whichever engine asks."""
+        every mirrored scene it is not handed, so it is handed every storyline's, whichever engine asks; each storyline's
+        scenes with its own lamp groups, so a scene is written as `_mirror_one` writes it."""
 
         async def job() -> None:
-            scenes: list[LampScene] = []
-            groups: list[LampGroup] = []
+            sets: list[tuple[list[LampScene], list[LampGroup]]] = []
             for sid in storyline_ids(self.store.base):
                 view = scoped(self.store.base, sid)
-                scenes += [LampScene(**d) for d in view.list(KIND_LAMP_SCENE)]
-                groups += [LampGroup(**d) for d in view.list(KIND_LAMP_GROUP)]
-            await self.ha_scenes.reconcile(scenes, groups)
+                scenes = [LampScene(**d) for d in view.list(KIND_LAMP_SCENE)]
+                sets.append((scenes, [LampGroup(**d) for d in view.list(KIND_LAMP_GROUP)]))
+            await self.ha_scenes.reconcile(sets)
 
         self._mirror(job, "The lamp scenes")
 
