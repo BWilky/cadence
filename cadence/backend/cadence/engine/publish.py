@@ -240,7 +240,9 @@ def build_entities(
         "day_detached": day_detached,
         "last_command": last_command,
         # The activity timeline: today's events, how many the caps removed, a fade under way, and tomorrow.
-        "events": list(st.events),
+        # The light sensor's dropouts stay out: the phone view shows every `sensor` event that is not Away's as the
+        # presence sensors. The journal and the Activity page keep them, and `sky_sensor` says "offline".
+        "events": [e for e in st.events if not (e.get("type") == "sensor" and e.get("which") == "sky")],
         "events_dropped": st.events_dropped,
         "transition": st.transition,
         "tomorrow": st.tomorrow,

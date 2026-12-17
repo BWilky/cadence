@@ -482,3 +482,18 @@ async def test_status_publishes_while_the_sky_is_held_for_want_of_home_assistant
     attrs = build_entities(st, version="t", auto_mode="windows", auto_windows=[], auto_source="always")[STATUS_ENTITY][1]
     assert attrs["sky_mode"] is None and attrs["sky_sensor"] == "unknown"
     json.dumps(attrs)
+
+
+def test_light_sensor_dropouts_stay_out_of_the_published_events():
+    """The phone view would show them as the presence sensors; the journal keeps them."""
+    st = _heavy_tomorrow_status(events=2)
+    st.tomorrow = None
+    st.events = [
+        *st.events,
+        {"t": "2026-09-22T08:30:00-07:00", "type": "sensor", "which": "sky", "down": True},
+        {"t": "2026-09-22T08:31:00-07:00", "type": "sensor", "which": "presence", "down": True},
+        {"t": "2026-09-22T08:32:00-07:00", "type": "sensor", "which": "away", "down": True},
+    ]
+    attrs = build_entities(st, version="t", auto_mode="windows", auto_windows=[], auto_source="always")[STATUS_ENTITY][1]
+    assert [e.get("which") for e in attrs["events"]] == [None, None, "presence", "away"]
+    assert attrs["events_dropped"] == 3 and len(st.events) == 5  # not counted as dropped; the status is left alone

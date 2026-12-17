@@ -735,7 +735,7 @@ The events:
 | `auto` | `on`, `why` | Auto mode went on (`true`) or off (`false`); `why` is the reason, as in `auto_reason`. |
 | `music_failed` | `entity_id`, `label`, `error` | Home Assistant refused one of a chapter's music actions (see `failed` above). |
 | `away` | `what`, `cause` | A step of an away period: `started` (the away lights), `visit` (someone is in; `cause` is what saw them), `returning` (fading back to the away lights) or `ended` (`cause` says why, such as `ended early` or `the period is over`). A period that begins with someone in starts with `visit`, without a `started`. |
-| `sensor` | `which`, `down` | The *Run only when occupied* sensor (`presence`), the Away sensor (`away`) or the light sensor (`sky`, from 0.12.0) became unavailable (`down: true`) or came back (`down: false`). |
+| `sensor` | `which`, `down` | The *Run only when occupied* sensor (`presence`), the Away sensor (`away`) or the light sensor (`sky`, from 0.12.0) became unavailable (`down: true`) or came back (`down: false`). The light sensor's events are not published in `events` yet: the phone view would show them as the presence sensors. Cadence's Activity page shows them, and `sky_sensor` says `offline` while the light sensor is. |
 
 `band` is the state the building is in once the event has happened, until the next event. Cadence
 stamps it within a few seconds, and an event is published only once it has its band. Nothing is
