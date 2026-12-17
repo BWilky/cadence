@@ -475,7 +475,7 @@ function SkyNow({ sky }: { sky: EngineStatus["sky"] }) {
   const parts = [sky.reason, sky.mode, sky.sensor === "offline" ? "light sensor offline, following the sun" : null].filter(Boolean);
   return (
     <p className="help">
-      Right now: <b>{sky.name ?? "—"}</b>
+      Right now: <b>{sky.name?.trim() || sky.state || "—"}</b>
       {parts.length ? ` — ${parts.join(" · ")}` : ""}
     </p>
   );

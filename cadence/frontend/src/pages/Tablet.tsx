@@ -191,7 +191,7 @@ export function Tablet({ live, query }: { live: Live; query: URLSearchParams }) 
       <div className="outside">
         <span className="tpill" title={st?.sky.reason}>
           <span className="k">Sky</span>
-          <span className="v">{st?.sky.name ?? "—"}</span>
+          <span className="v">{st?.sky.name?.trim() || st?.sky.state || "—"}</span>
         </span>
         <span className={"tpill" + (st?.motion.active ? " on" : "")}>
           <span className="k">Motion</span>

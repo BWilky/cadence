@@ -3,19 +3,22 @@ import { api } from "../api";
 import type { SensorGroup, Settings, SkyLevel } from "../types";
 import { EntityPicker } from "./ui";
 
-let cache: { at: number; groups: SensorGroup[]; levels: SkyLevel[] } | null = null;
-const listeners = new Set<(g: SensorGroup[], l: SkyLevel[]) => void>();
+let cache: { at: number; groups: SensorGroup[]; levels: SkyLevel[] | null } | null = null;
+const listeners = new Set<(g: SensorGroup[], l: SkyLevel[] | null) => void>();
+
+/** A level's name for display: its key when the name is blank. */
+export const levelName = (lv: { name: string; key: string }): string => lv.name.trim() || lv.key;
 
 export function invalidateSensorGroups(groups?: SensorGroup[], levels?: SkyLevel[]): void {
-  cache = groups ? { at: Date.now(), groups, levels: levels ?? cache?.levels ?? [] } : null;
+  cache = groups ? { at: Date.now(), groups, levels: levels ?? cache?.levels ?? null } : null;
   if (cache) listeners.forEach((l) => l(cache!.groups, cache!.levels));
 }
 
-/** Settings' light levels, dimmest first (cached with the sensor groups; Settings saves refresh it). Empty until loaded. */
-export function useSkyLevels(): SkyLevel[] {
-  const [levels, setLevels] = useState<SkyLevel[]>(cache?.levels ?? []);
+/** Settings' light levels, dimmest first (cached with the sensor groups; Settings saves refresh it). null while they are not known (still loading, or the fetch failed): never an empty list for "not loaded". */
+export function useSkyLevels(): SkyLevel[] | null {
+  const [levels, setLevels] = useState<SkyLevel[] | null>(cache?.levels ?? null);
   useEffect(() => {
-    const l = (_g: SensorGroup[], lv: SkyLevel[]) => setLevels(lv);
+    const l = (_g: SensorGroup[], lv: SkyLevel[] | null) => setLevels(lv);
     listeners.add(l);
     if (!cache || Date.now() - cache.at > 60_000) {
       api

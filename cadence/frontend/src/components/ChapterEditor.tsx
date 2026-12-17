@@ -2,7 +2,7 @@ import { mdiArrowDown, mdiArrowUp, mdiClose, mdiFormatListNumbered, mdiMotionSen
 import { useState } from "react";
 import { slug } from "../api";
 import type { CadenceScene, Chapter, Variant, VariantCondition } from "../types";
-import { SensorRef, useSkyLevels } from "./SensorRef";
+import { SensorRef, levelName, useSkyLevels } from "./SensorRef";
 import { StartEditor } from "./StartEditor";
 import { Chip, ColorPicker, Confirm, DropMenu, EntityPicker, Field, Fold, Icon, IconBtn, NumberInput, Toggle } from "./ui";
 import type { DropItem } from "./ui";
@@ -139,7 +139,7 @@ function Conditions({ when, onChange }: { when: VariantCondition; onChange: (w: 
   const set = (patch: Partial<VariantCondition>) => onChange({ ...when, ...patch });
   const flag = (v: string) => (v === "" ? null : v === "true");
   const more: DropItem[] = [];
-  if (!when.sky?.length) more.push({ group: "Sky", chips: levels.map((lv) => ({ label: lv.name, onClick: () => set({ sky: [lv.key] }) })) });
+  if (!when.sky?.length) more.push({ group: "Sky", chips: (levels ?? []).map((lv) => ({ label: levelName(lv), onClick: () => set({ sky: [lv.key] }) })) });
   if (when.light == null)
     more.push({
       group: "Daylight",
@@ -179,7 +179,7 @@ function Conditions({ when, onChange }: { when: VariantCondition; onChange: (w: 
       {when.sky?.length ? (
         <>
           <span>sky is</span>
-          {levels.map((lv) => {
+          {(levels ?? when.sky.map((k) => ({ key: k, name: k }))).map((lv) => {
             const on = when.sky!.includes(lv.key);
             return (
               <Chip
@@ -192,13 +192,13 @@ function Conditions({ when, onChange }: { when: VariantCondition; onChange: (w: 
                   set({ sky: cur.size ? [...cur] : null });
                 }}
               >
-                {lv.name}
+                {levelName(lv)}
               </Chip>
             );
           })}
           {/* A key the level list no longer has: shown struck through, with a way to take it out. */}
           {when.sky
-            .filter((k) => !levels.some((lv) => lv.key === k))
+            .filter((k) => levels && !levels.some((lv) => lv.key === k))
             .map((k) => (
               <span key={k} className="inline-text" title="This light level no longer exists">
                 <span style={{ textDecoration: "line-through" }}>{k}</span>

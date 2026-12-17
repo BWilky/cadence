@@ -40,10 +40,10 @@ type Live = ReturnType<typeof useLive>;
 export function Now({ live }: { live: Live }) {
   const st = live.status;
   const levels = useSkyLevels();
-  // Night for the first level, sunny for the last, cloudy for any between. No level yet (or levels not loaded): partly cloudy.
+  // Night for the first level, sunny for the last, cloudy for any between. No level yet, or the level list not known (a level above 0 could be either): partly cloudy.
   const skyLevel = st?.sky.level ?? null;
-  const skyLast = skyLevel != null && levels.length > 0 && skyLevel === levels.length - 1;
-  const skyIcon = skyLevel == null ? mdiWeatherPartlyCloudy : skyLevel === 0 ? mdiWeatherNight : skyLast ? mdiWeatherSunny : mdiWeatherCloudy;
+  const skyLast = skyLevel != null && !!levels?.length && skyLevel === levels.length - 1;
+  const skyIcon = skyLevel == null || (skyLevel > 0 && !levels) ? mdiWeatherPartlyCloudy : skyLevel === 0 ? mdiWeatherNight : skyLast ? mdiWeatherSunny : mdiWeatherCloudy;
   const [busy, setBusy] = useState(false);
   const [pick, setPick] = useState<ResolvedChapter | null>(null);
 
@@ -274,7 +274,7 @@ export function Now({ live }: { live: Live }) {
               <Row
                 icon={skyIcon}
                 tone={skyLast ? "warn" : st.sky.level === 0 ? "on" : undefined}
-                title={st.sky.name ?? "—"}
+                title={st.sky.name?.trim() || st.sky.state || "—"}
                 sub={
                   <>
                     {st.sky.reason}
