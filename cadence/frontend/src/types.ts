@@ -59,7 +59,6 @@ export interface CadenceScene {
   ha_scenes: SceneLink[];
   music: MusicAction[];
   extra_actions: HAAction[];
-  zone_levels: Record<string, number>;
   lamp_scene_ids: string[]; // lamp scenes this look also applies
 }
 
@@ -388,12 +387,6 @@ export interface SensorGroup {
   description: string;
 }
 
-export interface ZoneGlow {
-  id: string;
-  name: string;
-  entity_id?: string | null;
-}
-
 export interface Settings {
   schema_version?: number;
   default_template_id?: string | null;
@@ -408,7 +401,6 @@ export interface Settings {
   calendars: string[];
   sensor_groups: SensorGroup[];
   spotify_entity?: string | null;
-  zones: ZoneGlow[];
   site_name: string;
   dry_run: boolean;
   override_grace_seconds: number;
@@ -538,7 +530,6 @@ export interface EngineStatus {
   occupied_reason?: OccupiedReason;
   hold: ManualHold;
   sun: { sunrise: string | null; sunset: string | null; elevation: number | null };
-  zones: Record<string, number>;
   fading: { led: string; want: string; until: string }[];
   timeline: ResolvedChapter[];
   carry_over?: CarryOver | null;

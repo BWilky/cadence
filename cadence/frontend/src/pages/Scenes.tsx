@@ -2,18 +2,16 @@ import { mdiClose, mdiLampOutline, mdiLightbulbGroupOutline, mdiMusicNote, mdiPa
 import { useEffect, useState } from "react";
 import { api, lampsApi, slug } from "../api";
 import { MusicRow } from "../components/MusicRow";
-import { Btn, COLORS, Chip, ColorPicker, Confirm, DropMenu, EntityPicker, Field, Fold, Icon, IconBtn, NumberInput, Page, Section, Slider, loadEntities, toast, useEntities } from "../components/ui";
-import type { CadenceScene, HAAction, LampScene, MusicAction, MusicKind, SceneLink, Settings } from "../types";
+import { Btn, COLORS, Chip, ColorPicker, Confirm, DropMenu, EntityPicker, Field, Fold, Icon, IconBtn, NumberInput, Page, Section, loadEntities, toast, useEntities } from "../components/ui";
+import type { CadenceScene, HAAction, LampScene, MusicAction, MusicKind, SceneLink } from "../types";
 
 export function Scenes() {
   const [list, setList] = useState<CadenceScene[]>([]);
   const [sel, setSel] = useState<string | null>(null);
-  const [settings, setSettings] = useState<Settings | null>(null);
   const [lampScenes, setLampScenes] = useState<LampScene[]>([]);
   const reload = async () => {
-    const [s, st, ls] = await Promise.all([api.get<CadenceScene[]>("api/scenes"), api.get<Settings>("api/settings"), lampsApi.scenes()]);
+    const [s, ls] = await Promise.all([api.get<CadenceScene[]>("api/scenes"), lampsApi.scenes()]);
     setList(s);
-    setSettings(st);
     setLampScenes(ls);
   };
   useEffect(() => {
@@ -24,7 +22,7 @@ export function Scenes() {
     if (!name) return;
     let id = slug(name);
     if (list.some((s) => s.id === id)) id += "_" + Date.now().toString(36);
-    const s: CadenceScene = { id, name, description: "", color: COLORS[list.length % COLORS.length], ha_scenes: [], music: [], extra_actions: [], zone_levels: {}, lamp_scene_ids: [] };
+    const s: CadenceScene = { id, name, description: "", color: COLORS[list.length % COLORS.length], ha_scenes: [], music: [], extra_actions: [], lamp_scene_ids: [] };
     await api.put(`api/scenes/${id}`, s);
     await reload();
     setSel(id);
@@ -48,11 +46,10 @@ export function Scenes() {
             {list.length === 0 ? <div className="empty">No scenes yet.</div> : null}
           </div>
         </Section>
-        {current && settings ? (
+        {current ? (
           <SceneEditor
             key={current.id}
             scene={current}
-            settings={settings}
             lampScenes={lampScenes}
             onSaved={reload}
             onDeleted={() => {
@@ -85,12 +82,11 @@ const BOSE_BULK: [string, (e: string) => MusicAction][] = [
   ["Set every zone's source", (e) => ({ kind: "source" as MusicKind, entity_id: e, source: "Sonos", delay_seconds: 0 })],
 ];
 
-function SceneEditor(props: { scene: CadenceScene; settings: Settings; lampScenes: LampScene[]; onSaved: () => Promise<void>; onDeleted: () => void }) {
+function SceneEditor(props: { scene: CadenceScene; lampScenes: LampScene[]; onSaved: () => Promise<void>; onDeleted: () => void }) {
   const [s, setS] = useState<CadenceScene>(props.scene);
   const [saving, setSaving] = useState(false);
   const [extraOpen, setExtraOpen] = useState(false);
   const [musicOpen, setMusicOpen] = useState<number | null>(null); // the one music row showing its form
-  const [levels, setLevels] = useState<Record<string, number>>({}); // live slider values while dragging
   const switches = useEntities("switch");
   const dirty = JSON.stringify(s) !== JSON.stringify(props.scene);
 
@@ -264,7 +260,7 @@ function SceneEditor(props: { scene: CadenceScene; settings: Settings; lampScene
         head={
           <>
             <Icon path={mdiTuneVertical} className="muted" size="sm" />
-            <span className="ft">Extra service calls &amp; tablet glow levels</span>
+            <span className="ft">Extra service calls</span>
             <span className="fs">
               {s.extra_actions.length} call{s.extra_actions.length === 1 ? "" : "s"}
             </span>
@@ -295,30 +291,6 @@ function SceneEditor(props: { scene: CadenceScene; settings: Settings; lampScene
         <button type="button" className="add-tile" onClick={() => setS({ ...s, extra_actions: [...s.extra_actions, { domain: "light", service: "turn_on", target: null, data: null, label: "" }] })}>
           <Icon path={mdiPlus} /> Service call
         </button>
-        <p className="help">Glow levels are only a fallback for the tablet picture when a zone has no live light entity.</p>
-        {props.settings.zones.map((z) => {
-          const v = levels[z.id] ?? s.zone_levels[z.id] ?? 0;
-          return (
-            <div key={z.id} className="slider-row">
-              <span className="lbl truncate" style={{ width: "8rem", flexShrink: 0 }}>
-                {z.name}
-              </span>
-              <Slider
-                sm
-                min={0}
-                max={100}
-                value={s.zone_levels[z.id] ?? 0}
-                label={`${z.name} glow`}
-                onInput={(n) => setLevels({ ...levels, [z.id]: n })}
-                onChange={(n) => {
-                  setLevels(({ [z.id]: _, ...rest }) => rest);
-                  setS({ ...s, zone_levels: { ...s.zone_levels, [z.id]: n } });
-                }}
-              />
-              <span className="val w-10 text-right">{v}%</span>
-            </div>
-          );
-        })}
       </Fold>
 
       <div className="savebar">

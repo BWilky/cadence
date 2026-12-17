@@ -1055,48 +1055,6 @@
       "stale_minutes": 30
     },
     "calendars": [],
-    "zones": [
-      {
-        "id": "cupola",
-        "name": "Cupola",
-        "entity_id": "light.cupola_lights"
-      },
-      {
-        "id": "clerestory",
-        "name": "Clerestory",
-        "entity_id": "light.station_mezzanine"
-      },
-      {
-        "id": "dormer",
-        "name": "Dormer",
-        "entity_id": "light.up_lights"
-      },
-      {
-        "id": "greatroom",
-        "name": "Great Room",
-        "entity_id": "light.station_dining_room"
-      },
-      {
-        "id": "porch",
-        "name": "Entry Porch",
-        "entity_id": "light.station_foyer"
-      },
-      {
-        "id": "eastwing",
-        "name": "Coffee Bar",
-        "entity_id": "light.station_lounge"
-      },
-      {
-        "id": "lamps",
-        "name": "Lamp Posts",
-        "entity_id": "group.lampposts"
-      },
-      {
-        "id": "path",
-        "name": "Path & Grounds",
-        "entity_id": "group.featurelighting"
-      }
-    ],
     "dry_run": false,
     "override_grace_seconds": 120,
     "hold_mode": "next_chapter",

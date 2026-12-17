@@ -19,7 +19,6 @@ import {
   mdiRobotOutline,
   mdiShieldCheckOutline,
   mdiSpotify,
-  mdiTabletDashboard,
   mdiWeatherSunny,
 } from "@mdi/js";
 import { useEffect, useState } from "react";
@@ -29,7 +28,7 @@ import { SensorRef, invalidateSensorGroups, levelName } from "../components/Sens
 import { WindowsEditor } from "../components/StartEditor";
 import { TimeoutBands, timeoutsProblem } from "../components/TimeoutBands";
 import { Btn, Chip, Confirm, EntityPicker, Field, Icon, IconBtn, Loading, NumberInput, Page, Row, Section, Toggle, toast, useEntities } from "../components/ui";
-import type { AwayConfig, AwayResult, AwayStatus, EngineStatus, SensorGroup, Settings, SkyConfig, SkyLevel, Template, ZoneGlow } from "../types";
+import type { AwayConfig, AwayResult, AwayStatus, EngineStatus, SensorGroup, Settings, SkyConfig, SkyLevel, Template } from "../types";
 
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const NO_AWAY: AwayConfig = { template_id: null, sensor: null, timeouts: [], fade_back_minutes: 10 };
@@ -109,7 +108,6 @@ export function SettingsPage({ live }: { live: ReturnType<typeof useLive> }) {
       </Page>
     );
 
-  const setZone = (i: number, patch: Partial<ZoneGlow>) => setS({ ...s, zones: s.zones.map((z, j) => (j === i ? { ...z, ...patch } : z)) });
   const addonDry = live.status?.dry_run && !s.dry_run;
   const isBool = (e: { entity_id: string }) => e.entity_id.startsWith("binary_sensor.") || e.entity_id.startsWith("input_boolean.");
   const away = s.away ?? NO_AWAY;
@@ -261,7 +259,7 @@ export function SettingsPage({ live }: { live: ReturnType<typeof useLive> }) {
           <Field label="Lux sensor">
             <EntityPicker value={s.sky.lux_entity} onChange={(v) => setS({ ...s, sky: { ...s.sky, lux_entity: v } })} domain="sensor" filter={(e) => e.device_class === "illuminance" || /lux|illum/i.test(e.entity_id + e.name)} />
           </Field>
-          <Field label="Weather (shown on tablet)">
+          <Field label="Weather (shown on the Now page)">
             <EntityPicker value={s.sky.weather_entity} onChange={(v) => setS({ ...s, sky: { ...s.sky, weather_entity: v } })} domain="weather" />
           </Field>
         </div>
@@ -356,24 +354,6 @@ export function SettingsPage({ live }: { live: ReturnType<typeof useLive> }) {
         </div>
       </Section>
 
-      <Section icon={mdiTabletDashboard} title="Tablet zones" intro="Each glow on the tablet's building photo follows a light or light group. Zone ids match the picture: cupola, clerestory, dormer, greatroom, porch, eastwing, lamps, path.">
-        <div className="flex flex-col gap-2">
-          {s.zones.map((z, i) => (
-            <div key={i} className="fields">
-              <input type="text" className="input sm mono w-28" value={z.id} onChange={(e) => setZone(i, { id: e.target.value })} aria-label="Zone id" />
-              <input type="text" className="input sm w-40" value={z.name} onChange={(e) => setZone(i, { name: e.target.value })} aria-label="Zone name" />
-              <div className="min-w-56 flex-1">
-                <EntityPicker value={z.entity_id} onChange={(v) => setZone(i, { entity_id: v })} filter={(e) => e.entity_id.startsWith("light.") || e.entity_id.startsWith("group.") || e.entity_id.startsWith("switch.")} />
-              </div>
-              <span className="tnum muted w-12 text-right text-xs">{live.zones[z.id] != null ? Math.round(live.zones[z.id]) + "%" : "—"}</span>
-              <IconBtn icon={mdiClose} size="xs" danger label={`Remove ${z.name}`} onClick={() => setS({ ...s, zones: s.zones.filter((_, j) => j !== i) })} />
-            </div>
-          ))}
-          <button type="button" className="add-tile" onClick={() => setS({ ...s, zones: [...s.zones, { id: "zone" + (s.zones.length + 1), name: "New zone", entity_id: null }] })}>
-            <Icon path={mdiPlus} /> Zone
-          </button>
-        </div>
-      </Section>
 
       <Section icon={mdiPackageVariantClosed} title="Starter configurations" intro='Import a ready-made set of scenes and a template. "Add missing" only creates what is absent; "Replace" overwrites scenes/templates with the same ids and resets settings to the seed.'>
         <div className="rows">
@@ -403,9 +383,7 @@ export function SettingsPage({ live }: { live: ReturnType<typeof useLive> }) {
         <div className="rows">
           <Row compact icon={mdiAccountOutline} title="Signed in via" sub={boot.user?.via ?? "—"} />
           <Row compact icon={mdiGoogle} title="Google login" sub={boot.googleLogin ? "configured (external URL)" : "not configured — set External URL, client id/secret and allowed emails in the add-on configuration"} />
-          <Row compact icon={mdiTabletDashboard} title="Tablet URL" sub={<span className="mono break-all">{location.origin + location.pathname + "#/tablet"}</span>} />
         </div>
-        <p className="help">For the wall tablets, add a Webpage card to their dashboard pointing at the Cadence ingress URL with #/tablet, or open the Tablet view in Fully Kiosk.</p>
       </Section>
     </Page>
   );

@@ -303,8 +303,8 @@ levels and the keypad LED lights.
 
 - A light someone changes by hand during the fade is left alone, and the scene is not fired at the
   end. A keypad button pressed during the fade starts a manual hold and stops the fade.
-- A fade shorter than one minute, a look applied by hand (tablet, **Apply now**, the test button
-  on a scene) and any scene that is not a Lutron keypad scene fire directly, as before.
+- A fade shorter than one minute, a look applied by hand (**Apply now**, a dashboard card, the test
+  button on a scene) and any scene that is not a Lutron keypad scene fire directly, as before.
 - Without the integration everything fires directly, as before. The Activity tab says so once per
   scene.
 - A fade in progress is lost if Home Assistant restarts. Cadence applies the chapter again at the
@@ -488,7 +488,7 @@ keypad scene starts a manual hold as a press on the keypad would, and the lamps 
 
 **Not covered.** Light effects (a bulb's built-in animated scenes). The bulb's own fade time: set it
 in the bulb maker's app (for WiZ bulbs, the WiZ app); Cadence cannot. The dashboard cards: lamp
-scenes cannot be edited there, and lamps do not appear on the cards, the tablet or
+scenes cannot be edited there, and lamps do not appear on the cards or
 `sensor.cadence_status`, apart from `transition` (see below).
 
 ### Run only when occupied
@@ -546,7 +546,7 @@ Things worth knowing:
 - If every sensor is unavailable, the lights are not faded off, and the Activity log says so.
 - A day you refine in the Planner keeps the mode (it is copied onto the day with its chapters); the
   day pane has a switch to turn it off for that date.
-- The tablet, the Now page and `sensor.cadence_status` (attribute `presence`) show *Empty · lights
+- The Now page and `sensor.cadence_status` (attribute `presence`) show *Empty · lights
   off*, *In use · off at 3:42 pm* or *Fading off · 6 min left*.
 
 ### Away mode
@@ -606,8 +606,8 @@ Things worth knowing:
 ### Manual hold
 
 A keypad LED changing when Cadence didn't expect it (outside the grace window that covers each
-chapter's fade) starts a hold. The tablet shows *Changed by hand · resumes at the next chapter*.
-**Resume schedule** on the tablet, or **Resume automation now** on the Now page, ends it early.
+chapter's fade) starts a hold. The Now page and the dashboard cards show it, with when it ends.
+**Resume automation now** on the Now page, or resuming from a dashboard card, ends it early.
 
 ## Helper sensors you will want
 
@@ -637,21 +637,14 @@ template:
 Point **Settings → Auto mode → External auto entity** at `binary_sensor.cadence_auto` and
 **Building senses → Building asleep** at `binary_sensor.station_asleep`.
 
-## Tablet view
-
-The **Tablet** tab (`…/#/tablet`) is the wall display: the building photo with zone glows that
-follow real light-group brightness, the current chapter and variant, the next chapter, sky and
-motion, and a scrollable timeline of the day. Tap a chapter to start it now or to pick a variant.
-Add it to a Fully Kiosk dashboard as a Webpage card pointing at the Cadence ingress URL followed
-by `#/tablet`, or set Fully Kiosk's start URL to it.
-
 ## Dashboard card
 
 The dashboard cards live in their own repository,
 [`cadence-card`](https://github.com/BWilky/cadence-card): **cadence-card**, a tile for any dashboard
 with a sheet (phones) or dialog (tablets) showing auto mode, the current chapter, today's ribbon,
-away mode, and controls for all of them; and **station-cadence-view**, a phone view that wraps a
-dashboard's light zones and swaps the layout with auto mode. Installation, options and the
+away mode, and controls for all of them; **station-cadence-view**, a phone view that wraps a
+dashboard's light zones and swaps the layout with auto mode; and **station-cadence-tablet**, the same
+for wall tablets. Installation, options and the
 `script.cadence_command` script they use are in that repository's README.
 
 Cadence publishes two entities for it, and for your own automations:
@@ -761,7 +754,7 @@ The events:
 | `fading_off` | `quiet`, `fade` | It was quiet for `quiet` minutes and the fade to off began, over `fade` minutes. |
 | `empty` | `quiet` or `by_hand: true`, both optional | The building is empty and its lights are off: `quiet` when the timeout fired the off scene directly, `by_hand` when everything was switched off by hand, neither when a fade-off ended. |
 | `hold` | `reason`, `until` | A manual hold began. `reason` is the sentence Cadence shows for it; `until` is when it ends, left out when it has no end time. |
-| `hold_released` | `why` | A manual hold ended: `resume` (released from the app, the tablet or the `resume` command), `chapter` (the next chapter), `timeout`, `away` (an Away change of look), `template` (a template change), `in_use` (the building came into use), `empty` (it emptied) or `other` (a look applied by hand). |
+| `hold_released` | `why` | A manual hold ended: `resume` (released from the app or the `resume` command), `chapter` (the next chapter), `timeout`, `away` (an Away change of look), `template` (a template change), `in_use` (the building came into use), `empty` (it emptied) or `other` (a look applied by hand). |
 | `variant` | `from`, `to` | The running chapter changed variant. Both are variant labels. |
 | `chapter_hold_released` | `name`, `why` | A chapter that was holding the following ones back let go: `sensor_cleared` or `hard_end`. |
 | `applied` | `name`, `variant` | A chapter was applied by hand; `variant` is the label of the variant applied. |

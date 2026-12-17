@@ -1,4 +1,4 @@
-"""REST API used by the planner and tablet UIs."""
+"""REST API used by the web UI."""
 
 from __future__ import annotations
 

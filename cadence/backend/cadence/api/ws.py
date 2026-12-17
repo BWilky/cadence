@@ -1,4 +1,4 @@
-"""Live feed for the planner and tablet: status snapshots, zone brightness, log lines."""
+"""Live feed for the web UI: status snapshots and log lines."""
 
 from __future__ import annotations
 

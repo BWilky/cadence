@@ -5,8 +5,8 @@ A Home Assistant add-on that gives a building a daily storyline: chapters throug
 each with variants chosen by light level (lux + sun), motion, sleep and occupancy. Chapters activate
 Lutron RA2 phantom scenes, native Home Assistant scenes, lamp scenes (levels for ordinary Home
 Assistant lights such as Wi-Fi bulbs, with the same slow fades) and music (Bose CSP zones,
-SpotifyPlus, Sonos), track keypad LEDs to see fades finish and to notice hands-on changes, and show it all on a
-wall tablet.
+SpotifyPlus, Sonos), track keypad LEDs to see fades finish and to notice hands-on changes, and publish it all to
+Home Assistant for dashboard cards on phones and wall tablets.
 
 Built for [Barnabas Landing](https://barnabaslanding.com)'s station building; configurable for
 any Home Assistant install.
@@ -33,7 +33,7 @@ cadence/                 the add-on
   config.yaml            add-on manifest (ingress, options, schema)
   Dockerfile             node build of the UI + python runtime
   backend/               FastAPI service, engine, tests
-  frontend/              Vite + React planner and tablet UI
+  frontend/              Vite + React web UI
 .github/workflows/       tests + multi-arch image build to GHCR
 ```
 

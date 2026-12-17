@@ -83,15 +83,13 @@ export const lampsApi = {
 type WsMessage =
   | { type: "status"; status: EngineStatus }
   | { type: "log"; entry: LogEntry }
-  | { type: "zones"; zones: Record<string, number> }
   | { type: "pong" };
 
 /** Live engine status over the WebSocket, with REST fallback and auto-reconnect. */
-export function useLive(): { status: EngineStatus | null; connected: boolean; logs: LogEntry[]; zones: Record<string, number> } {
+export function useLive(): { status: EngineStatus | null; connected: boolean; logs: LogEntry[] } {
   const [status, setStatus] = useState<EngineStatus | null>(null);
   const [connected, setConnected] = useState(false);
   const [logs, setLogs] = useState<LogEntry[]>([]);
-  const [zones, setZones] = useState<Record<string, number>>({});
   const retry = useRef(1000);
 
   useEffect(() => {
@@ -114,11 +112,8 @@ export function useLive(): { status: EngineStatus | null; connected: boolean; lo
         if (msg.type === "status") {
           setSiteTimezone(msg.status.timezone);
           setStatus(msg.status);
-          setZones(msg.status.zones);
         } else if (msg.type === "log") {
           setLogs((l) => [msg.entry, ...l].slice(0, 300));
-        } else if (msg.type === "zones") {
-          setZones(msg.zones);
         }
       };
       ws.onclose = () => {
@@ -141,10 +136,10 @@ export function useLive(): { status: EngineStatus | null; connected: boolean; lo
     };
   }, []);
 
-  return { status, connected, logs, zones };
+  return { status, connected, logs };
 }
 
-/** Simple hash router: "#/planner", "#/tablet?view=6". */
+/** Simple hash router: "#/planner", "#/log?x=1". */
 export function useHashRoute(): { route: string; query: URLSearchParams; navigate: (to: string) => void } {
   const parse = () => {
     const h = location.hash.replace(/^#\/?/, "");
@@ -234,12 +229,6 @@ export function fmtDate(iso: string): string {
 export function minutesOfDay(iso: string): number {
   const w = wallClock(iso);
   return w ? w.h * 60 + w.m + w.s / 60 : 0;
-}
-
-/** The current minute of the day at the site. */
-export function nowMinutesOfDay(d: Date = new Date()): number {
-  const w = siteParts(d);
-  return w.h * 60 + w.m + w.s / 60;
 }
 
 /** Chapter starts set in the planner land on quarter hours. */

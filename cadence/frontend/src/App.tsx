@@ -1,4 +1,4 @@
-import { mdiBookOpenPageVariantOutline, mdiCalendarMonthOutline, mdiCogOutline, mdiHistory, mdiHomeAssistant, mdiLampOutline, mdiLightningBoltOutline, mdiOpenInNew, mdiPaletteOutline, mdiPlayCircleOutline, mdiThemeLightDark } from "@mdi/js";
+import { mdiBookOpenPageVariantOutline, mdiCalendarMonthOutline, mdiCogOutline, mdiHistory, mdiHomeAssistant, mdiLampOutline, mdiLightningBoltOutline, mdiPaletteOutline, mdiPlayCircleOutline, mdiThemeLightDark } from "@mdi/js";
 import { useEffect, useState } from "react";
 import { boot, useHashRoute, useLive } from "./api";
 import { Chip, Icon, Toaster } from "./components/ui";
@@ -8,7 +8,6 @@ import { Now } from "./pages/Now";
 import { Planner } from "./pages/Planner";
 import { Scenes } from "./pages/Scenes";
 import { SettingsPage } from "./pages/Settings";
-import { Tablet } from "./pages/Tablet";
 import { Templates } from "./pages/Templates";
 
 const NAV: { route: string; label: string; icon: string }[] = [
@@ -31,19 +30,11 @@ function useTheme(): [string, () => void] {
 }
 
 export default function App() {
-  const { route, query } = useHashRoute();
+  const { route } = useHashRoute();
   const live = useLive();
   const st = live.status;
   const [theme, toggleTheme] = useTheme();
 
-  if (route === "tablet") {
-    return (
-      <>
-        <Tablet live={live} query={query} />
-        <Toaster />
-      </>
-    );
-  }
   const isPlanner = route === "planner";
   const current = NAV.some((n) => n.route === route) ? route : "now";
 
@@ -75,10 +66,6 @@ export default function App() {
         <nav>{NAV.map((n) => link(n, "nav-item"))}</nav>
         <div className="side-spacer" />
         <nav>
-          <a href="#/tablet" target="_blank" rel="noreferrer" className="nav-item">
-            <Icon path={mdiOpenInNew} />
-            <span className="nav-name">Tablet view</span>
-          </a>
           <button type="button" className="nav-item" onClick={toggleTheme}>
             <Icon path={mdiThemeLightDark} />
             <span className="nav-name">{theme === "dark" ? "Dark" : "Light"} theme</span>

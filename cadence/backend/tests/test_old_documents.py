@@ -1,0 +1,34 @@
+"""Documents saved by an earlier version still load after a field has been removed.
+
+0.12 took out the app's Tablet page and with it the tablet zones in settings and the glow levels on
+each scene. A building upgraded from 0.11 has both in its database.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+
+from cadence.engine.engine import KIND_SCENE, KIND_SETTINGS
+
+from .conftest import make_engine
+from .test_engine import TZ, _configure, _freeze
+
+
+async def test_settings_and_scenes_saved_with_tablet_zones_still_load(engine, store, fake_ha, tmp_path):
+    _configure(engine, fake_ha)
+    settings = store.get(KIND_SETTINGS, "main")
+    settings["zones"] = [{"id": "porch", "name": "Porch", "entity_id": "light.porch"}]
+    store.put(KIND_SETTINGS, "main", settings)
+    scene = store.get(KIND_SCENE, "day_sunny")
+    scene["zone_levels"] = {"porch": 40}
+    store.put(KIND_SCENE, "day_sunny", scene)
+
+    engine = make_engine(store, fake_ha, tmp_path)  # a restart on the upgraded add-on
+    _freeze(engine, datetime(2026, 9, 22, 9, 0, tzinfo=TZ))
+    await engine.tick()
+
+    assert engine.last_status.variant["key"] == "sunny"
+    assert ("scene", "turn_on", {"entity_id": "scene.day_sunny"}, None) in fake_ha.calls
+    assert "zones" not in engine.last_status.model_dump()
+    engine.save_settings(engine.settings())  # the next save drops what nothing reads any more
+    assert "zones" not in store.get(KIND_SETTINGS, "main")

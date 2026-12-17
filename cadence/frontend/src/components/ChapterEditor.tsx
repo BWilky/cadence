@@ -51,7 +51,7 @@ export function ChapterEditor({ chapter: c, scenes, onChange }: { chapter: Chapt
           ) : null}
         </div>
       </Field>
-      <Field label="Note (shown on the tablet)">
+      <Field label="Note (shown on the Now page)">
         <textarea className="textarea w-full" value={c.note} onChange={(e) => onChange({ note: e.target.value })} />
       </Field>
 

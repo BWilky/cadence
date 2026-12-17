@@ -631,8 +631,6 @@ class Engine:
                 self.motion_last_on[entity_id] = time.time()
             self.wake()
             return
-        if any(z.entity_id == entity_id for z in s.zones):
-            self._emit_zones(s)
 
     def _current_template_chapters(self) -> list[Chapter]:
         return self._chapters_for(self.now().date())
@@ -3018,22 +3016,6 @@ class Engine:
         return [o for o in out if o["uri"]]
 
     # ------------------------------------------------------------------ status
-    def _zones(self, s: Settings) -> dict[str, float]:
-        out: dict[str, float] = {}
-        for z in s.zones:
-            if not z.entity_id:
-                continue
-            st = self.ha.state(z.entity_id)
-            if st == "on":
-                b = self.ha.attr(z.entity_id, "brightness")
-                out[z.id] = round(float(b) / 255 * 100, 1) if b is not None else 100.0
-            elif st == "off":
-                out[z.id] = 0.0
-        return out
-
-    def _emit_zones(self, s: Settings) -> None:
-        self.emit({"type": "zones", "zones": self._zones(s)})
-
     def _emit_status_soon(self) -> None:
         self.wake()
 
@@ -3125,7 +3107,6 @@ class Engine:
                 "next_setting": sun_attrs.get("next_setting"),
                 "next_rising": sun_attrs.get("next_rising"),
             },
-            zones=self._zones(s),
             fading=fading,
             timeline=chapters,
             last_apply=self.applied,

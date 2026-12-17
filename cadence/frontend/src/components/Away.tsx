@@ -10,7 +10,7 @@ export function awayRange(p: { start: string; end: string }): string {
 }
 
 /**
- * Away mode for the tablet and the Now page: until when, and (while a period runs) where the building
+ * Away mode for the Now page: until when, and (while a period runs) where the building
  * stands. Null when there is nothing to say: Away is older than the backend, not running and not planned.
  */
 export function awayText(a: AwayStatus | null | undefined): { title: string; sub: string | null } | null {

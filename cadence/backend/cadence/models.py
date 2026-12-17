@@ -148,7 +148,6 @@ class CadenceScene(BaseModel):
     ha_scenes: list[SceneLink] = Field(default_factory=list)
     music: list[MusicAction] = Field(default_factory=list)
     extra_actions: list[HAAction] = Field(default_factory=list)
-    zone_levels: dict[str, float] = Field(default_factory=dict)  # optional declared glow levels 0-100
     lamp_scene_ids: list[str] = Field(default_factory=list)  # lamp scenes this look also applies
 
 
@@ -217,7 +216,7 @@ class Chapter(BaseModel):
     enabled: bool = True
     start: ChapterStart = Field(default_factory=ChapterStart)
     hold: ChapterHold | None = None
-    fade_minutes: float = 0  # how long the RA2 fade takes; informational for the tablet
+    fade_minutes: float = 0  # how long the fade into the chapter takes, for Lutron scenes and lamps alike
     variants: list[Variant] = Field(default_factory=list)
     motion_entity: str | None = None  # override the global motion entity for this chapter
     motion_hold_minutes: float = 5  # how long "motion" stays true after the sensor clears
@@ -510,7 +509,7 @@ def _default_levels() -> list[SkyLevel]:
 
 class SkyConfig(BaseModel):
     lux_entity: str | None = None
-    weather_entity: str | None = None  # informational only, shown on the tablet
+    weather_entity: str | None = None  # informational only, shown on the Now page
     dark_elevation: float = -3.0  # sun below this -> dark, regardless of lux
     light_elevation: float = 3.0  # sun above this -> the day has begun
     window_elevation: float = 10.0  # sun above this -> it can reach the windows
@@ -561,14 +560,6 @@ class SensorGroup(BaseModel):
     description: str = ""
 
 
-class ZoneGlow(BaseModel):
-    """A lit area on the tablet's building photo, driven by a real light/group entity."""
-
-    id: str
-    name: str
-    entity_id: str | None = None
-
-
 class Settings(BaseModel):
     schema_version: int = 2  # bumped by cadence.migrate when stored settings change shape
     default_template_id: str | None = None  # runs on any day no rule or manual choice takes; None -> nothing runs
@@ -588,8 +579,6 @@ class Settings(BaseModel):
     sensor_groups: list[SensorGroup] = Field(default_factory=list)
     # Music
     spotify_entity: str | None = None  # SpotifyPlus media_player used for search and context playback
-    # Tablet
-    zones: list[ZoneGlow] = Field(default_factory=list)
     site_name: str = "Cadence"
     # Behaviour
     dry_run: bool = False  # UI-side dry run; the add-on option is a second, stronger guard
@@ -710,7 +699,6 @@ class EngineStatus(BaseModel):
     occupied_reason: OccupiedReason = "none"
     hold: ManualHold
     sun: dict
-    zones: dict[str, float] = Field(default_factory=dict)  # zone id -> 0..100
     fading: list[dict] = Field(default_factory=list)
     timeline: list[ResolvedChapter] = Field(default_factory=list)
     carry_over: CarryOver | None = None

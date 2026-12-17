@@ -72,6 +72,11 @@
   entering the chapter** turned off runs all of its music on every change, as before. This matters
   for a chapter with music and **Switch variant mid-chapter** on, such as a morning chapter that
   follows the daylight.
+- **The app's Tablet page is gone.** The full-screen wall view at `#/tablet` (the building photo
+  with zone glows) is removed, with its link in the sidebar, **Tablet zones** in Settings and the
+  glow levels in the scene editor. Wall tablets use the `station-cadence-tablet` dashboard card. A
+  tablet still pointed at `#/tablet` now opens the Now page. The saved zone list and glow levels
+  are no longer read, and are dropped the next time settings or a scene is saved.
 
 ## 0.11.0
 

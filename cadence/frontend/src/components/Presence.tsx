@@ -7,7 +7,7 @@ import { SensorRef, sensorLabel, useSensorGroups } from "./SensorRef";
 import { TimeoutBands, timeoutsProblem } from "./TimeoutBands";
 import { Chip, Field, Fold, Icon, NumberInput, Switch } from "./ui";
 
-/** One line for the tablet and the Now page: where the building is and what happens next. */
+/** One line for the Now page: where the building is and what happens next. */
 export function presenceText(p: PresenceStatus): string {
   if (p.state === "empty") return "Empty · lights off";
   if (p.state === "fading_off") {

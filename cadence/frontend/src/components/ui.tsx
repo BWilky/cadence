@@ -565,7 +565,7 @@ export function chapterColor(c: string | null | undefined): { base: string; fill
   return { base: hex, fill: `rgba(${r},${g},${b},0.28)`, line: `rgba(${r},${g},${b},0.75)` };
 }
 
-/** CSS custom properties a chapter block needs: the raw colour plus the tablet's fill/line pair. */
+/** CSS custom properties a chapter block needs: the raw colour plus its fill/line pair. */
 export function chapterVars(c: string | null | undefined): React.CSSProperties {
   const col = chapterColor(c);
   return { "--c": col.base, "--c-fill": col.fill, "--c-line": col.line } as React.CSSProperties;
