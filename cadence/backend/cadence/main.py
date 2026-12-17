@@ -25,7 +25,7 @@ broadcaster = ws.Broadcaster()
 store = Store(opts.data_dir / "cadence.db")
 ha = HAClient(opts.ha_ws_url, opts.ha_token, opts.ha_http_url)
 site = Site(ha, store, opts, broadcaster.emit)
-engine = site.main  # the routers still take the one engine until they take the site
+engine = site.main
 auth = auth_mod.Auth(opts)
 
 
@@ -63,8 +63,8 @@ async def auth_gate(request: Request, call_next):
 
 
 app.include_router(auth_mod.build_router(auth))
-app.include_router(routes.build_router(site.main))
-app.include_router(lamps.build_lamp_router(site.main))
+app.include_router(routes.build_router(site))
+app.include_router(lamps.build_lamp_router(site))
 
 
 @app.websocket("/api/ws")

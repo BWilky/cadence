@@ -2,22 +2,40 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import date, timedelta
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.routing import APIRoute
 from pydantic import BaseModel, ValidationError
 
 from ..engine.engine import KIND_LAMP_SCENE, KIND_PLAN, KIND_SCENE, KIND_TEMPLATE, Engine
-from ..models import CadenceScene, ChapterMusic, ChapterPace, DayPlan, Settings, SkyConfig, Template, TemplateRule
+from ..engine.site import Site, UnknownStoryline
+from ..models import (
+    CadenceScene,
+    ChapterMusic,
+    ChapterPace,
+    DayPlan,
+    Settings,
+    SkyConfig,
+    Storyline,
+    Template,
+    TemplateRule,
+)
 from ..seed import available_seeds, load_seed
+from ..storylines import MAIN, StorylineConflict, scoped, storyline_ids
 
 
-def _chapters_using_levels(store, keys: set[str]) -> list[str]:
+def _chapters_using_levels(base, keys: set[str]) -> list[str]:
     """Names of the chapters (each once) whose variants name one of these light levels: in any template, and in
-    a day plan's own chapters (`chapters`, or the legacy `extra_chapters` that still run on a template day)."""
-    chapters = [c for t in store.list(KIND_TEMPLATE) for c in t.get("chapters") or []]
-    for d in store.list(KIND_PLAN):
-        chapters += (d.get("chapters") or []) + (d.get("extra_chapters") or [])
+    a day plan's own chapters (`chapters`, or the legacy `extra_chapters` that still run on a template day).
+    Light levels are the site's, so every storyline's chapters count (`base` is the plain store)."""
+    chapters: list[dict] = []
+    for sid in storyline_ids(base):
+        view = scoped(base, sid)
+        chapters += [c for t in view.list(KIND_TEMPLATE) for c in t.get("chapters") or []]
+        for d in view.list(KIND_PLAN):
+            chapters += (d.get("chapters") or []) + (d.get("extra_chapters") or [])
     names: list[str] = []
     for c in chapters:
         if any(keys & set((v.get("when") or {}).get("sky") or []) for v in c.get("variants") or []):
@@ -83,32 +101,71 @@ def _day(s: str) -> date:
         raise HTTPException(400, "expected YYYY-MM-DD") from exc
 
 
-def build_router(engine: Engine) -> APIRouter:
-    r = APIRouter(prefix="/api", tags=["api"])
-    store = engine.store
+class ConflictRoute(APIRoute):
+    """A save that meets an id held by another storyline answers 409, whichever handler made it."""
+
+    def get_route_handler(self) -> Callable:
+        handler = super().get_route_handler()
+
+        async def guarded(request: Request):
+            try:
+                return await handler(request)
+            except StorylineConflict as exc:
+                raise HTTPException(409, f"'{exc.id}' already exists in storyline '{exc.owner}'") from exc
+
+        return guarded
+
+
+def picker(host: Engine | Site) -> Callable[..., Engine]:
+    """A dependency giving the engine for the optional `storyline` query parameter (none means main)."""
+
+    def pick(storyline: str = MAIN) -> Engine:
+        if isinstance(host, Site):
+            try:
+                return host.engine(storyline)
+            except UnknownStoryline:
+                pass
+        elif storyline == host.storyline:
+            return host
+        raise HTTPException(404, f"unknown storyline '{storyline}'")
+
+    return pick
+
+
+def build_router(host: Engine | Site) -> APIRouter:
+    r = APIRouter(prefix="/api", tags=["api"], route_class=ConflictRoute)
+    pick = picker(host)
 
     @r.get("/health")
-    async def health() -> dict:
+    async def health(engine: Engine = Depends(pick)) -> dict:
         return {"ok": True, "ha_connected": engine.ha.connected.is_set(), "dry_run": engine.is_dry_run()}
 
     @r.get("/me")
-    async def me(request: Request) -> dict:
+    async def me(request: Request, engine: Engine = Depends(pick)) -> dict:
         u = request.state.user
         return {"id": u.id, "name": u.name, "via": u.via, "email": u.email}
 
+    @r.get("/storylines")
+    async def list_storylines(engine: Engine = Depends(pick)) -> list[dict]:
+        if isinstance(host, Site):
+            found = host.storylines()
+        else:
+            found = [Storyline(id=host.storyline, name=host.storyline_name())]
+        return [{"id": s.id, "name": s.name, "color": s.color, "order": s.order} for s in found]
+
     @r.get("/status")
-    async def status() -> dict:
+    async def status(engine: Engine = Depends(pick)) -> dict:
         if engine.last_status is None:
             await engine.tick()
         return engine.last_status.model_dump() if engine.last_status else {}
 
     # ---------------------------------------------------------------- settings
     @r.get("/settings")
-    async def get_settings() -> Settings:
+    async def get_settings(engine: Engine = Depends(pick)) -> Settings:
         return engine.settings()
 
     @r.put("/settings")
-    async def put_settings(s: Settings) -> Settings:
+    async def put_settings(s: Settings, engine: Engine = Depends(pick)) -> Settings:
         stored = engine.settings()
         if "levels" not in s.sky.model_fields_set:
             # A page from before light levels (0.11, still open in a browser) sends the old thresholds and no levels:
@@ -120,7 +177,7 @@ def build_router(engine: Engine) -> APIRouter:
         dropped = {lv.key for lv in stored.sky.levels} - {lv.key for lv in s.sky.levels}
         if dropped:
             # A chapter's look names its light level by key; a removed key would leave it never matching.
-            used = _chapters_using_levels(store, dropped)
+            used = _chapters_using_levels(engine.store.base, dropped)
             if used:
                 raise HTTPException(409, f"light level is used by chapter(s): {', '.join(used)}")
         engine.save_settings(s)
@@ -128,35 +185,39 @@ def build_router(engine: Engine) -> APIRouter:
 
     # ---------------------------------------------------------------- scenes
     @r.get("/scenes")
-    async def list_scenes() -> list[CadenceScene]:
-        return [CadenceScene(**d) for d in store.list(KIND_SCENE)]
+    async def list_scenes(engine: Engine = Depends(pick)) -> list[CadenceScene]:
+        return [CadenceScene(**d) for d in engine.store.list(KIND_SCENE)]
 
     @r.put("/scenes/{scene_id}")
-    async def put_scene(scene_id: str, scene: CadenceScene) -> CadenceScene:
+    async def put_scene(scene_id: str, scene: CadenceScene, engine: Engine = Depends(pick)) -> CadenceScene:
         if scene.id != scene_id:
             raise HTTPException(400, "id mismatch")
-        unknown = [i for i in scene.lamp_scene_ids if not store.get(KIND_LAMP_SCENE, i)]
+        unknown = [i for i in scene.lamp_scene_ids if not engine.store.get(KIND_LAMP_SCENE, i)]
         if unknown:
             raise HTTPException(400, f"unknown lamp scene(s): {', '.join(unknown)}")
-        store.put(KIND_SCENE, scene_id, scene.model_dump())
+        engine.store.put(KIND_SCENE, scene_id, scene.model_dump())
         engine.wake()
         return scene
 
     @r.delete("/scenes/{scene_id}")
-    async def delete_scene(scene_id: str) -> dict:
+    async def delete_scene(scene_id: str, engine: Engine = Depends(pick)) -> dict:
         used = [
             t["name"]
-            for t in store.list(KIND_TEMPLATE)
+            for t in engine.store.list(KIND_TEMPLATE)
             if any(scene_id in v.get("scene_ids", []) for c in t.get("chapters", []) for v in c.get("variants", []))
         ]
-        used += [t["name"] for t in store.list(KIND_TEMPLATE) if (t.get("presence") or {}).get("off_scene_id") == scene_id and t["name"] not in used]
+        used += [
+            t["name"]
+            for t in engine.store.list(KIND_TEMPLATE)
+            if (t.get("presence") or {}).get("off_scene_id") == scene_id and t["name"] not in used
+        ]
         if used:
             raise HTTPException(409, f"scene is used by template(s): {', '.join(used)}")
-        return {"deleted": store.delete(KIND_SCENE, scene_id)}
+        return {"deleted": engine.store.delete(KIND_SCENE, scene_id)}
 
     @r.post("/scenes/{scene_id}/test")
-    async def test_scene(scene_id: str) -> dict:
-        raw = store.get(KIND_SCENE, scene_id)
+    async def test_scene(scene_id: str, engine: Engine = Depends(pick)) -> dict:
+        raw = engine.store.get(KIND_SCENE, scene_id)
         if not raw:
             raise HTTPException(404, "unknown scene")
         await engine.test_scene(CadenceScene(**raw))
@@ -164,25 +225,25 @@ def build_router(engine: Engine) -> APIRouter:
 
     # ---------------------------------------------------------------- templates
     @r.get("/templates")
-    async def list_templates() -> list[Template]:
-        return [Template(**d) for d in store.list(KIND_TEMPLATE)]
+    async def list_templates(engine: Engine = Depends(pick)) -> list[Template]:
+        return [Template(**d) for d in engine.store.list(KIND_TEMPLATE)]
 
     @r.put("/templates/{template_id}")
-    async def put_template(template_id: str, t: Template) -> Template:
+    async def put_template(template_id: str, t: Template, engine: Engine = Depends(pick)) -> Template:
         if t.id != template_id:
             raise HTTPException(400, "id mismatch")
         ids = [c.id for c in t.chapters]
         if len(ids) != len(set(ids)):
             raise HTTPException(400, "duplicate chapter ids")
-        if t.presence and t.presence.enabled and not store.get(KIND_SCENE, t.presence.off_scene_id or ""):
+        if t.presence and t.presence.enabled and not engine.store.get(KIND_SCENE, t.presence.off_scene_id or ""):
             raise HTTPException(400, "run only when occupied: off scene not found")
-        _keep_unsent(t.chapters, (store.get(KIND_TEMPLATE, template_id) or {}).get("chapters"))
-        store.put(KIND_TEMPLATE, template_id, t.model_dump())
+        _keep_unsent(t.chapters, (engine.store.get(KIND_TEMPLATE, template_id) or {}).get("chapters"))
+        engine.store.put(KIND_TEMPLATE, template_id, t.model_dump())
         engine.wake()
         return t
 
     @r.delete("/templates/{template_id}")
-    async def delete_template(template_id: str) -> dict:
+    async def delete_template(template_id: str, engine: Engine = Depends(pick)) -> dict:
         s = engine.settings()
         if s.default_template_id == template_id:
             raise HTTPException(409, "cannot delete the default template")
@@ -191,15 +252,15 @@ def build_router(engine: Engine) -> APIRouter:
             raise HTTPException(409, "template is used by rule(s): " + ", ".join(used))
         if s.away.template_id == template_id:
             raise HTTPException(409, "template is used by Away mode (Settings → Away mode)")
-        return {"deleted": store.delete(KIND_TEMPLATE, template_id)}
+        return {"deleted": engine.store.delete(KIND_TEMPLATE, template_id)}
 
     # ---------------------------------------------------------------- away mode
     @r.get("/away")
-    async def get_away() -> dict:
+    async def get_away(engine: Engine = Depends(pick)) -> dict:
         """Whether Away is set up, its queue of periods and where the running one stands."""
         return engine.away_view()
 
-    async def away_command(refused: int | None = None, **data: object) -> dict:
+    async def away_command(engine: Engine, refused: int | None = None, **data: object) -> dict:
         """Send an away command the way a card does, so the answer already shows what it changed."""
         ok = await engine.handle_command({"command": "away", **data})
         message = (engine.last_command or {}).get("message") or ""
@@ -208,24 +269,24 @@ def build_router(engine: Engine) -> APIRouter:
         return {"ok": ok, "message": message, **engine.away_view()}
 
     @r.post("/away/periods")
-    async def add_away_period(body: AwayPeriodBody) -> dict:
-        return await away_command(400, action="add", start=body.start, end=body.end, note=body.note)
+    async def add_away_period(body: AwayPeriodBody, engine: Engine = Depends(pick)) -> dict:
+        return await away_command(engine, 400, action="add", start=body.start, end=body.end, note=body.note)
 
     @r.delete("/away/periods/{period_id}")
-    async def remove_away_period(period_id: str) -> dict:
-        return await away_command(404, action="remove", period_id=period_id)
+    async def remove_away_period(period_id: str, engine: Engine = Depends(pick)) -> dict:
+        return await away_command(engine, 404, action="remove", period_id=period_id)
 
     @r.post("/away/end")
-    async def end_away() -> dict:
-        return await away_command(action="end")
+    async def end_away(engine: Engine = Depends(pick)) -> dict:
+        return await away_command(engine, action="end")
 
     @r.post("/away/now")
-    async def away_now() -> dict:
-        return await away_command(action="now")
+    async def away_now(engine: Engine = Depends(pick)) -> dict:
+        return await away_command(engine, action="now")
 
     # ---------------------------------------------------------------- template rules
     @r.post("/rules/preview")
-    async def preview_rule(body: RulePreviewBody) -> dict:
+    async def preview_rule(body: RulePreviewBody, engine: Engine = Depends(pick)) -> dict:
         """Which days in a range the rule would take, judged on calendar and date conditions alone."""
         s, e = _day(body.start), _day(body.end)
         if e < s:
@@ -236,47 +297,47 @@ def build_router(engine: Engine) -> APIRouter:
 
     # ---------------------------------------------------------------- day plans
     @r.get("/plans/{day}")
-    async def get_plan(day: str) -> DayPlan | None:
-        raw = store.get(KIND_PLAN, day)
+    async def get_plan(day: str, engine: Engine = Depends(pick)) -> DayPlan | None:
+        raw = engine.store.get(KIND_PLAN, day)
         return DayPlan(**raw) if raw else None
 
     @r.put("/plans/{day}")
-    async def put_plan(day: str, plan: DayPlan) -> DayPlan:
+    async def put_plan(day: str, plan: DayPlan, engine: Engine = Depends(pick)) -> DayPlan:
         if plan.date != day:
             raise HTTPException(400, "date mismatch")
-        _keep_unsent(plan.chapters, (store.get(KIND_PLAN, day) or {}).get("chapters"))
-        store.put(KIND_PLAN, day, plan.model_dump())
+        _keep_unsent(plan.chapters, (engine.store.get(KIND_PLAN, day) or {}).get("chapters"))
+        engine.store.put(KIND_PLAN, day, plan.model_dump())
         engine.wake()
         return plan
 
     @r.delete("/plans/{day}")
-    async def delete_plan(day: str) -> dict:
-        ok = store.delete(KIND_PLAN, day)
+    async def delete_plan(day: str, engine: Engine = Depends(pick)) -> dict:
+        ok = engine.store.delete(KIND_PLAN, day)
         engine.wake()
         return {"deleted": ok}
 
     @r.post("/plans/{day}/detach")
-    async def detach_plan(day: str) -> DayPlan:
+    async def detach_plan(day: str, engine: Engine = Depends(pick)) -> DayPlan:
         """Snapshot the chapters this day follows into the day itself so they can be refined."""
         return engine.detach_day(_day(day))
 
     @r.post("/plans/{day}/reset")
-    async def reset_plan(day: str) -> DayPlan | None:
+    async def reset_plan(day: str, engine: Engine = Depends(pick)) -> DayPlan | None:
         return engine.reset_day(_day(day))
 
     @r.post("/plans/{day}/occupied")
-    async def set_occupied(day: str, body: OccupiedBody) -> DayPlan | None:
+    async def set_occupied(day: str, body: OccupiedBody, engine: Engine = Depends(pick)) -> DayPlan | None:
         return engine.set_occupied(_day(day), body.occupied)
 
     @r.post("/plans/copy")
-    async def copy_plan(body: CopyBody) -> list[DayPlan]:
+    async def copy_plan(body: CopyBody, engine: Engine = Depends(pick)) -> list[DayPlan]:
         targets = [_day(t) for t in body.targets]
         if len(targets) > 62:
             raise HTTPException(400, "too many targets (max 62)")
         return engine.copy_day(_day(body.source), targets)
 
     @r.get("/days")
-    async def days(start: str = Query(...), end: str = Query(...)) -> list[dict]:
+    async def days(start: str = Query(...), end: str = Query(...), engine: Engine = Depends(pick)) -> list[dict]:
         try:
             s, e = date.fromisoformat(start), date.fromisoformat(end)
         except ValueError as exc:
@@ -289,12 +350,12 @@ def build_router(engine: Engine) -> APIRouter:
 
     # ---------------------------------------------------------------- log
     @r.get("/log")
-    async def get_log(limit: int = 200, before: int | None = None) -> list[dict]:
-        return store.recent_log(min(limit, 1000), before)
+    async def get_log(limit: int = 200, before: int | None = None, engine: Engine = Depends(pick)) -> list[dict]:
+        return engine.store.recent_log(min(limit, 1000), before)
 
     # ---------------------------------------------------------------- HA lookups
     @r.get("/ha/entities")
-    async def entities(domain: str | None = None, search: str = "") -> list[dict]:
+    async def entities(domain: str | None = None, search: str = "", engine: Engine = Depends(pick)) -> list[dict]:
         items = engine.ha.entities(domain)
         q = search.lower().strip()
         if q:
@@ -317,7 +378,7 @@ def build_router(engine: Engine) -> APIRouter:
         return slim
 
     @r.get("/ha/state/{entity_id}")
-    async def entity_state(entity_id: str) -> dict:
+    async def entity_state(entity_id: str, engine: Engine = Depends(pick)) -> dict:
         st = engine.ha.states.get(entity_id)
         if not st:
             raise HTTPException(404, "unknown entity")
@@ -325,7 +386,7 @@ def build_router(engine: Engine) -> APIRouter:
 
     # ---------------------------------------------------------------- spotify
     @r.get("/spotify/search")
-    async def spotify_search(q: str = Query(..., min_length=1), type: str = "playlist", limit: int = 12) -> dict:
+    async def spotify_search(q: str = Query(..., min_length=1), type: str = "playlist", limit: int = 12, engine: Engine = Depends(pick)) -> dict:
         try:
             items = await engine.spotify_search(q.strip(), type, limit)
         except (RuntimeError, ValueError) as exc:
@@ -335,7 +396,7 @@ def build_router(engine: Engine) -> APIRouter:
         return {"entity": engine.spotify_entity(), "items": items}
 
     @r.get("/spotify/devices")
-    async def spotify_devices() -> dict:
+    async def spotify_devices(engine: Engine = Depends(pick)) -> dict:
         eid = engine.spotify_entity()
         st = engine.ha.states.get(eid) if eid else None
         devices = list(((st or {}).get("attributes") or {}).get("source_list") or [])
@@ -343,38 +404,38 @@ def build_router(engine: Engine) -> APIRouter:
 
     # ---------------------------------------------------------------- engine controls
     @r.post("/engine/apply")
-    async def apply(body: ApplyBody) -> dict:
+    async def apply(body: ApplyBody, engine: Engine = Depends(pick)) -> dict:
         ok = await engine.manual_apply(body.chapter_id, body.variant_key)
         if not ok:
             raise HTTPException(400, "nothing to apply (no template or chapter)")
         return {"ok": True}
 
     @r.post("/engine/hold/release")
-    async def release() -> dict:
+    async def release(engine: Engine = Depends(pick)) -> dict:
         engine.release_hold("released from the panel", "resume")
         return {"ok": True}
 
     @r.post("/engine/auto")
-    async def auto(body: AutoBody) -> dict:
+    async def auto(body: AutoBody, engine: Engine = Depends(pick)) -> dict:
         if body.mode not in ("on", "off", "none"):
             raise HTTPException(400, "mode must be on, off or none")
         engine.set_auto_override(body.mode)
         return {"ok": True}
 
     @r.post("/engine/recompute")
-    async def recompute() -> dict:
+    async def recompute(engine: Engine = Depends(pick)) -> dict:
         engine.wake()
         return {"ok": True}
 
     # ---------------------------------------------------------------- seeds
     @r.get("/seeds")
-    async def seeds() -> list[dict]:
+    async def seeds(engine: Engine = Depends(pick)) -> list[dict]:
         return available_seeds()
 
     @r.post("/seeds/import")
-    async def seed_import(body: SeedBody) -> dict:
+    async def seed_import(body: SeedBody, engine: Engine = Depends(pick)) -> dict:
         try:
-            summary = load_seed(store, body.name, replace=body.replace)
+            summary = load_seed(engine.store, body.name, replace=body.replace)
         except FileNotFoundError as exc:
             raise HTTPException(404, str(exc)) from exc
         engine.save_settings(engine.settings())
