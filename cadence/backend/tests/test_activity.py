@@ -320,7 +320,7 @@ async def test_pickup_is_not_a_transition(engine, fake_ha):
 async def test_variant_change_names_both_labels(engine, fake_ha):
     await _into_lobby_day(engine, fake_ha, lux="100")
     assert engine.last_status.variant["key"] == "cloudy"
-    fake_ha.set("sensor.lux", "500", device_class="illuminance")
+    fake_ha.set("sensor.lux", "600", device_class="illuminance")
     _freeze(engine, LOBBY_DAY + timedelta(minutes=30))
     await engine.tick()
     assert engine.last_status.variant["key"] == "sunny"
