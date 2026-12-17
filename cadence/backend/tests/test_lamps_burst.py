@@ -80,8 +80,16 @@ async def test_a_lamp_that_never_gets_there_is_named_once(fake_ha):
     assert len([c for c in fake_ha.calls if c[2] == {"entity_id": ["light.b"]}]) == 3  # three re-sends
     warn = [e for e in r.logged if e["level"] == "warning"]
     assert len(warn) == 1 and "light.b" in warn[0]["message"]
-    assert warn[0]["message"] == "1 lamp did not reach their level: light.b"
+    assert warn[0]["message"] == "1 lamp did not reach its level: light.b"
     assert len(r.logged) == 1  # the one summary line
+
+
+async def test_lamps_that_never_get_there_are_named_together(fake_ha):
+    r = _runner(fake_ha)
+    fake_ha.deaf = {"light.a", "light.b"}
+    r.apply(T)
+    await r.settle()
+    assert [e["message"] for e in r.logged] == ["2 lamps did not reach their level: light.a, light.b"]
 
 
 async def test_a_lamp_that_takes_the_last_resend_is_not_named(fake_ha, slow_checks):
@@ -230,7 +238,7 @@ async def test_a_failing_call_touches_only_its_own_lamps(fake_ha):
     await r.settle()
     assert fake_ha.state("light.a") == "on" and fake_ha.state("light.b") == "on"
     warn = [e for e in r.logged if e["level"] == "warning"]
-    assert len(warn) == 1 and warn[0]["message"] == "1 lamp did not reach their level: light.c"
+    assert len(warn) == 1 and warn[0]["message"] == "1 lamp did not reach its level: light.c"
     assert warn[0]["detail"]["errors"] == {"light.c": "light.c did not answer"}
 
 

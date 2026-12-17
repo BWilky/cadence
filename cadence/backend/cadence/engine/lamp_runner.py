@@ -726,6 +726,7 @@ class LampRunner:
             missed = sorted(self._look(check, targets))
         detail = {"resent": sorted(resent), "errors": {e: why for e, why in errors.items() if e in resent}}
         if missed:
-            self._log("warning", f"{_lamps(len(missed))} did not reach their level: {', '.join(missed)}", {**detail, "missed": missed})
+            their = "its" if len(missed) == 1 else "their"
+            self._log("warning", f"{_lamps(len(missed))} did not reach {their} level: {', '.join(missed)}", {**detail, "missed": missed})
         elif resent:
             self._log("info", f"{_lamps(len(resent))} needed a second send", detail)

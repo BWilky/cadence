@@ -294,7 +294,7 @@ async def test_a_returning_lamp_leaves_the_looks_check_running(engine, fake_ha, 
     assert fake_ha.attr("light.c", "brightness") == 102
     assert len(_sent_to(fake_ha, "light.a")) == 4  # the burst and three re-sends: the look's check, neither cancelled nor started again
     warn = [e for e in engine.store.recent_log() if "did not reach" in e["message"]]
-    assert len(warn) == 1 and warn[0]["message"] == "1 lamp did not reach their level: light.a"
+    assert len(warn) == 1 and warn[0]["message"] == "1 lamp did not reach its level: light.a"
 
 
 async def test_by_hand_survives_a_restart(engine, fake_ha, store, tmp_path):
@@ -378,7 +378,7 @@ async def test_a_hold_leaves_a_tests_check_running(engine, fake_ha):
     await engine.lamps.settle()
     assert len([c for c in _sent_to(fake_ha, "light.a") if c[3] == {"brightness_pct": 80}]) == 4  # the Test's burst and three re-sends
     warn = [e for e in engine.store.recent_log() if "did not reach" in e["message"]]
-    assert len(warn) == 1 and warn[0]["message"] == "1 lamp did not reach their level: light.a"
+    assert len(warn) == 1 and warn[0]["message"] == "1 lamp did not reach its level: light.a"
 
 
 async def test_a_new_look_stops_a_tests_check(engine, fake_ha, slow_checks):
