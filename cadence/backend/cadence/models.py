@@ -517,7 +517,7 @@ class SkyConfig(BaseModel):
     levels: list[SkyLevel] = Field(default_factory=_default_levels)  # darkest first; the first has no band
     smooth_minutes: float = 15.0  # how long the lux is averaged over
     min_stay_minutes: float = 30.0  # a level is kept at least this long before the next change
-    quiet_end_minutes: float = 30.0  # how long the sky must hold still before a change settles
+    quiet_end_minutes: float = 30.0  # no sky step this close to the next chapter (or within the chapter's fade, if longer)
     no_sensor_level: str = "cloudy"  # the level to follow when the light sensor is offline
     stale_minutes: float = 30.0  # lux older than this is ignored (sun-only classification)
 

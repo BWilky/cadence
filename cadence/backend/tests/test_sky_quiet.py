@@ -1,0 +1,167 @@
+"""When the sky moves nothing: during a deliberate transition, and near the end of a chapter."""
+
+from __future__ import annotations
+
+from datetime import datetime
+
+from cadence.engine.engine import KIND_PLAN, KIND_SCENE, KIND_TEMPLATE
+from cadence.models import AwayRuntime, CadenceScene, ChapterHold, DayPlan, SceneLink
+from tests.test_engine import TZ, _configure, _freeze
+from tests.test_presence import SENSOR
+from tests.test_presence import _setup as _presence_setup
+from tests.test_sky_engine import quick
+
+LIGHTS = ["light.bar", "light.lounge"]
+
+
+def _press(entity_id: str) -> tuple:
+    return ("scene", "turn_on", {"entity_id": entity_id}, None)
+
+
+def _fade(entity_id: str, seconds: int) -> tuple:
+    return ("lutron_scene_fade", "fade_to_scene", None, {"scene": entity_id, "duration": seconds})
+
+
+def _link(engine, *scene_ids: str) -> None:
+    """Give starter scenes a Home Assistant scene of their own name, so what is sent can be seen."""
+    for sid in scene_ids:
+        sc = CadenceScene(**engine.store.get(KIND_SCENE, sid))
+        sc.ha_scenes = [SceneLink(entity_id=f"scene.{sid}")]
+        engine.store.put(KIND_SCENE, sid, sc.model_dump())
+
+
+def _edit_template(engine, fn) -> None:
+    raw = engine.store.get(KIND_TEMPLATE, "standard_day")
+    fn(raw)
+    engine.store.put(KIND_TEMPLATE, "standard_day", raw)
+
+
+def _chapter(raw: dict, chapter_id: str) -> dict:
+    return next(c for c in raw["chapters"] if c["id"] == chapter_id)
+
+
+async def _at(engine, hour: int, minute: int) -> None:
+    _freeze(engine, datetime(2026, 9, 22, hour, minute, tzinfo=TZ))
+    await engine.tick()
+
+
+async def test_no_sky_step_during_a_chapter_fade_then_one_straight_after(engine, fake_ha):
+    _configure(engine, fake_ha)
+    quick(engine)
+    fake_ha.lutron_scenes = {"scene.day_sunny": LIGHTS, "scene.day_cloudy": LIGHTS, "scene.evening": LIGHTS}
+    await _at(engine, 8, 30)  # Daytime starts: a 20-minute fade to Sunny
+    assert _fade("scene.day_sunny", 1200) in fake_ha.calls and engine.transition
+    n = len(fake_ha.calls)
+    fake_ha.set("sensor.lux", "100")
+    await _at(engine, 8, 40)
+    assert len(fake_ha.calls) == n
+    st = engine.last_status
+    assert st.sky["state"] == "cloudy" and st.sky["held"] == "transition" and st.variant["key"] == "sunny"
+    await _at(engine, 8, 52)  # the fade has landed
+    assert _fade("scene.day_cloudy", 1200) in fake_ha.calls[n:]
+    assert engine.last_status.variant["key"] == "cloudy" and engine.last_status.sky["held"] is None
+
+
+async def test_no_sky_step_near_the_end_of_a_chapter(engine, fake_ha):
+    _configure(engine, fake_ha)
+    quick(engine)
+    _link(engine, "meal_sunny", "meal_cloudy", "meal_dark")
+    await _at(engine, 11, 0)  # Daytime, Sunny; Daytime Meal starts at 11:45
+    assert _press("scene.day_sunny") in fake_ha.calls
+    n = len(fake_ha.calls)
+    fake_ha.set("sensor.lux", "100")
+    await _at(engine, 11, 20)
+    assert len(fake_ha.calls) == n
+    st = engine.last_status
+    assert st.sky["state"] == "cloudy" and st.sky["held"] == "chapter_end" and st.variant["key"] == "sunny"
+    await _at(engine, 11, 45)
+    assert fake_ha.calls[n:] == [_press("scene.meal_cloudy")]
+    st = engine.last_status
+    assert st.chapter["id"] == "meal_lunch" and st.variant["key"] == "cloudy" and st.sky["held"] is None
+
+
+async def test_the_longer_of_quiet_end_and_the_fade_counts(engine, fake_ha):
+    _configure(engine, fake_ha)
+    quick(engine)
+    _edit_template(engine, lambda raw: _chapter(raw, "daytime_am").update(fade_minutes=45))
+    await _at(engine, 10, 55)
+    n = len(fake_ha.calls)
+    fake_ha.set("sensor.lux", "100")
+    await _at(engine, 11, 5)  # 40 minutes before Daytime Meal: inside the 45-minute fade, outside quiet_end's 30
+    assert len(fake_ha.calls) == n
+    assert engine.last_status.sky["held"] == "chapter_end" and engine.last_status.variant["key"] == "sunny"
+
+
+async def test_motion_is_never_held_back(engine, fake_ha):
+    _configure(engine, fake_ha)
+    quick(engine)
+    _link(engine, "nightlight_motion", "nightlight_quiet")
+    await _at(engine, 6, 0)  # Nightlight, nobody about; Coffee Bar starts at 06:46
+    assert _press("scene.nightlight_quiet") in fake_ha.calls
+    fake_ha.set("sensor.lux", "100")
+    await _at(engine, 6, 30)
+    assert engine.last_status.sky["held"] == "chapter_end"
+    n = len(fake_ha.calls)
+    fake_ha.set("binary_sensor.motion", "on")
+    await _at(engine, 6, 36)
+    assert fake_ha.calls[n:] == [_press("scene.nightlight_motion")]
+    assert engine.last_status.variant["key"] == "motion"
+
+
+async def test_someone_walking_in_near_the_end_gets_the_look_for_the_sky_now(engine, fake_ha):
+    _presence_setup(engine, fake_ha, datetime(2026, 9, 22, 10, 0, tzinfo=TZ), led="off", sensor="on", lutron=False)
+    quick(engine)
+    await engine.tick()  # in use: Daytime, Sunny
+    assert engine.presence.state == "in_use" and _press("scene.day_sunny") in fake_ha.calls
+    await fake_ha.fire(SENSOR, "off")
+    await _at(engine, 11, 1)  # an hour quiet: lights off
+    assert engine.presence.state == "empty"
+    fake_ha.set("sensor.lux", "100")
+    await _at(engine, 11, 20)  # the level changes while the building is empty
+    assert engine.sky.state == "cloudy"
+    n = len(fake_ha.calls)
+    await fake_ha.fire(SENSOR, "on")
+    await _at(engine, 11, 35)  # ten minutes before Daytime Meal
+    assert fake_ha.calls[n:] == [_press("scene.day_cloudy")]
+    assert engine.last_status.variant["key"] == "cloudy" and engine.last_status.sky["held"] is None
+
+
+async def test_no_next_chapter_does_not_raise(engine, fake_ha):
+    # The template's only chapter runs, and nothing runs tomorrow.
+    _configure(engine, fake_ha)
+    quick(engine)
+    _edit_template(engine, lambda raw: raw.update(chapters=[_chapter(raw, "daytime_am")]))
+    engine.store.put(KIND_PLAN, "2026-09-23", DayPlan(date="2026-09-23", chapters=[]).model_dump())
+    await _at(engine, 9, 0)
+    assert engine.last_status.next_chapter is None
+    n = len(fake_ha.calls)
+    fake_ha.set("sensor.lux", "100")
+    await _at(engine, 9, 10)
+    assert fake_ha.calls[n:] == [_press("scene.day_cloudy")]
+    assert engine.last_status.sky["held"] is None
+
+
+async def test_a_chapter_held_past_the_next_one_s_start_follows_the_sky(engine, fake_ha):
+    # While a chapter hold keeps Daytime on past Daytime Meal's start, the chapter's end is unknown. (The hard end
+    # keeps yesterday's Daytime from holding all night too.)
+    _configure(engine, fake_ha)
+    quick(engine)
+    hold = ChapterHold(entity_id="binary_sensor.lounge", while_state="on", latest="13:00").model_dump()
+    _edit_template(engine, lambda raw: _chapter(raw, "daytime_am").update(hold=hold))
+    fake_ha.set("binary_sensor.lounge", "on")
+    await _at(engine, 12, 0)
+    st = engine.last_status
+    assert st.chapter["id"] == "daytime_am" and st.chapter_hold and st.next_chapter["id"] == "meal_lunch"
+    n = len(fake_ha.calls)
+    fake_ha.set("sensor.lux", "100")
+    await _at(engine, 12, 5)
+    assert fake_ha.calls[n:] == [_press("scene.day_cloudy")]
+    assert engine.last_status.sky["held"] is None
+
+
+async def test_the_fade_back_to_the_away_lights_is_a_transition(engine):
+    now = datetime(2026, 9, 22, 9, 0, tzinfo=TZ)
+    ch = next(c for c in engine.templates()["standard_day"].chapters if c.id == "daytime_am")
+    assert engine._sky_quiet(now, ch, None, engine.settings()) is None
+    engine.away = AwayRuntime(state="returning", since=now.isoformat(), last_activity=now.isoformat())
+    assert engine._sky_quiet(now, ch, None, engine.settings()) == "transition"

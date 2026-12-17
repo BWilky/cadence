@@ -937,6 +937,25 @@ class Engine:
         i = self.sky.cfg.index(key) if key is not None else None
         return {"sky": key, "light": None if i is None else i > 0}
 
+    def _sky_quiet(self, now: datetime, chapter: Chapter, nxt: ResolvedChapter | None, s: Settings) -> str | None:
+        """Why a change of light level must not move the lights right now, else None.
+        "transition": a fade Cadence started on purpose is under way (a chapter's, a variant's, a template change's, the
+        fade back to the away lights). Once it has landed the look follows the level as it then is, with no extra wait.
+        "chapter_end": the next chapter can start within `quiet_end_minutes`, or within this chapter's fade if that is
+        longer. It comes up on the look for the level as it then is, so nothing is lost; a step now would only be a
+        second change minutes before the first. A next chapter that is armed and waiting can start any moment, so it
+        keeps the sky quiet until it does. While a chapter hold keeps this chapter on past the next one's start, the end
+        is unknown and the rule does not apply."""
+        if self.transition and now < datetime.fromisoformat(self.transition["until"]):
+            return "transition"
+        if self.away and self.away.state == "returning":
+            return "transition"
+        if nxt is not None and self.active_hold is None:
+            left = datetime.fromisoformat(nxt.start or nxt.nominal) - now
+            if left < timedelta(minutes=max(s.sky.quiet_end_minutes, chapter.fade_minutes)):
+                return "chapter_end"
+        return None
+
     def _motion(self, s: Settings, chapter: Chapter | None) -> tuple[bool | None, str | None]:
         eid = (chapter.motion_entity if chapter and chapter.motion_entity else None) or s.motion_entity
         if not eid:
@@ -1494,19 +1513,38 @@ class Engine:
         else:
             motion, motion_entity = self._motion(s, chapter_obj)
         ctx = {**self._sky_ctx(self.sky.state), "motion": motion, "asleep": asleep, "occupied": occupied}
+        src_iso = (add_days(day, -1) if carried else day).isoformat()
+        # The sky is held back: during a deliberate fade, or near the chapter's end, the running chapter's look keeps
+        # the light level it was chosen with. Only the level: motion, asleep and occupied still change the look at once.
+        # A look that is not on yet is not held: a new chapter, a template change, someone walking into an empty
+        # building get the look for the sky as it is now.
+        held: str | None = None
+        applied = self.applied or {}
+        if (
+            chapter_obj
+            and chapter_obj.reevaluate
+            and not swap_applies
+            and not pickup
+            and "sky" in applied  # (a look applied before light levels were remembered: not held)
+            and (applied.get("date"), applied.get("chapter_id")) == (src_iso, chapter_obj.id)
+            and not (applied.get("noted") or applied.get("deferred"))
+        ):
+            quiet = self._sky_quiet(now, chapter_obj, nxt, s)
+            if quiet:
+                ctx = {**ctx, **self._sky_ctx(applied["sky"])}
+                held = quiet if applied["sky"] != self.sky.state else None
         variant = self.choose_variant(chapter_obj, current.forced_variant if current else None, ctx) if chapter_obj else None
 
         if presence and current and (presence.state != "in_use" or self._presence_hold_pending):
             # Nothing is sent to an empty building, and lights someone set by hand are theirs: the chapter
             # counts as current without being applied, so it is neither applied late nor releases their hold.
-            self._note_current(current, variant, (add_days(day, -1) if carried else day).isoformat(), now)
+            self._note_current(current, variant, src_iso, now, ctx["sky"])
         if self._presence_hold_pending:
             reason, self._presence_hold_pending = self._presence_hold_pending, None
             if presence:
                 self._begin_hold(reason)
 
         can_apply = bool(auto_active and current and chapter_obj and self.ha.connected.is_set())
-        src_iso = (add_days(day, -1) if carried else day).isoformat()
         vkey = variant.key if variant else None
         if swap and not can_apply:
             swap["outcome"] = "auto_off" if not auto_active else "disconnected" if not self.ha.connected.is_set() else "nothing"
@@ -1602,6 +1640,7 @@ class Engine:
             now, s, day, tmpl, current, chapter_obj, variant, nxt, chapters, motion, motion_entity, asleep, occupied, auto_active, auto_reason
         )
         self.last_status.occupied_reason = occupied_reason  # type: ignore[assignment]
+        self.last_status.sky["held"] = held
         self.last_status.carry_over = carry_over
         self.last_status.chapter_hold = self.active_hold
         self.last_status.presence = self._presence_status(pcfg, s, now) if presence else None
@@ -1855,6 +1894,7 @@ class Engine:
             "at": self.now().isoformat(),
             "scenes": [c.id for c in chosen],
             "music_scenes": playing,
+            "sky": ctx.get("sky"),  # the light level the look was chosen with: what it is held at while the sky is quiet
         }
         self._persist_runtime()
 
@@ -1914,7 +1954,7 @@ class Engine:
                 self.active_leds.discard(led)
                 self.expected_leds[led] = ("off", until)
 
-    def _note_current(self, resolved: ResolvedChapter, variant: Variant | None, day_iso: str, now: datetime) -> None:
+    def _note_current(self, resolved: ResolvedChapter, variant: Variant | None, day_iso: str, now: datetime, sky: str | None) -> None:
         have = self.applied or {}
         if have.get("date") == day_iso and have.get("chapter_id") == resolved.chapter_id:
             return
@@ -1926,6 +1966,7 @@ class Engine:
             "scenes": [],
             "music_scenes": self._playing(),
             "noted": True,  # counted as current, never applied
+            "sky": sky,
         }
         self._persist_runtime()
 
