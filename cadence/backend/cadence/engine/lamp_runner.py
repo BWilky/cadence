@@ -445,11 +445,13 @@ class LampRunner:
         """Put lamps back as they were (someone turned up during the fade-off): a burst, with its check, to `levels`,
         which become the look's targets; the lamps in `skip` (changed by hand meanwhile) are left alone and are not
         targets. The burst and its check run to their end through a manual hold (lights changed by hand during the
-        fade-off start one at once); a new look stops them."""
+        fade-off start one at once); a new look stops them. A Test, Try or activation still checking these lamps
+        lets them go, so the two checks do not pull them each its own way."""
         if self._shut:
             return
         self.stop()  # whatever is left of the fade-off ends where it is
         self.targets = {e: LampTarget(level.brightness, level.colour) for e, level in levels.items() if e not in skip}
+        self._release(self.targets.keys())
         self.by_hand -= self.targets.keys()
         self.owed.clear()  # owed by the fade-off: put back from here, or no longer the look's
         commands = self._commands(self.targets)

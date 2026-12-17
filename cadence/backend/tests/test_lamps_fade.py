@@ -12,7 +12,7 @@ from cadence.config import Options
 from cadence.engine import lamp_runner
 from cadence.engine.engine import KIND_RUNTIME, Engine
 from cadence.engine.lamp_runner import LampRunner
-from cadence.engine.lamps import LampTarget
+from cadence.engine.lamps import LampTarget, read_level
 from cadence.models import LampColour
 from cadence.seed import load_seed
 
@@ -350,6 +350,24 @@ async def test_a_hold_ends_the_fade_where_it_is(fake_ha):
     await r.settle()
     assert r.fade is None and not r.fading and r.changes  # saved
     assert _pct(fake_ha, "light.a") == 30
+
+
+async def test_a_restore_takes_its_lamps_from_a_try_still_checking_them(fake_ha, slow_checks):
+    for eid in ("light.a", "light.b"):
+        fake_ha.lamp(eid, "on", brightness=102, **CT)  # 40%
+    now = [1000.0]
+    r = _fading(fake_ha, now)
+    before = {e: read_level(fake_ha.states[e]) for e in ("light.a", "light.b")}
+    r.apply({"light.a": LampTarget(0, None), "light.b": LampTarget(0, None)}, 600)  # the fade-off
+    r.try_now({"light.a": LampTarget(100, None), "light.b": LampTarget(0, None)})  # a Try: light.a up, light.b off
+    await asyncio.sleep(0.1)  # sent; the Try's first check is still to come
+    assert fake_ha.state("light.b") == "off"
+    seen: list[str] = []
+    fake_ha.on_state(lambda e, old, new: seen.append(new["state"]) if e == "light.b" else None)
+    r.restore(before, {"light.a"})  # light.a was changed by hand: the others go back as they were
+    await r.settle()
+    assert seen == ["on"] and fake_ha.attr("light.b", "brightness") == 102  # put back once, not fought over
+    assert not r.logged
 
 
 async def test_a_new_look_ends_the_fade(fake_ha):
