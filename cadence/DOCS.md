@@ -120,6 +120,48 @@ while the chapter runs. The music is not touched by such a change: it belongs to
 started when the chapter came on. Near the end of a chapter, and during a slow fade, a change of
 light level waits (see *Sky* below).
 
+### The Templates page
+
+The page has two tables, **Templates** and **Rules**. Each row has a **⋮** menu at its end, and
+clicking a row opens it on a page of its own, with a back link to Templates. Changes made there are
+saved with the page's own Save button. If you have unsaved edits and try to leave (a link, the
+navigation, the browser's back button, closing the tab), Cadence asks whether to discard them.
+
+**Templates table.** The default template is listed first, then the rest by name.
+
+| Column | Shows |
+|---|---|
+| Name | The template's colour and name, and a *default* tag on the default template. |
+| Chapters | How many chapters it has. |
+| Used by | *Default*, *Away mode* and how many rules name it, or a dash. |
+| Last ran | When it last ran (see below): "Today 05:32", "Yesterday 22:10", "3 Dec", "3 Dec 2025" for another year, or "Not yet". Hover for what picked it. |
+
+The row menu has **Edit**, **Inspect**, **Duplicate**, **Make default** (not on the default
+template), and **Delete**. Delete asks you to press it again. It is unavailable for the default
+template, for a template a rule uses and for the Away template, and the menu says which, for
+example "Used by the rule Camp week."
+
+**Inspect** opens a pop-up, read only: when the template last ran and what picked it (the default
+template, a rule and what matched, a choice for the day, or Away mode), its ten most recent runs,
+what uses it, and its chapters with their start times. **Edit template** in the pop-up goes to the
+template's page.
+
+**Rules table.** Rules are listed in the order they are checked: the first that matches takes the
+day. The columns are the number, the name (with a *paused* tag), the template it applies and when.
+The row menu has **Edit**, **Move up**, **Move down**, **Pause** or **Resume**, and **Delete**
+(press again). Moving, pausing and deleting are saved at once.
+
+**What Last ran means.** A template has run when one of its own chapters comes on while Cadence is
+driving the lights. On an ordinary day that is when the day's first chapter starts, not at
+midnight; when a rule, a choice for the day, a `template` command or Away mode swaps the day's
+template, it is when the new template's chapter comes on. A change *from the next chapter* is
+recorded when that chapter starts. It counts on dry run, and on a *run only when occupied* day when
+nobody came in. It does not count when auto mode is off, in the hours before the day's first
+chapter (yesterday's last chapter is still running), on a day with its own chapters, or for a
+template that was chosen but replaced before any of its chapters came on. Cadence keeps the last
+20 runs of each template, and begins from version 0.15.0: until a template next runs it reads
+"Not yet". Deleting a template deletes its runs.
+
 ### Music
 
 Music belongs to the **chapter**, not to its looks. It is set once, under **Music** in the chapter

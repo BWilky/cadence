@@ -2,7 +2,7 @@
 
 How the Cadence add-on works inside, for someone (a person or an agent) who has to change it and has not seen the code before. `cadence/DOCS.md` is the manual for people who use Cadence; this file is about the code.
 
-Written on 2026-12-17 against Cadence 0.14.0. Names of files, classes and functions are given so you can search for them; line numbers are left out because they drift. If you change how a part works, change its section here in the same commit.
+Written on 2026-12-18 against Cadence 0.15.0. Names of files, classes and functions are given so you can search for them; line numbers are left out because they drift. If you change how a part works, change its section here in the same commit.
 
 This repository is public. Keep the details of any one site (host names, addresses, dashboard names) out of this file.
 
@@ -199,8 +199,11 @@ The kinds of document, and what each holds:
 | `away` | short random id | One `AwayPeriod` each. Kept apart from settings so a card adding a period and a Settings save cannot overwrite each other. |
 | `runtime` | `state` | What the engine must remember across a restart (below). |
 | `runtime` | `journal` | Today's journal. |
+| `runtime` | `template_runs` | When each template ran and what picked it; newest first, 20 kept. |
 | `storyline` | the storyline's id | A `Storyline`: name, colour, order, and its own settings. Never one for `main`. |
 | `plan:<id>`, `runtime:<id>` | as `plan`, `runtime` | Another storyline's plans and runtime records. |
+
+`template_runs` is its own document, not a key of the runtime record: the tick rewrites `state` whenever the engine's memory changes, and the runs change only a few times a day, so they are written only when a run is added or a template is deleted (`Engine._save_runs`). Keeping them apart means the tick does not rewrite them along with the state.
 
 **The runtime record** is written whole by `Engine._persist_runtime` and read in `Engine.__init__`:
 
@@ -444,7 +447,17 @@ Two different records.
 
 The journal records nothing until Home Assistant has connected, because until then the clock is UTC.
 
-### 8.14 Status
+### 8.14 Template runs
+
+A *run* is one time a template's own chapters came on while Cadence was driving. `Engine._note_run`, called in `Engine.tick` right after the journal's step, notes it. Each run is a `TemplateRun` (`models.py`): `date` (the day whose chapters these were, `YYYY-MM-DD`), `at` (ISO, when Cadence first saw it), `via` (`default`, `rule`, `chosen` or `away`), `why` (for a rule, its name and what matched) and `rule_id`. `Engine.template_runs` maps a template id to its runs, newest first, at most `RUNS_KEPT` (20); `_add_run` writes the document, `_load_runs` reads it at start and drops any entry that does not read, and `forget_runs` removes a template's runs when it is deleted.
+
+A run needs all of these on the tick: Home Assistant has connected (`_journal_live`, because the clock is UTC until then), auto mode is on, there is a current chapter that is not carried over from yesterday, and a live template with an id. Dry run counts. `via` comes from `_decide` (`default`, `rule`, or `custom` for a choice for the day, stored as `chosen`), or is `away` while the Away look is on. The day's own chapters and a day that runs nothing record nothing.
+
+A template chosen "from the next chapter" is recorded when that chapter starts, not when the choice is made: `_note_run` returns early while the change waits (`_swap_waits` on the tick that takes the change, `applied["deferred"]` after). A run is not added when the template's newest run has the same `date` and `via`, so a restart or a second tick adds nothing; only the newest run is compared.
+
+`_note_run` never stops a tick. It reads nothing from Home Assistant, catches everything, and logs a failure once (`_runs_failed`).
+
+### 8.15 Status
 
 `Engine._build_status` makes an `EngineStatus` every tick: the chapter, the variant, the next chapter, today's timeline, the sky, motion, hold, presence, Away, the journal's events, tomorrow's chapters. It is pushed to the web UI over the WebSocket and published to Home Assistant (section 12).
 
@@ -562,7 +575,8 @@ Every handler takes an optional `storyline` query parameter, and no parameter me
 | Status | `GET /status`, `WS /ws` | The WebSocket sends the latest status on connect, then `status` and `log` messages. A message from another storyline carries `"storyline": "<id>"`; `main`'s messages are unchanged. The first message is `main`'s status. The page ignores other storylines' status messages. |
 | Settings | `GET` / `PUT /settings` | A save that drops a light level a chapter still uses is refused (409). A page from before light levels keeps the stored ones. |
 | Scenes | `GET /scenes`, `PUT` / `DELETE /scenes/{id}`, `POST /scenes/{id}/test` | A scene a template uses cannot be deleted. |
-| Templates | `GET /templates`, `PUT` / `DELETE /templates/{id}` | The default template, one a rule uses, and the Away template cannot be deleted. A chapter sent with no `music` or `pace` key at all (a page loaded before 0.13) keeps what is stored (`_keep_unsent`); `null` removes it. The same holds for a day's own chapters. |
+| Templates | `GET /templates`, `PUT` / `DELETE /templates/{id}` | The default template, one a rule uses, and the Away template cannot be deleted. A delete forgets the template's runs (`Engine.forget_runs`). A chapter sent with no `music` or `pace` key at all (a page loaded before 0.13) keeps what is stored (`_keep_unsent`); `null` removes it. The same holds for a day's own chapters. |
+| Template runs | `GET /template-runs` | Every template's runs, `{template id: [run, …]}`, newest first. Read only. |
 | Days | `GET /days`, `GET` / `PUT` / `DELETE /plans/{day}`, `POST /plans/{day}/detach` / `reset` / `occupied`, `POST /plans/copy` | |
 | Rules | `POST /rules/preview` | The dates a rule would take. |
 | Away | `GET /away`, `POST /away/periods`, `DELETE /away/periods/{id}`, `POST /away/end`, `POST /away/now` | These go through `handle_command`. |
@@ -577,23 +591,26 @@ Handlers call methods on `Engine`, which save and then `wake()` the loop.
 
 React 18, TypeScript and Vite in `cadence/frontend`. No router library, no state library, no tests. `npm run build` writes `dist/`, which the backend serves.
 
-- **Routing** is by URL hash (`useHashRoute` in `api.ts`): `#/now`, `#/planner`, `#/templates`, `#/scenes`, `#/lamps`, `#/settings` and `#/log`. An unknown route shows Now. `App.tsx` is the whole shell. Only the selected page is mounted.
+- **Routing** is by URL hash (`useHashRoute` in `api.ts`): `#/now`, `#/planner`, `#/templates`, `#/scenes`, `#/lamps`, `#/settings` and `#/log`. An unknown route shows Now. `App.tsx` is the whole shell. Only the selected page is mounted. A route can be one level deeper: `#/templates/<template id>` and `#/templates/rule/<rule id>`. `App.tsx` matches the first segment to pick the page and hands the rest to it (`Templates` takes it as `path`). `useHashRoute()` is called only in `App.tsx`, so there is one `hashchange` listener. A page that needs to change the route imports the plain `navigate(to)` from `api.ts`; it does not call the hook.
+- **Leaving a page with unsaved edits.** `setLeaveBlocker` in `api.ts` sets a function that the `hashchange` listener asks before it accepts a new route; if it returns true, the old address is put back. The block is in the router because every way out passes through it (links, the navigation, `navigate()`, the browser's back button), and its listener is registered before any page mounts. `useUnsavedGuard(unsaved, name)` in `components/unsaved.tsx` sets the blocker while `unsaved` is true and returns the "Discard the changes?" dialog to render and `leave(to)`, which goes without asking (after a delete). It also asks the browser before the tab closes. A new editor with unsaved edits uses it the same way `TemplateEditor` and `RuleEditor` do.
 - **Requests** go through `api.get/put/post/del` in `api.ts`. Paths are written without a leading slash so they resolve against the injected base path. A failure throws `ApiError` with the server's message; callers show it with `toast`.
 - **Live status** comes from `useLive()`, called once in `App`: one `GET api/status`, then the WebSocket, with a reconnect delay that doubles up to 15 seconds. Pages take the status as a prop.
 - **`types.ts`** mirrors `models.py` by hand. A change to a model needs the same change there.
 - **Time** shown is the building's, not the browser's. The time zone arrives in the status; `wallClock` and `siteParts` in `api.ts` do the conversion.
 - **Styling** is one stylesheet, `styles.css`, with plain class names. Tailwind is used for layout utilities only. Icons are Material Design paths from `@mdi/js`, drawn by `<Icon>`.
-- **Shared pieces** are in `components/ui.tsx`: `Page`, `Section`, `Btn`, `Confirm` (press, then press again to confirm), `Field`, `EntityPicker`, `Dialog`, `toast`.
+- **Shared pieces** are in `components/ui.tsx`: `Page` (with `back`, a link to the page above, before the title), `Section`, `Btn`, `Confirm` (press, then press again to confirm), `Field`, `EntityPicker`, `Dialog`, `toast`. `components/Table.tsx` has `Table` (columns, rows, an optional row click and a ⋮ menu per row, a header that stays in view) and `RowMenu`, the ⋮ button with its `DropMenu`.
 
 | Page | Shows | Saves |
 |---|---|---|
 | Now | The current chapter, today's track, auto mode, hold, the sky. | At once (commands). |
 | Planner | A week of days; drag and right-click to refine a day. | Grid edits at once; the day pane with "Save day". |
-| Templates | Templates with their chapters; rules. | "Save template", "Save rule". |
+| Templates | Two tables, templates and rules; each opens on its own page. | "Save template", "Save rule" on that page; moving, pausing and deleting a rule at once. |
 | Scenes | Cadence Scenes (lights only; music is on the chapter). | "Save scene". |
 | Lamps | Lamp groups and lamp scenes, with live levels. | "Save group"; a lamp scene through a review of what changes. |
 | Settings | Everything in `Settings`, plus away periods and seeds. | "Save settings"; away periods at once. |
 | Log | The activity log. | Read only. |
+
+**The Templates page** (`pages/Templates.tsx`) loads templates, scenes, settings and `GET api/template-runs` together. The runs request may fail on its own without failing the page: the Last ran cell then shows a dash and Inspect says the runs could not be loaded. Every `<Page>` there is keyed by the route's path, so each page opens scrolled to the top (without the key React reuses the scroller and keeps its position). `components/TemplateEditor.tsx` is the template's editor (it was inside the page before) and `components/TemplateInspect.tsx` the read-only Inspect pop-up. `describeRunWhen` and `describeVia` in `api.ts` word a run for the table and the pop-up.
 
 **The chapter editor** (`components/ChapterEditor.tsx`, used by Templates and by a day in the Planner) shows a chapter's music and its looks as two decision lists: "If" lines for music choices and for looks with conditions, then "Default". A chapter with one look and no music choices shows neither tag. `components/ChapterMusic.tsx` holds the music list and its pop-up editors; the same pop-up edits the chapter's own music and a choice's. `ChapterFlow` is the read-only "Show as a flow" picture. `components/SkyLevels.tsx` holds the light level editor that Settings shows, and `SkyLevelsDialog`, the same editor as a pop-up for anywhere a level is picked (the chapter editor opens it). The pop-up reads the settings when it opens and writes the levels and their two times onto the settings as they are when it saves; `invalidateSensorGroups` then hands the new levels to every open `useSkyLevels`. `Dialog` renders into `document.body` through a portal, so a pop-up opened from inside a pane or another pop-up is not clipped by it.
 
@@ -627,6 +644,7 @@ So two things in this repository are a contract with code that is not in it: the
 | A lamp fade: it carries on from where the clock says it should be. | `lamps` |
 | The light level and the sun's lead. The sensor is followed again once its new readings cover `smooth_minutes`. | `sky` |
 | Today's journal. | `runtime/journal` |
+| When each template last ran. | `runtime/template_runs` |
 
 | Lost | What happens |
 |---|---|
@@ -669,7 +687,7 @@ ruff check . && pytest -q
 
 Time is not frozen by a library. A test sets `engine.now = lambda: when` and calls `await engine.tick()`. Code that reads `time.time()` directly (LED grace times, the motion memory, lamp fades) is not moved by that.
 
-Tests by area: `test_engine`, `test_schedule`, `test_rules`, `test_presence`, `test_away`, `test_sky*`, `test_lamps_*`, `test_lutron_fade`, `test_journal`, `test_activity`, `test_publish`, `test_template_command*`, `test_ha_client`, `test_ha_scenes`, `test_music_failed`, `test_chapter_music` (chapter music, music choices and the move out of scenes), `test_chapter_pace` (a chapter's own sky timing), `test_old_documents` (data saved by an earlier version still loads), `test_storyline_store` (one storyline's view of the store, and which `storyline` documents are used), `test_storylines` (two engines side by side: their looks, keypads, lamps, entities, commands and mirrored lamp scenes), `test_site` (building, ticking and stopping the engines), `test_storylines_api` (the `storyline` query parameter and the 409 for another storyline's id). API tests build a bare FastAPI app with the routers and no auth gate.
+Tests by area: `test_engine`, `test_schedule`, `test_rules`, `test_presence`, `test_away`, `test_sky*`, `test_lamps_*`, `test_lutron_fade`, `test_journal`, `test_activity`, `test_publish`, `test_template_command*`, `test_ha_client`, `test_ha_scenes`, `test_music_failed`, `test_template_runs` (the engine's record of runs and `GET /template-runs`), `test_chapter_music` (chapter music, music choices and the move out of scenes), `test_chapter_pace` (a chapter's own sky timing), `test_old_documents` (data saved by an earlier version still loads), `test_storyline_store` (one storyline's view of the store, and which `storyline` documents are used), `test_storylines` (two engines side by side: their looks, keypads, lamps, entities, commands and mirrored lamp scenes), `test_site` (building, ticking and stopping the engines), `test_storylines_api` (the `storyline` query parameter and the 409 for another storyline's id). API tests build a bare FastAPI app with the routers and no auth gate.
 
 The front end has no tests. `npm run typecheck` and `npm run build` are the checks.
 
@@ -696,6 +714,7 @@ The front end has no tests. `npm run typecheck` and `npm run build` are the chec
 | Something keyed by a chapter | Use `Engine._ck`, so the Away template's chapters keep their own keys. |
 | The light levels | Refer to a level by its key, never its position. |
 | Something a second storyline must not share (a stored key, an entity id, a listener's reaction) | Give it the storyline in its key or id (see `storylines.py` and `publish.entity_ids`), act only on your own storyline's events, and let only the primary engine do what must happen once. Test it with two storylines. |
+| A new page with a list of things | Use `Table` and a page per item with `useUnsavedGuard`, as Templates does. |
 | Behaviour a user can see | `DOCS.md` and `CHANGELOG.md`, in plain words. |
 
 Use `Engine.now()` for anything about the schedule. It is in the building's time zone and it is what the tests replace.

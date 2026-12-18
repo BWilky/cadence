@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.15.0
+
+- **Two tables on the Templates page.** Templates and rules each have a table now, with a **⋮** menu
+  on every row. The list on the left with the details on the right is gone from this page.
+- **A page of its own for each.** A template or a rule opens on its own page, with a back link to
+  Templates. The editors are the same as before; they just have the whole page. After a delete, a
+  new template or rule, or a duplicate, you land where you would expect.
+- **Leaving with unsaved edits asks first.** If you change a template or a rule and then use a link,
+  the navigation, the browser's back button or close the tab, Cadence asks whether to discard the
+  changes.
+- **Last ran, and Inspect.** The templates table has a **Last ran** column ("Today 05:32",
+  "Yesterday 22:10", "3 Dec", "Not yet"). **Inspect** in a template's menu shows when it last ran
+  and what picked it (the default, a rule, a choice for the day, or Away mode), its last ten runs,
+  what uses it and its chapters.
+- **Cadence begins keeping track with this version.** Nothing earlier was recorded, so every template
+  reads "Not yet" until it next runs. A run is counted when one of the template's chapters comes on
+  while Cadence is driving the lights (auto mode on). A day when auto is off, the hours before the
+  first chapter and a template that was chosen but replaced before any chapter started do not count.
+
 ## 0.14.0
 
 - **Nothing changes for your building yet.** The same chapters, looks, music and lamps run as in 0.13,
