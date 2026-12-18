@@ -45,7 +45,7 @@ export function TemplateInspect(props: { template: Template; runs: TemplateRun[]
         ) : null}
         <section>
           <div className="label">Used by</div>
-          {users.length ? users.map((u) => <div key={u}>{u}</div>) : <div className="muted">Nothing uses this template.</div>}
+          {users.length ? users.map((u, i) => <div key={i}>{u}</div>) : <div className="muted">Nothing uses this template.</div>}
         </section>
         <section>
           <div className="label">Chapters</div>

@@ -27,13 +27,32 @@ export function Templates({ path }: { path: string }) {
   const [settings, setSettings] = useState<Settings | null>(null);
   const [runs, setRuns] = useState<Record<string, TemplateRun[]> | null>(null); // null: the request failed, so "Last ran" is unknown, not "Not yet"
   const [inspecting, setInspecting] = useState<string | null>(null); // a template id
+  const [loadError, setLoadError] = useState<string | null>(null); // why the page could not load, while nothing has
+
+  // The pop-up belongs to the tables: a browser Back to an editor and Forward again must not bring it back.
+  useEffect(() => setInspecting(null), [path]);
 
   const reload = async () => {
-    const [t, s, st, r] = await Promise.all([api.get<Template[]>("api/templates"), api.get<CadenceScene[]>("api/scenes"), api.get<Settings>("api/settings"), api.get<Record<string, TemplateRun[]>>("api/template-runs").catch(() => null)]); // a secondary column: its failure must not block the page
-    setList(t);
-    setRuns(r);
-    setScenes(s);
-    setSettings(st);
+    try {
+      const [t, s, st, r] = await Promise.all([
+        api.get<Template[]>("api/templates"),
+        api.get<CadenceScene[]>("api/scenes"),
+        api.get<Settings>("api/settings"),
+        // A secondary column: its failure must not block the page, and the console says why it shows a dash.
+        api.get<Record<string, TemplateRun[]>>("api/template-runs").catch((e) => {
+          console.warn("Could not load when the templates ran:", e);
+          return null;
+        }),
+      ]);
+      setList(t);
+      setRuns(r);
+      setScenes(s);
+      setSettings(st);
+      setLoadError(null);
+    } catch (e) {
+      if (!settings) setLoadError((e as Error).message); // nothing has loaded: say why in place of the spinner
+      throw e;
+    }
   };
   useEffect(() => {
     reload().catch((e) => toast(e.message, true));
@@ -74,11 +93,19 @@ export function Templates({ path }: { path: string }) {
     toast(`${t.name} now runs on every day no rule takes`);
   };
   const remove = async (t: Template) => {
-    await api.del(`api/templates/${t.id}`);
+    await api.del(`api/templates/${encodeURIComponent(t.id)}`);
     await reload();
   };
   const rules = settings?.rules ?? [];
   const fail = (e: Error) => toast(e.message, true);
+  // In place of the spinner when the first load failed.
+  const loading = loadError ? (
+    <Section>
+      <div className="empty">{`Could not load the templates: ${loadError}`}</div>
+    </Section>
+  ) : (
+    <Loading />
+  );
   // Each view gets its own Page, so its scrolling body starts at the top rather than where the last view left it.
   // The data lives here, above Page, and survives the change.
   const view = "v:" + path;
@@ -92,7 +119,7 @@ export function Templates({ path }: { path: string }) {
       <Page key={view} title={rule?.name ?? ""} back={BACK}>
         <div className="drill">
           {!settings ? (
-            <Loading />
+            loading
           ) : !rule ? (
             <Section>
               <div className="empty">This rule no longer exists.</div>
@@ -131,7 +158,7 @@ export function Templates({ path }: { path: string }) {
       <Page key={view} title={current?.name ?? ""} back={BACK}>
         <div className="drill">
           {!settings ? (
-            <Loading />
+            loading
           ) : !current ? (
             <Section>
               <div className="empty">This template no longer exists.</div>
@@ -162,7 +189,7 @@ export function Templates({ path }: { path: string }) {
   if (!settings)
     return (
       <Page key={view} title="Templates" icon={mdiBookOpenPageVariantOutline}>
-        <Loading />
+        {loading}
       </Page>
     );
 

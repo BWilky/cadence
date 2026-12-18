@@ -45,7 +45,7 @@ export function useUnsavedGuard(unsaved: boolean, name: string): { dialog: React
 
   const ask = (run: () => void | Promise<unknown>) => {
     if (unsaved) setAsking({ to: null, run });
-    else run();
+    else void Promise.resolve(run()).catch(() => {}); // a failure has already been said by `run`'s caller
   };
 
   const dialog = (
@@ -72,7 +72,13 @@ export function useUnsavedGuard(unsaved: boolean, name: string): { dialog: React
                 Promise.resolve(a.run()).catch(() => {
                   allow.current = false; // it failed and the editor is still here: leaving asks again
                 });
-              } else if (a.to != null) leave(a.to);
+              } else if (a.to != null) {
+                // Replace the entry the blocked press made (or went back to), which the router had put back to this
+                // page's address: the history then reads as if the press had gone straight through, and the
+                // replace still raises the hashchange that moves the router.
+                setLeaveBlocker(null);
+                location.replace("#/" + a.to);
+              }
             }}
           >
             Discard

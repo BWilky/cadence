@@ -25,7 +25,7 @@ export function TemplateEditor(props: { template: Template; scenes: CadenceScene
     try {
       const sorted = t.presence ? { ...t.presence, timeouts: [...t.presence.timeouts].sort((a, b) => a.start.localeCompare(b.start)) } : t.presence;
       // The draft becomes what was stored: the server fills in defaults, and the draft would otherwise still look unsaved.
-      setT(await api.put<Template>(`api/templates/${t.id}`, { ...t, presence: sorted }));
+      setT(await api.put<Template>(`api/templates/${encodeURIComponent(t.id)}`, { ...t, presence: sorted }));
       await props.onSaved();
       toast("Template saved");
     } catch (e) {
@@ -45,7 +45,7 @@ export function TemplateEditor(props: { template: Template; scenes: CadenceScene
   };
   const remove = async () => {
     try {
-      await api.del(`api/templates/${t.id}`);
+      await api.del(`api/templates/${encodeURIComponent(t.id)}`);
       guard.leave("templates");
       props.onDeleted();
     } catch (e) {
