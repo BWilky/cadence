@@ -172,6 +172,11 @@ class Engine:
 
         # Runtime state (persisted lightly so a restart doesn't re-fire the current chapter)
         rt = store.get(KIND_RUNTIME, "state") or {}
+        # The building's time zone and position, as Home Assistant last gave them. The first tick after a start runs
+        # before Home Assistant answers: with these the clock and the sun are the building's from the start. Read in
+        # UTC, that tick saw another chapter or another day, and let go of a manual hold.
+        self._place: dict | None = None
+        self._restore_place(rt.get("place"))
         self.applied: dict | None = rt.get("applied")  # {date, chapter_id, variant_key, at}
         self.hold = ManualHold(**rt.get("hold", {})) if rt.get("hold") else ManualHold()
         self.auto_override: str = rt.get("auto_override", "none")
@@ -207,8 +212,8 @@ class Engine:
         # The day journal: today's events for the activity timeline, and what the engine last saw.
         self.journal = Journal.load(store.get(KIND_RUNTIME, "journal"))
         self._journal_saved = self.journal.dump()
-        # Nothing is recorded until Home Assistant has said which timezone the building is in: until then the
-        # clock reads UTC, and a tick would roll the journal to the wrong day and mark the wrong chapter.
+        # Nothing is recorded until Home Assistant has connected. On a first start the clock reads UTC until then (no
+        # `place` is saved yet), and a tick would roll the journal to the wrong day and mark the wrong chapter.
         self._journal_live = False
         self._journal_failed: str | None = None  # why the journal last failed, logged once
         self._journal_failed_now = False  # it failed during the tick under way
@@ -261,6 +266,20 @@ class Engine:
     def wake(self) -> None:
         self._wake.set()
 
+    def _restore_place(self, place: Any) -> None:
+        """The clock and the sun from the saved time zone and position. One that does not read is left out: the
+        clock is UTC until Home Assistant connects, as on a first start."""
+        try:
+            tzname = place["time_zone"]
+            tz = ZoneInfo(tzname)
+            lat, lon = place.get("latitude"), place.get("longitude")
+            sun = None
+            if lat is not None and lon is not None:
+                sun = Sun(float(lat), float(lon), tzname, float(place.get("elevation") or 0))
+        except Exception:  # noqa: BLE001 — nothing saved yet, or not what was saved: Home Assistant will say
+            return
+        self.tz, self.sun, self._place = tz, sun, dict(place)
+
     def _persist_runtime(self) -> None:
         self.store.put(
             KIND_RUNTIME,
@@ -278,6 +297,7 @@ class Engine:
                 "transition": self.transition,
                 "lamps": self.lamps.dump(),
                 "sky": self.sky.dump(),
+                "place": self._place,
             },
         )
         self._sky_saved = self.sky.dump()
@@ -715,6 +735,10 @@ class Engine:
             lat, lon = cfg.get("latitude"), cfg.get("longitude")
             if lat is not None and lon is not None:
                 self.sun = Sun(float(lat), float(lon), tzname, float(cfg.get("elevation") or 0))
+            place = {"time_zone": str(self.tz), "latitude": lat, "longitude": lon, "elevation": cfg.get("elevation")}
+            if place != self._place:  # kept for the next start, whose first tick runs before this
+                self._place = place
+                self._persist_runtime()
             if self.primary:  # one connection for the whole site: said once
                 self._log("info", "system", f"Connected to Home Assistant ({tzname}, {lat}, {lon})")
         elif self.primary:
@@ -1742,10 +1766,13 @@ class Engine:
         chapter_changed = current is not None and (
             applied_key != current.chapter_id or applied_date != (add_days(day, -1) if carried else day).isoformat()
         )
+        # (Not on a first start, before Home Assistant has ever said where the building is: the clock is UTC then,
+        # and the chapter it names is not the building's.)
+        hold_over = chapter_changed and self._place is not None
         if self.hold.active and (
-            chapter_changed or (self.hold.until and now >= datetime.fromisoformat(self.hold.until) and s.hold_mode == "timeout")
+            hold_over or (self.hold.until and now >= datetime.fromisoformat(self.hold.until) and s.hold_mode == "timeout")
         ):
-            if chapter_changed:
+            if hold_over:
                 self.release_hold("released at chapter change", "chapter")
             else:
                 self.release_hold("timeout elapsed", "timeout")

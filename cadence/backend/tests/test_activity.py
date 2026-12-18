@@ -694,6 +694,47 @@ async def test_a_restart_within_a_chapter_records_one_state_event(engine, fake_h
     assert [e["type"] for e in again.last_status.events] == ["state", "state"]
 
 
+@pytest.mark.parametrize(
+    ("held", "restart"),
+    [
+        ((14, 0), (15, 13)),  # 22:13 UTC: another chapter of the same day
+        ((17, 5), (18, 0)),  # 01:00 UTC: already tomorrow in UTC
+    ],
+)
+async def test_a_restart_keeps_a_manual_hold(engine, fake_ha, store, tmp_path, held, restart):
+    _configure(engine, fake_ha)
+    _freeze(engine, _at(held))
+    await engine.tick()
+    engine._begin_hold("switch.led_day_sunny turned off by hand")
+    hold = engine.hold.model_dump()
+    again = await _restart(fake_ha, store, tmp_path, _at(restart))  # the same chapter still runs on the building's clock
+    await again.tick()
+    assert again.hold.active and again.hold.model_dump() == hold
+    assert again.last_status.hold.active
+
+
+async def test_the_upgrade_from_a_version_that_did_not_save_the_place_keeps_a_manual_hold(engine, fake_ha, store, tmp_path):
+    _configure(engine, fake_ha)
+    _freeze(engine, _at((14, 0)))
+    await engine.tick()
+    engine._begin_hold("switch.led_day_sunny turned off by hand")
+    rt = store.get(KIND_RUNTIME, "state")
+    del rt["place"]  # as 0.15.0 and earlier saved it: this start reads the clock in UTC until Home Assistant connects
+    store.put(KIND_RUNTIME, "state", rt)
+    again = await _restart(fake_ha, store, tmp_path, _at((15, 13)))
+    await again.tick()
+    assert again.hold.active and store.get(KIND_RUNTIME, "state")["place"]["time_zone"] == "America/Vancouver"
+
+
+async def test_the_clock_is_the_buildings_from_the_start_after_a_restart(engine, fake_ha, store, tmp_path):
+    assert str(engine.tz) == "America/Vancouver" and engine.sun is not None
+    fake_ha.connected.clear()
+    again = Engine(fake_ha, store, Options(dry_run=False, data_dir=tmp_path), lambda e: None)  # Home Assistant has not answered
+    assert str(again.tz) == "America/Vancouver"
+    day = _at((12, 0)).date()
+    assert again.sun is not None and again.sun.event(day, "sunset") == engine.sun.event(day, "sunset")  # sun-timed chapters too
+
+
 async def test_a_swap_to_a_copy_with_the_same_chapter_ids_records_the_renamed_chapter(engine, fake_ha):
     _configure(engine, fake_ha)
     t = Template(**engine.store.get(KIND_TEMPLATE, "standard_day"))

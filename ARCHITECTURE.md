@@ -220,6 +220,7 @@ The kinds of document, and what each holds:
 | `transition` | A slow fade under way: `since`, `until`, `what`, `label`. |
 | `lamps` | The lamps' targets, those changed by hand, and a fade's plan. |
 | `sky` | The light level tracker's state. |
+| `place` | The building's `time_zone`, `latitude`, `longitude` and `elevation`, as Home Assistant last gave them. Read at start, so the clock and the sun are the building's before Home Assistant has connected. |
 
 Keys for the Away template's chapters carry an `away:` prefix (`Engine._ck`), so a chapter that shares an id with one on the day's template does not start with it. `triggered`, `released` and `music_failed` are pruned to today and yesterday.
 
@@ -284,7 +285,7 @@ The loop belongs to the site (`Site._run`). Each pass ticks every engine in turn
 
 `_on_state` is the single state-change listener. It decides whether the entity matters: a lamp in a group, a mirrored lamp scene, a keypad LED, a presence or Away sensor, the lux, motion, asleep or auto entity, `sun.sun`, a sensor a rule or chapter reads.
 
-`_on_connection` runs on every connect and disconnect. On connect it takes the building's time zone and position from Home Assistant, builds the `Sun`, lets the journal record and resumes a lamp fade. Only the primary engine rewrites the mirrored lamp scenes and writes the "Connected to" and "Lost connection to Home Assistant" lines (and the light sensor's offline and back lines). Until the first connect the engine's clock is UTC.
+`_on_connection` runs on every connect and disconnect. On connect it takes the building's time zone and position from Home Assistant, builds the `Sun`, lets the journal record and resumes a lamp fade. Only the primary engine rewrites the mirrored lamp scenes and writes the "Connected to" and "Lost connection to Home Assistant" lines (and the light sensor's offline and back lines). It saves the time zone and position in the runtime record (`place`) when they differ from what is saved, and `Engine.__init__` reads them back (`_restore_place`), so after a restart the clock and the sun are right from the first tick. Only on a first start, with nothing saved, is the engine's clock UTC until the first connect.
 
 ### 8.2 One tick
 
@@ -445,13 +446,13 @@ Two different records.
 - **The activity log** (`Engine._log`, `Store.log`) is a line of text with a level, a kind and optional detail. It is stored in the `log` table and pushed to the web UI. It is what the Activity page shows.
 - **The day journal** (`journal.py`, `Engine._event`) is today's list of typed events for the dashboard cards' timeline: `chapter`, `variant`, `template`, `auto`, `hold`, `hold_released`, `lights_on`, `fading_off`, `empty`, `away`, `sensor`, `music_failed`, `applied`, `chapter_hold_released`, `state`. Each is stamped with the *band* the building is in from then on (`lit`, `hold`, `off`, `empty`, `fading`, `away`). It keeps at most 60 events and counts the rest as dropped. `marks` holds what the journal last saw, so a restart compares with it.
 
-The journal records nothing until Home Assistant has connected, because until then the clock is UTC.
+The journal records nothing until Home Assistant has connected (`_journal_live`). On a first start the clock is UTC until then; after a restart it is the building's from the saved `place`, and the journal still waits for the connection.
 
 ### 8.14 Template runs
 
 A *run* is one time a template's own chapters came on while Cadence was driving. `Engine._note_run`, called in `Engine.tick` right after the journal's step, notes it. Each run is a `TemplateRun` (`models.py`): `date` (the day whose chapters these were, `YYYY-MM-DD`), `at` (ISO, when Cadence first saw it), `via` (`default`, `rule`, `chosen` or `away`), `why` (for a rule, its name and what matched) and `rule_id`. `Engine.template_runs` maps a template id to its runs, newest first, at most `RUNS_KEPT` (20); `_add_run` writes the document, `_load_runs` reads it at start and drops any entry that does not read, and `forget_runs` removes a template's runs when it is deleted.
 
-A run needs all of these on the tick: Home Assistant has connected (`_journal_live`, because the clock is UTC until then), auto mode is on, there is a current chapter that is not carried over from yesterday, and a live template with an id. Dry run counts. `via` comes from `_decide` (`default`, `rule`, or `custom` for a choice for the day, stored as `chosen`), or is `away` while the Away look is on. The day's own chapters and a day that runs nothing record nothing.
+A run needs all of these on the tick: Home Assistant has connected (`_journal_live`; on a first start the clock is UTC until then), auto mode is on, there is a current chapter that is not carried over from yesterday, and a live template with an id. Dry run counts. `via` comes from `_decide` (`default`, `rule`, or `custom` for a choice for the day, stored as `chosen`), or is `away` while the Away look is on. The day's own chapters and a day that runs nothing record nothing.
 
 A template chosen "from the next chapter" is recorded when that chapter starts, not when the choice is made: `_note_run` returns early while the change waits (its `waits` argument on the tick that takes the change, worked out from the swap as Away left it, and `applied["deferred"]` after). A run is not added when the template's newest run has the same `date` and `via`, so a restart or a second tick adds nothing; only the newest run is compared.
 
@@ -638,6 +639,7 @@ So two things in this repository are a contract with code that is not in it: the
 |---|---|
 | The look that is on, so it is not sent again. | `applied` |
 | A manual hold. | `hold` |
+| The building's time zone and position, so the first tick reads the building's clock. | `place` |
 | Conditional starts and hold releases. | `triggered`, `released` |
 | Empty / in use / fading off, with the fade-off's snapshot. | `presence` |
 | Where the away period stands. | `away` |
@@ -653,7 +655,7 @@ So two things in this repository are a contract with code that is not in it: the
 | Keypad LED expectations and the active LEDs. | Rebuilt at the next apply. |
 | The motion memory. | Read again from the sensor's last change. |
 
-The first tick after a start runs before Home Assistant has connected. It sends nothing (`can_apply` needs the connection), and the sky tracker is not fed.
+The first tick after a start runs before Home Assistant has connected. It sends nothing (`can_apply` needs the connection), and the sky tracker is not fed. It does step what the engine remembers (a manual hold, conditional starts, chapter holds, Away), so its clock has to be the building's: that is what the saved `place` is for. Before 0.15.1 that tick read the clock in UTC, saw another chapter or another day, and released a manual hold. On a first start, or the first start after an upgrade from 0.15.0 or earlier, nothing is saved and the clock is UTC until the connection; a chapter boundary does not release a hold on that tick (`self._place is None`).
 
 ## 17. Rules the code keeps
 
@@ -728,7 +730,7 @@ Found while writing this file, and true of 0.14.0. None is fixed yet.
 - **Deleting a Cadence Scene checks templates only.** A detached day's own chapters may still name it. The missing scene is then skipped when the look is applied.
 - **Storylines can only be added by writing a `storyline` document.** The app has no page for it yet. The documents are read at start, so a new one needs a restart. One that does not validate, or is stored under a key that is not its id, is not used and is named in the activity log.
 - **The Planner does not refresh from the WebSocket.** A day changed from a card or another browser shows after the next fetch.
-- **For about two seconds after a start, the status can name the wrong chapter**, because the clock is UTC until Home Assistant connects. Nothing is sent.
+- **For about two seconds after a first start, the status can name the wrong chapter**, because the clock is UTC until Home Assistant connects. Nothing is sent. A restart reads the saved time zone and is right from the start.
 - **The web UI loads its fonts from Google Fonts** (`index.html`).
 - **`frontend/package.json` carries its own version number**, which nothing reads.
 
