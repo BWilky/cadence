@@ -75,6 +75,9 @@ export function Templates({ path }: { path: string }) {
   };
   const rules = settings?.rules ?? [];
   const fail = (e: Error) => toast(e.message, true);
+  // Each view gets its own Page, so its scrolling body starts at the top rather than where the last view left it.
+  // The data lives here, above Page, and survives the change.
+  const view = "v:" + path;
 
   // ---------------------------------------------------------------- a rule's page
   if (path.startsWith("rule/")) {
@@ -82,7 +85,7 @@ export function Templates({ path }: { path: string }) {
     const rule = rules.find((r) => r.id === id);
     const index = rule ? rules.indexOf(rule) : -1;
     return (
-      <Page title={rule?.name ?? ""} back={BACK}>
+      <Page key={view} title={rule?.name ?? ""} back={BACK}>
         <div className="drill">
           {!settings ? (
             <Loading />
@@ -122,7 +125,7 @@ export function Templates({ path }: { path: string }) {
     const id = decodeId(path);
     const current = list.find((t) => t.id === id);
     return (
-      <Page title={current?.name ?? ""} back={BACK}>
+      <Page key={view} title={current?.name ?? ""} back={BACK}>
         <div className="drill">
           {!settings ? (
             <Loading />
@@ -153,7 +156,7 @@ export function Templates({ path }: { path: string }) {
   // ---------------------------------------------------------------- the two tables
   if (!settings)
     return (
-      <Page title="Templates" icon={mdiBookOpenPageVariantOutline}>
+      <Page key={view} title="Templates" icon={mdiBookOpenPageVariantOutline}>
         <Loading />
       </Page>
     );
@@ -207,7 +210,7 @@ export function Templates({ path }: { path: string }) {
   };
 
   return (
-    <Page title="Templates" icon={mdiBookOpenPageVariantOutline}>
+    <Page key={view} title="Templates" icon={mdiBookOpenPageVariantOutline}>
       <Section
         icon={mdiBookOpenPageVariantOutline}
         title="Templates"
