@@ -3,6 +3,7 @@ import { useState } from "react";
 import { addDays, api, todayISO } from "../api";
 import type { RuleCondition, RuleConditionKind, Template, TemplateRule } from "../types";
 import { SensorRef } from "./SensorRef";
+import { useUnsavedGuard } from "./unsaved";
 import { Btn, Chip, Confirm, EntityPicker, Field, IconBtn, NumberInput, Section, Segmented, Toggle, toast } from "./ui";
 
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
@@ -57,6 +58,7 @@ export function RuleEditor(props: {
   const [saving, setSaving] = useState(false);
   const [preview, setPreview] = useState<{ matches: { date: string; why: string; day_of: boolean }[]; live: boolean } | null>(null);
   const dirty = JSON.stringify(r) !== JSON.stringify(props.rule);
+  const guard = useUnsavedGuard(dirty, props.rule.name);
   const live = r.conditions.some((c) => c.kind === "entity" || c.kind === "numeric");
 
   const save = async () => {
@@ -83,6 +85,7 @@ export function RuleEditor(props: {
 
   return (
     <div className="flex flex-col gap-3.5">
+      {guard.dialog}
       <Section>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="min-w-0 flex-1">
@@ -94,7 +97,11 @@ export function RuleEditor(props: {
             </span>
             <IconBtn icon={mdiArrowUp} size="xs" label="Check earlier (higher priority)" disabled={props.index === 0} onClick={() => props.onMove(-1).catch((e) => toast(e.message, true))} />
             <IconBtn icon={mdiArrowDown} size="xs" label="Check later (lower priority)" disabled={props.index >= props.total - 1} onClick={() => props.onMove(1).catch((e) => toast(e.message, true))} />
-            <Confirm text="Delete this rule?" icon={mdiTrashCanOutline} sm onYes={() => props.onDelete().catch((e) => toast(e.message, true))}>
+            <Confirm text="Delete this rule?" icon={mdiTrashCanOutline} sm onYes={() => {
+                // Leave first: once the rule is gone from the settings this page would say it no longer exists.
+                guard.leave("templates");
+                props.onDelete().catch((e) => toast(e.message, true));
+              }}>
               Delete
             </Confirm>
           </div>

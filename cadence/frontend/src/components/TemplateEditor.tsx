@@ -5,6 +5,7 @@ import type { CadenceScene, Chapter, Settings, Template } from "../types";
 import { ChapterEditor } from "./ChapterEditor";
 import { PresenceEditor, presenceProblem } from "./Presence";
 import { defaultStart } from "./StartEditor";
+import { useUnsavedGuard } from "./unsaved";
 import { Btn, COLORS, Chip, ColorPicker, Confirm, DropMenu, Fold, Icon, IconBtn, Section, toast } from "./ui";
 
 export function TemplateEditor(props: { template: Template; scenes: CadenceScene[]; settings: Settings; isDefault: boolean; onSaved: () => Promise<void>; onDuplicate: () => void; onDeleted: () => void }) {
@@ -12,6 +13,7 @@ export function TemplateEditor(props: { template: Template; scenes: CadenceScene
   const [open, setOpen] = useState<string | null>(props.template.chapters[0]?.id ?? null);
   const dirty = JSON.stringify(t) !== JSON.stringify(props.template);
   const [saving, setSaving] = useState(false);
+  const guard = useUnsavedGuard(dirty, props.template.name);
 
   const save = async () => {
     const problem = presenceProblem(t.presence);
@@ -44,6 +46,7 @@ export function TemplateEditor(props: { template: Template; scenes: CadenceScene
   const remove = async () => {
     try {
       await api.del(`api/templates/${t.id}`);
+      guard.leave("templates");
       props.onDeleted();
     } catch (e) {
       toast((e as Error).message, true);
@@ -80,6 +83,7 @@ export function TemplateEditor(props: { template: Template; scenes: CadenceScene
 
   return (
     <div className="flex flex-col gap-3.5">
+      {guard.dialog}
       <Section>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="min-w-0 flex-1">

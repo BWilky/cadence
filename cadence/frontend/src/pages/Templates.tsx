@@ -103,8 +103,7 @@ export function Templates({ path }: { path: string }) {
               total={settings.rules.length}
               onSave={(r) => saveRules(settings.rules.map((x) => (x.id === r.id ? r : x)))}
               onDelete={async () => {
-                await saveRules(settings.rules.filter((x) => x.id !== rule.id));
-                navigate("templates");
+                await saveRules(settings.rules.filter((x) => x.id !== rule.id)); // the editor has already left
               }}
               onMove={async (dir) => {
                 const arr = [...settings.rules];
@@ -142,10 +141,7 @@ export function Templates({ path }: { path: string }) {
               isDefault={settings.default_template_id === current.id}
               onSaved={reload}
               onDuplicate={() => duplicate(current).catch(fail)}
-              onDeleted={() => {
-                navigate("templates");
-                reload().catch(fail);
-              }}
+              onDeleted={() => reload().catch(fail)}
             />
           )}
         </div>

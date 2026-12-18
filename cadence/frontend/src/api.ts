@@ -146,6 +146,17 @@ export function navigate(to: string): void {
   location.hash = "#/" + to.replace(/^\//, "");
 }
 
+let leaveBlocker: ((to: string) => boolean) | null = null;
+
+/**
+ * While set, a change of route asks this first: it gets the route being gone to and returns true to stop it.
+ * It lives in the router because that is the one place every way out passes through (links, the navigation,
+ * `navigate()`, the browser's back button), and its listener is registered before any page mounts.
+ */
+export function setLeaveBlocker(fn: ((to: string) => boolean) | null): void {
+  leaveBlocker = fn;
+}
+
 /** Simple hash router: "#/planner", "#/templates/<id>", "#/log?x=1". */
 export function useHashRoute(): { route: string; query: URLSearchParams; navigate: (to: string) => void } {
   const parse = () => {
@@ -155,7 +166,15 @@ export function useHashRoute(): { route: string; query: URLSearchParams; navigat
   };
   const [state, setState] = useState(parse);
   useEffect(() => {
-    const on = () => setState(parse());
+    const on = (e: HashChangeEvent) => {
+      const next = parse();
+      if (leaveBlocker?.(next.route)) {
+        // Put the old address back; replaceState does not raise another hashchange.
+        history.replaceState(null, "", e.oldURL);
+        return;
+      }
+      setState(next);
+    };
     window.addEventListener("hashchange", on);
     return () => window.removeEventListener("hashchange", on);
   }, []);
