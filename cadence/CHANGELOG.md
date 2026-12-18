@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.15.1
+
+- **A restart no longer lets go of a manual hold.** When Cadence restarted or was updated in the
+  afternoon or evening, a hold that someone had started by changing the lights by hand was released,
+  and Cadence went back to changing the lights at the next change of look. The hold now lasts until
+  its own end, as it does without a restart.
+- Cadence now remembers the building's time zone and position, so it reads the right time from the
+  moment it starts and not only once Home Assistant has answered. The first start after this update
+  has nothing remembered yet; a hold is kept through that one too.
+
 ## 0.15.0
 
 - **Two tables on the Templates page.** Templates and rules each have a table now, with a **⋮** menu
