@@ -75,9 +75,10 @@ export function useUnsavedGuard(unsaved: boolean, name: string): { dialog: React
               } else if (a.to != null) {
                 // Replace the entry the blocked press made (or went back to), which the router had put back to this
                 // page's address: the history then reads as if the press had gone straight through, and the
-                // replace still raises the hashchange that moves the router.
+                // replace still raises the hashchange that moves the router. The address is spelled out because the
+                // page has a base address that a bare fragment would resolve against, which could reload the page.
                 setLeaveBlocker(null);
-                location.replace("#/" + a.to);
+                location.replace(location.href.split("#")[0] + "#/" + a.to);
               }
             }}
           >
