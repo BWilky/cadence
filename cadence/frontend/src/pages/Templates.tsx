@@ -144,7 +144,12 @@ export function Templates({ path }: { path: string }) {
               settings={settings}
               isDefault={settings.default_template_id === current.id}
               onSaved={reload}
-              onDuplicate={() => duplicate(current).catch(fail)}
+              onDuplicate={() =>
+                duplicate(current).catch((e) => {
+                  fail(e);
+                  throw e; // the editor's guard needs to know it failed
+                })
+              }
               onDeleted={() => reload().catch(fail)}
             />
           )}

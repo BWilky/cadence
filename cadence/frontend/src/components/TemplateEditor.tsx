@@ -8,7 +8,7 @@ import { defaultStart } from "./StartEditor";
 import { useUnsavedGuard } from "./unsaved";
 import { Btn, COLORS, Chip, ColorPicker, Confirm, DropMenu, Fold, Icon, IconBtn, Section, toast } from "./ui";
 
-export function TemplateEditor(props: { template: Template; scenes: CadenceScene[]; settings: Settings; isDefault: boolean; onSaved: () => Promise<void>; onDuplicate: () => void; onDeleted: () => void }) {
+export function TemplateEditor(props: { template: Template; scenes: CadenceScene[]; settings: Settings; isDefault: boolean; onSaved: () => Promise<void>; onDuplicate: () => Promise<void>; onDeleted: () => void }) {
   const [t, setT] = useState<Template>(props.template);
   const [open, setOpen] = useState<string | null>(props.template.chapters[0]?.id ?? null);
   const dirty = JSON.stringify(t) !== JSON.stringify(props.template);
@@ -99,7 +99,7 @@ export function TemplateEditor(props: { template: Template; scenes: CadenceScene
                 default
               </Chip>
             )}
-            <Btn sm variant="ghost" icon={mdiContentCopy} onClick={props.onDuplicate}>
+            <Btn sm variant="ghost" icon={mdiContentCopy} onClick={() => guard.ask(props.onDuplicate)}>
               Duplicate
             </Btn>
             {!props.isDefault ? (

@@ -1,23 +1,34 @@
 import { mdiTrashCanOutline } from "@mdi/js";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { setLeaveBlocker } from "../api";
 import { Btn, Dialog } from "./ui";
 
-/** While `unsaved`, a change of route asks first. `leave(to)` goes without asking (after a delete). */
-export function useUnsavedGuard(unsaved: boolean, name: string): { dialog: React.ReactNode; leave: (to: string) => void } {
-  const [asking, setAsking] = useState<string | null>(null); // the route the press was going to
+/**
+ * While `unsaved`, a change of route asks first. `leave(to)` goes without asking (after a delete).
+ * `ask(run)` is for a button that acts before it navigates (Duplicate): with unsaved edits `run` waits for "Discard",
+ * so "Keep editing" really cancels. `run` should return its promise and is expected to navigate when it succeeds:
+ * that one route change goes through unasked, and if `run` fails the guard is back on.
+ */
+export function useUnsavedGuard(unsaved: boolean, name: string): { dialog: React.ReactNode; leave: (to: string) => void; ask: (run: () => void | Promise<unknown>) => void } {
+  const [asking, setAsking] = useState<{ to: string | null; run?: () => void | Promise<unknown> } | null>(null); // the route the press was going to, or the action waiting
+  const allow = useRef(false); // set by a chosen "Discard" on an action: its own route change is let through once
 
   useEffect(() => {
     if (!unsaved) return;
     // A second change of route while the dialog is open just moves where "Discard" goes.
     const block = (to: string) => {
-      setAsking(to);
+      if (allow.current) {
+        allow.current = false;
+        return false;
+      }
+      setAsking({ to });
       return true;
     };
     const unload = (e: BeforeUnloadEvent) => {
       e.preventDefault();
       e.returnValue = "";
     };
+    allow.current = false;
     setLeaveBlocker(block);
     window.addEventListener("beforeunload", unload);
     return () => {
@@ -30,6 +41,11 @@ export function useUnsavedGuard(unsaved: boolean, name: string): { dialog: React
   const leave = (to: string) => {
     setLeaveBlocker(null);
     location.hash = "#/" + to;
+  };
+
+  const ask = (run: () => void | Promise<unknown>) => {
+    if (unsaved) setAsking({ to: null, run });
+    else run();
   };
 
   const dialog = (
@@ -48,9 +64,15 @@ export function useUnsavedGuard(unsaved: boolean, name: string): { dialog: React
           <Btn
             variant="danger"
             onClick={() => {
-              const to = asking;
+              const a = asking;
               setAsking(null);
-              if (to != null) leave(to);
+              if (!a) return;
+              if (a.run) {
+                allow.current = true;
+                Promise.resolve(a.run()).catch(() => {
+                  allow.current = false; // it failed and the editor is still here: leaving asks again
+                });
+              } else if (a.to != null) leave(a.to);
             }}
           >
             Discard
@@ -61,5 +83,5 @@ export function useUnsavedGuard(unsaved: boolean, name: string): { dialog: React
       <p className="help">The changes are not saved.</p>
     </Dialog>
   );
-  return { dialog, leave };
+  return { dialog, leave, ask };
 }
