@@ -21,6 +21,7 @@ from ..models import (
     Storyline,
     Template,
     TemplateRule,
+    TemplateRun,
 )
 from ..seed import available_seeds, load_seed
 from ..storylines import MAIN, StorylineConflict, scoped, storyline_ids
@@ -252,7 +253,14 @@ def build_router(host: Engine | Site) -> APIRouter:
             raise HTTPException(409, "template is used by rule(s): " + ", ".join(used))
         if s.away.template_id == template_id:
             raise HTTPException(409, "template is used by Away mode (Settings → Away mode)")
-        return {"deleted": engine.store.delete(KIND_TEMPLATE, template_id)}
+        deleted = engine.store.delete(KIND_TEMPLATE, template_id)
+        if deleted:
+            engine.forget_runs(template_id)
+        return {"deleted": deleted}
+
+    @r.get("/template-runs")
+    async def template_runs(engine: Engine = Depends(pick)) -> dict[str, list[TemplateRun]]:
+        return engine.template_runs
 
     # ---------------------------------------------------------------- away mode
     @r.get("/away")

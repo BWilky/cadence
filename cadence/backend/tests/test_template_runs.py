@@ -4,14 +4,20 @@ from __future__ import annotations
 
 from datetime import datetime
 
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from cadence.api import routes
+from cadence.config import Options
 from cadence.engine.engine import KIND_PLAN, KIND_TEMPLATE
-from cadence.models import Chapter, ChapterStart, DayPlan, Template, Variant
+from cadence.engine.site import Site
+from cadence.models import Chapter, ChapterStart, DayPlan, Template, TemplateRun, Variant
 from cadence.seed import load_seed
 
 from .conftest import make_engine
 from .test_away import SENSOR as AWAY_SENSOR
 from .test_away import _setup as _away_setup
-from .test_engine import TZ, _configure, _events, _freeze, _rules_setup
+from .test_engine import TZ, _configure, _events, _freeze, _rules_setup, _security_template
 from .test_presence import _setup as _presence_setup
 from .test_storylines import _storyline
 from .test_template_command import _swap, _templates
@@ -245,3 +251,54 @@ async def test_forget_runs(engine, fake_ha, store, tmp_path):
     engine.forget_runs("standard_day")
     again = make_engine(store, fake_ha, tmp_path)
     assert "standard_day" not in engine.template_runs and "standard_day" not in again.template_runs
+
+
+def _client(engine) -> TestClient:
+    app = FastAPI()
+    app.include_router(routes.build_router(engine))
+    return TestClient(app)
+
+
+async def test_the_api_returns_the_runs(engine, fake_ha):
+    _configure(engine, fake_ha)
+    _freeze(engine, at(9))
+    await engine.tick()
+    r = _client(engine).get("/api/template-runs")
+    assert r.status_code == 200
+    assert r.json() == engine.template_runs
+    assert set(r.json()["standard_day"][0]) == {"date", "at", "via", "why", "rule_id"}
+
+
+async def test_the_api_returns_a_storylines_own_runs(store, fake_ha, tmp_path):
+    load_seed(store, "starter")
+    _storyline(store, fake_ha, tmp_path)
+    site = Site(fake_ha, store, Options(dry_run=False, data_dir=tmp_path), lambda e: None)  # type: ignore[arg-type]
+    for eng in site.engines.values():
+        eng._on_connection(True)
+        _freeze(eng, at(9))
+    _configure(site.main, fake_ha)
+    for eng in site.engines.values():
+        await eng.tick()
+    app = FastAPI()
+    app.include_router(routes.build_router(site))
+    c = TestClient(app)
+    assert c.get("/api/template-runs", params={"storyline": "exterior"}).json().keys() == {"x_day"}
+    assert "x_day" not in c.get("/api/template-runs").json()
+    assert c.get("/api/template-runs", params={"storyline": "nowhere"}).status_code == 404
+
+
+def test_deleting_a_template_forgets_its_runs(engine):
+    _security_template(engine, "spare", "Spare")
+    engine._add_run("spare", TemplateRun(date=D, at=at(9).isoformat(), via="chosen"))
+    c = _client(engine)
+    assert "spare" in c.get("/api/template-runs").json()
+    r = c.delete("/api/templates/spare")
+    assert r.status_code == 200 and r.json() == {"deleted": True}
+    assert "spare" not in c.get("/api/template-runs").json()
+
+
+def test_a_refused_delete_keeps_the_runs(engine):
+    engine._add_run("standard_day", TemplateRun(date=D, at=at(9).isoformat(), via="default"))
+    c = _client(engine)
+    assert c.delete("/api/templates/standard_day").status_code == 409
+    assert "standard_day" in c.get("/api/template-runs").json()
