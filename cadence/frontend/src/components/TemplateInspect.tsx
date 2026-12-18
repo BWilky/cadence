@@ -4,9 +4,9 @@ import type { Settings, Template, TemplateRun } from "../types";
 import { Btn, Dialog } from "./ui";
 
 /** A template at a glance, read only: when it last ran and what picked it, what uses it, and its chapters. */
-export function TemplateInspect(props: { template: Template; runs: TemplateRun[]; settings: Settings; onClose: () => void; onEdit: () => void }) {
+export function TemplateInspect(props: { template: Template; runs: TemplateRun[] | null; settings: Settings; onClose: () => void; onEdit: () => void }) {
   const { template: t, runs, settings } = props;
-  const last = runs[0];
+  const last = runs?.[0];
   const users: string[] = [
     ...(settings.default_template_id === t.id ? ["Default template for days no rule takes"] : []),
     ...(settings.away.template_id === t.id ? ["Away mode"] : []),
@@ -30,9 +30,9 @@ export function TemplateInspect(props: { template: Template; runs: TemplateRun[]
       <div className="inspect">
         <section>
           <div className="label">Last ran</div>
-          <div>{last ? `${describeRunWhen(last, "always")} · ${describeVia(last)}` : "Not yet, since Cadence 0.15.0 began keeping track."}</div>
+          <div>{!runs ? "Could not be loaded." : last ? `${describeRunWhen(last, "always")} · ${describeVia(last)}` : "Not yet, since Cadence 0.15.0 began keeping track."}</div>
         </section>
-        {runs.length ? (
+        {runs?.length ? (
           <section>
             <div className="label">Recent runs</div>
             {runs.slice(0, 10).map((r, i) => (
