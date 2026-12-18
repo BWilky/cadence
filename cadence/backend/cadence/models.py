@@ -501,6 +501,16 @@ class TemplateDecision(BaseModel):
     matched: list[str] = Field(default_factory=list)  # every rule that matched at the time (conflicts)
 
 
+class TemplateRun(BaseModel):
+    """One time a template ran: one of its own chapters became the current chapter while Cadence was driving."""
+
+    date: str  # YYYY-MM-DD, the day whose chapters these were
+    at: str  # ISO datetime Cadence first saw it running
+    via: Literal["default", "rule", "chosen", "away"]  # what picked the template
+    why: str = ""  # for a rule: its name and what matched
+    rule_id: str | None = None
+
+
 # ----------------------------------------------------------------------------- planning
 
 

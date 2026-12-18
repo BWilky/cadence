@@ -47,6 +47,7 @@ from ..models import (
     Template,
     TemplateDecision,
     TemplateRule,
+    TemplateRun,
     Variant,
     VariantCondition,
 )
@@ -86,6 +87,7 @@ KIND_LAMP_SCENE = "lamp_scene"
 KIND_AWAY = "away"  # away periods, one document each
 MAX_AWAY_DAYS = 366
 AWAY_EXIT_GRACE_S = 300.0  # "go to away lights now": the least time the sensors are ignored while people walk out
+RUNS_KEPT = 20  # runs remembered for each template, newest first
 MAX_MUSIC_ERROR = 200  # characters of a refused music action's error kept for the status entity
 MIRROR_WAIT_S = 5.0  # how long a lamp route waits for Home Assistant's scenes to be written before it answers
 
@@ -210,6 +212,9 @@ class Engine:
         self._journal_live = False
         self._journal_failed: str | None = None  # why the journal last failed, logged once
         self._journal_failed_now = False  # it failed during the tick under way
+        # When each template ran and what picked it, for the Templates table. Entries that do not read are dropped.
+        self.template_runs: dict[str, list[dict]] = self._load_runs(store.get(KIND_RUNTIME, "template_runs"))
+        self._runs_failed: str | None = None  # why recording a run last failed, logged once
         self._first_tick = True  # the next tick that records is the first since start-up
         self._sensor_back: dict[str, datetime] = {}  # sensor -> when it came back, while the journal still has it down
         self._started_by: dict[str, str] = {}  # chapter id -> what started it this tick, for its `chapter` event
@@ -222,6 +227,7 @@ class Engine:
         self.calendar_cache: dict[str, tuple[float, list[dict]]] = {}
         self.publisher = Publisher(ha)
         self._swap: dict | None = None  # a template change waiting for the tick that carries it out
+        self._swap_waits = False  # the swap this tick takes effect from the next chapter, not yet
         self.running: set[str] | None = None  # the storylines the site built an engine for; None: not built by a site
         self.last_command: dict | None = None  # result of the latest cadence_command, mirrored on sensor.cadence_status
         self.show_request: dict | None = None  # last "show the card" request, mirrored on sensor.cadence_status
@@ -290,6 +296,75 @@ class Engine:
         if raw != self._journal_saved:
             self.store.put(KIND_RUNTIME, "journal", raw)
             self._journal_saved = raw
+
+    @staticmethod
+    def _load_runs(raw: Any) -> dict[str, list[dict]]:
+        """The stored runs, keeping only what reads as a list of runs: a broken entry is dropped, never raised."""
+        out: dict[str, list[dict]] = {}
+        if not isinstance(raw, dict):
+            return out
+        for tid, items in raw.items():
+            if not isinstance(items, list):
+                continue
+            runs = []
+            for item in items:
+                try:
+                    runs.append(TemplateRun(**item).model_dump())
+                except Exception:  # noqa: BLE001 — a bad entry is skipped
+                    continue
+            out[str(tid)] = runs[:RUNS_KEPT]
+        return out
+
+    def _save_runs(self) -> None:
+        self.store.put(KIND_RUNTIME, "template_runs", self.template_runs)
+
+    def _add_run(self, template_id: str, run: TemplateRun) -> None:
+        """Put `run` first among the template's runs, keep the newest few, and write the document."""
+        self.template_runs[template_id] = [run.model_dump(), *self.template_runs.get(template_id, [])][:RUNS_KEPT]
+        self._save_runs()
+
+    def forget_runs(self, template_id: str) -> None:
+        """Drop a template's runs, as when the template is deleted."""
+        if self.template_runs.pop(template_id, None) is not None:
+            self._save_runs()
+
+    def _note_run(
+        self,
+        day: date,
+        tmpl: Template | None,
+        current: ResolvedChapter | None,
+        carried: bool,
+        auto_active: bool,
+        now: datetime,
+        s: Settings,
+        plan: DayPlan | None,
+    ) -> None:
+        """Note that `tmpl` is running today, and what picked it: once per day and trigger. It runs when one of
+        the template's own chapters is current while Cadence drives. It reads nothing from Home Assistant and
+        never raises: the tick that calls it is driving real lights."""
+        if not (self._journal_live and auto_active and current is not None and not carried and tmpl is not None and tmpl.id):
+            return
+        try:
+            held = self.applied or {}
+            if self._swap_waits or (held.get("deferred") and held.get("chapter_id") == current.chapter_id and held.get("date") == day.isoformat()):
+                return  # a change "from the next chapter": the template is chosen, but its chapters have not come on
+            if self._away_look() is not None:
+                via, why, rule_id = "away", "", None
+            else:
+                d = self._decide(day, s, plan, details=False)
+                via = {"default": "default", "rule": "rule", "custom": "chosen"}.get(d["kind"])
+                if via is None:
+                    return  # the day's own chapters, or nothing runs: no template to record
+                why = d["reason"] if via == "rule" else ""
+                rule_id = d.get("rule_id")
+            seen = self.template_runs.get(tmpl.id)
+            if not (seen and seen[0]["date"] == day.isoformat() and seen[0]["via"] == via):
+                self._add_run(tmpl.id, TemplateRun(date=day.isoformat(), at=now.isoformat(), via=via, why=why, rule_id=rule_id))
+            self._runs_failed = None
+        except Exception as exc:  # noqa: BLE001 — the record must never stop the lights
+            if str(exc) != self._runs_failed:
+                self._runs_failed = str(exc)
+                self._log("warning", "runs", f"could not record the template run: {exc}")
 
     def _journal_broke(self, exc: Exception) -> None:
         """The journal failed: log it once, with the traceback, and let the building carry on. Call from an except."""
@@ -1470,6 +1545,7 @@ class Engine:
         now = self.now()
         day = now.date()
         swap, self._swap = self._swap, None
+        self._swap_waits = bool(swap and swap.get("when") == "next_chapter")  # this tick only: the new template starts later
         self._journal_failed_now = False
         await self._refresh_calendar(day)
         if self._scan_rules(day, s, now):
@@ -1556,6 +1632,7 @@ class Engine:
             self._journal_broke(exc)
         finally:
             self._started_by = {}
+        self._note_run(day, tmpl, current, carried, auto_active, now, s, plan)
         pickup: str | None = None
         if pcfg and auto_active:
             if self.ha.connected.is_set():
