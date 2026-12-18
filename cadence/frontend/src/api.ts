@@ -141,7 +141,12 @@ export function useLive(): { status: EngineStatus | null; connected: boolean; lo
   return { status, connected, logs };
 }
 
-/** Simple hash router: "#/planner", "#/log?x=1". */
+/** Go to a route: "templates", "templates/<id>". Pages call this rather than the hook below, which only `App` uses. */
+export function navigate(to: string): void {
+  location.hash = "#/" + to.replace(/^\//, "");
+}
+
+/** Simple hash router: "#/planner", "#/templates/<id>", "#/log?x=1". */
 export function useHashRoute(): { route: string; query: URLSearchParams; navigate: (to: string) => void } {
   const parse = () => {
     const h = location.hash.replace(/^#\/?/, "");
@@ -154,7 +159,7 @@ export function useHashRoute(): { route: string; query: URLSearchParams; navigat
     window.addEventListener("hashchange", on);
     return () => window.removeEventListener("hashchange", on);
   }, []);
-  return { ...state, navigate: (to: string) => (location.hash = "#/" + to.replace(/^\//, "")) };
+  return { ...state, navigate };
 }
 
 // ------------------------------------------------------------------------- site time

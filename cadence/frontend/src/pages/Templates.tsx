@@ -1,25 +1,35 @@
-import { mdiArrowDown, mdiArrowUp, mdiBookOpenPageVariantOutline, mdiContentCopy, mdiDotsHorizontal, mdiFilterOutline, mdiPlus, mdiStarOutline, mdiTrashCanOutline } from "@mdi/js";
+import { mdiArrowDown, mdiArrowUp, mdiBookOpenPageVariantOutline, mdiContentCopy, mdiFilterOutline, mdiPause, mdiPencilOutline, mdiPlay, mdiPlus, mdiStarOutline, mdiTrashCanOutline } from "@mdi/js";
 import { useEffect, useState } from "react";
-import { api, describeStart, slug } from "../api";
-import { ChapterEditor } from "../components/ChapterEditor";
-import { PresenceEditor, presenceProblem } from "../components/Presence";
+import { api, navigate, slug } from "../api";
 import { RuleEditor, describeCondition, emptyRule } from "../components/RuleEditor";
-import { defaultStart } from "../components/StartEditor";
-import { Btn, COLORS, Chip, ColorPicker, Confirm, DropMenu, Fold, Icon, IconBtn, Page, Section, toast } from "../components/ui";
-import type { CadenceScene, Chapter, Settings, Template, TemplateRule } from "../types";
+import { Table } from "../components/Table";
+import { TemplateEditor } from "../components/TemplateEditor";
+import { COLORS, Chip, IconBtn, Loading, Page, Section, toast } from "../components/ui";
+import type { DropItem } from "../components/ui";
+import type { CadenceScene, Settings, Template, TemplateRule } from "../types";
 
-export function Templates() {
+const BACK = { href: "#/templates", label: "Templates" };
+
+/** An id from the address. A malformed one is taken as written, so it shows as missing rather than breaking the page. */
+function decodeId(s: string): string {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return s;
+  }
+}
+
+/** The Templates page: `path` is "" for the two tables, "<id>" for a template's editor, "rule/<id>" for a rule's. */
+export function Templates({ path }: { path: string }) {
   const [list, setList] = useState<Template[]>([]);
   const [scenes, setScenes] = useState<CadenceScene[]>([]);
   const [settings, setSettings] = useState<Settings | null>(null);
-  const [sel, setSel] = useState<string | null>(null); // "t:<id>" or "r:<id>"
 
   const reload = async () => {
     const [t, s, st] = await Promise.all([api.get<Template[]>("api/templates"), api.get<CadenceScene[]>("api/scenes"), api.get<Settings>("api/settings")]);
     setList(t);
     setScenes(s);
     setSettings(st);
-    setSel((cur) => cur ?? (st.default_template_id ? "t:" + st.default_template_id : t[0] ? "t:" + t[0].id : null));
   };
   useEffect(() => {
     reload().catch((e) => toast(e.message, true));
@@ -32,13 +42,13 @@ export function Templates() {
     if (list.some((t) => t.id === id)) id += "_" + Date.now().toString(36);
     await api.put(`api/templates/${id}`, { id, name, description: "", color: COLORS[list.length % COLORS.length], chapters: [] });
     await reload();
-    setSel("t:" + id);
+    navigate("templates/" + encodeURIComponent(id));
   };
   const duplicate = async (t: Template) => {
     const id = slug(t.name + " copy") + "_" + Date.now().toString(36);
     await api.put(`api/templates/${id}`, { ...t, id, name: t.name + " (copy)" });
     await reload();
-    setSel("t:" + id);
+    navigate("templates/" + encodeURIComponent(id));
   };
   const saveRules = async (rules: TemplateRule[]) => {
     if (!settings) return;
@@ -52,93 +62,75 @@ export function Templates() {
     let id = slug(name);
     if (settings.rules.some((r) => r.id === id)) id += "_" + Date.now().toString(36);
     await saveRules([...settings.rules, emptyRule(id, name, settings.default_template_id ?? list[0]?.id ?? null)]);
-    setSel("r:" + id);
+    navigate("templates/rule/" + encodeURIComponent(id));
   };
-  const current = sel?.startsWith("t:") ? list.find((t) => t.id === sel.slice(2)) ?? null : null;
-  const currentRule = sel?.startsWith("r:") ? settings?.rules.find((r) => r.id === sel.slice(2)) ?? null : null;
-  const ruleIndex = currentRule && settings ? settings.rules.indexOf(currentRule) : -1;
+  const makeDefault = async (t: Template) => {
+    await api.put("api/settings", { ...(await api.get<Settings>("api/settings")), default_template_id: t.id });
+    await reload();
+    toast(`${t.name} now runs on every day no rule takes`);
+  };
+  const remove = async (t: Template) => {
+    await api.del(`api/templates/${t.id}`);
+    await reload();
+  };
   const rules = settings?.rules ?? [];
+  const fail = (e: Error) => toast(e.message, true);
 
-  return (
-    <Page title="Templates" icon={mdiBookOpenPageVariantOutline}>
-      <div className="cols split">
-        <div className="col">
-          <Section icon={mdiBookOpenPageVariantOutline} title="Templates" count={list.length} actions={<IconBtn icon={mdiPlus} size="sm" soft label="New template" onClick={() => create().catch((e) => toast(e.message, true))} />}>
-            <p className="help">A template is one whole day: its chapters in order, and for each chapter the variants that react to sky, motion and occupancy.</p>
-            <div className="list">
-              {list.map((t) => (
-                <button key={t.id} type="button" className={"list-item" + ("t:" + t.id === sel ? " on" : "")} onClick={() => setSel("t:" + t.id)}>
-                  <span className="swatch" style={{ background: t.color ?? "#556" }} />
-                  <span className="lt">
-                    <span>
-                      {t.name}
-                      {settings?.default_template_id === t.id ? (
-                        <Chip sm tone="ok">
-                          default
-                        </Chip>
-                      ) : null}
-                    </span>
-                    <small>
-                      {t.chapters.length} chapter{t.chapters.length === 1 ? "" : "s"}
-                    </small>
-                  </span>
-                </button>
-              ))}
-              {list.length === 0 ? <div className="empty">No templates yet.</div> : null}
-            </div>
-          </Section>
-
-          <Section icon={mdiFilterOutline} title="Rules" count={rules.length} actions={<IconBtn icon={mdiPlus} size="sm" soft label="New rule" onClick={() => createRule().catch((e) => toast(e.message, true))} />}>
-            <p className="help">
-              Rules apply a template to days automatically: from the calendar, the date, or a sensor on the day itself. Checked top to bottom, first match wins. Days nothing takes run the default template{settings?.default_template_id ? "" : " — none is set, so they run nothing"}.
-            </p>
-            <div className="list">
-              {rules.map((r, i) => {
-                const t = list.find((x) => x.id === r.template_id);
-                return (
-                  <button key={r.id} type="button" className={"list-item" + ("r:" + r.id === sel ? " on" : "") + (r.enabled ? "" : " dim")} onClick={() => setSel("r:" + r.id)}>
-                    <span className="muted tnum text-[11px] w-4 text-right">{i + 1}</span>
-                    <span className="swatch" style={{ background: t?.color ?? "#556" }} />
-                    <span className="lt">
-                      <span>
-                        {r.name}
-                        {!r.enabled ? <Chip sm>paused</Chip> : null}
-                      </span>
-                      <small>
-                        → {r.template_id ? t?.name ?? r.template_id : "nothing"} · {r.conditions.length ? r.conditions.map(describeCondition).join(" & ") : "every day"}
-                      </small>
-                    </span>
-                  </button>
-                );
-              })}
-              {settings && rules.length === 0 ? <div className="empty">No rules yet.</div> : null}
-            </div>
-          </Section>
-        </div>
-
-        <div className="col">
-          {currentRule && settings ? (
+  // ---------------------------------------------------------------- a rule's page
+  if (path.startsWith("rule/")) {
+    const id = decodeId(path.slice("rule/".length));
+    const rule = rules.find((r) => r.id === id);
+    const index = rule ? rules.indexOf(rule) : -1;
+    return (
+      <Page title={rule?.name ?? ""} back={BACK}>
+        <div className="drill">
+          {!settings ? (
+            <Loading />
+          ) : !rule ? (
+            <Section>
+              <div className="empty">This rule no longer exists.</div>
+            </Section>
+          ) : (
             <RuleEditor
-              key={currentRule.id}
-              rule={currentRule}
+              key={rule.id}
+              rule={rule}
               templates={list}
               calendars={settings.calendars}
-              index={ruleIndex}
+              index={index}
               total={settings.rules.length}
               onSave={(r) => saveRules(settings.rules.map((x) => (x.id === r.id ? r : x)))}
               onDelete={async () => {
-                await saveRules(settings.rules.filter((x) => x.id !== currentRule.id));
-                setSel(null);
+                await saveRules(settings.rules.filter((x) => x.id !== rule.id));
+                navigate("templates");
               }}
               onMove={async (dir) => {
                 const arr = [...settings.rules];
-                const j = ruleIndex + dir;
+                const j = index + dir;
                 if (j < 0 || j >= arr.length) return;
-                [arr[ruleIndex], arr[j]] = [arr[j], arr[ruleIndex]];
+                [arr[index], arr[j]] = [arr[j], arr[index]];
                 await saveRules(arr);
               }}
             />
-          ) : current && settings ? (
+          )}
+        </div>
+      </Page>
+    );
+  }
+
+  // ---------------------------------------------------------------- a template's page
+  if (path) {
+    const id = decodeId(path);
+    const current = list.find((t) => t.id === id);
+    return (
+      <Page title={current?.name ?? ""} back={BACK}>
+        <div className="drill">
+          {!settings ? (
+            <Loading />
+          ) : !current ? (
+            <Section>
+              <div className="empty">This template no longer exists.</div>
+            </Section>
+          ) : (
             <TemplateEditor
               key={current.id}
               template={current}
@@ -146,182 +138,159 @@ export function Templates() {
               settings={settings}
               isDefault={settings.default_template_id === current.id}
               onSaved={reload}
-              onDuplicate={() => duplicate(current).catch((e) => toast(e.message, true))}
+              onDuplicate={() => duplicate(current).catch(fail)}
               onDeleted={() => {
-                setSel(null);
-                reload();
+                navigate("templates");
+                reload().catch(fail);
               }}
             />
-          ) : (
-            <Section>
-              <div className="empty">Select or create a template or rule.</div>
-            </Section>
           )}
         </div>
-      </div>
-    </Page>
-  );
-}
+      </Page>
+    );
+  }
 
-function TemplateEditor(props: { template: Template; scenes: CadenceScene[]; settings: Settings; isDefault: boolean; onSaved: () => Promise<void>; onDuplicate: () => void; onDeleted: () => void }) {
-  const [t, setT] = useState<Template>(props.template);
-  const [open, setOpen] = useState<string | null>(props.template.chapters[0]?.id ?? null);
-  const dirty = JSON.stringify(t) !== JSON.stringify(props.template);
-  const [saving, setSaving] = useState(false);
+  // ---------------------------------------------------------------- the two tables
+  if (!settings)
+    return (
+      <Page title="Templates" icon={mdiBookOpenPageVariantOutline}>
+        <Loading />
+      </Page>
+    );
 
-  const save = async () => {
-    const problem = presenceProblem(t.presence);
-    if (problem) {
-      toast(problem, true);
-      return;
-    }
-    setSaving(true);
-    try {
-      const sorted = t.presence ? { ...t.presence, timeouts: [...t.presence.timeouts].sort((a, b) => a.start.localeCompare(b.start)) } : t.presence;
-      // The draft becomes what was stored: the server fills in defaults, and the draft would otherwise still look unsaved.
-      setT(await api.put<Template>(`api/templates/${t.id}`, { ...t, presence: sorted }));
-      await props.onSaved();
-      toast("Template saved");
-    } catch (e) {
-      toast((e as Error).message, true);
-    } finally {
-      setSaving(false);
-    }
+  // What keeps a template in use, which is also why it cannot be deleted.
+  const rulesUsing = (t: Template) => rules.filter((r) => r.template_id === t.id);
+  const usedBy = (t: Template): string[] => {
+    const n = rulesUsing(t).length;
+    return [settings.default_template_id === t.id ? "Default" : null, settings.away.template_id === t.id ? "Away mode" : null, n ? (n === 1 ? "1 rule" : `${n} rules`) : null].filter((x): x is string => x != null);
   };
-  const makeDefault = async () => {
-    try {
-      await api.put("api/settings", { ...(await api.get<Settings>("api/settings")), default_template_id: t.id });
-      await props.onSaved();
-      toast(`${t.name} now runs on every day no rule takes`);
-    } catch (e) {
-      toast((e as Error).message, true);
-    }
+  const whyKept = (t: Template): string => {
+    if (settings.default_template_id === t.id) return "The default template cannot be deleted.";
+    if (settings.away.template_id === t.id) return "Used by Away mode.";
+    const names = rulesUsing(t).map((r) => r.name);
+    return names.length === 1 ? `Used by the rule ${names[0]}.` : `Used by the rules ${names.join(", ")}.`;
   };
-  const remove = async () => {
-    try {
-      await api.del(`api/templates/${t.id}`);
-      props.onDeleted();
-    } catch (e) {
-      toast((e as Error).message, true);
-    }
+  const templateMenu = (t: Template): DropItem[] => {
+    const isDefault = settings.default_template_id === t.id;
+    const kept = usedBy(t).length > 0;
+    return [
+      { label: "Edit", icon: mdiPencilOutline, onClick: () => navigate("templates/" + encodeURIComponent(t.id)) },
+      { label: "Duplicate", icon: mdiContentCopy, onClick: () => duplicate(t).catch(fail) },
+      ...(isDefault ? [] : [{ label: "Make default", icon: mdiStarOutline, onClick: () => makeDefault(t).catch(fail) }]),
+      { divider: true },
+      { label: "Delete", icon: mdiTrashCanOutline, danger: true, confirm: "Press again to delete", disabled: kept, onClick: () => remove(t).catch(fail) },
+      ...(kept ? [{ note: whyKept(t) }] : []),
+    ];
   };
-  const setChapter = (id: string, patch: Partial<Chapter>) => setT({ ...t, chapters: t.chapters.map((c) => (c.id === id ? { ...c, ...patch } : c)) });
-  const addChapter = () => {
-    const id = "ch_" + Date.now().toString(36);
-    const c: Chapter = {
-      id,
-      name: "New chapter",
-      note: "",
-      color: COLORS[t.chapters.length % COLORS.length],
-      enabled: true,
-      start: defaultStart("clock"),
-      fade_minutes: 20,
-      variants: [{ key: "default", label: "Default", when: {}, scene_ids: [], note: "" }],
-      motion_entity: null,
-      motion_hold_minutes: 5,
-      reevaluate: true,
-      music: null,
-      pace: null,
+  const templates = [...list].sort((a, b) => {
+    const da = a.id === settings.default_template_id ? 0 : 1;
+    const db = b.id === settings.default_template_id ? 0 : 1;
+    return da - db || a.name.localeCompare(b.name);
+  });
+
+  const ruleMenu = (r: TemplateRule, i: number): DropItem[] => {
+    const move = (dir: -1 | 1) => {
+      const arr = [...rules];
+      [arr[i], arr[i + dir]] = [arr[i + dir], arr[i]];
+      saveRules(arr).catch(fail);
     };
-    setT({ ...t, chapters: [...t.chapters, c] });
-    setOpen(id);
-  };
-  const move = (i: number, dir: -1 | 1) => {
-    const arr = [...t.chapters];
-    const j = i + dir;
-    if (j < 0 || j >= arr.length) return;
-    [arr[i], arr[j]] = [arr[j], arr[i]];
-    setT({ ...t, chapters: arr });
+    return [
+      { label: "Edit", icon: mdiPencilOutline, onClick: () => navigate("templates/rule/" + encodeURIComponent(r.id)) },
+      { label: "Move up", icon: mdiArrowUp, disabled: i === 0, onClick: () => move(-1) },
+      { label: "Move down", icon: mdiArrowDown, disabled: i >= rules.length - 1, onClick: () => move(1) },
+      r.enabled
+        ? { label: "Pause", icon: mdiPause, onClick: () => saveRules(rules.map((x) => (x.id === r.id ? { ...x, enabled: false } : x))).catch(fail) }
+        : { label: "Resume", icon: mdiPlay, onClick: () => saveRules(rules.map((x) => (x.id === r.id ? { ...x, enabled: true } : x))).catch(fail) },
+      { divider: true },
+      { label: "Delete", icon: mdiTrashCanOutline, danger: true, confirm: "Press again to delete", onClick: () => saveRules(rules.filter((x) => x.id !== r.id)).catch(fail) },
+    ];
   };
 
   return (
-    <div className="flex flex-col gap-3.5">
-      <Section>
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="min-w-0 flex-1">
-            <input type="text" className="input title" value={t.name} onChange={(e) => setT({ ...t, name: e.target.value })} />
-          </div>
-          <div className="flex items-center gap-2">
-            {!props.isDefault ? (
-              <Btn sm icon={mdiStarOutline} onClick={makeDefault} title="Run this template on every day no rule or manual choice takes">
-                Make default
-              </Btn>
-            ) : (
-              <Chip tone="ok" title="Runs on every day no rule or manual choice takes">
-                default
-              </Chip>
-            )}
-            <Btn sm variant="ghost" icon={mdiContentCopy} onClick={props.onDuplicate}>
-              Duplicate
-            </Btn>
-            {!props.isDefault ? (
-              <Confirm text="Delete this template?" icon={mdiTrashCanOutline} sm onYes={remove}>
-                Delete
-              </Confirm>
-            ) : null}
-          </div>
-        </div>
-        <textarea className="textarea w-full" value={t.description} onChange={(e) => setT({ ...t, description: e.target.value })} placeholder="What kind of day is this?" />
-        <div className="inline-text">
-          <span>Colour in the planner</span>
-          <ColorPicker value={t.color} onChange={(c) => setT({ ...t, color: c })} />
-        </div>
+    <Page title="Templates" icon={mdiBookOpenPageVariantOutline}>
+      <Section
+        icon={mdiBookOpenPageVariantOutline}
+        title="Templates"
+        count={list.length}
+        tuck={list.length > 0}
+        intro="A template is one whole day: its chapters in order, and for each chapter the variants that react to sky, motion and occupancy."
+        actions={<IconBtn icon={mdiPlus} size="sm" soft label="New template" onClick={() => create().catch(fail)} />}
+      >
+        <Table
+          rows={templates}
+          rowKey={(t) => t.id}
+          onRowClick={(t) => navigate("templates/" + encodeURIComponent(t.id))}
+          menu={templateMenu}
+          menuLabel={(t) => `More for ${t.name}`}
+          empty="No templates yet."
+          columns={[
+            {
+              key: "name",
+              head: "Name",
+              cell: (t) => (
+                <span className="cell">
+                  <span className="swatch" style={{ background: t.color ?? "#556" }} />
+                  <span className="nm">{t.name}</span>
+                  {settings.default_template_id === t.id ? (
+                    <Chip sm tone="ok">
+                      default
+                    </Chip>
+                  ) : null}
+                </span>
+              ),
+            },
+            { key: "chapters", head: "Chapters", narrowHide: true, className: "num", cell: (t) => t.chapters.length },
+            { key: "used", head: "Used by", narrowHide: true, cell: (t) => usedBy(t).join(" · ") || "–" },
+          ]}
+        />
       </Section>
 
-      <PresenceEditor value={t.presence} onChange={(p) => setT({ ...t, presence: p })} scenes={props.scenes} />
-
-      <div className="flex flex-col gap-2">
-        {t.chapters.map((c, i) => (
-          <Fold
-            key={c.id}
-            open={open === c.id}
-            onToggle={() => setOpen(open === c.id ? null : c.id)}
-            dim={!c.enabled}
-            head={
-              <>
-                <span className="swatch" style={{ background: c.color ?? "#556" }} />
-                <span className="ft">{c.name}</span>
-                <span className="fs">{describeStart(c.start, props.settings.sensor_groups)}</span>
-                <span className="fs">
-                  {c.variants.length} look{c.variants.length === 1 ? "" : "s"}
-                  {c.music ? " · ♫ music" : ""}
-                  {c.fade_minutes ? ` · ${c.fade_minutes} min fade` : ""}
+      <Section
+        icon={mdiFilterOutline}
+        title="Rules"
+        count={rules.length}
+        tuck={rules.length > 0}
+        intro={`Rules apply a template to days automatically: from the calendar, the date, or a sensor on the day itself. Checked top to bottom, first match wins. Days nothing takes run the default template${settings.default_template_id ? "" : " — none is set, so they run nothing"}.`}
+        actions={<IconBtn icon={mdiPlus} size="sm" soft label="New rule" onClick={() => createRule().catch(fail)} />}
+      >
+        <Table
+          rows={rules}
+          rowKey={(r) => r.id}
+          onRowClick={(r) => navigate("templates/rule/" + encodeURIComponent(r.id))}
+          menu={ruleMenu}
+          menuLabel={(r) => `More for ${r.name}`}
+          dim={(r) => !r.enabled}
+          empty="No rules yet."
+          columns={[
+            { key: "n", head: "#", narrowHide: true, className: "idx", cell: (_, i) => i + 1 },
+            {
+              key: "name",
+              head: "Name",
+              cell: (r) => (
+                <span className="cell">
+                  <span className="nm">{r.name}</span>
+                  {!r.enabled ? <Chip sm>paused</Chip> : null}
                 </span>
-              </>
-            }
-            right={
-              <DropMenu
-                width={250}
-                items={[
-                  { label: "Move up", icon: mdiArrowUp, disabled: i === 0, onClick: () => move(i, -1) },
-                  { label: "Move down", icon: mdiArrowDown, disabled: i >= t.chapters.length - 1, onClick: () => move(i, 1) },
-                  { note: "Chapters run in order of their start times. This order only settles chapters that start at the same time." },
-                  { divider: true },
-                  { label: "Remove chapter", icon: mdiTrashCanOutline, danger: true, confirm: "Press again to remove", onClick: () => setT({ ...t, chapters: t.chapters.filter((x) => x.id !== c.id) }) },
-                ]}
-              >
-                {({ toggle }) => <IconBtn icon={mdiDotsHorizontal} size="xs" label={`More for ${c.name}`} onClick={toggle} />}
-              </DropMenu>
-            }
-          >
-            {open === c.id ? <ChapterEditor chapter={c} scenes={props.scenes} onChange={(p) => setChapter(c.id, p)} /> : null}
-          </Fold>
-        ))}
-        <button type="button" className="add-tile" onClick={addChapter}>
-          <Icon path={mdiPlus} />
-          Add chapter
-        </button>
-      </div>
-      <div className="savebar">
-        <Btn variant="primary" disabled={!dirty || saving} onClick={save}>
-          Save template
-        </Btn>
-        {dirty ? (
-          <Btn variant="ghost" onClick={() => setT(props.template)}>
-            Discard
-          </Btn>
-        ) : null}
-      </div>
-    </div>
+              ),
+            },
+            {
+              key: "template",
+              head: "Template",
+              cell: (r) => {
+                if (!r.template_id) return "nothing";
+                const t = list.find((x) => x.id === r.template_id);
+                return (
+                  <span className="cell">
+                    <span className="swatch" style={{ background: t?.color ?? "#556" }} />
+                    <span className="nm">{t?.name ?? r.template_id}</span>
+                  </span>
+                );
+              },
+            },
+            { key: "when", head: "When", cell: (r) => (r.conditions.length ? r.conditions.map(describeCondition).join(" & ") : "every day") },
+          ]}
+        />
+      </Section>
+    </Page>
   );
 }

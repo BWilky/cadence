@@ -35,8 +35,10 @@ export default function App() {
   const st = live.status;
   const [theme, toggleTheme] = useTheme();
 
-  const isPlanner = route === "planner";
-  const current = NAV.some((n) => n.route === route) ? route : "now";
+  // The first part of the route picks the page; the rest is the page's own ("templates/<id>").
+  const [page, ...rest] = route.split("/");
+  const isPlanner = page === "planner";
+  const current = NAV.some((n) => n.route === page) ? page : "now";
 
   // One chip summarising the engine, like "1 offline" / "Paused" on the sheets.
   const chip = !st ? (
@@ -95,7 +97,7 @@ export default function App() {
         </div>
         {current === "now" && <Now live={live} />}
         {isPlanner && <Planner live={live} />}
-        {current === "templates" && <Templates />}
+        {current === "templates" && <Templates path={rest.join("/")} />}
         {current === "scenes" && <Scenes />}
         {current === "lamps" && <Lamps />}
         {current === "settings" && <SettingsPage live={live} />}

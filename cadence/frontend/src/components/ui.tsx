@@ -1,4 +1,4 @@
-import { mdiCheck, mdiChevronDown, mdiClose, mdiInformationOutline, mdiLoading, mdiMagnify } from "@mdi/js";
+import { mdiArrowLeft, mdiCheck, mdiChevronDown, mdiClose, mdiInformationOutline, mdiLoading, mdiMagnify } from "@mdi/js";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api } from "../api";
@@ -48,11 +48,17 @@ export function Toaster() {
 }
 
 // ------------------------------------------------------------------ layout
-/** Page frame inside the app shell: title row + scrolling body. */
-export function Page(props: { title: React.ReactNode; icon?: string; actions?: React.ReactNode; children: React.ReactNode; flush?: boolean; narrow?: boolean; className?: string }) {
+/** Page frame inside the app shell: title row + scrolling body. With `back`, a link back to the page above sits before the title. */
+export function Page(props: { title: React.ReactNode; icon?: string; back?: { href: string; label: string }; actions?: React.ReactNode; children: React.ReactNode; flush?: boolean; narrow?: boolean; className?: string }) {
   return (
     <>
       <header className="content-head">
+        {props.back ? (
+          <a className="back" href={props.back.href}>
+            <Icon path={mdiArrowLeft} size="sm" />
+            <span>{props.back.label}</span>
+          </a>
+        ) : null}
         {props.icon ? <Icon path={props.icon} className="muted" /> : null}
         <h2>{props.title}</h2>
         {props.actions}
