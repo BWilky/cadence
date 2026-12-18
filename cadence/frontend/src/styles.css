@@ -2979,3 +2979,45 @@ label.row.toggle-row {
 .flow-a .icon {
   flex: none;
 }
+
+/* ------------------------------------------------------------ the Inspect pop-up */
+.inspect {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  font-size: 14px;
+}
+.inspect section {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.inspect .run {
+  display: flex;
+  gap: 12px;
+}
+.inspect .run .when {
+  flex: none;
+  width: 140px;
+  font-variant-numeric: tabular-nums;
+}
+.inspect .chap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.inspect .chap.off {
+  opacity: 0.55;
+}
+.inspect .chap .nm {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.inspect .chap .fs {
+  margin-left: auto;
+  flex: none;
+  color: var(--text-2);
+  font-size: 13px;
+}

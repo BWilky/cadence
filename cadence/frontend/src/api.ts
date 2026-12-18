@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { AwayResult, AwayStatus, Boot, EngineStatus, LampDiff, LampGroup, LampLevel, LampLive, LampScene, LogEntry } from "./types";
+import type { AwayResult, AwayStatus, Boot, EngineStatus, LampDiff, LampGroup, LampLevel, LampLive, LampScene, LogEntry, TemplateRun } from "./types";
 
 declare global {
   interface Window {
@@ -283,6 +283,33 @@ export function addDays(iso: string, n: number): string {
   const d = new Date(iso + "T12:00:00");
   d.setDate(d.getDate() + n);
   return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+}
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/** When a template last ran, for the Templates table and Inspect. The day is the building's, from the run's own date; the time is `fmtTime`. */
+export function describeRunWhen(run: TemplateRun | undefined, withTime: "recent" | "always"): string {
+  if (!run) return "Not yet";
+  const today = todayISO();
+  const recent = run.date === today || run.date === addDays(today, -1);
+  const day = run.date === today ? "Today" : run.date === addDays(today, -1) ? "Yesterday" : `${Number(run.date.slice(8, 10))} ${MONTHS[Number(run.date.slice(5, 7)) - 1] ?? ""}`.trim() + (run.date.slice(0, 4) === today.slice(0, 4) ? "" : " " + run.date.slice(0, 4));
+  return withTime === "always" || recent ? `${day} ${fmtTime(run.at)}` : day;
+}
+
+/** What picked the template for that run. A word this version does not know is shown as it came. */
+export function describeVia(run: TemplateRun): string {
+  switch (run.via) {
+    case "default":
+      return "Default template";
+    case "rule":
+      return run.why ? `Rule: ${run.why}` : "A rule";
+    case "chosen":
+      return "Chosen for the day";
+    case "away":
+      return "Away mode";
+    default:
+      return run.via;
+  }
 }
 
 export function slug(s: string): string {

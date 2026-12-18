@@ -250,6 +250,15 @@ export interface Template {
   presence?: PresenceConfig | null;
 }
 
+/** One time a template ran, from `api/template-runs`. `via` is a plain string so a value from a later version still renders. */
+export interface TemplateRun {
+  date: string; // the day, YYYY-MM-DD
+  at: string; // when, ISO
+  via: string; // "default", "rule", "chosen", "away"
+  why: string;
+  rule_id: string | null;
+}
+
 // ----------------------------------------------------------------------------- away mode
 
 /** Away mode, set once in Settings. The periods are stored apart from it and go through the away routes. */

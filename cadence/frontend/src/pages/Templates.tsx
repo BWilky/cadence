@@ -1,12 +1,13 @@
-import { mdiArrowDown, mdiArrowUp, mdiBookOpenPageVariantOutline, mdiContentCopy, mdiFilterOutline, mdiPause, mdiPencilOutline, mdiPlay, mdiPlus, mdiStarOutline, mdiTrashCanOutline } from "@mdi/js";
+import { mdiArrowDown, mdiArrowUp, mdiBookOpenPageVariantOutline, mdiContentCopy, mdiFilterOutline, mdiInformationOutline, mdiPause, mdiPencilOutline, mdiPlay, mdiPlus, mdiStarOutline, mdiTrashCanOutline } from "@mdi/js";
 import { useEffect, useState } from "react";
-import { api, navigate, slug } from "../api";
+import { api, describeRunWhen, describeVia, navigate, slug } from "../api";
 import { RuleEditor, describeCondition, emptyRule } from "../components/RuleEditor";
 import { Table } from "../components/Table";
 import { TemplateEditor } from "../components/TemplateEditor";
+import { TemplateInspect } from "../components/TemplateInspect";
 import { COLORS, Chip, IconBtn, Loading, Page, Section, toast } from "../components/ui";
 import type { DropItem } from "../components/ui";
-import type { CadenceScene, Settings, Template, TemplateRule } from "../types";
+import type { CadenceScene, Settings, Template, TemplateRule, TemplateRun } from "../types";
 
 const BACK = { href: "#/templates", label: "Templates" };
 
@@ -24,10 +25,13 @@ export function Templates({ path }: { path: string }) {
   const [list, setList] = useState<Template[]>([]);
   const [scenes, setScenes] = useState<CadenceScene[]>([]);
   const [settings, setSettings] = useState<Settings | null>(null);
+  const [runs, setRuns] = useState<Record<string, TemplateRun[]>>({});
+  const [inspecting, setInspecting] = useState<string | null>(null); // a template id
 
   const reload = async () => {
-    const [t, s, st] = await Promise.all([api.get<Template[]>("api/templates"), api.get<CadenceScene[]>("api/scenes"), api.get<Settings>("api/settings")]);
+    const [t, s, st, r] = await Promise.all([api.get<Template[]>("api/templates"), api.get<CadenceScene[]>("api/scenes"), api.get<Settings>("api/settings"), api.get<Record<string, TemplateRun[]>>("api/template-runs")]);
     setList(t);
+    setRuns(r);
     setScenes(s);
     setSettings(st);
   };
@@ -174,6 +178,7 @@ export function Templates({ path }: { path: string }) {
     const kept = usedBy(t).length > 0;
     return [
       { label: "Edit", icon: mdiPencilOutline, onClick: () => navigate("templates/" + encodeURIComponent(t.id)) },
+      { label: "Inspect", icon: mdiInformationOutline, onClick: () => setInspecting(t.id) },
       { label: "Duplicate", icon: mdiContentCopy, onClick: () => duplicate(t).catch(fail) },
       ...(isDefault ? [] : [{ label: "Make default", icon: mdiStarOutline, onClick: () => makeDefault(t).catch(fail) }]),
       { divider: true },
@@ -204,6 +209,8 @@ export function Templates({ path }: { path: string }) {
       { label: "Delete", icon: mdiTrashCanOutline, danger: true, confirm: "Press again to delete", onClick: () => saveRules(rules.filter((x) => x.id !== r.id)).catch(fail) },
     ];
   };
+
+  const inspected = inspecting ? list.find((t) => t.id === inspecting) : undefined;
 
   return (
     <Page key={view} title="Templates" icon={mdiBookOpenPageVariantOutline}>
@@ -240,6 +247,14 @@ export function Templates({ path }: { path: string }) {
             },
             { key: "chapters", head: "Chapters", narrowHide: true, className: "num", cell: (t) => t.chapters.length },
             { key: "used", head: "Used by", narrowHide: true, cell: (t) => usedBy(t).join(" · ") || "–" },
+            {
+              key: "ran",
+              head: "Last ran",
+              cell: (t) => {
+                const last = runs[t.id]?.[0];
+                return <span title={last ? describeVia(last) : undefined}>{describeRunWhen(last, "recent")}</span>;
+              },
+            },
           ]}
         />
       </Section>
@@ -290,6 +305,19 @@ export function Templates({ path }: { path: string }) {
           ]}
         />
       </Section>
+
+      {inspected ? (
+        <TemplateInspect
+          template={inspected}
+          runs={runs[inspected.id] ?? []}
+          settings={settings}
+          onClose={() => setInspecting(null)}
+          onEdit={() => {
+            setInspecting(null);
+            navigate("templates/" + encodeURIComponent(inspected.id));
+          }}
+        />
+      ) : null}
     </Page>
   );
 }
