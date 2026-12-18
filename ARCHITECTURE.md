@@ -453,9 +453,9 @@ A *run* is one time a template's own chapters came on while Cadence was driving.
 
 A run needs all of these on the tick: Home Assistant has connected (`_journal_live`, because the clock is UTC until then), auto mode is on, there is a current chapter that is not carried over from yesterday, and a live template with an id. Dry run counts. `via` comes from `_decide` (`default`, `rule`, or `custom` for a choice for the day, stored as `chosen`), or is `away` while the Away look is on. The day's own chapters and a day that runs nothing record nothing.
 
-A template chosen "from the next chapter" is recorded when that chapter starts, not when the choice is made: `_note_run` returns early while the change waits (`_swap_waits` on the tick that takes the change, `applied["deferred"]` after). A run is not added when the template's newest run has the same `date` and `via`, so a restart or a second tick adds nothing; only the newest run is compared.
+A template chosen "from the next chapter" is recorded when that chapter starts, not when the choice is made: `_note_run` returns early while the change waits (its `waits` argument on the tick that takes the change, worked out from the swap as Away left it, and `applied["deferred"]` after). A run is not added when the template's newest run has the same `date` and `via`, so a restart or a second tick adds nothing; only the newest run is compared.
 
-`_note_run` never stops a tick. It reads nothing from Home Assistant, catches everything, and logs a failure once (`_runs_failed`).
+`_note_run` never stops a tick. It reads nothing from Home Assistant and catches everything, its own report included: a failure is logged once (`_runs_failed`), to the Python log with the traceback and then to the activity log as `runs`, and that second write is suppressed if it fails too, since it goes to the same store.
 
 ### 8.15 Status
 

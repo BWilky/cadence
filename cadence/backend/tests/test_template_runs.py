@@ -243,6 +243,30 @@ async def test_a_failure_while_recording_does_not_stop_the_tick(engine, fake_ha,
     assert len(rows) == 1
 
 
+async def test_a_failing_store_does_not_stop_the_tick(engine, fake_ha, monkeypatch):
+    """The runs document cannot be written, nor the activity log line that says so: the look still goes out.
+    (Only that line fails: a log that refuses every line stops the tick in `apply` too, recording or not.)"""
+    _configure(engine, fake_ha)
+    put, write_log = engine.store.put, engine.store.log
+
+    def put_but_runs(kind, id_, body):
+        if (kind, id_) == ("runtime", "template_runs"):
+            raise RuntimeError("disk full")
+        put(kind, id_, body)
+
+    def log_but_runs(level, kind, *a, **k):
+        if kind == "runs":
+            raise RuntimeError("disk full")
+        return write_log(level, kind, *a, **k)
+
+    monkeypatch.setattr(engine.store, "put", put_but_runs)
+    monkeypatch.setattr(engine.store, "log", log_but_runs)
+    _freeze(engine, at(9))
+    await engine.tick()
+    await engine.tick()
+    assert engine.applied and engine.applied["date"] == D and engine.applied["chapter_id"] == "daytime_am"
+
+
 async def test_forget_runs(engine, fake_ha, store, tmp_path):
     _configure(engine, fake_ha)
     _freeze(engine, at(9))

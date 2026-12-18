@@ -227,7 +227,6 @@ class Engine:
         self.calendar_cache: dict[str, tuple[float, list[dict]]] = {}
         self.publisher = Publisher(ha)
         self._swap: dict | None = None  # a template change waiting for the tick that carries it out
-        self._swap_waits = False  # the swap this tick takes effect from the next chapter, not yet
         self.running: set[str] | None = None  # the storylines the site built an engine for; None: not built by a site
         self.last_command: dict | None = None  # result of the latest cadence_command, mirrored on sensor.cadence_status
         self.show_request: dict | None = None  # last "show the card" request, mirrored on sensor.cadence_status
@@ -338,15 +337,18 @@ class Engine:
         now: datetime,
         s: Settings,
         plan: DayPlan | None,
+        *,
+        waits: bool = False,
     ) -> None:
         """Note that `tmpl` is running today, and what picked it: once per day and trigger. It runs when one of
-        the template's own chapters is current while Cadence drives. It reads nothing from Home Assistant and
-        never raises: the tick that calls it is driving real lights."""
+        the template's own chapters is current while Cadence drives. `waits`: this tick's template change takes
+        effect from the next chapter. It reads nothing from Home Assistant and never raises: the tick that calls
+        it is driving real lights."""
         if not (self._journal_live and auto_active and current is not None and not carried and tmpl is not None and tmpl.id):
             return
         try:
             held = self.applied or {}
-            if self._swap_waits or (held.get("deferred") and held.get("chapter_id") == current.chapter_id and held.get("date") == day.isoformat()):
+            if waits or (held.get("deferred") and held.get("chapter_id") == current.chapter_id and held.get("date") == day.isoformat()):
                 return  # a change "from the next chapter": the template is chosen, but its chapters have not come on
             if self._away_look() is not None:
                 via, why, rule_id = "away", "", None
@@ -364,7 +366,10 @@ class Engine:
         except Exception as exc:  # noqa: BLE001 — the record must never stop the lights
             if str(exc) != self._runs_failed:
                 self._runs_failed = str(exc)
-                self._log("warning", "runs", f"could not record the template run: {exc}")
+                log.warning("could not record the template run", exc_info=True)
+                # The activity log is written to the same store, which may be what failed.
+                with contextlib.suppress(Exception):
+                    self._log("warning", "runs", f"could not record the template run: {exc}")
 
     def _journal_broke(self, exc: Exception) -> None:
         """The journal failed: log it once, with the traceback, and let the building carry on. Call from an except."""
@@ -1545,7 +1550,6 @@ class Engine:
         now = self.now()
         day = now.date()
         swap, self._swap = self._swap, None
-        self._swap_waits = bool(swap and swap.get("when") == "next_chapter")  # this tick only: the new template starts later
         self._journal_failed_now = False
         await self._refresh_calendar(day)
         if self._scan_rules(day, s, now):
@@ -1632,7 +1636,8 @@ class Engine:
             self._journal_broke(exc)
         finally:
             self._started_by = {}
-        self._note_run(day, tmpl, current, carried, auto_active, now, s, plan)
+        # The swap as away left it: a change "from the next chapter" has its template chosen, not yet running.
+        self._note_run(day, tmpl, current, carried, auto_active, now, s, plan, waits=bool(swap and swap.get("when") == "next_chapter"))
         pickup: str | None = None
         if pcfg and auto_active:
             if self.ha.connected.is_set():
