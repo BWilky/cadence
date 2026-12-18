@@ -1,6 +1,6 @@
 # Cadence backend
 
-FastAPI service that runs the chapter engine and serves the planner / tablet UI.
+FastAPI service that runs the chapter engine and serves the planner UI.
 See the repository root README for the full picture.
 
 Local dev:
