@@ -259,21 +259,52 @@ async def test_swap_out_of_an_empty_vacant_day_lights_the_building(engine, fake_
     assert [c[1] for c in fake_ha.calls if c[0] == "lutron_scene_fade"] == ["fade_to_scene"]  # and the tick does not stop it
 
 
-async def test_swap_into_a_vacant_day_counts_as_activity(engine, fake_ha):
+def _outcome(engine) -> str | None:
+    """What the last template command's tick did with it, as its log line records."""
+    return next((e["detail"].get("outcome") for e in engine.store.recent_log() if e["kind"] == "plan" and e["detail"]), None)
+
+
+async def _on_a_chosen_day(engine, fake_ha, *, lights_on: bool):
+    """Today runs "Occupied Day" (not run only when occupied), chosen for the day; the default runs only when occupied."""
     _templates(engine, fake_ha)
     _vacant_mode(engine, fake_ha)
-    fake_ha.set("switch.led_all_off", "off")
+    if lights_on:
+        fake_ha.set("switch.led_all_off", "off")
     engine.store.put(KIND_PLAN, "2026-09-22", DayPlan(date="2026-09-22", template_id="occupied").model_dump())
     await engine.tick()
     assert engine.presence is None
     fake_ha.calls.clear()
+
+
+async def test_swap_into_a_vacant_day_with_lights_on_and_nobody_sends_nothing(engine, fake_ha):
+    await _on_a_chosen_day(engine, fake_ha, lights_on=True)
     assert await engine.handle_command({"command": "template", "template_id": "default", "fade_minutes": 0})
-    assert fake_ha.calls == [DAY]
+    assert _outcome(engine) == "quiet"
     await engine.tick()
-    assert engine.presence.state == "in_use" and not engine.hold.active and fake_ha.calls == [DAY]
+    assert fake_ha.calls == []
+    assert engine.presence.state == "in_use" and engine.hold.active  # lights already on: the usual quiet time
     _freeze(engine, NINE + timedelta(minutes=61))
     await engine.tick()
-    assert engine.presence.state != "in_use"  # nobody came: the usual timeout applies
+    assert engine.presence.state != "in_use"
+
+
+async def test_swap_into_a_vacant_day_dark_and_empty_stays_dark(engine, fake_ha):
+    await _on_a_chosen_day(engine, fake_ha, lights_on=False)
+    assert await engine.handle_command({"command": "template", "template_id": "default", "fade_minutes": 0})
+    assert _outcome(engine) == "empty"
+    await engine.tick()
+    assert fake_ha.calls == [] and engine.presence.state == "empty"
+    await fake_ha.fire("binary_sensor.motion", "on")
+    await engine.tick()
+    assert fake_ha.calls == [DAY]  # whoever walks in gets the new template's look at once
+
+
+async def test_swap_into_a_vacant_day_with_someone_there_applies(engine, fake_ha):
+    await _on_a_chosen_day(engine, fake_ha, lights_on=False)
+    fake_ha.set("binary_sensor.motion", "on")
+    assert await engine.handle_command({"command": "template", "template_id": "default", "fade_minutes": 0})
+    assert fake_ha.calls == [DAY] and engine.presence.state == "in_use"
+    assert _outcome(engine) == "applied"
 
 
 async def test_a_long_fade_keeps_expecting_led_changes_until_it_is_over(engine, fake_ha):

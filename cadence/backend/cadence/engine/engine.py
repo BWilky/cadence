@@ -1681,14 +1681,6 @@ class Engine:
         swap_applies = bool(
             swap and swap["when"] == "now" and current and (not carried or swap.get("away")) and auto_active and self.ha.connected.is_set()
         )
-        if presence and swap_applies:
-            # A template change into a day that runs only when occupied counts as someone being there:
-            # the look comes up and the usual timeout starts now.
-            if presence.state == "fading_off":
-                await self._stop_off_fade()
-            self._presence_in_use(now, "the template was changed")
-            self._presence_hold_pending, pickup = None, None
-            self._persist_runtime()
 
         if presence:
             motion, motion_entity = presence.state == "in_use", self._sensor_label(pcfg.sensor, s)
@@ -1727,6 +1719,13 @@ class Engine:
             if (live.key if live else None) == (variant.key if variant else None) or (presence is not None and presence.state != "in_use"):
                 held = None
 
+        # A template change into a day that runs only when occupied lets the sensors decide. It comes up only when the
+        # building is in use: not into an empty building (whoever walks in gets it at once), not over a fade-off (it
+        # carries on), and not over lights found on with nobody on the sensors (they get the usual quiet time, under a
+        # hold, as when run only when occupied starts on a lit building). Why it waits is the swap's outcome.
+        swap_waits: str | None = None
+        if presence and swap_applies:
+            swap_waits = presence.state if presence.state != "in_use" else "quiet" if self._presence_hold_pending else None
         if presence and current and (presence.state != "in_use" or self._presence_hold_pending):
             # Nothing is sent to an empty building, and lights someone set by hand are theirs: the chapter
             # counts as current without being applied, so it is neither applied late nor releases their hold.
@@ -1777,7 +1776,11 @@ class Engine:
             else:
                 self.release_hold("timeout elapsed", "timeout")
 
-        if can_apply and swap and swap_applies:
+        if can_apply and swap and swap_applies and swap_waits:
+            # Nothing is sent and a manual hold stays: "empty", "fading_off" or "quiet".
+            swap["outcome"] = swap_waits
+        elif can_apply and swap and swap_applies:
+            # (Someone who walked in on this tick gets the new template's look here, with the fade that was asked for.)
             if self.hold.active:
                 if swap.get("away"):
                     self.release_hold("released by away mode", "away")

@@ -11,7 +11,7 @@ from cadence.engine.engine import KIND_PLAN, KIND_SCENE, KIND_TEMPLATE
 from cadence.models import Chapter, ChapterStart, DayPlan, MusicAction, SceneLink, Template, TemplateRule, Variant
 
 from .test_engine import TZ, _configure, _freeze, _hold_template
-from .test_template_command import NINE, OCC, _plan, _running, _swap, _templates, _vacant_mode
+from .test_template_command import NINE, OCC, _outcome, _plan, _running, _swap, _templates, _vacant_mode
 
 
 def _scene_calls(fake_ha):
@@ -303,9 +303,12 @@ async def test_presence_to_presence_from_empty(engine, fake_ha):
     assert engine.presence.state == "empty"
     fake_ha.calls.clear()
     assert await engine.handle_command(_swap(fade_minutes=0))
-    assert fake_ha.calls == [OCC] and engine.presence.state == "in_use"
+    assert fake_ha.calls == [] and engine.presence.state == "empty" and _outcome(engine) == "empty"
+    await fake_ha.fire("binary_sensor.motion", "on")
     await engine.tick()
+    assert fake_ha.calls == [OCC]
     await fake_ha.fire("switch.led_all_off", "off")
+    await fake_ha.fire("binary_sensor.motion", "off")
     await engine.tick()
     assert fake_ha.calls == [OCC] and not engine.hold.active and engine.presence.state == "in_use"
     _freeze(engine, NINE + timedelta(minutes=61))
@@ -328,8 +331,39 @@ async def test_presence_to_presence_from_fading_off(engine, fake_ha):
     assert engine.presence.state == "fading_off"
     fake_ha.calls.clear()
     assert await engine.handle_command(_swap(fade_minutes=0))
+    assert _outcome(engine) == "fading_off"
     await engine.tick()
-    assert engine.presence.state == "in_use" and fake_ha.calls[-1] == OCC and fake_ha.calls.count(OCC) == 1
+    assert engine.presence.state == "fading_off" and OCC not in fake_ha.calls  # the fade-off carries on
+
+
+async def _empty_and_dark(engine, fake_ha):
+    """Both templates run only when occupied; the building is empty and dark."""
+    _templates(engine, fake_ha)
+    _vacant_mode(engine, fake_ha)
+    _both_vacant(engine)
+    await engine.tick()
+    assert engine.presence.state == "empty"
+
+
+async def test_swap_into_an_empty_vacant_day_keeps_a_manual_hold(engine, fake_ha):
+    await _empty_and_dark(engine, fake_ha)
+    engine._begin_hold("test")
+    await _settle()
+    fake_ha.calls.clear()
+    assert await engine.handle_command(_swap(fade_minutes=0))
+    await engine.tick()
+    assert fake_ha.calls == [] and engine.hold.active
+
+
+async def test_next_chapter_into_an_empty_vacant_day_then_a_walk_in(engine, fake_ha):
+    await _empty_and_dark(engine, fake_ha)
+    fake_ha.calls.clear()
+    assert await engine.handle_command(_swap(when="next_chapter"))
+    await engine.tick()
+    assert fake_ha.calls == [] and engine.presence.state == "empty"
+    await fake_ha.fire("binary_sensor.motion", "on")  # before the next chapter starts
+    await engine.tick()
+    assert fake_ha.calls == [OCC]  # the new template's look, not the old one's
 
 
 async def test_two_swaps_last_wins(engine, fake_ha):
