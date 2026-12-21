@@ -56,7 +56,7 @@ async def test_unchanged_status_is_not_reposted(engine, fake_ha):
     engine._on_connection(True)
     await engine.tick()
     await _settle()
-    assert len(fake_ha.posted) == n + 2
+    assert len(fake_ha.posted) == n + 3
 
 
 async def test_auto_command_turns_auto_off_and_back(engine, fake_ha):

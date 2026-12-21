@@ -1,8 +1,10 @@
-"""Mirror the engine status into Home Assistant as two state-only entities.
+"""Mirror the engine status into Home Assistant as three state-only entities.
 
     sensor.cadence_status   state: auto | hold | off | idle
                             attributes: everything the Lovelace card needs to draw the day
     sensor.cadence_chapter  state: the current chapter's name (or "none")
+    sensor.cadence_days     state: how many of the coming days have a template chosen by hand
+                            attributes: the coming four weeks' templates, for giving a day a template from a phone
 
 Dashboards read these like any other entity, so every Home Assistant account can see what
 Cadence is doing (guests and non-admin tablets included; the ingress API is admin-only).
@@ -34,6 +36,7 @@ log = logging.getLogger(__name__)
 
 STATUS_ENTITY = "sensor.cadence_status"
 CHAPTER_ENTITY = "sensor.cadence_chapter"
+DAYS_ENTITY = "sensor.cadence_days"
 COMMAND_EVENT = "cadence_command"
 
 # The recorder drops a state's attributes once they pass 16384 bytes of JSON; stay clear of it.
@@ -157,6 +160,24 @@ def entity_ids(storyline: str) -> tuple[str, str]:
     if storyline == MAIN:
         return STATUS_ENTITY, CHAPTER_ENTITY
     return f"sensor.cadence_{storyline}_status", f"sensor.cadence_{storyline}_chapter"
+
+
+def days_entity_id(storyline: str) -> str:
+    """The days entity of a storyline: `main`'s is sensor.cadence_days."""
+    return DAYS_ENTITY if storyline == MAIN else f"sensor.cadence_{storyline}_days"
+
+
+def build_days(days: list[dict], *, storyline: str = MAIN, storyline_name: str | None = None) -> dict[str, tuple[str, dict]]:
+    """{entity_id: (state, attributes)} for the coming days (Engine._coming_days). The state is how many of the days
+    published have a template chosen by hand. Days that would take the attributes past MAX_ATTR_BYTES are cut from the
+    far end, and `dropped` says how many."""
+    suffix = "" if storyline == MAIN else f" ({storyline_name or storyline})"
+    attrs: dict[str, Any] = {"friendly_name": f"Cadence days{suffix}", "icon": "mdi:calendar-range", "days": list(days), "dropped": 0}
+    while attrs["days"] and _size(attrs) > MAX_ATTR_BYTES:
+        attrs["days"].pop()
+        attrs["dropped"] += 1
+    state = str(sum(1 for d in attrs["days"] if d.get("kind") == "custom"))
+    return {days_entity_id(storyline): (state, attrs)}
 
 
 def build_entities(
