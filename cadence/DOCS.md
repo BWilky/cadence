@@ -556,8 +556,8 @@ link to Lamps. Both tables are listed by name. Ids are made from the name when y
 The menu of a lamp scene has **Edit**, **Inspect**, **Try it**, **Duplicate** and **Delete**.
 **Delete** asks you to press it again. It is unavailable for a lamp scene that a Cadence scene
 includes, and the menu says which, for example "Used by the scene Evening." **Try it** also asks you
-to press it again, so a slip cannot change the lamps; on the lamp scene's own page it takes one
-press. It is unavailable for a lamp scene that holds no lamp yet. **Inspect** opens a pop-up, read
+to press it again, so a slip cannot change the lamps; in the menu it is unavailable for a lamp scene
+that holds no lamp yet. On the lamp scene's own page it takes one press. **Inspect** opens a pop-up, read
 only: the lamp scene's tone, the level of each lamp it holds (under its group's name, and lamps in
 no group apart) and the Cadence scenes that use it. **Edit lamp scene** in the pop-up goes to the
 lamp scene's page. **Duplicate** makes a copy named after the lamp scene with "(copy)" added, and
