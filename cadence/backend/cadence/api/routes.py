@@ -78,6 +78,16 @@ class OccupiedBody(BaseModel):
     occupied: bool | None = None  # True = force on, None = automatic
 
 
+class TemplateBody(BaseModel):
+    """The fields of the `template` command; none given for template_id hands the day back to its rules."""
+
+    template_id: str | None = None
+    when: str | None = None
+    fade_minutes: float | None = None
+    music: str | None = None
+    replace_own: bool = False
+
+
 class CopyBody(BaseModel):
     source: str
     targets: list[str]
@@ -341,6 +351,18 @@ def build_router(host: Engine | Site) -> APIRouter:
     @r.post("/plans/{day}/occupied")
     async def set_occupied(day: str, body: OccupiedBody, engine: Engine = Depends(pick)) -> DayPlan | None:
         return engine.set_occupied(_day(day), body.occupied)
+
+    @r.post("/plans/{day}/template")
+    async def set_day_template(day: str, body: TemplateBody, engine: Engine = Depends(pick)) -> dict:
+        """The phone card's `template` command, for the app: the same code, so the two cannot drift apart.
+        It does not go through handle_command, which would overwrite the cards' last_command."""
+        d = _day(day)
+        data = {**body.model_dump(), "date": d.isoformat()}
+        ok, message = await engine.swap_template(data, source="the app")
+        if not ok:
+            raise HTTPException(400, message)
+        plan = engine.plan(d)
+        return {"ok": True, "message": message, "plan": plan.model_dump() if plan else None}
 
     @r.post("/plans/copy")
     async def copy_plan(body: CopyBody, engine: Engine = Depends(pick)) -> list[DayPlan]:
