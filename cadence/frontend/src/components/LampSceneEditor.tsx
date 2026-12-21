@@ -2,6 +2,7 @@ import { mdiClose, mdiContentSaveOutline, mdiEyedropper, mdiLampOutline, mdiPlay
 import { Fragment, useEffect, useRef, useState } from "react";
 import { ApiError, lampsApi } from "../api";
 import type { CadenceScene, LampColour, LampDiff, LampGroup, LampLevel, LampLive, LampScene } from "../types";
+import { whyLampSceneKept } from "../lampUse";
 import { LampReview } from "./LampReview";
 import { COLOUR_HELP, ColourInput, LampRow, dimmable, levelText } from "./LampRow";
 import { useUnsavedGuard } from "./unsaved";
@@ -77,6 +78,7 @@ export function LampSceneEditor(props: {
   const lastKelvin = useRef(d.tone?.kelvin ?? 2700);
   const lastHs = useRef<[number, number]>(d.tone?.hs ?? [30, 70]);
   const tone = d.tone ?? null;
+  const kept = props.usedBy != null && props.usedBy.length > 0; // a lamp scene a Cadence scene lists cannot be deleted
 
   /** Runs one server step with the buttons held; a refusal is said in a toast. */
   const step = async (run: () => Promise<void>) => {
@@ -205,11 +207,12 @@ export function LampSceneEditor(props: {
             <Btn variant="on" icon={mdiPlay} onClick={tryIt} disabled={busy} title="Send the lamp scene as it stands here to the lamps (respects dry run)">
               Try it
             </Btn>
-            <Confirm text="Delete lamp scene?" onYes={remove} icon={mdiTrashCanOutline}>
+            <Confirm text="Delete lamp scene?" onYes={remove} icon={mdiTrashCanOutline} disabled={kept}>
               Delete
             </Confirm>
           </div>
         </div>
+        {kept ? <p className="help">{whyLampSceneKept(props.usedBy!)}</p> : null}
         <div className="flex flex-wrap items-center gap-3">
           <Chip sm className="mono">
             {d.id}

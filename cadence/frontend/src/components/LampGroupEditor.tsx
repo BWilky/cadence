@@ -1,13 +1,14 @@
 import { mdiClose, mdiLampOutline, mdiTrashCanOutline } from "@mdi/js";
 import { useState } from "react";
 import { lampsApi } from "../api";
-import type { LampGroup } from "../types";
+import { describeGroupHeld } from "../lampUse";
+import type { LampGroup, LampScene } from "../types";
 import { useUnsavedGuard } from "./unsaved";
 import { Btn, Chip, Confirm, EntityPicker, Field, IconBtn, NumberInput, Section, toast } from "./ui";
 
 // ------------------------------------------------------------------ a group (saved directly)
 
-export function LampGroupEditor(props: { group: LampGroup; onSaved: () => Promise<void>; onDeleted: () => void }) {
+export function LampGroupEditor(props: { group: LampGroup; holding: LampScene[]; onSaved: () => Promise<void>; onDeleted: () => void }) {
   const [g, setG] = useState<Omit<LampGroup, "min_percent"> & { min_percent: number | null }>(props.group);
   const [saving, setSaving] = useState(false);
   const dirty = JSON.stringify(g) !== JSON.stringify(props.group);
@@ -47,6 +48,7 @@ export function LampGroupEditor(props: { group: LampGroup; onSaved: () => Promis
             Delete
           </Confirm>
         </div>
+        {props.holding.length ? <p className="help">{describeGroupHeld(props.holding.length)}</p> : null}
         <div className="flex flex-wrap items-center gap-3">
           <Chip sm className="mono">
             {g.id}

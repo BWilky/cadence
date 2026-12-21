@@ -1,11 +1,13 @@
-import { mdiContentCopy, mdiLampOutline, mdiLightbulbGroupOutline, mdiPencilOutline, mdiPlay, mdiPlus, mdiTrashCanOutline } from "@mdi/js";
+import { mdiContentCopy, mdiInformationOutline, mdiLampOutline, mdiLightbulbGroupOutline, mdiPencilOutline, mdiPlay, mdiPlus, mdiTrashCanOutline } from "@mdi/js";
 import { useEffect, useState } from "react";
 import { api, decodeId, lampsApi, navigate, slug } from "../api";
 import { LampGroupEditor } from "../components/LampGroupEditor";
 import { LampSceneEditor } from "../components/LampSceneEditor";
+import { LampSceneInspect } from "../components/LampSceneInspect";
 import { Table } from "../components/Table";
 import { COLORS, IconBtn, Loading, Page, Section, toast } from "../components/ui";
 import type { DropItem } from "../components/ui";
+import { describeGroupHeld, describeLampSceneUsers, lampSceneUsers, lampScenesHolding, whyLampSceneKept } from "../lampUse";
 import type { CadenceScene, LampGroup, LampScene } from "../types";
 
 const BACK = { href: "#/lamps", label: "Lamps" };
@@ -15,8 +17,12 @@ export function Lamps({ path }: { path: string }) {
   const [scenes, setScenes] = useState<LampScene[]>([]);
   const [groups, setGroups] = useState<LampGroup[]>([]);
   const [looks, setLooks] = useState<CadenceScene[] | null>(null); // null: the request failed, so "Used by" is unknown, not "nothing"
+  const [inspecting, setInspecting] = useState<string | null>(null); // a lamp scene id
   const [loaded, setLoaded] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null); // why the page could not load, while nothing has
+
+  // The pop-up belongs to the table: a browser Back from a page and Forward again must not bring it back.
+  useEffect(() => setInspecting(null), [path]);
 
   const reload = async () => {
     try {
@@ -88,20 +94,27 @@ export function Lamps({ path }: { path: string }) {
   };
   const sceneMenu = (s: LampScene): DropItem[] => {
     const empty = Object.keys(s.levels).length === 0;
+    const users = looks ? lampSceneUsers(s.id, looks) : [];
     return [
       { label: "Edit", icon: mdiPencilOutline, onClick: () => navigate("lamps/" + encodeURIComponent(s.id)) },
+      { label: "Inspect", icon: mdiInformationOutline, onClick: () => setInspecting(s.id) },
       { label: "Try it", icon: mdiPlay, confirm: "Press again to send to the lamps", disabled: empty, onClick: () => tryScene(s).catch(fail) },
       ...(empty ? [{ note: "No lamps in it yet." }] : []),
       { label: "Duplicate", icon: mdiContentCopy, onClick: () => duplicate(s).catch(fail) },
       { divider: true },
-      { label: "Delete", icon: mdiTrashCanOutline, danger: true, confirm: "Press again to delete", onClick: () => removeScene(s).catch(failAndRefresh) },
+      { label: "Delete", icon: mdiTrashCanOutline, danger: true, confirm: "Press again to delete", disabled: users.length > 0, onClick: () => removeScene(s).catch(failAndRefresh) },
+      ...(users.length ? [{ note: whyLampSceneKept(users) }] : []),
     ];
   };
-  const groupMenu = (g: LampGroup): DropItem[] => [
-    { label: "Edit", icon: mdiPencilOutline, onClick: () => navigate("lamps/group/" + encodeURIComponent(g.id)) },
-    { divider: true },
-    { label: "Delete", icon: mdiTrashCanOutline, danger: true, confirm: "Press again to delete", onClick: () => removeGroup(g).catch(fail) },
-  ];
+  const groupMenu = (g: LampGroup): DropItem[] => {
+    const held = lampScenesHolding(g, scenes).length;
+    return [
+      { label: "Edit", icon: mdiPencilOutline, onClick: () => navigate("lamps/group/" + encodeURIComponent(g.id)) },
+      { divider: true },
+      { label: "Delete", icon: mdiTrashCanOutline, danger: true, confirm: "Press again to delete", onClick: () => removeGroup(g).catch(fail) },
+      ...(held ? [{ note: describeGroupHeld(held) }] : []),
+    ];
+  };
 
   // In place of the spinner when the first load failed.
   const loading = loadError ? (
@@ -129,7 +142,7 @@ export function Lamps({ path }: { path: string }) {
               <div className="empty">This group no longer exists.</div>
             </Section>
           ) : (
-            <LampGroupEditor key={current.id} group={current} onSaved={reload} onDeleted={() => reload().catch(fail)} />
+            <LampGroupEditor key={current.id} group={current} holding={lampScenesHolding(current, scenes)} onSaved={reload} onDeleted={() => reload().catch(fail)} />
           )}
         </div>
       </Page>
@@ -154,7 +167,7 @@ export function Lamps({ path }: { path: string }) {
               key={current.id}
               scene={current}
               groups={groups}
-              usedBy={looks ? looks.filter((c) => c.lamp_scene_ids.includes(current.id)) : null}
+              usedBy={looks ? lampSceneUsers(current.id, looks) : null}
               onSaved={reload}
               onDeleted={() => reload().catch(fail)}
             />
@@ -173,6 +186,7 @@ export function Lamps({ path }: { path: string }) {
     );
   const sceneRows = [...scenes].sort((a, b) => a.name.localeCompare(b.name));
   const groupRows = [...groups].sort((a, b) => a.name.localeCompare(b.name));
+  const inspected = inspecting ? scenes.find((s) => s.id === inspecting) : undefined;
   return (
     <Page key={view} title="Lamps" icon={mdiLampOutline}>
       <Section
@@ -204,6 +218,7 @@ export function Lamps({ path }: { path: string }) {
               ),
             },
             { key: "lamps", head: "Lamps", narrowHide: true, cell: (s) => lampsLine(s) },
+            { key: "used", head: "Used by", cell: (s) => (looks ? describeLampSceneUsers(lampSceneUsers(s.id, looks)) : <span title="Could not load the scenes.">Unknown</span>) },
           ]}
         />
       </Section>
@@ -227,9 +242,22 @@ export function Lamps({ path }: { path: string }) {
             { key: "name", head: "Name", link: true, cell: (g) => g.name },
             { key: "lamps", head: "Lamps", className: "num", cell: (g) => g.entities.length },
             { key: "dims", head: "Dims from", narrowHide: true, cell: (g) => `${g.min_percent}%` },
+            { key: "held", head: "In lamp scenes", narrowHide: true, cell: (g) => lampScenesHolding(g, scenes).length || "–" },
           ]}
         />
       </Section>
+      {inspected ? (
+        <LampSceneInspect
+          scene={inspected}
+          groups={groups}
+          users={looks ? lampSceneUsers(inspected.id, looks) : null}
+          onClose={() => setInspecting(null)}
+          onEdit={() => {
+            setInspecting(null);
+            navigate("lamps/" + encodeURIComponent(inspected.id));
+          }}
+        />
+      ) : null}
     </Page>
   );
 }
