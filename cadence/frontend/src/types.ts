@@ -388,6 +388,30 @@ export interface DayPlan {
   presence?: PresenceConfig | null; // copied from the template when the day got its own chapters
 }
 
+/** POST api/plans/{day}/template: change a day's template at once. `template_id: null` hands the day back to the rules
+ * and the default. `when`, `fade_minutes` and `music` matter only for today; `replace_own` drops a day's own chapters. */
+export interface SetTemplateBody {
+  template_id: string | null;
+  when?: "now" | "next_chapter";
+  fade_minutes?: number;
+  music?: "keep";
+  replace_own?: boolean;
+}
+
+/** Its answer; `message` says what the change did, written to be shown as it is. A refusal is an HTTP 400 instead. */
+export interface SetTemplateAnswer {
+  ok: boolean;
+  message: string;
+  plan: DayPlan | null;
+}
+
+/** GET api/template-outlook, per template id: whether Cadence would be driving under it now, and when it next would be. */
+export interface TemplateOutlook {
+  occupied_only: boolean; // runs only when someone is there
+  auto_now: boolean; // auto mode would be on right now
+  auto_at: string | null; // when not: HH:MM on the building's clock when it next comes on today, if it does
+}
+
 export type OccupiedReason = "forced" | "forced_off" | "rule" | "template" | "none";
 // "away" is only ever the template running right now (EngineStatus): the Away template, while the building is empty.
 export type TemplateKind = "own" | "custom" | "rule" | "default" | "none" | "away";

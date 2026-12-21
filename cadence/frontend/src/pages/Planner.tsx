@@ -1,15 +1,16 @@
 import { mdiAccountGroupOutline, mdiCalendar, mdiCalendarMonthOutline, mdiChevronLeft, mdiChevronRight, mdiClose, mdiLoading, mdiPlus } from "@mdi/js";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { addDays, api, describeStart, fmtTime, hhmm, minutesOfDay, todayISO, type useLive } from "../api";
+import { addDays, api, describeStart, fmtTime, hhmm, minutesOfDay, planApi, todayISO, type useLive } from "../api";
 import { ChapterEditor } from "../components/ChapterEditor";
 import { ContextMenu, type MenuItem, type MenuState } from "../components/ContextMenu";
 import { DayColumn } from "../components/DayColumn";
+import { AUTOMATIC, DayTemplateList } from "../components/DayTemplate";
 import { musicSummary } from "../components/MusicRow";
 import { useSensorGroups } from "../components/SensorRef";
 import { WindowsEditor, defaultStart } from "../components/StartEditor";
 import type { TrackContext } from "../components/Track";
 import { Btn, Chip, COLORS, Confirm, doubleTapHandlers, Field, Fold, Icon, IconBtn, Page, Row, Section, Segmented, Toggle, toast } from "../components/ui";
-import type { CadenceScene, Chapter, DayPlan, DayView, ResolvedChapter, Template } from "../types";
+import type { CadenceScene, Chapter, DayPlan, DayView, ResolvedChapter, Settings, Template } from "../types";
 
 const HOUR_H_DEFAULT = 96; // px per hour: a quarter hour is a 24px row, one readable line
 const HOUR_H_MIN = 48;
@@ -44,6 +45,7 @@ export function Planner({ live }: { live: ReturnType<typeof useLive> }) {
   const [loading, setLoading] = useState(false);
   const [templates, setTemplates] = useState<Template[]>([]);
   const [scenes, setScenes] = useState<CadenceScene[]>([]);
+  const [defaultId, setDefaultId] = useState<string | null>(null); // only for the "Default" tag in a day's pane
   const [open, setOpen] = useState<string | null>(null); // day pane
   const [focusChapter, setFocusChapter] = useState<string | null>(null);
   const [menu, setMenu] = useState<MenuState | null>(null);
@@ -96,10 +98,20 @@ export function Planner({ live }: { live: ReturnType<typeof useLive> }) {
     return () => el.removeEventListener("wheel", wheel);
   }, []);
 
+  // The templates and which is the default; loaded again after every change made in a day's pane, so a template
+  // deleted or made the default elsewhere shows as such once a pick has been refused.
+  const loadTemplates = useCallback(
+    () =>
+      Promise.all([
+        api.get<Template[]>("api/templates").then(setTemplates),
+        api.get<Settings>("api/settings").then((s) => setDefaultId(s.default_template_id ?? null)),
+      ]).catch(() => undefined),
+    [],
+  );
   useEffect(() => {
-    api.get<Template[]>("api/templates").then(setTemplates).catch(() => undefined);
+    void loadTemplates();
     api.get<CadenceScene[]>("api/scenes").then(setScenes).catch(() => undefined);
-  }, []);
+  }, [loadTemplates]);
 
   const fetchRange = useCallback(async (s: string, e: string) => {
     const rows = await api.get<DayView[]>(`api/days?start=${s}&end=${e}`);
@@ -433,13 +445,14 @@ export function Planner({ live }: { live: ReturnType<typeof useLive> }) {
           key={openView.date}
           view={openView}
           templates={templates}
+          defaultId={defaultId}
           scenes={scenes}
           focusChapter={focusChapter}
           onClose={() => {
             setOpen(null);
             setFocusChapter(null);
           }}
-          onSaved={() => refreshDay(openView.date)}
+          onSaved={() => Promise.all([refreshDay(openView.date), loadTemplates()])}
           onCopy={() => {
             setClipboard(openView.date);
             setPicked(new Set());
@@ -596,12 +609,14 @@ function ChapterDetail({ res, fade }: { res: ResolvedChapter | undefined; fade: 
 }
 
 /** Slide-over pane for one day. */
-function DayPane(props: { view: DayView; templates: Template[]; scenes: CadenceScene[]; focusChapter: string | null; onClose: () => void; onSaved: () => void; onCopy: () => void }) {
+function DayPane(props: { view: DayView; templates: Template[]; defaultId: string | null; scenes: CadenceScene[]; focusChapter: string | null; onClose: () => void; onSaved: () => Promise<unknown>; onCopy: () => void }) {
   const { view } = props;
   const groups = useSensorGroups();
   const [plan, setPlan] = useState<DayPlan>(view.plan ?? emptyPlan(view.date));
   const [openCh, setOpenCh] = useState<string | null>(props.focusChapter);
   const [saving, setSaving] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null); // the template being picked, AUTOMATIC for Back to automatic
+  const picking = useRef(false);
   const dirty = JSON.stringify(plan) !== JSON.stringify(view.plan ?? emptyPlan(view.date));
   const focusRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -613,7 +628,20 @@ function DayPane(props: { view: DayView; templates: Template[]; scenes: CadenceS
     document.addEventListener("keydown", key);
     return () => document.removeEventListener("keydown", key);
   }, [props]);
-  useEffect(() => setPlan(view.plan ?? emptyPlan(view.date)), [view]);
+  // A new view (after a template pick, or anything else saved from here) replaces the draft with the stored plan,
+  // but keeps auto mode, its hours and the notes where they were edited and not saved.
+  const stored = useRef<DayPlan>(view.plan ?? emptyPlan(view.date));
+  useEffect(() => {
+    const before = stored.current;
+    const next = view.plan ?? emptyPlan(view.date);
+    stored.current = next;
+    setPlan((draft) => ({
+      ...next,
+      auto: draft.auto !== before.auto ? draft.auto : next.auto,
+      auto_windows: JSON.stringify(draft.auto_windows) !== JSON.stringify(before.auto_windows) ? draft.auto_windows : next.auto_windows,
+      notes: draft.notes !== before.notes ? draft.notes : next.notes,
+    }));
+  }, [view]);
 
   const run = async (fn: () => Promise<unknown>, ok: string) => {
     setSaving(true);
@@ -627,7 +655,24 @@ function DayPane(props: { view: DayView; templates: Template[]; scenes: CadenceS
       setSaving(false);
     }
   };
-  const save = () => run(() => api.put(`api/plans/${view.date}`, plan), `Saved ${fmtDay(view.date)}`);
+  // The template is changed only by a pick, which saves at once: Save day sends it as stored.
+  const save = () => run(() => api.put(`api/plans/${view.date}`, { ...plan, template_id: view.plan?.template_id ?? null }), `Saved ${fmtDay(view.date)}`);
+  // A pick saves the day's template at once, with nothing else about the day changed. A refusal (a template deleted
+  // meanwhile) says why, and the day and the list are loaded again either way.
+  const pick = async (templateId: string | null) => {
+    if (picking.current || saving) return; // Save day sends the template as stored, so the two must not cross
+    picking.current = true;
+    setBusy(templateId ?? AUTOMATIC);
+    try {
+      const answer = await planApi.setTemplate(view.date, { template_id: templateId, replace_own: view.detached || undefined });
+      toast(answer.message);
+    } catch (e) {
+      toast((e as Error).message, true);
+    }
+    await props.onSaved().catch(() => undefined);
+    picking.current = false;
+    setBusy(null);
+  };
   const detach = () => run(() => api.post(`api/plans/${view.date}/detach`), "This day now has its own chapters");
   const reset = () => run(() => api.post(`api/plans/${view.date}/reset`), "Back to rules and the default");
   const occ = (v: boolean | null) => run(() => api.post(`api/plans/${view.date}/occupied`, { occupied: v }), v === null ? "Automatic occupancy" : v ? "Marked occupied" : "Marked vacant");
@@ -638,17 +683,6 @@ function DayPane(props: { view: DayView; templates: Template[]; scenes: CadenceS
   const tmpl = props.templates.find((t) => t.id === view.template_id);
   const vacant = view.occupied === false;
   const dt = new Date(view.date + "T12:00:00");
-
-  const runsTitle = own ? "Own chapters" : view.template_name ?? "Nothing runs";
-  const runsHelp = own
-    ? "This day's chapters live on this date only. They are not a template; copy the day to reuse them."
-    : view.template_kind === "custom"
-      ? "Template chosen for this day. Rules leave it alone."
-      : view.template_kind === "rule"
-        ? `Rule "${view.rule_name}" (${view.template_reason.split(" · ").slice(1).join(" · ") || "matched"})${view.decided ? ", settled for the day." : view.predicted ? ", expected from the calendar." : "."}`
-        : view.template_kind === "default"
-          ? `The default template${view.predicted ? ", unless a rule takes the day" : ""}. Editing any chapter gives this day its own copy.`
-          : "No rule took this day and there is no default template.";
 
   const chapterHead = (c: Chapter, res: ResolvedChapter | undefined) => (
     <>
@@ -674,7 +708,7 @@ function DayPane(props: { view: DayView; templates: Template[]; scenes: CadenceS
           {/* what runs */}
           <Section
             tint={own ? "accent" : undefined}
-            title={runsTitle}
+            title="Template for this day"
             style={tmpl?.color && !own ? { boxShadow: `inset 4px 0 0 ${tmpl.color}` } : undefined}
             actions={
               own ? (
@@ -688,7 +722,7 @@ function DayPane(props: { view: DayView; templates: Template[]; scenes: CadenceS
               ) : null
             }
           >
-            <p className="help">{runsHelp}</p>
+            <DayTemplateList view={view} templates={props.templates} defaultId={props.defaultId} busy={busy} onPick={pick} />
             {view.away ? <p className="help">Away period: the Away template runs whenever the building is empty. Someone arriving gets this day's template.</p> : null}
             {view.conflicts.length ? (
               <p className="help" style={{ color: "var(--warn)" }}>
@@ -704,22 +738,10 @@ function DayPane(props: { view: DayView; templates: Template[]; scenes: CadenceS
                 help="Carried over from the template: lights stay off while the building is empty and fade off after it has been quiet. Switch it off to run this day on the clock. Save to apply."
               />
             ) : null}
-            {!own ? (
-              <Field label="Template for this day">
-                <select className="select sm w-full" value={plan.template_id ?? ""} onChange={(e) => setPlan({ ...plan, template_id: e.target.value || null })}>
-                  <option value="">Automatic (rules, then the default)</option>
-                  {props.templates.map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.name}
-                    </option>
-                  ))}
-                </select>
-              </Field>
-            ) : null}
-            {!own && plan.decision && !plan.template_id ? (
+            {!own && view.plan?.decision && !view.plan.template_id ? (
               <div className="flex items-center justify-between gap-2">
                 <span className="help">
-                  Decided {fmtTime(plan.decision.at)} by "{plan.decision.rule_name}".
+                  Decided {fmtTime(view.plan.decision.at)} by "{view.plan.decision.rule_name}".
                 </span>
                 <Confirm text="Let rules decide again?" onYes={reset} className="pill-btn ghost" sm>
                   Undo
@@ -859,7 +881,7 @@ function DayPane(props: { view: DayView; templates: Template[]; scenes: CadenceS
           ) : null}
         </div>
         <div className="pane-foot">
-          <Btn variant="primary" disabled={saving || !dirty} onClick={save}>
+          <Btn variant="primary" disabled={saving || busy !== null || !dirty} onClick={save}>
             Save day
           </Btn>
           <Btn variant="ghost" onClick={props.onCopy} title="Copy this day's chapters to paste onto other days">

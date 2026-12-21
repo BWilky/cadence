@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { AwayResult, AwayStatus, Boot, EngineStatus, LampDiff, LampGroup, LampLevel, LampLive, LampScene, LogEntry, TemplateRun } from "./types";
+import type { AwayResult, AwayStatus, Boot, EngineStatus, LampDiff, LampGroup, LampLevel, LampLive, LampScene, LogEntry, SetTemplateAnswer, SetTemplateBody, TemplateOutlook, TemplateRun } from "./types";
 
 declare global {
   interface Window {
@@ -78,6 +78,12 @@ export const lampsApi = {
   tryScene: (s: LampScene) => api.post<{ ok: boolean; dry_run: boolean }>("api/lamp-scenes/try", s), // saved or not
   grab: (s: LampScene) => api.post<{ scene: LampScene; unreachable: string[] }>("api/lamp-scenes/grab", s), // nothing is saved
   diff: (s: LampScene) => api.post<LampDiff>("api/lamp-scenes/diff", s), // the stored scene against this draft
+};
+
+/** A day's template, changed at once with nothing else about the day. A refusal throws with the server's reason. */
+export const planApi = {
+  setTemplate: (day: string, body: SetTemplateBody) => api.post<SetTemplateAnswer>(`api/plans/${encodeURIComponent(day)}/template`, body),
+  outlook: () => api.get<Record<string, TemplateOutlook>>("api/template-outlook"),
 };
 
 type WsMessage =
