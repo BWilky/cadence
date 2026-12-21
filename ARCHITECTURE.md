@@ -2,7 +2,7 @@
 
 How the Cadence add-on works inside, for someone (a person or an agent) who has to change it and has not seen the code before. `cadence/DOCS.md` is the manual for people who use Cadence; this file is about the code.
 
-Written on 2026-12-18 against Cadence 0.15.0. Names of files, classes and functions are given so you can search for them; line numbers are left out because they drift. If you change how a part works, change its section here in the same commit.
+Written on 2026-12-20 against Cadence 0.16.0. Names of files, classes and functions are given so you can search for them; line numbers are left out because they drift. If you change how a part works, change its section here in the same commit.
 
 This repository is public. Keep the details of any one site (host names, addresses, dashboard names) out of this file.
 
@@ -575,7 +575,7 @@ Every handler takes an optional `storyline` query parameter, and no parameter me
 | Health and identity | `GET /health`, `GET /me` | `/health` is open. |
 | Status | `GET /status`, `WS /ws` | The WebSocket sends the latest status on connect, then `status` and `log` messages. A message from another storyline carries `"storyline": "<id>"`; `main`'s messages are unchanged. The first message is `main`'s status. The page ignores other storylines' status messages. |
 | Settings | `GET` / `PUT /settings` | A save that drops a light level a chapter still uses is refused (409). A page from before light levels keeps the stored ones. |
-| Scenes | `GET /scenes`, `PUT` / `DELETE /scenes/{id}`, `POST /scenes/{id}/test` | A scene a template uses cannot be deleted. |
+| Scenes | `GET /scenes`, `PUT` / `DELETE /scenes/{id}`, `POST /scenes/{id}/test` | A scene a template uses cannot be deleted. The page's Used by column repeats this test in `sceneUse.ts`, so a change to one needs the same change to the other. |
 | Templates | `GET /templates`, `PUT` / `DELETE /templates/{id}` | The default template, one a rule uses, and the Away template cannot be deleted. A delete forgets the template's runs (`Engine.forget_runs`). A chapter sent with no `music` or `pace` key at all (a page loaded before 0.13) keeps what is stored (`_keep_unsent`); `null` removes it. The same holds for a day's own chapters. |
 | Template runs | `GET /template-runs` | Every template's runs, `{template id: [run, …]}`, newest first. Read only. |
 | Days | `GET /days`, `GET` / `PUT` / `DELETE /plans/{day}`, `POST /plans/{day}/detach` / `reset` / `occupied`, `POST /plans/copy` | |
@@ -592,26 +592,28 @@ Handlers call methods on `Engine`, which save and then `wake()` the loop.
 
 React 18, TypeScript and Vite in `cadence/frontend`. No router library, no state library, no tests. `npm run build` writes `dist/`, which the backend serves.
 
-- **Routing** is by URL hash (`useHashRoute` in `api.ts`): `#/now`, `#/planner`, `#/templates`, `#/scenes`, `#/lamps`, `#/settings` and `#/log`. An unknown route shows Now. `App.tsx` is the whole shell. Only the selected page is mounted. A route can be one level deeper: `#/templates/<template id>` and `#/templates/rule/<rule id>`. `App.tsx` matches the first segment to pick the page and hands the rest to it (`Templates` takes it as `path`). `useHashRoute()` is called only in `App.tsx`, so there is one `hashchange` listener. A page that needs to change the route imports the plain `navigate(to)` from `api.ts`; it does not call the hook.
+- **Routing** is by URL hash (`useHashRoute` in `api.ts`): `#/now`, `#/planner`, `#/templates`, `#/scenes`, `#/lamps`, `#/settings` and `#/log`. An unknown route shows Now. `App.tsx` is the whole shell. Only the selected page is mounted. A route can be one level deeper: `#/templates/<template id>`, `#/templates/rule/<rule id>` and `#/scenes/<scene id>`. `App.tsx` matches the first segment to pick the page and hands the rest to it (`Templates` and `Scenes` take it as `path`). `decodeId` in `api.ts` turns the id in a path back into the id; both pages use it. `useHashRoute()` is called only in `App.tsx`, so there is one `hashchange` listener. A page that needs to change the route imports the plain `navigate(to)` from `api.ts`; it does not call the hook.
 - **Leaving a page with unsaved edits.** `setLeaveBlocker` in `api.ts` sets a function that the `hashchange` listener asks before it accepts a new route; if it returns true, the old address is put back. The block is in the router because every way out passes through it (links, the navigation, `navigate()`, the browser's back button), and its listener is registered before any page mounts. `useUnsavedGuard(unsaved, name)` in `components/unsaved.tsx` sets the blocker while `unsaved` is true and returns the "Discard the changes?" dialog to render, `leave(to)`, which goes without asking (after a delete), and `ask(run)`, for a button that acts before it navigates (Duplicate): with unsaved edits `run` waits for "Discard", and its own route change then goes through once unasked, until `run` fails. It also asks the browser before the tab closes. A new editor with unsaved edits uses it the same way `TemplateEditor` and `RuleEditor` do.
 - **Requests** go through `api.get/put/post/del` in `api.ts`. Paths are written without a leading slash so they resolve against the injected base path. A failure throws `ApiError` with the server's message; callers show it with `toast`.
 - **Live status** comes from `useLive()`, called once in `App`: one `GET api/status`, then the WebSocket, with a reconnect delay that doubles up to 15 seconds. Pages take the status as a prop.
 - **`types.ts`** mirrors `models.py` by hand. A change to a model needs the same change there.
 - **Time** shown is the building's, not the browser's. The time zone arrives in the status; `wallClock` and `siteParts` in `api.ts` do the conversion.
 - **Styling** is one stylesheet, `styles.css`, with plain class names. Tailwind is used for layout utilities only. Icons are Material Design paths from `@mdi/js`, drawn by `<Icon>`.
-- **Shared pieces** are in `components/ui.tsx`: `Page` (with `back`, a link to the page above, before the title), `Section`, `Btn`, `Confirm` (press, then press again to confirm), `Field`, `EntityPicker`, `Dialog`, `toast`. `components/Table.tsx` has `Table` (columns, rows, an optional row click and a ⋮ menu per row, a header that stays in view) and `RowMenu`, the ⋮ button with its `DropMenu`.
+- **Shared pieces** are in `components/ui.tsx`: `Page` (with `back`, a link to the page above, before the title), `Section`, `Btn`, `Confirm` (press, then press again to confirm), `Field`, `EntityPicker`, `Dialog`, `toast`. `components/Table.tsx` has `Table` (columns, rows, an optional row click and a ⋮ menu per row, a header that stays in view) and `RowMenu`, the ⋮ button with its `DropMenu`. `Table` also takes `rowHref` (the address of a row's page) and a column can be marked `link`: its cell is then a real `<a href>`, so the name can be opened in a new tab, and with it the row is not a tab stop (the link is). Templates and Scenes use both.
 
 | Page | Shows | Saves |
 |---|---|---|
 | Now | The current chapter, today's track, auto mode, hold, the sky. | At once (commands). |
 | Planner | A week of days; drag and right-click to refine a day. | Grid edits at once; the day pane with "Save day". |
 | Templates | Two tables, templates and rules; each opens on its own page. | "Save template", "Save rule" on that page; moving, pausing and deleting a rule at once. |
-| Scenes | Cadence Scenes (lights only; music is on the chapter). | "Save scene". |
+| Scenes | A table of Cadence Scenes; each opens on its own page. | "Save scene" on that page. |
 | Lamps | Lamp groups and lamp scenes, with live levels. | "Save group"; a lamp scene through a review of what changes. |
 | Settings | Everything in `Settings`, plus away periods and seeds. | "Save settings"; away periods at once. |
 | Log | The activity log. | Read only. |
 
 **The Templates page** (`pages/Templates.tsx`) loads templates, scenes, settings and `GET api/template-runs` together. The runs request may fail on its own without failing the page: the Last ran cell then shows a dash and Inspect says the runs could not be loaded. Every `<Page>` there is keyed by the route's path, so each page opens scrolled to the top (without the key React reuses the scroller and keeps its position). `components/TemplateEditor.tsx` is the template's editor (it was inside the page before) and `components/TemplateInspect.tsx` the read-only Inspect pop-up. `describeRunWhen` and `describeVia` in `api.ts` word a run for the table and the pop-up.
+
+**The Scenes page** (`pages/Scenes.tsx`) loads scenes, lamp scenes and templates together. The templates request may fail on its own without failing the page: Used by then shows a dash, and the server's refusal decides a delete. `sceneUse.ts` holds `sceneUses` (which templates use a scene, and through which chapters and looks, or as the off scene) and `describeSceneUse` (the cell's words). `sceneUses` must stay in step with `delete_scene` in `api/routes.py`: a look of a chapter counts whether or not the chapter is enabled, and an off scene whether or not presence is enabled. `components/SceneEditor.tsx` is the scene's editor on its page, with `useUnsavedGuard`, and `components/SceneInspect.tsx` the read-only Inspect pop-up. A save, and a test of a draft with edits (it saves first), set the draft to what the server stored, so the guard does not see the server's defaults as unsaved edits. Every `<Page>` is keyed by the route's path, as on Templates.
 
 **The chapter editor** (`components/ChapterEditor.tsx`, used by Templates and by a day in the Planner) shows a chapter's music and its looks as two decision lists: "If" lines for music choices and for looks with conditions, then "Default". A chapter with one look and no music choices shows neither tag. `components/ChapterMusic.tsx` holds the music list and its pop-up editors; the same pop-up edits the chapter's own music and a choice's. `ChapterFlow` is the read-only "Show as a flow" picture. `components/SkyLevels.tsx` holds the light level editor that Settings shows, and `SkyLevelsDialog`, the same editor as a pop-up for anywhere a level is picked (the chapter editor opens it). The pop-up reads the settings when it opens and writes the levels and their two times onto the settings as they are when it saves; `invalidateSensorGroups` then hands the new levels to every open `useSkyLevels`. `Dialog` renders into `document.body` through a portal, so a pop-up opened from inside a pane or another pop-up is not clipped by it.
 
@@ -716,7 +718,7 @@ The front end has no tests. `npm run typecheck` and `npm run build` are the chec
 | Something keyed by a chapter | Use `Engine._ck`, so the Away template's chapters keep their own keys. |
 | The light levels | Refer to a level by its key, never its position. |
 | Something a second storyline must not share (a stored key, an entity id, a listener's reaction) | Give it the storyline in its key or id (see `storylines.py` and `publish.entity_ids`), act only on your own storyline's events, and let only the primary engine do what must happen once. Test it with two storylines. |
-| A new page with a list of things | Use `Table` and a page per item with `useUnsavedGuard`, as Templates does. |
+| A new page with a list of things | Use `Table` and a page per item with `useUnsavedGuard`, as Templates and Scenes do. |
 | Behaviour a user can see | `DOCS.md` and `CHANGELOG.md`, in plain words. |
 
 Use `Engine.now()` for anything about the schedule. It is in the building's time zone and it is what the tests replace.

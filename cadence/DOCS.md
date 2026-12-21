@@ -58,8 +58,33 @@ A Cadence Scene is a named set of lights. It contains:
 
 A scene holds no music: music belongs to the chapter (see *Music* below).
 
-Use **Test now** in the scene editor to fire it immediately (dry run respected). Its lamps are sent
-their levels too, and are then left as the test set them until the next look.
+### The Scenes page
+
+The page has one table. Each row has a **⋮** menu at its end, and clicking a row opens the scene on a
+page of its own, with a back link to Scenes. Changes made there are saved with the page's own **Save
+scene** button. If you have unsaved edits and try to leave (a link, the navigation, the browser's back
+button, closing the tab), Cadence asks whether to discard them. The scenes are listed by name.
+
+| Column | Shows |
+|---|---|
+| Name | The scene's colour and name. |
+| Holds | How many Home Assistant scenes and lamp scenes it has, or "Nothing in it yet". It is left out on a narrow screen. |
+| Used by | The templates that use it, with how many chapters, and *off scene* if it is a template's off scene. A dash means nothing uses it. |
+
+**What Used by counts.** A scene is used by a template when one of the template's chapters has a look
+that applies it, or when it is the template's off scene. A chapter that is switched off still counts,
+and so does an off scene while presence is not switched on.
+
+The row menu has **Edit**, **Inspect**, **Test now**, **Duplicate** and **Delete**. **Delete** asks you
+to press it again. It is unavailable for a scene a template uses, and the menu says which, for example
+"Used by the template Weekday." **Test now** also asks you to press it again, so a slip cannot change
+the lights; on the scene's own page it takes one press, and it saves your edits first.
+A test fires the scene immediately (dry run respected). Its lamps are sent their levels too, and are
+then left as the test set them until the next look.
+
+**Inspect** opens a pop-up, read only: what the scene holds (its Home Assistant scenes, lamp scenes
+and extra service calls) and every template, chapter and look that uses it. **Edit scene** in the
+pop-up goes to the scene's page. **Duplicate** makes a copy named "(copy)" and opens it.
 
 ### Chapters and variants
 

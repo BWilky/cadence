@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.16.0
+
+- **A table on the Scenes page.** Scenes are listed in a table now, with a **⋮** menu on every row
+  (**Edit**, **Inspect**, **Test now**, **Duplicate**, **Delete**). The list on the left with the
+  editor on the right is gone from this page.
+- **A page of its own for each scene.** A scene opens on its own page, with a back link to Scenes.
+  The editor is the same as before; it just has the whole page.
+- **Leaving with unsaved edits asks first.** If you change a scene and then use a link, the
+  navigation, the browser's back button or close the tab, Cadence asks whether to discard the
+  changes. Before, picking another scene dropped them without a word.
+- **Used by.** A new column shows which templates use each scene. **Delete** is unavailable for a
+  scene a template uses, and the menu says which template.
+- **Test now in the menu needs a second press**, so a slip cannot change the lights.
+- **Inspect** shows what a scene holds and every template, chapter and look that uses it.
+- **Duplicate** is new: it makes a copy of a scene and opens it.
+- **In the Templates and Scenes tables the name is a link**, so a template, a rule or a scene can be
+  opened in a new tab.
+
 ## 0.15.1
 
 - **A restart no longer lets go of a manual hold.** When Cadence restarted or was updated in the
