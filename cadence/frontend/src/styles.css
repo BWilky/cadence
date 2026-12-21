@@ -1790,6 +1790,46 @@ label.row.toggle-row {
   color: var(--accent);
   white-space: nowrap;
 }
+/* Today's switch, in its pop-up: how the new template takes over, or why it would change nothing now. */
+.switch-today {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.switch-today .act.busy:disabled {
+  opacity: 1;
+}
+.switch-today .pill-btn.busy > .icon {
+  animation: spin 1s linear infinite;
+}
+.switch-fade {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-bottom: 10px;
+  border-radius: 12px;
+  background: var(--soft);
+}
+.switch-fade > .act {
+  background: transparent;
+}
+.switch-fade > .tabs {
+  margin: 0 12px 0 46px;
+}
+.switch-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 12px;
+  font-size: 14px;
+  line-height: 1.4;
+  background: color-mix(in srgb, var(--warn) 14%, transparent);
+}
+.switch-note > .icon {
+  flex: 0 0 auto;
+  color: var(--warn);
+}
 /* Reaches down over the page's bottom padding, so nothing shows through underneath while it sticks. */
 .savebar {
   position: sticky;

@@ -4,13 +4,13 @@ import { addDays, api, describeStart, fmtTime, hhmm, minutesOfDay, planApi, toda
 import { ChapterEditor } from "../components/ChapterEditor";
 import { ContextMenu, type MenuItem, type MenuState } from "../components/ContextMenu";
 import { DayColumn } from "../components/DayColumn";
-import { AUTOMATIC, DayTemplateList } from "../components/DayTemplate";
+import { AUTOMATIC, DayTemplateList, SwitchTodayDialog } from "../components/DayTemplate";
 import { musicSummary } from "../components/MusicRow";
 import { useSensorGroups } from "../components/SensorRef";
 import { WindowsEditor, defaultStart } from "../components/StartEditor";
 import type { TrackContext } from "../components/Track";
 import { Btn, Chip, COLORS, Confirm, doubleTapHandlers, Field, Fold, Icon, IconBtn, Page, Row, Section, Segmented, Toggle, toast } from "../components/ui";
-import type { CadenceScene, Chapter, DayPlan, DayView, ResolvedChapter, Settings, Template } from "../types";
+import type { CadenceScene, Chapter, DayPlan, DayView, ResolvedChapter, Settings, Template, TemplateOutlook } from "../types";
 
 const HOUR_H_DEFAULT = 96; // px per hour: a quarter hour is a 24px row, one readable line
 const HOUR_H_MIN = 48;
@@ -447,6 +447,7 @@ export function Planner({ live }: { live: ReturnType<typeof useLive> }) {
           templates={templates}
           defaultId={defaultId}
           scenes={scenes}
+          statusDate={st?.date}
           focusChapter={focusChapter}
           onClose={() => {
             setOpen(null);
@@ -609,7 +610,7 @@ function ChapterDetail({ res, fade }: { res: ResolvedChapter | undefined; fade: 
 }
 
 /** Slide-over pane for one day. */
-function DayPane(props: { view: DayView; templates: Template[]; defaultId: string | null; scenes: CadenceScene[]; focusChapter: string | null; onClose: () => void; onSaved: () => Promise<unknown>; onCopy: () => void }) {
+function DayPane(props: { view: DayView; templates: Template[]; defaultId: string | null; scenes: CadenceScene[]; statusDate: string | undefined; focusChapter: string | null; onClose: () => void; onSaved: () => Promise<unknown>; onCopy: () => void }) {
   const { view } = props;
   const groups = useSensorGroups();
   const [plan, setPlan] = useState<DayPlan>(view.plan ?? emptyPlan(view.date));
@@ -617,16 +618,18 @@ function DayPane(props: { view: DayView; templates: Template[]; defaultId: strin
   const [saving, setSaving] = useState(false);
   const [busy, setBusy] = useState<string | null>(null); // the template being picked, AUTOMATIC for Back to automatic
   const picking = useRef(false);
+  const [asking, setAsking] = useState<{ template: Template | null; outlook: TemplateOutlook | null } | null>(null); // today's pick, asking how
   const dirty = JSON.stringify(plan) !== JSON.stringify(view.plan ?? emptyPlan(view.date));
   const focusRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     focusRef.current?.scrollIntoView({ block: "center" });
   }, [props.focusChapter]);
   useEffect(() => {
-    // Escape closes the pane, unless a pop-up is open over it: then it closes that.
+    // Escape closes the pane, unless a pop-up is open over it: then it closes that. In the capture phase, so this runs
+    // before the pop-up's own listener: a pop-up that closes first is gone by the time a later listener looks.
     const key = (e: KeyboardEvent) => e.key === "Escape" && !document.querySelector(".dlg-layer") && props.onClose();
-    document.addEventListener("keydown", key);
-    return () => document.removeEventListener("keydown", key);
+    document.addEventListener("keydown", key, true);
+    return () => document.removeEventListener("keydown", key, true);
   }, [props]);
   // A new view (after a template pick, or anything else saved from here) replaces the draft with the stored plan,
   // but keeps auto mode, its hours and the notes where they were edited and not saved.
@@ -657,18 +660,33 @@ function DayPane(props: { view: DayView; templates: Template[]; defaultId: strin
   };
   // The template is changed only by a pick, which saves at once: Save day sends it as stored.
   const save = () => run(() => api.put(`api/plans/${view.date}`, { ...plan, template_id: view.plan?.template_id ?? null }), `Saved ${fmtDay(view.date)}`);
-  // A pick saves the day's template at once, with nothing else about the day changed. A refusal (a template deleted
-  // meanwhile) says why, and the day and the list are loaded again either way.
+  // A pick for any other day saves the day's template at once, with nothing else about the day changed. A refusal (a
+  // template deleted meanwhile) says why, and the day and the list are loaded again either way.
+  // A pick for today changes what the lights do, so it opens SwitchTodayDialog, which asks how and sends it; the pick
+  // stays in flight (Save day off, the rows locked) until the pop-up is done or closed. "Today" is the building's date
+  // from the live status at the moment of the press, so a pane left open past midnight no longer asks for yesterday.
   const pick = async (templateId: string | null) => {
     if (picking.current || saving) return; // Save day sends the template as stored, so the two must not cross
     picking.current = true;
     setBusy(templateId ?? AUTOMATIC);
+    if (view.date === (props.statusDate ?? todayISO())) {
+      const template = templateId === null ? null : (props.templates.find((t) => t.id === templateId) ?? null);
+      // Whether the switch would change anything now, fetched afresh each time; without it the pop-up asks with no notice.
+      const outlook = template ? await planApi.outlook().then((all) => all[template.id] ?? null, () => null) : null;
+      setAsking({ template, outlook });
+      return;
+    }
     try {
       const answer = await planApi.setTemplate(view.date, { template_id: templateId, replace_own: view.detached || undefined });
       toast(answer.message);
     } catch (e) {
       toast((e as Error).message, true);
     }
+    await picked();
+  };
+  // The day and the list are loaded again either way, then another pick may start.
+  const picked = async () => {
+    setAsking(null);
     await props.onSaved().catch(() => undefined);
     picking.current = false;
     setBusy(null);
@@ -723,6 +741,19 @@ function DayPane(props: { view: DayView; templates: Template[]; defaultId: strin
             }
           >
             <DayTemplateList view={view} templates={props.templates} defaultId={props.defaultId} busy={busy} onPick={pick} />
+            {asking ? (
+              <SwitchTodayDialog
+                date={view.date}
+                template={asking.template}
+                outlook={asking.outlook}
+                detached={view.detached}
+                onClose={picked}
+                onDone={(message) => {
+                  toast(message);
+                  picked();
+                }}
+              />
+            ) : null}
             {view.away ? <p className="help">Away period: the Away template runs whenever the building is empty. Someone arriving gets this day's template.</p> : null}
             {view.conflicts.length ? (
               <p className="help" style={{ color: "var(--warn)" }}>
