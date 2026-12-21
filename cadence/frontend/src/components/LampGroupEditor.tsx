@@ -1,0 +1,84 @@
+import { mdiClose, mdiLampOutline, mdiTrashCanOutline } from "@mdi/js";
+import { useState } from "react";
+import { lampsApi } from "../api";
+import type { LampGroup } from "../types";
+import { useUnsavedGuard } from "./unsaved";
+import { Btn, Chip, Confirm, EntityPicker, Field, IconBtn, NumberInput, Section, toast } from "./ui";
+
+// ------------------------------------------------------------------ a group (saved directly)
+
+export function LampGroupEditor(props: { group: LampGroup; onSaved: () => Promise<void>; onDeleted: () => void }) {
+  const [g, setG] = useState<Omit<LampGroup, "min_percent"> & { min_percent: number | null }>(props.group);
+  const [saving, setSaving] = useState(false);
+  const dirty = JSON.stringify(g) !== JSON.stringify(props.group);
+  const guard = useUnsavedGuard(dirty, props.group.name);
+
+  const save = async () => {
+    if (g.min_percent == null) return;
+    setSaving(true);
+    try {
+      await lampsApi.putGroup({ ...g, min_percent: g.min_percent });
+      await props.onSaved();
+      toast("Group saved");
+    } catch (e) {
+      toast((e as Error).message, true); // e.g. a lamp that is already in another group
+    } finally {
+      setSaving(false);
+    }
+  };
+  const remove = async () => {
+    try {
+      await lampsApi.delGroup(g.id);
+      guard.leave("lamps");
+      props.onDeleted();
+    } catch (e) {
+      toast((e as Error).message, true);
+    }
+  };
+  const setLamp = (i: number, v: string) => setG({ ...g, entities: g.entities.map((e, j) => (j === i ? v : e)) });
+
+  return (
+    <div className="flex min-w-0 flex-col gap-3.5">
+      {guard.dialog}
+      <Section>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <input type="text" className="input title flex-1" value={g.name} onChange={(e) => setG({ ...g, name: e.target.value })} aria-label="Group name" />
+          <Confirm text="Delete group?" onYes={remove} icon={mdiTrashCanOutline}>
+            Delete
+          </Confirm>
+        </div>
+        <div className="flex flex-wrap items-center gap-3">
+          <Chip sm className="mono">
+            {g.id}
+          </Chip>
+        </div>
+        <Field label="Lowest level these lamps can dim to (%)" help="WiZ bulbs need 10">
+          <NumberInput value={g.min_percent} onChange={(v) => setG({ ...g, min_percent: v == null ? null : Math.max(1, Math.min(100, Math.round(v))) })} min={1} max={100} width={84} />
+        </Field>
+      </Section>
+
+      <Section icon={mdiLampOutline} title="Lamps" count={`${g.entities.length}`} intro="A lamp is in one group at most.">
+        {g.entities.map((e, i) => (
+          <div key={e} className="flex items-start gap-2">
+            <div className="min-w-0 flex-1">
+              <EntityPicker value={e} domain="light" allowClear={false} filter={(x) => x.entity_id === e || !g.entities.includes(x.entity_id)} onChange={(v) => v && setLamp(i, v)} />
+            </div>
+            <IconBtn icon={mdiClose} size="sm" danger label="Remove" onClick={() => setG({ ...g, entities: g.entities.filter((_, j) => j !== i) })} />
+          </div>
+        ))}
+        <EntityPicker value={null} domain="light" placeholder="Add a lamp…" filter={(x) => !g.entities.includes(x.entity_id)} onChange={(v) => v && setG({ ...g, entities: [...g.entities, v] })} />
+      </Section>
+
+      <div className="savebar">
+        <Btn variant="primary" disabled={!dirty || saving || g.min_percent == null} onClick={save}>
+          Save group
+        </Btn>
+        {dirty ? (
+          <Btn variant="ghost" onClick={() => setG(props.group)}>
+            Discard
+          </Btn>
+        ) : null}
+      </div>
+    </div>
+  );
+}

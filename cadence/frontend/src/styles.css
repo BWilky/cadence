@@ -397,28 +397,15 @@ input[type="radio"] {
 .cols.even {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
 }
-.cols.split {
-  grid-template-columns: 280px minmax(0, 1fr);
-}
 .cols > .col {
   display: flex;
   flex-direction: column;
   gap: 14px;
   min-width: 0;
 }
-/* the list on the left stays in view while a long editor scrolls beside it */
-@media (min-width: 901px) {
-  .cols.split > :first-child {
-    position: sticky;
-    top: 0;
-    max-height: calc(100dvh - 96px);
-    overflow-y: auto;
-  }
-}
 @media (max-width: 900px) {
   .cols,
-  .cols.even,
-  .cols.split {
+  .cols.even {
     grid-template-columns: minmax(0, 1fr);
   }
 }
@@ -1476,59 +1463,6 @@ label.row.toggle-row {
   font-variant-numeric: tabular-nums;
   flex-shrink: 0;
 }
-.list {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-.list-item {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 10px 12px;
-  border-radius: 12px;
-  text-align: left;
-  width: 100%;
-  min-width: 0;
-  color: var(--text-2);
-  font-weight: 500;
-  transition: background 0.12s;
-}
-.list-item:hover {
-  background: var(--soft);
-}
-.list-item.on {
-  background: var(--bg);
-  color: var(--text);
-  box-shadow: var(--shadow-on);
-}
-.list-item.dim {
-  opacity: 0.55;
-}
-.list-item .lt {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-}
-.list-item .lt > span {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.list-item .lt small {
-  font-size: 11px;
-  font-weight: 400;
-  color: var(--text-2);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
 /* tables (components/Table.tsx): rows that look like .list-item, a header that stays put while .body scrolls.
    Nothing between the table and .body may clip (overflow), or the header stops sticking and row menus are cut off. */
 .tbl {

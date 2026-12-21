@@ -99,7 +99,7 @@ export default function App() {
         {isPlanner && <Planner live={live} />}
         {current === "templates" && <Templates path={rest.join("/")} />}
         {current === "scenes" && <Scenes path={rest.join("/")} />}
-        {current === "lamps" && <Lamps />}
+        {current === "lamps" && <Lamps path={rest.join("/")} />}
         {current === "settings" && <SettingsPage live={live} />}
         {current === "log" && <Log live={live} />}
         <nav className="tabbar">{NAV.map((n) => link(n, ""))}</nav>
