@@ -165,8 +165,9 @@ button on the page it opens.
 | Used by | *Default*, *Away mode* and how many rules name it, or a dash. |
 | Last ran | When it last ran (see below): "Today 05:32", "Yesterday 22:10", "3 Dec", "3 Dec 2025" for another year, or "Not yet". Hover for what picked it. |
 
-The row menu has **Edit**, **Inspect**, **Duplicate**, **Make default** (not on the default
-template), and **Delete**. Delete asks you to press it again. It is unavailable for the default
+The row menu has **Edit**, **Inspect**, **Duplicate**, **Make default** (on the default
+template it is **Stop using as default**, which asks you to press again: days no rule takes then
+run nothing), and **Delete**. Delete asks you to press it again. It is unavailable for the default
 template, for a template a rule uses and for the Away template, and the menu says which, for
 example "Used by the rule Camp week." The second press must come a moment after the first, so a
 double-tap does not confirm.
@@ -180,6 +181,11 @@ template's page.
 day. The columns are the number, the name (with a *paused* tag), the template it applies and when.
 The row menu has **Edit**, **Move up**, **Move down**, **Pause** or **Resume**, and **Delete**
 (press again). Moving, pausing and deleting are saved at once.
+
+Under the rules table, **Rules may take today until** sets the time after which today's template is
+settled; it is saved when you leave the field. A template chosen by hand in the planner wins over
+any rule. A day counts as occupied (for variant conditions) when a template runs on it, unless a
+rule or the planner says otherwise.
 
 **What Last ran means.** A template has run when one of its own chapters comes on while Cadence is
 driving the lights. On an ordinary day that is when the day's first chapter starts, not at

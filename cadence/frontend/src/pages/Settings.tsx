@@ -1,7 +1,6 @@
 import {
   mdiAccountOutline,
   mdiAlertCircleOutline,
-  mdiBookOpenPageVariantOutline,
   mdiCalendarMonthOutline,
   mdiCalendarRange,
   mdiClose,
@@ -155,35 +154,6 @@ export function SettingsPage({ live }: { live: ReturnType<typeof useLive> }) {
           </Field>
         </div>
         <p className="help">LED grace: keypad LED changes this soon after Cadence fires a scene are treated as Cadence's own (extended automatically by each chapter's fade time).</p>
-      </Section>
-
-      <Section
-        icon={mdiBookOpenPageVariantOutline}
-        title="Story"
-        intro="Every day runs one template. A template chosen by hand in the planner wins; otherwise the first matching rule (Templates → Rules) takes the day; otherwise the default below. Rules that read a sensor keep checking on the day itself until the cut-off, so a quiet morning can still become a camp day when the building fills up."
-      >
-        <div className="form-grid">
-          <Field label="Default template" help="Runs on any day no rule or manual choice takes. Leave empty and Cadence does nothing on those days.">
-            <select className="select sm w-full" value={s.default_template_id ?? ""} onChange={(e) => setS({ ...s, default_template_id: e.target.value || null })}>
-              <option value="">Nothing</option>
-              {templates.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.name}
-                </option>
-              ))}
-            </select>
-          </Field>
-          <Field label="Rules may take today until" help="After this time today's template is settled. Calendar and date rules are decided at the first check of the day; sensor rules can take over until this cut-off.">
-            <input type="time" className="input sm w-40" value={s.rule_scan_until} onChange={(e) => setS({ ...s, rule_scan_until: e.target.value || "12:00" })} />
-          </Field>
-        </div>
-        <p className="help">
-          {s.rules.length} rule{s.rules.length === 1 ? "" : "s"} defined. Edit them under{" "}
-          <a className="link" href="#/templates">
-            Templates
-          </a>
-          . A day counts as occupied (for variant conditions) when a template runs on it, unless a rule or the planner says otherwise.
-        </p>
       </Section>
 
       <Section icon={mdiRobotOutline} title="Auto mode" intro='Cadence only drives the building while auto mode is active. Combine the weekly schedule with an external Home Assistant entity (for example a template binary_sensor for "building occupied").'>

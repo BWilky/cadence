@@ -1,11 +1,11 @@
-import { mdiArrowDown, mdiArrowUp, mdiBookOpenPageVariantOutline, mdiContentCopy, mdiFilterOutline, mdiInformationOutline, mdiPause, mdiPencilOutline, mdiPlay, mdiPlus, mdiStarOutline, mdiTrashCanOutline } from "@mdi/js";
+import { mdiArrowDown, mdiArrowUp, mdiBookOpenPageVariantOutline, mdiContentCopy, mdiFilterOutline, mdiInformationOutline, mdiPause, mdiPencilOutline, mdiPlay, mdiPlus, mdiStarOffOutline, mdiStarOutline, mdiTrashCanOutline } from "@mdi/js";
 import { useEffect, useState } from "react";
 import { api, decodeId, describeRunWhen, describeVia, navigate, slug } from "../api";
 import { RuleEditor, describeCondition, emptyRule } from "../components/RuleEditor";
 import { Table } from "../components/Table";
 import { TemplateEditor } from "../components/TemplateEditor";
 import { TemplateInspect } from "../components/TemplateInspect";
-import { COLORS, Chip, IconBtn, Loading, Page, Section, toast } from "../components/ui";
+import { COLORS, Chip, Field, IconBtn, Loading, Page, Section, toast } from "../components/ui";
 import type { DropItem } from "../components/ui";
 import type { CadenceScene, Settings, Template, TemplateRule, TemplateRun } from "../types";
 
@@ -88,6 +88,16 @@ export function Templates({ path }: { path: string }) {
     await api.put("api/settings", { ...(await api.get<Settings>("api/settings")), default_template_id: t.id });
     await reload();
     toast(`${t.name} now runs on every day no rule takes`);
+  };
+  const clearDefault = async () => {
+    await api.put("api/settings", { ...(await api.get<Settings>("api/settings")), default_template_id: null });
+    await reload();
+    toast("No default template: days no rule takes run nothing");
+  };
+  const saveCutoff = async (value: string) => {
+    const r = await api.put<Settings>("api/settings", { ...(await api.get<Settings>("api/settings")), rule_scan_until: value });
+    setSettings(r);
+    toast("Saved");
   };
   const remove = async (t: Template) => {
     await api.del(`api/templates/${encodeURIComponent(t.id)}`);
@@ -209,7 +219,9 @@ export function Templates({ path }: { path: string }) {
       { label: "Edit", icon: mdiPencilOutline, onClick: () => navigate("templates/" + encodeURIComponent(t.id)) },
       { label: "Inspect", icon: mdiInformationOutline, onClick: () => setInspecting(t.id) },
       { label: "Duplicate", icon: mdiContentCopy, onClick: () => duplicate(t).catch(fail) },
-      ...(isDefault ? [] : [{ label: "Make default", icon: mdiStarOutline, onClick: () => makeDefault(t).catch(fail) }]),
+      isDefault
+        ? { label: "Stop using as default", icon: mdiStarOffOutline, confirm: "Press again: days no rule takes will run nothing", onClick: () => clearDefault().catch(fail) }
+        : { label: "Make default", icon: mdiStarOutline, onClick: () => makeDefault(t).catch(fail) },
       { divider: true },
       { label: "Delete", icon: mdiTrashCanOutline, danger: true, confirm: "Press again to delete", disabled: kept, onClick: () => remove(t).catch(fail) },
       ...(kept ? [{ note: whyKept(t) }] : []),
@@ -296,7 +308,7 @@ export function Templates({ path }: { path: string }) {
         title="Rules"
         count={rules.length}
         tuck={rules.length > 0}
-        intro={`Rules apply a template to days automatically: from the calendar, the date, or a sensor on the day itself. Checked top to bottom, first match wins. Days nothing takes run the default template${settings.default_template_id ? "" : " — none is set, so they run nothing"}.`}
+        intro={`Rules apply a template to days automatically: from the calendar, the date, or a sensor on the day itself. Checked top to bottom, first match wins. Days nothing takes run the default template${settings.default_template_id ? "" : " — none is set, so they run nothing"}. A template chosen by hand in the planner wins over any rule.`}
         actions={<IconBtn icon={mdiPlus} size="sm" soft label="New rule" onClick={() => createRule().catch(fail)} />}
       >
         <Table
@@ -338,6 +350,9 @@ export function Templates({ path }: { path: string }) {
             { key: "when", head: "When", cell: (r) => (r.conditions.length ? r.conditions.map(describeCondition).join(" & ") : "every day") },
           ]}
         />
+        <Field label="Rules may take today until" help="After this time today's template is settled. Calendar and date rules are decided at the first check of the day; sensor rules can take over until this cut-off.">
+          <CutoffInput stored={settings.rule_scan_until} onSave={saveCutoff} onFail={fail} />
+        </Field>
       </Section>
 
       {inspected ? (
@@ -354,4 +369,21 @@ export function Templates({ path }: { path: string }) {
       ) : null}
     </Page>
   );
+}
+
+/** The rules cut-off: kept as typed, saved when the field loses focus with a new value; emptied or failed, it goes back to what is stored. */
+function CutoffInput({ stored, onSave, onFail }: { stored: string; onSave: (v: string) => Promise<void>; onFail: (e: Error) => void }) {
+  const [value, setValue] = useState(stored);
+  useEffect(() => setValue(stored), [stored]);
+  const commit = () => {
+    if (!value || value === stored) {
+      setValue(stored);
+      return;
+    }
+    onSave(value).catch((e) => {
+      setValue(stored);
+      onFail(e);
+    });
+  };
+  return <input type="time" className="input sm w-40" value={value} onChange={(e) => setValue(e.target.value)} onBlur={commit} />;
 }
