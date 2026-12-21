@@ -3,8 +3,8 @@
 ## 0.18.0
 
 - **Settings in six tabs.** General, Auto mode, Away, Light levels, Sensors and System, each with its
-  own address, in place of one long page. Every setting is still there with the same label and the
-  same limits; they have only moved.
+  own address, in place of one long page. Every setting on Settings is still there with the same label
+  and limits, except the two that moved to Templates, below.
 - **Fine tuning.** The numbers that rarely need changing sit under a closed **Fine tuning** at the
   foot of General and of Light levels.
 - **One Save for all the tabs.** Switching tab keeps what you have typed. A small dot on a tab's name

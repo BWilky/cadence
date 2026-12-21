@@ -185,7 +185,7 @@ The row menu has **Edit**, **Move up**, **Move down**, **Pause** or **Resume**, 
 Under the rules table, **Rules may take today until** sets the time after which today's template is
 settled. Calendar and date rules are decided at the first check of the day; sensor rules can take
 over until this time. It is saved when you leave the field with a new time (an emptied field goes
-back to the time it had), and a note says "Saved". A template chosen by hand in the planner wins
+back to the time it had), and a message says "Saved". A template chosen by hand in the planner wins
 over any rule. A day counts as occupied (for variant conditions) when a template runs on it, unless a
 rule or the planner says otherwise.
 
@@ -747,8 +747,9 @@ There is one **Save settings** button, and **Discard** beside it once something 
 on every tab at once, and switching tab keeps what you have typed. A small dot on a tab's name means
 something on that tab is changed and not saved. Leaving Settings with changes not saved asks first,
 whichever way you go (a link, the navigation, the browser's back button, closing the tab); moving
-from one tab to another does not ask. If a check stops a save (the Away quiet times, or light levels
-out of order), the message names the tab and takes you to it.
+from one tab to another does not ask. If a check stops a save (an Away quiet-time row with no start or no minutes, two rows that start
+at the same time, or a light level with **Begins at** or **Fully reached at** left empty), the
+message names the tab and takes you to it.
 
 A save writes only what you changed on this page, onto the settings as they are stored now. So a
 rule, a default template or a light level added elsewhere while Settings was open is kept, unless you
@@ -763,8 +764,9 @@ that does not wait for the button: they are saved as you add or remove them.
   Under **Fine tuning** are **LED grace (s)**, how soon after Cadence fires a scene a keypad LED change
   is counted as Cadence's own (each chapter's fade time is added to it), and **Tick (s)**, how often
   Cadence checks the building, from 5 to 120 seconds.
-- **Auto mode.** When auto mode is active, the external entity and the weekly schedule, with
-  **Copy Monday to every day**. Cadence only drives the building while auto mode is active.
+- **Auto mode.** **Auto is active when**, with four choices (the schedule or the entity says so, the
+  weekly schedule, the entity, or always); **External auto entity**; the weekly schedule; and **Copy
+  Monday to every day**. Cadence only drives the building while auto mode is active.
 - **Away.** The Away template, the sensor, the fade-back time and the quiet-time rows, then the away
   periods (see *Away mode*). A sensor group made on the Sensors tab can be chosen here once it has
   been saved.
