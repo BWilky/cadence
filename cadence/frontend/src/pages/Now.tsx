@@ -228,8 +228,8 @@ export function Now({ live }: { live: Live }) {
                 sub={
                   <>
                     {away?.periods[0]?.note ? `${away.periods[0].note} · ` : ""}
-                    <a className="link" href="#/settings">
-                      Settings → Away mode
+                    <a className="link" href="#/settings/away">
+                      Settings → Away
                     </a>
                   </>
                 }

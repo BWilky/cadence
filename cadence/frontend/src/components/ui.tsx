@@ -48,8 +48,9 @@ export function Toaster() {
 }
 
 // ------------------------------------------------------------------ layout
-/** Page frame inside the app shell: title row + scrolling body. With `back`, a link back to the page above sits before the title. */
-export function Page(props: { title: React.ReactNode; icon?: string; back?: { href: string; label: string }; actions?: React.ReactNode; children: React.ReactNode; flush?: boolean; narrow?: boolean; className?: string }) {
+/** Page frame inside the app shell: title row + scrolling body. With `back`, a link back to the page above sits before the title.
+ *  `sub` (a tab strip) sits between the title row and the body, so it stays put while the body scrolls. */
+export function Page(props: { title: React.ReactNode; icon?: string; back?: { href: string; label: string }; actions?: React.ReactNode; sub?: React.ReactNode; children: React.ReactNode; flush?: boolean; narrow?: boolean; className?: string }) {
   return (
     <>
       <header className="content-head">
@@ -63,6 +64,7 @@ export function Page(props: { title: React.ReactNode; icon?: string; back?: { hr
         <h2>{props.title}</h2>
         {props.actions}
       </header>
+      {props.sub ? <div className="content-sub">{props.sub}</div> : null}
       <div className={"body" + (props.flush ? " flush" : "") + (props.className ? " " + props.className : "")}>{props.narrow ? <div className="narrow">{props.children}</div> : props.children}</div>
     </>
   );
@@ -531,6 +533,24 @@ export function Fold(props: { open: boolean; onToggle: () => void; head: React.R
         <Icon path={mdiChevronDown} className="chev" size="sm" />
       </div>
       {props.open ? <div className="fold-body">{props.children}</div> : null}
+    </div>
+  );
+}
+
+/** A closed fold at the foot of a page or tab, for what rarely needs changing: a title and a line under it; a press
+ *  on the head opens or closes it. It is closed each time it mounts. (`Fold` above is the card that a caller opens.) */
+export function Disclosure(props: { title: string; note?: string; children: React.ReactNode }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className={"disclosure" + (open ? " open" : "")}>
+      <button type="button" className="disclosure-head" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+        <span className="disclosure-text">
+          <span className="disclosure-title">{props.title}</span>
+          {props.note ? <span className="disclosure-note">{props.note}</span> : null}
+        </span>
+        <Icon path={mdiChevronDown} className="chev" size="sm" />
+      </button>
+      {open ? <div className="disclosure-body">{props.children}</div> : null}
     </div>
   );
 }

@@ -100,7 +100,7 @@ export default function App() {
         {current === "templates" && <Templates path={rest.join("/")} />}
         {current === "scenes" && <Scenes path={rest.join("/")} />}
         {current === "lamps" && <Lamps path={rest.join("/")} />}
-        {current === "settings" && <SettingsPage live={live} />}
+        {current === "settings" && <SettingsPage live={live} path={rest.join("/")} />}
         {current === "log" && <Log live={live} />}
         <nav className="tabbar">{NAV.map((n) => link(n, ""))}</nav>
       </main>

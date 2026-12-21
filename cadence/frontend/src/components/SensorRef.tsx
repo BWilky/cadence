@@ -107,7 +107,7 @@ export function SensorRef({ value, onChange, placeholder }: { value: string | nu
           <EntityPicker value={isGroup ? null : value} onChange={onChange} filter={isSensorish} placeholder={placeholder ?? "binary_sensor, group, input_boolean…"} />
         </div>
       ) : null}
-      {groups.length === 0 && mode === "group" ? <span className="help">Create groups under Settings → Sensor groups.</span> : null}
+      {groups.length === 0 && mode === "group" ? <span className="help">Create groups under Settings → Sensors.</span> : null}
     </div>
   );
 }

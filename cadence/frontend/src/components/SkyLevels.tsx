@@ -170,7 +170,7 @@ export function SkyLevelsDialog({ open, onClose, onSaved }: { open: boolean; onC
           <Btn variant="primary" disabled={!sky || saving} onClick={save}>
             Save light levels
           </Btn>
-          <span className="help">Saved at once, for the whole building. The sensor and the sun's angles are under Settings → Sky.</span>
+          <span className="help">Saved at once, for the whole building. The sensor and the sun's angles are under Settings → Light levels.</span>
         </>
       }
     >

@@ -316,14 +316,14 @@ function ChapterFlow({ open, onClose, chapter: c, scenes, looks }: { open: boole
 
 const paceLine = (stay: number, quiet: number): string => `a light level is kept at least ${stay} min · no change in the last ${quiet} min of the chapter`;
 
-/** The chapter's own times for following the sky. Ticked, it runs at the building's (Settings → Sky); unticking opens
+/** The chapter's own times for following the sky. Ticked, it runs at the building's (Settings → Light levels); unticking opens
  * a pop-up on a copy of them to change. What a light level is stays the building's either way. */
 function Pace({ chapter: c, onChange }: { chapter: Chapter; onChange: (p: Partial<Chapter>) => void }) {
   const sky = useSkyConfig();
   const [open, setOpen] = useState(false);
   const own = c.pace ?? null;
   const set = (patch: Partial<ChapterPace>) => own && onChange({ pace: { ...own, ...patch } });
-  const building = sky ? paceLine(sky.min_stay_minutes, sky.quiet_end_minutes) : "as set under Settings → Sky";
+  const building = sky ? paceLine(sky.min_stay_minutes, sky.quiet_end_minutes) : "as set under Settings → Light levels";
   return (
     <>
       <Toggle

@@ -1,14 +1,15 @@
 import {
   mdiAccountOutline,
   mdiAlertCircleOutline,
-  mdiCalendarMonthOutline,
   mdiCalendarRange,
   mdiClose,
   mdiCogOutline,
+  mdiConnection,
   mdiContentCopy,
   mdiContentSave,
   mdiGoogle,
   mdiGroup,
+  mdiHandBackRightOutline,
   mdiKeyOutline,
   mdiLightbulbOnOutline,
   mdiLightningBoltOutline,
@@ -17,28 +18,33 @@ import {
   mdiPlus,
   mdiRobotOutline,
   mdiShieldCheckOutline,
-  mdiSpotify,
   mdiWeatherSunny,
 } from "@mdi/js";
-import { useEffect, useState } from "react";
-import { api, awayApi, boot, fmtDate, slug, todayISO, type useLive } from "../api";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { api, awayApi, boot, fmtDate, navigate, slug, todayISO, type useLive } from "../api";
 import { AWAY_ICON, awayRange } from "../components/Away";
 import { SensorRef, invalidateSensorGroups, levelName } from "../components/SensorRef";
 import { SkyLevelsEditor, SkyNow, levelsInOrder } from "../components/SkyLevels";
 import { WindowsEditor } from "../components/StartEditor";
 import { TimeoutBands, timeoutsProblem } from "../components/TimeoutBands";
-import { Btn, Chip, Confirm, EntityPicker, Field, Icon, IconBtn, Loading, NumberInput, Page, Row, Section, Toggle, toast, useEntities } from "../components/ui";
+import { Btn, Chip, Confirm, Disclosure, EntityPicker, Field, Icon, IconBtn, Loading, NumberInput, Page, Row, Section, Segmented, Toggle, toast, useEntities } from "../components/ui";
+import { SETTINGS_TABS, tabFromPath, type SettingsTab } from "../settingsSave";
 import type { AwayConfig, AwayResult, AwayStatus, SensorGroup, Settings, Template } from "../types";
 
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const NO_AWAY: AwayConfig = { template_id: null, sensor: null, timeouts: [], fade_back_minutes: 10 };
+const FINE_TUNING = { title: "Fine tuning", note: "Timings and thresholds that rarely need changing." };
 
-export function SettingsPage({ live }: { live: ReturnType<typeof useLive> }) {
+/** Settings, as six tabs chosen by the route (`settings/<tab>`). One draft of the whole settings document lives here,
+ *  above the tabs, so switching tab keeps the edits; Save and Discard act on all of them at once. */
+export function SettingsPage({ live, path }: { live: ReturnType<typeof useLive>; path: string }) {
   const [s, setS] = useState<Settings | null>(null);
   const [orig, setOrig] = useState<Settings | null>(null);
   const [templates, setTemplates] = useState<Template[]>([]);
   const [seeds, setSeeds] = useState<{ name: string; title: string; description: string }[]>([]);
   const [saving, setSaving] = useState(false);
+  const tab = tabFromPath(path);
+  const strip = useRef<HTMLDivElement>(null);
 
   const load = async () => {
     const [st, t, sd] = await Promise.all([api.get<Settings>("api/settings"), api.get<Template[]>("api/templates"), api.get<typeof seeds>("api/seeds")]);
@@ -50,6 +56,19 @@ export function SettingsPage({ live }: { live: ReturnType<typeof useLive> }) {
   useEffect(() => {
     load().catch((e) => toast(e.message, true));
   }, []);
+
+  // The strip is drawn afresh for each tab (the page is keyed by its route): bring the chosen tab into view in it,
+  // which matters when the strip is wider than a phone and the tab is one of the last.
+  useLayoutEffect(() => {
+    const box = strip.current?.closest<HTMLElement>(".content-sub");
+    const on = strip.current?.querySelector<HTMLElement>(".tab.on");
+    if (!box || !on) return;
+    const b = box.getBoundingClientRect();
+    const r = on.getBoundingClientRect();
+    const pad = 16;
+    if (r.left < b.left + pad) box.scrollLeft -= b.left + pad - r.left;
+    else if (r.right > b.right - pad) box.scrollLeft += r.right - (b.right - pad);
+  }, [path]);
 
   const dirty = !!s && JSON.stringify(s) !== JSON.stringify(orig);
   const save = async () => {
@@ -101,9 +120,23 @@ export function SettingsPage({ live }: { live: ReturnType<typeof useLive> }) {
     </>
   );
 
+  const tabs = (
+    <div ref={strip}>
+      <Segmented<SettingsTab>
+        value={tab}
+        options={SETTINGS_TABS.map((t) => ({ value: t.id, label: t.label }))}
+        onChange={(id) => {
+          const t = SETTINGS_TABS.find((x) => x.id === id)!;
+          navigate("settings" + (t.path ? "/" + t.path : ""));
+        }}
+      />
+    </div>
+  );
+  const view = "v:" + path;
+
   if (!s)
     return (
-      <Page narrow title="Settings" icon={mdiCogOutline} actions={actions}>
+      <Page key={view} narrow title="Settings" icon={mdiCogOutline} actions={actions} sub={tabs}>
         <Loading />
       </Page>
     );
@@ -115,247 +148,274 @@ export function SettingsPage({ live }: { live: ReturnType<typeof useLive> }) {
   const awayDirty = JSON.stringify(s.away) !== JSON.stringify(orig?.away);
 
   return (
-    <Page narrow title="Settings" icon={mdiCogOutline} actions={actions}>
-      <Section icon={mdiShieldCheckOutline} title="Safety">
-        <Toggle
-          checked={s.dry_run}
-          onChange={(v) => setS({ ...s, dry_run: v })}
-          label="Dry run (log actions, don't send them)"
-          help="The add-on's own Dry run option is a second guard: while it is on in the add-on configuration, nothing is sent even if this is off."
-          color="warn"
-          icon={mdiLightningBoltOutline}
-          tone={s.dry_run ? "warn" : undefined}
-        />
-        {addonDry ? (
-          <div className="sub" style={{ background: "color-mix(in srgb, var(--warn) 18%, transparent)" }}>
-            <div className="row">
-              <Icon path={mdiAlertCircleOutline} className="muted" />
-              <span className="text-xs">The add-on option is currently forcing dry run. Turn it off under Settings → Add-ons → Cadence → Configuration to go live.</span>
-            </div>
-          </div>
-        ) : null}
-        <div className="fields">
-          <Field label="Manual hold behaviour">
-            <select className="select sm w-56" value={s.hold_mode} onChange={(e) => setS({ ...s, hold_mode: e.target.value as Settings["hold_mode"] })}>
-              <option value="next_chapter">Hold until the next chapter</option>
-              <option value="timeout">Hold for a fixed time</option>
-            </select>
-          </Field>
-          {s.hold_mode === "timeout" ? (
-            <Field label="Hold minutes">
-              <NumberInput value={s.hold_timeout_minutes} onChange={(v) => setS({ ...s, hold_timeout_minutes: v ?? 60 })} min={1} />
-            </Field>
-          ) : null}
-          <Field label="LED grace (s)">
-            <NumberInput value={s.override_grace_seconds} onChange={(v) => setS({ ...s, override_grace_seconds: v ?? 120 })} min={10} />
-          </Field>
-          <Field label="Tick (s)">
-            <NumberInput value={s.tick_seconds} onChange={(v) => setS({ ...s, tick_seconds: v ?? 15 })} min={5} max={120} />
-          </Field>
-        </div>
-        <p className="help">LED grace: keypad LED changes this soon after Cadence fires a scene are treated as Cadence's own (extended automatically by each chapter's fade time).</p>
-      </Section>
-
-      <Section icon={mdiRobotOutline} title="Auto mode" intro='Cadence only drives the building while auto mode is active. Combine the weekly schedule with an external Home Assistant entity (for example a template binary_sensor for "building occupied").'>
-        <div className="form-grid">
-          <Field label="Auto is active when">
-            <select className="select sm w-full" value={s.auto_source} onChange={(e) => setS({ ...s, auto_source: e.target.value as Settings["auto_source"] })}>
-              <option value="either">schedule OR entity says so</option>
-              <option value="schedule">the weekly schedule says so</option>
-              <option value="entity">the entity is on</option>
-              <option value="always">always</option>
-            </select>
-          </Field>
-          <Field label="External auto entity">
-            <EntityPicker value={s.auto_entity} onChange={(v) => setS({ ...s, auto_entity: v })} filter={(e) => isBool(e) || e.entity_id.startsWith("switch.")} placeholder="binary_sensor / input_boolean…" />
-          </Field>
-        </div>
-        <div className="form-grid">
-          {DAYS.map((d, i) => (
-            <Field key={d} label={d}>
-              <WindowsEditor value={s.auto_schedule.windows[String(i)] ?? []} onChange={(w) => setS({ ...s, auto_schedule: { windows: { ...s.auto_schedule.windows, [String(i)]: w } } })} />
-            </Field>
-          ))}
-        </div>
-        <div>
-          <Btn
-            sm
-            variant="ghost"
-            icon={mdiContentCopy}
-            onClick={() => {
-              const mon = s.auto_schedule.windows["0"] ?? [];
-              setS({ ...s, auto_schedule: { windows: Object.fromEntries(DAYS.map((_, i) => [String(i), mon])) } });
-            }}
-          >
-            Copy Monday to every day
-          </Btn>
-        </div>
-      </Section>
-
-      <Section
-        icon={AWAY_ICON}
-        title="Away mode"
-        intro="For the days of an away period the building runs the Away template while it is empty. When the sensor sees someone the day's own template takes over, and the away lights fade back once it has been quiet."
-      >
-        <div className="form-grid">
-          <Field label="Away template" help="Runs while the building is empty. Keep it minimal.">
-            <select className="select sm w-full" value={away.template_id ?? ""} onChange={(e) => setAway({ template_id: e.target.value || null })}>
-              <option value="">Choose a template…</option>
-              {templates.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.name}
-                </option>
-              ))}
-            </select>
-          </Field>
-          <Field label="Sensor" help="A sensor or a sensor group (Sensor groups, below). Any activity counts as someone being there.">
-            <SensorRef value={away.sensor} onChange={(v) => setAway({ sensor: v })} />
-          </Field>
-          <Field label="Fade back over (minutes)" help="How long the change back to the away lights takes.">
-            <NumberInput value={away.fade_back_minutes} min={0} step={1} onChange={(v) => setAway({ fade_back_minutes: v ?? 0 })} />
-          </Field>
-        </div>
-        <Field label="Quiet time before the away lights return" help="Each row applies from its start time until the next row's; the last one runs past midnight.">
-          <TimeoutBands value={away.timeouts} onChange={(timeouts) => setAway({ timeouts })} minutes={60} />
-        </Field>
-        <AwayPeriods live={live.status?.away} saved={orig} unsaved={awayDirty} />
-      </Section>
-
-      <Section
-        icon={mdiWeatherSunny}
-        title="Sky"
-        intro="Cadence picks each chapter's look from how light it is outside. A level begins at one reading and is fully reached at another; between the two the look does not change in the daytime, so a passing cloud is ignored."
-      >
-        <div className="form-grid">
-          <Field label="Lux sensor">
-            <EntityPicker value={s.sky.lux_entity} onChange={(v) => setS({ ...s, sky: { ...s.sky, lux_entity: v } })} domain="sensor" filter={(e) => e.device_class === "illuminance" || /lux|illum/i.test(e.entity_id + e.name)} />
-          </Field>
-          <Field label="Weather (shown on the Now page)">
-            <EntityPicker value={s.sky.weather_entity} onChange={(v) => setS({ ...s, sky: { ...s.sky, weather_entity: v } })} domain="weather" />
-          </Field>
-        </div>
-        <SkyLevelsEditor sky={s.sky} onChange={(sky) => setS({ ...s, sky })} />
-        <div className="fields">
-          <Field label="Dark below sun °">
-            <NumberInput value={s.sky.dark_elevation} onChange={(v) => setS({ ...s, sky: { ...s.sky, dark_elevation: v ?? -3 } })} step={0.5} />
-          </Field>
-          <Field label="Light by sun ° (no sensor)">
-            <NumberInput value={s.sky.light_elevation} onChange={(v) => setS({ ...s, sky: { ...s.sky, light_elevation: v ?? 3 } })} step={0.5} />
-          </Field>
-          <Field label="Dawn and dusk end at sun °">
-            <NumberInput value={s.sky.window_elevation} onChange={(v) => setS({ ...s, sky: { ...s.sky, window_elevation: v ?? 10 } })} step={0.5} />
-          </Field>
-          <Field label="Judge the reading over (min)">
-            <NumberInput value={s.sky.smooth_minutes} min={0} onChange={(v) => setS({ ...s, sky: { ...s.sky, smooth_minutes: v ?? 15 } })} />
-          </Field>
-          <Field label="Stay at least (min)">
-            <NumberInput value={s.sky.min_stay_minutes} min={0} onChange={(v) => setS({ ...s, sky: { ...s.sky, min_stay_minutes: v ?? 30 } })} />
-          </Field>
-          <Field label="No change in the last (min) of a chapter">
-            <NumberInput value={s.sky.quiet_end_minutes} min={0} onChange={(v) => setS({ ...s, sky: { ...s.sky, quiet_end_minutes: v ?? 30 } })} />
-          </Field>
-          <Field label="Without a sensor use">
-            <select className="select sm" value={s.sky.no_sensor_level} onChange={(e) => setS({ ...s, sky: { ...s.sky, no_sensor_level: e.target.value } })}>
-              {s.sky.levels.slice(1).map((lv) => (
-                <option key={lv.key} value={lv.key}>
-                  {levelName(lv)}
-                </option>
-              ))}
-            </select>
-          </Field>
-          <Field label="Stale after (min)">
-            <NumberInput value={s.sky.stale_minutes} min={0} onChange={(v) => setS({ ...s, sky: { ...s.sky, stale_minutes: v ?? 30 } })} />
-          </Field>
-        </div>
-        {live.status ? <SkyNow sky={live.status.sky} /> : null}
-      </Section>
-
-      <Section icon={mdiLightbulbOnOutline} title="Slow fades">
-        <Toggle
-          checked={s.lutron_fade ?? true}
-          onChange={(v) => setS({ ...s, lutron_fade: v })}
-          label="Fade Lutron scenes and lamps over each chapter's fade time"
-          help="Covers Lutron scenes and lamps. Lutron scenes need the Lutron Scene Fade integration in Home Assistant (github.com/BWilky/lutron_scene_fade); without it, or with this off, a keypad scene fires with the fade programmed on its button. Lamps fade in small steps when the fade is a minute or longer; with this off they take their levels at once. A look applied by hand always comes on at once."
-          icon={mdiLightbulbOnOutline}
-        />
-      </Section>
-
-      <Section icon={mdiMotionSensor} title="Building senses">
-        <div className="form-grid">
-          <Field label="Motion (default for motion variants)">
-            <EntityPicker value={s.motion_entity} onChange={(v) => setS({ ...s, motion_entity: v })} domain="binary_sensor" />
-          </Field>
-          <Field label="Building asleep">
-            <EntityPicker value={s.asleep_entity} onChange={(v) => setS({ ...s, asleep_entity: v })} filter={isBool} />
-          </Field>
-        </div>
-        <p className="help">"Asleep" is usually a template binary_sensor you define in Home Assistant (e.g. no motion anywhere for 30 minutes after 21:00). See DOCS for a ready-made example.</p>
-      </Section>
-
-      <Section icon={mdiSpotify} title="Music" intro="Spotify search and playback go through the SpotifyPlus integration. Pick its media_player; Cadence auto-detects it when left empty.">
-        <div className="form-grid">
-          <Field label="SpotifyPlus player">
-            <EntityPicker value={s.spotify_entity} onChange={(v) => setS({ ...s, spotify_entity: v })} domain="media_player" filter={(e) => e.entity_id.includes("spotify")} placeholder="media_player.spotifyplus_…" />
-          </Field>
-        </div>
-      </Section>
-
-      <Section icon={mdiGroup} title="Sensor groups" intro="Named sets of binary sensors that chapter starts and holds can reference (e.g. 'Lounge & dining occupied'). Edit them here, not in the planner. A group is on when any member is on, or when all are, as you choose.">
-        <SensorGroupsEditor groups={s.sensor_groups ?? []} onChange={(g) => setS({ ...s, sensor_groups: g })} />
-      </Section>
-
-      <Section icon={mdiCalendarMonthOutline} title="Calendar" intro="Add the Google Calendar integration in Home Assistant first; its calendar.* entities appear here.">
-        <div className="form-grid">
-          <Field label="Calendars">
-            <div className="flex flex-col gap-2">
-              {s.calendars.length ? (
-                <div className="chips">
-                  {s.calendars.map((c, i) => (
-                    <span key={i} className="flex items-center gap-1">
-                      <Chip className="mono">{c}</Chip>
-                      <IconBtn icon={mdiClose} size="xs" label={`Remove ${c}`} onClick={() => setS({ ...s, calendars: s.calendars.filter((_, j) => j !== i) })} />
-                    </span>
-                  ))}
-                </div>
-              ) : null}
-              <EntityPicker value={null} domain="calendar" placeholder="Add a calendar…" onChange={(v) => v && !s.calendars.includes(v) && setS({ ...s, calendars: [...s.calendars, v] })} />
-            </div>
-          </Field>
-          <p className="help self-end">Events appear in the planner. To make a template follow them, add a rule under Templates → Rules with a calendar condition.</p>
-        </div>
-      </Section>
-
-
-      <Section icon={mdiPackageVariantClosed} title="Starter configurations" intro='Import a ready-made set of scenes and a template. "Add missing" only creates what is absent; "Replace" overwrites scenes/templates with the same ids and resets settings to the seed.'>
-        <div className="rows">
-          {seeds.map((sd) => (
-            <Row
-              key={sd.name}
-              icon={mdiPackageVariantClosed}
-              title={sd.title}
-              sub={sd.description}
-              right={
-                <span className="join">
-                  <Btn sm onClick={() => importSeed(sd.name, false)}>
-                    Add missing
-                  </Btn>
-                  <Confirm sm text="Replace existing?" onYes={() => importSeed(sd.name, true)}>
-                    Replace
-                  </Confirm>
-                </span>
-              }
+    <Page key={view} narrow title="Settings" icon={mdiCogOutline} actions={actions} sub={tabs}>
+      {tab === "general" ? (
+        <>
+          <Section icon={mdiShieldCheckOutline} title="Safety">
+            <Toggle
+              checked={s.dry_run}
+              onChange={(v) => setS({ ...s, dry_run: v })}
+              label="Dry run (log actions, don't send them)"
+              help="The add-on's own Dry run option is a second guard: while it is on in the add-on configuration, nothing is sent even if this is off."
+              color="warn"
+              icon={mdiLightningBoltOutline}
+              tone={s.dry_run ? "warn" : undefined}
             />
-          ))}
-          {seeds.length === 0 ? <div className="empty">No starter configurations available.</div> : null}
-        </div>
-      </Section>
+            {addonDry ? (
+              <div className="sub" style={{ background: "color-mix(in srgb, var(--warn) 18%, transparent)" }}>
+                <div className="row">
+                  <Icon path={mdiAlertCircleOutline} className="muted" />
+                  <span className="text-xs">The add-on option is currently forcing dry run. Turn it off under Settings → Add-ons → Cadence → Configuration to go live.</span>
+                </div>
+              </div>
+            ) : null}
+          </Section>
 
-      <Section icon={mdiKeyOutline} title="Access">
-        <div className="rows">
-          <Row compact icon={mdiAccountOutline} title="Signed in via" sub={boot.user?.via ?? "—"} />
-          <Row compact icon={mdiGoogle} title="Google login" sub={boot.googleLogin ? "configured (external URL)" : "not configured — set External URL, client id/secret and allowed emails in the add-on configuration"} />
-        </div>
-      </Section>
+          <Section icon={mdiHandBackRightOutline} title="Behaviour">
+            <div className="fields">
+              <Field label="Manual hold behaviour">
+                <select className="select sm w-56" value={s.hold_mode} onChange={(e) => setS({ ...s, hold_mode: e.target.value as Settings["hold_mode"] })}>
+                  <option value="next_chapter">Hold until the next chapter</option>
+                  <option value="timeout">Hold for a fixed time</option>
+                </select>
+              </Field>
+              {s.hold_mode === "timeout" ? (
+                <Field label="Hold minutes">
+                  <NumberInput value={s.hold_timeout_minutes} onChange={(v) => setS({ ...s, hold_timeout_minutes: v ?? 60 })} min={1} />
+                </Field>
+              ) : null}
+            </div>
+            <Toggle
+              checked={s.lutron_fade ?? true}
+              onChange={(v) => setS({ ...s, lutron_fade: v })}
+              label="Fade Lutron scenes and lamps over each chapter's fade time"
+              help="Without the Lutron Scene Fade integration, or with this off, a keypad scene fires with the fade programmed on its button, and lamps take their levels at once."
+              icon={mdiLightbulbOnOutline}
+            />
+          </Section>
+
+          <Disclosure {...FINE_TUNING}>
+            <div className="fields">
+              <Field label="LED grace (s)">
+                <NumberInput value={s.override_grace_seconds} onChange={(v) => setS({ ...s, override_grace_seconds: v ?? 120 })} min={10} />
+              </Field>
+              <Field label="Tick (s)">
+                <NumberInput value={s.tick_seconds} onChange={(v) => setS({ ...s, tick_seconds: v ?? 15 })} min={5} max={120} />
+              </Field>
+            </div>
+            <p className="help">LED grace: keypad LED changes this soon after Cadence fires a scene are treated as Cadence's own (extended automatically by each chapter's fade time).</p>
+          </Disclosure>
+        </>
+      ) : null}
+
+      {tab === "auto" ? (
+        <Section icon={mdiRobotOutline} title="Auto mode" intro='Cadence only drives the building while auto mode is active. Combine the weekly schedule with an external Home Assistant entity (for example a template binary_sensor for "building occupied").'>
+          <div className="form-grid">
+            <Field label="Auto is active when">
+              <select className="select sm w-full" value={s.auto_source} onChange={(e) => setS({ ...s, auto_source: e.target.value as Settings["auto_source"] })}>
+                <option value="either">schedule OR entity says so</option>
+                <option value="schedule">the weekly schedule says so</option>
+                <option value="entity">the entity is on</option>
+                <option value="always">always</option>
+              </select>
+            </Field>
+            <Field label="External auto entity">
+              <EntityPicker value={s.auto_entity} onChange={(v) => setS({ ...s, auto_entity: v })} filter={(e) => isBool(e) || e.entity_id.startsWith("switch.")} placeholder="binary_sensor / input_boolean…" />
+            </Field>
+          </div>
+          <div className="form-grid">
+            {DAYS.map((d, i) => (
+              <Field key={d} label={d}>
+                <WindowsEditor value={s.auto_schedule.windows[String(i)] ?? []} onChange={(w) => setS({ ...s, auto_schedule: { windows: { ...s.auto_schedule.windows, [String(i)]: w } } })} />
+              </Field>
+            ))}
+          </div>
+          <div>
+            <Btn
+              sm
+              variant="ghost"
+              icon={mdiContentCopy}
+              onClick={() => {
+                const mon = s.auto_schedule.windows["0"] ?? [];
+                setS({ ...s, auto_schedule: { windows: Object.fromEntries(DAYS.map((_, i) => [String(i), mon])) } });
+              }}
+            >
+              Copy Monday to every day
+            </Btn>
+          </div>
+        </Section>
+      ) : null}
+
+      {tab === "away" ? (
+        <Section
+          icon={AWAY_ICON}
+          title="Away mode"
+          intro="For the days of an away period the building runs the Away template while it is empty. When the sensor sees someone the day's own template takes over, and the away lights fade back once it has been quiet."
+        >
+          <div className="form-grid">
+            <Field label="Away template" help="Runs while the building is empty. Keep it minimal.">
+              <select className="select sm w-full" value={away.template_id ?? ""} onChange={(e) => setAway({ template_id: e.target.value || null })}>
+                <option value="">Choose a template…</option>
+                {templates.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Field label="Sensor" help="A sensor or a sensor group (Sensors tab). A new group can be chosen once it is saved. Any activity counts as someone being there.">
+              <SensorRef value={away.sensor} onChange={(v) => setAway({ sensor: v })} />
+            </Field>
+            <Field label="Fade back over (minutes)" help="How long the change back to the away lights takes.">
+              <NumberInput value={away.fade_back_minutes} min={0} step={1} onChange={(v) => setAway({ fade_back_minutes: v ?? 0 })} />
+            </Field>
+          </div>
+          <Field label="Quiet time before the away lights return" help="Each row applies from its start time until the next row's; the last one runs past midnight.">
+            <TimeoutBands value={away.timeouts} onChange={(timeouts) => setAway({ timeouts })} minutes={60} />
+          </Field>
+          <AwayPeriods live={live.status?.away} saved={orig} unsaved={awayDirty} />
+        </Section>
+      ) : null}
+
+      {tab === "light" ? (
+        <>
+          <Section
+            icon={mdiWeatherSunny}
+            title="Light levels"
+            intro="Cadence picks each chapter's look from how light it is outside. A level begins at one reading and is fully reached at another; between the two the look does not change in the daytime, so a passing cloud is ignored."
+          >
+            <div className="form-grid">
+              <Field label="Lux sensor">
+                <EntityPicker value={s.sky.lux_entity} onChange={(v) => setS({ ...s, sky: { ...s.sky, lux_entity: v } })} domain="sensor" filter={(e) => e.device_class === "illuminance" || /lux|illum/i.test(e.entity_id + e.name)} />
+              </Field>
+              <Field label="Without a sensor use">
+                <select className="select sm" value={s.sky.no_sensor_level} onChange={(e) => setS({ ...s, sky: { ...s.sky, no_sensor_level: e.target.value } })}>
+                  {s.sky.levels.slice(1).map((lv) => (
+                    <option key={lv.key} value={lv.key}>
+                      {levelName(lv)}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+            </div>
+            <SkyLevelsEditor sky={s.sky} onChange={(sky) => setS({ ...s, sky })} />
+            {live.status ? <SkyNow sky={live.status.sky} /> : null}
+          </Section>
+
+          <Disclosure {...FINE_TUNING}>
+            <div className="fields">
+              <Field label="Dark below sun °">
+                <NumberInput value={s.sky.dark_elevation} onChange={(v) => setS({ ...s, sky: { ...s.sky, dark_elevation: v ?? -3 } })} step={0.5} />
+              </Field>
+              <Field label="Light by sun ° (no sensor)">
+                <NumberInput value={s.sky.light_elevation} onChange={(v) => setS({ ...s, sky: { ...s.sky, light_elevation: v ?? 3 } })} step={0.5} />
+              </Field>
+              <Field label="Dawn and dusk end at sun °">
+                <NumberInput value={s.sky.window_elevation} onChange={(v) => setS({ ...s, sky: { ...s.sky, window_elevation: v ?? 10 } })} step={0.5} />
+              </Field>
+              <Field label="Judge the reading over (min)">
+                <NumberInput value={s.sky.smooth_minutes} min={0} onChange={(v) => setS({ ...s, sky: { ...s.sky, smooth_minutes: v ?? 15 } })} />
+              </Field>
+              <Field label="Stay at least (min)">
+                <NumberInput value={s.sky.min_stay_minutes} min={0} onChange={(v) => setS({ ...s, sky: { ...s.sky, min_stay_minutes: v ?? 30 } })} />
+              </Field>
+              <Field label="No change in the last (min) of a chapter">
+                <NumberInput value={s.sky.quiet_end_minutes} min={0} onChange={(v) => setS({ ...s, sky: { ...s.sky, quiet_end_minutes: v ?? 30 } })} />
+              </Field>
+              <Field label="Stale after (min)">
+                <NumberInput value={s.sky.stale_minutes} min={0} onChange={(v) => setS({ ...s, sky: { ...s.sky, stale_minutes: v ?? 30 } })} />
+              </Field>
+            </div>
+          </Disclosure>
+        </>
+      ) : null}
+
+      {tab === "sensors" ? (
+        <>
+          <Section icon={mdiGroup} title="Sensor groups" tuck intro="Named sets of binary sensors that chapter starts and holds can reference (e.g. 'Lounge & dining occupied'). Edit them here, not in the planner. A group is on when any member is on, or when all are, as you choose.">
+            <SensorGroupsEditor groups={s.sensor_groups ?? []} onChange={(g) => setS({ ...s, sensor_groups: g })} />
+          </Section>
+
+          <Section icon={mdiMotionSensor} title="Building senses">
+            <div className="form-grid">
+              <Field label="Motion (default for motion variants)">
+                <EntityPicker value={s.motion_entity} onChange={(v) => setS({ ...s, motion_entity: v })} domain="binary_sensor" />
+              </Field>
+              <Field label="Building asleep">
+                <EntityPicker value={s.asleep_entity} onChange={(v) => setS({ ...s, asleep_entity: v })} filter={isBool} />
+              </Field>
+            </div>
+            <p className="help">"Asleep" is usually a template binary_sensor you define in Home Assistant (e.g. no motion anywhere for 30 minutes after 21:00). See DOCS for a ready-made example.</p>
+          </Section>
+        </>
+      ) : null}
+
+      {tab === "system" ? (
+        <>
+          <Section icon={mdiConnection} title="Connections">
+            <div className="form-grid">
+              <Field label="Weather (shown on the Now page)">
+                <EntityPicker value={s.sky.weather_entity} onChange={(v) => setS({ ...s, sky: { ...s.sky, weather_entity: v } })} domain="weather" />
+              </Field>
+              <div className="flex flex-col gap-2">
+                <Field label="SpotifyPlus player">
+                  <EntityPicker value={s.spotify_entity} onChange={(v) => setS({ ...s, spotify_entity: v })} domain="media_player" filter={(e) => e.entity_id.includes("spotify")} placeholder="media_player.spotifyplus_…" />
+                </Field>
+                <p className="help">Spotify search and playback go through the SpotifyPlus integration. Pick its media_player; Cadence auto-detects it when left empty.</p>
+              </div>
+            </div>
+            <div className="form-grid">
+              <Field label="Calendars">
+                <div className="flex flex-col gap-2">
+                  {s.calendars.length ? (
+                    <div className="chips">
+                      {s.calendars.map((c, i) => (
+                        <span key={i} className="flex items-center gap-1">
+                          <Chip className="mono">{c}</Chip>
+                          <IconBtn icon={mdiClose} size="xs" label={`Remove ${c}`} onClick={() => setS({ ...s, calendars: s.calendars.filter((_, j) => j !== i) })} />
+                        </span>
+                      ))}
+                    </div>
+                  ) : null}
+                  <EntityPicker value={null} domain="calendar" placeholder="Add a calendar…" onChange={(v) => v && !s.calendars.includes(v) && setS({ ...s, calendars: [...s.calendars, v] })} />
+                </div>
+              </Field>
+              <p className="help self-end">Add the Google Calendar integration in Home Assistant first; its calendar.* entities appear here. Events appear in the planner. To make a template follow them, add a rule under Templates → Rules with a calendar condition.</p>
+            </div>
+          </Section>
+
+          <Section icon={mdiPackageVariantClosed} title="Starter configurations" intro='Import a ready-made set of scenes and a template. "Add missing" only creates what is absent; "Replace" overwrites scenes/templates with the same ids and resets settings to the seed.'>
+            <div className="rows">
+              {seeds.map((sd) => (
+                <Row
+                  key={sd.name}
+                  icon={mdiPackageVariantClosed}
+                  title={sd.title}
+                  sub={sd.description}
+                  right={
+                    <span className="join">
+                      <Btn sm onClick={() => importSeed(sd.name, false)}>
+                        Add missing
+                      </Btn>
+                      <Confirm sm text="Replace existing?" onYes={() => importSeed(sd.name, true)}>
+                        Replace
+                      </Confirm>
+                    </span>
+                  }
+                />
+              ))}
+              {seeds.length === 0 ? <div className="empty">No starter configurations available.</div> : null}
+            </div>
+          </Section>
+
+          <Section icon={mdiKeyOutline} title="Access">
+            <div className="rows">
+              <Row compact icon={mdiAccountOutline} title="Signed in via" sub={boot.user?.via ?? "—"} />
+              <Row compact icon={mdiGoogle} title="Google login" sub={boot.googleLogin ? "configured (external URL)" : "not configured — set External URL, client id/secret and allowed emails in the add-on configuration"} />
+            </div>
+          </Section>
+        </>
+      ) : null}
     </Page>
   );
 }

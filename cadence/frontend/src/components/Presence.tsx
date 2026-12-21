@@ -78,7 +78,7 @@ export function PresenceEditor(props: { value: PresenceConfig | null | undefined
       {p?.enabled ? (
         <>
           <div className="form-grid">
-            <Field label="Someone is there when" tuck help="A sensor or a sensor group (Settings → Sensor groups). Any activity lights the whole building.">
+            <Field label="Someone is there when" tuck help="A sensor or a sensor group (Settings → Sensors). Any activity lights the whole building.">
               <SensorRef value={p.sensor} onChange={(v) => set({ sensor: v })} />
             </Field>
             <Field label="Off scene" tuck help="Fired when the building empties. Its keypad LED tells Cadence that everything is off.">

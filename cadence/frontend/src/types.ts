@@ -1,6 +1,6 @@
 // Mirrors cadence/backend/cadence/models.py
 
-// A light level's key (Settings -> Sky): the levels are the user's own list, so this is any key in it.
+// A light level's key (Settings -> Light levels): the levels are the user's own list, so this is any key in it.
 export type SkyState = string;
 export type StartKind = "clock" | "sun" | "motion" | "asleep" | "sensor";
 
@@ -184,7 +184,7 @@ export interface Chapter {
   pace: ChapterPace | null; // its own times for following the sky; null: the building's. Always sent, as music is
 }
 
-/** A chapter's own times for following the sky, in place of the building's (Settings → Sky). */
+/** A chapter's own times for following the sky, in place of the building's (Settings → Light levels). */
 export interface ChapterPace {
   stay_minutes: number;
   quiet_end_minutes: number;

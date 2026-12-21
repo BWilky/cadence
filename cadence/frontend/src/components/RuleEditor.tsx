@@ -126,7 +126,7 @@ export function RuleEditor(props: {
       <Section
         icon={mdiFilterOutline}
         title="When every one of these holds"
-        intro="Calendar and date conditions are known in advance, so the planner shows these days ahead of time. Sensor conditions are checked on the day itself, every few seconds until the cut-off in Settings, and the first rule to match takes the day."
+        intro="Calendar and date conditions are known in advance, so the planner shows these days ahead of time. Sensor conditions are checked on the day itself, every few seconds until the cut-off under the rules table on Templates, and the first rule to match takes the day."
       >
         {r.conditions.map((c, i) => (
           <ConditionRow key={i} c={c} calendars={props.calendars} onChange={(patch) => setCond(i, patch)} onRemove={() => setR({ ...r, conditions: r.conditions.filter((_, j) => j !== i) })} />
