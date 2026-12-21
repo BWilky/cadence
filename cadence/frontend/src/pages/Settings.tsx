@@ -29,7 +29,7 @@ import { WindowsEditor } from "../components/StartEditor";
 import { TimeoutBands, timeoutsProblem } from "../components/TimeoutBands";
 import { useUnsavedGuard } from "../components/unsaved";
 import { Btn, Chip, Confirm, Disclosure, EntityPicker, Field, Icon, IconBtn, Loading, NumberInput, Page, Row, Section, Segmented, Toggle, toast, useEntities } from "../components/ui";
-import { SETTINGS_TABS, changedTabs, tabFromPath, type SettingsTab } from "../settingsSave";
+import { SETTINGS_TABS, changedTabs, settingsToSave, tabFromPath, type SettingsTab } from "../settingsSave";
 import type { AwayConfig, AwayResult, AwayStatus, SensorGroup, Settings, Template } from "../types";
 
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
@@ -75,7 +75,7 @@ export function SettingsPage({ live, path }: { live: ReturnType<typeof useLive>;
   const guard = useUnsavedGuard(dirty, "Settings", (to) => to === "settings" || to.startsWith("settings/"));
   const changed = s && orig ? changedTabs(orig, s) : new Set<SettingsTab>();
   const save = async () => {
-    if (!s) return;
+    if (!s || !orig) return;
     const problem = timeoutsProblem(s.away?.timeouts ?? []);
     if (problem) {
       toast(`Away: ${problem}`, true);
@@ -90,8 +90,14 @@ export function SettingsPage({ live, path }: { live: ReturnType<typeof useLive>;
     }
     setSaving(true);
     try {
-      const sorted = { ...s, sky, ...(s.away ? { away: { ...s.away, timeouts: [...s.away.timeouts].sort((a, b) => a.start.localeCompare(b.start)) } } : {}) };
-      const r = await api.put<Settings>("api/settings", sorted);
+      const stored = await api.get<Settings>("api/settings");
+      const out = settingsToSave(orig, s, stored);
+      // Tidy only what was changed here; the rest is as stored.
+      if (out.sky && JSON.stringify(orig.sky?.levels) !== JSON.stringify(s.sky.levels)) out.sky = { ...out.sky, levels: sky.levels };
+      if (out.away && JSON.stringify(orig.away?.timeouts) !== JSON.stringify(s.away?.timeouts)) {
+        out.away = { ...out.away, timeouts: [...out.away.timeouts].sort((a, b) => a.start.localeCompare(b.start)) };
+      }
+      const r = await api.put<Settings>("api/settings", out);
       setS(r);
       setOrig(r);
       invalidateSensorGroups(r.sensor_groups ?? [], r.sky);

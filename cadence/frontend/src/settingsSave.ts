@@ -17,6 +17,7 @@ export function tabFromPath(path: string): SettingsTab {
   return SETTINGS_TABS.find((t) => t.path !== "" && t.path === path)?.id ?? "general";
 }
 
+// A new `Settings` key must be added here, or its tab shows no dot.
 const TAB_OF: Record<string, SettingsTab> = {
   dry_run: "general",
   hold_mode: "general",
@@ -50,4 +51,37 @@ export function changedTabs(loaded: Settings, draft: Settings): Set<SettingsTab>
     } else if (differ((loaded as unknown as Record<string, unknown>)[key], (draft as unknown as Record<string, unknown>)[key])) out.add(tab);
   }
   return out;
+}
+
+const differ = (a: unknown, b: unknown) => JSON.stringify(a) !== JSON.stringify(b);
+type Rec = Record<string, unknown>;
+
+/** What Save sends: the settings as stored now, with only what was changed on this page laid on top.
+ *  Settings is one of several places that write the settings document (Templates writes the rules, the default and the
+ *  cut-off; a chapter's light levels pop-up writes `sky.levels`), so a save must not send back what it did not change.
+ *  "Changed" is the draft against what the page loaded: each top-level field, and inside `sky` and `away` each field.
+ *  Settings never sends `rules`, `default_template_id` or `rule_scan_until`. */
+export function settingsToSave(loaded: Settings, draft: Settings, stored: Settings): Settings {
+  const out: Rec = { ...(stored as unknown as Rec) };
+  const l = loaded as unknown as Rec;
+  const d = draft as unknown as Rec;
+  const st = stored as unknown as Rec;
+  for (const key of Object.keys(d)) {
+    if (["rules", "default_template_id", "rule_scan_until", "sky", "away"].includes(key)) continue;
+    if (key in st && differ(l[key], d[key])) out[key] = d[key];
+  }
+  for (const key of ["sky", "away"] as const) {
+    const dv = d[key] as Rec | undefined | null;
+    const lv = l[key] as Rec | undefined | null;
+    const sv = st[key] as Rec | undefined | null;
+    if (!dv || !differ(lv, dv)) continue;
+    if (!sv || !lv) {
+      if (key === "away" || sv) out[key] = dv;
+      continue;
+    }
+    const merged: Rec = { ...sv };
+    for (const f of Object.keys(dv)) if (f in sv && differ(lv[f], dv[f])) merged[f] = dv[f];
+    out[key] = merged;
+  }
+  return out as unknown as Settings;
 }
