@@ -5,10 +5,13 @@
 - **Switching today into a template that runs only when occupied no longer lights an empty
   building.** This changes what the `template` command did. Before, the switch counted as someone
   arriving: the new look came up even with nobody there, and the quiet time started from the switch.
-  Now the sensors decide. If someone is there, the look comes up as asked. If nobody is seen, nothing
-  is sent: a dark building stays dark until someone walks in, lights that are on get the usual quiet
-  time and then fade off, and a fade-off already under way carries on. In those cases a manual hold
-  is not released. This holds for the Planner, the dashboard cards and automations alike.
+  Now the sensors decide. The new look comes up as asked when the sensor sees someone, or when today
+  already ran only when occupied and counted the building as in use (its quiet time not yet run out).
+  Otherwise nothing is sent: a dark building stays dark until someone walks in; lights that are on stay
+  as they are and fade off after the quiet time, unless the sensor sees someone first, who then gets
+  the new look at once; a fade-off already under way carries on. In those cases a manual hold is not
+  released, and whoever comes in gets the new template's look and its music. This holds for the
+  Planner, the dashboard cards and automations alike.
 - **The answer to a switch says what it did.** For *from the next chapter*, it names the new
   template's next chapter and its time. When auto mode is off, it says until when, if the schedule
   says. When nothing was sent to an empty building, it says why.
@@ -40,6 +43,10 @@
 - **Calendar events are kept fresh four weeks ahead**, not only for yesterday to tomorrow, so
   calendar rules can decide the coming days.
 - The activity log says whether a template change came from the app or from Home Assistant.
+- In the Planner, **Customise**, **Reset** and the occupancy buttons wait while a template pick is on
+  its way. The switch pop-up says that, into a template that runs only when occupied, lights that are
+  on fade off after the quiet time if nobody is seen; and that, out of one while auto mode is off,
+  lights that are on stay on.
 
 ## 0.18.1
 

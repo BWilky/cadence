@@ -230,7 +230,7 @@ asks how, with the same choices as the phone:
 |---|---|
 | Now | The new template's look comes up at once. |
 | Fade over N minutes | The new look fades in over 2, 5, 10 or 20 minutes (5 to begin with). |
-| From the next chapter | The lights stay as they are until the new template's next chapter starts. |
+| From the next chapter | The lights stay as they are until the new template's next chapter starts. Into a template that runs only when occupied, that mode starts at once, so lights that are on fade off after the quiet time if nobody is seen. |
 
 **Keep music as is** leaves the music alone, whichever choice you press. The pop-up also warns you
 before you switch:
@@ -240,7 +240,8 @@ before you switch:
 - If auto mode would be off under the template, so the switch would change nothing yet, it says so in
   place of the three choices, with the time auto mode comes on when the schedule gives one ("auto
   mode is off until 18:00"). Its one button, **Set for today**, saves the choice, and the new
-  look comes up when auto mode does.
+  look comes up when auto mode does. If today runs only when occupied, switching out of it ends that,
+  and the pop-up says so: lights that are on stay on, and no longer fade off when nobody is there.
 
 The message after the switch says what it did: for *From the next chapter*, which chapter of the new
 template takes over and when; for a template that runs only when occupied, why the lights stayed as
@@ -1109,13 +1110,17 @@ being there, so it never lights a building nobody is in. With `when: now`:
 
 | The building | What happens |
 | --- | --- |
-| Someone is there: the sensor sees them, or the building is in use and its quiet time has not run out | The new template's look comes up, with the fade asked for. |
+| The sensor sees someone, or today already ran only when occupied and counted the building as in use (its quiet time has not run out) | The new template's look comes up, with the fade asked for. |
 | Nobody is seen and the lights are off | Nothing is sent. Whoever walks in gets the new look at once. |
-| Nobody is seen and lights are on | Nothing is sent, and the lights are left as they are. They get the usual quiet time and then fade off, as when *Run only when occupied* starts on a lit building. |
+| Nobody is seen, lights are on, and today did not run only when occupied before the switch | Nothing is sent, and the lights are left as they are. The first person the sensor sees gets the new look at once; if nobody is seen, the lights fade off after the quiet time. |
 | Already fading off | The fade-off carries on. |
 
 In the last three cases a manual hold is not released, and the message says why the lights stayed as
-they were ("nobody is in the building, so the lights stay off until someone comes in"). With
+they were ("nobody is in the building, so the lights stay off until someone comes in"). Whoever comes
+in gets the new template's music as well as its look. Lights switched on or changed by hand at the
+moment of the switch are the exception: they stay as they were set, as hand-set lights always do,
+even when someone is then seen ("lights were set by hand, so they stay as they are until the quiet
+time runs out"). With
 `when: next_chapter` nothing is sent, as on any template, and someone walking in before the next
 chapter gets the new template's look. Before 0.19.0 such a switch counted as someone arriving: the
 look came up even in an empty building, and the quiet time started from the switch.
