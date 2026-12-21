@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.17.1
+
+- **A new scene, template or rule no longer replaces one of the same name made on another device.**
+  Before, a page that had been open for a while did not know about the other one and saved over it.
+  Both are kept now, as with a new lamp scene.
+- **A new rule no longer drops rules made on another device** since the page was opened.
+
 ## 0.17.0
 
 - **Two tables on the Lamps page.** Lamp scenes and groups each have a table now, with a **⋮** menu

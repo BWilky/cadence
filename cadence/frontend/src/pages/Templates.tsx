@@ -52,9 +52,11 @@ export function Templates({ path }: { path: string }) {
   const create = async () => {
     const name = window.prompt("Template name", "New day");
     if (!name) return;
+    // The page's list may be stale and a PUT overwrites: choose the id against what is stored now.
+    const current = await api.get<Template[]>("api/templates");
     let id = slug(name);
-    if (list.some((t) => t.id === id)) id += "_" + Date.now().toString(36);
-    await api.put(`api/templates/${id}`, { id, name, description: "", color: COLORS[list.length % COLORS.length], chapters: [] });
+    if (current.some((t) => t.id === id)) id += "_" + Date.now().toString(36);
+    await api.put(`api/templates/${id}`, { id, name, description: "", color: COLORS[current.length % COLORS.length], chapters: [] });
     await reload();
     navigate("templates/" + encodeURIComponent(id));
   };
@@ -73,9 +75,13 @@ export function Templates({ path }: { path: string }) {
   const createRule = async () => {
     const name = window.prompt("Rule name", "Camp week");
     if (!name || !settings) return;
+    // Onto the rules as they are stored now, not as this page loaded them: a rule made on another device must not be
+    // replaced by one of the same name, nor dropped from the list.
+    const now = await api.get<Settings>("api/settings");
     let id = slug(name);
-    if (settings.rules.some((r) => r.id === id)) id += "_" + Date.now().toString(36);
-    await saveRules([...settings.rules, emptyRule(id, name, settings.default_template_id ?? list[0]?.id ?? null)]);
+    if (now.rules.some((r) => r.id === id)) id += "_" + Date.now().toString(36);
+    const r = await api.put<Settings>("api/settings", { ...now, rules: [...now.rules, emptyRule(id, name, now.default_template_id ?? list[0]?.id ?? null)] });
+    setSettings(r);
     navigate("templates/rule/" + encodeURIComponent(id));
   };
   const makeDefault = async (t: Template) => {

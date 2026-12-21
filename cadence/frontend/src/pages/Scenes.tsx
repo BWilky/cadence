@@ -64,9 +64,11 @@ export function Scenes({ path }: { path: string }) {
   const create = async () => {
     const name = window.prompt("Scene name", "New scene");
     if (!name) return;
+    // The page's list may be stale and a PUT overwrites: choose the id against what is stored now.
+    const current = await api.get<CadenceScene[]>("api/scenes");
     let id = slug(name);
-    if (list.some((s) => s.id === id)) id += "_" + Date.now().toString(36);
-    const s: CadenceScene = { id, name, description: "", color: COLORS[list.length % COLORS.length], ha_scenes: [], extra_actions: [], lamp_scene_ids: [] };
+    if (current.some((s) => s.id === id)) id += "_" + Date.now().toString(36);
+    const s: CadenceScene = { id, name, description: "", color: COLORS[current.length % COLORS.length], ha_scenes: [], extra_actions: [], lamp_scene_ids: [] };
     await api.put(`api/scenes/${encodeURIComponent(id)}`, s);
     await reload();
     navigate("scenes/" + encodeURIComponent(id));
