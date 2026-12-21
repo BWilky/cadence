@@ -30,9 +30,18 @@ async def test_a_coming_day_is_only_stored(route, fake_ha):
 
 async def test_null_hands_the_day_back(route):
     _, c, other_id = route
+    for cleared in (None, "", "default"):
+        await c.post(f"/api/plans/{COMING}/template", json={"template_id": other_id})
+        r = await c.post(f"/api/plans/{COMING}/template", json={"template_id": cleared})
+        assert r.status_code == 200 and r.json()["plan"] is None, cleared
+
+
+async def test_a_body_without_template_id_is_refused(route):
+    site, c, other_id = route
     await c.post(f"/api/plans/{COMING}/template", json={"template_id": other_id})
-    r = await c.post(f"/api/plans/{COMING}/template", json={"template_id": None})
-    assert r.json()["plan"] is None
+    for body in ({}, {"when": "now", "fade_minutes": 0}):
+        assert (await c.post(f"/api/plans/{COMING}/template", json=body)).status_code == 422
+    assert site.main.plan(NINE.date().replace(month=10, day=5)).template_id == other_id  # the day keeps its choice
 
 
 async def test_today_applies_and_answers(route, fake_ha):
@@ -80,3 +89,15 @@ async def test_another_storyline(route):
     _, c, _ = route
     r = await c.post(f"/api/plans/{COMING}/template", params={"storyline": "nope"}, json={})
     assert r.status_code == 404
+
+
+async def test_a_pick_for_another_storyline_writes_its_plan(route):
+    site, c, _ = route
+    ext = site.engines["exterior"]
+    night = {"id": "night", "name": "Night", "start": {"kind": "clock", "time": "00:00"}, "variants": [{"key": "on", "label": "On"}]}
+    ext.store.put("template", "x_day", {"id": "x_day", "name": "Exterior day", "chapters": [night]})
+    r = await c.post(f"/api/plans/{COMING}/template", params={"storyline": "exterior"}, json={"template_id": "x_day"})
+    assert r.status_code == 200 and r.json()["plan"]["template_id"] == "x_day"
+    day = NINE.date().replace(month=10, day=5)
+    assert ext.plan(day).template_id == "x_day"
+    assert site.main.plan(day) is None

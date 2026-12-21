@@ -227,6 +227,7 @@ class Engine:
         self._sensor_back: dict[str, datetime] = {}  # sensor -> when it came back, while the journal still has it down
         self._started_by: dict[str, str] = {}  # chapter id -> what started it this tick, for its `chapter` event
         self._tomorrow_failed: str | None = None  # why tomorrow's chapters could not be worked out, logged once
+        self._outlook_failed: str | None = None  # why the template outlook could not be worked out, logged once
         # sensor.cadence_days: the entity last built, and the date and time its days were worked out (None: do it again
         # on the next tick). Kept in memory only.
         self._days_entities: dict[str, tuple[str, dict]] | None = None
@@ -750,6 +751,9 @@ class Engine:
                 self._persist_runtime()
             if self.primary:  # one connection for the whole site: said once
                 self._log("info", "system", f"Connected to Home Assistant ({tzname}, {lat}, {lon})")
+            # The coming days are worked out again with the calendars Home Assistant now answers for: a list made while
+            # it was away reads calendar-rule days as the default.
+            self.days_stale()
         elif self.primary:
             self._log("warning", "system", "Lost connection to Home Assistant")
         self.wake()
@@ -898,9 +902,18 @@ class Engine:
         if self.away and self.away.state == "returning":
             return  # the lights are on their way back to the away look, and keypad LEDs follow them
         if entity_id in self.active_leds and ns == "off":
+            self._by_hand()
             self._begin_hold(f"{entity_id} turned off by hand")
         elif entity_id not in self.active_leds and ns == "on":
+            self._by_hand()
             self._begin_hold(f"{entity_id} activated by hand")
+
+    def _by_hand(self) -> None:
+        """Someone changed the lights: the hold is theirs from now on, even one a template change began, so whoever is
+        seen next no longer gets the new template's look (see `PresenceRuntime.awaits_arrival`)."""
+        if self.presence and self.presence.awaits_arrival:
+            self.presence.awaits_arrival = False
+            self._persist_runtime()
 
     def _begin_hold(self, reason: str) -> None:
         if self.hold.active:
@@ -1594,7 +1607,7 @@ class Engine:
         starts = sorted(w.start for w in wins if parse_hhmm(w.start) > now.time())
         out: dict[str, dict] = {}
         for tid, t in self.templates().items():
-            occupied_only = self._presence_config(t, None, s) is not None
+            occupied_only = self._presence_check(t, None, s)[0] is not None  # (no warning: today's tick gives it)
             on, _ = self._auto_decision(day, s, plan, now, presence=occupied_only, away=self._away_on)
             auto_at = None
             if not on and not overridden and mode == "windows" and s.auto_source in ("schedule", "either") and starts:
@@ -1697,6 +1710,7 @@ class Engine:
         # The swap as away left it: a change "from the next chapter" has its template chosen, not yet running.
         self._note_run(day, tmpl, current, carried, auto_active, now, s, plan, waits=bool(swap and swap.get("when") == "next_chapter"))
         pickup: str | None = None
+        started = self.presence is None  # run only when occupied starts on this tick, if it runs
         if pcfg and auto_active:
             if self.ha.connected.is_set():
                 pickup = await self._presence_step(pcfg, s, now)
@@ -1763,10 +1777,19 @@ class Engine:
                 swap_waits = presence.state
             elif self._presence_hold_pending:
                 swap_waits = "quiet"
+        if swap and self.presence and self.presence.awaits_arrival:
+            self.presence.awaits_arrival = False  # a later switch settles what an earlier one left waiting
+            self._persist_runtime()
         if presence and current and (presence.state != "in_use" or self._presence_hold_pending):
             # Nothing is sent to an empty building, and lights someone set by hand are theirs: the chapter
             # counts as current without being applied, so it is neither applied late nor releases their hold.
-            self._note_current(current, variant, src_iso, now, ctx["sky"])
+            if swap_waits and swap and swap["changed"]:
+                # The new template's chapter, even with the old one's id (Duplicate keeps them): its look is the one
+                # counted as current, and its music is left for whoever comes in, unless the switch keeps what plays.
+                music = {**self._music_on(), "key": f"{src_iso}|{current.chapter_id}" if swap["music"] == "keep" else None}
+                self._note_current(current, variant, src_iso, now, ctx["sky"], music=music)
+            else:
+                self._note_current(current, variant, src_iso, now, ctx["sky"])
         if self._presence_hold_pending:
             reason, self._presence_hold_pending = self._presence_hold_pending, None
             if presence:
@@ -1822,6 +1845,14 @@ class Engine:
         if can_apply and swap and swap_applies and swap_waits:
             # Nothing is sent and a manual hold stays: "empty", "fading_off" or "quiet".
             swap["outcome"] = swap_waits
+            if presence and swap_waits == "quiet" and swap["changed"] and started:
+                # Lights found on as the switch started run only when occupied: the hold just begun is the switch's,
+                # and the first person seen gets the new look (`_presence_step`).
+                presence.awaits_arrival = True
+                self._persist_runtime()
+                swap["arrival"] = True
+            elif swap_waits == "quiet" and not started:
+                swap["by_hand"] = True  # someone switched or touched a light: the hold is theirs, and is left alone
         elif can_apply and swap and swap_applies:
             # (Someone who walked in on this tick gets the new template's look here, with the fade that was asked for.)
             if self.hold.active:
@@ -2006,6 +2037,13 @@ class Engine:
         mode, wins = auto_windows_for(day, s, plan)
         try:
             outlook = self.template_outlook(s, self.now())
+            self._outlook_failed = None
+        except Exception as exc:  # noqa: BLE001 — what a switch would do is extra: the status entity is still posted
+            outlook = {}
+            if self._outlook_failed != str(exc):
+                self._outlook_failed = str(exc)
+                log.warning("could not work out the template outlook", exc_info=True)
+        try:
             entities = build_entities(
                 self.last_status,
                 version=__version__,
@@ -2022,7 +2060,7 @@ class Engine:
                             "color": t.color,
                             "description": t.description,
                             "default": t.id == s.default_template_id,
-                            **outlook[t.id],
+                            **outlook.get(t.id, {}),
                         }
                         for t in self.templates().values()
                     ),
@@ -2215,6 +2253,8 @@ class Engine:
                 "label": variant.label if what == "variant" and variant else chapter.name,
             }
         music_on = self._start_music(chapter, applied_on, s, music)
+        if self.presence:
+            self.presence.awaits_arrival = False  # the look is up: nothing waits for someone to be seen any more
         self.applied = {
             "date": applied_on,
             "chapter_id": chapter.id,
@@ -2312,9 +2352,14 @@ class Engine:
                 self.active_leds.discard(led)
                 self.expected_leds[led] = ("off", until)
 
-    def _note_current(self, resolved: ResolvedChapter, variant: Variant | None, day_iso: str, now: datetime, sky: str | None) -> None:
+    def _note_current(
+        self, resolved: ResolvedChapter, variant: Variant | None, day_iso: str, now: datetime, sky: str | None, *, music: dict | None = None
+    ) -> None:
+        """Count the chapter as current without applying it. A record for the same chapter is left as it is, unless
+        `music` is given (a template change that waits): then the record is written afresh with that music, because
+        the new template's chapter can have the old one's id and still another look and other music."""
         have = self.applied or {}
-        if have.get("date") == day_iso and have.get("chapter_id") == resolved.chapter_id:
+        if music is None and have.get("date") == day_iso and have.get("chapter_id") == resolved.chapter_id:
             return
         self.applied = {
             "date": day_iso,
@@ -2322,7 +2367,7 @@ class Engine:
             "variant_key": variant.key if variant else None,
             "at": now.isoformat(),
             "scenes": [],
-            "music": self._music_on(),
+            "music": music if music is not None else self._music_on(),
             "noted": True,  # counted as current, never applied
             "sky": sky,
         }
@@ -2460,9 +2505,13 @@ class Engine:
                 "nothing": "; nothing runs right now",
                 "away": " (Away mode is on: it applies while someone is in the building)",
                 "empty": "; nobody is in the building, so the lights stay off until someone comes in",
-                "quiet": "; nobody has been seen, so the lights fade off after the quiet time unless someone comes in",
+                "quiet": "; lights were set by hand, so they stay as they are until the quiet time runs out"
+                if request.get("by_hand")
+                else "; nobody has been seen, so the lights fade off after the quiet time",
                 "fading_off": "; nobody is in the building, so the lights carry on fading off",
             }.get(outcome, "")
+            if outcome == "quiet" and request.get("arrival"):
+                tail += "; if someone comes in first, they get the new look"
             return True, (f"Today already runs {name}" if unchanged else f"Today switched to {name}") + tail
 
     def _save_plan(self, plan: DayPlan) -> None:
@@ -2495,15 +2544,7 @@ class Engine:
     def _presence_config(self, tmpl: Template | None, plan: DayPlan | None, s: Settings) -> PresenceConfig | None:
         """The day's "run only when occupied" settings: its own when the day runs its own chapters, else its
         template's. None when the mode is off or cannot work."""
-        cfg = plan.presence if plan and plan.chapters is not None else (tmpl.presence if tmpl else None)
-        if not cfg or not cfg.enabled:
-            self._presence_warned = None
-            return None
-        problem = None
-        if cfg.off_scene_id not in self.scenes():
-            problem = "its off scene no longer exists"
-        elif cfg.sensor and cfg.sensor.startswith("group:") and not self._sensor_members(cfg.sensor, s):
-            problem = "its sensor group is empty or gone"
+        cfg, problem = self._presence_check(tmpl, plan, s)
         if problem:
             if self._presence_warned != problem:
                 self._presence_warned = problem
@@ -2511,6 +2552,18 @@ class Engine:
             return None
         self._presence_warned = None
         return cfg
+
+    def _presence_check(self, tmpl: Template | None, plan: DayPlan | None, s: Settings) -> tuple[PresenceConfig | None, str | None]:
+        """`_presence_config` without its warning: (the settings, None) when the mode can run, (None, why not) when it
+        is switched on but cannot, (None, None) when it is off. Writes nothing, so it can be asked about any template."""
+        cfg = plan.presence if plan and plan.chapters is not None else (tmpl.presence if tmpl else None)
+        if not cfg or not cfg.enabled:
+            return None, None
+        if cfg.off_scene_id not in self.scenes():
+            return None, "its off scene no longer exists"
+        if cfg.sensor and cfg.sensor.startswith("group:") and not self._sensor_members(cfg.sensor, s):
+            return None, "its sensor group is empty or gone"
+        return cfg, None
 
     def _presence_cause(self, cfg: PresenceConfig, s: Settings, ref: str | None = None) -> str:
         ref = ref or cfg.sensor
@@ -2529,7 +2582,7 @@ class Engine:
         iso = now.isoformat()
         p.state, p.since, p.last_activity, p.cause = "in_use", iso, iso, cause
         p.by_hand, p.led_confirmed, p.fade_ends, p.snapshot, p.touched, p.touched_at = False, False, None, {}, [], None
-        p.lit, p.lamp_snapshot = False, {}
+        p.lit, p.lamp_snapshot, p.awaits_arrival = False, {}, False
 
     def _lamps_turned_off(self, scene: CadenceScene) -> set[str]:
         """The lamps a Cadence scene's lamp scenes turn off (those in a group). A lamp the off scene leaves on, a night
@@ -2625,6 +2678,13 @@ class Engine:
             if dark is False and not p.lit:
                 p.lit = True
                 self._persist_runtime()
+            if on and p.awaits_arrival:
+                # The first person seen since a template change found the lights on with nobody there: they get the
+                # new template's look now, as anyone walking into an empty building does (the tick ends the hold).
+                cause = self._presence_cause(cfg, s)
+                self._presence_in_use(now, cause)
+                self._persist_runtime()
+                return cause
             # A lamp that cannot be reached was not switched off: lamps dropping off the network together (a Wi-Fi drop,
             # Home Assistant restarting) must not read as everyone leaving. The timeout takes the building off as usual.
             unreachable = any(self.ha.is_on(e) is None for e in self._off_lamps)
@@ -2705,7 +2765,7 @@ class Engine:
         for link in pressed:
             data = {"transition": link.transition} if link.transition is not None else None
             await self.exec.call("scene", "turn_on", target={"entity_id": link.entity_id}, data=data)
-        p.state, p.since = "fading_off", now.isoformat()
+        p.state, p.since, p.awaits_arrival = "fading_off", now.isoformat(), False
         p.fade_ends = (now + timedelta(seconds=seconds + LAND_MARGIN_S)).isoformat()
         p.by_hand, p.snapshot, p.touched, p.touched_at = self.hold.active, snapshot, [], None
         p.lamp_snapshot = lamp_snapshot
@@ -2769,7 +2829,7 @@ class Engine:
         """The building is empty. `quiet` (the timeout that ran out) or `by_hand` say why, for the day journal."""
         p = self.presence
         assert p
-        p.state, p.since = "empty", now.isoformat()
+        p.state, p.since, p.awaits_arrival = "empty", now.isoformat(), False
         p.by_hand, p.fade_ends, p.snapshot, p.touched, p.touched_at, p.lamp_snapshot = False, None, {}, [], None, {}
         # Darkness has to be seen before a light coming on counts: after a fade-off a lamp that missed its off command
         # keeps the building from being dark, so it cannot bring it back into use either.
@@ -3012,6 +3072,7 @@ class Engine:
             days = "1 day in it has" if own == 1 else f"{own} days in it have"
             message += f". {days} a hand-picked template or chapters: on those too, the away lights return whenever the building is quiet"
         self._log("info", "away", message, {"period": period.model_dump(), "user_id": who})
+        self.days_stale()
         self.wake()
         return True, message
 
@@ -3023,6 +3084,7 @@ class Engine:
         self.store.delete(KIND_AWAY, period_id)
         message = f"Away period {self._day_label(date.fromisoformat(p.start))} to {self._day_label(date.fromisoformat(p.end))} removed"
         self._log("info", "away", message, {"period": raw})
+        self.days_stale()
         self.wake()
         return True, message
 
@@ -3035,6 +3097,7 @@ class Engine:
         self._log("info", "away", "Away ended early", {"period": period.model_dump()})
         if self.away:
             self._away_event("ended", "ended early")
+        self.days_stale()
         self.wake()
         return True, "Away ended"
 

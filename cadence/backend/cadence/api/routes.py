@@ -79,9 +79,10 @@ class OccupiedBody(BaseModel):
 
 
 class TemplateBody(BaseModel):
-    """The fields of the `template` command; none given for template_id hands the day back to its rules."""
+    """The fields of the `template` command. `template_id` must be sent: null, empty or "default" hands the day back to
+    its rules, so a body that leaves it out is refused rather than taken as that."""
 
-    template_id: str | None = None
+    template_id: str | None
     when: str | None = None
     fade_minutes: float | None = None
     music: str | None = None

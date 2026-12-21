@@ -281,3 +281,35 @@ async def test_a_new_default_template_shows_on_the_next_tick(engine, fake_ha):
     assert _client(engine).put("/api/settings", json=body).status_code == 200
     days = await _posted_days(engine, fake_ha)
     assert days["2026-09-23"]["template_id"] == "occupied" and days["2026-09-23"]["template"] == "Occupied Day"
+
+
+async def test_an_away_period_added_or_removed_shows_on_the_next_tick(engine, fake_ha):
+    _away_setup(engine, fake_ha, period=None)  # Away set up, no period yet
+    by = await _posted_days(engine, fake_ha)
+    assert not by["2026-09-25"]["away"]
+    ok, _ = engine.away_add("2026-09-24", "2026-09-26")
+    assert ok
+    by = await _posted_days(engine, fake_ha)  # the same minute
+    assert by["2026-09-25"]["away"] and not by["2026-09-27"]["away"]
+    period = engine.away_periods()[0]
+    assert engine.away_remove(period.id)[0]
+    assert not (await _posted_days(engine, fake_ha))["2026-09-25"]["away"]
+
+
+async def test_ending_the_running_away_period_shows_on_the_next_tick(engine, fake_ha):
+    _away_setup(engine, fake_ha)  # a period 2026-09-20 to 2026-09-30, running now
+    assert (await _posted_days(engine, fake_ha))["2026-09-25"]["away"]
+    assert engine.away_end()[0]
+    assert not (await _posted_days(engine, fake_ha))["2026-09-25"]["away"]
+
+
+async def test_a_reconnect_works_the_days_out_again(engine, fake_ha, monkeypatch):
+    _configure(engine, fake_ha)
+    _freeze(engine, NINE)
+    worked = []
+    real = engine._coming_days
+    monkeypatch.setattr(engine, "_coming_days", lambda day, s: worked.append(day) or real(day, s))
+    await engine.tick()
+    engine._on_connection(True)  # Home Assistant came back within the minute
+    await engine.tick()
+    assert len(worked) == 2

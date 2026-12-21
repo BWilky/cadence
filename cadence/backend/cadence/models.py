@@ -403,6 +403,9 @@ class PresenceRuntime(BaseModel):
     touched: list[str] = Field(default_factory=list)  # lights (and lamps) changed by hand during the fade-off
     touched_at: str | None = None
     cause: str = ""
+    # In use: a template change found lights on with nobody seen and waited under a hold (its outcome `quiet`). The
+    # first time the sensor sees someone, that hold ends and the new template's look comes up, as for any arrival.
+    awaits_arrival: bool = False
 
 
 class Template(BaseModel):
