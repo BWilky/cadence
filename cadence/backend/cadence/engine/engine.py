@@ -1587,10 +1587,10 @@ class Engine:
         for tid, t in self.templates().items():
             occupied_only = self._presence_config(t, None, s) is not None
             on, _ = self._auto_decision(day, s, plan, now, presence=occupied_only, away=self._away_on)
-            at = None
+            auto_at = None
             if not on and not overridden and mode == "windows" and s.auto_source in ("schedule", "either") and starts:
-                at = starts[0]
-            out[tid] = {"occupied_only": occupied_only, "auto_now": on, "auto_at": at}
+                auto_at = starts[0]
+            out[tid] = {"occupied_only": occupied_only, "auto_now": on, "auto_at": auto_at}
         return out
 
     async def tick(self) -> None:
@@ -1750,7 +1750,10 @@ class Engine:
         # hold, as when run only when occupied starts on a lit building). Why it waits is the swap's outcome.
         swap_waits: str | None = None
         if presence and swap_applies:
-            swap_waits = presence.state if presence.state != "in_use" else "quiet" if self._presence_hold_pending else None
+            if presence.state in ("empty", "fading_off"):
+                swap_waits = presence.state
+            elif self._presence_hold_pending:
+                swap_waits = "quiet"
         if presence and current and (presence.state != "in_use" or self._presence_hold_pending):
             # Nothing is sent to an empty building, and lights someone set by hand are theirs: the chapter
             # counts as current without being applied, so it is neither applied late nor releases their hold.
@@ -1783,6 +1786,12 @@ class Engine:
             }
             self._persist_runtime()
             swap["outcome"] = "not_started" if carried else "next_chapter"
+            if swap["outcome"] == "next_chapter":
+                # Where the new template takes over: its own next chapter today (the answer names it).
+                upcoming = next_after(chapters, now)
+                if upcoming:
+                    start = datetime.fromisoformat(upcoming.start).strftime("%H:%M") if upcoming.start else None
+                    swap["next"] = {"name": upcoming.name, "start": start}
 
         # Chapter boundary => release a hold
         applied_key = (self.applied or {}).get("chapter_id")
@@ -2276,11 +2285,12 @@ class Engine:
         return {"key": None, "ran": False, "choice": None, "sig": None}
 
     # ------------------------------------------------------------------ swapping today's template
-    async def swap_template(self, data: dict, who: str | None = None) -> tuple[bool, str]:
+    async def swap_template(self, data: dict, who: str | None = None, source: str = "Home Assistant") -> tuple[bool, str]:
         """The `template` command: change the template a day runs on and, for today, apply the result.
         Writes DayPlan.template_id, the field the planner sets, so the day shows as "chosen for this day".
         The applying is the tick's: it alone knows which chapter is current (holds, carry-over, chapters
-        waiting for a sensor, run only when occupied), so the swap can never disagree with it."""
+        waiting for a sensor, run only when occupied), so the swap can never disagree with it.
+        The answer says what the switch did, which whoever asked cannot work out: `source` names them in the log."""
 
         def given(key: str) -> Any:
             v = data.get(key)  # the Home Assistant script sends '' for every field left blank
@@ -2354,7 +2364,7 @@ class Engine:
             unchanged = (before.id if before else None) == (after.id if after else None)
             detail.update(old=before.id if before else None, new=after.id if after else None, when=when, music=music, date=day.isoformat())
             if day != today:
-                self._log("info", "plan", f"{day.isoformat()} set to '{name}' from Home Assistant", detail)
+                self._log("info", "plan", f"{day.isoformat()} set to '{name}' from {source}", detail)
                 self.wake()
                 return True, f"{day.isoformat()} set to {name}"
 
@@ -2371,15 +2381,30 @@ class Engine:
                 self._swap = None
             detail.update({k: request[k] for k in ("outcome", "chapter", "variant", "fade_seconds") if k in request})
             note = " (unchanged template, re-applied)" if unchanged and request.get("outcome") == "applied" else ""
-            self._log("info", "plan", f"{day.isoformat()} switched to '{name}' from Home Assistant{note}", detail)
+            self._log("info", "plan", f"{day.isoformat()} switched to '{name}' from {source}{note}", detail)
+            # What the switch did, which the card and the app cannot work out for themselves: where the new template
+            # takes over, when auto mode comes back, why nothing was sent.
+            outcome = request.get("outcome") or ""
+            takes_over = " from the next chapter"
+            if outcome == "next_chapter" and request.get("next"):
+                nxt = request["next"]
+                takes_over = f"; it takes over at its next chapter, {nxt['name']}" + (f", at {nxt['start']}" if nxt["start"] else "")
+            auto_off = " (saved, auto mode is off)"
+            if outcome == "auto_off" and after:
+                auto_at = self.template_outlook(self.settings(), self.now()).get(after.id, {}).get("auto_at")
+                if auto_at:
+                    auto_off = f" (saved, auto mode is off until {auto_at})"
             tail = {
-                "next_chapter": " from the next chapter",
+                "next_chapter": takes_over,
                 "not_started": "; its first chapter has not started yet",
-                "auto_off": " (saved, auto mode is off)",
+                "auto_off": auto_off,
                 "disconnected": " (saved, Home Assistant is not connected)",
                 "nothing": "; nothing runs right now",
                 "away": " (Away mode is on: it applies while someone is in the building)",
-            }.get(request.get("outcome") or "", "")
+                "empty": "; nobody is in the building, so the lights stay off until someone comes in",
+                "quiet": "; nobody has been seen, so the lights fade off after the quiet time unless someone comes in",
+                "fading_off": "; nobody is in the building, so the lights carry on fading off",
+            }.get(outcome, "")
             return True, (f"Today already runs {name}" if unchanged else f"Today switched to {name}") + tail
 
     def _save_plan(self, plan: DayPlan) -> None:

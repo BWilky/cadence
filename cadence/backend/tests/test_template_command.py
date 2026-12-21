@@ -5,11 +5,15 @@ from __future__ import annotations
 import asyncio
 import copy
 from datetime import datetime, timedelta
+from pathlib import Path
 
 from cadence.engine.engine import KIND_PLAN, KIND_SCENE, KIND_TEMPLATE
 from cadence.engine.publish import CHAPTER_ENTITY, STATUS_ENTITY
-from cadence.models import CadenceScene, DayPlan, MusicAction, SceneLink
+from cadence.models import CadenceScene, DayPlan, MusicAction, SceneLink, TimeWindow, WeeklySchedule
+from cadence.seed import load_seed
+from cadence.store import Store
 
+from .conftest import FakeHA, make_engine
 from .test_engine import TZ, _configure, _freeze
 
 NINE = datetime(2026, 9, 22, 9, 0, tzinfo=TZ)  # Daytime (08:30, 20 min fade), sunny
@@ -307,6 +311,16 @@ async def test_swap_into_a_vacant_day_with_someone_there_applies(engine, fake_ha
     assert _outcome(engine) == "applied"
 
 
+async def test_swap_into_a_vacant_day_with_someone_there_uses_the_fade_asked_for(engine, fake_ha):
+    await _on_a_chosen_day(engine, fake_ha, lights_on=False)
+    fake_ha.set("binary_sensor.motion", "on")
+    fake_ha.lutron_scenes = {"scene.day_sunny": ["light.bar"]}
+    assert await engine.handle_command({"command": "template", "template_id": "default", "fade_minutes": 5})
+    assert _outcome(engine) == "applied" and engine.presence.state == "in_use"
+    assert ("lutron_scene_fade", "fade_to_scene", None, {"scene": "scene.day_sunny", "duration": 300}) in fake_ha.calls
+    assert DAY not in fake_ha.calls
+
+
 async def test_a_long_fade_keeps_expecting_led_changes_until_it_is_over(engine, fake_ha):
     import time
 
@@ -316,3 +330,100 @@ async def test_a_long_fade_keeps_expecting_led_changes_until_it_is_over(engine, 
     assert await engine.handle_command(_swap(fade_minutes=45))  # the chapter's own fade is 20 minutes
     want, until = engine.expected_leds["switch.led_day_sunny"]
     assert want == "off" and until - time.time() > 45 * 60
+
+
+# ----------------------------------------------------------------------------- what the answer says
+async def test_answer_names_the_new_templates_next_chapter(engine, fake_ha):
+    await _running(engine, fake_ha, same_ids=False)
+    t = engine.store.get(KIND_TEMPLATE, "occupied")
+    for c in t["chapters"]:
+        if c["id"] == "meal_lunch_o":  # the chapter after daytime_am_o; the standard day's starts at 11:45
+            c["name"], c["start"] = "Late lunch", {"kind": "clock", "time": "13:15"}
+    engine.store.put(KIND_TEMPLATE, "occupied", t)
+    await engine.handle_command(_swap(when="next_chapter"))
+    m = engine.last_command["message"]
+    assert "Late lunch" in m and "13:15" in m
+
+
+async def test_answer_says_when_auto_mode_comes_back(engine, fake_ha):
+    _templates(engine, fake_ha)
+    _vacant_mode(engine, fake_ha)  # today runs the standard day, only when occupied: auto mode is on all day
+    s = engine.settings()
+    s.auto_source = "schedule"
+    s.auto_schedule = WeeklySchedule(windows={str(d): [TimeWindow(start="06:00", end="23:30")] for d in range(7)})
+    engine.save_settings(s)
+    _freeze(engine, datetime(2026, 9, 22, 4, 40, tzinfo=TZ))
+    await engine.tick()
+    fake_ha.calls.clear()
+    assert await engine.handle_command(_swap())  # "Occupied Day" runs on the schedule: off until 06:00
+    assert _outcome(engine) == "auto_off"
+    assert "06:00" in engine.last_command["message"] and fake_ha.calls == []
+
+
+async def test_answer_for_an_empty_building(engine, fake_ha):
+    await _on_a_chosen_day(engine, fake_ha, lights_on=False)
+    assert await engine.handle_command({"command": "template", "template_id": "default", "fade_minutes": 0})
+    assert _outcome(engine) == "empty"
+    assert "stay off" in engine.last_command["message"]
+
+
+def _another_building(tmp_path: Path):
+    """A second engine and Home Assistant, as the `engine` and `fake_ha` fixtures give them."""
+    ha = FakeHA()
+    ha.set("sun.sun", "above_horizon", elevation=30.0)
+    ha.set("sensor.lux", "500", device_class="illuminance")
+    ha.set("binary_sensor.motion", "off", _age_s=3600)
+    for led in ("switch.led_day_sunny", "switch.led_day_cloudy", "switch.led_evening"):
+        ha.set(led, "off")
+    (tmp_path / "second").mkdir()
+    store = Store(tmp_path / "second" / "t.db")
+    load_seed(store, "starter")
+    return make_engine(store, ha, tmp_path / "second"), ha, store
+
+
+async def test_answers_for_lights_on_with_nobody_and_for_a_fade_off(engine, fake_ha, tmp_path):
+    # Lights on with nobody on the sensors: the usual quiet time runs.
+    await _on_a_chosen_day(engine, fake_ha, lights_on=True)
+    assert await engine.handle_command({"command": "template", "template_id": "default", "fade_minutes": 0})
+    assert _outcome(engine) == "quiet"
+    first = engine.last_command["message"]
+
+    # A fade-off under way, into a template that also runs only when occupied: it carries on.
+    engine, fake_ha, store = _another_building(tmp_path)
+    try:
+        _templates(engine, fake_ha)
+        _vacant_mode(engine, fake_ha)
+        t = engine.store.get(KIND_TEMPLATE, "occupied")
+        t["presence"] = engine.store.get(KIND_TEMPLATE, "standard_day")["presence"]
+        engine.store.put(KIND_TEMPLATE, "occupied", t)
+        fake_ha.set("switch.led_all_off", "off")
+        fake_ha.lutron_scenes = {"scene.all_off": ["light.bar"]}
+        fake_ha.set("light.bar", "on", brightness=200)
+        await fake_ha.fire("binary_sensor.motion", "on")
+        await engine.tick()
+        await fake_ha.fire("binary_sensor.motion", "off")
+        _freeze(engine, NINE + timedelta(minutes=61))
+        await engine.tick()
+        assert engine.presence.state == "fading_off"
+        assert await engine.handle_command(_swap(fade_minutes=0))
+        assert _outcome(engine) == "fading_off"
+        second = engine.last_command["message"]
+    finally:
+        await engine.stop()
+        store.close()
+
+    assert "quiet time" in first and "fading off" in second
+
+
+async def test_answer_when_home_assistant_is_not_connected(engine, fake_ha):
+    await _running(engine, fake_ha)
+    fake_ha.connected.clear()
+    assert await engine.handle_command(_swap())
+    assert engine.last_command["ok"] is True and "not connected" in engine.last_command["message"]
+    assert _plan(engine).template_id == "occupied"
+
+
+async def test_log_line_names_where_the_change_came_from(engine, fake_ha):
+    await _running(engine, fake_ha)
+    await engine.swap_template({"template_id": "occupied"}, source="the app")
+    assert "from the app" in engine.store.recent_log(1)[0]["message"]

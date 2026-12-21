@@ -351,6 +351,7 @@ async def test_swap_into_an_empty_vacant_day_keeps_a_manual_hold(engine, fake_ha
     await _settle()
     fake_ha.calls.clear()
     assert await engine.handle_command(_swap(fade_minutes=0))
+    assert _outcome(engine) == "empty"
     await engine.tick()
     assert fake_ha.calls == [] and engine.hold.active
 
