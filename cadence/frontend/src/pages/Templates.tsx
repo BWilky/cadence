@@ -11,6 +11,16 @@ import type { CadenceScene, Settings, Template, TemplateRule, TemplateRun } from
 
 const BACK = { href: "#/templates", label: "Templates" };
 
+/** `rules` with the rule `id` moved one place up (-1) or down (1); unchanged when it is not there or already at the end. */
+function moveRule(rules: TemplateRule[], id: string, dir: -1 | 1): TemplateRule[] {
+  const i = rules.findIndex((x) => x.id === id);
+  const j = i + dir;
+  if (i < 0 || j < 0 || j >= rules.length) return rules;
+  const arr = [...rules];
+  [arr[i], arr[j]] = [arr[j], arr[i]];
+  return arr;
+}
+
 /** The Templates page: `path` is "" for the two tables, "<id>" for a template's editor, "rule/<id>" for a rule's. */
 export function Templates({ path }: { path: string }) {
   const [list, setList] = useState<Template[]>([]);
@@ -66,11 +76,18 @@ export function Templates({ path }: { path: string }) {
     await reload();
     navigate("templates/" + encodeURIComponent(id));
   };
-  const saveRules = async (rules: TemplateRule[]) => {
-    if (!settings) return;
-    // Onto the settings as they are now, not as this page loaded them: a light level added from a chapter must not be lost.
-    const r = await api.put<Settings>("api/settings", { ...(await api.get<Settings>("api/settings")), rules });
-    setSettings(r);
+  // Every action on the rule `id` is applied to the rules as they are stored now, not to this page's copy: a rule made,
+  // changed or removed on another device since the page loaded is kept as it is, and so is every other setting.
+  // When the rule itself has gone meanwhile: "add" lets `change` put it back (a save of its editor), "say" tells the
+  // person and changes nothing, "quiet" changes nothing (a delete has nothing left to do).
+  const changeRules = async (id: string, change: (stored: TemplateRule[]) => TemplateRule[], gone: "add" | "say" | "quiet" = "say") => {
+    const now = await api.get<Settings>("api/settings");
+    if (gone !== "add" && !now.rules.some((x) => x.id === id)) {
+      setSettings(now);
+      if (gone === "say") toast("This rule no longer exists.", true);
+      return;
+    }
+    setSettings(await api.put<Settings>("api/settings", { ...now, rules: change(now.rules) }));
   };
   const createRule = async () => {
     const name = window.prompt("Rule name", "Camp week");
@@ -139,17 +156,10 @@ export function Templates({ path }: { path: string }) {
               calendars={settings.calendars}
               index={index}
               total={settings.rules.length}
-              onSave={(r) => saveRules(settings.rules.map((x) => (x.id === r.id ? r : x)))}
-              onDelete={async () => {
-                await saveRules(settings.rules.filter((x) => x.id !== rule.id)); // the editor has already left
-              }}
-              onMove={async (dir) => {
-                const arr = [...settings.rules];
-                const j = index + dir;
-                if (j < 0 || j >= arr.length) return;
-                [arr[index], arr[j]] = [arr[j], arr[index]];
-                await saveRules(arr);
-              }}
+              // A rule deleted elsewhere while it was being edited is put back at the end, as a saved template or scene would be.
+              onSave={(r) => changeRules(r.id, (rs) => (rs.some((x) => x.id === r.id) ? rs.map((x) => (x.id === r.id ? r : x)) : [...rs, r]), "add")}
+              onDelete={() => changeRules(rule.id, (rs) => rs.filter((x) => x.id !== rule.id), "quiet")} // the editor has already left
+              onMove={(dir) => changeRules(rule.id, (rs) => moveRule(rs, rule.id, dir))}
             />
           )}
         </div>
@@ -235,20 +245,17 @@ export function Templates({ path }: { path: string }) {
   });
 
   const ruleMenu = (r: TemplateRule, i: number): DropItem[] => {
-    const move = (dir: -1 | 1) => {
-      const arr = [...rules];
-      [arr[i], arr[i + dir]] = [arr[i + dir], arr[i]];
-      saveRules(arr).catch(fail);
-    };
+    const move = (dir: -1 | 1) => changeRules(r.id, (rs) => moveRule(rs, r.id, dir)).catch(fail);
+    const setEnabled = (enabled: boolean) => changeRules(r.id, (rs) => rs.map((x) => (x.id === r.id ? { ...x, enabled } : x))).catch(fail);
     return [
       { label: "Edit", icon: mdiPencilOutline, onClick: () => navigate("templates/rule/" + encodeURIComponent(r.id)) },
       { label: "Move up", icon: mdiArrowUp, disabled: i === 0, onClick: () => move(-1) },
       { label: "Move down", icon: mdiArrowDown, disabled: i >= rules.length - 1, onClick: () => move(1) },
       r.enabled
-        ? { label: "Pause", icon: mdiPause, onClick: () => saveRules(rules.map((x) => (x.id === r.id ? { ...x, enabled: false } : x))).catch(fail) }
-        : { label: "Resume", icon: mdiPlay, onClick: () => saveRules(rules.map((x) => (x.id === r.id ? { ...x, enabled: true } : x))).catch(fail) },
+        ? { label: "Pause", icon: mdiPause, onClick: () => setEnabled(false) }
+        : { label: "Resume", icon: mdiPlay, onClick: () => setEnabled(true) },
       { divider: true },
-      { label: "Delete", icon: mdiTrashCanOutline, danger: true, confirm: "Press again to delete", onClick: () => saveRules(rules.filter((x) => x.id !== r.id)).catch(fail) },
+      { label: "Delete", icon: mdiTrashCanOutline, danger: true, confirm: "Press again to delete", onClick: () => changeRules(r.id, (rs) => rs.filter((x) => x.id !== r.id), "quiet").catch(fail) },
     ];
   };
 

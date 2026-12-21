@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.18.1
+
+- **Saving, pausing, resuming, moving or deleting a rule no longer undoes rule changes made on
+  another device.** Before, a Templates page that had been open for a while put back its own older
+  list of rules: a rule added elsewhere was dropped, and an edit made elsewhere was reverted. Each
+  action now changes only its own rule, in the list as it is stored.
+- **Pause, Resume and Move on a rule that was deleted elsewhere** say that the rule no longer exists.
+  Saving such a rule from its own page puts it back at the end of the list.
+
 ## 0.18.0
 
 - **Settings in six tabs.** General, Auto mode, Away, Light levels, Sensors and System, each with its
