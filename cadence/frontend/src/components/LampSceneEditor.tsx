@@ -145,6 +145,12 @@ export function LampSceneEditor(props: {
       props.onDeleted();
     } catch (e) {
       toast((e as Error).message, true); // a lamp scene a Cadence scene uses is refused, naming the scene
+      // The item may have come into use since the page loaded: reload so Delete greys out with the reason.
+      try {
+        await props.onSaved();
+      } catch (err) {
+        console.warn("Could not reload after a refused delete:", err);
+      }
     }
   };
   const liveOf = new Map(live.map((l) => [l.entity_id, l]));

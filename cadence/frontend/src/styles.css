@@ -473,6 +473,11 @@ input[type="radio"] {
   .body {
     padding: 4px 16px 20px;
   }
+  /* The tab strip is pinned at the bottom (63px: 6 + 6 padding, 6 + 6 around a 22px icon, the 2px gap and the label), so the toast
+     sits above it. `body .toast` outranks the plain `.toast` rule further down the file. */
+  body .toast {
+    bottom: calc(63px + env(safe-area-inset-bottom, 0) + 24px);
+  }
 }
 
 /* ------------------------------------------------------------------ sections */

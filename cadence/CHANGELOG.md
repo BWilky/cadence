@@ -17,12 +17,14 @@
 - **In lamp scenes.** The groups table shows how many lamp scenes hold lamps of each group, and the
   note on **Delete** says what deleting the group would do.
 - **Try it in the menu needs a second press**, so a slip cannot change the lamps. On the lamp
-  scene's own page it still takes one press.
+  scene's own page it still takes one press. It always sends the lamp scene as it is saved now.
+- **"Press again" in a row's menu ignores a second press that comes in the same instant as the
+  first**, so a double-tap cannot confirm by accident.
 - **Inspect** shows a lamp scene's tone, the level of each lamp it holds and which Cadence scenes use
   it.
 - **Duplicate** is new for lamp scenes: it makes a copy and opens it.
 - **A press in the first moment after a page opens is ignored, on every page**, so a double-click on
-  a row cannot press a button on the page it opens.
+  a row cannot press a button, or move a slider, on the page it opens.
 - **On a phone the page scrolls inside the window**, so the table headers, the tab strip and the save
   bar stay put.
 - **A scene's Inspect shows each chapter's start** beside the chapter's name.

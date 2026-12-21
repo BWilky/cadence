@@ -168,7 +168,8 @@ button on the page it opens.
 The row menu has **Edit**, **Inspect**, **Duplicate**, **Make default** (not on the default
 template), and **Delete**. Delete asks you to press it again. It is unavailable for the default
 template, for a template a rule uses and for the Away template, and the menu says which, for
-example "Used by the rule Camp week."
+example "Used by the rule Camp week." The second press must come a moment after the first, so a
+double-tap does not confirm.
 
 **Inspect** opens a pop-up, read only: when the template last ran and what picked it (the default
 template, a rule and what matched, a choice for the day, or Away mode), its ten most recent runs,

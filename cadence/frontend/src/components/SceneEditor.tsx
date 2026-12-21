@@ -48,6 +48,12 @@ export function SceneEditor(props: { scene: CadenceScene; lampScenes: LampScene[
       props.onDeleted();
     } catch (e) {
       toast((e as Error).message, true);
+      // The item may have come into use since the page loaded: reload so Delete greys out with the reason.
+      try {
+        await props.onSaved();
+      } catch (err) {
+        console.warn("Could not reload after a refused delete:", err);
+      }
     }
   };
 

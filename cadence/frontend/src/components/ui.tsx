@@ -1,7 +1,7 @@
 import { mdiArrowLeft, mdiCheck, mdiChevronDown, mdiClose, mdiInformationOutline, mdiLoading, mdiMagnify } from "@mdi/js";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { api } from "../api";
+import { api, SETTLE_MS } from "../api";
 import type { HAEntity } from "../types";
 
 /* ----------------------------------------------------------------------------
@@ -620,11 +620,15 @@ export function DropMenu(props: { items: DropItem[]; children: (p: { open: boole
   const { open, setOpen, ref } = usePopover();
   const [place, setPlace] = useState({ right: false, up: false });
   const [armed, setArmed] = useState<number | null>(null);
+  const armedAt = useRef(0);
   const width = props.width ?? 240;
   const toggle = () => {
     const r = ref.current?.getBoundingClientRect();
     const tall = Math.min(320, props.items.length * 40 + 12);
-    if (r) setPlace({ right: r.left + width + 8 > window.innerWidth, up: r.bottom + tall + 8 > window.innerHeight && r.top > tall + 8 });
+    // The room below is measured to the bottom of the scroller the menu sits in (at phone width .body ends above the
+    // tab strip), or the window when it sits in none (a dialog).
+    const bottom = ref.current?.closest(".body")?.getBoundingClientRect().bottom ?? window.innerHeight;
+    if (r) setPlace({ right: r.left + width + 8 > window.innerWidth, up: r.bottom + tall + 8 > Math.min(bottom, window.innerHeight) && r.top > tall + 8 });
     setArmed(null);
     setOpen((o) => !o);
   };
@@ -676,7 +680,11 @@ export function DropMenu(props: { items: DropItem[]; children: (p: { open: boole
                 className={"menu-item" + (it.danger ? " danger" : "")}
                 disabled={it.disabled}
                 onClick={() => {
-                  if (it.confirm && !arm) return setArmed(i);
+                  if (it.confirm && !arm) {
+                    armedAt.current = performance.now();
+                    return setArmed(i);
+                  }
+                  if (arm && performance.now() - armedAt.current < SETTLE_MS) return; // a double-tap must not confirm
                   setOpen(false);
                   it.onClick();
                 }}

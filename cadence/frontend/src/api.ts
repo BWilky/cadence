@@ -166,10 +166,10 @@ export function setLeaveBlocker(fn: ((to: string) => boolean) | null): void {
   leaveBlocker = fn;
 }
 
-/** Simple hash router: "#/planner", "#/templates/<id>", "#/log?x=1". */
 /** How long after a page opens a press is ignored (see `useHashRoute`). */
-export const SETTLE_MS = 400;
+export const SETTLE_MS = 500;
 
+/** Simple hash router: "#/planner", "#/templates/<id>", "#/log?x=1". */
 export function useHashRoute(): { route: string; query: URLSearchParams; navigate: (to: string) => void } {
   const parse = () => {
     const h = location.hash.replace(/^#\/?/, "");
@@ -180,14 +180,20 @@ export function useHashRoute(): { route: string; query: URLSearchParams; navigat
   useEffect(() => {
     // A row click opens a page whose one-press buttons (Test now, Make default) can sit exactly where the row was, so
     // the second press of a double-click or double-tap would land on them. For SETTLE_MS after an accepted change of
-    // route every click is swallowed before any button, link or row sees it. A change the leave blocker refuses does
-    // not count, and nothing is noted at first load.
+    // route every click is swallowed before any button, link or row sees it. The start of a press (`pointerdown`,
+    // `mousedown`) is stopped too, because a slider acts on that, not on the click, and the lamp scene page shows
+    // sliders from first paint; only `stopPropagation` there, so focus and text selection behave as usual. A change
+    // the leave blocker refuses does not count, and nothing is noted at first load.
     let settledAt = -Infinity;
+    const settling = () => performance.now() - settledAt < SETTLE_MS;
     const swallow = (e: MouseEvent) => {
-      if (performance.now() - settledAt < SETTLE_MS) {
+      if (settling()) {
         e.preventDefault();
         e.stopPropagation();
       }
+    };
+    const swallowStart = (e: Event) => {
+      if (settling()) e.stopPropagation();
     };
     const on = (e: HashChangeEvent) => {
       const next = parse();
@@ -201,9 +207,13 @@ export function useHashRoute(): { route: string; query: URLSearchParams; navigat
     };
     window.addEventListener("hashchange", on);
     document.addEventListener("click", swallow, true);
+    document.addEventListener("pointerdown", swallowStart, true);
+    document.addEventListener("mousedown", swallowStart, true);
     return () => {
       window.removeEventListener("hashchange", on);
       document.removeEventListener("click", swallow, true);
+      document.removeEventListener("pointerdown", swallowStart, true);
+      document.removeEventListener("mousedown", swallowStart, true);
     };
   }, []);
   return { ...state, navigate };

@@ -58,9 +58,11 @@ export function Lamps({ path }: { path: string }) {
   const createScene = async () => {
     const name = window.prompt("Lamp scene name", "New lamp scene");
     if (!name) return;
+    // The page's list may be stale and a PUT overwrites: choose the id against what is stored now.
+    const current = await lampsApi.scenes();
     let id = slug(name);
-    if (scenes.some((s) => s.id === id)) id += "_" + Date.now().toString(36);
-    const s: LampScene = { id, name, description: "", color: COLORS[scenes.length % COLORS.length], tone: null, levels: {} };
+    if (current.some((s) => s.id === id)) id += "_" + Date.now().toString(36);
+    const s: LampScene = { id, name, description: "", color: COLORS[current.length % COLORS.length], tone: null, levels: {} };
     await lampsApi.putScene(s);
     await reload();
     navigate("lamps/" + encodeURIComponent(id));
@@ -68,17 +70,38 @@ export function Lamps({ path }: { path: string }) {
   const createGroup = async () => {
     const name = window.prompt("Group name", "Lounge lamps");
     if (!name) return;
+    const current = await lampsApi.groups();
     let id = slug(name);
-    if (groups.some((g) => g.id === id)) id += "_" + Date.now().toString(36);
+    if (current.some((g) => g.id === id)) id += "_" + Date.now().toString(36);
     await lampsApi.putGroup({ id, name, entities: [], min_percent: 1 });
     await reload();
     navigate("lamps/group/" + encodeURIComponent(id));
   };
-  const tryScene = async (s: LampScene) => {
+  // Try it and Duplicate act on the lamp scene as it is stored now, not the table's copy, which may be old. Null (after
+  // a message and a reload) when it has gone.
+  const storedScene = async (id: string): Promise<LampScene | null> => {
+    const found = (await lampsApi.scenes()).find((x) => x.id === id);
+    if (!found) {
+      toast("This lamp scene no longer exists.", true);
+      reload().catch((err) => console.warn("Could not reload the lamps:", err));
+      return null;
+    }
+    return found;
+  };
+  const tryScene = async (shown: LampScene) => {
+    const s = await storedScene(shown.id);
+    if (!s) return;
+    if (Object.keys(s.levels).length === 0) {
+      toast("No lamps in it yet.", true);
+      reload().catch((err) => console.warn("Could not reload the lamps:", err));
+      return;
+    }
     const r = await lampsApi.tryScene(s);
     toast(r.dry_run ? "Dry run: actions logged under Activity" : "Sent to the lamps");
   };
-  const duplicate = async (s: LampScene) => {
+  const duplicate = async (shown: LampScene) => {
+    const s = await storedScene(shown.id);
+    if (!s) return;
     const id = slug(s.name + " copy") + "_" + Date.now().toString(36);
     await lampsApi.putScene({ ...s, id, name: s.name + " (copy)" });
     await reload();
