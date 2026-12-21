@@ -547,9 +547,9 @@ export function UnsavedDot() {
 }
 
 /** A closed fold at the foot of a page or tab, for what rarely needs changing: a title and a line under it; a press
- *  on the head opens or closes it; `dot` shows the small unsaved-changes dot on the head, for an edit out of sight inside. It is closed each time it mounts. (`Fold` above is the card that a caller opens.) */
-export function Disclosure(props: { title: string; note?: string; dot?: boolean; children: React.ReactNode }) {
-  const [open, setOpen] = useState(false);
+ *  on the head opens or closes it; `dot` shows the small unsaved-changes dot on the head, for an edit out of sight inside. It is closed each time it mounts, unless `defaultOpen` says to start open. (`Fold` above is the card that a caller opens.) */
+export function Disclosure(props: { title: string; note?: string; dot?: boolean; defaultOpen?: boolean; children: React.ReactNode }) {
+  const [open, setOpen] = useState(!!props.defaultOpen);
   return (
     <div className={"disclosure" + (open ? " open" : "")}>
       <button type="button" className="disclosure-head" aria-expanded={open} onClick={() => setOpen((o) => !o)}>

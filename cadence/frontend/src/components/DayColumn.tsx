@@ -4,6 +4,9 @@ import type { DayView, ResolvedChapter } from "../types";
 import { chapterVars, doubleTapHandlers } from "./ui";
 import type { TrackContext } from "./Track";
 
+// How long a second click or tap may follow the first to count as a double; the same as in `doubleTapHandlers`.
+const DOUBLE_TAP_MS = 350;
+
 /** One day as a vertical column: 00:00 at the top, 24:00 at the bottom. */
 export function DayColumn(props: {
   view: DayView;
@@ -17,10 +20,10 @@ export function DayColumn(props: {
   className?: string;
   playhead?: boolean; // false = the parent draws one line across every column
   hourH?: number; // px per hour the parent sizes the column with (default 44)
-  // A day that just follows its template sits behind a translucent sheet: faint and not clickable
-  // until the sheet (or the day's label) is double-clicked / double-tapped. Days with their own
-  // chapters never get one.
-  sheet?: { label: string; onToggle: () => void } | null;
+  // A day that just follows its template sits behind a translucent sheet: its chapters are faint and
+  // not clickable until the sheet (or the day's label) is double-clicked / double-tapped (`onToggle`).
+  // A single click on the sheet opens the day (`onOpen`). Days with their own chapters never get one.
+  sheet?: { label: string; onToggle: () => void; onOpen: () => void } | null;
 }) {
   const d = props.view;
   const chapters = d.chapters;
@@ -69,6 +72,33 @@ export function DayColumn(props: {
   }, [dragId]);
   // The refreshed day carries the new start: let go of the dropped position.
   useEffect(() => setDrag((x) => (x?.dropped ? null : x)), [d]);
+
+  // A single click on the sheet opens the day only once no second click or tap has followed within the double-tap
+  // window, so a double-click or double-tap shows the chapters and opens nothing. On touch the double tap is seen on
+  // the second tap's pointer-up, before its click, and lifts the sheet; that click can then land on a chapter that was
+  // under it, so chapter clicks just after the sheet is lifted are ignored too.
+  const openTimer = useRef<number | null>(null);
+  const toggledAt = useRef(0);
+  const justToggled = () => performance.now() - toggledAt.current < 600;
+  const cancelOpen = () => {
+    if (openTimer.current !== null) window.clearTimeout(openTimer.current);
+    openTimer.current = null;
+  };
+  useEffect(() => cancelOpen, []);
+  const sheetClick = (e: React.MouseEvent) => {
+    if (openTimer.current !== null || e.detail > 1) return cancelOpen(); // the second press of a double
+    if (justToggled()) return;
+    const open = props.sheet?.onOpen;
+    openTimer.current = window.setTimeout(() => {
+      openTimer.current = null;
+      open?.();
+    }, DOUBLE_TAP_MS);
+  };
+  const sheetToggle = () => {
+    cancelOpen();
+    toggledAt.current = performance.now();
+    props.sheet?.onToggle();
+  };
 
   const isToday = props.now ? props.now.slice(0, 10) === d.date : false;
   const nowMin = isToday && props.now ? minutesOfDay(props.now) : null;
@@ -188,7 +218,7 @@ export function DayColumn(props: {
             className={cls}
             style={{ top: `calc(${pct(s)}% + 1px)`, height: lay.h, paddingTop: lay.cover ? `calc(var(--pad-y) + ${lay.cover}px)` : undefined, ...chapterVars(c.color) }}
             title={`${c.name} — ${startText}${holdText}${c.note ? "\n" + c.note : ""}`}
-            onClick={() => props.onChapter?.(c)}
+            onClick={() => !justToggled() && props.onChapter?.(c)}
             onContextMenu={(ev) => ctxFromEvent(ev, c)}
           >
             {props.onMoveStart && c.kind === "clock" ? (
@@ -237,10 +267,10 @@ export function DayColumn(props: {
       })}
       {nowMin != null && props.playhead !== false ? <div className="playhead" style={{ top: pct(nowMin) + "%" }} /> : null}
       {props.sheet ? (
-        <div className="sheet" title="Follows its template — double-click to show the chapters" {...doubleTapHandlers("sheet:" + d.date, props.sheet.onToggle)}>
+        <div className="sheet" title={`Follows ${props.sheet.label}: click to change · double-click to show`} onClick={sheetClick} {...doubleTapHandlers("sheet:" + d.date, sheetToggle)}>
           <span className="hint">
             {props.sheet.label}
-            <small>double-click to show</small>
+            <small>click to change · double-click to show</small>
           </span>
         </div>
       ) : null}

@@ -9,7 +9,7 @@ import { musicSummary } from "../components/MusicRow";
 import { useSensorGroups } from "../components/SensorRef";
 import { WindowsEditor, defaultStart } from "../components/StartEditor";
 import type { TrackContext } from "../components/Track";
-import { Btn, Chip, COLORS, Confirm, doubleTapHandlers, Field, Fold, Icon, IconBtn, Page, Row, Section, Segmented, Toggle, toast } from "../components/ui";
+import { Btn, Chip, COLORS, Confirm, Disclosure, doubleTapHandlers, Field, Fold, Icon, IconBtn, Page, Row, Section, Segmented, Toggle, toast } from "../components/ui";
 import type { CadenceScene, Chapter, DayPlan, DayView, ResolvedChapter, Settings, Template, TemplateOutlook } from "../types";
 
 const HOUR_H_DEFAULT = 96; // px per hour: a quarter hour is a 24px row, one readable line
@@ -411,7 +411,7 @@ export function Planner({ live }: { live: ReturnType<typeof useLive> }) {
                 className={picked.has(date) ? "picked" : ""}
                 playhead={false}
                 hourH={HOUR_H}
-                sheet={!d.detached && d.chapters.length > 0 && !revealed.has(date) ? { label: d.template_name ?? "Template", onToggle: () => toggleReveal(date) } : null}
+                sheet={!d.detached && d.chapters.length > 0 && !revealed.has(date) ? { label: d.template_name ?? "Template", onToggle: () => toggleReveal(date), onOpen: () => setOpen(date) } : null}
               />
             );
           })}
@@ -724,22 +724,7 @@ function DayPane(props: { view: DayView; templates: Template[]; defaultId: strin
         </header>
         <div className="body">
           {/* what runs */}
-          <Section
-            tint={own ? "accent" : undefined}
-            title="Template for this day"
-            style={tmpl?.color && !own ? { boxShadow: `inset 4px 0 0 ${tmpl.color}` } : undefined}
-            actions={
-              own ? (
-                <Confirm text="Back to template?" onYes={reset} className="pill-btn danger" sm>
-                  Reset
-                </Confirm>
-              ) : view.template_id ? (
-                <Btn sm disabled={saving} onClick={detach}>
-                  Customise
-                </Btn>
-              ) : null
-            }
-          >
+          <Section tint={own ? "accent" : undefined} title="Template for this day" style={tmpl?.color && !own ? { boxShadow: `inset 4px 0 0 ${tmpl.color}` } : undefined}>
             <DayTemplateList view={view} templates={props.templates} defaultId={props.defaultId} busy={busy} onPick={pick} />
             {asking ? (
               <SwitchTodayDialog
@@ -761,14 +746,6 @@ function DayPane(props: { view: DayView; templates: Template[]; defaultId: strin
               </p>
             ) : null}
             {view.pending_rules.length && !own && view.template_kind !== "custom" && view.template_kind !== "rule" ? <p className="help">May still become: {view.pending_rules.map((r) => `${r.rule_name}${r.template_name ? ` (${r.template_name})` : ""}`).join(", ")} — sensor rules are checked on the day.</p> : null}
-            {own && plan.presence ? (
-              <Toggle
-                checked={plan.presence.enabled}
-                onChange={(v) => setPlan({ ...plan, presence: { ...plan.presence!, enabled: v } })}
-                label="Run only when occupied"
-                help="Carried over from the template: lights stay off while the building is empty and fade off after it has been quiet. Switch it off to run this day on the clock. Save to apply."
-              />
-            ) : null}
             {!own && view.plan?.decision && !view.plan.template_id ? (
               <div className="flex items-center justify-between gap-2">
                 <span className="help">
@@ -846,70 +823,94 @@ function DayPane(props: { view: DayView; templates: Template[]; defaultId: strin
             <textarea className="textarea w-full" value={plan.notes} onChange={(e) => setPlan({ ...plan, notes: e.target.value })} placeholder="Retreat group arriving at 4, keep the lounge bright…" />
           </Field>
 
-          <div className="sec-head">
-            <span className="t">Chapters</span>
-            <span className="count">{own ? `${own.length} own` : tmpl ? `${(tmpl.chapters ?? []).length} from ${tmpl.name}` : ""}</span>
-          </div>
-          {own
-            ? own.map((c) => {
-                const res = resolved(c.id);
-                const isOpen = openCh === c.id;
-                return (
-                  <Fold
-                    key={c.id}
-                    innerRef={props.focusChapter === c.id ? focusRef : undefined}
-                    open={isOpen}
-                    onToggle={() => setOpenCh(isOpen ? null : c.id)}
-                    dim={!c.enabled}
-                    head={chapterHead(c, res)}
-                    right={
-                      <Confirm text="Remove?" icon={mdiClose} iconOnly sm onYes={() => setPlan({ ...plan, chapters: own.filter((x) => x.id !== c.id), chapter_overrides: plan.chapter_overrides.filter((o) => o.chapter_id !== c.id) })}>
-                        Remove chapter
-                      </Confirm>
-                    }
-                  >
-                    {c.variants.length > 1 ? (
-                      <div className="chips">
-                        <span className="help">Force variant</span>
-                        <Chip auto sm active={!vk(c.id)} onClick={() => setPlan(setVariant(plan, c.id, null))}>
-                          Auto
-                        </Chip>
-                        {c.variants.map((v) => (
-                          <Chip key={v.key} sm active={vk(c.id) === v.key} onClick={() => setPlan(setVariant(plan, c.id, v.key))}>
-                            {v.label}
+          {/* Refining comes second to the template: closed at first, open at once when the day has its own chapters or
+              the pane was opened from a chapter. Closing it drops the chapter editors, not their edits: those are in
+              `plan` as they are typed, and the open chapter in `openCh`. */}
+          <Disclosure title="Refine this day's times and chapters" defaultOpen={view.detached || !!props.focusChapter}>
+            <div className="sec-head">
+              <span className="t">Chapters</span>
+              <span className="count">{own ? `${own.length} own` : tmpl ? `${(tmpl.chapters ?? []).length} from ${tmpl.name}` : ""}</span>
+              {own ? (
+                <Confirm text="Back to template?" onYes={reset} className="pill-btn danger" sm>
+                  Reset
+                </Confirm>
+              ) : view.template_id ? (
+                <Btn sm disabled={saving} onClick={detach}>
+                  Customise
+                </Btn>
+              ) : null}
+            </div>
+            {own && plan.presence ? (
+              <Toggle
+                checked={plan.presence.enabled}
+                onChange={(v) => setPlan({ ...plan, presence: { ...plan.presence!, enabled: v } })}
+                label="Run only when occupied"
+                help="Carried over from the template: lights stay off while the building is empty and fade off after it has been quiet. Switch it off to run this day on the clock. Save to apply."
+              />
+            ) : null}
+            {own
+              ? own.map((c) => {
+                  const res = resolved(c.id);
+                  const isOpen = openCh === c.id;
+                  return (
+                    <Fold
+                      key={c.id}
+                      innerRef={props.focusChapter === c.id ? focusRef : undefined}
+                      open={isOpen}
+                      onToggle={() => setOpenCh(isOpen ? null : c.id)}
+                      dim={!c.enabled}
+                      head={chapterHead(c, res)}
+                      right={
+                        <Confirm text="Remove?" icon={mdiClose} iconOnly sm onYes={() => setPlan({ ...plan, chapters: own.filter((x) => x.id !== c.id), chapter_overrides: plan.chapter_overrides.filter((o) => o.chapter_id !== c.id) })}>
+                          Remove chapter
+                        </Confirm>
+                      }
+                    >
+                      {c.variants.length > 1 ? (
+                        <div className="chips">
+                          <span className="help">Force variant</span>
+                          <Chip auto sm active={!vk(c.id)} onClick={() => setPlan(setVariant(plan, c.id, null))}>
+                            Auto
                           </Chip>
-                        ))}
-                      </div>
-                    ) : null}
-                    <ChapterEditor chapter={c} scenes={props.scenes} onChange={(patch) => setPlan({ ...plan, chapters: own.map((x) => (x.id === c.id ? { ...x, ...patch } : x)) })} />
-                  </Fold>
-                );
-              })
-            : (tmpl?.chapters ?? []).map((c) => {
-                const res = resolved(c.id);
-                return (
-                  <div key={c.id} ref={props.focusChapter === c.id ? focusRef : undefined} className={"sub" + (c.enabled ? "" : " opacity-50")}>
-                    <div className="flex items-center gap-2 min-w-0">{chapterHead(c, res)}</div>
-                    <ChapterDetail res={res} fade={c.fade_minutes} />
-                  </div>
-                );
-              })}
-          {own ? (
-            <button
-              type="button"
-              className="add-tile"
-              onClick={() => {
-                const ch = newChapter("12:00", plan);
-                setPlan({ ...plan, chapters: [...own, ch] });
-                setOpenCh(ch.id);
-              }}
-            >
-              <Icon path={mdiPlus} />
-              Chapter
-            </button>
-          ) : tmpl ? (
-            <p className="help">Following the template. Drag a chapter on the grid, right-click it, or press Customise to refine this day.</p>
-          ) : null}
+                          {c.variants.map((v) => (
+                            <Chip key={v.key} sm active={vk(c.id) === v.key} onClick={() => setPlan(setVariant(plan, c.id, v.key))}>
+                              {v.label}
+                            </Chip>
+                          ))}
+                        </div>
+                      ) : null}
+                      <ChapterEditor chapter={c} scenes={props.scenes} onChange={(patch) => setPlan({ ...plan, chapters: own.map((x) => (x.id === c.id ? { ...x, ...patch } : x)) })} />
+                    </Fold>
+                  );
+                })
+              : (tmpl?.chapters ?? []).map((c) => {
+                  const res = resolved(c.id);
+                  return (
+                    <div key={c.id} ref={props.focusChapter === c.id ? focusRef : undefined} className={"sub" + (c.enabled ? "" : " opacity-50")}>
+                      <div className="flex items-center gap-2 min-w-0">{chapterHead(c, res)}</div>
+                      <ChapterDetail res={res} fade={c.fade_minutes} />
+                    </div>
+                  );
+                })}
+            {own ? (
+              <button
+                type="button"
+                className="add-tile"
+                onClick={() => {
+                  const ch = newChapter("12:00", plan);
+                  setPlan({ ...plan, chapters: [...own, ch] });
+                  setOpenCh(ch.id);
+                }}
+              >
+                <Icon path={mdiPlus} />
+                Chapter
+              </button>
+            ) : tmpl ? (
+              <p className="help">Following the template. Press Customise to give this day its own chapters, or double-click the day on the grid to show its chapters, then drag or right-click one.</p>
+            ) : !view.template_id ? (
+              <p className="help">Nothing runs this day. Pick a template above, or right-click the day on the grid to add a chapter.</p>
+            ) : null}
+          </Disclosure>
         </div>
         <div className="pane-foot">
           <Btn variant="primary" disabled={saving || busy !== null || !dirty} onClick={save}>
