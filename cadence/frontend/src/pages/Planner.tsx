@@ -448,6 +448,7 @@ export function Planner({ live }: { live: ReturnType<typeof useLive> }) {
           defaultId={defaultId}
           scenes={scenes}
           statusDate={st?.date}
+          occupiedOnlyToday={!!st?.presence}
           focusChapter={focusChapter}
           onClose={() => {
             setOpen(null);
@@ -610,7 +611,7 @@ function ChapterDetail({ res, fade }: { res: ResolvedChapter | undefined; fade: 
 }
 
 /** Slide-over pane for one day. */
-function DayPane(props: { view: DayView; templates: Template[]; defaultId: string | null; scenes: CadenceScene[]; statusDate: string | undefined; focusChapter: string | null; onClose: () => void; onSaved: () => Promise<unknown>; onCopy: () => void }) {
+function DayPane(props: { view: DayView; templates: Template[]; defaultId: string | null; scenes: CadenceScene[]; statusDate: string | undefined; occupiedOnlyToday: boolean; focusChapter: string | null; onClose: () => void; onSaved: () => Promise<unknown>; onCopy: () => void }) {
   const { view } = props;
   const groups = useSensorGroups();
   const [plan, setPlan] = useState<DayPlan>(view.plan ?? emptyPlan(view.date));
@@ -651,7 +652,7 @@ function DayPane(props: { view: DayView; templates: Template[]; defaultId: strin
     try {
       await fn();
       toast(ok);
-      props.onSaved();
+      props.onSaved().catch(() => undefined); // the day and the list are loaded again; a failure leaves them as they were
     } catch (e) {
       toast((e as Error).message, true);
     } finally {
@@ -693,6 +694,8 @@ function DayPane(props: { view: DayView; templates: Template[]; defaultId: strin
   };
   const detach = () => run(() => api.post(`api/plans/${view.date}/detach`), "This day now has its own chapters");
   const reset = () => run(() => api.post(`api/plans/${view.date}/reset`), "Back to rules and the default");
+  // While a pick is on its way nothing else here may change the day, so the two cannot cross (Save day included).
+  const locked = saving || busy !== null;
   const occ = (v: boolean | null) => run(() => api.post(`api/plans/${view.date}/occupied`, { occupied: v }), v === null ? "Automatic occupancy" : v ? "Marked occupied" : "Marked vacant");
 
   const vk = (cid: string) => plan.chapter_overrides.find((o) => o.chapter_id === cid)?.variant_key ?? null;
@@ -732,6 +735,7 @@ function DayPane(props: { view: DayView; templates: Template[]; defaultId: strin
                 template={asking.template}
                 outlook={asking.outlook}
                 detached={view.detached}
+                occupiedOnlyToday={props.occupiedOnlyToday}
                 onClose={picked}
                 onDone={(message) => {
                   toast(message);
@@ -751,7 +755,7 @@ function DayPane(props: { view: DayView; templates: Template[]; defaultId: strin
                 <span className="help">
                   Decided {fmtTime(view.plan.decision.at)} by "{view.plan.decision.rule_name}".
                 </span>
-                <Confirm text="Let rules decide again?" onYes={reset} className="pill-btn ghost" sm>
+                <Confirm text="Let rules decide again?" onYes={reset} className="pill-btn ghost" sm disabled={locked}>
                   Undo
                 </Confirm>
               </div>
@@ -777,11 +781,11 @@ function DayPane(props: { view: DayView; templates: Template[]; defaultId: strin
               }
               right={
                 view.occupied_reason === "forced" || view.occupied_reason === "forced_off" ? (
-                  <Btn sm disabled={saving} onClick={() => occ(null)}>
+                  <Btn sm disabled={locked} onClick={() => occ(null)}>
                     Automatic
                   </Btn>
                 ) : (
-                  <Btn sm disabled={saving} onClick={() => occ(!vacant ? false : true)}>
+                  <Btn sm disabled={locked} onClick={() => occ(!vacant ? false : true)}>
                     {vacant ? "Mark occupied" : "Mark vacant"}
                   </Btn>
                 )
@@ -831,11 +835,11 @@ function DayPane(props: { view: DayView; templates: Template[]; defaultId: strin
               <span className="t">Chapters</span>
               <span className="count">{own ? `${own.length} own` : tmpl ? `${(tmpl.chapters ?? []).length} from ${tmpl.name}` : ""}</span>
               {own ? (
-                <Confirm text="Back to template?" onYes={reset} className="pill-btn danger" sm>
+                <Confirm text="Back to template?" onYes={reset} className="pill-btn danger" sm disabled={locked}>
                   Reset
                 </Confirm>
               ) : view.template_id ? (
-                <Btn sm disabled={saving} onClick={detach}>
+                <Btn sm disabled={locked} onClick={detach}>
                   Customise
                 </Btn>
               ) : null}
@@ -913,7 +917,7 @@ function DayPane(props: { view: DayView; templates: Template[]; defaultId: strin
           </Disclosure>
         </div>
         <div className="pane-foot">
-          <Btn variant="primary" disabled={saving || busy !== null || !dirty} onClick={save}>
+          <Btn variant="primary" disabled={locked || !dirty} onClick={save}>
             Save day
           </Btn>
           <Btn variant="ghost" onClick={props.onCopy} title="Copy this day's chapters to paste onto other days">

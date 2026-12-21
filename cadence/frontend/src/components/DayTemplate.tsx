@@ -128,9 +128,10 @@ const FADES = [2, 5, 10, 20];
  * is Back to automatic. `outlook` is the template's entry of `planApi.outlook()`, fetched as the pop-up opens, or
  * null when it could not be fetched (or for Back to automatic): then the three choices show with no notice.
  * When the template would leave auto mode off, the switch changes nothing now, and the pop-up says so in place of
- * the choices. It sends the switch itself and hands the engine's answer to `onDone` as it came.
+ * the choices. It sends the switch itself and hands the engine's answer to `onDone` as it came. `occupiedOnlyToday`
+ * is whether today runs only when occupied right now (the live status has `presence`): switching out of it ends that.
  */
-export function SwitchTodayDialog(props: { date: string; template: Template | null; outlook: TemplateOutlook | null; detached: boolean; onClose: () => void; onDone: (message: string) => void }) {
+export function SwitchTodayDialog(props: { date: string; template: Template | null; outlook: TemplateOutlook | null; detached: boolean; occupiedOnlyToday: boolean; onClose: () => void; onDone: (message: string) => void }) {
   const { template, outlook } = props;
   const [fade, setFade] = useState(5);
   const [keepMusic, setKeepMusic] = useState(false);
@@ -160,6 +161,10 @@ export function SwitchTodayDialog(props: { date: string; template: Template | nu
   const music = keepMusic ? ("keep" as const) : undefined;
   // Under this template Cadence would not be driving now, so a switch would change nothing until auto mode comes on.
   const autoOff = template && outlook && !outlook.auto_now ? { name: template.name, at: outlook.auto_at } : null;
+  // Leaving a day that runs only when occupied ends that: lights that are on no longer fade off by themselves.
+  const staysOn = props.occupiedOnlyToday && !outlook?.occupied_only ? " Lights that are on stay on: they no longer fade off when nobody is there." : "";
+  // Into one, that mode starts at the switch, not at the next chapter: lit lights get the quiet time.
+  const meanwhile = outlook?.occupied_only ? "Until then lights stay, or fade off after the quiet time if nobody is seen" : "Lights stay as they are until then";
 
   return (
     <Dialog open sm onClose={close} title={template ? `Switch today to ${template.name}?` : "Back to automatic today?"}>
@@ -172,6 +177,7 @@ export function SwitchTodayDialog(props: { date: string; template: Template | nu
               <Icon path={mdiClockAlertOutline} />
               <span>
                 {autoOff.at ? `With ${autoOff.name}, auto mode is off until ${autoOff.at}. Nothing changes until then.` : `With ${autoOff.name}, auto mode is off. Nothing changes until it comes on.`}
+                {staysOn}
               </span>
             </div>
             <Btn variant="primary" icon={sending ? mdiLoading : undefined} className={sending ? "busy" : undefined} disabled={sending !== null} onClick={() => go("set", {})}>
@@ -186,7 +192,7 @@ export function SwitchTodayDialog(props: { date: string; template: Template | nu
                 <Act inline icon={mdiTransition} title={`Fade over ${fade} minutes`} sub="Lights change slowly" busy={sending === "fade"} disabled={sending !== null} onClick={() => go("fade", { fade_minutes: fade, music })} />
                 <Segmented sm value={String(fade)} options={FADES.map((n) => ({ value: String(n), label: `${n} min` }))} disabled={sending !== null} onChange={(v) => setFade(Number(v))} />
               </div>
-              <Act inline icon={mdiSkipNextOutline} title="From the next chapter" sub="Lights stay as they are until then" busy={sending === "next"} disabled={sending !== null} onClick={() => go("next", { when: "next_chapter", music })} />
+              <Act inline icon={mdiSkipNextOutline} title="From the next chapter" sub={meanwhile} busy={sending === "next"} disabled={sending !== null} onClick={() => go("next", { when: "next_chapter", music })} />
             </div>
             <Toggle icon={mdiMusicNoteOutline} label="Keep music as is" checked={keepMusic} disabled={sending !== null} onChange={setKeepMusic} />
           </>
