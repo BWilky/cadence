@@ -21,11 +21,11 @@ When someone presses a real keypad button, Cadence notices the RA2 LED switches 
    `https://github.com/bwilky/cadence`.
 2. Install **Cadence**. Prebuilt images are pulled for aarch64 and amd64.
 3. In the add-on **Configuration** tab leave **Dry run** on for now, then **Start**.
-4. Open **Cadence** from the sidebar (ingress). Go to **Settings → Starter configurations** and
+4. Open **Cadence** from the sidebar (ingress). Go to **Settings → System → Starter configurations** and
    import a seed, or build scenes, a template and rules by hand.
 5. Watch the **Activity** tab for a day: every chapter change is logged with the exact service
    calls it *would* make. When it reads right, turn **Dry run** off in the add-on configuration
-   (and in Cadence's own Settings → Safety) to go live.
+   (and in Cadence's own **Settings → General → Safety**) to go live.
 
 ## Add-on options
 
@@ -102,7 +102,7 @@ A chapter starts:
   global motion / asleep entities.
 
 Both sensor starts and holds can point at a single entity or at a **sensor group**: a named set of
-binary sensors defined under **Settings → Sensor groups**, on when *any* member is on or when *all*
+binary sensors defined under **Settings → Sensors → Sensor groups**, on when *any* member is on or when *all*
 are, as you choose. Groups are edited there, not in the planner, so the same "Lounge & dining
 occupied" group can drive several chapters and be tuned in one place. The Barnabas seed ships three
 examples (coffee bar area, lounge & dining occupied, common floor).
@@ -120,7 +120,7 @@ A chapter with one look simply shows its scenes. **Add a look** and the chapter 
 list of decisions: each new look has an **If** line with its conditions, and the look you started
 with becomes the **Default**, used when no look above it matches. The looks with conditions are
 checked top to bottom and the first that matches wins. Conditions: the **light level** (any of the
-levels set under **Settings → Sky**: Dark, Cloudy and Sunny to begin with), light/dark (*Light: dark*
+levels set under **Settings → Light levels**: Dark, Cloudy and Sunny to begin with), light/dark (*Light: dark*
 is the first level; *Light: light* is every other), motion/quiet, occupied/vacant, asleep/awake.
 **Show as a flow** opens a picture of the whole chapter: its music and its looks, each as a question
 and what follows from it.
@@ -178,13 +178,15 @@ what uses it, and its chapters with their start times. **Edit template** in the 
 template's page.
 
 **Rules table.** Rules are listed in the order they are checked: the first that matches takes the
-day. The columns are the number, the name (with a *paused* tag), the template it applies and when.
+day. A day no rule takes runs the default template; with none set, it runs nothing. The columns are the number, the name (with a *paused* tag), the template it applies and when.
 The row menu has **Edit**, **Move up**, **Move down**, **Pause** or **Resume**, and **Delete**
 (press again). Moving, pausing and deleting are saved at once.
 
 Under the rules table, **Rules may take today until** sets the time after which today's template is
-settled; it is saved when you leave the field. A template chosen by hand in the planner wins over
-any rule. A day counts as occupied (for variant conditions) when a template runs on it, unless a
+settled. Calendar and date rules are decided at the first check of the day; sensor rules can take
+over until this time. It is saved when you leave the field with a new time (an emptied field goes
+back to the time it had), and a note says "Saved". A template chosen by hand in the planner wins
+over any rule. A day counts as occupied (for variant conditions) when a template runs on it, unless a
 rule or the planner says otherwise.
 
 **What Last ran means.** A template has run when one of its own chapters comes on while Cadence is
@@ -209,7 +211,7 @@ A chapter's music has two halves:
 
 - **What plays**: **Play on Spotify** searches playlists, albums and artists through the SpotifyPlus
   integration and plays the chosen one on a Spotify Connect device (or the active one), optionally
-  shuffled. Set the SpotifyPlus player under **Settings → Music** or let Cadence detect it.
+  shuffled. Set the SpotifyPlus player under **Settings → System → Connections** or let Cadence detect it.
   **Resume**, **Pause** and **Stop** act on a player.
 - **Zones, fades and inputs**: **Fade volume** ramps a player to a percent over N minutes, from the
   current level or from zero (a fade from zero is how music comes in). **Set volume**, **Mute**,
@@ -258,7 +260,7 @@ log:
 
 Cadence picks each chapter's look from the **light level** outside. A light level is a name for how
 bright it is: **Dark**, **Cloudy** and **Sunny** to begin with. They are set under **Settings →
-Sky**, where you can rename them, change their numbers and add more (a *Bright overcast* between
+Light levels**, where you can rename them, change their numbers and add more (a *Bright overcast* between
 Cloudy and Sunny, say). The levels run dimmest first. The first is dark and has no numbers; every
 other level has a **band**.
 
@@ -344,7 +346,7 @@ brighter level down in daylight. Night is the exception to the wait: below **Dar
 level is the first one at once. Once the wait is over and Cadence has begun to follow the sun, it
 writes "light sensor offline, following the sun" in the Activity log, and "light sensor back" when
 the sensor returns, and journals both; a dropout shorter than the wait writes nothing. During the
-wait, Now and **Settings → Sky** give the reason "sensor offline; waiting 15 min"; once the sun is
+wait, Now and **Settings → Light levels** give the reason "sensor offline; waiting 15 min"; once the sun is
 followed they say "light sensor offline, following the sun". When the sensor returns, Cadence waits until its readings cover **Judge the reading
 over** before it follows them again, and the level stays as it is meanwhile. The phone view does not
 list the light sensor's dropouts yet (see the dashboard card below).
@@ -397,7 +399,7 @@ levels and the keypad LED lights.
   scene.
 - A fade in progress is lost if Home Assistant restarts. Cadence applies the chapter again at the
   next variant change or chapter start.
-- **Settings → Slow fades** turns this off, and the slow fades of lamps with it (see *Lamps*). The
+- **Settings → General → Fade Lutron scenes and lamps** turns this off, and the slow fades of lamps with it (see *Lamps*). The
   fade-off of *Run only when occupied* still fades the lamps over *Fade off over*, whatever this
   setting is.
 
@@ -441,7 +443,7 @@ turns the lamps off; without one the lamps stay on in a building Cadence counts 
   switched off at the end. At the end each lamp is sent its exact level and checked, as after a
   burst. A fade carries on from where it should be by then if Cadence restarts or loses Home
   Assistant for a while. A manual hold stops it where it is; turning auto mode off does not, as for
-  Lutron fades. With **Settings → Slow fades** off the lamps take their levels at once (the fade-off
+  Lutron fades. With **Settings → General → Fade Lutron scenes and lamps** off the lamps take their levels at once (the fade-off
   of *Run only when occupied* is not affected: see below).
 - **Bursts, with a check.** Everything else arrives at once: someone walking into an empty building,
   a look applied by hand, a fade under a minute. Every lamp is sent its level at the same moment as
@@ -502,7 +504,7 @@ minute however often a slider moves.
 - **The Lutron lights switched off while lamps are on** leave the building in use; once the sensors
   have been quiet for the timeout, the fade-off takes the lamps off.
 - **The fade-off** fades the off scene's lamps alongside the Lutron lights over *Fade off over*,
-  whatever **Settings → Slow fades** says; either fading is enough for the building to count as
+  whatever **Settings → General → Fade Lutron scenes and lamps** says; either fading is enough for the building to count as
   fading off. Movement during it brings the lamps back with the lights. A lamp changed by hand during
   it stops it like a light does: that lamp stays, the others go back to where they were, and a manual
   hold begins. At the end, lamps whose fade was lost are sent their levels once more.
@@ -689,7 +691,7 @@ still looks after anyone who does come in:
 - **Quiet for the timeout.** The building fades back to the Away template, on whatever chapter that is
   in by then, over the fade-back time. Movement during the fade brings the day's look straight back.
 
-Set it up once under **Settings → Away mode**:
+Set it up once under **Settings → Away**:
 
 | Setting | What it does |
 |---|---|
@@ -736,6 +738,51 @@ A keypad LED changing when Cadence didn't expect it (outside the grace window th
 chapter's fade) starts a hold. The Now page and the dashboard cards show it, with when it ends.
 **Resume automation now** on the Now page, or resuming from a dashboard card, ends it early.
 
+### The Settings page
+
+Settings has six tabs under the title: **General**, **Auto mode**, **Away**, **Light levels**,
+**Sensors** and **System**. Each tab has its own address, so a link or a bookmark opens it.
+
+There is one **Save settings** button, and **Discard** beside it once something has changed. They act
+on every tab at once, and switching tab keeps what you have typed. A small dot on a tab's name means
+something on that tab is changed and not saved. Leaving Settings with changes not saved asks first,
+whichever way you go (a link, the navigation, the browser's back button, closing the tab); moving
+from one tab to another does not ask. If a check stops a save (the Away quiet times, or light levels
+out of order), the message names the tab and takes you to it.
+
+A save writes only what you changed on this page, onto the settings as they are stored now. So a
+rule, a default template or a light level added elsewhere while Settings was open is kept, unless you
+changed that same setting here. A list changed here (the light levels, the quiet-time rows, the sensor
+groups, the calendars, the weekly schedule) is stored as you left it. Away periods are the one thing
+that does not wait for the button: they are saved as you add or remove them.
+
+- **General.** **Safety** has **Dry run**; the add-on's own Dry run option is a second guard, and while
+  it is on, nothing is sent even if this is off. **Behaviour** has **Manual hold behaviour** (hold until
+  the next chapter, or for a fixed time, which shows **Hold minutes**) and **Fade Lutron scenes and
+  lamps over each chapter's fade time**, the switch described under *Slow fades for Lutron scenes*.
+  Under **Fine tuning** are **LED grace (s)**, how soon after Cadence fires a scene a keypad LED change
+  is counted as Cadence's own (each chapter's fade time is added to it), and **Tick (s)**, how often
+  Cadence checks the building, from 5 to 120 seconds.
+- **Auto mode.** When auto mode is active, the external entity and the weekly schedule, with
+  **Copy Monday to every day**. Cadence only drives the building while auto mode is active.
+- **Away.** The Away template, the sensor, the fade-back time and the quiet-time rows, then the away
+  periods (see *Away mode*). A sensor group made on the Sensors tab can be chosen here once it has
+  been saved.
+- **Light levels.** The **Lux sensor**, **Without a sensor use**, the light levels and the live
+  reading (see *Sky*). Under **Fine tuning** are the three sun angles and the four times the section
+  on the sky describes: **Dark below sun °**, **Light by sun °**, **Dawn and dusk end at sun °**,
+  **Judge the reading over**, **Stay at least**, **No change in the last minutes of a chapter** and
+  **Stale after**.
+- **Sensors.** **Sensor groups**, then **Building senses**: **Motion** and **Building asleep**.
+- **System.** **Connections** (the **Weather** entity shown on the Now page, the **SpotifyPlus
+  player** and the **Calendars**), **Starter configurations** and **Access**, which shows how you
+  are signed in and whether Google login is set up. **Add missing** and **Replace** reload the
+  settings, so with changes not saved they ask "Discard the changes to Settings?" first; **Keep
+  editing** cancels the import.
+
+**Fine tuning** is closed each time a tab opens. The **default template** and **Rules may take today
+until** are not on Settings: they are on the Templates page (see *The Templates page*).
+
 ## Helper sensors you will want
 
 Cadence reads plain Home Assistant entities. Two template sensors cover the common needs. Create
@@ -762,7 +809,7 @@ template:
 ```
 
 Point **Settings → Auto mode → External auto entity** at `binary_sensor.cadence_auto` and
-**Building senses → Building asleep** at `binary_sensor.station_asleep`.
+**Settings → Sensors → Building senses → Building asleep** at `binary_sensor.station_asleep`.
 
 ## Dashboard card
 
@@ -1045,7 +1092,7 @@ triggers:
 ## Calendar
 
 Add the **Google Calendar** integration in Home Assistant, then pick its `calendar.*` entities in
-Cadence's **Settings → Calendar**. Events appear in the planner columns and pane. To make a template
+Cadence's **Settings → System → Connections → Calendars**. Events appear in the planner columns and pane. To make a template
 follow them, add a rule under **Templates → Rules** with a calendar condition ("title contains
 camp, retreat"); the rule editor's preview shows which upcoming days it would take.
 
