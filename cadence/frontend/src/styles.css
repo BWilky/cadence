@@ -3077,3 +3077,27 @@ label.row.toggle-row {
   color: var(--text-2);
   font-size: 13px;
 }
+/* the line under the Templates table when no default template is set */
+.help.no-default {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 10px;
+  color: var(--warn);
+}
+.help.no-default svg {
+  flex: none;
+  margin-top: 1px;
+}
+/* text for assistive technology only */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}

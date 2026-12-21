@@ -1,11 +1,11 @@
-import { mdiArrowDown, mdiArrowUp, mdiBookOpenPageVariantOutline, mdiContentCopy, mdiFilterOutline, mdiInformationOutline, mdiPause, mdiPencilOutline, mdiPlay, mdiPlus, mdiStarOffOutline, mdiStarOutline, mdiTrashCanOutline } from "@mdi/js";
-import { useEffect, useState } from "react";
+import { mdiAlertCircleOutline, mdiArrowDown, mdiArrowUp, mdiBookOpenPageVariantOutline, mdiContentCopy, mdiFilterOutline, mdiInformationOutline, mdiPause, mdiPencilOutline, mdiPlay, mdiPlus, mdiStarOffOutline, mdiStarOutline, mdiTrashCanOutline } from "@mdi/js";
+import { useEffect, useRef, useState } from "react";
 import { api, decodeId, describeRunWhen, describeVia, navigate, slug } from "../api";
 import { RuleEditor, describeCondition, emptyRule } from "../components/RuleEditor";
 import { Table } from "../components/Table";
 import { TemplateEditor } from "../components/TemplateEditor";
 import { TemplateInspect } from "../components/TemplateInspect";
-import { COLORS, Chip, Field, IconBtn, Loading, Page, Section, toast } from "../components/ui";
+import { COLORS, Chip, Field, Icon, IconBtn, Loading, Page, Section, toast } from "../components/ui";
 import type { DropItem } from "../components/ui";
 import type { CadenceScene, Settings, Template, TemplateRule, TemplateRun } from "../types";
 
@@ -220,8 +220,9 @@ export function Templates({ path }: { path: string }) {
       { label: "Inspect", icon: mdiInformationOutline, onClick: () => setInspecting(t.id) },
       { label: "Duplicate", icon: mdiContentCopy, onClick: () => duplicate(t).catch(fail) },
       isDefault
-        ? { label: "Stop using as default", icon: mdiStarOffOutline, confirm: "Press again: days no rule takes will run nothing", onClick: () => clearDefault().catch(fail) }
+        ? { label: "Stop using as default", icon: mdiStarOffOutline, confirm: "Press again to stop", onClick: () => clearDefault().catch(fail) }
         : { label: "Make default", icon: mdiStarOutline, onClick: () => makeDefault(t).catch(fail) },
+      ...(isDefault ? [{ note: "Days no rule takes will then run nothing." }] : []),
       { divider: true },
       { label: "Delete", icon: mdiTrashCanOutline, danger: true, confirm: "Press again to delete", disabled: kept, onClick: () => remove(t).catch(fail) },
       ...(kept ? [{ note: whyKept(t) }] : []),
@@ -301,6 +302,12 @@ export function Templates({ path }: { path: string }) {
             },
           ]}
         />
+        {settings.default_template_id ? null : (
+          <p className="help no-default">
+            <Icon path={mdiAlertCircleOutline} size="sm" />
+            <span>No default template: days no rule takes run nothing. Choose Make default in a template's menu.</span>
+          </p>
+        )}
       </Section>
 
       <Section
@@ -371,19 +378,26 @@ export function Templates({ path }: { path: string }) {
   );
 }
 
-/** The rules cut-off: kept as typed, saved when the field loses focus with a new value; emptied or failed, it goes back to what is stored. */
+/** The rules cut-off: kept as typed, saved when the field loses focus or Enter is pressed, with a new value; emptied or failed, it goes back to what is stored. */
 function CutoffInput({ stored, onSave, onFail }: { stored: string; onSave: (v: string) => Promise<void>; onFail: (e: Error) => void }) {
   const [value, setValue] = useState(stored);
+  const sending = useRef<string | null>(null); // the value on its way to the server, so Enter then blur saves once
   useEffect(() => setValue(stored), [stored]);
   const commit = () => {
     if (!value || value === stored) {
       setValue(stored);
       return;
     }
-    onSave(value).catch((e) => {
-      setValue(stored);
-      onFail(e);
-    });
+    if (sending.current === value) return;
+    sending.current = value;
+    onSave(value)
+      .catch((e) => {
+        setValue(stored);
+        onFail(e);
+      })
+      .finally(() => {
+        sending.current = null;
+      });
   };
-  return <input type="time" className="input sm w-40" value={value} onChange={(e) => setValue(e.target.value)} onBlur={commit} />;
+  return <input type="time" className="input sm w-40" value={value} onChange={(e) => setValue(e.target.value)} onBlur={commit} onKeyDown={(e) => e.key === "Enter" && commit()} />;
 }

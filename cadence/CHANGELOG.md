@@ -6,15 +6,18 @@
   own address, in place of one long page. Every setting on Settings is still there with the same label
   and limits, except the two that moved to Templates, below.
 - **Fine tuning.** The numbers that rarely need changing sit under a closed **Fine tuning** at the
-  foot of General and of Light levels.
-- **One Save for all the tabs.** Switching tab keeps what you have typed. A small dot on a tab's name
+  foot of General and of Light levels. A small dot on **Fine tuning** shows that something inside it is
+  changed and not saved.
+- **One Save for all the tabs.** Switching tab keeps your unsaved changes. A small dot on a tab's name
   shows that something on it is changed and not saved.
 - **Leaving Settings with changes not saved asks first**, on every way out: a link, the navigation,
   the browser's back button or closing the tab. Moving between the tabs does not ask.
 - **A save no longer undoes a change made elsewhere.** It writes only what you changed on Settings,
   so a rule, a default template or a light level added meanwhile on another page or device is kept.
 - **The default template is set and cleared on Templates only.** The field is gone from Settings. On
-  the default template's row, **Stop using as default** (press again) clears it.
+  the default template's row, **Stop using as default** (press again) clears it, and its menu says
+  that days no rule takes will then run nothing. When there is no default template, the Templates page
+  says so under the table.
 - **Rules may take today until is on Templates**, under the rules table. It saves when you leave the
   field.
 - **Starter configurations ask first** before they drop changes to Settings that are not saved.

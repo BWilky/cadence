@@ -166,8 +166,8 @@ button on the page it opens.
 | Last ran | When it last ran (see below): "Today 05:32", "Yesterday 22:10", "3 Dec", "3 Dec 2025" for another year, or "Not yet". Hover for what picked it. |
 
 The row menu has **Edit**, **Inspect**, **Duplicate**, **Make default** (on the default
-template it is **Stop using as default**, which asks you to press again: days no rule takes then
-run nothing), and **Delete**. Delete asks you to press it again. It is unavailable for the default
+template it is **Stop using as default**, which asks you to press again to stop, and a line under it says
+that days no rule takes will then run nothing), and **Delete**. Delete asks you to press it again. It is unavailable for the default
 template, for a template a rule uses and for the Away template, and the menu says which, for
 example "Used by the rule Camp week." The second press must come a moment after the first, so a
 double-tap does not confirm.
@@ -184,9 +184,9 @@ The row menu has **Edit**, **Move up**, **Move down**, **Pause** or **Resume**, 
 
 Under the rules table, **Rules may take today until** sets the time after which today's template is
 settled. Calendar and date rules are decided at the first check of the day; sensor rules can take
-over until this time. It is saved when you leave the field with a new time (an emptied field goes
+over until this time. It is saved when you leave the field or press Enter with a new time (an emptied field goes
 back to the time it had), and a message says "Saved". A template chosen by hand in the planner wins
-over any rule. A day counts as occupied (for variant conditions) when a template runs on it, unless a
+over any rule. With no default template set, a line under the templates table says that days no rule takes run nothing. A day counts as occupied (for variant conditions) when a template runs on it, unless a
 rule or the planner says otherwise.
 
 **What Last ran means.** A template has run when one of its own chapters comes on while Cadence is
@@ -744,10 +744,11 @@ Settings has six tabs under the title: **General**, **Auto mode**, **Away**, **L
 **Sensors** and **System**. Each tab has its own address, so a link or a bookmark opens it.
 
 There is one **Save settings** button, and **Discard** beside it once something has changed. They act
-on every tab at once, and switching tab keeps what you have typed. A small dot on a tab's name means
-something on that tab is changed and not saved. Leaving Settings with changes not saved asks first,
+on every tab at once, and switching tab keeps your unsaved changes. A new light level or a new away
+period that you have started but not added is not kept when you change tab. A small dot on a tab's name means
+something on that tab is changed and not saved, and a dot on **Fine tuning** means something inside it is. Leaving Settings with changes not saved asks first,
 whichever way you go (a link, the navigation, the browser's back button, closing the tab); moving
-from one tab to another does not ask. If a check stops a save (an Away quiet-time row with no start or no minutes, two rows that start
+from one tab to another does not ask. If a check stops a save (an Away quiet-time row with no start or no minutes above zero, two rows that start
 at the same time, or a light level with **Begins at** or **Fully reached at** left empty), the
 message names the tab and takes you to it.
 
@@ -763,7 +764,7 @@ that does not wait for the button: they are saved as you add or remove them.
   lamps over each chapter's fade time**, the switch described under *Slow fades for Lutron scenes*.
   Under **Fine tuning** are **LED grace (s)**, how soon after Cadence fires a scene a keypad LED change
   is counted as Cadence's own (each chapter's fade time is added to it), and **Tick (s)**, how often
-  Cadence checks the building, from 5 to 120 seconds.
+  Cadence checks the building, at least 5 seconds.
 - **Auto mode.** **Auto is active when**, with four choices (the schedule or the entity says so, the
   weekly schedule, the entity, or always); **External auto entity**; the weekly schedule; and **Copy
   Monday to every day**. Cadence only drives the building while auto mode is active.

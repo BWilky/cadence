@@ -28,8 +28,8 @@ import { SkyLevelsEditor, SkyNow, levelsInOrder } from "../components/SkyLevels"
 import { WindowsEditor } from "../components/StartEditor";
 import { TimeoutBands, timeoutsProblem } from "../components/TimeoutBands";
 import { useUnsavedGuard } from "../components/unsaved";
-import { Btn, Chip, Confirm, Disclosure, EntityPicker, Field, Icon, IconBtn, Loading, NumberInput, Page, Row, Section, Segmented, Toggle, toast, useEntities } from "../components/ui";
-import { SETTINGS_TABS, changedTabs, settingsToSave, tabFromPath, type SettingsTab } from "../settingsSave";
+import { Btn, Chip, Confirm, Disclosure, EntityPicker, Field, Icon, IconBtn, Loading, NumberInput, Page, Row, Section, Segmented, Toggle, UnsavedDot, toast, useEntities } from "../components/ui";
+import { SETTINGS_TABS, changedTabs, foldChanged, settingsToSave, tabFromPath, type SettingsTab } from "../settingsSave";
 import type { AwayConfig, AwayResult, AwayStatus, SensorGroup, Settings, Template } from "../types";
 
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
@@ -46,6 +46,7 @@ export function SettingsPage({ live, path }: { live: ReturnType<typeof useLive>;
   const [saving, setSaving] = useState(false);
   const tab = tabFromPath(path);
   const strip = useRef<HTMLDivElement>(null);
+  const pressedTab = useRef(false); // set by a press on the strip, read once by the effect below
 
   const load = async () => {
     const [st, t, sd] = await Promise.all([api.get<Settings>("api/settings"), api.get<Template[]>("api/templates"), api.get<typeof seeds>("api/seeds")]);
@@ -58,8 +59,14 @@ export function SettingsPage({ live, path }: { live: ReturnType<typeof useLive>;
     load().catch((e) => toast(e.message, true));
   }, []);
 
+  const dirty = !!s && JSON.stringify(s) !== JSON.stringify(orig);
+  const guard = useUnsavedGuard(dirty, "Settings", (to) => to === "settings" || to.startsWith("settings/"));
+  const changed = s && orig ? changedTabs(orig, s) : new Set<SettingsTab>();
   // The strip is drawn afresh for each tab (the page is keyed by its route): bring the chosen tab into view in it,
-  // which matters when the strip is wider than a phone and the tab is one of the last.
+  // which matters when the strip is wider than a phone and the tab is one of the last. A dot widens a tab, so this
+  // also runs when the set of dotted tabs changes. After a press on the strip the new strip has no focus: put it
+  // back on the chosen tab (never on first load, nor when the change did not come from the strip).
+  const dotted = [...changed].join(",");
   useLayoutEffect(() => {
     const box = strip.current?.closest<HTMLElement>(".content-sub");
     const on = strip.current?.querySelector<HTMLElement>(".tab.on");
@@ -69,11 +76,11 @@ export function SettingsPage({ live, path }: { live: ReturnType<typeof useLive>;
     const pad = 16;
     if (r.left < b.left + pad) box.scrollLeft -= b.left + pad - r.left;
     else if (r.right > b.right - pad) box.scrollLeft += r.right - (b.right - pad);
-  }, [path]);
-
-  const dirty = !!s && JSON.stringify(s) !== JSON.stringify(orig);
-  const guard = useUnsavedGuard(dirty, "Settings", (to) => to === "settings" || to.startsWith("settings/"));
-  const changed = s && orig ? changedTabs(orig, s) : new Set<SettingsTab>();
+    if (pressedTab.current) {
+      pressedTab.current = false;
+      if (!document.activeElement || document.activeElement === document.body) on.focus({ preventScroll: true });
+    }
+  }, [path, dotted]);
   const save = async () => {
     if (!s || !orig) return;
     const problem = timeoutsProblem(s.away?.timeouts ?? []);
@@ -142,12 +149,13 @@ export function SettingsPage({ live, path }: { live: ReturnType<typeof useLive>;
           label: (
             <>
               {t.label}
-              {changed.has(t.id) ? <span className="tab-dot" title="Unsaved changes" /> : null}
+              {changed.has(t.id) ? <UnsavedDot /> : null}
             </>
           ),
         }))}
         onChange={(id) => {
           const t = SETTINGS_TABS.find((x) => x.id === id)!;
+          pressedTab.current = id !== tab;
           navigate("settings" + (t.path ? "/" + t.path : ""));
         }}
       />
@@ -216,7 +224,8 @@ export function SettingsPage({ live, path }: { live: ReturnType<typeof useLive>;
             />
           </Section>
 
-          <Disclosure {...FINE_TUNING}>
+          {/* The fields in this fold are listed in FINE_FIELDS (settingsSave.ts), which drives the dot: keep them in step. */}
+          <Disclosure {...FINE_TUNING} dot={!!orig && foldChanged("general", orig, s)}>
             <div className="fields">
               <Field label="LED grace (s)">
                 <NumberInput value={s.override_grace_seconds} onChange={(v) => setS({ ...s, override_grace_seconds: v ?? 120 })} min={10} />
@@ -324,7 +333,8 @@ export function SettingsPage({ live, path }: { live: ReturnType<typeof useLive>;
             {live.status ? <SkyNow sky={live.status.sky} /> : null}
           </Section>
 
-          <Disclosure {...FINE_TUNING}>
+          {/* The fields in this fold are listed in FINE_FIELDS (settingsSave.ts), which drives the dot: keep them in step. */}
+          <Disclosure {...FINE_TUNING} dot={!!orig && foldChanged("light", orig, s)}>
             <div className="fields">
               <Field label="Dark below sun °">
                 <NumberInput value={s.sky.dark_elevation} onChange={(v) => setS({ ...s, sky: { ...s.sky, dark_elevation: v ?? -3 } })} step={0.5} />

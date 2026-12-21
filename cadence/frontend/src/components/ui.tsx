@@ -537,15 +537,27 @@ export function Fold(props: { open: boolean; onToggle: () => void; head: React.R
   );
 }
 
+/** The small dot that says something is edited and not saved, with the same words for assistive technology. */
+export function UnsavedDot() {
+  return (
+    <span className="tab-dot" title="Unsaved changes">
+      <span className="sr-only">unsaved changes</span>
+    </span>
+  );
+}
+
 /** A closed fold at the foot of a page or tab, for what rarely needs changing: a title and a line under it; a press
- *  on the head opens or closes it. It is closed each time it mounts. (`Fold` above is the card that a caller opens.) */
-export function Disclosure(props: { title: string; note?: string; children: React.ReactNode }) {
+ *  on the head opens or closes it; `dot` shows the small unsaved-changes dot on the head, for an edit out of sight inside. It is closed each time it mounts. (`Fold` above is the card that a caller opens.) */
+export function Disclosure(props: { title: string; note?: string; dot?: boolean; children: React.ReactNode }) {
   const [open, setOpen] = useState(false);
   return (
     <div className={"disclosure" + (open ? " open" : "")}>
       <button type="button" className="disclosure-head" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
         <span className="disclosure-text">
-          <span className="disclosure-title">{props.title}</span>
+          <span className="disclosure-title">
+            {props.title}
+            {props.dot ? <UnsavedDot /> : null}
+          </span>
           {props.note ? <span className="disclosure-note">{props.note}</span> : null}
         </span>
         <Icon path={mdiChevronDown} className="chev" size="sm" />

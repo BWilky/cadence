@@ -17,8 +17,12 @@ export function tabFromPath(path: string): SettingsTab {
   return SETTINGS_TABS.find((t) => t.path !== "" && t.path === path)?.id ?? "general";
 }
 
-// A new `Settings` key must be added here, or its tab shows no dot.
-const TAB_OF: Record<string, SettingsTab> = {
+const differ = (a: unknown, b: unknown) => JSON.stringify(a) !== JSON.stringify(b);
+
+// A new `Settings` key must be added here, or its tab shows no dot. Typed so that a key left out fails `npm run typecheck`:
+// it must cover every `Settings` key but the ones the page does not show.
+type NotShown = "rules" | "default_template_id" | "rule_scan_until" | "site_name" | "schema_version";
+const TAB_OF: Record<Exclude<keyof Settings, NotShown>, SettingsTab> = {
   dry_run: "general",
   hold_mode: "general",
   hold_timeout_minutes: "general",
@@ -37,11 +41,22 @@ const TAB_OF: Record<string, SettingsTab> = {
   calendars: "system",
 };
 
+/** The fields inside each page's Fine tuning fold. Settings' JSX shows exactly these in the fold; keep the two in step. */
+export const FINE_FIELDS = {
+  general: ["override_grace_seconds", "tick_seconds"] as const,
+  light: ["dark_elevation", "light_elevation", "window_elevation", "smooth_minutes", "min_stay_minutes", "quiet_end_minutes", "stale_minutes"] as const,
+};
+
+/** Whether anything inside a tab's Fine tuning fold differs from what was loaded. */
+export function foldChanged(tab: keyof typeof FINE_FIELDS, loaded: Settings, draft: Settings): boolean {
+  if (tab === "general") return FINE_FIELDS.general.some((k) => differ(loaded[k], draft[k]));
+  return FINE_FIELDS.light.some((k) => differ(loaded.sky?.[k], draft.sky?.[k]));
+}
+
 /** The tabs holding an edit that is not saved: each setting belongs to one tab (the weather entity, which sits inside
  *  `sky`, to System), and is compared as Settings' `dirty` compares the whole draft. */
 export function changedTabs(loaded: Settings, draft: Settings): Set<SettingsTab> {
   const out = new Set<SettingsTab>();
-  const differ = (a: unknown, b: unknown) => JSON.stringify(a) !== JSON.stringify(b);
   for (const [key, tab] of Object.entries(TAB_OF)) {
     if (key === "sky") {
       const { weather_entity: lw, ...lrest } = loaded.sky ?? ({} as Settings["sky"]);
@@ -53,7 +68,6 @@ export function changedTabs(loaded: Settings, draft: Settings): Set<SettingsTab>
   return out;
 }
 
-const differ = (a: unknown, b: unknown) => JSON.stringify(a) !== JSON.stringify(b);
 type Rec = Record<string, unknown>;
 
 /** What Save sends: the settings as stored now, with only what was changed on this page laid on top.

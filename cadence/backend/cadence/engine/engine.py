@@ -3225,7 +3225,7 @@ class Engine:
         """Search playlists / albums / artists through the SpotifyPlus integration (read-only)."""
         eid = self.spotify_entity()
         if not eid:
-            raise RuntimeError("no SpotifyPlus media_player configured (Settings → Music)")
+            raise RuntimeError("no SpotifyPlus media_player configured (Settings → System → Connections)")
         service = {"playlist": "search_playlists", "album": "search_albums", "artist": "search_artists"}.get(kind)
         if not service:
             raise ValueError("type must be playlist, album or artist")
