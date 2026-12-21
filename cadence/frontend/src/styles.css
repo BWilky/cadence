@@ -1570,14 +1570,20 @@ label.row.toggle-row {
   border-radius: 0 12px 12px 0;
 }
 .tbl tbody tr:not(.tbl-none):hover > td,
-.tbl tbody tr.opens:focus-visible > td,
+.tbl tbody tr.opens:focus-visible > td {
+  background: var(--soft);
+}
+/* :has() has a rule of its own: a browser that does not know it drops the whole rule, and must keep the ones above */
 .tbl tbody tr.opens:has(.tbl-link:focus-visible) > td {
   background: var(--soft);
 }
 .tbl tbody tr.opens {
   cursor: pointer;
 }
-.tbl tbody tr.opens:focus-visible,
+.tbl tbody tr.opens:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
 .tbl tbody tr.opens:has(.tbl-link:focus-visible) {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
@@ -1591,8 +1597,11 @@ label.row.toggle-row {
   color: inherit;
   text-decoration: none;
 }
-.tbl .tbl-link:focus-visible {
-  outline: none;
+/* the row shows the focus only where :has() is known; elsewhere the link keeps its own outline */
+@supports selector(:has(a)) {
+  .tbl .tbl-link:focus-visible {
+    outline: none;
+  }
 }
 /* dimmed cell by cell, not the row: opacity on the row would also fade the row's open menu */
 .tbl tr.dim > td:not(.tbl-act) {

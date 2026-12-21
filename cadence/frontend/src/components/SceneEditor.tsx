@@ -1,5 +1,5 @@
 import { mdiClose, mdiLampOutline, mdiLightbulbGroupOutline, mdiPlay, mdiPlus, mdiTrashCanOutline, mdiTuneVertical } from "@mdi/js";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { api } from "../api";
 import type { CadenceScene, HAAction, LampScene, SceneLink } from "../types";
 import { useUnsavedGuard } from "./unsaved";
@@ -12,6 +12,7 @@ export function SceneEditor(props: { scene: CadenceScene; lampScenes: LampScene[
   const switches = useEntities("switch");
   const dirty = JSON.stringify(s) !== JSON.stringify(props.scene);
   const guard = useUnsavedGuard(dirty, props.scene.name);
+  const mounted = useRef(Date.now());
 
   const save = async () => {
     setSaving(true);
@@ -27,6 +28,8 @@ export function SceneEditor(props: { scene: CadenceScene; lampScenes: LampScene[
     }
   };
   const test = async () => {
+    // The second press of a double-click on a table row can land here as the page opens: it must not fire the scene.
+    if (Date.now() - mounted.current < 500) return;
     try {
       if (dirty) {
         setS(await api.put<CadenceScene>(`api/scenes/${encodeURIComponent(s.id)}`, s)); // saved, so the guard must not ask about it

@@ -69,7 +69,7 @@ button, closing the tab), Cadence asks whether to discard them. The scenes are l
 |---|---|
 | Name | The scene's colour and name. |
 | Holds | How many Home Assistant scenes and lamp scenes it has, or "Nothing in it yet". It is left out on a narrow screen. |
-| Used by | The templates that use it, with how many chapters, and *off scene* if it is a template's off scene. A dash means nothing uses it. |
+| Used by | The templates that use it, with how many chapters, and *off scene* if it is a template's off scene. A dash means nothing uses it. "Unknown" means Cadence could not load the templates, so it cannot tell; Delete is then left to try, and Cadence refuses it if a template uses the scene. |
 
 **What Used by counts.** A scene is used by a template when one of the template's chapters has a look
 that applies it, or when it is the template's off scene. A chapter that is switched off still counts,
@@ -84,7 +84,7 @@ then left as the test set them until the next look.
 
 **Inspect** opens a pop-up, read only: what the scene holds (its Home Assistant scenes, lamp scenes
 and extra service calls) and every template, chapter and look that uses it. **Edit scene** in the
-pop-up goes to the scene's page. **Duplicate** makes a copy named "(copy)" and opens it.
+pop-up goes to the scene's page. **Duplicate** makes a copy named after the scene with "(copy)" added, and opens it: a copy of "Evening" is named "Evening (copy)".
 
 ### Chapters and variants
 

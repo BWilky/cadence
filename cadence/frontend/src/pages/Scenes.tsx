@@ -28,7 +28,7 @@ export function Scenes({ path }: { path: string }) {
       const [s, ls, t] = await Promise.all([
         api.get<CadenceScene[]>("api/scenes"),
         lampsApi.scenes(),
-        // A secondary column: its failure must not block the page, and the console says why it shows a dash.
+        // A secondary column: its failure must not block the page, and the console says why it shows Unknown.
         api.get<Template[]>("api/templates").catch((e) => {
           console.warn("Could not load the templates:", e);
           return null;
@@ -49,6 +49,11 @@ export function Scenes({ path }: { path: string }) {
   }, []);
 
   const fail = (e: Error) => toast(e.message, true);
+  // A refused delete usually means the table is stale: show the server's message, then reload so the row shows what uses it.
+  const failAndRefresh = (e: Error) => {
+    fail(e);
+    reload().catch((err) => console.warn("Could not reload the scenes:", err));
+  };
   const create = async () => {
     const name = window.prompt("Scene name", "New scene");
     if (!name) return;
@@ -87,7 +92,7 @@ export function Scenes({ path }: { path: string }) {
       { label: "Test now", icon: mdiPlay, confirm: "Press again to send to the lights", onClick: () => test(s).catch(fail) },
       { label: "Duplicate", icon: mdiContentCopy, onClick: () => duplicate(s).catch(fail) },
       { divider: true },
-      { label: "Delete", icon: mdiTrashCanOutline, danger: true, confirm: "Press again to delete", disabled: kept, onClick: () => remove(s).catch(fail) },
+      { label: "Delete", icon: mdiTrashCanOutline, danger: true, confirm: "Press again to delete", disabled: kept, onClick: () => remove(s).catch(failAndRefresh) },
       ...(kept ? [{ note: whyKept(s) }] : []),
     ];
   };
@@ -164,7 +169,7 @@ export function Scenes({ path }: { path: string }) {
               ),
             },
             { key: "holds", head: "Holds", narrowHide: true, cell: (s) => holds(s) },
-            { key: "used", head: "Used by", cell: (s) => (templates ? describeSceneUse(sceneUses(s.id, templates)) : <span title="Could not load the templates.">–</span>) },
+            { key: "used", head: "Used by", cell: (s) => (templates ? describeSceneUse(sceneUses(s.id, templates)) : <span title="Could not load the templates.">Unknown</span>) },
           ]}
         />
       </Section>

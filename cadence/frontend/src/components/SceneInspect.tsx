@@ -71,7 +71,7 @@ export function SceneInspect(props: { scene: CadenceScene; lampScenes: LampScene
               ...(u.offScene ? [<div key={`${u.template.id}/off`}>{`${u.template.name}: off scene`}</div>] : []),
             ])
           ) : (
-            <div className="muted">Nothing uses this scene.</div>
+            <div className="muted">No template uses this scene.</div>
           )}
         </section>
       </div>
