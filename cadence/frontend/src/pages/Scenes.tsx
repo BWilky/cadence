@@ -1,11 +1,13 @@
-import { mdiContentCopy, mdiPaletteOutline, mdiPencilOutline, mdiPlay, mdiPlus, mdiTrashCanOutline } from "@mdi/js";
+import { mdiContentCopy, mdiInformationOutline, mdiPaletteOutline, mdiPencilOutline, mdiPlay, mdiPlus, mdiTrashCanOutline } from "@mdi/js";
 import { useEffect, useState } from "react";
 import { api, decodeId, lampsApi, navigate, slug } from "../api";
 import { SceneEditor } from "../components/SceneEditor";
+import { SceneInspect } from "../components/SceneInspect";
 import { Table } from "../components/Table";
 import { COLORS, IconBtn, Loading, Page, Section, toast } from "../components/ui";
 import type { DropItem } from "../components/ui";
-import type { CadenceScene, LampScene } from "../types";
+import { describeSceneUse, sceneUses } from "../sceneUse";
+import type { CadenceScene, LampScene, Template } from "../types";
 
 const BACK = { href: "#/scenes", label: "Scenes" };
 
@@ -13,13 +15,27 @@ const BACK = { href: "#/scenes", label: "Scenes" };
 export function Scenes({ path }: { path: string }) {
   const [list, setList] = useState<CadenceScene[]>([]);
   const [lampScenes, setLampScenes] = useState<LampScene[]>([]);
+  const [templates, setTemplates] = useState<Template[] | null>(null); // null: the request failed, so "Used by" is unknown, not "nothing"
+  const [inspecting, setInspecting] = useState<string | null>(null); // a scene id
   const [loaded, setLoaded] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null); // why the page could not load, while nothing has
 
+  // The pop-up belongs to the table: a browser Back from a scene's page and Forward again must not bring it back.
+  useEffect(() => setInspecting(null), [path]);
+
   const reload = async () => {
     try {
-      const [s, ls] = await Promise.all([api.get<CadenceScene[]>("api/scenes"), lampsApi.scenes()]);
+      const [s, ls, t] = await Promise.all([
+        api.get<CadenceScene[]>("api/scenes"),
+        lampsApi.scenes(),
+        // A secondary column: its failure must not block the page, and the console says why it shows a dash.
+        api.get<Template[]>("api/templates").catch((e) => {
+          console.warn("Could not load the templates:", e);
+          return null;
+        }),
+      ]);
       setList(s);
+      setTemplates(t);
       setLampScenes(ls);
       setLoaded(true);
       setLoadError(null);
@@ -57,13 +73,24 @@ export function Scenes({ path }: { path: string }) {
     await api.del(`api/scenes/${encodeURIComponent(s.id)}`);
     await reload();
   };
-  const sceneMenu = (s: CadenceScene): DropItem[] => [
-    { label: "Edit", icon: mdiPencilOutline, onClick: () => navigate("scenes/" + encodeURIComponent(s.id)) },
-    { label: "Test now", icon: mdiPlay, confirm: "Press again to send to the lights", onClick: () => test(s).catch(fail) },
-    { label: "Duplicate", icon: mdiContentCopy, onClick: () => duplicate(s).catch(fail) },
-    { divider: true },
-    { label: "Delete", icon: mdiTrashCanOutline, danger: true, confirm: "Press again to delete", onClick: () => remove(s).catch(fail) },
-  ];
+  // What keeps a scene in use, which is also why it cannot be deleted. With the templates unknown the server decides.
+  const usesOf = (s: CadenceScene) => (templates ? sceneUses(s.id, templates) : []);
+  const whyKept = (s: CadenceScene): string => {
+    const names = usesOf(s).map((u) => u.template.name);
+    return names.length === 1 ? `Used by the template ${names[0]}.` : `Used by the templates ${names.join(", ")}.`;
+  };
+  const sceneMenu = (s: CadenceScene): DropItem[] => {
+    const kept = usesOf(s).length > 0;
+    return [
+      { label: "Edit", icon: mdiPencilOutline, onClick: () => navigate("scenes/" + encodeURIComponent(s.id)) },
+      { label: "Inspect", icon: mdiInformationOutline, onClick: () => setInspecting(s.id) },
+      { label: "Test now", icon: mdiPlay, confirm: "Press again to send to the lights", onClick: () => test(s).catch(fail) },
+      { label: "Duplicate", icon: mdiContentCopy, onClick: () => duplicate(s).catch(fail) },
+      { divider: true },
+      { label: "Delete", icon: mdiTrashCanOutline, danger: true, confirm: "Press again to delete", disabled: kept, onClick: () => remove(s).catch(fail) },
+      ...(kept ? [{ note: whyKept(s) }] : []),
+    ];
+  };
 
   // In place of the spinner when the first load failed.
   const loading = loadError ? (
@@ -104,6 +131,7 @@ export function Scenes({ path }: { path: string }) {
         {loading}
       </Page>
     );
+  const inspected = inspecting ? list.find((s) => s.id === inspecting) : undefined;
   const rows = [...list].sort((a, b) => a.name.localeCompare(b.name));
   return (
     <Page key={view} title="Scenes" icon={mdiPaletteOutline}>
@@ -136,9 +164,23 @@ export function Scenes({ path }: { path: string }) {
               ),
             },
             { key: "holds", head: "Holds", narrowHide: true, cell: (s) => holds(s) },
+            { key: "used", head: "Used by", cell: (s) => (templates ? describeSceneUse(sceneUses(s.id, templates)) : <span title="Could not load the templates.">–</span>) },
           ]}
         />
       </Section>
+
+      {inspected ? (
+        <SceneInspect
+          scene={inspected}
+          lampScenes={lampScenes}
+          uses={templates ? sceneUses(inspected.id, templates) : null}
+          onClose={() => setInspecting(null)}
+          onEdit={() => {
+            setInspecting(null);
+            navigate("scenes/" + encodeURIComponent(inspected.id));
+          }}
+        />
+      ) : null}
     </Page>
   );
 }
