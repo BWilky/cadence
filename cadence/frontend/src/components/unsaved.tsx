@@ -8,15 +8,20 @@ import { Btn, Dialog } from "./ui";
  * `ask(run)` is for a button that acts before it navigates (Duplicate): with unsaved edits `run` waits for "Discard",
  * so "Keep editing" really cancels. `run` should return its promise and is expected to navigate when it succeeds:
  * that one route change goes through unasked, and if `run` fails the guard is back on.
+ * `within(to)` names routes that belong to the same page (Settings' tabs): a change of route to one of them goes through
+ * without asking and leaves the guard on. `to` is the route as the router parses it, without `#/`.
  */
-export function useUnsavedGuard(unsaved: boolean, name: string): { dialog: React.ReactNode; leave: (to: string) => void; ask: (run: () => void | Promise<unknown>) => void } {
+export function useUnsavedGuard(unsaved: boolean, name: string, within?: (to: string) => boolean): { dialog: React.ReactNode; leave: (to: string) => void; ask: (run: () => void | Promise<unknown>) => void } {
   const [asking, setAsking] = useState<{ to: string | null; run?: () => void | Promise<unknown> } | null>(null); // the route the press was going to, or the action waiting
+  const withinRef = useRef(within);
+  withinRef.current = within;
   const allow = useRef(false); // set by a chosen "Discard" on an action: its own route change is let through once
 
   useEffect(() => {
     if (!unsaved) return;
     // A second change of route while the dialog is open just moves where "Discard" goes.
     const block = (to: string) => {
+      if (withinRef.current?.(to)) return false;
       if (allow.current) {
         allow.current = false;
         return false;

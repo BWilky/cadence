@@ -27,8 +27,9 @@ import { SensorRef, invalidateSensorGroups, levelName } from "../components/Sens
 import { SkyLevelsEditor, SkyNow, levelsInOrder } from "../components/SkyLevels";
 import { WindowsEditor } from "../components/StartEditor";
 import { TimeoutBands, timeoutsProblem } from "../components/TimeoutBands";
+import { useUnsavedGuard } from "../components/unsaved";
 import { Btn, Chip, Confirm, Disclosure, EntityPicker, Field, Icon, IconBtn, Loading, NumberInput, Page, Row, Section, Segmented, Toggle, toast, useEntities } from "../components/ui";
-import { SETTINGS_TABS, tabFromPath, type SettingsTab } from "../settingsSave";
+import { SETTINGS_TABS, changedTabs, tabFromPath, type SettingsTab } from "../settingsSave";
 import type { AwayConfig, AwayResult, AwayStatus, SensorGroup, Settings, Template } from "../types";
 
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
@@ -71,16 +72,20 @@ export function SettingsPage({ live, path }: { live: ReturnType<typeof useLive>;
   }, [path]);
 
   const dirty = !!s && JSON.stringify(s) !== JSON.stringify(orig);
+  const guard = useUnsavedGuard(dirty, "Settings", (to) => to === "settings" || to.startsWith("settings/"));
+  const changed = s && orig ? changedTabs(orig, s) : new Set<SettingsTab>();
   const save = async () => {
     if (!s) return;
     const problem = timeoutsProblem(s.away?.timeouts ?? []);
     if (problem) {
-      toast(`Away mode: ${problem}`, true);
+      toast(`Away: ${problem}`, true);
+      if (tab !== "away") navigate("settings/away");
       return;
     }
     const sky = levelsInOrder(s.sky);
     if (typeof sky === "string") {
       toast(`Light levels: ${sky}`, true);
+      if (tab !== "light") navigate("settings/light");
       return;
     }
     setSaving(true);
@@ -97,6 +102,7 @@ export function SettingsPage({ live, path }: { live: ReturnType<typeof useLive>;
       setSaving(false);
     }
   };
+  // Says what went wrong and rethrows, so that `guard.ask` knows the import failed and puts the guard back on.
   const importSeed = async (name: string, replace: boolean) => {
     try {
       const r = await api.post<{ scenes: number; templates: number }>("api/seeds/import", { name, replace });
@@ -104,6 +110,7 @@ export function SettingsPage({ live, path }: { live: ReturnType<typeof useLive>;
       await load();
     } catch (e) {
       toast((e as Error).message, true);
+      throw e;
     }
   };
 
@@ -124,7 +131,15 @@ export function SettingsPage({ live, path }: { live: ReturnType<typeof useLive>;
     <div ref={strip}>
       <Segmented<SettingsTab>
         value={tab}
-        options={SETTINGS_TABS.map((t) => ({ value: t.id, label: t.label }))}
+        options={SETTINGS_TABS.map((t) => ({
+          value: t.id,
+          label: (
+            <>
+              {t.label}
+              {changed.has(t.id) ? <span className="tab-dot" title="Unsaved changes" /> : null}
+            </>
+          ),
+        }))}
         onChange={(id) => {
           const t = SETTINGS_TABS.find((x) => x.id === id)!;
           navigate("settings" + (t.path ? "/" + t.path : ""));
@@ -149,6 +164,7 @@ export function SettingsPage({ live, path }: { live: ReturnType<typeof useLive>;
 
   return (
     <Page key={view} narrow title="Settings" icon={mdiCogOutline} actions={actions} sub={tabs}>
+      {guard.dialog}
       {tab === "general" ? (
         <>
           <Section icon={mdiShieldCheckOutline} title="Safety">
@@ -394,10 +410,10 @@ export function SettingsPage({ live, path }: { live: ReturnType<typeof useLive>;
                   sub={sd.description}
                   right={
                     <span className="join">
-                      <Btn sm onClick={() => importSeed(sd.name, false)}>
+                      <Btn sm onClick={() => guard.ask(() => importSeed(sd.name, false))}>
                         Add missing
                       </Btn>
-                      <Confirm sm text="Replace existing?" onYes={() => importSeed(sd.name, true)}>
+                      <Confirm sm text="Replace existing?" onYes={() => guard.ask(() => importSeed(sd.name, true))}>
                         Replace
                       </Confirm>
                     </span>

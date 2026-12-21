@@ -376,6 +376,25 @@ input[type="radio"] {
   flex-shrink: 0;
   width: max-content;
 }
+/* the strip lines up with the body's centred column (.body > .narrow): same width cap, centred when there is room;
+   the auto margins hold nothing when the strip is wider than the window, so it still scrolls from its left edge */
+.content-sub > * {
+  flex: 0 0 auto;
+  width: 100%;
+  min-width: max-content;
+  max-width: 1120px;
+  margin-inline: auto;
+}
+/* a small dot after a tab's label: something on that tab is edited and not saved */
+.tab-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-left: 6px;
+  border-radius: 50%;
+  background: var(--accent, currentColor);
+  vertical-align: middle;
+}
 .content-sub .tab {
   flex: 0 0 auto;
   padding: 8px 14px;
