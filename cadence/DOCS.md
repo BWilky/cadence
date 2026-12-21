@@ -200,6 +200,61 @@ template that was chosen but replaced before any of its chapters came on. Cadenc
 20 runs of each template, and begins from version 0.15.0: until a template next runs it reads
 "Not yet". Deleting a template deletes its runs.
 
+### The Planner
+
+The Planner shows a week of days side by side, each a column of its chapters from midnight to
+midnight. A day that simply follows its template sits behind a pale sheet with the template's name.
+Click the sheet once to open the day. Double-click it (or double-tap it) to show the day's chapters
+on the grid instead, where you can drag a chapter's start or right-click it; a double-click does not
+open the day. A click on a day's heading, or on a chapter that is showing, opens the day too.
+
+**The template comes first.** A day opens in a pane over the week, and its first section,
+**Template for this day**, lists every template: the default first (with a *Default* tag), then the
+rest by name, each with its colour and description. The one the day runs is marked, with how it got
+there: *chosen* (picked for this day), *set by a rule* (and which rule), or *by default*.
+
+- **Picking a template saves it at once.** Nothing else about the day changes, and there is no need
+  to press **Save day**. A message says what happened, and the week behind the pane shows the change.
+- **Back to automatic** shows when the day's template was chosen by hand. It hands the day back to
+  the rules, then the default template.
+- **A day with its own chapters** still shows the list. Choosing a template replaces the day's own
+  chapters, so the row asks you to press it again.
+- **Changes you have not saved are kept.** If you have changed auto mode or the notes and then pick a
+  template, your changes stay in the pane, waiting for **Save day**. **Save day** never changes the
+  template: it keeps the one you picked.
+
+**Today asks how to switch.** A template picked for today changes what the lights do, so a pop-up
+asks how, with the same choices as the phone:
+
+| Choice | What happens |
+|---|---|
+| Now | The new template's look comes up at once. |
+| Fade over N minutes | The new look fades in over 2, 5, 10 or 20 minutes (5 to begin with). |
+| From the next chapter | The lights stay as they are until the new template's next chapter starts. |
+
+**Keep music as is** leaves the music alone, whichever choice you press. The pop-up also warns you
+before you switch:
+
+- If the template runs only when occupied, it says the lights come on only when someone is there.
+  Switching to it never lights an empty building (see *Changing today's template* below).
+- If auto mode would be off under the template, so the switch would change nothing yet, it says so in
+  place of the three choices, with the time auto mode comes on when the schedule gives one ("auto
+  mode is off until 18:00"). Its one button, **Set for today**, saves the choice, and the new
+  look comes up when auto mode does.
+
+The message after the switch says what it did: for *From the next chapter*, which chapter of the new
+template takes over and when; for a template that runs only when occupied, why the lights stayed as
+they were. A template picked for any other day is saved straight away, with no pop-up.
+
+**Refining comes second.** The day's chapters, **Customise** and **Reset**, and the *Run only when
+occupied* switch of a day with its own chapters sit in a fold at the foot of the pane, **Refine this
+day's times and chapters**. It starts closed. It starts open when the day already has its own
+chapters, and when you opened the day from a chapter. **Customise** gives the day its own copy of the
+template's chapters to change; dragging or right-clicking a chapter on the grid does the same in one
+step. **Reset** puts the day back on its template. Chapter changes, auto mode and the notes are saved
+with **Save day**; occupied or vacant is saved as you press it. Closing the fold does not lose
+anything you have changed inside it.
+
 ### Music
 
 Music belongs to the **chapter**, not to its looks. It is set once, under **Music** in the chapter
@@ -673,7 +728,9 @@ Things worth knowing:
 - While the building is empty or fading off, keypad LED changes never start a manual hold.
 - If every sensor is unavailable, the lights are not faded off, and the Activity log says so.
 - A day you refine in the Planner keeps the mode (it is copied onto the day with its chapters); the
-  day pane has a switch to turn it off for that date.
+  day pane has a switch, under *Refine this day's times and chapters*, to turn it off for that date.
+- Switching today into such a template, from the Planner, a dashboard card or the `template` command,
+  does not count as someone arriving: the sensors decide (see *Changing today's template*).
 - The Now page and `sensor.cadence_status` (attribute `presence`) show *Empty · lights
   off*, *In use · off at 3:42 pm* or *Fading off · 6 min left*.
 
@@ -824,12 +881,13 @@ dashboard's light zones and swaps the layout with auto mode; and **station-caden
 for wall tablets. Installation, options and the
 `script.cadence_command` script they use are in that repository's README.
 
-Cadence publishes two entities for it, and for your own automations:
+Cadence publishes three entities for it, and for your own automations:
 
 | Entity | State | Useful attributes |
 | --- | --- | --- |
 | `sensor.cadence_status` | `auto`, `hold`, `off` or `idle` | `auto_active`, `auto_reason`, `auto_override`, `chapter`, `variant`, `next`, `hold`, `timeline`, `auto_windows`, `dry_run`, `template`, `template_id`, `templates`, `day_detached`, `presence`, `away`, `last_command`, `events`, `events_dropped`, `sky`, `sky_mode`, `sky_sensor`, `weather`, `transition`, `tomorrow` |
 | `sensor.cadence_chapter` | current chapter name, or `none` | `variant`, `since`, `next`, `next_at`, `template`, `template_id` |
+| `sensor.cadence_days` (from 0.19.0) | how many of the coming days have a template chosen by hand | `days`, `dropped` (see *The coming days* below) |
 
 They are state-only entities: they are not in the entity registry, so they cannot be renamed,
 and they reappear as soon as Cadence reconnects after a Home Assistant restart.
@@ -936,7 +994,7 @@ The events:
 | `variant` | `from`, `to` | The running chapter changed variant. Both are variant labels. |
 | `chapter_hold_released` | `name`, `why` | A chapter that was holding the following ones back let go: `sensor_cleared` or `hard_end`. |
 | `applied` | `name`, `variant` | A chapter was applied by hand; `variant` is the label of the variant applied. |
-| `template` | `name`, `when` | Today's template changed. `when` (`now` or `next_chapter`) is there when the `template` command made the change, and left out when the Planner or a rule did. |
+| `template` | `name`, `when` | Today's template changed. `when` (`now` or `next_chapter`) is there when the `template` command or a template picked in the Planner made the change, and left out when a rule did, or the Planner's Reset or Undo. |
 | `auto` | `on`, `why` | Auto mode went on (`true`) or off (`false`); `why` is the reason, as in `auto_reason`. |
 | `music_failed` | `entity_id`, `label`, `error` | Home Assistant refused one of a chapter's music actions (see `failed` above). |
 | `away` | `what`, `cause` | A step of an away period: `started` (the away lights), `visit` (someone is in; `cause` is what saw them), `returning` (fading back to the away lights) or `ended` (`cause` says why, such as `ended early` or `the period is over`). A period that begins with someone in starts with `visit`, without a `started`. |
@@ -1017,7 +1075,8 @@ data:
 ```
 
 It sets the same choice the Planner does, so the day shows as *chosen for this day* and the rest of
-today's chapters come from the new template.
+today's chapters come from the new template. Picking a template in the Planner runs this same
+command, so the two always agree.
 
 | Field | Values | Default | Meaning |
 | --- | --- | --- | --- |
@@ -1028,22 +1087,77 @@ today's chapters come from the new template.
 | `replace_own` | `true`, `false` | `false` | A day with its own chapters is refused unless this is true; true drops them (and the day's chapter tweaks) and keeps its notes, auto mode and occupancy. |
 | `date` | `YYYY-MM-DD` | today | Sets another day's template. Stored only: nothing is applied. |
 
-A hold is released, because the person asked for the change. With auto mode off the choice is
-saved and nothing is applied; `last_command` says so, and the new look comes up when auto mode
-returns. The swap applies exactly the chapter Cadence would be running on that template right now:
-a chapter still waiting for its sensor is never forced, and a chapter being held back stays held.
+A hold is released, because the person asked for the change (unless the switch is into a template
+that runs only when occupied and nothing is sent; see below). With auto mode off the choice is
+saved and nothing is applied; `last_command` says so, with the time auto mode comes on when the
+schedule gives one ("saved, auto mode is off until 18:00"), and the new look comes up when
+auto mode returns. With `when: next_chapter` the message names the new template's next chapter today
+and its time ("it takes over at its next chapter, Evening, at 18:30"), since that is where the
+change shows; a chapter still waiting on a sensor has no time yet. The swap applies exactly the
+chapter Cadence would be running on that template right now: a chapter still waiting for its sensor
+is never forced, and a chapter being held back stays held.
 Before the new template's first chapter of the day nothing is applied; it starts at its own time.
 `when: next_chapter` waits through changes of sky or motion as well. Tweaks made in the Planner to
 chapters the new template also has are kept; the rest are dropped. Every field may be sent empty,
 which counts as not given.
 
 With *Run only when occupied*: swapping away from such a day ends the mode and brings the new
-template's look up, even in an empty building. Swapping into one brings its look up and counts as
-someone being there, so the usual timeout starts and the lights fade off if nobody is around.
+template's look up, even in an empty building.
+
+Swapping into one lets the sensors decide (from 0.19.0). The switch itself does not count as someone
+being there, so it never lights a building nobody is in. With `when: now`:
+
+| The building | What happens |
+| --- | --- |
+| Someone is there: the sensor sees them, or the building is in use and its quiet time has not run out | The new template's look comes up, with the fade asked for. |
+| Nobody is seen and the lights are off | Nothing is sent. Whoever walks in gets the new look at once. |
+| Nobody is seen and lights are on | Nothing is sent, and the lights are left as they are. They get the usual quiet time and then fade off, as when *Run only when occupied* starts on a lit building. |
+| Already fading off | The fade-off carries on. |
+
+In the last three cases a manual hold is not released, and the message says why the lights stayed as
+they were ("nobody is in the building, so the lights stay off until someone comes in"). With
+`when: next_chapter` nothing is sent, as on any template, and someone walking in before the next
+chapter gets the new template's look. Before 0.19.0 such a switch counted as someone arriving: the
+look came up even in an empty building, and the quiet time started from the switch.
 
 `templates` on `sensor.cadence_status` lists every template (`id`, `name`, `color`, `description`,
 `default`) for a picker, `template_id` is the one today runs (`null` on a day with its own
-chapters), and `day_detached` says when to ask before sending `replace_own`.
+chapters), and `day_detached` says when to ask before sending `replace_own`. From 0.19.0 each entry of
+`templates` also says what a switch to it would do right now, so a picker can warn before it sends:
+
+| Key | Meaning |
+| --- | --- |
+| `occupied_only` | `true` when the template runs only when occupied. |
+| `auto_now` | `true` when Cadence would be driving the lights right now if today ran this template: the same test as `auto_active` (today's auto override, the day's own auto setting, *Run only when occupied* and Away, then **Auto is active when**). |
+| `auto_at` | When `auto_now` is `false`: the time (`HH:MM`) the weekly schedule, or the day's own hours, next turns auto mode on today, if it does. Otherwise `null`, for example when auto mode is off for today by hand, the day is set to *Off all day*, or auto mode follows only an entity. |
+
+They change only when something they depend on does (a template, the settings, auto mode for today,
+a boundary of the schedule), not every minute.
+
+### The coming days
+
+`sensor.cadence_days` (from 0.19.0) lists the four weeks after today, so a dashboard can show and
+change what a coming day runs. Today is not in it: `sensor.cadence_status` has today, and `tomorrow`
+has tomorrow's chapters. To give a coming day a template, send the `template` command with its
+`date`. The phone card's *Coming days* list, which reads this entity, comes with the card's next
+version.
+
+Its state is how many of those days have a template chosen by hand. Its `days` attribute has one entry
+per day, tomorrow first:
+
+| Key | Meaning |
+| --- | --- |
+| `date` | `YYYY-MM-DD` |
+| `template`, `template_id` | The template the day is expected to run, as the Planner predicts it now. `null` on a day with its own chapters, or when nothing runs. |
+| `kind` | How it was decided: `custom` (chosen for that day), `rule`, `default`, `own` (the day's own chapters) or `none` (nothing runs). |
+| `pending` | `true` while a rule that can only be judged on the day (a sensor rule) may still take it. |
+| `away` | `true` when the day is inside an away period (and Away is set up). The entry still names the day's own template, which is what someone walking in gets. |
+
+The list is worked out again whenever a plan, a template or the settings are saved, when the date
+changes, and otherwise once a minute, and it is posted only when it has changed. Calendar rules can
+decide days up to four weeks out, so Cadence keeps that whole stretch of calendar events fresh, not
+only today's. Its attributes are kept under the same limit as those of `sensor.cadence_status`;
+should they ever pass it, days are cut from the far end and `dropped` counts them.
 
 ### Away periods from Home Assistant
 

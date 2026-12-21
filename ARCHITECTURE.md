@@ -2,7 +2,7 @@
 
 How the Cadence add-on works inside, for someone (a person or an agent) who has to change it and has not seen the code before. `cadence/DOCS.md` is the manual for people who use Cadence; this file is about the code.
 
-Written on 2026-12-21 against Cadence 0.18.1. Names of files, classes and functions are given so you can search for them; line numbers are left out because they drift. If you change how a part works, change its section here in the same commit.
+Written on 2026-12-21 against Cadence 0.19.0. Names of files, classes and functions are given so you can search for them; line numbers are left out because they drift. If you change how a part works, change its section here in the same commit.
 
 This repository is public. Keep the details of any one site (host names, addresses, dashboard names) out of this file.
 
@@ -75,7 +75,7 @@ A building can have more than one **storyline**: parallel days that run side by 
         │  Lutron Scene Fade (custom integration)              │
         │  light.* lamps     media_player.* / SpotifyPlus      │
         │  sensors, sun.sun, calendars                         │
-        │  sensor.cadence_status, sensor.cadence_chapter  ◄──┐ │
+        │  sensor.cadence_status, _chapter, _days         ◄──┐ │
         │  event bus: cadence_command ─────────────────────┐ │ │
         └───────────▲──────────────────────────────────────┼─┼─┘
         WebSocket + │ REST (Supervisor proxy)               │ │
@@ -89,6 +89,7 @@ A building can have more than one **storyline**: parallel days that run side by 
               the web UI in a browser
 
         Dashboard cards (separate repository) read sensor.cadence_status
+        (and, from their next version, sensor.cadence_days)
         and send cadence_command events. They never talk to the add-on,
         except one admin-only fallback (section 15).
 ```
@@ -136,7 +137,7 @@ cadence/                      the add-on
         ha_scenes.py          lamp scenes mirrored as Home Assistant scenes
         presence.py           the quiet-time lookup
         journal.py            the day journal
-        publish.py            the two status entities
+        publish.py            the three status entities
     tests/                    pytest; conftest.py has the fake Home Assistant
   frontend/                   React 18 + TypeScript + Vite
     src/App.tsx  api.ts  types.ts  styles.css
@@ -150,7 +151,7 @@ cadence/                      the add-on
 
 **Wiring.** `main.py` builds everything at import time, in this order: options, the WebSocket `Broadcaster`, the `Store` (`<data_dir>/cadence.db`), the `HAClient`, the `Site`, the `Auth` object. `Site.__init__` builds the `main` engine first, then one engine for each `storyline` document. A storyline whose engine cannot be built is left out and named in the activity log; it does not stop the others. `Engine.__init__` loads the saved runtime state and registers its listeners on the client. The primary engine (`main`) also runs the settings migration and the music migration.
 
-**Start-up** (`lifespan`): load the starter seed if there are no templates at all, start the client, start the site's loop. **Shutdown:** stop the site, which stops each engine (each marks its two status entities unavailable), stop the client, close the store.
+**Start-up** (`lifespan`): load the starter seed if there are no templates at all, start the client, start the site's loop. **Shutdown:** stop the site, which stops each engine (each marks its three status entities unavailable), stop the client, close the store.
 
 **Options** (`config.py`, from `/data/options.json` and the environment):
 
@@ -292,7 +293,7 @@ The loop belongs to the site (`Site._run`). Each pass ticks every engine in turn
 `Engine.tick`, in order:
 
 1. Load settings. Take any template change waiting to be carried out (`_swap`).
-2. Refresh the calendar cache for yesterday, today and tomorrow.
+2. Refresh the calendar cache from yesterday to the last of the coming days (`DAYS_AHEAD`, 28, after today), with one fetch for the lot when any day in it is stale (`_refresh_calendar`). The cache's 15-minute life is unchanged.
 3. `_scan_rules`: if today is still open and a rule matches now, record that it takes the day.
 4. `_away_step`: advance Away mode. It may ask for a move to another template, which the tick then treats as a template change.
 5. `_resolve(day, live=True)`: the template the building runs right now, the day plan, and the chapters with their times.
@@ -305,9 +306,9 @@ The loop belongs to the site (`Site._run`). Each pass ticks every engine in turn
 12. In an empty building, or under a pending hands-on hold, note the chapter as current without sending anything (`_note_current`).
 13. Settle a template change that cannot be applied now (auto off, disconnected, "from the next chapter").
 14. Release a manual hold at a chapter boundary or when its timeout has passed.
-15. Apply, by the first case that fits: a template change; a pickup (at once, no fade); otherwise, if no hold is active and the building is in use and the look wanted is not the look applied, apply it when the chapter changed, or the chapter allows switching mid-chapter, or nothing has been applied yet.
+15. Apply, by the first case that fits: a template change into a day that runs only when occupied that must wait for the sensors (nothing is sent; the swap's outcome says why, 8.10); a template change; a pickup (at once, no fade); otherwise, if no hold is active and the building is in use and the look wanted is not the look applied, apply it when the chapter changed, or the chapter allows switching mid-chapter, or nothing has been applied yet.
 16. Tell the lamp runner whether Cadence is running the look, and keep a lamp fade stepping.
-17. Build the status, settle the journal, push the status to the web UI, publish the entities.
+17. Build the status, settle the journal, work out tomorrow and, when due, the coming days (`_days_step`, section 12), push the status to the web UI, publish the entities.
 
 Nothing is sent unless `can_apply`: auto mode is on, there is a current chapter, and Home Assistant is connected.
 
@@ -345,6 +346,8 @@ The engine then adjusts the result:
 2. The day plan's `auto`: on or off.
 3. "Run only when occupied" or Away is running: on, all day.
 4. `Settings.auto_source`: `always`; `schedule` (the weekly windows, or the day's own); `entity` (a switch in Home Assistant); `either`.
+
+`_auto_state` does one write: an override left from an earlier day is cleared and saved. The deciding is in `_auto_decision`, which writes nothing, so it can be asked about a template the day is not running. `Engine.template_outlook(s, now)` does that for every template: `occupied_only` (the template has "run only when occupied" set up, by `_presence_config`), `auto_now` (`_auto_decision` with `presence` set to that and `away` to `_away_on`, whether an away period covers this moment, as the tick does) and `auto_at`. `auto_at` is the first start of today's windows after now, as `HH:MM`, and only when auto is off, no override is set for today, the day's mode is `windows` (`auto_windows_for`) and `auto_source` is `schedule` or `either`; otherwise `None`. Only the starts of today's own windows are looked at, never tomorrow's. The outlook feeds the `templates` entries on the status entity (section 12), `GET /api/template-outlook` (section 13) and the auto-off answer of `swap_template` (8.12).
 
 ### 8.6 Senses
 
@@ -394,7 +397,7 @@ Cadence learns that a look has landed, and that someone has pressed a keypad, fr
 - `expected_leds` holds the LEDs waiting to change, each with a grace time. `active_leds` holds the LEDs of the look that is on.
 - `_check_led` runs on every LED change. A change that matches what was expected means the look landed. A change inside the grace time is ignored. Any other change (the active look's LED going off, or another scene's LED coming on) is someone's doing.
 - `_begin_hold` then starts a manual hold: music volume fades, Lutron fades and lamp sends stop, and Cadence sends nothing until the hold ends.
-- The hold ends at the next chapter (`hold_mode: next_chapter`) or after `hold_timeout_minutes`. It also ends on a resume command, a look applied by hand, a template change, an away period, or the building going empty.
+- The hold ends at the next chapter (`hold_mode: next_chapter`) or after `hold_timeout_minutes`. It also ends on a resume command, a look applied by hand, a template change (not one into a day that runs only when occupied that waits for the sensors, 8.10), an away period, or the building going empty.
 
 Lamps have their own version of this: a lamp whose state stops matching what Cadence sent is marked *by hand* and left alone until the next look (section 10).
 
@@ -419,6 +422,19 @@ Set per template (`Template.presence`) or per detached day. `PresenceConfig` has
 - **Fading off.** The current levels are snapshotted, then the off scene is faded (Lutron Scene Fade and the lamp runner). If someone turns up, the fade stops: the look comes back, or the snapshot is restored when the lights had been set by hand. If someone touches a light during the fade, their lights stay and the rest go back. At the end the off scene is pressed as a backstop.
 - The keep-awake sensor keeps a building that is in use from fading off and brings the light back during a fade-off. It never lights an empty building.
 
+**A template change into such a day lets the sensors decide** (since 0.19.0; before, the tick called `_presence_in_use(now, "the template was changed")`, so a switch lit an empty building). The switch does not touch `self.presence`, `_presence_hold_pending` or the pickup. Just before `_note_current`, the tick works out `swap_waits` for a swap that would apply (`swap_applies`) while presence is running:
+
+| Presence after `_presence_step` on this tick | `swap_waits` | The tick |
+|---|---|---|
+| `empty` | `"empty"` | Sends nothing; `_note_current` notes the new template's chapter. A walk-in later is an ordinary pickup, which applies the current chapter of the template the day now runs. |
+| `fading_off` | `"fading_off"` | Sends nothing. The fade-off carries on. |
+| `in_use` with a hold pending this tick (`_presence_hold_pending`: lights found on when presence started, a light switched on in the empty building, a light touched during a fade-off) | `"quiet"` | Sends nothing. The pending hold begins as it would without the switch, so the lights stay as they are and get the usual quiet time. |
+| `in_use`, no hold pending | `None` | Applies the swap as on any day, with the fade asked for, and releases a manual hold. A walk-in on the same tick lands here, because a pickup leaves the state `in_use` with nothing pending. |
+
+When `swap_waits` is set, the first branch of the apply chain (step 15 of 8.2) puts it in `swap["outcome"]` and does nothing else, so a manual hold is not released. `swap_template` words the answer from it (8.12). Away's moves never meet this: presence is set aside during an away period (`pcfg` is `None`).
+
+A building already `in_use` under a hold begun on an earlier tick, with nobody on the sensors right now, still takes a `when: now` switch (hold released, look sent): its lights are on already, so no dark building is lit. A switch no longer restarts the quiet time (`last_activity`), so a building in use with nobody seen for a while can fade off sooner after a switch than it did before 0.19.0.
+
 Presence is set aside during an away period.
 
 ### 8.11 Away mode
@@ -437,7 +453,21 @@ Every move is carried out by the tick as a template change, so it goes through t
 
 ### 8.12 Changing today's template
 
-`Engine.swap_template` (the `template` command). It writes the choice onto the day plan, then runs a tick with `_swap` set. The tick does the applying, because only the tick knows which chapter is current. Options: `when` (`now` or `next_chapter`), `music` (`auto`, `keep`, `restart`; `auto` starts the new chapter's music only when its signature differs from the one in `applied.music`, section 11), `fade_minutes`, `replace_own`, `date`.
+`Engine.swap_template(data, who=None, source="Home Assistant")` is the `template` command, and since 0.19.0 also the Planner's: `POST /api/plans/{day}/template` (section 13) calls it with `source="the app"`, so the phone and the Planner change a day by the same code. `source` only names where the change came from in the activity log lines ("… set to … from the app"). The route calls it directly, not through `handle_command`, so a change from the Planner does not overwrite the cards' `last_command`.
+
+It writes the choice onto the day plan (`_save_plan`, which also marks the coming days stale, section 12), then, for today, runs a tick with `_swap` set. The tick does the applying, because only the tick knows which chapter is current. Options: `when` (`now` or `next_chapter`), `music` (`auto`, `keep`, `restart`; `auto` starts the new chapter's music only when its signature differs from the one in `applied.music`, section 11), `fade_minutes`, `replace_own`, `date`. For another date it only saves and answers "`<date>` set to `<name>`". A refusal (an unknown template, a bad value, a day with its own chapters without `replace_own`) answers `(False, message)` and changes nothing.
+
+**The answer says what the switch did**, because the card and the Planner cannot work it out. The tick leaves `swap["outcome"]`, and `swap_template` adds a tail to "Today switched to `<name>`" (or "Today already runs `<name>`"):
+
+| `outcome` | Set by the tick when | Tail |
+|---|---|---|
+| `applied` | The look was sent. | none |
+| `next_chapter` | `when: next_chapter`. The tick also puts the new template's own next chapter today in `swap["next"]` (`next_after` over the new template's chapters, not the tick's `nxt`, which can fall back to tomorrow's template). | "; it takes over at its next chapter, `<name>`, at `<HH:MM>`" (no time for a chapter waiting on a condition), or " from the next chapter" when none is left today. |
+| `auto_off` | Auto mode is off. | " (saved, auto mode is off until `<HH:MM>`)" with `auto_at` from `template_outlook` (8.5), or without "until" when it has none. |
+| `empty`, `quiet`, `fading_off` | A switch into a day that runs only when occupied waited for the sensors (8.10). | Why the lights stayed as they were: they stay off until someone comes in; they fade off after the quiet time; they carry on fading off. |
+| `disconnected`, `not_started`, `nothing`, `away` | As before 0.19.0. | Unchanged. |
+
+`request["next"]` stays inside the swap; it is not added to the log line's detail.
 
 ### 8.13 The activity log and the day journal
 
@@ -460,7 +490,7 @@ A template chosen "from the next chapter" is recorded when that chapter starts, 
 
 ### 8.15 Status
 
-`Engine._build_status` makes an `EngineStatus` every tick: the chapter, the variant, the next chapter, today's timeline, the sky, motion, hold, presence, Away, the journal's events, tomorrow's chapters. It is pushed to the web UI over the WebSocket and published to Home Assistant (section 12).
+`Engine._build_status` makes an `EngineStatus` every tick: the chapter, the variant, the next chapter, today's timeline, the sky, motion, hold, presence, Away, the journal's events, tomorrow's chapters. It is pushed to the web UI over the WebSocket and published to Home Assistant (section 12). The coming days are not part of it: they are worked out apart, at most once a minute, and published as their own entity (section 12).
 
 ## 9. Lutron keypad scenes and slow fades
 
@@ -533,15 +563,29 @@ State listeners are awaited inline in the WebSocket reader. A listener that wait
 
 When the connection drops, calls in flight fail with `HAError`, the engine is told, and the client retries with a delay that doubles up to 30 seconds.
 
-**What Cadence publishes** (`engine/publish.py`). Two state-only entities for each storyline, posted over REST. `main` has `sensor.cadence_status` and `sensor.cadence_chapter`. Another storyline has `sensor.cadence_<id>_status` and `sensor.cadence_<id>_chapter`, with friendly names "Cadence (<name>)" and "Cadence chapter (<name>)", and the same attributes as `main`'s. The two below are `main`'s:
+**What Cadence publishes** (`engine/publish.py`). Three state-only entities for each storyline, posted over REST. `main` has `sensor.cadence_status`, `sensor.cadence_chapter` and `sensor.cadence_days`. Another storyline has `sensor.cadence_<id>_status`, `sensor.cadence_<id>_chapter` and `sensor.cadence_<id>_days` (`entity_ids`, `days_entity_id`), with friendly names "Cadence (<name>)", "Cadence chapter (<name>)" and "Cadence days (<name>)", and the same attributes as `main`'s. The three below are `main`'s:
 
-- `sensor.cadence_status`: state `auto`, `hold`, `off` or `idle`, and attributes with everything a dashboard card needs (the chapter, the variant, the next chapter, today's timeline with music, hold, presence, Away, today's events, tomorrow, the last command's answer).
+- `sensor.cadence_status`: state `auto`, `hold`, `off` or `idle`, and attributes with everything a dashboard card needs (the chapter, the variant, the next chapter, today's timeline with music, hold, presence, Away, today's events, tomorrow, the templates, the last command's answer).
 - `sensor.cadence_chapter`: the chapter's name, with a few attributes.
+- `sensor.cadence_days` (since 0.19.0): the coming days, below.
+
+**The templates on the status entity.** `templates` lists every template (`id`, `name`, `color`, `description`, `default`), sorted by name, for a card's picker. `Engine._publish` adds three keys to each entry from `template_outlook` (8.5): `occupied_only`, `auto_now` and `auto_at`, so a card can say what a switch would do before it sends one (that it would light nothing until someone is there; that auto mode would be off until a time). They change only when a template, the settings or today's auto mode change, or at a schedule boundary, so they add no recorder rows of their own. `templates` is never trimmed.
+
+**The coming days** (`sensor.cadence_days`). `Engine._coming_days(day, s)` makes one entry for each of the `DAYS_AHEAD` (28) days after today, tomorrow first: `date`, `template`, `template_id`, `kind`, `pending`, `away`. `kind` and the template come from `_decide` (section 8.3), as the planner predicts the day now (`custom`, `rule`, `default`, `own`, `none`); `template` and `template_id` are `None` for `own`, `none`, and a template that no longer exists. `pending` is whether a rule judged only on the day may still take it. `away` is whether the date is inside an away period, counted only when `_away_setup` says Away can run; inside one the entry still names the day's own template, what someone walking in gets (unlike `tomorrow` on the status entity, which names the Away template). Today is not in the list: the status entity has it. `publish.build_days` turns the list into the entity: the state is the number of published entries whose `kind` is `custom`, and the attributes are `friendly_name`, `icon`, `days` and `dropped`. While the attributes are over `MAX_ATTR_BYTES`, entries are cut from the far end and counted in `dropped` (28 entries come to about 4 kB, so this does not happen in practice). There is no `storyline` attribute; the entity id carries it.
+
+When it is worked out (`Engine._days_step`, called near the end of every tick):
+
+- When there is no list yet, when the date has changed, when `_days_made` was cleared, or when `DAYS_EVERY` (one minute) has passed since the last time, by `Engine.now()` (a clock that went backwards counts as due). Otherwise the last list is kept, so the tick is not slowed down by 28 calls to `_decide`.
+- `Engine.days_stale()` clears `_days_made`. It is called beside every save of a plan, a template or the settings: in `_save_plan` (so `swap_template`), `save_settings` (so `PUT /settings` and the seed import), `detach_day`, `reset_day`, `set_occupied`, `copy_day`, and in the routes that write the store themselves (`PUT` and `DELETE /templates/{id}`, `PUT` and `DELETE /plans/{day}`). A new way of writing a plan, a template or the settings must call it too, or the entity shows the change up to a minute late.
+- The built entity is kept in memory only (`_days_entities`, `_days_made`); after a restart the first tick works it out again.
+- A failure is logged once per distinct message (`_days_failed`), keeps the last good entity, and still stamps `_days_made`, so a failure that lasts is retried once a minute, not every tick. It never stops the tick.
+
+`_publish` adds the days entity to what it hands `Publisher.update`, so the rules below hold for it as for the other two: it is posted only when it differs from what was last posted, posted again after a reconnect, and marked `unavailable` when Cadence stops. Calendar rules decide future days, so `_refresh_calendar` keeps the whole stretch fresh (step 2 of 8.2).
 
 Rules for these entities:
 
-- Only things that change at chapter, variant or mode boundaries are published. Raw lux, motion timestamps and fade progress are left out, because every post with new attributes is a new row in Home Assistant's recorder.
-- The attributes are kept under 14,000 bytes. The recorder stores none at all past 16 kB. When a day gets close, `_TRIMS` cuts in a fixed order: music details, older events, tomorrow, the music, the rest of the events. Today's chapters are never cut.
+- Only things that change at chapter, variant or mode boundaries are published. Raw lux, motion timestamps and fade progress are left out, because every post with new attributes is a new row in Home Assistant's recorder. That is also why the coming days are an entity of their own: on the status entity they would ride along on every chapter and look change, and compete with today's timeline for the size limit.
+- The attributes are kept under 14,000 bytes (`MAX_ATTR_BYTES`). The recorder stores none at all past 16 kB. When a day gets close, `_TRIMS` cuts in a fixed order: music details, older events, tomorrow, the music, the rest of the events. Today's chapters are never cut.
 - State-only entities vanish when Home Assistant restarts, so they are posted again after every reconnect, and marked `unavailable` when Cadence stops.
 
 **Commands to Cadence.** Home Assistant fires the bus event `cadence_command` with a `command` and its fields. An optional `storyline` field names the storyline it is for; none means `main`. Every engine hears the event and acts only on its own storyline. The primary engine answers `Unknown storyline '<id>'` for one that does not exist, and `Storyline '<id>' is not running` for one that is stored but has no engine. `Engine.handle_command` runs it and puts the answer in `last_command` on the status entity, because an event returns nothing to whoever fired it.
@@ -551,7 +595,7 @@ Rules for these entities:
 | `auto` | `mode`: `on`, `off`, `none` | Today's auto override. |
 | `resume` | – | Release the manual hold. |
 | `apply` | `chapter_id`, `variant_key` | Apply a chapter by hand. |
-| `template` | `template_id`, `when`, `music`, `fade_minutes`, `replace_own`, `date` | Change a day's template. |
+| `template` | `template_id`, `when`, `music`, `fade_minutes`, `replace_own`, `date` | Change a day's template (8.12). The Planner runs the same code through `POST /api/plans/{day}/template`. |
 | `away` | `action`: `add`, `remove`, `end`, `now` | Away periods. |
 | `recompute` | – | Tick now. |
 | `show` | `tab`, `screens` | Ask the cards to open. |
@@ -577,8 +621,8 @@ Every handler takes an optional `storyline` query parameter, and no parameter me
 | Settings | `GET` / `PUT /settings` | A save that drops a light level a chapter still uses is refused (409). A page from before light levels keeps the stored ones. |
 | Scenes | `GET /scenes`, `PUT` / `DELETE /scenes/{id}`, `POST /scenes/{id}/test` | A scene a template uses cannot be deleted. The page's Used by column repeats this test in `sceneUse.ts`, so a change to one needs the same change to the other. |
 | Templates | `GET /templates`, `PUT` / `DELETE /templates/{id}` | The default template, one a rule uses, and the Away template cannot be deleted. A delete forgets the template's runs (`Engine.forget_runs`). A chapter sent with no `music` or `pace` key at all (a page loaded before 0.13) keeps what is stored (`_keep_unsent`); `null` removes it. The same holds for a day's own chapters. |
-| Template runs | `GET /template-runs` | Every template's runs, `{template id: [run, …]}`, newest first. Read only. |
-| Days | `GET /days`, `GET` / `PUT` / `DELETE /plans/{day}`, `POST /plans/{day}/detach` / `reset` / `occupied`, `POST /plans/copy` | |
+| Template runs and outlook | `GET /template-runs`, `GET /template-outlook` | Every template's runs, `{template id: [run, …]}`, newest first. The outlook is `Engine.template_outlook` (8.5), `{template id: {occupied_only, auto_now, auto_at}}`, worked out at the moment of the request; the Planner fetches it each time a template is picked for today. Both read only. |
+| Days | `GET /days`, `GET` / `PUT` / `DELETE /plans/{day}`, `POST /plans/{day}/detach` / `reset` / `occupied` / `template`, `POST /plans/copy` | `PUT /plans/{day}` stores the day as sent, template included; the Planner's Save day sends the template as stored, so it cannot undo a pick. `POST /plans/{day}/template` takes the `template` command's fields (`template_id`, where `null`, empty or `default` hands the day back to the rules; `when`, `fade_minutes`, `music`, `replace_own`) with the date from the path, runs `Engine.swap_template(…, source="the app")` and answers `{ok, message, plan}`, `plan` being the day as stored afterwards (`null` when nothing is left of it). A refusal is a 400 with the engine's message as `detail`. It does not touch `last_command`. A `fade_minutes` that is not a number is refused by FastAPI with a 422 before the engine sees it. |
 | Rules | `POST /rules/preview` | The dates a rule would take. |
 | Away | `GET /away`, `POST /away/periods`, `DELETE /away/periods/{id}`, `POST /away/end`, `POST /away/now` | These go through `handle_command`. |
 | Engine | `POST /engine/apply`, `/engine/hold/release`, `/engine/auto`, `/engine/recompute` | |
@@ -586,27 +630,27 @@ Every handler takes an optional `storyline` query parameter, and no parameter me
 | Home Assistant | `GET /ha/entities`, `GET /ha/state/{id}`, `GET /spotify/search`, `GET /spotify/devices` | For the pickers. |
 | Log and seeds | `GET /log`, `GET /seeds`, `POST /seeds/import` | |
 
-Handlers call methods on `Engine`, which save and then `wake()` the loop.
+Handlers call methods on `Engine`, which save and then `wake()` the loop. A handler that writes a plan or a template to the store itself also calls `Engine.days_stale()`, so `sensor.cadence_days` is worked out again on the next tick (section 12).
 
 ## 14. The front end
 
 React 18, TypeScript and Vite in `cadence/frontend`. No router library, no state library, no tests. `npm run build` writes `dist/`, which the backend serves.
 
 - **Routing** is by URL hash (`useHashRoute` in `api.ts`): `#/now`, `#/planner`, `#/templates`, `#/scenes`, `#/lamps`, `#/settings` and `#/log`. An unknown route shows Now. `App.tsx` is the whole shell. Only the selected page is mounted. A route can be one level deeper: `#/templates/<template id>`, `#/templates/rule/<rule id>`, `#/scenes/<scene id>`, `#/lamps/<lamp scene id>`, `#/lamps/group/<group id>` and `#/settings/<tab>`. On Lamps one part after `lamps` is a lamp scene's id and two parts, the first `group`, are a group's; `Lamps` tells them apart by splitting its `path` (a lamp scene whose id is `group` is still one part, so it is not mistaken for a group). `App.tsx` matches the first segment to pick the page and hands the rest to it (`Templates`, `Scenes`, `Lamps` and `SettingsPage` take it as `path`). `decodeId` in `api.ts` turns the id in a path back into the id; the three pages use it. `useHashRoute()` is called only in `App.tsx`, so there is one `hashchange` listener. A page that needs to change the route imports the plain `navigate(to)` from `api.ts`; it does not call the hook.
-- **A press just after a page opens is ignored.** A click on a table row opens a page whose one-press buttons (Test now, Make default) can sit exactly where the row was, so the second press of a double-click or double-tap would land on them. `useHashRoute` registers capture-phase listeners on `document` for `SETTLE_MS` (500 ms) after a change of route it accepted: `click` gets `preventDefault` and `stopPropagation`, and the start of a press (`pointerdown` and `mousedown`) gets `stopPropagation` only, because a slider acts on that and a lamp scene's page shows sliders from first paint. So no button, link, row or slider sees the press. `DropMenu` applies the same time to its own confirmation: a second press on an armed item less than `SETTLE_MS` after the first does nothing. A change that the leave blocker refuses does not arm it, and neither does the first load. A scripted click (a by-hand check in a browser) must wait for it, about half a second after navigating. No editor keeps a guard of its own: `SceneEditor` used to ignore Test now for 500 ms after it mounted, and that is gone.
+- **A press just after a page opens is ignored.** A click on a table row opens a page whose one-press buttons (Test now, Make default) can sit exactly where the row was, so the second press of a double-click or double-tap would land on them. `useHashRoute` registers capture-phase listeners on `document` for `SETTLE_MS` (500 ms) after a change of route it accepted: `click` gets `preventDefault` and `stopPropagation`, and the start of a press (`pointerdown` and `mousedown`) gets `stopPropagation` only, because a slider acts on that and a lamp scene's page shows sliders from first paint. So no button, link, row or slider sees the press. `DropMenu` applies the same time to its own confirmation: a second press on an armed item less than `SETTLE_MS` after the first does nothing. A change that the leave blocker refuses does not arm it, and neither does the first load. A scripted click (a by-hand check in a browser) must wait for it, about half a second after navigating. No editor keeps a guard of its own: `SceneEditor` used to ignore Test now for 500 ms after it mounted, and that is gone. The Planner's day pane is the exception, because opening it is not a change of route: `DayTemplateList` and `SwitchTodayDialog` (`components/DayTemplate.tsx`) each swallow a press within `SETTLE_MS` of mounting (`useSettle`, on `onClickCapture`), and the list also one within `SETTLE_MS` of the press before it. That makes three copies of the same pattern (the router, `DropMenu`, `useSettle`).
 - **Leaving a page with unsaved edits.** `setLeaveBlocker` in `api.ts` sets a function that the `hashchange` listener asks before it accepts a new route; if it returns true, the old address is put back. The block is in the router because every way out passes through it (links, the navigation, `navigate()`, the browser's back button), and its listener is registered before any page mounts. `useUnsavedGuard(unsaved, name, within?)` in `components/unsaved.tsx` sets the blocker while `unsaved` is true and returns the "Discard the changes?" dialog to render, `leave(to)`, which goes without asking (after a delete), and `ask(run)`, for a button that acts before it navigates (Duplicate): with unsaved edits `run` waits for "Discard", and its own route change then goes through once unasked, until `run` fails. `within(to)` names the routes that belong to the same page (`to` is the route as the router parses it, without `#/`): a change of route to one of them goes through without asking and leaves the guard on; Settings passes `settings` and anything under `settings/`. The guard keeps `within` in a ref, so a new function each render does not reset the blocker. It also asks the browser before the tab closes. A new editor with unsaved edits uses it the same way `TemplateEditor`, `RuleEditor`, `SceneEditor`, `LampSceneEditor` and `LampGroupEditor` do.
 - **Requests** go through `api.get/put/post/del` in `api.ts`. Paths are written without a leading slash so they resolve against the injected base path. A failure throws `ApiError` with the server's message; callers show it with `toast`.
 - **Live status** comes from `useLive()`, called once in `App`: one `GET api/status`, then the WebSocket, with a reconnect delay that doubles up to 15 seconds. Pages take the status as a prop.
 - **`types.ts`** mirrors `models.py` by hand. A change to a model needs the same change there.
 - **Time** shown is the building's, not the browser's. The time zone arrives in the status; `wallClock` and `siteParts` in `api.ts` do the conversion.
 - **Styling** is one stylesheet, `styles.css`, with plain class names. Tailwind is used for layout utilities only. Icons are Material Design paths from `@mdi/js`, drawn by `<Icon>`.
-- **Shared pieces** are in `components/ui.tsx`: `Page` (with `back`, a link to the page above, before the title, and `sub`, a strip such as Settings' tabs that sits between the title row and the body in `.content-sub`, so it stays put while the body scrolls), `Section`, `Btn`, `Confirm` (press, then press again to confirm), `Field`, `EntityPicker`, `Dialog`, `toast`, and `Disclosure`, a fold that is closed each time it mounts (it is not `Fold`, the card whose caller holds the open state). `components/Table.tsx` has `Table` (columns, rows, an optional row click and a ⋮ menu per row, a header that stays in view) and `RowMenu`, the ⋮ button with its `DropMenu`. `Table` also takes `rowHref` (the address of a row's page) and a column can be marked `link`: its cell is then a real `<a href>`, so the name can be opened in a new tab, and with it the row is not a tab stop (the link is). Templates, Scenes and Lamps use both.
+- **Shared pieces** are in `components/ui.tsx`: `Page` (with `back`, a link to the page above, before the title, and `sub`, a strip such as Settings' tabs that sits between the title row and the body in `.content-sub`, so it stays put while the body scrolls), `Section`, `Btn`, `Confirm` (press, then press again to confirm), `Field`, `EntityPicker`, `Dialog`, `toast`, and `Disclosure`, a fold that keeps its own open state and is closed each time it mounts unless `defaultOpen` is set (the Planner's day pane sets it; Settings does not). It is not `Fold`, the card whose caller holds the open state. `components/Table.tsx` has `Table` (columns, rows, an optional row click and a ⋮ menu per row, a header that stays in view) and `RowMenu`, the ⋮ button with its `DropMenu`. `Table` also takes `rowHref` (the address of a row's page) and a column can be marked `link`: its cell is then a real `<a href>`, so the name can be opened in a new tab, and with it the row is not a tab stop (the link is). Templates, Scenes and Lamps use both.
 - **The shell scrolls the page body.** `.content` has `min-height: 0`. Under 768 px `.app` is a column, and without it `.content` grows to the height of its page, so the document scrolls and `.body` never does: the table headers, the tab strip and the save bar would scroll away. With it the page body is the scroller at every width.
 
 | Page | Shows | Saves |
 |---|---|---|
 | Now | The current chapter, today's track, auto mode, hold, the sky. | At once (commands). |
-| Planner | A week of days; drag and right-click to refine a day. | Grid edits at once; the day pane with "Save day". |
+| Planner | A week of days; a day's pane leads with its template, then a fold to refine its times and chapters; drag and right-click on the grid. | A template pick at once (`POST /plans/{day}/template`); grid edits, Customise, Reset and occupancy at once; the rest of the pane with "Save day". |
 | Templates | Two tables, templates and rules; each opens on its own page. | "Save template", "Save rule" on that page; moving, pausing and deleting a rule at once. |
 | Scenes | A table of Cadence Scenes; each opens on its own page. | "Save scene" on that page. |
 | Lamps | Two tables, lamp scenes and groups; each opens on its own page. | "Save group" on its page; a lamp scene through a review of what changes. |
@@ -625,7 +669,15 @@ React 18, TypeScript and Vite in `cadence/frontend`. No router library, no state
 
 **The chapter editor** (`components/ChapterEditor.tsx`, used by Templates and by a day in the Planner) shows a chapter's music and its looks as two decision lists: "If" lines for music choices and for looks with conditions, then "Default". A chapter with one look and no music choices shows neither tag. `components/ChapterMusic.tsx` holds the music list and its pop-up editors; the same pop-up edits the chapter's own music and a choice's. `ChapterFlow` is the read-only "Show as a flow" picture. `components/SkyLevels.tsx` holds the light level editor that Settings shows, and `SkyLevelsDialog`, the same editor as a pop-up for anywhere a level is picked (the chapter editor opens it). The pop-up reads the settings when it opens and writes the levels and their two times onto the settings as they are when it saves; `invalidateSensorGroups` then hands the new levels to every open `useSkyLevels`. `Dialog` renders into `document.body` through a portal, so a pop-up opened from inside a pane or another pop-up is not clipped by it.
 
-The first edit to a day in the Planner detaches it: the template's chapters are copied onto the date, and the edit is made to the copy.
+**The Planner** (`pages/Planner.tsx`) draws a week of `DayColumn`s (`components/DayColumn.tsx`) and opens one day at a time in `DayPane`, a slide-over pane. It loads the templates and the settings (only for the default template's id, `defaultId`) together, and loads both again with the day after every change made from the pane (`onSaved`, which returns a promise), so a template deleted or made the default elsewhere shows once a pick has been refused.
+
+- **The pane leads with the template.** Its first section, "Template for this day", is `DayTemplateList` (`components/DayTemplate.tsx`): every template, the default first and then by name, the day's marked with how it was decided (`howDecided`, the words that were `runsHelp` in the pane), and "Back to automatic" only when `template_kind` is `custom`. The list only draws and reports a pick (`onPick(templateId | null)`); `busy` holds the id on its way (`AUTOMATIC`, the empty string, for Back to automatic), which spins that row and disables every row. On a detached day every row is a `Confirm`, since a pick replaces the day's own chapters (`replace_own`). The marked row can still be pressed: on a day set by a rule or the default, that makes the template the day's choice. The away, conflict, pending-rule and "Decided … by" lines stay in this section; the last now reads `view.plan`, not the draft.
+- **A pick saves at once.** `DayPane.pick` sends `planApi.setTemplate` (`api.ts`, `POST api/plans/{day}/template`) for any day but today, toasts the engine's answer word for word, then `picked()` reloads the day and the list. A ref (`picking`) keeps a second pick out while one is on its way, a pick is ignored while Save day is saving, and Save day is disabled while a pick is busy, so the two cannot cross.
+- **Today asks first.** "Today" is the live status's date at the moment of the press (`statusDate`, falling back to `todayISO()`), so a pane left open past midnight does not ask for yesterday. For a template, the pane fetches `planApi.outlook()` afresh (`GET api/template-outlook`) and opens `SwitchTodayDialog` with that template's entry, or `null` if the fetch failed; Back to automatic opens it with no outlook. The pop-up offers Now (`fade_minutes: 0`), Fade over N minutes (2, 5, 10 or 20, starting on 5) and From the next chapter (`when: "next_chapter"`, naming no chapter: the answer does), with Keep music as is (`music: "keep"`). With `occupied_only` it says the lights come on only when someone is there; on a detached day it says today's own chapters are replaced and sends `replace_own`. When `auto_now` is false it shows a notice in place of the choices ("auto mode is off until `auto_at`") and one button, Set for today, which sends only the template. The pop-up sends the switch itself (it takes `date`) and hands the answer to `onDone`; a refusal is toasted and the pop-up closes. The pick stays busy, rows locked and Save day off, until the pop-up is done or closed. A close is ignored while a send is in flight and within `SETTLE_MS` of opening, so the second press of a double-click on the row cannot close it from the backdrop.
+- **The draft survives a pick.** When a new `view` arrives the pane's draft takes the stored plan, but keeps `auto`, `auto_windows` and `notes` wherever they differed from the stored plan before the change (a ref holds that plan). Other unsaved edits, such as a detached day's chapter edits or its "run only when occupied" switch, are replaced. Save day sends `template_id` as stored (`view.plan?.template_id`), never the draft's, so it cannot put back an older template.
+- **Refining comes second.** The Chapters head (with Customise or Reset), the "Run only when occupied" switch of a detached day, the chapter list, the add-chapter tile and the hints sit in a `Disclosure`, "Refine this day's times and chapters", at the foot of the pane's body. It opens with `defaultOpen` when the day is detached or the pane was opened from a chapter (`focusChapter`). Closing it unmounts the chapter editors but loses nothing: every edit is in `plan` as it is typed, and the open chapter in `openCh`. There is no unsaved dot on its head yet. The first edit to a day on the grid detaches it: the template's chapters are copied onto the date, and the edit is made to the copy. In the pane, Customise does the same.
+- **Escape.** The pane closes on Escape unless a `.dlg-layer` is open. Its listener is registered in the capture phase, so it runs before a pop-up's own listener; in the bubble phase it often ran second, after the pop-up had already closed, and closed the pane as well.
+- **The sheet.** A day that follows its template is drawn behind a sheet (`DayColumn`'s `sheet` prop: `label`, `onToggle`, `onOpen`). A double-click or double-tap on it (`doubleTapHandlers`) shows the chapters on the grid; a single click opens the pane, but only after `DOUBLE_TAP_MS` (350 ms, the window `doubleTapHandlers` uses, repeated as a constant) with no second press, so a double-click opens nothing. A double-click slower than that opens the pane, and its second click lands on the pane's backdrop and closes it. On touch the double tap is seen on the second tap's pointer-up and lifts the sheet before that tap's click arrives, so clicks on the sheet and on a chapter within 600 ms of the sheet lifting are ignored.
 
 ## 15. Dashboard cards
 
@@ -639,9 +691,11 @@ The cards live in their own repository (`github.com/BWilky/cadence-card`). They 
 
 They read `sensor.cadence_status` and send commands through `script.cadence_command` (or by firing the event, for admins). They show the answer from `last_command`.
 
+What 0.19.0 adds is for the phone view's next version (1.13.0), which is not released yet: a "Coming days" list read from `sensor.cadence_days`, which gives a coming day a template with the `template` command and its `date`; and, on today's "how to switch" sheet, notices drawn from the `occupied_only`, `auto_now` and `auto_at` keys of each `templates` entry. The card versions out now read neither. The id of the days entity is meant to follow the status entity's (`sensor.cadence_status` to `sensor.cadence_days`), and a card that finds no such entity (Cadence before 0.19.0) is meant to work as before.
+
 One exception: when the status entity is missing and the user is an admin, `cadence-card.js` reaches the add-on's own REST API through an ingress session (`api/status`, `api/days`, `api/settings`, and the Away and engine endpoints).
 
-So two things in this repository are a contract with code that is not in it: the attributes of `sensor.cadence_status`, and those REST endpoints.
+So three things in this repository are a contract with code that is not in it: the attributes of `sensor.cadence_status` (the three keys of each `templates` entry among them), the entity id and attributes of `sensor.cadence_days`, and those REST endpoints. The answers of the `template` command are shown to people as they come, so their words are part of what the cards show, though no card parses them.
 
 ## 16. What survives a restart
 
@@ -664,6 +718,7 @@ So two things in this repository are a contract with code that is not in it: the
 | Music volume fades. | Ended where they were. |
 | Keypad LED expectations and the active LEDs. | Rebuilt at the next apply. |
 | The motion memory. | Read again from the sensor's last change. |
+| The coming days (`sensor.cadence_days`). | Worked out again on the first tick and posted once Home Assistant has connected. |
 
 The first tick after a start runs before Home Assistant has connected. It sends nothing (`can_apply` needs the connection), and the sky tracker is not fed. It does step what the engine remembers (a manual hold, conditional starts, chapter holds, Away), so its clock has to be the building's: that is what the saved `place` is for. Before 0.15.1 that tick read the clock in UTC, saw another chapter or another day, and released a manual hold. On a first start, or the first start after an upgrade from 0.15.0 or earlier, nothing is saved and the clock is UTC until the connection; a chapter boundary does not release a hold on that tick (`self._place is None`).
 
@@ -699,7 +754,7 @@ ruff check . && pytest -q
 
 Time is not frozen by a library. A test sets `engine.now = lambda: when` and calls `await engine.tick()`. Code that reads `time.time()` directly (LED grace times, the motion memory, lamp fades) is not moved by that.
 
-Tests by area: `test_engine`, `test_schedule`, `test_rules`, `test_presence`, `test_away`, `test_sky*`, `test_lamps_*`, `test_lutron_fade`, `test_journal`, `test_activity`, `test_publish`, `test_template_command*`, `test_ha_client`, `test_ha_scenes`, `test_music_failed`, `test_template_runs` (the engine's record of runs and `GET /template-runs`), `test_chapter_music` (chapter music, music choices and the move out of scenes), `test_chapter_pace` (a chapter's own sky timing), `test_old_documents` (data saved by an earlier version still loads), `test_storyline_store` (one storyline's view of the store, and which `storyline` documents are used), `test_storylines` (two engines side by side: their looks, keypads, lamps, entities, commands and mirrored lamp scenes), `test_site` (building, ticking and stopping the engines), `test_storylines_api` (the `storyline` query parameter and the 409 for another storyline's id). API tests build a bare FastAPI app with the routers and no auth gate.
+Tests by area: `test_engine`, `test_schedule`, `test_rules`, `test_presence`, `test_away`, `test_sky*`, `test_lamps_*`, `test_lutron_fade`, `test_journal`, `test_activity`, `test_publish`, `test_template_command*`, `test_ha_client`, `test_ha_scenes`, `test_music_failed`, `test_template_runs` (the engine's record of runs and `GET /template-runs`), `test_chapter_music` (chapter music, music choices and the move out of scenes), `test_chapter_pace` (a chapter's own sky timing), `test_old_documents` (data saved by an earlier version still loads), `test_storyline_store` (one storyline's view of the store, and which `storyline` documents are used), `test_storylines` (two engines side by side: their looks, keypads, lamps, entities, commands and mirrored lamp scenes), `test_site` (building, ticking and stopping the engines), `test_storylines_api` (the `storyline` query parameter and the 409 for another storyline's id), `test_template_outlook` (`occupied_only`, `auto_now` and `auto_at`, and `GET /template-outlook`), `test_template_route` (`POST /plans/{day}/template`: another day, today with each `when`, clearing, refusals, a storyline, `last_command` left alone), `test_days_entity` (`sensor.cadence_days`: its entries against rules, chosen days, own chapters, away periods and `pending`; calendar rules four weeks out; when it is worked out and posted; the size limit; two storylines; a failure that does not stop the tick). "The sensors decide" and the answers of a switch are in `test_template_command*`. API tests build a bare FastAPI app with the routers and no auth gate.
 
 The front end has no tests. `npm run typecheck` and `npm run build` are the checks.
 
@@ -717,7 +772,14 @@ The front end has no tests. `npm run typecheck` and `npm run build` are the chec
 | The shape of `Settings` | Add a step to `migrate.py` and raise `CURRENT` (safe to run twice, never raises). Change the default of `Settings.schema_version`, the seeds, `types.ts`, and `DOCS.md`. A migration that touches a field in `STORYLINE_FIELDS` must also reach the `storyline` documents, which hold those fields for every storyline but `main`. A new `Settings` field is the site's, shared by every storyline, unless it is added to `STORYLINE_FIELDS`. |
 | Any model in `models.py` | `frontend/src/types.ts`. A stored document of the old shape must still load: give new fields defaults. A removed field needs no migration (unknown keys are ignored on load and dropped at the next save); add a case to `tests/test_old_documents.py`. |
 | What the engine must remember | Add it to `_persist_runtime` and load it in `Engine.__init__`. |
-| The attributes of `sensor.cadence_status` | The cards read them. Do not rename or remove one without a card release. Publish nothing that changes every tick. Keep the size under the limit. |
+| The attributes of `sensor.cadence_status` | The cards read them. Do not rename or remove one without a card release; that includes the `occupied_only`, `auto_now` and `auto_at` keys of each `templates` entry, which the phone view's next version reads. Publish nothing that changes every tick. Keep the size under the limit. |
+| `sensor.cadence_days`: its id, its state or the keys of a `days` entry | The phone view's next version reads them (section 15). Do not rename or remove one without a card release. Keep `kind` in the words `_decide` uses and `template_kind` publishes. Keep it out of `sensor.cadence_status`, which is rewritten at every chapter and look change. |
+| How a day's template is decided (`_decide`, rules, plans, the default) | `_coming_days` predicts 28 days with it, at most once a minute: keep it fast, and keep it free of writes and of live sensor reads for days other than today. |
+| A new way to write a plan, a template or the settings | Call `Engine.days_stale()` beside it (an engine method that saves, or the route that writes the store), or `sensor.cadence_days` shows the change up to a minute late. A test that ticks twice at the same moment shows it (`test_days_entity`). |
+| What the `template` command or `POST /plans/{day}/template` does | Both are `Engine.swap_template`; change it there, never in one caller. The route must not go through `handle_command` (it would overwrite the cards' `last_command`). A new outcome set by the tick needs its words in `swap_template`'s tail table, or the answer says nothing about it. |
+| How a switch into a day that runs only when occupied behaves (`swap_waits` in `Engine.tick`) | `swap_waits` must be worked out before `_presence_hold_pending` is consumed a few lines below it. Each row of 8.10's table has a test in `test_template_command*`; keep `DOCS.md` (*Changing today's template*) and its table in step. |
+| `_auto_state` or what decides auto mode | Keep the deciding in `_auto_decision`, which writes nothing: `template_outlook` asks it about every template on every publish. `auto_at` repeats part of the logic (the day's mode, `auto_source`), so a new auto source needs a look there too. |
+| The Planner's day pane | `DayTemplateList` only draws and reports; `DayPane` decides what a pick does. Save day must keep sending `template_id` as stored. A field that should survive a pick must be added to the draft merge in `DayPane`'s `view` effect. A pop-up opened over the pane should be a `Dialog`: the pane's capture-phase Escape listener stays open while a `.dlg-layer` is on the page. Today's "is it today" test reads the live status's date at the press, not when the pane opened. |
 | `/api/status`, `/api/days`, `/api/settings`, the Away and engine endpoints | `cadence-card.js` calls them in its admin fallback. |
 | `EngineStatus` | `types.ts`, the pages that read it, and `publish.build_entities` if the cards should see it. |
 | A new thing that sends to the building | Send it from the tick or from `apply`, honour dry run, and make sure a manual hold, an empty building and an away period all stop it. |
@@ -733,7 +795,7 @@ Use `Engine.now()` for anything about the schedule. It is in the building's time
 
 ## 21. Known quirks
 
-Found while writing this file, and true of 0.14.0. None is fixed yet.
+Found while writing this file, and true of 0.14.0; the last six were found while 0.19.0 was built. None is fixed yet.
 
 - **The reconnect delay to Home Assistant never goes back to 1 second.** It doubles on every drop up to 30 seconds and stays there (`HAClient._run`).
 - **`GET /api/status` can run a tick outside the engine's lock**, when no status exists yet.
@@ -743,6 +805,12 @@ Found while writing this file, and true of 0.14.0. None is fixed yet.
 - **For about two seconds after a first start, the status can name the wrong chapter**, because the clock is UTC until Home Assistant connects. Nothing is sent. A restart reads the saved time zone and is right from the start.
 - **The web UI loads its fonts from Google Fonts** (`index.html`).
 - **`frontend/package.json` carries its own version number**, which nothing reads.
+- **`sensor.cadence_days` can be up to a minute behind in two cases.** A settings save made through one storyline's engine marks only that engine's list stale, though the settings are shared. And after a start with no calendar events cached, the list is worked out on the first tick, before Home Assistant has connected, so calendar-rule days read `default` with `pending: true`; that list is the one posted on connect, until the next once-a-minute rework.
+- **A failure building the status entities also keeps `sensor.cadence_days` from being posted on that tick**: `_publish` returns before it adds the days entity.
+- **A `when: next_chapter` switch with no chapter left today answers only "from the next chapter".** The new template never takes over visibly today, because tomorrow's first chapter belongs to tomorrow's template, and the answer does not say so.
+- **The day's marked template in the Planner can still be pressed.** On a day set by a rule or the default, that pins the template as chosen for the day; for today it re-applies it. The phone card's current row cannot be pressed.
+- **One click on a day's sheet opens the pane after 350 ms.** A double-click slower than that opens the pane, and its second click closes it again.
+- **A drag released over the dragged chapter's own block opens the pane on that chapter**, because the click that follows the drag goes to the block. This is older than 0.19.0; it was noticed while the sheet's click was added.
 
 ## 22. Further reading
 

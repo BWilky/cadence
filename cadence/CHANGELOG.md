@@ -1,5 +1,46 @@
 # Changelog
 
+## 0.19.0
+
+- **Switching today into a template that runs only when occupied no longer lights an empty
+  building.** This changes what the `template` command did. Before, the switch counted as someone
+  arriving: the new look came up even with nobody there, and the quiet time started from the switch.
+  Now the sensors decide. If someone is there, the look comes up as asked. If nobody is seen, nothing
+  is sent: a dark building stays dark until someone walks in, lights that are on get the usual quiet
+  time and then fade off, and a fade-off already under way carries on. In those cases a manual hold
+  is not released. This holds for the Planner, the dashboard cards and automations alike.
+- **The answer to a switch says what it did.** For *from the next chapter*, it names the new
+  template's next chapter and its time. When auto mode is off, it says until when, if the schedule
+  says. When nothing was sent to an empty building, it says why.
+- **In the Planner, a day's template comes first.** A day's pane opens with a list of every template,
+  the one the day runs marked with how it was decided. A pick saves at once, with nothing else about
+  the day changed; there is no need to press **Save day**. **Back to automatic** hands a day chosen by
+  hand back to the rules and the default. On a day with its own chapters, a pick asks you to press
+  again, because it replaces them. The old drop-down is gone.
+- **Switching today asks how**, with the phone's choices: **Now**, **Fade over N minutes** and
+  **From the next chapter**, and **Keep music as is**. It warns when the template runs only when
+  occupied, and when auto mode would be off under it, so the switch would change nothing yet; then it
+  offers one button, **Set for today**.
+- **Save day never changes the template.** It keeps the one picked. Unsaved changes to auto mode and
+  the notes stay in the pane when you pick a template.
+- **Refining a day sits in a fold**, **Refine this day's times and chapters**, at the foot of the
+  pane: the chapters, **Customise**, **Reset** and the *Run only when occupied* switch of a day with
+  its own chapters. It starts open when the day has its own chapters or was opened from a chapter.
+- **One click on a day's sheet in the week opens the day.** A double-click still shows its chapters,
+  and does not open the day.
+- **Escape on a pop-up over a day's pane** closes the pop-up and leaves the pane open. It could close
+  both.
+- **A new entity, `sensor.cadence_days`**, lists the four weeks after today: each day's expected
+  template, how it was decided, whether a rule may still take it, and whether it is in an away
+  period. It is posted only when it changes. The phone card's *Coming days* list, which reads it,
+  comes with the card's next version.
+- **Each template on `sensor.cadence_status` says what a switch to it would do now**: whether it runs
+  only when occupied (`occupied_only`), whether Cadence would be driving under it (`auto_now`) and,
+  if not, when the schedule turns auto mode on today (`auto_at`).
+- **Calendar events are kept fresh four weeks ahead**, not only for yesterday to tomorrow, so
+  calendar rules can decide the coming days.
+- The activity log says whether a template change came from the app or from Home Assistant.
+
 ## 0.18.1
 
 - **Saving, pausing, resuming, moving or deleting a rule no longer undoes rule changes made on
