@@ -69,6 +69,7 @@ from .schedule import (
     latest_before,
     midnight,
     next_after,
+    parse_hhmm,
     resolve_day,
     window_active,
 )
@@ -1539,11 +1540,17 @@ class Engine:
     def _auto_state(
         self, day: date, s: Settings, plan: DayPlan | None, now: datetime, *, presence: bool = False, away: bool = False
     ) -> tuple[bool, str]:
-        if self.auto_override != "none" and self.auto_override_date == day.isoformat():
-            return self.auto_override == "on", f"manual override: {self.auto_override} for today"
         if self.auto_override != "none" and self.auto_override_date != day.isoformat():
             self.auto_override = "none"
             self._persist_runtime()
+        return self._auto_decision(day, s, plan, now, presence=presence, away=away)
+
+    def _auto_decision(
+        self, day: date, s: Settings, plan: DayPlan | None, now: datetime, *, presence: bool = False, away: bool = False
+    ) -> tuple[bool, str]:
+        """What `_auto_state` decides, without clearing a stale override: safe to ask about any template."""
+        if self.auto_override != "none" and self.auto_override_date == day.isoformat():
+            return self.auto_override == "on", f"manual override: {self.auto_override} for today"
         mode, wins = auto_windows_for(day, s, plan)
         if mode == "on":
             return True, "day plan: auto on"
@@ -1567,6 +1574,24 @@ class Engine:
         if not wins and not s.auto_entity:
             return False, "no schedule or entity configured"
         return False, "outside schedule" + (f", {s.auto_entity} off" if s.auto_entity else "")
+
+    def template_outlook(self, s: Settings, now: datetime) -> dict[str, dict]:
+        """For each template, whether Cadence would be driving under it right now and, if not, when the weekly
+        schedule next turns auto on today. A template that runs only when occupied keeps auto on all day."""
+        day = now.date()
+        plan = self.plan(day)
+        mode, wins = auto_windows_for(day, s, plan)
+        overridden = self.auto_override != "none" and self.auto_override_date == day.isoformat()
+        starts = sorted(w.start for w in wins if parse_hhmm(w.start) > now.time())
+        out: dict[str, dict] = {}
+        for tid, t in self.templates().items():
+            occupied_only = self._presence_config(t, None, s) is not None
+            on, _ = self._auto_decision(day, s, plan, now, presence=occupied_only, away=self._away_on)
+            at = None
+            if not on and not overridden and mode == "windows" and s.auto_source in ("schedule", "either") and starts:
+                at = starts[0]
+            out[tid] = {"occupied_only": occupied_only, "auto_now": on, "auto_at": at}
+        return out
 
     async def tick(self) -> None:
         s = self.settings()
@@ -1915,6 +1940,7 @@ class Engine:
             return
         mode, wins = auto_windows_for(day, s, plan)
         try:
+            outlook = self.template_outlook(s, self.now())
             entities = build_entities(
                 self.last_status,
                 version=__version__,
@@ -1925,7 +1951,14 @@ class Engine:
                 show=self.show_request,
                 templates=sorted(
                     (
-                        {"id": t.id, "name": t.name, "color": t.color, "description": t.description, "default": t.id == s.default_template_id}
+                        {
+                            "id": t.id,
+                            "name": t.name,
+                            "color": t.color,
+                            "description": t.description,
+                            "default": t.id == s.default_template_id,
+                            **outlook[t.id],
+                        }
                         for t in self.templates().values()
                     ),
                     key=lambda t: t["name"].lower(),

@@ -221,7 +221,7 @@ async def test_status_lists_templates_and_the_last_command(engine, fake_ha):
     attrs = next(p for p in reversed(fake_ha.posted) if p[0] == STATUS_ENTITY)[2]
     assert attrs["template_id"] == "occupied" and attrs["day_detached"] is False
     assert [(t["id"], t["default"]) for t in attrs["templates"]] == [("occupied", False), ("standard_day", True)]
-    assert set(attrs["templates"][0]) == {"id", "name", "color", "description", "default"}
+    assert set(attrs["templates"][0]) == {"id", "name", "color", "description", "default", "occupied_only", "auto_now", "auto_at"}
     lc = attrs["last_command"]
     assert lc["command"] == "template" and lc["ok"] and lc["user_id"] == "u1" and "Occupied Day" in lc["message"] and lc["at"]
     assert next(p for p in reversed(fake_ha.posted) if p[0] == CHAPTER_ENTITY)[2]["template_id"] == "occupied"

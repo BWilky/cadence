@@ -262,6 +262,11 @@ def build_router(host: Engine | Site) -> APIRouter:
     async def template_runs(engine: Engine = Depends(pick)) -> dict[str, list[TemplateRun]]:
         return engine.template_runs
 
+    @r.get("/template-outlook")
+    async def template_outlook(engine: Engine = Depends(pick)) -> dict[str, dict]:
+        """For each template: whether Cadence would be driving under it now, and when it next would be."""
+        return engine.template_outlook(engine.settings(), engine.now())
+
     # ---------------------------------------------------------------- away mode
     @r.get("/away")
     async def get_away(engine: Engine = Depends(pick)) -> dict:
