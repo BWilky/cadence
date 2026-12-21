@@ -6,8 +6,8 @@ import { SceneInspect } from "../components/SceneInspect";
 import { Table } from "../components/Table";
 import { COLORS, IconBtn, Loading, Page, Section, toast } from "../components/ui";
 import type { DropItem } from "../components/ui";
-import { describeSceneUse, sceneUses } from "../sceneUse";
-import type { CadenceScene, LampScene, Template } from "../types";
+import { describeSceneUse, sceneUses, whySceneKept } from "../sceneUse";
+import type { CadenceScene, LampScene, Settings, Template } from "../types";
 
 const BACK = { href: "#/scenes", label: "Scenes" };
 
@@ -16,6 +16,7 @@ export function Scenes({ path }: { path: string }) {
   const [list, setList] = useState<CadenceScene[]>([]);
   const [lampScenes, setLampScenes] = useState<LampScene[]>([]);
   const [templates, setTemplates] = useState<Template[] | null>(null); // null: the request failed, so "Used by" is unknown, not "nothing"
+  const [settings, setSettings] = useState<Settings | null>(null); // null: the request failed; Inspect then words a sensor start by its entity id
   const [inspecting, setInspecting] = useState<string | null>(null); // a scene id
   const [loaded, setLoaded] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null); // why the page could not load, while nothing has
@@ -25,7 +26,7 @@ export function Scenes({ path }: { path: string }) {
 
   const reload = async () => {
     try {
-      const [s, ls, t] = await Promise.all([
+      const [s, ls, t, st] = await Promise.all([
         api.get<CadenceScene[]>("api/scenes"),
         lampsApi.scenes(),
         // A secondary column: its failure must not block the page, and the console says why it shows Unknown.
@@ -33,9 +34,15 @@ export function Scenes({ path }: { path: string }) {
           console.warn("Could not load the templates:", e);
           return null;
         }),
+        // Also secondary: it only names the sensor groups in Inspect.
+        api.get<Settings>("api/settings").catch((e) => {
+          console.warn("Could not load the settings:", e);
+          return null;
+        }),
       ]);
       setList(s);
       setTemplates(t);
+      setSettings(st);
       setLampScenes(ls);
       setLoaded(true);
       setLoadError(null);
@@ -80,10 +87,6 @@ export function Scenes({ path }: { path: string }) {
   };
   // What keeps a scene in use, which is also why it cannot be deleted. With the templates unknown the server decides.
   const usesOf = (s: CadenceScene) => (templates ? sceneUses(s.id, templates) : []);
-  const whyKept = (s: CadenceScene): string => {
-    const names = usesOf(s).map((u) => u.template.name);
-    return names.length === 1 ? `Used by the template ${names[0]}.` : `Used by the templates ${names.join(", ")}.`;
-  };
   const sceneMenu = (s: CadenceScene): DropItem[] => {
     const kept = usesOf(s).length > 0;
     return [
@@ -93,7 +96,7 @@ export function Scenes({ path }: { path: string }) {
       { label: "Duplicate", icon: mdiContentCopy, onClick: () => duplicate(s).catch(fail) },
       { divider: true },
       { label: "Delete", icon: mdiTrashCanOutline, danger: true, confirm: "Press again to delete", disabled: kept, onClick: () => remove(s).catch(failAndRefresh) },
-      ...(kept ? [{ note: whyKept(s) }] : []),
+      ...(kept ? [{ note: whySceneKept(usesOf(s)) }] : []),
     ];
   };
 
@@ -122,7 +125,7 @@ export function Scenes({ path }: { path: string }) {
               <div className="empty">This scene no longer exists.</div>
             </Section>
           ) : (
-            <SceneEditor key={current.id} scene={current} lampScenes={lampScenes} onSaved={reload} onDeleted={() => reload().catch(fail)} />
+            <SceneEditor key={current.id} scene={current} lampScenes={lampScenes} uses={templates ? sceneUses(current.id, templates) : null} onSaved={reload} onDeleted={() => reload().catch(fail)} />
           )}
         </div>
       </Page>
@@ -179,6 +182,7 @@ export function Scenes({ path }: { path: string }) {
           scene={inspected}
           lampScenes={lampScenes}
           uses={templates ? sceneUses(inspected.id, templates) : null}
+          sensorGroups={settings?.sensor_groups}
           onClose={() => setInspecting(null)}
           onEdit={() => {
             setInspecting(null);

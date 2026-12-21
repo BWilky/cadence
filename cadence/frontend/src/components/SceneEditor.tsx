@@ -1,15 +1,18 @@
 import { mdiClose, mdiLampOutline, mdiLightbulbGroupOutline, mdiPlay, mdiPlus, mdiTrashCanOutline, mdiTuneVertical } from "@mdi/js";
 import { useState } from "react";
 import { api } from "../api";
+import { whySceneKept } from "../sceneUse";
+import type { SceneUse } from "../sceneUse";
 import type { CadenceScene, HAAction, LampScene, SceneLink } from "../types";
 import { useUnsavedGuard } from "./unsaved";
 import { Btn, Chip, ColorPicker, Confirm, EntityPicker, Field, Fold, Icon, IconBtn, NumberInput, Section, toast, useEntities } from "./ui";
 
-export function SceneEditor(props: { scene: CadenceScene; lampScenes: LampScene[]; onSaved: () => Promise<void>; onDeleted: () => void }) {
+export function SceneEditor(props: { scene: CadenceScene; lampScenes: LampScene[]; uses: SceneUse[] | null; onSaved: () => Promise<void>; onDeleted: () => void }) {
   const [s, setS] = useState<CadenceScene>(props.scene);
   const [saving, setSaving] = useState(false);
   const [extraOpen, setExtraOpen] = useState(false);
   const switches = useEntities("switch");
+  const kept = !!props.uses?.length; // a template uses it: the server would refuse the delete
   const dirty = JSON.stringify(s) !== JSON.stringify(props.scene);
   const guard = useUnsavedGuard(dirty, props.scene.name);
 
@@ -65,11 +68,12 @@ export function SceneEditor(props: { scene: CadenceScene; lampScenes: LampScene[
             <Btn variant="on" icon={mdiPlay} onClick={test} title="Fire this scene now (respects dry run)">
               Test now
             </Btn>
-            <Confirm text="Delete scene?" onYes={remove} icon={mdiTrashCanOutline}>
+            <Confirm text="Delete scene?" onYes={remove} icon={mdiTrashCanOutline} disabled={kept}>
               Delete
             </Confirm>
           </div>
         </div>
+        {kept ? <p className="help">{whySceneKept(props.uses!)}</p> : null}
         <div className="flex flex-wrap items-center gap-3">
           <Chip sm className="mono">
             {s.id}

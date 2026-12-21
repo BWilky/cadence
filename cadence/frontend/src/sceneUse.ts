@@ -26,6 +26,12 @@ export function sceneUses(sceneId: string, templates: Template[]): SceneUse[] {
   return uses.sort((a, b) => a.template.name.localeCompare(b.template.name));
 }
 
+/** Why a scene in use cannot be deleted: "Used by the template Occupied." / "Used by the templates Occupied, Camp week." */
+export function whySceneKept(uses: SceneUse[]): string {
+  const names = uses.map((u) => u.template.name);
+  return names.length === 1 ? `Used by the template ${names[0]}.` : `Used by the templates ${names.join(", ")}.`;
+}
+
 /** The table's cell: "–", "Occupied · 3 chapters", "2 templates · 5 chapters · off scene". */
 export function describeSceneUse(uses: SceneUse[]): string {
   if (!uses.length) return "–";

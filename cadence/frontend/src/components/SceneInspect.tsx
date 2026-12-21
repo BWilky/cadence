@@ -1,10 +1,11 @@
 import { mdiInformationOutline } from "@mdi/js";
+import { describeStart } from "../api";
 import type { SceneUse } from "../sceneUse";
 import type { CadenceScene, LampScene } from "../types";
 import { Btn, Chip, Dialog } from "./ui";
 
 /** A scene at a glance, read only: what it holds and which templates use it. */
-export function SceneInspect(props: { scene: CadenceScene; lampScenes: LampScene[]; uses: SceneUse[] | null; onClose: () => void; onEdit: () => void }) {
+export function SceneInspect(props: { scene: CadenceScene; lampScenes: LampScene[]; uses: SceneUse[] | null; sensorGroups?: { id: string; name: string }[]; onClose: () => void; onEdit: () => void }) {
   const { scene: s, lampScenes, uses } = props;
   const calls = s.extra_actions.length;
   const empty = !s.ha_scenes.length && !s.lamp_scene_ids.length && !calls;
@@ -67,7 +68,7 @@ export function SceneInspect(props: { scene: CadenceScene; lampScenes: LampScene
             <div>Could not be loaded.</div>
           ) : uses.length ? (
             uses.flatMap((u) => [
-              ...u.chapters.flatMap((c) => c.looks.map((v) => <div key={`${u.template.id}/${c.chapter.id}/${v.key}`}>{`${u.template.name} › ${c.chapter.name} › ${v.label}`}</div>)),
+              ...u.chapters.flatMap((c) => c.looks.map((v) => <div key={`${u.template.id}/${c.chapter.id}/${v.key}`}>{`${u.template.name} › ${c.chapter.name} (${describeStart(c.chapter.start, props.sensorGroups)}) › ${v.label}`}</div>)),
               ...(u.offScene ? [<div key={`${u.template.id}/off`}>{`${u.template.name}: off scene`}</div>] : []),
             ])
           ) : (
