@@ -506,6 +506,7 @@ class Engine:
         s.schema_version = SETTINGS_SCHEMA
         self.store.put(KIND_SETTINGS, "main", s.model_dump())
         self.sky.cfg = s.sky
+        self.days_stale()
         self.wake()
 
     def storyline_name(self) -> str:
@@ -1978,6 +1979,11 @@ class Engine:
             )
         return out
 
+    def days_stale(self) -> None:
+        """A plan, a template or the settings were saved: work out sensor.cadence_days again on the next tick, not up to
+        a minute later. Call it beside every such save, the web routes' included."""
+        self._days_made = None
+
     def _days_step(self, day: date, s: Settings, now: datetime) -> None:
         """Work out the coming days again when the date has changed, a plan was saved or DAYS_EVERY has passed; else
         keep the last list, so the tick is not slowed. A failure is logged once and leaves the last good list posted."""
@@ -2464,7 +2470,7 @@ class Engine:
             self.store.delete(KIND_PLAN, plan.date)
         else:
             self.store.put(KIND_PLAN, plan.date, plan.model_dump())
-        self._days_made = None  # the coming days are worked out again on the next tick
+        self.days_stale()
 
     def _lamps_broke(self, exc: Exception) -> None:
         """The lamps could not be sent their levels: say so, and let the keypad scenes carry on. Call from an except."""
@@ -3508,6 +3514,7 @@ class Engine:
             plan.extra_chapters = []
             self.store.put(KIND_PLAN, plan.date, plan.model_dump())
             self._log("info", "plan", f"{plan.date} now runs its own chapters", {"date": plan.date, "chapters": len(chapters)})
+            self.days_stale()
             self.wake()
         return plan
 
@@ -3528,6 +3535,7 @@ class Engine:
         else:
             self.store.put(KIND_PLAN, plan.date, plan.model_dump())
         self._log("info", "plan", f"{day.isoformat()} back on its template", {"date": day.isoformat()})
+        self.days_stale()
         self.wake()
         return plan
 
@@ -3541,6 +3549,7 @@ class Engine:
             self.store.put(KIND_PLAN, plan.date, plan.model_dump())
         how = "forced on" if value else "forced off" if value is False else "automatic"
         self._log("info", "plan", f"{day.isoformat()} occupancy: {how}", {"date": day.isoformat()})
+        self.days_stale()
         self.wake()
         return plan
 
@@ -3568,6 +3577,7 @@ class Engine:
             out.append(plan)
         detail = {"source": source.isoformat(), "targets": [p.date for p in out]}
         self._log("info", "plan", f"Copied {source.isoformat()} onto {len(out)} day(s)", detail)
+        self.days_stale()
         self.wake()
         return out
 

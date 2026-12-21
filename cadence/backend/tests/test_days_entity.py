@@ -7,6 +7,11 @@ import json
 import logging
 from datetime import date, datetime
 
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from cadence.api.routes import build_router
+from cadence.engine.engine import KIND_TEMPLATE
 from cadence.engine.publish import DAYS_ENTITY, STATUS_ENTITY, build_days
 from cadence.models import RuleCondition, TemplateRule
 
@@ -28,6 +33,19 @@ def _days_posts(fake_ha, eid=DAYS_ENTITY) -> list[tuple]:
 
 def _by_date(engine) -> dict[str, dict]:
     return {d["date"]: d for d in engine._coming_days(engine.now().date(), engine.settings())}
+
+
+def _client(engine) -> TestClient:
+    app = FastAPI()
+    app.include_router(build_router(engine))
+    return TestClient(app)
+
+
+async def _posted_days(engine, fake_ha) -> dict[str, dict]:
+    """Tick at the same moment as the last tick (the list is otherwise kept for a minute) and read the days posted."""
+    await engine.tick()
+    await _settle()
+    return {d["date"]: d for d in _days_posts(fake_ha)[-1][2]["days"]}
 
 
 def _rules(engine, *rules: TemplateRule, calendars: list[str] | None = None) -> None:
@@ -236,3 +254,30 @@ async def test_calendar_rules_reach_the_far_days(engine, fake_ha):
     assert by["2026-10-14"]["kind"] == "default" and by["2026-10-15"]["pending"] is False
     await engine.tick()  # the cache is fresh: no second fetch
     assert len([c for c in fake_ha.calls if c[:2] == ("calendar", "get_events")]) == 1
+
+
+async def test_a_day_detached_shows_on_the_next_tick(engine, fake_ha):
+    _templates(engine, fake_ha)
+    assert (await _posted_days(engine, fake_ha))["2026-09-27"]["kind"] == "default"
+    engine.detach_day(date(2026, 9, 27))
+    assert (await _posted_days(engine, fake_ha))["2026-09-27"]["kind"] == "own"
+
+
+async def test_a_template_renamed_shows_on_the_next_tick(engine, fake_ha):
+    _templates(engine, fake_ha)
+    assert (await _posted_days(engine, fake_ha))["2026-09-23"]["template"] == engine.templates()["standard_day"].name
+    body = engine.store.get(KIND_TEMPLATE, "standard_day")
+    body["name"] = "Renamed day"
+    assert _client(engine).put("/api/templates/standard_day", json=body).status_code == 200
+    days = await _posted_days(engine, fake_ha)
+    assert days["2026-09-23"]["template"] == "Renamed day" and days["2026-09-23"]["template_id"] == "standard_day"
+
+
+async def test_a_new_default_template_shows_on_the_next_tick(engine, fake_ha):
+    _templates(engine, fake_ha)
+    assert (await _posted_days(engine, fake_ha))["2026-09-23"]["template_id"] == "standard_day"
+    body = engine.settings().model_dump(mode="json")
+    body["default_template_id"] = "occupied"
+    assert _client(engine).put("/api/settings", json=body).status_code == 200
+    days = await _posted_days(engine, fake_ha)
+    assert days["2026-09-23"]["template_id"] == "occupied" and days["2026-09-23"]["template"] == "Occupied Day"

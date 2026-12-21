@@ -250,6 +250,7 @@ def build_router(host: Engine | Site) -> APIRouter:
             raise HTTPException(400, "run only when occupied: off scene not found")
         _keep_unsent(t.chapters, (engine.store.get(KIND_TEMPLATE, template_id) or {}).get("chapters"))
         engine.store.put(KIND_TEMPLATE, template_id, t.model_dump())
+        engine.days_stale()
         engine.wake()
         return t
 
@@ -266,6 +267,7 @@ def build_router(host: Engine | Site) -> APIRouter:
         deleted = engine.store.delete(KIND_TEMPLATE, template_id)
         if deleted:
             engine.forget_runs(template_id)
+            engine.days_stale()
         return {"deleted": deleted}
 
     @r.get("/template-runs")
@@ -330,12 +332,14 @@ def build_router(host: Engine | Site) -> APIRouter:
             raise HTTPException(400, "date mismatch")
         _keep_unsent(plan.chapters, (engine.store.get(KIND_PLAN, day) or {}).get("chapters"))
         engine.store.put(KIND_PLAN, day, plan.model_dump())
+        engine.days_stale()
         engine.wake()
         return plan
 
     @r.delete("/plans/{day}")
     async def delete_plan(day: str, engine: Engine = Depends(pick)) -> dict:
         ok = engine.store.delete(KIND_PLAN, day)
+        engine.days_stale()
         engine.wake()
         return {"deleted": ok}
 
