@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.17.0
+
+- **Two tables on the Lamps page.** Lamp scenes and groups each have a table now, with a **⋮** menu
+  on every row. The list on the left with the editor on the right is gone from this page, the last
+  one that had it.
+- **A page of its own for each.** A lamp scene or a group opens on its own page, with a back link to
+  Lamps. The editors are the same as before; they just have the whole page.
+- **Leaving with unsaved edits asks first**, on every way out: a link, the navigation, the browser's
+  back button or closing the tab. Before, the browser's back button was missed for a lamp scene, and
+  a group's edits were dropped without a word.
+- **A new lamp scene is saved as soon as it is named**, as a new template or scene is, and opens on
+  its page.
+- **Used by.** A new column shows which Cadence scenes use each lamp scene. **Delete** is unavailable
+  for one that a scene uses, and the menu says which scene.
+- **In lamp scenes.** The groups table shows how many lamp scenes hold lamps of each group, and the
+  note on **Delete** says what deleting the group would do.
+- **Try it in the menu needs a second press**, so a slip cannot change the lamps. On the lamp
+  scene's own page it still takes one press.
+- **Inspect** shows a lamp scene's tone, the level of each lamp it holds and which Cadence scenes use
+  it.
+- **Duplicate** is new for lamp scenes: it makes a copy and opens it.
+- **A press in the first moment after a page opens is ignored, on every page**, so a double-click on
+  a row cannot press a button on the page it opens.
+- **On a phone the page scrolls inside the window**, so the table headers, the tab strip and the save
+  bar stay put.
+- **A scene's Inspect shows each chapter's start** beside the chapter's name.
+- **Delete on a scene's own page is greyed out, with the reason**, when a template uses the scene.
+
 ## 0.16.0
 
 - **A table on the Scenes page.** Scenes are listed in a table now, with a **⋮** menu on every row

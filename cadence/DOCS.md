@@ -78,12 +78,14 @@ and so does an off scene while presence is not switched on.
 The row menu has **Edit**, **Inspect**, **Test now**, **Duplicate** and **Delete**. **Delete** asks you
 to press it again. It is unavailable for a scene a template uses, and the menu says which, for example
 "Used by the template Weekday." **Test now** also asks you to press it again, so a slip cannot change
-the lights; on the scene's own page it takes one press, and it saves your edits first.
+the lights; on the scene's own page it takes one press, and it saves your edits first. On the scene's own page
+**Delete** is greyed out, with the reason beside it, when a template uses the scene.
 A test fires the scene immediately (dry run respected). Its lamps are sent their levels too, and are
 then left as the test set them until the next look.
 
 **Inspect** opens a pop-up, read only: what the scene holds (its Home Assistant scenes, lamp scenes
-and extra service calls) and every template, chapter and look that uses it. **Edit scene** in the
+and extra service calls) and every template, chapter and look that uses it, with each chapter's
+start beside its name. **Edit scene** in the
 pop-up goes to the scene's page. **Duplicate** makes a copy named after the scene with "(copy)" added, and opens it: a copy of "Evening" is named "Evening (copy)".
 
 ### Chapters and variants
@@ -150,7 +152,9 @@ light level waits (see *Sky* below).
 The page has two tables, **Templates** and **Rules**. Each row has a **⋮** menu at its end, and
 clicking a row opens it on a page of its own, with a back link to Templates. Changes made there are
 saved with the page's own Save button. If you have unsaved edits and try to leave (a link, the
-navigation, the browser's back button, closing the tab), Cadence asks whether to discard them.
+navigation, the browser's back button, closing the tab), Cadence asks whether to discard them. A
+press in the first moment after a page opens is ignored, so a double-click on a row cannot press a
+button on the page it opens.
 
 **Templates table.** The default template is listed first, then the rest by name.
 
@@ -407,12 +411,12 @@ page.
   scene can set one **tone or colour for all lamps**; every lamp follows it unless its row is set to
   its own tone or colour. A lamp the lamp scene does not hold is left as it is.
 
-To bring lamps into a look: make a group under **Lamps → Groups** and add its lamps, make a lamp
-scene, then open a Cadence scene under **Scenes** and add the lamp scene under **Lamp scenes**. A
+To bring lamps into a look: make a group in the **Groups** table on the **Lamps** page and add its lamps, make a
+lamp scene in the **Lamp scenes** table, then open a Cadence scene under **Scenes** and add the lamp scene under **Lamp scenes**. A
 Cadence scene can list several (one for the whole building, or one per room); if two hold the same
 lamp, the later one in the list wins. Several Cadence scenes can share one lamp scene: "Evening" and
 "Evening dark" can both use "Evening lamps". A lamp scene that a Cadence scene uses cannot be
-deleted; the message names the scenes that use it.
+deleted; Cadence names the scenes that use it.
 
 **Lamps follow the look.** Wherever Cadence applies a Cadence scene (a chapter start, a variant
 change, a template change, Away, someone arriving, **Apply now**, the off scene of *Run only when
@@ -531,8 +535,46 @@ Use the entity ids your keypad scene and lamp scene have in Home Assistant. With
 the lamps off, the building is dark (see above). On a day that does not run only when occupied, the
 keypad scene starts a manual hold as a press on the keypad would, and the lamps stay off with it.
 
-**The Lamps page.** Two lists, lamp scenes and groups. Ids are made from the name when you create one
+**The Lamps page.** The page has two tables, **Lamp scenes** and **Groups**. Each row has a **⋮** menu
+at its end, and clicking a row opens the lamp scene or the group on a page of its own, with a back
+link to Lamps. Both tables are listed by name. Ids are made from the name when you create one
 (lowercase letters, digits and underscores) and do not change after.
+
+| Lamp scenes column | Shows |
+|---|---|
+| Name | The lamp scene's colour and name. |
+| Lamps | How many lamps it holds, and its tone or "colour". It is left out on a narrow screen. |
+| Used by | The Cadence scenes that include it: one or two by name, otherwise how many. A dash means no scene uses it. "Unknown" means Cadence could not load the scenes, so it cannot tell; Delete is then left to try, and Cadence refuses it if a scene uses the lamp scene. |
+
+| Groups column | Shows |
+|---|---|
+| Name | The group's name. |
+| Lamps | How many lamps it has. |
+| Dims from | The lowest level its lamps can dim to. It is left out on a narrow screen. |
+| In lamp scenes | How many lamp scenes hold a level for at least one of its lamps. A dash means none. It is left out on a narrow screen. |
+
+The menu of a lamp scene has **Edit**, **Inspect**, **Try it**, **Duplicate** and **Delete**.
+**Delete** asks you to press it again. It is unavailable for a lamp scene that a Cadence scene
+includes, and the menu says which, for example "Used by the scene Evening." **Try it** also asks you
+to press it again, so a slip cannot change the lamps; on the lamp scene's own page it takes one
+press. It is unavailable for a lamp scene that holds no lamp yet. **Inspect** opens a pop-up, read
+only: the lamp scene's tone, the level of each lamp it holds (under its group's name, and lamps in
+no group apart) and the Cadence scenes that use it. **Edit lamp scene** in the pop-up goes to the
+lamp scene's page. **Duplicate** makes a copy named after the lamp scene with "(copy)" added, and
+opens it.
+
+The menu of a group has **Edit** and **Delete**. **Delete** asks you to press it again. When lamp
+scenes hold levels for the group's lamps, a note under it says how many, and that without the group
+Cadence leaves those lamps alone. The lamp scenes keep their levels, which then show under *Not in a
+group*.
+
+A new lamp scene is saved as soon as you name it, and opens on its page; so it appears in Home
+Assistant at once (see *Lamp scenes in Home Assistant*). A new group is saved at once too. Changes
+made on a page are saved with the page's own button: **Save group** on a group, **Save** on a lamp
+scene. If you have unsaved edits and try to leave (a link, the navigation, the browser's back
+button, closing the tab), Cadence asks whether to discard them. On a lamp scene's page **Delete** is
+greyed out, with the reason beside it, when a Cadence scene uses the lamp scene; on a group's page
+the note about the lamp scenes that hold its lamps is shown beside it.
 
 - **A group**: its name, its lamps (picked from Home Assistant's lights) and *Lowest level these
   lamps can dim to*. A group that takes a lamp from another group is not saved; the message names the
@@ -561,7 +603,7 @@ keypad scene starts a manual hold as a press on the keypad would, and the lamps 
   which lamp is in no group: remove the level, or put the lamp in a group, first.
 - Saving a lamp scene the current look uses does not move the lamps. They take the new levels at the
   next look, or with **Try it**.
-- **Used by** lists the Cadence scenes that include the lamp scene.
+- **Used by**, on the lamp scene's page, lists the Cadence scenes that include the lamp scene.
 
 **Not covered.** Light effects (a bulb's built-in animated scenes). The bulb's own fade time: set it
 in the bulb maker's app (for WiZ bulbs, the WiZ app); Cadence cannot. The dashboard cards: lamp
