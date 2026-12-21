@@ -141,6 +141,15 @@ export function useLive(): { status: EngineStatus | null; connected: boolean; lo
   return { status, connected, logs };
 }
 
+/** An id from the address. A malformed one is taken as written, so it shows as missing rather than breaking the page. */
+export function decodeId(s: string): string {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return s;
+  }
+}
+
 /** Go to a route: "templates", "templates/<id>". Pages call this rather than the hook below, which only `App` uses. */
 export function navigate(to: string): void {
   location.hash = "#/" + to.replace(/^\//, "");

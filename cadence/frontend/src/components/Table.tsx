@@ -14,6 +14,7 @@ export interface Column<T> {
   cell: (row: T, index: number) => React.ReactNode;
   narrowHide?: boolean; // hidden under 700 px
   className?: string; // for a fixed-width or right-aligned column
+  link?: boolean; // with the table's `rowHref`, this column's cell is wrapped in a link to the row's page
 }
 
 export function Table<T>(props: {
@@ -21,6 +22,7 @@ export function Table<T>(props: {
   rows: T[];
   rowKey: (row: T) => string;
   onRowClick?: (row: T) => void;
+  rowHref?: (row: T) => string; // "#/scenes/<id>": the address of the row's page; the `link` columns point at it
   menu?: (row: T, index: number) => DropItem[]; // adds a last column with a RowMenu
   menuLabel?: (row: T) => string; // aria-label of the ⋮ button
   dim?: (row: T) => boolean;
@@ -28,6 +30,7 @@ export function Table<T>(props: {
 }) {
   const cls = (c: Column<T>) => [c.className, c.narrowHide ? "narrow-hide" : null].filter(Boolean).join(" ") || undefined;
   const open = props.onRowClick;
+  const href = props.rowHref;
   return (
     <table className="tbl">
       <thead>
@@ -45,10 +48,10 @@ export function Table<T>(props: {
           <tr
             key={props.rowKey(row)}
             className={[open ? "opens" : null, props.dim?.(row) ? "dim" : null].filter(Boolean).join(" ") || undefined}
-            tabIndex={open ? 0 : undefined}
+            tabIndex={open && !href ? 0 : undefined} // with a link, the link is the keyboard way in
             onClick={open ? () => open(row) : undefined}
             onKeyDown={
-              open
+              open && !href
                 ? (e) => {
                     // only Enter on the row itself opens it: a key pressed in its menu is the menu's
                     if (e.key !== "Enter" || e.target !== e.currentTarget) return;
@@ -60,7 +63,14 @@ export function Table<T>(props: {
           >
             {props.columns.map((c) => (
               <td key={c.key} className={cls(c)}>
-                {c.cell(row, i)}
+                {href && c.link ? (
+                  // the click stops here so the browser follows the link once (and a Cmd-click does not also move this tab)
+                  <a className="tbl-link" href={href(row)} onClick={(e) => e.stopPropagation()}>
+                    {c.cell(row, i)}
+                  </a>
+                ) : (
+                  c.cell(row, i)
+                )}
               </td>
             ))}
             {props.menu ? (

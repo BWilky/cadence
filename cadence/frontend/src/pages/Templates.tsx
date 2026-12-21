@@ -1,6 +1,6 @@
 import { mdiArrowDown, mdiArrowUp, mdiBookOpenPageVariantOutline, mdiContentCopy, mdiFilterOutline, mdiInformationOutline, mdiPause, mdiPencilOutline, mdiPlay, mdiPlus, mdiStarOutline, mdiTrashCanOutline } from "@mdi/js";
 import { useEffect, useState } from "react";
-import { api, describeRunWhen, describeVia, navigate, slug } from "../api";
+import { api, decodeId, describeRunWhen, describeVia, navigate, slug } from "../api";
 import { RuleEditor, describeCondition, emptyRule } from "../components/RuleEditor";
 import { Table } from "../components/Table";
 import { TemplateEditor } from "../components/TemplateEditor";
@@ -10,15 +10,6 @@ import type { DropItem } from "../components/ui";
 import type { CadenceScene, Settings, Template, TemplateRule, TemplateRun } from "../types";
 
 const BACK = { href: "#/templates", label: "Templates" };
-
-/** An id from the address. A malformed one is taken as written, so it shows as missing rather than breaking the page. */
-function decodeId(s: string): string {
-  try {
-    return decodeURIComponent(s);
-  } catch {
-    return s;
-  }
-}
 
 /** The Templates page: `path` is "" for the two tables, "<id>" for a template's editor, "rule/<id>" for a rule's. */
 export function Templates({ path }: { path: string }) {
@@ -257,6 +248,7 @@ export function Templates({ path }: { path: string }) {
         <Table
           rows={templates}
           rowKey={(t) => t.id}
+          rowHref={(t) => "#/templates/" + encodeURIComponent(t.id)}
           onRowClick={(t) => navigate("templates/" + encodeURIComponent(t.id))}
           menu={templateMenu}
           menuLabel={(t) => `More for ${t.name}`}
@@ -265,6 +257,7 @@ export function Templates({ path }: { path: string }) {
             {
               key: "name",
               head: "Name",
+              link: true,
               cell: (t) => (
                 <span className="cell">
                   <span className="swatch" style={{ background: t.color ?? "#556" }} />
@@ -303,6 +296,7 @@ export function Templates({ path }: { path: string }) {
         <Table
           rows={rules}
           rowKey={(r) => r.id}
+          rowHref={(r) => "#/templates/rule/" + encodeURIComponent(r.id)}
           onRowClick={(r) => navigate("templates/rule/" + encodeURIComponent(r.id))}
           menu={ruleMenu}
           menuLabel={(r) => `More for ${r.name}`}
@@ -313,6 +307,7 @@ export function Templates({ path }: { path: string }) {
             {
               key: "name",
               head: "Name",
+              link: true,
               cell: (r) => (
                 <span className="cell">
                   <span className="nm">{r.name}</span>

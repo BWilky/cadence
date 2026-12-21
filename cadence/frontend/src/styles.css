@@ -1570,15 +1570,29 @@ label.row.toggle-row {
   border-radius: 0 12px 12px 0;
 }
 .tbl tbody tr:not(.tbl-none):hover > td,
-.tbl tbody tr.opens:focus-visible > td {
+.tbl tbody tr.opens:focus-visible > td,
+.tbl tbody tr.opens:has(.tbl-link:focus-visible) > td {
   background: var(--soft);
 }
 .tbl tbody tr.opens {
   cursor: pointer;
 }
-.tbl tbody tr.opens:focus-visible {
+.tbl tbody tr.opens:focus-visible,
+.tbl tbody tr.opens:has(.tbl-link:focus-visible) {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
+}
+/* a name cell that is a real link: the cell's colour, no underline, and the cell's truncation; focus shows on the row */
+.tbl .tbl-link {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: inherit;
+  text-decoration: none;
+}
+.tbl .tbl-link:focus-visible {
+  outline: none;
 }
 /* dimmed cell by cell, not the row: opacity on the row would also fade the row's open menu */
 .tbl tr.dim > td:not(.tbl-act) {
