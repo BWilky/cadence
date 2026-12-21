@@ -98,7 +98,7 @@ export default function App() {
         {current === "now" && <Now live={live} />}
         {isPlanner && <Planner live={live} />}
         {current === "templates" && <Templates path={rest.join("/")} />}
-        {current === "scenes" && <Scenes />}
+        {current === "scenes" && <Scenes path={rest.join("/")} />}
         {current === "lamps" && <Lamps />}
         {current === "settings" && <SettingsPage live={live} />}
         {current === "log" && <Log live={live} />}

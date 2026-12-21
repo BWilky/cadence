@@ -1,67 +1,144 @@
-import { mdiClose, mdiLampOutline, mdiLightbulbGroupOutline, mdiPaletteOutline, mdiPlay, mdiPlus, mdiTrashCanOutline, mdiTuneVertical } from "@mdi/js";
+import { mdiContentCopy, mdiPaletteOutline, mdiPencilOutline, mdiPlay, mdiPlus, mdiTrashCanOutline } from "@mdi/js";
 import { useEffect, useState } from "react";
-import { api, lampsApi, slug } from "../api";
-import { Btn, COLORS, Chip, ColorPicker, Confirm, EntityPicker, Field, Fold, Icon, IconBtn, NumberInput, Page, Section, toast, useEntities } from "../components/ui";
-import type { CadenceScene, HAAction, LampScene, SceneLink } from "../types";
+import { api, decodeId, lampsApi, navigate, slug } from "../api";
+import { SceneEditor } from "../components/SceneEditor";
+import { Table } from "../components/Table";
+import { COLORS, IconBtn, Loading, Page, Section, toast } from "../components/ui";
+import type { DropItem } from "../components/ui";
+import type { CadenceScene, LampScene } from "../types";
 
-export function Scenes() {
+const BACK = { href: "#/scenes", label: "Scenes" };
+
+/** The Scenes page: `path` is "" for the table, "<id>" for a scene's page. */
+export function Scenes({ path }: { path: string }) {
   const [list, setList] = useState<CadenceScene[]>([]);
-  const [sel, setSel] = useState<string | null>(null);
   const [lampScenes, setLampScenes] = useState<LampScene[]>([]);
+  const [loaded, setLoaded] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null); // why the page could not load, while nothing has
+
   const reload = async () => {
-    const [s, ls] = await Promise.all([api.get<CadenceScene[]>("api/scenes"), lampsApi.scenes()]);
-    setList(s);
-    setLampScenes(ls);
+    try {
+      const [s, ls] = await Promise.all([api.get<CadenceScene[]>("api/scenes"), lampsApi.scenes()]);
+      setList(s);
+      setLampScenes(ls);
+      setLoaded(true);
+      setLoadError(null);
+    } catch (e) {
+      if (!loaded) setLoadError((e as Error).message); // nothing has loaded: say why in place of the spinner
+      throw e;
+    }
   };
   useEffect(() => {
     reload().catch((e) => toast(e.message, true));
   }, []);
+
+  const fail = (e: Error) => toast(e.message, true);
   const create = async () => {
     const name = window.prompt("Scene name", "New scene");
     if (!name) return;
     let id = slug(name);
     if (list.some((s) => s.id === id)) id += "_" + Date.now().toString(36);
     const s: CadenceScene = { id, name, description: "", color: COLORS[list.length % COLORS.length], ha_scenes: [], extra_actions: [], lamp_scene_ids: [] };
-    await api.put(`api/scenes/${id}`, s);
+    await api.put(`api/scenes/${encodeURIComponent(id)}`, s);
     await reload();
-    setSel(id);
+    navigate("scenes/" + encodeURIComponent(id));
   };
-  const current = list.find((s) => s.id === sel) ?? null;
+  const duplicate = async (s: CadenceScene) => {
+    const id = slug(s.name + " copy") + "_" + Date.now().toString(36);
+    await api.put(`api/scenes/${encodeURIComponent(id)}`, { ...s, id, name: s.name + " (copy)" });
+    await reload();
+    navigate("scenes/" + encodeURIComponent(id));
+  };
+  const test = async (s: CadenceScene) => {
+    const r = await api.post<{ dry_run: boolean }>(`api/scenes/${encodeURIComponent(s.id)}/test`);
+    toast(r.dry_run ? "Dry run: actions logged under Activity" : "Scene fired");
+  };
+  const remove = async (s: CadenceScene) => {
+    await api.del(`api/scenes/${encodeURIComponent(s.id)}`);
+    await reload();
+  };
+  const sceneMenu = (s: CadenceScene): DropItem[] => [
+    { label: "Edit", icon: mdiPencilOutline, onClick: () => navigate("scenes/" + encodeURIComponent(s.id)) },
+    { label: "Test now", icon: mdiPlay, confirm: "Press again to send to the lights", onClick: () => test(s).catch(fail) },
+    { label: "Duplicate", icon: mdiContentCopy, onClick: () => duplicate(s).catch(fail) },
+    { divider: true },
+    { label: "Delete", icon: mdiTrashCanOutline, danger: true, confirm: "Press again to delete", onClick: () => remove(s).catch(fail) },
+  ];
+
+  // In place of the spinner when the first load failed.
+  const loading = loadError ? (
+    <Section>
+      <div className="empty">{`Could not load the scenes: ${loadError}`}</div>
+    </Section>
+  ) : (
+    <Loading />
+  );
+  // Each view gets its own Page, so its scrolling body starts at the top rather than where the last view left it.
+  const view = "v:" + path;
+
+  // ---------------------------------------------------------------- a scene's page
+  if (path) {
+    const id = decodeId(path);
+    const current = list.find((s) => s.id === id);
+    return (
+      <Page key={view} title={current?.name ?? ""} back={BACK}>
+        <div className="drill">
+          {!loaded ? (
+            loading
+          ) : !current ? (
+            <Section>
+              <div className="empty">This scene no longer exists.</div>
+            </Section>
+          ) : (
+            <SceneEditor key={current.id} scene={current} lampScenes={lampScenes} onSaved={reload} onDeleted={() => reload().catch(fail)} />
+          )}
+        </div>
+      </Page>
+    );
+  }
+
+  // ---------------------------------------------------------------- the table
+  if (!loaded)
+    return (
+      <Page key={view} title="Scenes" icon={mdiPaletteOutline}>
+        {loading}
+      </Page>
+    );
+  const rows = [...list].sort((a, b) => a.name.localeCompare(b.name));
   return (
-    <Page title="Scenes" icon={mdiPaletteOutline}>
-      <div className="cols split">
-        <Section icon={mdiPaletteOutline} title="Scenes" count={`${list.length}`} actions={<IconBtn icon={mdiPlus} label="New scene" size="sm" soft onClick={() => create().catch((e) => toast(e.message, true))} />}>
-          <p className="help">A Cadence scene is a look for the building: one or more Home Assistant scenes (RA2 phantom buttons, WiZ scenes…) and lamp scenes. Music is set on each chapter, under Templates.</p>
-          <div className="list">
-            {list.map((s) => (
-              <button key={s.id} type="button" className={"list-item" + (s.id === sel ? " on" : "")} onClick={() => setSel(s.id)}>
-                <span className="swatch" style={{ background: s.color ?? "#556" }} />
-                <span className="lt">
-                  <span>{s.name}</span>
-                  <small>{holds(s)}</small>
+    <Page key={view} title="Scenes" icon={mdiPaletteOutline}>
+      <Section
+        icon={mdiPaletteOutline}
+        title="Scenes"
+        count={`${list.length}`}
+        tuck={list.length > 0}
+        intro="A Cadence scene is a look for the building: one or more Home Assistant scenes (RA2 phantom buttons, WiZ scenes…) and lamp scenes. Music is set on each chapter, under Templates."
+        actions={<IconBtn icon={mdiPlus} label="New scene" size="sm" soft onClick={() => create().catch(fail)} />}
+      >
+        <Table
+          rows={rows}
+          rowKey={(s) => s.id}
+          rowHref={(s) => "#/scenes/" + encodeURIComponent(s.id)}
+          onRowClick={(s) => navigate("scenes/" + encodeURIComponent(s.id))}
+          menu={sceneMenu}
+          menuLabel={(s) => `More for ${s.name}`}
+          empty="No scenes yet."
+          columns={[
+            {
+              key: "name",
+              head: "Name",
+              link: true,
+              cell: (s) => (
+                <span className="cell">
+                  <span className="swatch" style={{ background: s.color ?? "#556" }} />
+                  <span className="nm">{s.name}</span>
                 </span>
-              </button>
-            ))}
-            {list.length === 0 ? <div className="empty">No scenes yet.</div> : null}
-          </div>
-        </Section>
-        {current ? (
-          <SceneEditor
-            key={current.id}
-            scene={current}
-            lampScenes={lampScenes}
-            onSaved={reload}
-            onDeleted={() => {
-              setSel(null);
-              reload();
-            }}
-          />
-        ) : (
-          <Section>
-            <div className="empty">Select or create a scene.</div>
-          </Section>
-        )}
-      </div>
+              ),
+            },
+            { key: "holds", head: "Holds", narrowHide: true, cell: (s) => holds(s) },
+          ]}
+        />
+      </Section>
     </Page>
   );
 }
@@ -71,191 +148,4 @@ function holds(s: CadenceScene): string {
   const n = (count: number, one: string) => (count ? `${count} ${one}${count === 1 ? "" : "s"}` : null);
   const parts = [n(s.ha_scenes.length, "HA scene"), n(s.lamp_scene_ids.length, "lamp scene")].filter(Boolean);
   return parts.length ? parts.join(" · ") : "Nothing in it yet";
-}
-
-function SceneEditor(props: { scene: CadenceScene; lampScenes: LampScene[]; onSaved: () => Promise<void>; onDeleted: () => void }) {
-  const [s, setS] = useState<CadenceScene>(props.scene);
-  const [saving, setSaving] = useState(false);
-  const [extraOpen, setExtraOpen] = useState(false);
-  const switches = useEntities("switch");
-  const dirty = JSON.stringify(s) !== JSON.stringify(props.scene);
-
-  const save = async () => {
-    setSaving(true);
-    try {
-      await api.put(`api/scenes/${s.id}`, s);
-      await props.onSaved();
-      toast("Scene saved");
-    } catch (e) {
-      toast((e as Error).message, true);
-    } finally {
-      setSaving(false);
-    }
-  };
-  const test = async () => {
-    try {
-      if (dirty) await api.put(`api/scenes/${s.id}`, s);
-      const r = await api.post<{ dry_run: boolean }>(`api/scenes/${s.id}/test`);
-      toast(r.dry_run ? "Dry run: actions logged under Activity" : "Scene fired");
-    } catch (e) {
-      toast((e as Error).message, true);
-    }
-  };
-  const remove = async () => {
-    try {
-      await api.del(`api/scenes/${s.id}`);
-      props.onDeleted();
-    } catch (e) {
-      toast((e as Error).message, true);
-    }
-  };
-
-  const setLink = (i: number, patch: Partial<SceneLink>) => setS({ ...s, ha_scenes: s.ha_scenes.map((l, j) => (j === i ? { ...l, ...patch } : l)) });
-  const guessLed = (sceneEntity: string): string | null => {
-    const tail = sceneEntity.replace(/^scene\./, "");
-    const hit = switches.find((sw) => sw.entity_id === "switch." + tail);
-    return hit ? hit.entity_id : null;
-  };
-  const setExtra = (i: number, patch: Partial<HAAction>) => setS({ ...s, extra_actions: s.extra_actions.map((m, j) => (j === i ? { ...m, ...patch } : m)) });
-  return (
-    <div className="flex min-w-0 flex-col gap-3.5">
-      <Section>
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <input type="text" className="input title flex-1" value={s.name} onChange={(e) => setS({ ...s, name: e.target.value })} aria-label="Scene name" />
-          <div className="flex items-center gap-2">
-            <Btn variant="on" icon={mdiPlay} onClick={test} title="Fire this scene now (respects dry run)">
-              Test now
-            </Btn>
-            <Confirm text="Delete scene?" onYes={remove} icon={mdiTrashCanOutline}>
-              Delete
-            </Confirm>
-          </div>
-        </div>
-        <div className="flex flex-wrap items-center gap-3">
-          <Chip sm className="mono">
-            {s.id}
-          </Chip>
-          <ColorPicker value={s.color} onChange={(col) => setS({ ...s, color: col })} />
-        </div>
-        <textarea className="textarea w-full" value={s.description} onChange={(e) => setS({ ...s, description: e.target.value })} placeholder="What does this look like, when is it used?" />
-      </Section>
-
-      <Section icon={mdiLightbulbGroupOutline} title="Home Assistant scenes" count={`${s.ha_scenes.length}`} tuck={s.ha_scenes.length > 0} intro="Each is activated with scene.turn_on. For RA2 phantom buttons, pick the keypad LED switch that lights when the scene is active — Cadence uses it to see fades finish and to notice when someone changes the lights by hand.">
-        {s.ha_scenes.map((l, i) => (
-          <div key={i} className="sub">
-            <div className="fields top">
-              <Field label="Scene" className="flex-1 basis-56">
-                <EntityPicker
-                  value={l.entity_id}
-                  domain="scene"
-                  allowClear={false}
-                  onChange={(v) => {
-                    if (!v) return;
-                    setLink(i, { entity_id: v, led_entity: l.led_entity ?? guessLed(v) });
-                  }}
-                />
-              </Field>
-              <Field label="Active LED (optional)" className="flex-1 basis-56">
-                <EntityPicker value={l.led_entity} domain="switch" onChange={(v) => setLink(i, { led_entity: v })} filter={(e) => !!e.keypad || e.entity_id.includes("kp_")} placeholder="Keypad LED switch…" />
-              </Field>
-              <Field label="Transition (s)">
-                <NumberInput value={l.transition} onChange={(v) => setLink(i, { transition: v })} step={1} min={0} width={84} placeholder="—" />
-              </Field>
-              <Confirm text="Remove?" iconOnly icon={mdiClose} sm onYes={() => setS({ ...s, ha_scenes: s.ha_scenes.filter((_, j) => j !== i) })}>
-                Remove
-              </Confirm>
-            </div>
-          </div>
-        ))}
-        <button type="button" className="add-tile" onClick={() => setS({ ...s, ha_scenes: [...s.ha_scenes, { entity_id: "", led_entity: null, transition: null }] })}>
-          <Icon path={mdiPlus} /> Add HA scene
-        </button>
-      </Section>
-
-      <Section icon={mdiLampOutline} title="Lamp scenes" count={`${s.lamp_scene_ids.length}`} tuck={s.lamp_scene_ids.length > 0} intro="Levels for lamps, made on the Lamps page. They follow this scene wherever it is applied. If two of them hold the same lamp, the later one in the list wins.">
-        {s.lamp_scene_ids.map((id, i) => {
-          const ls = props.lampScenes.find((x) => x.id === id);
-          return (
-            <div key={id} className="flex items-center gap-2">
-              <span className="val w-5 shrink-0 text-right">{i + 1}</span>
-              <span className="swatch" style={{ background: ls?.color ?? "#556" }} />
-              <span className="lbl min-w-0 flex-1 truncate">{ls ? ls.name : id}</span>
-              {ls ? null : (
-                <Chip sm tone="warn">
-                  not found
-                </Chip>
-              )}
-              <IconBtn icon={mdiClose} size="sm" danger label="Remove" onClick={() => setS({ ...s, lamp_scene_ids: s.lamp_scene_ids.filter((_, j) => j !== i) })} />
-            </div>
-          );
-        })}
-        <select
-          className="select sm w-full"
-          value=""
-          aria-label="Add a lamp scene"
-          disabled={props.lampScenes.every((x) => s.lamp_scene_ids.includes(x.id))}
-          onChange={(e) => e.target.value && setS({ ...s, lamp_scene_ids: [...s.lamp_scene_ids, e.target.value] })}
-        >
-          <option value="">{props.lampScenes.length ? "Add a lamp scene…" : "No lamp scenes yet: make one on the Lamps page"}</option>
-          {props.lampScenes
-            .filter((x) => !s.lamp_scene_ids.includes(x.id))
-            .map((x) => (
-              <option key={x.id} value={x.id}>
-                {x.name}
-              </option>
-            ))}
-        </select>
-      </Section>
-
-      <Fold
-        open={extraOpen}
-        onToggle={() => setExtraOpen((v) => !v)}
-        head={
-          <>
-            <Icon path={mdiTuneVertical} className="muted" size="sm" />
-            <span className="ft">Extra service calls</span>
-            <span className="fs">
-              {s.extra_actions.length} call{s.extra_actions.length === 1 ? "" : "s"}
-            </span>
-          </>
-        }
-      >
-        {s.extra_actions.map((a, i) => (
-          <div key={i} className="fields">
-            <input type="text" className="input sm w-28" placeholder="domain" value={a.domain} onChange={(e) => setExtra(i, { domain: e.target.value })} />
-            <input type="text" className="input sm w-36" placeholder="service" value={a.service} onChange={(e) => setExtra(i, { service: e.target.value })} />
-            <input type="text" className="input sm min-w-40 flex-1" placeholder="entity_id target" value={(a.target?.entity_id as string) ?? ""} onChange={(e) => setExtra(i, { target: e.target.value ? { entity_id: e.target.value } : null })} />
-            <input
-              type="text"
-              className="input sm mono min-w-40 flex-1"
-              placeholder='data JSON {"brightness":120}'
-              defaultValue={a.data ? JSON.stringify(a.data) : ""}
-              onBlur={(e) => {
-                try {
-                  setExtra(i, { data: e.target.value ? JSON.parse(e.target.value) : null });
-                } catch {
-                  toast("Invalid JSON", true);
-                }
-              }}
-            />
-            <IconBtn icon={mdiClose} label="Remove" size="sm" danger onClick={() => setS({ ...s, extra_actions: s.extra_actions.filter((_, j) => j !== i) })} />
-          </div>
-        ))}
-        <button type="button" className="add-tile" onClick={() => setS({ ...s, extra_actions: [...s.extra_actions, { domain: "light", service: "turn_on", target: null, data: null, label: "" }] })}>
-          <Icon path={mdiPlus} /> Service call
-        </button>
-      </Fold>
-
-      <div className="savebar">
-        <Btn variant="primary" disabled={!dirty || saving} onClick={save}>
-          Save scene
-        </Btn>
-        {dirty ? (
-          <Btn variant="ghost" onClick={() => setS(props.scene)}>
-            Discard
-          </Btn>
-        ) : null}
-      </div>
-    </div>
-  );
 }
