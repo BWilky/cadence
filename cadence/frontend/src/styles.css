@@ -309,6 +309,7 @@ input[type="radio"] {
 .content {
   flex: 1;
   min-width: 0;
+  min-height: 0; /* under 768px .app is a column: without this .content grows to its page, the document scrolls and .body never does */
   display: flex;
   flex-direction: column;
   position: relative;
