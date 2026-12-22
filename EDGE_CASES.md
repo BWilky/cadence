@@ -166,15 +166,24 @@ Most entries are one of a few mistakes. Check a new feature against each.
   off at a wall control.
 - **Catch:** the list of the look's lit buttons (`active_leds`) lives in memory and starts empty, and only a button in
   it going dark is read as a change, so nothing was noticed until Cadence next sent a look. On 0.20 that was a missed
-  hold; with "Put them back" it meant a chapter put nothing back after every update.
-- **Rule now:** once per start, on the first tick connected to Home Assistant from its beginning, the lit buttons of
-  the look in `applied` are taken as the look's, as if just seen to land, and its lights are asked for: only when
-  that tick sent nothing and the record is a look really sent (not only noted, not deferred) that is the look the
-  tick wants now. Nothing is sent, held or said by it. A button already dark is not taken, so a change made while
-  Cadence was stopped is not judged; a reconnect takes nothing again; everything that stops a judging still does.
+  hold; with "Put them back" it meant a chapter put nothing back after every update. A first fix then missed two
+  cases: on a chapter that does not change look while it runs, conditions that had moved (the sky, motion) made the
+  recorded look "not the look wanted", though it is the look on all chapter; and on a host restart the Lutron
+  integration can still be loading when Cadence connects, its buttons unavailable, so nothing was taken.
+- **Rule now:** once per start, on a tick connected to Home Assistant from its beginning, the lit buttons of the look
+  in `applied` are taken as the look's, as if just seen to land, and its lights are asked for: only when the record
+  is a look really sent (not only noted, not deferred) for the day and chapter running now, and, on a chapter that
+  changes look while it runs, for the look it picks now (one that does not keeps the recorded look). While any of
+  its buttons has no known state the next tick tries again; anything that sends the buttons (a look, a restore, a
+  fade-off) ends the watch. Nothing is sent, held or said by it. A button already dark is not taken, so a change made
+  while Cadence was stopped is not judged; a reconnect takes nothing again; everything that stops a judging still
+  does. Still not watched until the next look: a look changed before the restart, and the old look while a template
+  change waits for the next chapter.
 - **Guarded by:** `tests/test_restart_watch.py` (`::test_after_a_restart_a_light_switched_off_holds`,
   `::test_after_a_restart_a_wall_change_is_put_back`, `::test_an_led_that_is_off_is_not_taken`,
   `::test_a_look_no_longer_wanted_is_not_taken`, `::test_a_chapter_that_changed_while_down_is_applied_as_usual`,
+  `::test_a_chapter_that_keeps_its_look_is_watched_whatever_its_conditions_pick_now`,
+  `::test_an_led_not_known_yet_is_waited_for`, `::test_a_look_sent_while_waiting_ends_the_wait`,
   `::test_a_tick_that_began_before_the_connection_takes_nothing`, `::test_it_happens_once`,
   `::test_an_empty_building_still_judges_nothing`, `::test_a_hold_across_the_restart_is_kept`, and the rest of the
   file). The check that the record was not only noted or deferred has no test of its own: such a record has no

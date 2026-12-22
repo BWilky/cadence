@@ -208,6 +208,58 @@ async def test_it_waits_for_home_assistant(engine, fake_ha, store, tmp_path):
     assert again.active_leds == {SUNNY_LED}
 
 
+async def test_a_chapter_that_keeps_its_look_is_watched_whatever_its_conditions_pick_now(engine, fake_ha, store, tmp_path):
+    """On a chapter that does not change look while it runs, the recorded look stays on all chapter: it is the look on."""
+    s = engine.settings()
+    s.sky.smooth_minutes = 0
+    s.sky.min_stay_minutes = 0
+    engine.save_settings(s)
+    await _look_up(engine, fake_ha, "hold", reevaluate=False)  # Daytime's Sunny, its LED lit
+    fake_ha.set("sensor.lux", "100")  # the sky now picks Cloudy
+    fake_ha.calls.clear()
+    again = await _restart(engine, fake_ha, store, tmp_path, NINE + timedelta(minutes=20))
+    await again.tick()
+    await _settle()
+    assert again.last_status.variant["key"] == "cloudy" and again.applied["variant_key"] == "sunny"
+    assert fake_ha.calls == [] and again.active_leds == {SUNNY_LED}
+    await _switch(fake_ha, HALL, "off")
+    await fake_ha.fire(SUNNY_LED, "off")
+    await _judged()
+    assert again.hold.active and again.hold.reason == TEXT
+
+
+async def test_an_led_not_known_yet_is_waited_for(engine, fake_ha, store, tmp_path):
+    """After a host reboot the Lutron integration may still be loading when Cadence connects: its LEDs read unavailable."""
+    await _look_up(engine, fake_ha, "hold")
+    fake_ha.set(SUNNY_LED, "unavailable")
+    fake_ha.calls.clear()
+    again = await _restart(engine, fake_ha, store, tmp_path)
+    await again.tick()
+    await again.tick()
+    assert again.active_leds == set() and again._look_unwatched
+    await fake_ha.fire(SUNNY_LED, "on")  # the integration has loaded
+    await again.tick()
+    await _settle()
+    assert again.active_leds == {SUNNY_LED} and not again._look_unwatched and fake_ha.calls == []
+    await _switch(fake_ha, HALL, "off")
+    await fake_ha.fire(SUNNY_LED, "off")
+    assert again.hold.active
+
+
+async def test_a_look_sent_while_waiting_ends_the_wait(engine, fake_ha, store, tmp_path):
+    await _look_up(engine, fake_ha, "hold")
+    fake_ha.set(SUNNY_LED, "unavailable")
+    again = await _restart(engine, fake_ha, store, tmp_path)
+    await again.tick()
+    assert again._look_unwatched
+    assert await again.manual_apply("daytime_am", "sunny")  # Re-apply: the look is sent, its LED expected to light
+    assert not again._look_unwatched and again.expected_leds[SUNNY_LED][0] == "on"
+    await fake_ha.fire(SUNNY_LED, "on")  # (from unavailable: no change to judge, nor a landing)
+    await again.tick()
+    await _settle()
+    assert again.active_leds == set()  # nothing taken up after the look was sent
+
+
 async def test_a_tick_that_began_before_the_connection_takes_nothing(engine, fake_ha, store, tmp_path):
     """Home Assistant connects while the first tick is under way: that tick began with no states, and the next takes."""
     await _look_up(engine, fake_ha, "hold")

@@ -957,7 +957,9 @@ building: Settings no longer has "Manual hold behaviour". There are four choices
 
 - **Hold until the next chapter.** Cadence leaves the change alone and sends nothing until the next
   chapter starts. This is how every chapter starts out, and what Cadence did before, so nothing changes
-  until you change a chapter's choice (apart from the clearer message, below). A building that was set
+  until you change a chapter's choice, apart from two things: the clearer message (below), and that a
+  light switched off by hand just after Cadence restarts or is updated now holds too (see *After a
+  restart or an update*, below), where before it went unnoticed. A building that was set
   to hold for a fixed time before is the exception: its chapters start on **Hold for a set time**, with
   the minutes it had.
 - **Hold for a set time.** The same hold, but it lasts the **Minutes** you give. When they are up the
@@ -975,6 +977,16 @@ building: Settings no longer has "Manual hold behaviour". There are four choices
 On a day that runs only when occupied, a light switched on by hand in an empty building starts a hold
 whatever the chapter's choice, **Carry on** and **Put them back** included (see *Run only when
 occupied*).
+
+**After a restart or an update.** As soon as Cadence has reconnected to Home Assistant it watches the
+look that was on, so a change by hand just after a restart or an update does what the chapter's choice
+says, as at any other time: it holds, carries on, or is put back. If the Lutron integration is still
+loading (after the Home Assistant machine itself restarts, say), Cadence waits until it can see the
+keypad buttons. Two things are not watched until Cadence next sends a look (the next change of look,
+the next chapter, or **Re-apply current chapter** on the Now page): a look that was already changed
+before the restart (its button on the keypad was already out), and the old look still on while a
+template change waits for the next chapter. A change by hand to them is not noticed until then; another
+scene being pressed at a keypad is noticed at once, as always.
 
 **Telling who changed a light.** Cadence works out where a change came from, two seconds after it. A
 change with no Home Assistant call behind it is a change at a wall control: a keypad or a dimmer on the
@@ -1011,12 +1023,8 @@ a look applied by hand, a template change) always work, whatever the chapter's c
   look itself, a change at a wall keypad on a chapter set to **Put them back** is put back. In a dry
   run nothing is sent: Activity says "would be put back (dry run)", and nothing counts toward the
   limits.
-- After the add-on restarts or updates, Cadence watches the look that was on again as soon as it has
-  reconnected to Home Assistant, so a light switched **off** by hand just after an update is noticed,
-  and on a chapter set to **Put them back** it is put back. A change made while Cadence was stopped is
-  not: if it had already put out the look's button on the keypad, a light switched off afterwards is
-  not noticed until Cadence next sends a look (the next change of look, the next chapter, or
-  **Re-apply current chapter** on the Now page). Another scene being pressed is noticed at once.
+- After a restart or an update, a change at a wall control is put back as at any other time, except
+  where *After a restart or an update* (above) says it is not noticed.
 
 **The message.** Activity and the Now page say which lights, what happened, and who or what did it:
 

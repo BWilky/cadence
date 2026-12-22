@@ -338,7 +338,7 @@ class Engine:
         self.expected_leds: dict[str, tuple[str, float]] = {}  # led -> (state, grace_until_ts)
         self.active_leds: set[str] = set()
         # Both start empty at every start. The look on before the restart is taken up again once, on the first tick
-        # connected to Home Assistant (`_watch_the_look_on`).
+        # connected to Home Assistant on which its LEDs are known, unless something sends them first (`_watch_the_look_on`).
         self._look_unwatched = True
         self.last_status: EngineStatus | None = None
         self.calendar_cache: dict[str, tuple[float, list[dict]]] = {}
@@ -2488,7 +2488,7 @@ class Engine:
     async def tick(self) -> None:
         s = self.settings()
         self.sky.cfg = s.sky
-        was = (self.applied, self.ha.connected.is_set())  # for `_watch_the_look_on`
+        was_connected = self.ha.connected.is_set()  # for `_watch_the_look_on`
         now = self.now()
         day = now.date()
         swap, self._swap = self._swap, None
@@ -2786,7 +2786,8 @@ class Engine:
                 if chapter_changed or chapter_obj.reevaluate or self.applied is None:
                     await self.apply(chapter_obj, variant, current, entering_chapter=chapter_changed, ctx=ctx)
         if self._look_unwatched:
-            self._watch_the_look_on(*was, (src_iso, current.chapter_id, vkey) if current and chapter_obj else None)
+            look_on = (src_iso, current.chapter_id, vkey, chapter_obj.reevaluate) if current and chapter_obj else None
+            self._watch_the_look_on(was_connected, look_on)
         # Cadence is running the look: a lamp that comes back is sent its level.
         self.lamps.running = can_apply and not self.hold.active and not judging and (presence is None or presence.state == "in_use")
         try:
@@ -3274,7 +3275,9 @@ class Engine:
                     m["error"] = error
 
     def _expect_leds(self, new_leds: set[str], until: float) -> None:
-        """Our LEDs should light; LEDs of scenes we're leaving should go dark."""
+        """Our LEDs should light; LEDs of scenes we're leaving should go dark. Whatever sends them (a look, a restore,
+        a fade-off) sets them for what is on now: nothing is taken up after a start any more (`_watch_the_look_on`)."""
+        self._look_unwatched = False
         for led in new_leds:
             if self.ha.is_on(led):
                 self.active_leds.add(led)
@@ -3285,27 +3288,37 @@ class Engine:
                 self.active_leds.discard(led)
                 self.expected_leds[led] = ("off", until)
 
-    def _watch_the_look_on(self, before: dict | None, connected: bool, want: tuple | None) -> None:
+    def _watch_the_look_on(self, connected: bool, want: tuple | None) -> None:
         """After a start, the look that was on before it is watched again, so the look's own LED going off is noticed
-        as it is after an apply. Once per start, on the first tick connected to Home Assistant from its beginning (an
-        earlier one has no states, and may read the wrong clock): when that tick sent nothing (`applied` is the record
-        it began with) and that record is a look really sent (not only noted, not deferred) that is the look the tick
-        wants now (`want`: its day, chapter and variant), its keypad LEDs that are lit are taken as active, as if they
-        had just been seen to land, and its lights are asked for as an apply asks. An LED that is off is not taken:
-        nothing is judged about what happened while Cadence was stopped. Nothing is sent, held or said here; whether a
-        later change is judged is `_check_led`'s, as always."""
+        as it is after an apply. Once per start, on a tick connected to Home Assistant from its beginning (an earlier one
+        has no states, and may read the wrong clock), until something sends the LEDs (`_expect_leds` ends it): when the
+        `applied` record is a look really sent (not only noted, not deferred) that is the look on now (`want`: the day,
+        chapter and variant the tick picks, and whether the chapter changes look while it runs; one that does not keeps
+        the recorded look all chapter, whatever its conditions pick now), its keypad LEDs that are lit are taken as
+        active, as if they had just been seen to land, and its lights are asked for as an apply asks. While any of its
+        LEDs has no known state yet (the Lutron integration still loading), the next tick tries again. An LED that is
+        off is not taken: nothing is judged about what happened while Cadence was stopped. Nothing is sent, held or said
+        here; whether a later change is judged is `_check_led`'s, as always."""
         if not (connected and self.ha.connected.is_set()):
-            return  # (the next tick, the first connected one, does it)
-        self._look_unwatched = False
+            return  # (a later tick, the first connected one, does it)
         a = self.applied
-        if a is None or a is not before or a.get("noted") or a.get("deferred") or want is None:
-            return
-        if (a.get("date"), a.get("chapter_id"), a.get("variant_key")) != want:
+        on_now = bool(
+            a
+            and want
+            and not (a.get("noted") or a.get("deferred"))
+            and (a.get("date"), a.get("chapter_id")) == want[:2]
+            and (a.get("variant_key") == want[2] or not want[3])
+        )
+        if not on_now:
+            self._look_unwatched = False
             return
         scenes = self.scenes()
         ids = [sid for sid in a.get("scenes") or () if sid in scenes]
-        leds = {ln.led_entity for sid in ids for ln in scenes[sid].ha_scenes if ln.led_entity}
-        lit = {led for led in leds if self.ha.is_on(led)}
+        known = {ln.led_entity: self.ha.is_on(ln.led_entity) for sid in ids for ln in scenes[sid].ha_scenes if ln.led_entity}
+        if None in known.values():
+            return  # not known yet: taken on a later tick, if nothing has sent them by then
+        self._look_unwatched = False
+        lit = {led for led, on in known.items() if on}
         self.active_leds |= lit
         if ids:
             self._learn_look_lights_soon(ids)

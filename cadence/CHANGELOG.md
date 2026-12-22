@@ -6,7 +6,8 @@
   page, under **When the lights are changed by hand**, pick one of four: **Hold until the next
   chapter**, **Hold for a set time**, **Carry on**, or **Put them back**. Every chapter starts on
   **Hold until the next chapter**, which is what Cadence did before, so nothing changes until you
-  change a chapter's choice, apart from the clearer message below.
+  change a chapter's choice, apart from the clearer message below and that a change made just after a
+  restart or an update is now noticed too.
 - **Settings no longer has "Manual hold behaviour".** The choice is on each chapter's page instead.
   A building that held for a set time has that time moved onto each of its chapters, as **Hold for a
   set time**, at the first start; nothing it was doing changes.
@@ -34,11 +35,13 @@
 - **The Now page** shows one row under the chapter for a change that was carried on, put back or given
   up on. A hold shows on the hold card, as before, and while one is in force the row is not shown.
 - **After a restart or an update**, Cadence watches the look that was on again as soon as it has
-  reconnected to Home Assistant: a light switched off by hand just after it is noticed, and on a
-  chapter set to **Put them back** it is put back. A change made while Cadence was stopped is not: if
-  it had already put out the look's button on the keypad, a light switched off afterwards is not
-  noticed until Cadence next sends a look (the next change of look, the next chapter, or **Re-apply
-  current chapter**). Another scene pressed is noticed at once.
+  reconnected to Home Assistant (and, if the Lutron integration is still loading, as soon as it can see
+  the keypad buttons): a light switched off by hand just after it is noticed and handled by the
+  chapter's choice, and on a chapter set to **Put them back** it is put back. Two things are still not
+  watched until Cadence next sends a look (the next change of look, the next chapter, or **Re-apply
+  current chapter**): a look that was already changed before the restart (its button on the keypad
+  already out), and the old look still on while a template change waits for the next chapter.
+  Another scene pressed is noticed at once.
 - **"Hold until the next chapter" now also holds for a change made just after a restart or an
   update.** Before, a light switched off after Cadence started again was not noticed until Cadence
   next sent a look, and began no hold.
