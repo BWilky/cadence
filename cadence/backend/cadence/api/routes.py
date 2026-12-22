@@ -121,6 +121,21 @@ def _keep_unsent(chapters, stored: list[dict] | None) -> None:
                     pass
 
 
+def _keep_hand_choice(chapter: ChapterDef, stored: dict | None) -> None:
+    """A Chapters page loaded before chapters chose what a change by hand does sends no `on_hand_change` or
+    `hold_minutes` (today's page always sends both). Each one not sent keeps what the stored chapter has, so an old page
+    left open cannot put the chapter back on "hold" for 60 minutes. A new chapter gets the defaults."""
+    if not isinstance(stored, dict):
+        return
+    for field in ("on_hand_change", "hold_minutes"):
+        if field in chapter.model_fields_set or field not in stored:
+            continue
+        try:  # checked as the model checks it
+            setattr(chapter, field, getattr(ChapterDef.model_validate({**chapter.model_dump(), field: stored[field]}), field))
+        except ValidationError:
+            pass  # a stored value that no longer reads: the default stands
+
+
 class ApplyBody(BaseModel):
     chapter_id: str | None = None
     variant_key: str | None = None
@@ -362,6 +377,7 @@ def build_router(host: Engine | Site) -> APIRouter:
             raise HTTPException(400, "id mismatch")
         if not chapter.name.strip():
             raise HTTPException(400, "a chapter needs a name")
+        _keep_hand_choice(chapter, engine.store.get(KIND_CHAPTER, chapter_id))
         engine.store.put(KIND_CHAPTER, chapter_id, chapter.model_dump())
         engine.days_stale()
         engine.wake()

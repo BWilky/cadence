@@ -61,10 +61,16 @@ def _both_occupied_only(engine) -> None:
 @pytest.mark.parametrize("same_ids", [True, False])
 async def test_the_hold_a_waiting_switch_began_does_not_time_out(engine, fake_ha, same_ids):
     """The hold begun on lights found on is not a change by hand: it is never timed, so it cannot run out before the
-    quiet time and send a look into a building nobody was seen in. (A timed hold: `test_hold_for`.)"""
+    quiet time and send a look into a building nobody was seen in. (A timed hold: `test_hold_for`.) Every chapter holds
+    for 30 minutes after a change by hand, so a hold taken for one would end before the quiet time does."""
     _templates(engine, fake_ha, same_ids=same_ids)
     _vacant_mode(engine, fake_ha)  # the default runs only when occupied, with a quiet time of 60 minutes
     _motion_looks(engine, same_ids=same_ids)
+    for tid in ("occupied", "standard_day"):
+        t = engine.store.get(KIND_TEMPLATE, tid)
+        for c in t["chapters"]:
+            c.update(on_hand_change="hold_for", hold_minutes=30)
+        engine.store.put(KIND_TEMPLATE, tid, t)
     fake_ha.set("switch.led_all_off", "off")  # lights on
     engine.store.put(KIND_PLAN, "2026-09-22", DayPlan(date="2026-09-22", template_id="occupied").model_dump())
     await engine.tick()

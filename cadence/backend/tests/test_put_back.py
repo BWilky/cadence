@@ -395,6 +395,21 @@ async def test_further_wall_changes_fold_into_the_wait(engine, fake_ha):
     assert engine.hand_change["text"] == text
 
 
+async def test_a_look_light_changed_alone_during_the_wait_is_named(engine, fake_ha):
+    """A second look light switched off at a wall control during the wait makes no keypad change (the look's scene
+    button is already dark), so nothing judges it; the restore puts it back with the rest, and the line names it."""
+    await _ready(engine, fake_ha)
+    await _wall(fake_ha)
+    await _judged()
+    await _switch(fake_ha, PORCH, "off")  # no keypad change
+    await _still()
+    await _until_restored(fake_ha, 1)
+    assert len(_restores(fake_ha)) == 1
+    text = "Hall Pots and Porch Pendant switched off at a wall control"
+    assert _said(engine) == [f"{text}: put back"]
+    assert engine.hand_change["text"] == text
+
+
 async def test_a_change_to_another_look_is_not_folded(engine, fake_ha):
     _no_slow_fades(engine)
     await _ready(engine, fake_ha, reevaluate=True)
@@ -838,9 +853,28 @@ async def test_dry_run_logs_the_restore(engine, fake_ha):
         return [m for m in lines if m.startswith("DRY RUN — would call scene.turn_on") and SUNNY in m]
 
     assert len(would()) == 1
-    assert _said(engine) == [f"{TEXT}: put back"]
+    assert _said(engine) == [f"{TEXT}: would be put back (dry run)"]
     await _still()  # past the grace: a dry run lights no LED, and that is not a restore that did not land
     assert len(would()) == 1 and not engine.hold.active
+
+
+async def test_a_dry_run_counts_no_restore(engine, fake_ha):
+    """Nothing was put back, so nothing counts toward either limit: a fourth change within ten minutes is still one
+    that would be put back, not one that holds the building."""
+    _grace(engine, 0.1)
+    await _ready(engine, fake_ha)
+    s = engine.settings()
+    s.dry_run = True
+    engine.save_settings(s)
+    for _ in range(4):
+        await _wall(fake_ha)
+        await _judged()
+        await _still()
+        await _landed(fake_ha)  # (pressed again at the keypad: a dry run relights nothing)
+        await asyncio.sleep(0.15)  # past the grace
+    assert _said(engine) == [f"{TEXT}: would be put back (dry run)"] * 4
+    assert not engine.hold.active and not engine._restores and engine._chapter_restores == 0
+    assert engine.hand_change is None  # nothing was done: the Now page has nothing new to say
 
 
 async def test_restart_drops_a_pending_restore(engine, fake_ha, store, tmp_path):

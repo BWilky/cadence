@@ -495,17 +495,24 @@ class LampRunner:
     async def put_back(self, lamps: Iterable[str]) -> set[str]:
         """Put lamps changed by hand back into the look (a chapter that puts its lights back, once the lights have been
         still): each counts as changed by hand no longer and is sent its target, as a burst of the look with its check
-        (a hold stops it). One in the look's slow fade rejoins it instead, sent its point on the line now (nothing is
-        sent in a dry run, as for a lamp that comes back during a fade). One that cannot be reached is owed, as a lamp
-        unreachable when a look is sent is. Only lamps still marked by hand that the look has a target for are taken.
-        Everything up to the sends is done before this first waits. Returns, once Home Assistant has answered, the
-        lamps it took the call for (in a dry run, those it would have been sent to). A lamp whose call Home Assistant
-        refused is marked by hand again: nothing sends to it until the next look."""
+        (a hold stops it). One in the look's slow fade rejoins it instead, sent its point on the line now. One that
+        cannot be reached is owed, as a lamp unreachable when a look is sent is. Only lamps still marked by hand that
+        the look has a target for are taken. Everything up to the sends is done before this first waits. Returns, once
+        Home Assistant has answered, the lamps it took the call for (in a dry run, those it would have been sent to). A
+        lamp whose call Home Assistant refused is marked by hand again: nothing sends to it until the next look. In a
+        dry run nothing is sent, so nothing changes: each lamp stays marked by hand (and out of a fade it left), and
+        what would be sent is said."""
         if self._shut:
             return set()
         back = {e for e in lamps if e in self.by_hand and e in self.targets}
         if not back:
             return set()
+        if self.is_dry_run():
+            fade = self.fade
+            joining = {e for e in back if fade is not None and e in fade.starts}
+            commands = self._commands({e: self.targets[e] for e in back - joining}, owe=False)
+            self._burst(commands, {}, look=True)  # (a dry run's burst only says what it would send)
+            return set(commands) | {e for e in joining if read_level(self.ha.states.get(e)) is not None}
         self._release(back)
         self.by_hand -= back
         fade = self.fade
@@ -513,17 +520,16 @@ class LampRunner:
         steps: Commands = {}
         if fade is not None and joining:
             fade.dropped -= joining
-            if not self.is_dry_run():
-                now = self.clock()
-                floors = min_percent_of(self.groups())
-                for entity in sorted(joining):
-                    state = self.ha.states.get(entity)
-                    if read_level(state) is None:
-                        continue  # unreachable: it is sent the line when it comes back
-                    point = along(fade.starts[entity], self.targets[entity], max(0.0, (now - fade.started) / fade.seconds), floors.get(entity, 1))
-                    cmd = command(point, caps_of(state.get("attributes") or {}))
-                    self._remember(entity, now, point, cmd)
-                    steps[entity] = cmd
+            now = self.clock()
+            floors = min_percent_of(self.groups())
+            for entity in sorted(joining):
+                state = self.ha.states.get(entity)
+                if read_level(state) is None:
+                    continue  # unreachable: it is sent the line when it comes back
+                point = along(fade.starts[entity], self.targets[entity], max(0.0, (now - fade.started) / fade.seconds), floors.get(entity, 1))
+                cmd = command(point, caps_of(state.get("attributes") or {}))
+                self._remember(entity, now, point, cmd)
+                steps[entity] = cmd
         rest = {e: self.targets[e] for e in back - joining}
         commands = self._commands(rest)
         self.on_change()
@@ -534,8 +540,6 @@ class LampRunner:
             sending[self._spawn(self._send(steps, errors), True)] = set(steps)
         if (task := self._burst(commands, rest, look=True, errors=errors)) is not None:
             sending[task] = set(commands)
-        if self.is_dry_run():  # what would have been sent: the burst's lamps, and a fade's that can be reached
-            return set(commands) | {e for e in joining if read_level(self.ha.states.get(e)) is not None}
         if sending:
             await asyncio.wait(sending)
         stopped = {e for task, lamps in sending.items() if task.cancelled() for e in lamps}  # a hold or a new look

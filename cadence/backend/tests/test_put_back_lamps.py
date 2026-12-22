@@ -393,6 +393,38 @@ async def test_a_lamp_put_back_during_the_lamps_fade_rejoins_it(engine, fake_ha)
     assert _said(engine) == ["Desk Lamp switched on by hand: put back"]  # (it was off before the fade)
 
 
+def _dry_run(engine) -> None:
+    s = engine.settings()
+    s.dry_run = True
+    engine.save_settings(s)
+
+
+async def test_a_dry_run_leaves_the_lamp_as_set(engine, fake_ha):
+    """In a dry run nothing is sent, so the lamp stays marked by hand (nothing sends to it until the next look) and
+    nothing counts toward the limits."""
+    await _lamps_up(engine, fake_ha)
+    _dry_run(engine)
+    await _at_its_switch(fake_ha)
+    await _judged()
+    await _still()
+    assert _sent_to(fake_ha, LAMP) == []
+    assert _said(engine) == [f"{SWITCHED}: would be put back (dry run)"]
+    assert engine.lamps.by_hand == {LAMP}
+    assert not engine._restores and engine._chapter_restores == 0
+    assert any(e["message"].startswith("DRY RUN — would send") for e in engine.store.recent_log())
+
+
+async def test_a_dry_run_leaves_a_lamp_out_of_the_lamps_fade(engine, fake_ha):
+    await _lamps_up(engine, fake_ha, fade=20)
+    fade = engine.lamps.fade
+    _dry_run(engine)
+    await _at_its_switch(fake_ha, state="on", brightness=255)
+    await _judged()
+    await _still()
+    assert engine.lamps.fade is fade and LAMP in fade.dropped and LAMP in engine.lamps.by_hand
+    assert _said(engine) == ["Desk Lamp switched on by hand: would be put back (dry run)"]
+
+
 # ----------------------------------------------------------------------------- stopping
 async def test_a_lamp_being_judged_when_cadence_stops_is_dropped(engine, fake_ha):
     await _lamps_up(engine, fake_ha)

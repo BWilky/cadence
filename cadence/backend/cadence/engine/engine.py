@@ -1559,6 +1559,20 @@ class Engine:
             self._put_back = None
         self._not_put_back(w, "a hold began")
 
+    def _name_the_rest(self, w: dict) -> None:
+        """Name in the wait `w`'s change the look's lights changed at a wall control since its first change that it does
+        not name yet: with the look's scene button already dark such a change makes no keypad change, so nothing judged
+        it, but the restore puts it back with the rest. Only what the line says changes, not what is restored. Only for a
+        wait with a keypad change in it (while only lamps wait, a change to the look's lights is judged as any other),
+        and one that names lights: a scene pressed, said as such, may still be changing the lights it sets."""
+        if not w["keypad"] or not w["change"].lights:
+            return
+        named = {e for e, _ in w["change"].lights}
+        wall = self.hands.at_wall_since(self._look_lights, w["first"], lutron=self._lutron, expand=self._expand_target)
+        more = [(e, k) for e, k in wall if e not in named]
+        if more:
+            w["change"] = replace(w["change"], lights=[*w["change"].lights, *more])
+
     def _still_for(self, w: dict) -> float:
         """How much longer the wait `w` lasts: until the look's lights and the latest change folded in are `STILL_S`
         old, and no longer than `STILL_MAX_S` from the first change. Zero or less: it is over."""
@@ -1609,6 +1623,7 @@ class Engine:
                         return
                     if self._still_for(w) > 0 or self._judging_now() is not None:
                         continue  # the lights moved, or another change came, while the tick held the lock
+                    self._name_the_rest(w)  # (before the restore's own changes come in)
                     w["phase"] = "sending"
                     lamps = await self.lamps.put_back(w["lamps"])  # marked and sent before anything else here waits
                     sent = await self._restore_look() if w["keypad"] else None
@@ -1635,7 +1650,9 @@ class Engine:
         """Say and count the restore of the wait `w`: its lamps that were sent (`lamps`) and its keypad scenes (`sent`,
         when a keypad change was part of it). All of it: "<text>: put back". None of it (Home Assistant refused, or the
         lamp could not be reached and is owed its level): "<text>: could not be put back", not counted. Some of it:
-        "<what was>: put back; <what was not>: could not be put back", counted. False when nothing was put back."""
+        "<what was>: put back; <what was not>: could not be put back", counted. In a dry run nothing was sent: "would be
+        put back (dry run)" in place of "put back", nothing counted, and the latest change kept for the Now page stays as
+        it was. False when nothing was put back."""
         change, names = w["change"], w["names"]
         failed = w["lamps"] - lamps
         ok_parts = [self._part_of(change, lamps)] + ([self._part_of(change, w["lamps"], of_lamps=False)] if sent is not None and w["keypad"] else [])
@@ -1649,18 +1666,22 @@ class Engine:
                 self._put_back = None
             self._log("warning", "override", f"{text}: could not be put back", {**self._change_detail(change), "outcome": None})
             return False
-        self._restores.append(self.hands.clock())
-        self._chapter_restores += 1
+        dry = self.is_dry_run()
+        did, outcome = ("would be put back (dry run)", None) if dry else ("put back", "put_back")
+        if not dry:  # a dry run sent nothing: it counts toward neither limit
+            self._restores.append(self.hands.clock())
+            self._chapter_restores += 1
         if bad_parts:
             done = _merged(ok) if ok else change
             said = self._change_words(done, names)
             not_done = self._change_words(_merged(bad_parts), names)
-            detail = {**self._change_detail(change), "outcome": "put_back"}
-            self._log("warning", "override", f"{said}: put back; {not_done}: could not be put back", detail)
-            self._kept(w["when"], said, "put_back")
+            detail = {**self._change_detail(change), "outcome": outcome}
+            self._log("warning", "override", f"{said}: {did}; {not_done}: could not be put back", detail)
         else:
-            self._log("info", "override", f"{text}: put back", {**self._change_detail(change), "outcome": "put_back"})
-            self._kept(w["when"], text, "put_back")
+            said = text
+            self._log("info", "override", f"{text}: {did}", {**self._change_detail(change), "outcome": outcome})
+        if not dry:
+            self._kept(w["when"], said, "put_back")
         return True
 
     def _restore_grace(self) -> float:

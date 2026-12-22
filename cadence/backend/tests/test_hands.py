@@ -459,6 +459,28 @@ def test_through_home_assistant_since():
     assert since(w, None, 1100.0) is None  # the look's lights not known: nothing to tell
 
 
+def test_at_a_wall_since():
+    """The look's lights changed at a wall control after a wait's first change: not before it, not through Home
+    Assistant, not a light outside the look."""
+    w, clock = watch()
+
+    def wall(lights, at: float) -> list[tuple[str, str]]:
+        return w.at_wall_since(lights, at, lutron=lambda e: e in LUTRON, expand=expand)
+
+    change(w, clock, 1100.0, HALL, "on", "off")  # the wall change a wait began with
+    assert wall([HALL, PORCH], 1100.0) == []
+    change(w, clock, 1101.0, PORCH, "on", "off")  # and Porch Pendant at the wall
+    change(w, clock, 1101.5, PORCH, "off", "on")
+    change(w, clock, 1102.0, DESK, "on", "off")  # not a look light
+    assert wall([HALL, PORCH], 1100.0) == [(PORCH, "changed")]
+    clock.t = 1103.0
+    w.note_call(call("light", "turn_off", "d1", user="u-sam", entity_id=HALL))  # Sam, on a dashboard
+    change(w, clock, 1103.1, HALL, "off", "on", cid="d1")
+    assert wall([HALL, PORCH], 1100.0) == [(PORCH, "changed")]
+    assert wall([HALL, PORCH], 1101.5) == []
+    assert wall(None, 1100.0) == []
+
+
 def test_a_tablets_scene_press_since():
     w, clock = watch()
     clock.t = 1103.0

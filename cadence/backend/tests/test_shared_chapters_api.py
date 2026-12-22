@@ -470,3 +470,43 @@ def test_a_chapter_needs_a_name(store, fake_ha, tmp_path):
         assert r.status_code == 400 and r.json()["detail"] == "a chapter needs a name"
     assert c.get("/api/chapters").json() == []
     assert c.put("/api/chapters/c1", json=_def(name="Morning")).status_code == 200
+
+
+# ----------------------------------------------------------------------------- a Chapters page from before the choice
+
+
+def _from_an_old_page(body: dict) -> dict:
+    """A chapter as a Chapters page loaded before chapters chose what a change by hand does sends it: neither field."""
+    return {k: v for k, v in body.items() if k not in ("on_hand_change", "hold_minutes")}
+
+
+def test_a_page_from_before_the_choice_keeps_it(store, fake_ha, tmp_path):
+    _, c = _site_client(store, fake_ha, tmp_path)
+    back = _def("c1", "Morning", on_hand_change="put_back")
+    timed = _def("c2", "Evening", on_hand_change="hold_for", hold_minutes=45)
+    for body in (back, timed):
+        assert c.put(f"/api/chapters/{body['id']}", json=body).status_code == 200
+    r = c.put("/api/chapters/c1", json={**_from_an_old_page(back), "fade_minutes": 15})
+    assert r.status_code == 200 and r.json()["on_hand_change"] == "put_back"  # the answer is what was stored
+    c.put("/api/chapters/c2", json={**_from_an_old_page(timed), "fade_minutes": 15})
+    stored = {d["id"]: d for d in c.get("/api/chapters").json()}
+    assert stored["c1"]["fade_minutes"] == 15 and stored["c1"]["on_hand_change"] == "put_back"
+    assert stored["c2"]["fade_minutes"] == 15
+    assert (stored["c2"]["on_hand_change"], stored["c2"]["hold_minutes"]) == ("hold_for", 45)
+
+
+def test_a_page_that_sends_the_choice_changes_it(store, fake_ha, tmp_path):
+    _, c = _site_client(store, fake_ha, tmp_path)
+    c.put("/api/chapters/c1", json=_def("c1", "Morning", on_hand_change="put_back"))
+    c.put("/api/chapters/c2", json=_def("c2", "Evening", on_hand_change="hold_for", hold_minutes=45))
+    c.put("/api/chapters/c1", json=_def("c1", "Morning", on_hand_change="hold"))
+    c.put("/api/chapters/c2", json=_def("c2", "Evening", on_hand_change="hold_for", hold_minutes=20))
+    stored = {d["id"]: d for d in c.get("/api/chapters").json()}
+    assert stored["c1"]["on_hand_change"] == "hold"
+    assert (stored["c2"]["on_hand_change"], stored["c2"]["hold_minutes"]) == ("hold_for", 20)
+
+
+def test_a_new_chapter_from_an_old_page_holds(store, fake_ha, tmp_path):
+    _, c = _site_client(store, fake_ha, tmp_path)
+    assert c.put("/api/chapters/c1", json=_from_an_old_page(_def())).status_code == 200
+    assert (c.get("/api/chapters").json()[0]["on_hand_change"], c.get("/api/chapters").json()[0]["hold_minutes"]) == ("hold", 60)

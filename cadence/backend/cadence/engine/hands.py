@@ -362,6 +362,24 @@ class HandWatch:
         changed = [(e, _kind(cs[0].old, cs[-1].new)) for e, cs in seen.items()]
         return HandChange(lights=changed, scene=None, source=source, by=by, known=True)
 
+    def at_wall_since(
+        self, lights: Iterable[str] | None, since: float, *, lutron: Callable[[str], bool], expand: Callable[[dict], set[str]]
+    ) -> list[tuple[str, str]]:
+        """The changes of `lights` kept after `since` with no call through Home Assistant behind them (by the rules of
+        `judge`), as a `HandChange`'s lights: each from where it was before its first such change to where it is after
+        its last, in the order they first changed. Not the changes made by a Cadence fade's steps."""
+        look = set(lights or [])
+        first: dict[str, _Change] = {}
+        last: dict[str, _Change] = {}
+        for c in self._changes:
+            if c.entity_id not in look or c.at <= since or self._a_fade_step(c):
+                continue
+            if self._cause(c.at, {c.entity_id}, {c.context_id} if c.context_id else set(), lutron, expand) is not None:
+                continue
+            first.setdefault(c.entity_id, c)
+            last[c.entity_id] = c
+        return [(e, _kind(first[e].old, last[e].new)) for e in sorted(first, key=lambda e: first[e].at)]
+
     def blind_since(self, since: float) -> bool:
         """Whether Home Assistant was (re)connected after `since`: what it did in between is not known."""
         return self._connected_at is not None and self._connected_at > since
