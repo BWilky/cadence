@@ -31,7 +31,8 @@ Most entries are one of a few mistakes. Check a new feature against each.
 5. **A page left open across an update.** It holds the old shape and will save it. Decide what the server does
    with it: accept, convert, or refuse with a reload message. Never silently drop or fork.
 6. **A restart at the worst moment.** Before, during and just after each new timer or pending action: what is
-   stored, what is lost, what is sent at the first tick.
+   stored, what is lost, what is sent at the first tick. And what lives only in memory: it is empty after every
+   start, so whatever reads it must still be right then (see "A change just after a restart").
 7. **Guessing who did something.** When Cadence cannot tell, it leans toward leaving the building alone: a hold,
    never a send.
 8. **Cadence mistaking its own actions for someone else's**, or someone else's for its own: its sends, its fade's
@@ -159,6 +160,25 @@ Most entries are one of a few mistakes. Check a new feature against each.
 - **Catch:** the hold was released on a tick that could not send, and no later tick saw anything to do.
 - **Rule now:** a timed hold whose time has passed waits for a connected tick.
 - **Guarded by:** `tests/test_hold_for.py::test_a_restart_across_the_end_still_fades_back`, `::test_home_assistant_dropping_across_the_end_still_fades_back`.
+
+### A change just after a restart
+- **Scenario:** the add-on restarts or is updated with a look on; a moment later someone switches one of its lights
+  off at a wall control.
+- **Catch:** the list of the look's lit buttons (`active_leds`) lives in memory and starts empty, and only a button in
+  it going dark is read as a change, so nothing was noticed until Cadence next sent a look. On 0.20 that was a missed
+  hold; with "Put them back" it meant a chapter put nothing back after every update.
+- **Rule now:** once per start, on the first tick connected to Home Assistant from its beginning, the lit buttons of
+  the look in `applied` are taken as the look's, as if just seen to land, and its lights are asked for: only when
+  that tick sent nothing and the record is a look really sent (not only noted, not deferred) that is the look the
+  tick wants now. Nothing is sent, held or said by it. A button already dark is not taken, so a change made while
+  Cadence was stopped is not judged; a reconnect takes nothing again; everything that stops a judging still does.
+- **Guarded by:** `tests/test_restart_watch.py` (`::test_after_a_restart_a_light_switched_off_holds`,
+  `::test_after_a_restart_a_wall_change_is_put_back`, `::test_an_led_that_is_off_is_not_taken`,
+  `::test_a_look_no_longer_wanted_is_not_taken`, `::test_a_chapter_that_changed_while_down_is_applied_as_usual`,
+  `::test_a_tick_that_began_before_the_connection_takes_nothing`, `::test_it_happens_once`,
+  `::test_an_empty_building_still_judges_nothing`, `::test_a_hold_across_the_restart_is_kept`, and the rest of the
+  file). The check that the record was not only noted or deferred has no test of its own: such a record has no
+  scenes, so nothing could be taken from it anyway.
 
 ### A hold that is not a change by hand
 - **Scenario:** a template switch that waits finds the lights on and starts a hold of its own.
@@ -347,10 +367,6 @@ Most entries are one of a few mistakes. Check a new feature against each.
 - After an add-on restart in the middle of a fade Cadence tracks no fade job; changes then lean to a hold.
 - An app that talks to the Lutron system directly, and the repeater's own timeclock, read as a wall control.
 - Every read of a template also reads the chapter list.
-- After a restart, a light switched off by hand is not noticed until Cadence next sends a look: the list of the
-  look's lit buttons (`active_leds`) starts empty, so the look's own button going dark is not seen as a change.
-  Another scene pressed is seen at once. On a chapter that puts its lights back, such a light is not put back until
-  then.
 - Another storyline's look changing a light of this storyline's look reads as a wall control.
 - A lamp changed in colour only is not put back.
 - A "Hold for a set time" hold can announce an end time later than the next chapter, which ends it first. The

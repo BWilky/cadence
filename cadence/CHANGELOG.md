@@ -33,10 +33,15 @@
   "by hand".
 - **The Now page** shows one row under the chapter for a change that was carried on, put back or given
   up on. A hold shows on the hold card, as before, and while one is in force the row is not shown.
-- **After a restart or an update**, a light switched off by hand is not noticed until Cadence next sends
-  a look (the next change of look, the next chapter, or **Re-apply current chapter**); another scene
-  pressed is noticed at once. On a chapter set to **Put them back**, such a light is not put back
-  until then.
+- **After a restart or an update**, Cadence watches the look that was on again as soon as it has
+  reconnected to Home Assistant: a light switched off by hand just after it is noticed, and on a
+  chapter set to **Put them back** it is put back. A change made while Cadence was stopped is not: if
+  it had already put out the look's button on the keypad, a light switched off afterwards is not
+  noticed until Cadence next sends a look (the next change of look, the next chapter, or **Re-apply
+  current chapter**). Another scene pressed is noticed at once.
+- **"Hold until the next chapter" now also holds for a change made just after a restart or an
+  update.** Before, a light switched off after Cadence started again was not noticed until Cadence
+  next sent a look, and began no hold.
 
 ## 0.20.0
 

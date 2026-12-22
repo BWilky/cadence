@@ -1011,10 +1011,12 @@ a look applied by hand, a template change) always work, whatever the chapter's c
   look itself, a change at a wall keypad on a chapter set to **Put them back** is put back. In a dry
   run nothing is sent: Activity says "would be put back (dry run)", and nothing counts toward the
   limits.
-- After the add-on restarts or updates, a light switched **off** by hand is not noticed until Cadence
-  next sends a look: the next change of look, the next chapter, or **Re-apply current chapter** on
-  the Now page. Another scene being pressed is noticed at once. So on a chapter set to **Put them
-  back**, a light switched off just after an update is not put back until then.
+- After the add-on restarts or updates, Cadence watches the look that was on again as soon as it has
+  reconnected to Home Assistant, so a light switched **off** by hand just after an update is noticed,
+  and on a chapter set to **Put them back** it is put back. A change made while Cadence was stopped is
+  not: if it had already put out the look's button on the keypad, a light switched off afterwards is
+  not noticed until Cadence next sends a look (the next change of look, the next chapter, or
+  **Re-apply current chapter** on the Now page). Another scene being pressed is noticed at once.
 
 **The message.** Activity and the Now page say which lights, what happened, and who or what did it:
 
