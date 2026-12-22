@@ -172,6 +172,17 @@ def _tagged(emit: Callable[[dict], Any], storyline: str) -> Callable[[dict], Any
     return lambda message: emit({**message, "storyline": storyline})
 
 
+def _readable_links(scene: dict) -> list[SceneLink]:
+    """The keypad scene links of a stored Cadence Scene. A stored link that cannot be read is left out: it names nothing."""
+    out: list[SceneLink] = []
+    for raw in scene.get("ha_scenes") or []:
+        try:
+            out.append(SceneLink(**raw))
+        except (ValidationError, TypeError):
+            continue
+    return out
+
+
 # Why the hold begun when "run only when occupied" starts on lights that are on is not a change by hand: it is never timed.
 LIGHTS_FOUND_ON = "lights were on when run only when occupied started"
 
@@ -684,7 +695,7 @@ class Engine:
             link.led_entity: scene.get("name") or scene.get("id")
             for sid in storyline_ids(self.store.base)
             for scene in scoped(self.store.base, sid).list(KIND_SCENE)
-            for link in (SceneLink(**raw) for raw in scene.get("ha_scenes") or [])
+            for link in _readable_links(scene)
             if link.led_entity
         }
         for lamp in g.entities:
@@ -706,11 +717,7 @@ class Engine:
         pressed: dict[str, list[dict]] = {}  # keypad scene entity -> the Cadence Scenes whose links press it
         for sid in storyline_ids(self.store.base):
             for scene in scoped(self.store.base, sid).list(KIND_SCENE):
-                for raw in scene.get("ha_scenes") or []:
-                    try:
-                        link = SceneLink(**raw)
-                    except (ValidationError, TypeError):
-                        continue  # a stored link that cannot be read names nothing
+                for link in _readable_links(scene):
                     who = {"scene": scene.get("name") or scene.get("id"), "storyline": self._storyline_title(sid), "own": sid == self.storyline}
                     if who not in pressed.setdefault(link.entity_id, []):
                         pressed[link.entity_id].append(who)

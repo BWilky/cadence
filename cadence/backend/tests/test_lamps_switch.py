@@ -233,3 +233,15 @@ async def test_a_keypad_light_cannot_be_a_lamp(engine, fake_ha):
     engine.store.put("scene", "kp", {"id": "kp", "name": "Day", "ha_scenes": [{"entity_id": "scene.kp_day", "led_entity": "switch.kp_day"}]})
     with pytest.raises(ValueError, match="is the keypad light of Day"):
         engine.save_lamp_group(LampGroup(id="g", name="G", entities=["switch.kp_day"]))
+
+
+async def test_a_stored_link_that_cannot_be_read_does_not_stop_a_group_being_saved(engine, fake_ha):
+    engine.store.put(
+        "scene",
+        "kp",
+        {"id": "kp", "name": "Day", "ha_scenes": [{"led_entity": "switch.no_scene"}, {"entity_id": "scene.kp_day", "led_entity": "switch.kp_day"}]},
+    )
+    engine.save_lamp_group(LampGroup(id="g", name="G", entities=["light.a"]))  # ordinary lamps: saved
+    assert engine.store.get("lamp_group", "g") is not None
+    with pytest.raises(ValueError, match="is the keypad light of Day"):  # the readable link still guards its switch
+        engine.save_lamp_group(LampGroup(id="h", name="H", entities=["switch.kp_day"]))
