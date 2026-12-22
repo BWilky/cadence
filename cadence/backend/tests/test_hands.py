@@ -147,6 +147,12 @@ def test_a_call_to_every_light():
         w.note_call(call(domain, "turn_off", f"none-{domain}", user="u-sam"))
         change(w, clock, 1100.5, DESK, "on", "off")
         assert (judge(w, [DESK], 1101.0, lutron=set()).source, judge(w, [DESK], 1101.0, lutron=set()).by) == ("user", "Sam")
+    # Only homeassistant's turn_on, turn_off and toggle: not a reload or a check of the configuration.
+    for service, source in (("toggle", "home_assistant"), ("turn_on", "home_assistant"), ("reload_all", "wall"), ("check_config", "wall")):
+        w, clock = watch()
+        w.note_call(call("homeassistant", service, f"ha-{service}"))
+        change(w, clock, 1100.5, DESK, "on", "off")
+        assert judge(w, [DESK], 1101.0, lutron=set()).source == source, service
     # (A scene call with no target still reaches nothing: test_a_scene_pressed_through_home_assistant.)
 
 
@@ -157,6 +163,11 @@ def test_a_lutron_scene_fade_call_reaches_the_change():
     change(w, clock, 1100.5, HALL, "on", "off")
     got = judge(w, [HALL], 1101.0, lutron=set())
     assert (got.source, got.by) == ("user", "Sam")
+    # Asking which lights a scene sets changes nothing (another storyline's engine asks on every apply): never a cause.
+    w, clock = watch()
+    w.note_call(call("lutron_scene_fade", "get_scene", "f3", user="u-sam", scene=ALL_OFF))
+    change(w, clock, 1100.5, HALL, "on", "off")
+    assert judge(w, [HALL], 1101.0, lutron=set()).source == "wall"
     # Cadence's own, applying a look: not a cause.
     w, clock = watch()
     w.note_call(call("lutron_scene_fade", "fade_to_scene", "f2", scene=ALL_OFF, duration=60))

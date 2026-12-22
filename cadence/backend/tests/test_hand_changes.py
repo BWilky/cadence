@@ -284,6 +284,8 @@ async def test_a_judging_that_fails_leans_through_home_assistant(engine, fake_ha
         await _judged()
     assert engine.hold.active and engine.hold.reason == LOOK  # the provisional reason stands
     assert _said(engine) == [f"{LOOK}: holding until {_until(engine)}"]
+    detail = next(e for e in engine.store.recent_log() if e["kind"] == "override")["detail"]
+    assert detail["source"] == "home_assistant" and detail["known"] is False
     assert any("broken" in r.getMessage() or (r.exc_info and "broken" in str(r.exc_info[1])) for r in caplog.records)
 
 
@@ -332,3 +334,68 @@ async def test_odd_target_values_are_ignored(engine, fake_ha):
         assert got <= {HALL}
     assert engine._expand_target({"area_id": "hall"}) == {HALL}
     assert engine._expand_target({"label_id": "outside"}) == {PORCH}
+
+
+# ----------------------------------------------------------------------------- a second change while the judging waits
+async def test_a_second_change_after_the_hold_ended_holds_again(engine, fake_ha):
+    await _look_up(engine, fake_ha)
+    await fake_ha.fire(SUNNY_LED, "off")  # the hold begins
+    engine.release_hold("resumed", why="resume")  # Resume, inside the two seconds
+    await fake_ha.fire(EVENING_LED, "on")  # and Evening pressed, still inside them
+    assert engine.hold.active and engine.hold.reason == LOOK  # a hold again, at once, as before
+    await _judged()
+    text = "The scene Evening — Dark was pressed at a wall keypad"
+    assert engine.hold.active and engine.hold.reason == text
+    held = [m for m in _said(engine) if ": holding until" in m]
+    assert held == [f"{text}: holding until {_until(engine)}"]
+    assert engine.hand_change["outcome"] == "hold" and engine.hand_change["text"] == text
+
+
+async def test_carried_on_then_a_holding_chapter_then_a_second_change(engine, fake_ha):
+    await _look_up(engine, fake_ha, "carry_on")
+    await fake_ha.fire(SUNNY_LED, "off")  # carried on: no hold
+    assert not engine.hold.active
+    engine._hold_chapter = engine._hold_chapter.model_copy(update={"on_hand_change": "hold"})  # the tick moved on
+    await fake_ha.fire(EVENING_LED, "on")
+    assert engine.hold.active and engine.hold.reason == LOOK
+    await _judged()
+    text = "The scene Evening — Dark was pressed at a wall keypad"
+    assert engine.hold.reason == text
+    assert _said(engine) == [f"{text}: holding until {_until(engine)}"]
+    assert engine.hand_change["outcome"] == "hold"
+
+
+async def test_a_hold_that_ended_inside_the_wait_is_said_so(engine, fake_ha):
+    await _look_up(engine, fake_ha)
+    before = {"at": "2026-09-22T08:40:00-07:00", "text": "Porch Pendant switched on at a wall control", "outcome": "carry_on"}
+    engine.hand_change = dict(before)
+    await _switch(fake_ha, HALL, "off")
+    await fake_ha.fire(SUNNY_LED, "off")
+    engine.release_hold("resumed", why="resume")
+    await _judged()
+    assert not engine.hold.active
+    assert _said(engine)[-1] == "Hall Pots switched off at a wall control: the hold had already ended"
+    assert engine.hand_change == before  # nothing holds: the latest change kept for the Now page stays as it was
+
+
+async def test_a_stop_inside_the_wait_still_says_the_hold(engine, fake_ha):
+    await _look_up(engine, fake_ha)
+    await _switch(fake_ha, HALL, "off")
+    await fake_ha.fire(SUNNY_LED, "off")
+    until = _until(engine)
+    await engine.stop()
+    assert _said(engine) == [f"{LOOK}: holding until {until}"]
+
+
+async def test_a_failure_while_acting_still_says_the_hold(engine, fake_ha):
+    await _look_up(engine, fake_ha)
+
+    def broken(*args, **kwargs) -> None:
+        raise RuntimeError("broken")
+
+    engine._act_on_hand_change = broken  # type: ignore[method-assign]
+    await _switch(fake_ha, HALL, "off")
+    await fake_ha.fire(SUNNY_LED, "off")
+    await _judged()
+    assert engine.hold.active and engine.hold.reason == LOOK
+    assert _said(engine) == [f"{LOOK}: holding until {_until(engine)}"]

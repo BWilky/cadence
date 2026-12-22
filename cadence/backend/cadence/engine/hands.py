@@ -27,7 +27,9 @@ HAND_EVENTS = ("call_service", "automation_triggered", "script_started")  # the 
 # Calls in these can change a light. A call in the Lutron Scene Fade integration's names its scene in its data, not as a
 # target: any that is not Cadence applying a look reaches the change.
 REACH_DOMAINS = frozenset({"light", "scene", "switch", "button", "homeassistant", "lutron_scene_fade"})
-EVERY_LIGHT_DOMAINS = frozenset({"light", "homeassistant"})  # a call in these with no target at all reaches every light
+# A call with no target at all reaches every light: any in `light`, and these services of `homeassistant`.
+EVERY_LIGHT_SERVICES = frozenset({"turn_on", "turn_off", "toggle"})
+READ_ONLY = frozenset({("lutron_scene_fade", "get_scene")})  # asks, changes nothing (every engine asks on every apply)
 TARGET_KEYS = ("entity_id", "area_id", "device_id", "label_id")
 _UNREAD = (None, "unknown", "unavailable")
 
@@ -244,14 +246,16 @@ class HandWatch:
 
     @staticmethod
     def _reaches(c: _Call, changed: set[str], contexts: set[str], lutron: Callable[[str], bool], expand: Callable[[dict], set[str]]) -> bool:
+        if (c.domain, c.service) in READ_ONLY:
+            return False
         if c.id and c.id in contexts:
             return True  # a changed light carries the call's context: the call changed it
         if c.domain not in REACH_DOMAINS:
             return False
         if c.domain == "lutron_scene_fade":
             return True  # the Lutron system's own fades, named by their scene in the call's data
-        if not c.target:
-            return c.domain in EVERY_LIGHT_DOMAINS  # no target at all: every light
+        if not c.target:  # no target at all: every light, for a light call or homeassistant's turn_on, turn_off, toggle
+            return c.domain == "light" or (c.domain == "homeassistant" and c.service in EVERY_LIGHT_SERVICES)
         named = c.target.get("entity_id")
         if named == "all" or (isinstance(named, list) and "all" in named):
             return True  # every entity: every light, and everything of the Lutron system

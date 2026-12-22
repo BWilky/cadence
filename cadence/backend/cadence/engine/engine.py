@@ -115,6 +115,9 @@ def _same_chapter(seen: Any, running: list | None) -> bool:
     return seen == running
 
 
+HOLDING_MODES = ("hold", "hold_for", "put_back")  # a chapter choice that holds on a change by hand (put_back: for now)
+
+
 def _strings(value: Any) -> set[str]:
     """A target's value as the strings it names: one string, or the strings of a list. Anything else names nothing."""
     if isinstance(value, str):
@@ -311,11 +314,14 @@ class Engine:
         for task in mirroring:
             task.cancel()  # the reconcile at the next start-up catches up
         await asyncio.gather(*mirroring, return_exceptions=True)
-        # A change by hand still being judged keeps the hold it began, with its first reason.
+        # A change by hand still being judged keeps the hold it began, with its first reason, and the hold is said.
         judging = [t for t in (self._hand_task, *self._look_tasks) if t is not None and t.get_loop() is asyncio.get_running_loop()]
         for task in judging:
             task.cancel()
         await asyncio.gather(*judging, return_exceptions=True)
+        pending, self._hand_pending = self._hand_pending, None
+        if pending is not None:  # (a task cancelled before its first step never reaches its own `finally`)
+            self._say_unsaid_hold(pending)
         if self._task:
             self._task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
@@ -1045,19 +1051,33 @@ class Engine:
         pending = self._hand_pending
         if pending is None and self.hold.active:
             return  # a hold already in force stays as it is: a change during it is not judged
-        if pending is None:
-            mode = hand_mode(self._hold_chapter)
-            if mode in ("hold", "hold_for", "put_back"):  # (put_back holds until Cadence can put the lights back)
-                self._begin_hold(self._look_words(), said=False)
+        mode = hand_mode(self._hold_chapter)
+        began = False
+        if mode in HOLDING_MODES and not self.hold.active:
+            # Also for a change while a judging waits, when the hold the first change began has already ended (Resume, a
+            # chapter change, a look applied by hand) or the first change was carried on: every change outside a hold
+            # on a chapter that holds begins one, as it always has.
+            self._begin_hold(self._look_words(), said=False)
+            began = True
+        if pending is not None:
+            if began:
+                pending.update(mode=mode, since=self.hold.since, said=False)  # judged as the hold now in force
+            elif mode == "carry_on" and not self.hold.active:
+                pending.update(mode=mode, since=None)  # the first change's hold has ended, and the chapter carries on
+        else:
             try:
                 loop = asyncio.get_running_loop()
             except RuntimeError:
-                return  # no event loop (never so in a running add-on): the hold stands, with the look's words
+                # No event loop (never so in a running add-on): nothing can be judged; the hold is said as it is.
+                if began:
+                    self._log("warning", "override", f"{self.hold.reason}: {self._holding_words()}")
+                return
             pending = self._hand_pending = {
                 "at": self.hands.clock(),
                 "when": self.now().isoformat(timespec="seconds"),
                 "mode": mode,
-                "since": self.hold.since if self.hold.active else None,
+                "since": self.hold.since if began else None,
+                "said": False,  # the Activity line of the hold it began has been written
                 "pressed": [],
             }
             self._hand_task = loop.create_task(self._judge_hand_change())
@@ -1106,7 +1126,24 @@ class Engine:
         except Exception:  # noqa: BLE001 — a task's failure must not go unseen
             log.exception("a change by hand could not be judged")
         finally:
-            self._hand_pending = None
+            pending, self._hand_pending = self._hand_pending, None
+            if pending is not None:
+                self._say_unsaid_hold(pending)
+
+    def _holds_for(self, pending: dict) -> bool:
+        """Whether the hold in force is the one `pending`'s change began."""
+        return bool(self.hold.active and pending.get("since") and self.hold.since == pending["since"])
+
+    def _say_unsaid_hold(self, pending: dict) -> None:
+        """A hold begun without its Activity line always gets one: when the judging was cancelled (the engine stopping)
+        or failed before it wrote it, the line says the hold with the reason it has."""
+        if pending.get("said") or not self._holds_for(pending):
+            return
+        pending["said"] = True
+        try:
+            self._log("warning", "override", f"{self.hold.reason}: {self._holding_words()}")
+        except Exception:  # noqa: BLE001 — the store may be what failed, or already closed on the way out
+            log.warning("the hold's Activity line could not be written", exc_info=True)
 
     async def _what_changed(self, pending: dict, names: dict[str, str]) -> HandChange:
         """The `HandChange` for `pending`. Fills `names` with the names of the scenes pressed."""
@@ -1151,11 +1188,14 @@ class Engine:
             self._log("info", "override", f"{text}: carrying on", {**detail, "outcome": outcome})
         else:  # hold, hold_for, and (until Cadence can put the lights back) put_back
             outcome = "hold"
-            if self.hold.active and self.hold.since == pending["since"]:
-                self._set_hold_reason(text)
-                self._log("warning", "override", f"{text}: {self._holding_words()}", {**detail, "outcome": outcome})
-            else:  # the hold this change began has already ended (a chapter change in the two seconds)
-                self._log("info", "override", text, {**detail, "outcome": outcome})
+            if not self._holds_for(pending):
+                # The hold this change began has already ended (Resume, a chapter change in the two seconds): said as
+                # such, and the latest change kept for the Now page stays as it was, since nothing holds now.
+                self._log("info", "override", f"{text}: the hold had already ended", {**detail, "outcome": None})
+                return
+            self._set_hold_reason(text)
+            self._log("warning", "override", f"{text}: {self._holding_words()}", {**detail, "outcome": outcome})
+            pending["said"] = True
         self.hand_change = {"at": pending["when"], "text": text, "outcome": outcome}
         self._persist_runtime()
         self._emit_status_soon()
