@@ -49,3 +49,10 @@ async def test_a_template_saved_before_chapters_were_shared_still_runs(engine, s
     assert ("scene", "turn_on", {"entity_id": "scene.day_sunny"}, None) in fake_ha.calls
     assert store.get("template", "standard_day") == template  # starting the engine does not share the chapters
     assert store.list("chapter") == []
+
+
+def test_a_chapter_from_before_the_hand_setting_loads_as_hold():
+    from cadence.models import Chapter, ChapterDef
+
+    assert Chapter(id="a", name="Morning").on_hand_change == "hold"
+    assert ChapterDef(id="a", name="Morning").on_hand_change == "hold"

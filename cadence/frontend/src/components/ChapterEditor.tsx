@@ -1,12 +1,18 @@
 import { mdiArrowDown, mdiArrowUp, mdiClose, mdiLightbulbOnOutline, mdiMotionSensor, mdiMusicNote, mdiPlus, mdiSitemapOutline, mdiSpeakerMultiple, mdiPencil, mdiSwapHorizontal, mdiTimerSandComplete, mdiTune, mdiWeatherPartlyCloudy } from "@mdi/js";
 import { useState } from "react";
 import { slug } from "../api";
-import type { CadenceScene, ChapterDef, ChapterPace, SkyLevel, Variant, VariantCondition } from "../types";
+import type { CadenceScene, ChapterDef, ChapterPace, HandChangeMode, SkyLevel, Variant, VariantCondition } from "../types";
 import { MusicSection, playsLine, setupLine, whenLine } from "./ChapterMusic";
 import { levelName, useSkyConfig, useSkyLevels } from "./SensorRef";
 import { SkyLevelsDialog } from "./SkyLevels";
 import { Btn, Chip, ColorPicker, Confirm, Dialog, DropMenu, EntityPicker, Field, Fold, Icon, IconBtn, NumberInput, Toggle } from "./ui";
 import type { DropItem } from "./ui";
+
+const HAND_HELP: Record<HandChangeMode, string> = {
+  hold: "The change is left alone and Cadence sends nothing until the hold ends.",
+  carry_on: "The change is left alone and Cadence keeps running. The next look or chapter replaces it.",
+  put_back: "After a wall control changes these lights, Cadence puts them back about ten seconds later. A change made from a tablet or Home Assistant is left alone and holds.",
+};
 
 const isDefault = (v: Variant): boolean => Object.values(v.when ?? {}).every((x) => x == null);
 
@@ -79,6 +85,14 @@ export function ChapterEditor({ chapter: c, scenes, onChange }: { chapter: Chapt
         </div>
         <Toggle icon={mdiSwapHorizontal} checked={c.reevaluate} onChange={(v) => onChange({ reevaluate: v })} label="Change look while the chapter runs" help="When the sky, motion or occupancy changes during this chapter, move to the look that matches. Off: the look is chosen once, when the chapter comes on. The music is never changed by this." />
         {c.reevaluate ? <Pace chapter={c} onChange={onChange} /> : null}
+        <Field label="When the lights are changed by hand">
+          <select className="select sm w-56" value={c.on_hand_change ?? "hold"} onChange={(e) => onChange({ on_hand_change: e.target.value as HandChangeMode })}>
+            <option value="hold">Hold</option>
+            <option value="carry_on">Carry on</option>
+            <option value="put_back">Put them back</option>
+          </select>
+        </Field>
+        <p className="help">{HAND_HELP[c.on_hand_change ?? "hold"]}</p>
       </Fold>
 
       <MusicSection chapter={c} onChange={onChange} />

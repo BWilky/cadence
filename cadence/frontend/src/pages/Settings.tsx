@@ -215,6 +215,7 @@ export function SettingsPage({ live, path }: { live: ReturnType<typeof useLive>;
                 </Field>
               ) : null}
             </div>
+            <p className="help">What a change by hand does is chosen on each chapter's page. This sets how long a hold lasts.</p>
             <Toggle
               checked={s.lutron_fade ?? true}
               onChange={(v) => setS({ ...s, lutron_fade: v })}

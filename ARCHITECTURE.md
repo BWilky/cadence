@@ -49,7 +49,7 @@ A building can have more than one **storyline**: parallel days that run side by 
 | Lamp | Any `light.` entity that is not a Lutron zone. | – |
 | Lamp group | A set of lamps with a shared floor, the lowest brightness at which they still work. | `LampGroup` |
 | Lamp scene | A brightness and optional colour per lamp, plus an optional tone for the whole scene. | `LampScene` |
-| Shared chapter | One entry in a storyline's list of chapters: its name, colour, note, variants, fade, motion sensor, sky timing and music. Stored once and used by any number of templates and days; a change to it reaches every one. | `ChapterDef` |
+| Shared chapter | One entry in a storyline's list of chapters: its name, colour, note, variants, fade, motion sensor, sky timing, music and what a change made by hand does (`on_hand_change`: hold, carry on or put back; hold when unset, as every chapter behaved before). Stored once and used by any number of templates and days; a change to it reaches every one. | `ChapterDef` |
 | Chapter | A block of the day: how it starts, an optional hold, a fade time, its music, its variants. On a template or a day it is a use of a shared chapter (`ref`): the place holds how it starts, its hold and whether it is switched on, and the rest comes from the shared chapter. A chapter with no `ref` is written out in full, as every chapter was before 0.20; it still runs. | `Chapter` |
 | Chapter music | What a chapter plays (`plays`) and how the zones are set (`setup`), plus its music choices. | `ChapterMusic` |
 | Music choice | Other music for the days that pass its conditions ("Christmas"). The manual says *condition*. | `MusicChoice` |
@@ -255,6 +255,7 @@ Chapter ──► ref ──► ChapterDef   (the shared chapter: name, looks, f
         ──► hold: ChapterHold
         ──► enabled
         ──► pace: ChapterPace   (its own stay and end-of-chapter quiet time)
+        ──► on_hand_change: hold | carry_on | put_back   (what a change by hand does; `hand_mode(chapter)`; "hold" with no chapter)
         ──► music: ChapterMusic ──► plays, setup: MusicAction[]
                                 ──► choices: MusicChoice[] ──► when: RuleCondition[]
                                                            ──► plays, setup, inherit_plays, inherit_setup

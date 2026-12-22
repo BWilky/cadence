@@ -182,8 +182,11 @@ export interface Chapter {
   motion_hold_minutes: number;
   reevaluate: boolean;
   music: ChapterMusic | null; // always sent, null included: a save without it keeps the stored music
+  on_hand_change: HandChangeMode; // what a change made by hand does while the chapter runs
   pace: ChapterPace | null; // its own times for following the sky; null: the building's. Always sent, as music is
 }
+
+export type HandChangeMode = "hold" | "carry_on" | "put_back";
 
 /** A shared chapter: one entry in the list of chapters (Chapters page). How it starts, its hold and whether it is on
  * belong to each template or day that uses it (`Chapter`). */

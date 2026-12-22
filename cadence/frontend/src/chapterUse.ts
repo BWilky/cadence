@@ -32,6 +32,7 @@ export function blankChapter(id: string, name: string, color: string): ChapterDe
     reevaluate: true,
     music: null,
     pace: null,
+    on_hand_change: "hold",
   };
 }
 

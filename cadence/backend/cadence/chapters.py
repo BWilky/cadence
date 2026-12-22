@@ -27,7 +27,10 @@ from .models import ChapterDef
 
 KIND_CHAPTER = "chapter"
 # What a chapter is wherever it runs (the ChapterDef's fields, but its id).
-SHARED_FIELDS = ("name", "note", "color", "fade_minutes", "variants", "motion_entity", "motion_hold_minutes", "reevaluate", "music", "pace")
+SHARED_FIELDS = (
+    "name", "note", "color", "fade_minutes", "variants", "motion_entity", "motion_hold_minutes", "reevaluate", "music", "pace",
+    "on_hand_change",
+)
 # What a place on a template or a day holds of its own.
 PLACE_FIELDS = ("id", "ref", "enabled", "start", "hold")
 CHAPTER_LISTS = ("chapters", "extra_chapters")  # a template's chapters; a day's own chapters and its legacy extras

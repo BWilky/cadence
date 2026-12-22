@@ -326,6 +326,10 @@ class ChapterPace(BaseModel):
     quiet_end_minutes: float = Field(default=30.0, ge=0)  # no sky step this close to the chapter's end (or within its fade, if longer)
 
 
+# What a change made by hand does while a chapter runs.
+HandChangeMode = Literal["hold", "carry_on", "put_back"]
+
+
 class ChapterDef(BaseModel):
     """A shared chapter: one entry in a storyline's list of chapters, stored once (kind `chapter`) and used by any
     number of templates and days. It holds what a chapter is wherever it runs; how it starts, its hold and whether it
@@ -342,6 +346,7 @@ class ChapterDef(BaseModel):
     reevaluate: bool = True
     music: ChapterMusic | None = None
     pace: ChapterPace | None = None
+    on_hand_change: HandChangeMode = "hold"
 
 
 class Chapter(BaseModel):
@@ -364,6 +369,7 @@ class Chapter(BaseModel):
     reevaluate: bool = True  # switch variant mid-chapter when the sky/motion changes
     music: ChapterMusic | None = None  # runs once when the chapter comes on; its looks carry no music
     pace: ChapterPace | None = None  # its own times for following the sky; None: the building's
+    on_hand_change: HandChangeMode = "hold"  # what a change made by hand does while the chapter runs
 
 
 class TimeoutBand(BaseModel):
@@ -737,6 +743,11 @@ class Settings(BaseModel):
     tick_seconds: int = 15
 
     _v_scan = field_validator("rule_scan_until")(classmethod(lambda cls, v: _check_hhmm(v) or "12:00"))
+
+
+def hand_mode(chapter: Chapter | None) -> HandChangeMode:
+    """What a change made by hand does now: the chapter's choice, or hold when there is no chapter."""
+    return chapter.on_hand_change if chapter is not None else "hold"
 
 
 # ----------------------------------------------------------------------------- runtime views
