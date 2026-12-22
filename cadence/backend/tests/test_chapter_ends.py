@@ -1,0 +1,597 @@
+"""A chapter can end before the next one starts: a fixed end (clock or sun), or an end that waits (asleep, a sensor, the
+chapter's motion going quiet). After an end nothing is current, as before a day's first chapter with nothing carried
+over, until the next chapter starts. A template whose chapters have no ends runs exactly as before."""
+
+from __future__ import annotations
+
+import copy
+from datetime import datetime, timedelta
+
+from cadence.engine import engine as engine_module
+from cadence.engine import hands
+from cadence.engine.engine import KIND_PLAN, KIND_RUNTIME, KIND_TEMPLATE, Engine
+from cadence.models import Chapter, ChapterHold, ChapterStart, DayPlan, Template, Variant, VariantCondition
+from cadence.seed import load_seed
+from cadence.store import Store
+
+from .conftest import FakeHA, make_engine
+from .test_engine import TZ, _configure, _freeze
+from .test_storylines import _storyline
+
+D = "2026-09-22"
+SUNNY = ("scene", "turn_on", {"entity_id": "scene.day_sunny"}, None)
+CLOUDY = ("scene", "turn_on", {"entity_id": "scene.day_cloudy"}, None)
+EVENING = ("scene", "turn_on", {"entity_id": "scene.evening"}, None)
+
+
+def at(h, m=0, day=22):
+    return datetime(2026, 9, day, h, m, tzinfo=TZ)
+
+
+def clock(hhmm: str) -> ChapterStart:
+    return ChapterStart(kind="clock", time=hhmm)
+
+
+def _ch(cid: str, start: ChapterStart, scene: str = "day_sunny", *, end: ChapterStart | None = None, **fields) -> Chapter:
+    variants = fields.pop("variants", None) or [Variant(key="on", label="On", scene_ids=[scene])]
+    return Chapter(id=cid, name=cid.capitalize(), start=start, end=end, variants=variants, **fields)
+
+
+def _template(engine, *chapters: Chapter) -> None:
+    """The day's template (the starter's default, `standard_day`), written out in full."""
+    engine.store.put(KIND_TEMPLATE, "standard_day", Template(id="standard_day", name="Ends", chapters=list(chapters)).model_dump())
+
+
+async def _tick(engine, when: datetime) -> list:
+    """One tick at `when`: the calls it made."""
+    n = len(engine.ha.calls)
+    _freeze(engine, when)
+    await engine.tick()
+    return engine.ha.calls[n:]
+
+
+def _chapter(engine) -> str | None:
+    st = engine.last_status.chapter
+    return st["id"] if st else None
+
+
+def _logged(engine, text: str) -> list[str]:
+    return [e["entry"]["message"] for e in engine.events if e.get("type") == "log" and text in e["entry"]["message"]]
+
+
+def _journal(engine, type_: str) -> list[dict]:
+    return [e for e in engine.journal.events if e["type"] == type_]
+
+
+def _asleep(engine) -> None:
+    s = engine.settings()
+    s.asleep_entity = "binary_sensor.asleep"
+    engine.save_settings(s)
+
+
+# ----------------------------------------------------------------------------------------------- no ends: as before
+
+
+def _fresh(tmp_path, name: str) -> tuple[Engine, FakeHA, Store]:
+    """An engine of its own, on the starter seed, as the `engine` and `fake_ha` fixtures make one."""
+    store = Store(tmp_path / f"{name}.db")
+    load_seed(store, "starter")
+    ha = FakeHA()
+    ha.set("sun.sun", "above_horizon", elevation=30.0)
+    ha.set("sensor.lux", "500", device_class="illuminance")
+    ha.set("binary_sensor.motion", "off", _age_s=3600)
+    for led in ("switch.led_day_sunny", "switch.led_day_cloudy", "switch.led_evening"):
+        ha.set(led, "off")
+    ha.set("binary_sensor.asleep", "off")
+    ha.set("binary_sensor.occ", "off", _age_s=3600)
+    ha.set("binary_sensor.lounge", "off")
+    eng = make_engine(store, ha, tmp_path)
+    _configure(eng, ha)
+    _asleep(eng)
+    return eng, ha, store
+
+
+def _late_day(engine) -> None:
+    """A template with no 00:00 chapter, so yesterday's last chapter is carried over into the morning; with a start that
+    waits on a sensor, one that waits for the building to be asleep, a chapter hold, and looks that follow the sky."""
+    sky = [
+        Variant(key="sunny", label="Sunny", when=VariantCondition(sky=["sunny"]), scene_ids=["day_sunny"]),
+        Variant(key="cloudy", label="Cloudy", scene_ids=["day_cloudy"]),
+    ]
+    _template(
+        engine,
+        _ch("morning", clock("07:00"), variants=sky, fade_minutes=20),
+        _ch("coffee", ChapterStart(kind="sensor", entity_id="binary_sensor.occ", earliest="08:00", latest="09:00"), "day_cloudy"),
+        _ch("evening", clock("18:00"), "evening_dark", hold=ChapterHold(entity_id="binary_sensor.lounge", latest="01:30")),
+        _ch("late", ChapterStart(kind="asleep", earliest="21:00", latest="01:00"), "day_cloudy"),
+    )
+
+
+async def _whole_day(tmp_path, name: str, *, late: bool) -> list:
+    """Tick every 15 minutes from 00:00 to 03:00 the next morning, with a sensor start, a manual hold, a restart, a sky
+    change, a chapter hold and the building falling asleep on the way. What each tick leaves: the calls it made,
+    `applied`, the status's chapter, next chapter, carry-over and hold, the journal and the saved runtime record."""
+    hands.forget_own()
+    eng, ha, store = _fresh(tmp_path, name)
+    if late:
+        _late_day(eng)
+    out = []
+    when = at(0, 0)
+    while when <= at(3, 0, day=23):
+        hhmm = when.strftime("%d %H:%M")
+        if hhmm == "22 08:30":
+            ha.set("binary_sensor.occ", "on")
+        elif hhmm == "22 09:30":
+            _freeze(eng, when)
+            eng._begin_hold("The lights were changed by hand")
+        elif hhmm == "22 12:00":  # a restart
+            await eng.stop()
+            eng = make_engine(store, ha, tmp_path)
+        elif hhmm == "22 14:00":
+            ha.set("sensor.lux", "100", device_class="illuminance")
+        elif hhmm == "22 20:00":
+            ha.set("binary_sensor.lounge", "on")
+        elif hhmm == "22 22:00":
+            ha.set("binary_sensor.asleep", "on")
+        elif hhmm == "22 23:30":
+            ha.set("binary_sensor.lounge", "off")
+        calls = await _tick(eng, when)
+        st = eng.last_status
+        out.append(
+            (
+                when.isoformat(),
+                calls,
+                copy.deepcopy(eng.applied),
+                st.chapter,
+                st.next_chapter,
+                st.carry_over.model_dump() if st.carry_over else None,
+                st.hold.model_dump(),
+                [r.model_dump() for r in st.timeline],
+                eng.journal.dump(),
+                store.get(KIND_RUNTIME, "state"),
+            )
+        )
+        when += timedelta(minutes=15)
+    await eng.stop()
+    return out
+
+
+async def test_a_template_with_no_ends_runs_a_whole_day_as_before(tmp_path, monkeypatch):
+    entered = []
+    step = Engine._chapter_ends
+
+    def counted(self, *args, **kwargs):
+        entered.append(args)
+        return step(self, *args, **kwargs)
+
+    monkeypatch.setattr(Engine, "_chapter_ends", counted)
+    for late in (False, True):  # the starter day, with its 00:00 chapter; a day carried over from yesterday
+        with monkeypatch.context() as off:
+            off.setattr(engine_module, "has_ends", lambda rows: False)  # the tick's new step forced off
+            before = await _whole_day(tmp_path, f"off{late}", late=late)
+        now = await _whole_day(tmp_path, f"on{late}", late=late)
+        assert now == before
+        assert any(calls for _, calls, *_ in now)  # (a day that sent something)
+        if late:  # (yesterday's last chapter carried into the morning, and today's into the next)
+            assert all(carry for *_, carry, _, _, _, _ in now[:4]) and now[-1][3]["id"] == "late" and now[-1][5]
+        assert all("ended" not in saved for *_, saved in now)  # the record is the one 0.22.0 saved
+    assert entered == []  # no chapter has an end: the step is never entered
+
+
+# ----------------------------------------------------------------------------------------------- fixed ends
+
+
+async def test_a_clock_end_leaves_nothing_current(engine, fake_ha):
+    _configure(engine, fake_ha)
+    fake_ha.lutron_scenes = {"scene.day_cloudy": ["light.bar"]}
+    _template(engine, _ch("day", clock("08:00"), end=clock("12:00")), _ch("evening", clock("18:00"), "day_cloudy", fade_minutes=10))
+    assert SUNNY in await _tick(engine, at(11, 0))
+    assert _chapter(engine) == "day"
+    assert await _tick(engine, at(12, 5)) == []  # nothing sent at the end
+    assert engine.last_status.chapter is None and engine.last_status.variant is None
+    assert engine.last_status.next_chapter["id"] == "evening"
+    assert engine.applied["chapter_id"] == "day"  # the building stays as the chapter left it
+    assert _logged(engine, "'Day' ended")
+    assert not engine.lamps.running
+    # The next chapter starts on time, as a chapter change: its look, over its own fade.
+    calls = await _tick(engine, at(18, 0))
+    assert ("lutron_scene_fade", "fade_to_scene", None, {"scene": "scene.day_cloudy", "duration": 600}) in calls
+    assert _chapter(engine) == "evening" and engine.applied["chapter_id"] == "evening"
+    assert [e["id"] for e in _journal(engine, "chapter")][-1] == "evening"
+
+
+async def test_the_look_is_not_sent_again_after_the_end(engine, fake_ha):
+    _configure(engine, fake_ha)
+    sky = [
+        Variant(key="sunny", label="Sunny", when=VariantCondition(sky=["sunny"]), scene_ids=["day_sunny"]),
+        Variant(key="cloudy", label="Cloudy", scene_ids=["day_cloudy"]),
+    ]
+    _template(engine, _ch("day", clock("08:00"), end=clock("12:00"), variants=sky), _ch("evening", clock("18:00"), "evening_dark"))
+    s = engine.settings()
+    s.sky.smooth_minutes = 0
+    s.sky.min_stay_minutes = 0
+    engine.save_settings(s)
+    assert SUNNY in await _tick(engine, at(11, 0))
+    applied = copy.deepcopy(engine.applied)
+    await _tick(engine, at(12, 5))
+    fake_ha.set("sensor.lux", "100", device_class="illuminance")  # the look would change, were the chapter running
+    fake_ha.set("binary_sensor.motion", "on")
+    for when in (at(12, 20), at(13, 0), at(15, 0), at(17, 59)):
+        assert await _tick(engine, when) == []
+        assert engine.last_status.chapter is None
+    assert engine.applied == applied
+
+
+async def test_a_start_beats_an_end(engine, fake_ha):
+    _configure(engine, fake_ha)
+    _template(engine, _ch("day", clock("08:00"), end=clock("14:00")), _ch("lunch", clock("12:00"), "day_cloudy"))
+    await _tick(engine, at(9, 0))
+    assert CLOUDY in await _tick(engine, at(12, 0))
+    assert _chapter(engine) == "lunch"
+    assert await _tick(engine, at(14, 5)) == []
+    assert _chapter(engine) == "lunch"  # the day's end was never used
+
+
+async def test_a_waiting_end_is_not_armed_once_the_next_chapter_starts(engine, fake_ha):
+    _configure(engine, fake_ha)
+    fake_ha.set("binary_sensor.door", "on")
+    door = ChapterStart(kind="sensor", entity_id="binary_sensor.door", to_state="off")
+    _template(engine, _ch("day", clock("08:00"), end=door), _ch("lunch", clock("12:00"), "day_cloudy"))
+    await _tick(engine, at(9, 0))
+    await _tick(engine, at(12, 5))
+    fake_ha.set("binary_sensor.door", "off")
+    assert await _tick(engine, at(12, 10)) == []
+    assert _chapter(engine) == "lunch"
+    assert engine.ended == {}
+    day = next(r for r in engine.last_status.timeline if r.chapter_id == "day")
+    assert day.end is None and day.end_pending  # it never came
+
+
+# ----------------------------------------------------------------------------------------------- waiting ends
+
+
+async def test_an_asleep_end_fires_when_the_building_is_asleep(engine, fake_ha):
+    _configure(engine, fake_ha)
+    _asleep(engine)
+    fake_ha.set("binary_sensor.asleep", "on")  # asleep already, before the end is armed
+    asleep = ChapterStart(kind="asleep", earliest="21:00", latest="01:00")
+    _template(engine, _ch("morning", clock("07:00"), "day_cloudy"), _ch("evening", clock("18:00"), end=asleep))
+    assert SUNNY in await _tick(engine, at(18, 0))
+    await _tick(engine, at(20, 55))
+    assert _chapter(engine) == "evening"  # not before its earliest
+    assert engine.ended == {}
+    assert await _tick(engine, at(21, 5)) == []
+    assert engine.last_status.chapter is None
+    assert engine.ended == {f"{D}|evening": at(21, 5).isoformat()}
+    assert _logged(engine, "'Evening' ended by asleep")
+
+
+async def test_a_waiting_end_fires_at_its_latest(engine, fake_ha):
+    _configure(engine, fake_ha)
+    fake_ha.set("binary_sensor.door", "on")
+    door = ChapterStart(kind="sensor", entity_id="binary_sensor.door", to_state="off", earliest="21:00", latest="23:00")
+    _template(engine, _ch("morning", clock("07:00"), "day_cloudy"), _ch("evening", clock("18:00"), end=door))
+    await _tick(engine, at(22, 59))
+    assert _chapter(engine) == "evening"
+    assert await _tick(engine, at(23, 5)) == []
+    assert engine.last_status.chapter is None
+    assert engine.ended == {f"{D}|evening": at(23, 0).isoformat()}  # the hard end, not the tick that saw it
+    assert _logged(engine, "(hard end reached)")
+
+
+async def test_a_sensor_end_wakes_the_tick(engine, fake_ha):
+    _configure(engine, fake_ha)
+    fake_ha.set("binary_sensor.door", "on")
+    door = ChapterStart(kind="sensor", entity_id="binary_sensor.door", to_state="off")
+    _template(engine, _ch("morning", clock("07:00"), "day_cloudy"), _ch("evening", clock("18:00"), end=door))
+    await _tick(engine, at(21, 30))
+    _freeze(engine, at(21, 31))
+    engine._wake.clear()
+    await fake_ha.fire("binary_sensor.door", "off")
+    assert engine._wake.is_set()  # the next tick comes now, not in 15 seconds
+    await engine.tick()
+    assert engine.last_status.chapter is None
+    assert engine.ended == {f"{D}|evening": at(21, 31).isoformat()}
+
+
+async def test_a_sensor_that_cannot_be_read_ends_nothing(engine, fake_ha):
+    _configure(engine, fake_ha)
+    door = ChapterStart(kind="sensor", entity_id="binary_sensor.door", to_state="off")
+    _template(engine, _ch("morning", clock("07:00"), "day_cloudy"), _ch("evening", clock("18:00"), end=door))
+    fake_ha.set("binary_sensor.door", "unavailable")
+    await _tick(engine, at(21, 30))
+    assert _chapter(engine) == "evening" and engine.ended == {}
+
+
+async def test_a_motion_end_fires_when_the_chapters_motion_goes_quiet(engine, fake_ha):
+    _configure(engine, fake_ha)
+    fake_ha.set("binary_sensor.hall", "on")
+    quiet = ChapterStart(kind="motion")  # no earliest: armed from the chapter's start
+    hall = _ch("hall", clock("08:00"), end=quiet, motion_entity="binary_sensor.hall", motion_hold_minutes=0)
+    _template(engine, hall, _ch("evening", clock("18:00")))
+    await _tick(engine, at(8, 0))
+    await _tick(engine, at(9, 0))
+    assert _chapter(engine) == "hall"  # motion seen: it runs on
+    fake_ha.set("binary_sensor.hall", "off")
+    await _tick(engine, at(9, 15))
+    assert engine.last_status.chapter is None
+    assert engine.ended == {f"{D}|hall": at(9, 15).isoformat()}
+
+
+async def test_a_motion_end_waits_while_motion_cannot_be_read(engine, fake_ha):
+    _configure(engine, fake_ha)
+    quiet = ChapterStart(kind="motion")
+    hall = _ch("hall", clock("08:00"), end=quiet, motion_entity="binary_sensor.hall", motion_hold_minutes=0)
+    _template(engine, hall, _ch("evening", clock("18:00")))
+    await _tick(engine, at(9, 0))  # binary_sensor.hall is not known to Home Assistant
+    assert _chapter(engine) == "hall" and engine.ended == {}
+
+
+async def test_a_waiting_end_with_no_earliest_can_end_its_chapter_as_it_starts(engine, fake_ha):
+    """Armed from the chapter's start: when its condition already holds then, the chapter ends at once and its look is
+    never sent (the reading that sends less)."""
+    _configure(engine, fake_ha)
+    fake_ha.set("binary_sensor.door", "off")
+    door = ChapterStart(kind="sensor", entity_id="binary_sensor.door", to_state="off")
+    _template(engine, _ch("morning", clock("07:00"), "day_cloudy"), _ch("evening", clock("18:00"), "evening_dark", end=door))
+    await _tick(engine, at(17, 0))
+    assert EVENING not in await _tick(engine, at(18, 0))
+    assert engine.last_status.chapter is None
+
+
+async def test_an_end_that_fired_survives_a_restart(engine, fake_ha, store, tmp_path):
+    _configure(engine, fake_ha)
+    fake_ha.set("binary_sensor.door", "on")
+    door = ChapterStart(kind="sensor", entity_id="binary_sensor.door", to_state="off")
+    motion = [
+        Variant(key="motion", label="Motion", when=VariantCondition(motion=True), scene_ids=["day_cloudy"]),
+        Variant(key="quiet", label="Quiet", scene_ids=["day_sunny"]),
+    ]
+    _template(engine, _ch("day", clock("08:00"), end=door, variants=motion), _ch("evening", clock("18:00"), "evening_dark"))
+    assert SUNNY in await _tick(engine, at(9, 0))
+    fake_ha.set("binary_sensor.door", "off")
+    await _tick(engine, at(10, 0))
+    assert engine.last_status.chapter is None
+    assert store.get(KIND_RUNTIME, "state")["ended"] == {f"{D}|day": at(10, 0).isoformat()}
+    # The door is open again, and someone walks by: were the end forgotten, Day would be back with its motion look.
+    fake_ha.set("binary_sensor.door", "on")
+    fake_ha.set("binary_sensor.motion", "on")
+    await engine.stop()
+    again = make_engine(store, fake_ha, tmp_path)
+    assert await _tick(again, at(10, 15)) == []
+    assert again.last_status.chapter is None
+    day = next(r for r in again.last_status.timeline if r.chapter_id == "day")
+    assert day.end == at(10, 0).isoformat() and not day.end_pending
+
+
+async def test_ended_is_kept_for_today_and_yesterday_only(engine, fake_ha):
+    _configure(engine, fake_ha)
+    fake_ha.set("binary_sensor.door", "off")
+    engine.ended = {"2026-09-20|day": at(10, 0, day=20).isoformat(), "2026-09-21|day": at(10, 0, day=21).isoformat()}
+    door = ChapterStart(kind="sensor", entity_id="binary_sensor.door", to_state="off", earliest="09:00")
+    _template(engine, _ch("day", clock("08:00"), end=door), _ch("evening", clock("18:00"), "evening_dark"))
+    await _tick(engine, at(9, 30))
+    assert engine.ended == {"2026-09-21|day": at(10, 0, day=21).isoformat(), f"{D}|day": at(9, 30).isoformat()}
+
+
+# ----------------------------------------------------------------------------------------------- after midnight
+
+
+def _late_end(engine, end: ChapterStart) -> None:
+    """No 00:00 chapter: yesterday's 23:30 chapter is carried into the morning, until 07:00 or its end."""
+    _template(engine, _ch("morning", clock("07:00"), "day_cloudy"), _ch("late", clock("23:30"), "evening_dark", end=end))
+
+
+async def test_yesterdays_chapter_ends_after_midnight(engine, fake_ha):
+    _configure(engine, fake_ha)
+    _late_end(engine, clock("02:00"))
+    assert EVENING in await _tick(engine, at(23, 45))
+    assert await _tick(engine, at(1, 0, day=23)) == []
+    assert _chapter(engine) == "late"  # carried over from yesterday
+    assert engine.last_status.carry_over.until == at(2, 0, day=23).isoformat()  # until its end, not the first chapter
+    assert await _tick(engine, at(2, 5, day=23)) == []
+    assert engine.last_status.chapter is None
+    assert CLOUDY in await _tick(engine, at(7, 0, day=23))
+    assert _chapter(engine) == "morning"
+
+
+async def test_a_carry_over_that_ended_last_night_is_none(engine, fake_ha):
+    _configure(engine, fake_ha)
+    _late_end(engine, clock("23:50"))
+    await _tick(engine, at(23, 45))
+    await _tick(engine, at(23, 55))
+    assert engine.last_status.chapter is None
+    assert await _tick(engine, at(1, 0, day=23)) == []
+    assert engine.last_status.chapter is None and engine.last_status.carry_over is None
+
+
+async def test_yesterdays_waiting_end_is_remembered_under_yesterday(engine, fake_ha, store, tmp_path):
+    _configure(engine, fake_ha)
+    fake_ha.set("binary_sensor.door", "on")
+    _late_end(engine, ChapterStart(kind="sensor", entity_id="binary_sensor.door", to_state="off"))
+    await _tick(engine, at(23, 45))
+    await _tick(engine, at(0, 30, day=23))
+    assert _chapter(engine) == "late"
+    fake_ha.set("binary_sensor.door", "off")
+    assert await _tick(engine, at(1, 0, day=23)) == []
+    assert engine.last_status.chapter is None
+    assert engine.ended == {f"{D}|late": at(1, 0, day=23).isoformat()}  # the chapter's own day
+    fake_ha.set("binary_sensor.door", "on")
+    await engine.stop()
+    again = make_engine(store, fake_ha, tmp_path)
+    assert await _tick(again, at(1, 15, day=23)) == []
+    assert again.last_status.chapter is None
+
+
+# ----------------------------------------------------------------------------------------------- holds
+
+
+async def test_an_end_releases_a_manual_hold(engine, fake_ha):
+    _configure(engine, fake_ha)
+    _template(engine, _ch("day", clock("08:00"), end=clock("12:00")), _ch("evening", clock("18:00"), "evening_dark"))
+    await _tick(engine, at(9, 0))
+    _freeze(engine, at(9, 30))
+    engine._begin_hold("The lights were changed by hand")
+    await _tick(engine, at(11, 0))
+    assert engine.hold.active
+    assert await _tick(engine, at(12, 5)) == []
+    assert not engine.hold.active
+    assert _logged(engine, "Manual hold released at chapter change")
+    assert [e["why"] for e in _journal(engine, "hold_released")] == ["chapter"]
+
+
+async def test_a_hold_begun_after_the_end_lasts_until_the_next_chapter(engine, fake_ha):
+    """Nothing is current after the end, as before a day's first chapter: a hold begun then is released by the next
+    chapter, as it would be there."""
+    _configure(engine, fake_ha)
+    _template(engine, _ch("day", clock("08:00"), end=clock("12:00")), _ch("evening", clock("18:00"), "evening_dark"))
+    await _tick(engine, at(9, 0))
+    await _tick(engine, at(12, 5))
+    _freeze(engine, at(13, 0))
+    engine._begin_hold("The lights were changed by hand")
+    await _tick(engine, at(13, 15))
+    assert engine.hold.active
+    assert EVENING in await _tick(engine, at(18, 0))
+    assert not engine.hold.active
+
+
+async def test_an_end_ends_the_chapters_own_hold(engine, fake_ha):
+    _configure(engine, fake_ha)
+    fake_ha.set("binary_sensor.lounge", "on")
+    hold = ChapterHold(entity_id="binary_sensor.lounge", latest="01:30")
+    _template(
+        engine,
+        _ch("morning", clock("07:00"), "day_sunny"),
+        _ch("late", clock("20:00"), "evening_dark", hold=hold, end=clock("23:00")),
+        _ch("wind", clock("22:00"), "day_cloudy"),
+    )
+    await _tick(engine, at(22, 30))
+    assert _chapter(engine) == "late" and engine.last_status.chapter_hold  # Wind down waits on the lounge
+    calls = await _tick(engine, at(23, 5))
+    assert _chapter(engine) == "wind"
+    assert engine.last_status.chapter["start"] == at(23, 0).isoformat()  # it starts at the end
+    assert CLOUDY in calls
+    assert engine.last_status.chapter_hold is None
+    assert [e["why"] for e in _journal(engine, "chapter_hold_released")] == ["hard_end"]
+
+
+async def test_a_waiting_end_ends_the_chapters_own_hold_with_no_gap(engine, fake_ha):
+    _configure(engine, fake_ha)
+    fake_ha.set("binary_sensor.lounge", "on")
+    fake_ha.set("binary_sensor.door", "on")
+    hold = ChapterHold(entity_id="binary_sensor.lounge", latest="01:30")
+    door = ChapterStart(kind="sensor", entity_id="binary_sensor.door", to_state="off")
+    _template(
+        engine,
+        _ch("morning", clock("07:00"), "day_sunny"),
+        _ch("late", clock("20:00"), "evening_dark", hold=hold, end=door),
+        _ch("wind", clock("22:00"), "day_cloudy"),
+    )
+    await _tick(engine, at(22, 30))
+    assert _chapter(engine) == "late"
+    fake_ha.set("binary_sensor.door", "off")
+    engine._wake.clear()
+    await _tick(engine, at(22, 40))
+    assert _chapter(engine) == "late"  # never nothing in between
+    assert engine.ended == {f"{D}|late": at(22, 40).isoformat()}
+    assert engine._wake.is_set()  # the next tick comes at once
+    assert CLOUDY in await _tick(engine, at(22, 40))
+    assert _chapter(engine) == "wind" and engine.last_status.chapter["start"] == at(22, 40).isoformat()
+
+
+# ----------------------------------------------------------------------------------------------- elsewhere
+
+
+async def test_a_day_with_its_own_chapters_can_end_them(engine, fake_ha):
+    _configure(engine, fake_ha)
+    own = [_ch("own_day", clock("08:00"), end=clock("10:00")), _ch("own_evening", clock("18:00"), "evening_dark")]
+    engine.store.put(KIND_PLAN, D, DayPlan(date=D, chapters=own).model_dump())
+    assert SUNNY in await _tick(engine, at(9, 0))
+    assert _chapter(engine) == "own_day"
+    assert await _tick(engine, at(10, 5)) == []
+    assert engine.last_status.chapter is None
+    assert EVENING in await _tick(engine, at(18, 0))
+
+
+async def test_the_timeline_rows_carry_their_ends(engine, fake_ha):
+    _configure(engine, fake_ha)
+    fake_ha.set("binary_sensor.door", "on")
+    door = ChapterStart(kind="sensor", entity_id="binary_sensor.door", to_state="off", earliest="21:00", latest="23:00")
+    _template(engine, _ch("day", clock("08:00"), end=clock("12:00")), _ch("evening", clock("18:00"), "evening_dark", end=door))
+    await _tick(engine, at(19, 0))
+    rows = {r.chapter_id: r for r in engine.last_status.timeline}
+    assert (rows["day"].end, rows["day"].end_pending, rows["day"].end_latest, rows["day"].end_kind) == (at(12, 0).isoformat(), False, None, "clock")
+    ev = rows["evening"]
+    assert (ev.end, ev.end_pending, ev.end_latest, ev.end_kind) == (None, True, at(23, 0).isoformat(), "sensor")
+    fake_ha.set("binary_sensor.door", "off")
+    await _tick(engine, at(21, 30))
+    ev = next(r for r in engine.last_status.timeline if r.chapter_id == "evening")
+    assert (ev.end, ev.end_pending, ev.end_latest, ev.end_kind) == (at(21, 30).isoformat(), False, at(23, 0).isoformat(), "sensor")
+
+
+async def test_an_end_is_the_storylines_own(engine, store, fake_ha, tmp_path):
+    """Two storylines, each with a chapter `night`: the main one's ends on the door, the other's has no end."""
+    _configure(engine, fake_ha)
+    fake_ha.set("binary_sensor.door", "on")
+    door = ChapterStart(kind="sensor", entity_id="binary_sensor.door", to_state="off")
+    _template(engine, _ch("night", clock("00:00"), end=door), _ch("evening", clock("18:00"), "evening_dark"))
+    ext = _storyline(store, fake_ha, tmp_path)
+    for eng in (engine, ext):
+        await _tick(eng, at(9, 0))
+    fake_ha.set("binary_sensor.door", "off")
+    for eng in (engine, ext):
+        await _tick(eng, at(9, 15))
+    assert engine.last_status.chapter is None and engine.ended == {f"{D}|night": at(9, 15).isoformat()}
+    assert _chapter(ext) == "night" and ext.ended == {}
+    assert "ended" not in ext.store.get(KIND_RUNTIME, "state")
+    await ext.stop()
+    ext = _storyline(store, fake_ha, tmp_path)  # a restart of the other storyline
+    await _tick(ext, at(9, 30))
+    assert _chapter(ext) == "night"
+
+
+async def test_yesterdays_end_counts_when_today_has_none(engine, fake_ha):
+    _configure(engine, fake_ha)
+    _late_end(engine, clock("00:30"))
+    tomorrow = "2026-09-23"
+    engine.store.put(KIND_PLAN, tomorrow, DayPlan(date=tomorrow, chapters=[_ch("own_morning", clock("07:00"), "day_cloudy")]).model_dump())
+    await _tick(engine, at(23, 45))
+    assert await _tick(engine, at(1, 0, day=23)) == []
+    assert engine.last_status.chapter is None
+
+
+async def test_an_earliest_at_or_before_the_chapter_is_the_next_morning(engine, fake_ha):
+    _configure(engine, fake_ha)
+    _asleep(engine)
+    fake_ha.set("binary_sensor.asleep", "on")
+    _late_end(engine, ChapterStart(kind="asleep", earliest="01:00"))
+    await _tick(engine, at(23, 45))
+    await _tick(engine, at(0, 30, day=23))
+    assert _chapter(engine) == "late"
+    await _tick(engine, at(1, 5, day=23))
+    assert engine.last_status.chapter is None
+    assert engine.ended == {f"{D}|late": at(1, 5, day=23).isoformat()}
+
+
+async def test_a_hard_end_passed_before_a_late_start_ends_it_as_it_starts(engine, fake_ha):
+    _configure(engine, fake_ha)
+    _asleep(engine)
+    fake_ha.set("binary_sensor.door", "on")
+    late = ChapterStart(kind="asleep", earliest="21:00", latest="23:30")
+    door = ChapterStart(kind="sensor", entity_id="binary_sensor.door", to_state="off", latest="22:00")
+    _template(engine, _ch("morning", clock("07:00"), "day_cloudy"), _ch("late", late, "evening_dark", end=door))
+    await _tick(engine, at(23, 35))
+    assert engine.last_status.chapter is None
+    assert engine.ended == {f"{D}|late": at(23, 30).isoformat()}  # not before it began
+
+
+async def test_an_end_keeps_a_hold_before_home_assistant_has_said_where_the_building_is(engine, fake_ha):
+    """On a first start the clock is UTC until Home Assistant connects: a chapter boundary releases no hold then."""
+    _configure(engine, fake_ha)
+    _template(engine, _ch("day", clock("08:00"), end=clock("12:00")), _ch("evening", clock("18:00"), "evening_dark"))
+    await _tick(engine, at(9, 0))
+    _freeze(engine, at(9, 30))
+    engine._begin_hold("The lights were changed by hand")
+    engine._place = None
+    await _tick(engine, at(12, 5))
+    assert engine.last_status.chapter is None and engine.hold.active
