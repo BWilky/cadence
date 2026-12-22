@@ -85,7 +85,7 @@ export function TemplateSlate(props: { template: Template; picked: string | null
               </div>
             ))}
           </div>
-          <DayColumn view={view} currentId={props.picked} onChapter={(c) => props.onPick(c.chapter_id)} onContext={props.onContext} onMoveStart={(c, minute) => props.onMove(c.chapter_id, minute)} emptyText="No chapters yet" hourH={HOUR_H} />
+          <DayColumn view={view} currentId={props.picked} onChapter={(c) => props.onPick(c.chapter_id)} onContext={props.onContext} onMoveStart={(c, minute) => props.onMove(c.chapter_id, minute)} emptyText={preview ? "No chapters yet" : undefined} hourH={HOUR_H} keyboard />
         </div>
       )}
       {off.length ? (

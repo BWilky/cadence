@@ -16,13 +16,6 @@ import type { DropItem } from "./ui";
 const NARROW = "(max-width: 900px)"; // the panel sits below the slate, out of sight
 const ADD_AT = "12:00"; // the start a chapter added from the button gets
 
-/** An id for a new use that none of `chapters` has. */
-function placeId(chapters: Chapter[]): string {
-  let n = Date.now();
-  while (chapters.some((c) => c.id === "ch_" + n.toString(36))) n += 1;
-  return "ch_" + n.toString(36);
-}
-
 /**
  * A template's page: its name, description and colour, "Run only when occupied", then the day as a slate with the
  * picked chapter's panel beside it (below it on a narrow screen), and the save bar. `templates` is every stored
@@ -94,7 +87,9 @@ export function TemplateEditor(props: { template: Template; templates: Template[
 
   // Every change to the chapters goes through the latest draft: "New chapter…" adds its use after a request.
   const setChapter = (id: string, patch: Partial<Chapter>) => setT((cur) => ({ ...cur, chapters: cur.chapters.map((c) => (c.id === id ? { ...c, ...patch } : c)) }));
-  const moveStart = (id: string, minute: number) => setT((cur) => ({ ...cur, chapters: cur.chapters.map((c) => (c.id === id ? { ...c, start: { ...c.start, kind: "clock", time: hhmm(minute) } } : c)) }));
+  // Only a clock start is dragged; the drawing can be a moment behind the draft, so the draft's start is checked again.
+  const moveStart = (id: string, minute: number) =>
+    setT((cur) => ({ ...cur, chapters: cur.chapters.map((c) => (c.id === id && c.start.kind === "clock" ? { ...c, start: { ...c.start, time: hhmm(minute) } } : c)) }));
   const removePlace = (id: string) => {
     setT((cur) => ({ ...cur, chapters: cur.chapters.filter((c) => c.id !== id) }));
     setPicked(null);
@@ -106,11 +101,24 @@ export function TemplateEditor(props: { template: Template; templates: Template[
   };
   // A use of a shared chapter at a clock time, added at the end: its own place, with the chapter's fields alongside so
   // the slate's panel shows it before the save.
+  // The id is chosen against the chapters as they are when the update applies ("New chapter…" adds after a request);
+  // `from` makes it the same however often React runs the update. The effect below picks it once it is drawn.
+  const added = useRef<string | null>(null);
   const addPlace = (def: ChapterDef, at: string) => {
-    const id = placeId(t.chapters);
-    setT((cur) => ({ ...cur, chapters: [...cur.chapters, { ...useOf(def), id, enabled: true, start: { ...defaultStart("clock"), time: at } }] }));
-    show(id);
+    const from = Date.now();
+    setT((cur) => {
+      const id = freshId(cur.chapters, from);
+      added.current = id;
+      return { ...cur, chapters: [...cur.chapters, { ...useOf(def), id, enabled: true, start: { ...defaultStart("clock"), time: at } }] };
+    });
   };
+  useEffect(() => {
+    const id = added.current;
+    if (!id) return;
+    added.current = null;
+    show(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [t.chapters]);
   // "New chapter…": a shared chapter made and saved at once (as on the Chapters page), then used here.
   const createChapter = async (name: string, at: string) => {
     // The list here may be stale and a PUT overwrites: choose the id against what is stored now.

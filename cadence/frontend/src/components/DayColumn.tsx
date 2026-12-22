@@ -20,6 +20,9 @@ export function DayColumn(props: {
   className?: string;
   playhead?: boolean; // false = the parent draws one line across every column
   hourH?: number; // px per hour the parent sizes the column with (default 44)
+  // Each block drawn is a button for the keyboard too: a tab stop, its name and start read out, Enter or Space opens it
+  // (`onChapter`). The template slate sets it; the Planner does not, so its week keeps the tab order it has.
+  keyboard?: boolean;
   // A day that just follows its template sits behind a translucent sheet: its chapters are faint and
   // not clickable until the sheet (or the day's label) is double-clicked / double-tapped (`onToggle`).
   // A single click on the sheet opens the day (`onOpen`). Days with their own chapters never get one.
@@ -184,7 +187,7 @@ export function DayColumn(props: {
         const end = co.until ? minutesOfDay(co.until) : firstStart;
         if (end <= 0) return null;
         return (
-          <div className={"block ghost " + (co.chapter_id === props.currentId ? "current" : "")} style={{ top: 0, height: `calc(${pct(end)}% - 3px)`, ...chapterVars(co.color) }} title={`${co.name} — carried over from the previous day`}>
+          <div className={"block ghost " + (co.chapter_id === props.currentId ? "current" : "")} style={{ top: 0, height: `calc(${pct(end)}% - 3px)`, ...chapterVars(co.color) }} title={co.chapter_id ? `${co.name} — carried over from the previous day` : co.name}>
             <div className="n">↑ {co.name}</div>
           </div>
         );
@@ -217,6 +220,18 @@ export function DayColumn(props: {
             title={`${c.name} — ${startText}${holdText}${c.note ? "\n" + c.note : ""}`}
             onClick={() => !justToggled() && props.onChapter?.(c)}
             onContextMenu={(ev) => ctxFromEvent(ev, c)}
+            {...(props.keyboard
+              ? {
+                  role: "button",
+                  tabIndex: 0,
+                  "aria-label": `${c.name}, ${timeText}`,
+                  onKeyDown: (ev: React.KeyboardEvent) => {
+                    if (ev.target !== ev.currentTarget || (ev.key !== "Enter" && ev.key !== " ")) return;
+                    ev.preventDefault(); // Space would scroll the page
+                    props.onChapter?.(c);
+                  },
+                }
+              : {})}
           >
             {spanEnd !== null && spanEnd > s ? <div className="span" style={{ height: (spanEnd - s) * ppm }} title={`Starts between ${hhmm(s)} and ${fmtTime(c.latest)}, when its condition comes`} /> : null}
             {props.onMoveStart && c.kind === "clock" ? (

@@ -2398,6 +2398,9 @@ label.row.toggle-row {
 .daycol .block.current {
   box-shadow: inset 0 0 0 2px var(--accent);
 }
+.daycol .block:focus-visible {
+  z-index: 3; /* the ring stays clear of the blocks around it */
+}
 /* a chapter that waits for its condition: the stretch it may start in, hatched inside the top of its block */
 .daycol .block .span {
   position: absolute;
@@ -2444,6 +2447,7 @@ label.row.toggle-row {
 }
 .daycol .block .grip {
   position: absolute;
+  z-index: 1; /* over the name row, which sits over a waiting chapter's band */
   left: 0;
   right: 0;
   top: 0;
