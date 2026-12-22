@@ -752,8 +752,10 @@ script:
 ```
 
 Use the entity ids your keypad scene and lamp scene have in Home Assistant. With the off LED lit and
-the lamps off, the building is dark (see above). On a day that does not run only when occupied, the
-keypad scene starts a manual hold as a press on the keypad would, and the lamps stay off with it.
+the lamps off, the building is dark (see above). On a day that does not run only when occupied, what
+follows is the chapter's choice for a change made through Home Assistant (see *When the lights are
+changed by hand*): on a chapter that holds, or puts its lights back, a manual hold begins and the
+lamps stay off with it; on **Carry on** the lights stay off until Cadence next sends a look.
 
 **The Lamps page.** The page has two tables, **Lamp scenes** and **Groups**. Each row has a **⋮** menu
 at its end, and clicking a row opens the lamp scene or the group on a page of its own, with a back
@@ -955,17 +957,24 @@ building: Settings no longer has "Manual hold behaviour". There are four choices
 
 - **Hold until the next chapter.** Cadence leaves the change alone and sends nothing until the next
   chapter starts. This is how every chapter starts out, and what Cadence did before, so nothing changes
-  until you change a chapter's choice (apart from the clearer message, below).
+  until you change a chapter's choice (apart from the clearer message, below). A building that was set
+  to hold for a fixed time before is the exception: its chapters start on **Hold for a set time**, with
+  the minutes it had.
 - **Hold for a set time.** The same hold, but it lasts the **Minutes** you give. When they are up the
   lights fade back to the chapter's look, over the chapter's own fade. The music is not started again.
   Nothing fades back into an empty building, or while auto mode is off, and it is not tried again
   later. The hold still ends early at the next chapter, on **Resume automation now**, and so on. The
   length is fixed when the hold begins: editing the chapter during a hold changes the next hold, not
-  this one.
+  this one. There is no limit to how often this happens: something that keeps changing a light is
+  undone each time the minutes run out, all chapter long.
 - **Carry on.** The change is left as it is and Cadence keeps running. The next look or the next
   chapter replaces it. For the sky or motion to replace it sooner, before the next chapter, the
   chapter needs **Change look while the chapter runs** on.
 - **Put them back.** The lights Cadence set go back to the chapter's look, as described next.
+
+On a day that runs only when occupied, a light switched on by hand in an empty building starts a hold
+whatever the chapter's choice, **Carry on** and **Put them back** included (see *Run only when
+occupied*).
 
 **Telling who changed a light.** Cadence works out where a change came from, two seconds after it. A
 change with no Home Assistant call behind it is a change at a wall control: a keypad or a dimmer on the
@@ -982,18 +991,30 @@ a look applied by hand, a template change) always work, whatever the chapter's c
   is left alone and holds too.
 - Cadence waits until the lights have been still for about ten seconds (and no more than a minute, if
   they keep moving), then restores the look. A put-back made while the chapter is still fading in
-  carries the fade on over the time left.
+  carries the fade on over the time left (with less than a minute of the fade left, the look is simply
+  pressed again).
 - It gives up and holds after three put-backs in ten minutes, or ten in one chapter, so it never
-  fights someone all evening. Activity says so.
+  fights someone all evening. Activity says so. The limits are shared by the keypad lights and the
+  lamps: a lamp that keeps ending up away from its level uses them up too, and the next change to the
+  keypad lights then holds the building until the next chapter.
 - On a day that runs only when occupied, the day's own off scene pressed at a wall keypad is left
   standing: it is how people leave. So is every light switched off one by one, because that lights
   the same button. Any other off button is put back.
 - Lamps (lights that are not Lutron zones) on a chapter that puts its lights back are put back too,
   by the same wait and the same limits. A lamp changed with nothing in Home Assistant behind it reads
-  "by hand" (not "at a wall control"). A lamp switched by a person within a few seconds of Cadence's
-  own send to it is left as it is.
-- Nothing is put back into an empty building, while a hold is in force, while auto mode is off or
-  during an away period, and in a dry run it is only logged.
+  "by hand" (not "at a wall control"). A lamp's own late report of a level Cadence sent it is not a
+  change by hand: it is not put back, does not count toward the limits, and the lamp is left as it is.
+  A lamp Cadence gives up on, or one changed through Home Assistant, is left as it was set and does
+  not hold the building: the rest carries on. Only a change to the keypad lights begins a hold here.
+- Nothing is put back into an empty building, while a hold is in force, while auto mode is off, or
+  while the lights are fading back to the away look after a visit. During an away period, on the away
+  look itself, a change at a wall keypad on a chapter set to **Put them back** is put back. In a dry
+  run nothing is sent: Activity says "would be put back (dry run)", and nothing counts toward the
+  limits.
+- After the add-on restarts or updates, a light switched **off** by hand is not noticed until Cadence
+  next sends a look: the next change of look, the next chapter, or **Re-apply current chapter** on
+  the Now page. Another scene being pressed is noticed at once. So on a chapter set to **Put them
+  back**, a light switched off just after an update is not put back until then.
 
 **The message.** Activity and the Now page say which lights, what happened, and who or what did it:
 
@@ -1003,8 +1024,8 @@ a look applied by hand, a template change) always work, whatever the chapter's c
 
 Then Activity says what Cadence did, after a colon: "holding until 23:00" (or "holding until the next
 chapter"), "carrying on", "put back", "left as set, holding until 23:00" (a change through Home
-Assistant on a chapter that puts lights back), "could not be put back", or "keeps being changed, so
-Cadence has stopped putting it back". The hold card shows the first part: which lights, what
+Assistant to the keypad lights on a chapter that puts lights back; a lamp reads "left as set"),
+"could not be put back", or "keeps being changed, so Cadence has stopped putting it back". The hold card shows the first part: which lights, what
 happened, and who or what. On the Now page, a change that carried on, was put back, or was given up on gets one row under the chapter,
 with the time; a hold shows on the hold card.
 

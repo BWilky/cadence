@@ -18,7 +18,9 @@ Most entries are one of a few mistakes. Check a new feature against each.
 
 1. **A fix with no test that fails without it.** Remove the fix; if nothing goes red, the test guards nothing. A
    later change can also empty a test that was real (see "A tap elsewhere" below). Run the check again whenever a
-   rule next to the fix changes.
+   rule next to the fix changes. A second example: "only a hold begun by a change by hand is timed" (see "A hold
+   that is not a change by hand") was tested on a chapter left at the default, where nothing is timed whatever the
+   rule says; removing the rule left every test green. Test a rule where it makes a difference.
 2. **A test stand-in that does not send what the real system sends.** Tests passed while the real fade
    integration's step calls broke the feature, because the fake sent none. When a feature depends on what Home
    Assistant or an integration emits, make the fake emit it first.
@@ -98,6 +100,14 @@ Most entries are one of a few mistakes. Check a new feature against each.
 - **Rule now:** it runs first, and reaches chapters still written inside templates and plans.
 - **Guarded by:** `tests/test_hold_for.py::test_migration_reaches_chapters_not_yet_shared`.
 
+### A Chapters page left open across the update
+- **Scenario:** a Chapters page loaded on 0.20 is still open after the update to 0.21, and a chapter is saved from it.
+- **Catch:** the old page sends no `on_hand_change` or `hold_minutes`, so the model filled in "hold" and 60 and
+  overwrote the chapter's choice without a word.
+- **Rule now:** each of the two not sent keeps what the stored chapter has; a page that sends them changes them.
+- **Guarded by:** `tests/test_shared_chapters_api.py::test_a_page_from_before_the_choice_keeps_it`,
+  `::test_a_page_that_sends_the_choice_changes_it`, `::test_a_new_chapter_from_an_old_page_holds`.
+
 ### Going back a version
 - **Scenario:** 0.19 cannot read templates saved by 0.20.
 - **Rule now:** none in code. The changelog says so, and an update is installed with a backup.
@@ -135,7 +145,7 @@ Most entries are one of a few mistakes. Check a new feature against each.
   "another chapter" and released the hold.
 - **Rule now:** the place is stored and read back at start; with none stored, a chapter boundary does not release
   a hold before the connection.
-- **Guarded by:** `tests/test_activity.py::test_a_restart_that_ticks_before_home_assistant_connects_keeps_the_day`, `::test_a_restart_keeps_a_manual_hold`, `::test_the_upgrade_from_a_version_that_did_not_save_the_place_keeps_a_manual_hold`. Seen working on a building 2026-12-21.
+- **Guarded by:** `tests/test_activity.py::test_a_restart_that_ticks_before_home_assistant_connects_keeps_the_day`, `::test_a_restart_keeps_a_manual_hold`, `::test_the_upgrade_from_a_version_that_did_not_save_the_place_keeps_a_manual_hold`. Seen working on a live installation 2026-12-21.
 
 ### A timed hold that ends by lighting an empty building
 - **Scenario:** on a day that runs only when occupied, a lamp is switched on in the empty building; the hold
@@ -152,8 +162,23 @@ Most entries are one of a few mistakes. Check a new feature against each.
 
 ### A hold that is not a change by hand
 - **Scenario:** a template switch that waits finds the lights on and starts a hold of its own.
+- **Catch:** were that hold timed, its minutes could run out before anyone was seen, and the fade back would send a
+  look into a building nobody was in.
 - **Rule now:** only a hold begun by a change by hand follows the chapter's "hold for X minutes".
-- **Guarded by:** `tests/test_template_waits.py::test_the_hold_a_waiting_switch_began_does_not_time_out`.
+- **Guarded by:** `tests/test_template_waits.py::test_the_hold_a_waiting_switch_began_does_not_time_out`, whose
+  chapters hold for 30 minutes after a change by hand: it fails when the rule (`by_hand and` in `_begin_hold`) is
+  removed, and when the presence path passes `by_hand=True`. (Until the fix wave after the whole-branch review it ran
+  on chapters left at the default, and guarded nothing.)
+
+### A timed hold that announces an end it will not reach
+- **Scenario:** a chapter holds for 60 minutes after a change by hand; the change comes half an hour before the next
+  chapter.
+- **Catch:** the hold's end was the change plus 60 minutes, so Activity and the pages said "holding until 23:30" for a
+  hold the next chapter ends at 23:00, and it was marked timed.
+- **Rule now:** the hold ends at the earlier of the two. It is timed (and fades back) only when the minutes end
+  before the next chapter; otherwise it is an ordinary hold, and the next chapter applies.
+- **Guarded by:** `tests/test_hold_for.py::test_minutes_that_end_before_the_next_chapter_are_timed`,
+  `::test_minutes_past_the_next_chapter_are_an_ordinary_hold`.
 
 ### A second change while the first is being judged
 - **Scenario:** lights changed; the hold released within two seconds (Resume); lights changed again inside the
@@ -301,6 +326,26 @@ Most entries are one of a few mistakes. Check a new feature against each.
 - **Guarded by:** `tests/test_put_back_lamps.py::test_a_late_report_of_cadences_own_send_is_not_put_back`,
   `::test_cadence_own_lamp_sends_are_its_own`.
 
+### A dry run counted as a restore
+- **Scenario:** dry run is on, on a chapter that puts its lights back.
+- **Catch:** nothing was sent, yet Activity said "put back", the restore counted toward the limits (so a few dry
+  changes ended in a hold), and a lamp's "by hand" mark was cleared before the dry-run check.
+- **Rule now:** Activity says "`<text>`: would be put back (dry run)"; nothing counts toward either limit, no lamp
+  mark changes, and the latest change kept for the Now page stays as it was.
+- **Guarded by:** `tests/test_put_back.py::test_dry_run_logs_the_restore`, `::test_a_dry_run_counts_no_restore`;
+  `tests/test_put_back_lamps.py::test_a_dry_run_leaves_the_lamp_as_set`,
+  `::test_a_dry_run_leaves_a_lamp_out_of_the_lamps_fade`.
+
+### A look light changed alone during the wait
+- **Scenario:** Hall Pots is switched off at a wall control; during the wait, Porch Pendant is switched off too.
+- **Catch:** the look's scene button is already dark, so the second change makes no keypad change and nothing judges
+  it. The restore put it back with the rest, but the line named only Hall Pots.
+- **Rule now:** just before the restore, the look's lights changed at a wall control since the wait's first change
+  are added to the line (a change that names no lights, such as a scene pressed, is left as said). Which lights are
+  restored does not change.
+- **Guarded by:** `tests/test_put_back.py::test_a_look_light_changed_alone_during_the_wait_is_named`,
+  `tests/test_hands.py::test_at_a_wall_since`.
+
 ### A restart during a wait
 - **Rule now:** nothing about a wait is stored; nothing is sent afterwards.
 - **Guarded by:** `tests/test_put_back.py::test_restart_drops_a_pending_restore`.
@@ -312,3 +357,11 @@ Most entries are one of a few mistakes. Check a new feature against each.
 - After an add-on restart in the middle of a fade Cadence tracks no fade job; changes then lean to a hold.
 - An app that talks to the Lutron system directly, and the repeater's own timeclock, read as a wall control.
 - Every read of a template also reads the chapter list.
+- After a restart, a light switched off by hand is not noticed until Cadence next sends a look: the list of the
+  look's lit buttons (`active_leds`) starts empty, so the look's own button going dark is not seen as a change.
+  Another scene pressed is seen at once. On a chapter that puts its lights back, such a light is not put back until
+  then.
+- Another storyline's look changing a light of this storyline's look reads as a wall control.
+- A lamp changed in colour only is not put back.
+- "Hold for a set time" has no give-up limit: something that keeps changing a light is undone each time the minutes
+  run out, all chapter.

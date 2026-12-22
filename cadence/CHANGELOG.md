@@ -32,7 +32,11 @@
   Cadence has stopped putting it back". A lamp changed with nothing in Home Assistant behind it reads
   "by hand".
 - **The Now page** shows one row under the chapter for a change that was carried on, put back or given
-  up on. A hold shows on the hold card, as before.
+  up on. A hold shows on the hold card, as before, and while one is in force the row is not shown.
+- **After a restart or an update**, a light switched off by hand is not noticed until Cadence next sends
+  a look (the next change of look, the next chapter, or **Re-apply current chapter**); another scene
+  pressed is noticed at once. On a chapter set to **Put them back**, such a light is not put back
+  until then.
 
 ## 0.20.0
 
