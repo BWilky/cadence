@@ -1,0 +1,751 @@
+"""Lamp groups that are left alone: a lamp in one, once changed by hand, is sent nothing until the night ends."""
+
+import asyncio
+
+import pytest
+
+from cadence.engine import lamp_runner
+from cadence.engine.lamp_runner import LampRunner
+from cadence.engine.lamps import LampTarget
+from cadence.models import LampColour, LampGroup, LampLevel
+
+N = "2026-09-22"
+ON = {"light.d1": LampTarget(100, None), "switch.d2": LampTarget(100, None), "light.p": LampTarget(100, None)}
+OFF = {"light.d1": LampTarget(0, None), "switch.d2": LampTarget(0, None), "light.p": LampTarget(0, None)}
+
+
+@pytest.fixture(autouse=True)
+def _quick_checks(monkeypatch):
+    monkeypatch.setattr(lamp_runner, "CHECK_AT", (0.05, 0.10, 0.15))
+    monkeypatch.setattr(lamp_runner, "FINAL_LOOK_S", 0.05)
+
+
+def _runner(fake_ha) -> LampRunner:
+    """Door lights light.d1 and switch.d2 in a group that is left alone; light.p in an ordinary one. Told of every
+    report, as the engine tells it. A second runner on the same `fake_ha` is a restart: the lamps keep their states."""
+    for eid in ("light.d1", "light.p"):
+        if eid not in fake_ha.lamps:
+            fake_ha.lamp(eid)
+    if "switch.d2" not in fake_ha.switches:
+        fake_ha.switch("switch.d2")
+    groups = [
+        LampGroup(id="door", name="Door", entities=["light.d1", "switch.d2"], leave_alone=True),
+        LampGroup(id="path", name="Path", entities=["light.p"]),
+    ]
+    logged: list[dict] = []
+    r = LampRunner(
+        fake_ha,
+        lambda level, message, detail=None: logged.append({"level": level, "message": message, "detail": detail}),
+        lambda: False,
+        lambda: groups,
+        lambda: None,
+    )
+    r.logged = logged  # type: ignore[attr-defined]
+    r.group_list = groups  # type: ignore[attr-defined]
+    fake_ha.on_state(r.on_state)
+    return r
+
+
+def _to(fake_ha, eid: str) -> list[tuple]:
+    """The calls that named this lamp."""
+    return [c for c in fake_ha.calls if eid in c[2]["entity_id"]]
+
+
+def _said(r: LampRunner, text: str) -> list[str]:
+    return [e["message"] for e in r.logged if text in e["message"]]
+
+
+async def _on(fake_ha, eid: str, brightness: int = 255, **attrs) -> None:
+    """Someone switches a light on at its own switch (no call of Cadence's behind it)."""
+    await fake_ha.fire(eid, "on", **{**fake_ha.lamps[eid], "brightness": brightness, **attrs})
+
+
+async def _marked(fake_ha, night: str = N) -> LampRunner:
+    """The look of `night` lands, then someone switches light.d1 off at its own switch."""
+    r = _runner(fake_ha)
+    r.running = True
+    r.apply(ON, night=night)
+    await r.settle()
+    await fake_ha.fire("light.d1", "off")
+    assert r.left == {"light.d1": ON["light.d1"]} and "light.d1" in r.by_hand
+    return r
+
+
+async def test_a_door_light_switched_off_is_left_by_the_next_look(fake_ha):
+    r = _runner(fake_ha); r.running = True  # noqa: E702
+    r.apply(ON, night="2026-09-22"); await r.settle()  # noqa: E702
+    await fake_ha.fire("light.d1", "off")                      # no context: at its own switch
+    assert "light.d1" in r.left and "light.d1" in r.by_hand
+    fake_ha.calls.clear()
+    r.apply(ON, night="2026-09-22"); await r.settle()  # noqa: E702
+    assert not [c for c in fake_ha.calls if "light.d1" in c[2]["entity_id"]]
+    assert fake_ha.state("light.d1") == "off" and "light.d1" in r.left
+    assert any("left alone until the night ends" in e["message"] for e in r.logged)
+
+
+async def test_the_mark_is_said_with_what_was_sent_and_answered_left(fake_ha):
+    r = _runner(fake_ha)
+    r.judges_by_hand = lambda: True  # a chapter that puts its lights back: the runner still says a door light
+    r.apply(ON, night=N)
+    await r.settle()
+    old, new = fake_ha.set("light.d1", "off")
+    assert r.on_state("light.d1", old, new) == "left"
+    assert _said(r, "light.d1") == ["light.d1 was changed by hand (Cadence sent 100%, it reports off): left alone until the night ends"]
+
+
+async def test_an_ordinary_lamp_is_taken_back_by_the_next_look(fake_ha):
+    r = _runner(fake_ha)
+    r.apply(ON, night=N)
+    await r.settle()
+    old, new = fake_ha.set("light.p", "off")
+    assert r.on_state("light.p", old, new) == "by_hand"
+    assert "light.p" in r.by_hand and "light.p" not in r.left
+    assert _said(r, "light.p") == ["light.p was changed by hand (Cadence sent 100%, it reports off): left as it is until the next look"]
+    fake_ha.calls.clear()
+    r.apply(ON, night=N)
+    await r.settle()
+    assert _to(fake_ha, "light.p") and fake_ha.state("light.p") == "on" and not r.by_hand
+
+
+async def test_a_look_of_a_later_night_takes_the_door_light_back(fake_ha):
+    r = await _marked(fake_ha)
+    fake_ha.calls.clear()
+    r.apply(ON, night="2026-09-23")
+    await r.settle()
+    assert _to(fake_ha, "light.d1") and fake_ha.state("light.d1") == "on"
+    assert r.left == {} and not r.by_hand and r.night == "2026-09-23"
+
+
+async def test_a_look_with_no_night_keeps_the_marks(fake_ha):
+    r = await _marked(fake_ha)
+    fake_ha.calls.clear()
+    r.apply(OFF)  # a fade-off's look names no night
+    await r.settle()
+    assert r.left == {"light.d1": ON["light.d1"]} and "light.d1" in r.by_hand and r.night == N
+    assert not _to(fake_ha, "light.d1") and _to(fake_ha, "light.p")
+
+
+async def test_a_first_night_keeps_marks_made_before_any_night(fake_ha):
+    # Marks made under looks that named no night (after an upgrade, say): the night they belong to is not known, so the
+    # first look with a night keeps them; the next night's look takes them back.
+    r = _runner(fake_ha)
+    r.apply(ON)
+    await r.settle()
+    await fake_ha.fire("light.d1", "off")
+    assert "light.d1" in r.left and r.night is None
+    fake_ha.calls.clear()
+    r.apply(ON, night=N)
+    await r.settle()
+    assert "light.d1" in r.left and r.night == N and not _to(fake_ha, "light.d1")
+    r.apply(ON, night="2026-09-23")
+    await r.settle()
+    assert r.left == {} and fake_ha.state("light.d1") == "on"
+
+
+async def test_end_night_forgets_the_marks(fake_ha):
+    r = await _marked(fake_ha)
+    changes: list[int] = []
+    r.on_change = lambda: changes.append(1)
+    fake_ha.calls.clear()
+    r.end_night()
+    assert r.left == {} and "light.d1" not in r.by_hand and changes
+    assert not fake_ha.calls  # nothing is sent until the next look
+    r.apply(ON, night=N)
+    await r.settle()
+    assert _to(fake_ha, "light.d1") and fake_ha.state("light.d1") == "on"
+
+
+async def test_a_door_light_switched_back_is_no_longer_left(fake_ha):
+    r = await _marked(fake_ha)
+    fake_ha.calls.clear()
+    await _on(fake_ha, "light.d1")  # back on at 100%, as the look has it
+    assert "light.d1" not in r.left and "light.d1" not in r.by_hand
+    assert _said(r, "back where") == ["light.d1 is back where Cadence had it: no longer left alone"]
+    await r.settle()
+    assert not fake_ha.calls  # sent nothing
+    await fake_ha.fire("light.d1", "off")  # and a later change marks it again
+    assert "light.d1" in r.left
+
+
+async def test_switched_back_after_the_look_moved_on_stays_left(fake_ha):
+    r = await _marked(fake_ha)
+    r.apply(OFF, night=N)
+    await r.settle()
+    await fake_ha.fire("light.d1", "off")
+    await _on(fake_ha, "light.d1")  # at the level it was marked at, but the look now has it off
+    await fake_ha.fire("light.d1", "off")
+    assert r.left == {"light.d1": ON["light.d1"]} and "light.d1" in r.by_hand
+    assert not _said(r, "back where")
+
+
+async def test_a_door_light_at_its_marked_level_again_without_a_change_of_level_stays_left(fake_ha):
+    # A report that does not change the lamp's level (its colour only, here) is not someone putting it back.
+    warm = LampTarget(100, LampColour(kelvin=2700))
+    r = _runner(fake_ha)
+    r.apply({"light.d1": warm}, night=N)
+    await r.settle()
+    await _on(fake_ha, "light.d1", color_mode="color_temp", color_temp_kelvin=4000)
+    assert r.left == {"light.d1": warm}
+    await _on(fake_ha, "light.d1", color_mode="color_temp", color_temp_kelvin=2700)  # at its target, same level
+    assert r.left == {"light.d1": warm}
+    await _on(fake_ha, "light.d1", brightness=128, color_mode="color_temp", color_temp_kelvin=2700)
+    await _on(fake_ha, "light.d1", brightness=129, color_mode="color_temp", color_temp_kelvin=2700)  # within the tolerance
+    assert "light.d1" in r.left
+    await _on(fake_ha, "light.d1", color_mode="color_temp", color_temp_kelvin=2700)  # back up to 100%: a change
+    assert "light.d1" not in r.left
+
+
+async def test_a_door_light_with_no_level_kept_is_never_put_back_by_its_report(fake_ha):
+    r = _runner(fake_ha)
+    r.apply({"light.p": ON["light.p"]}, night=N)
+    await r.settle()
+    await _on(fake_ha, "light.d1")
+    assert r.left == {"light.d1": None}
+    r.apply(ON, night=N)
+    await r.settle()
+    await fake_ha.fire("light.d1", "off")
+    await _on(fake_ha, "light.d1")
+    assert r.left == {"light.d1": None}
+
+
+async def test_put_back_never_takes_a_left_lamp(fake_ha):
+    r = await _marked(fake_ha)
+    await fake_ha.fire("light.p", "off")
+    assert r.by_hand == {"light.d1", "light.p"}
+    fake_ha.calls.clear()
+    assert await r.put_back(["light.d1", "light.p"]) == {"light.p"}
+    await r.settle()
+    assert not _to(fake_ha, "light.d1") and fake_ha.state("light.d1") == "off"
+    assert "light.d1" in r.left and r.by_hand == {"light.d1"}
+
+
+async def test_restore_leaves_a_left_lamp(fake_ha):
+    r = await _marked(fake_ha)
+    r.apply(OFF)
+    await r.settle()
+    fake_ha.calls.clear()
+    r.restore({"light.d1": LampLevel(brightness=100), "light.p": LampLevel(brightness=100)}, set())
+    await r.settle()
+    assert _to(fake_ha, "light.p") and not _to(fake_ha, "light.d1")
+    assert fake_ha.state("light.d1") == "off" and "light.d1" in r.left and "light.d1" in r.by_hand
+
+
+async def test_the_marks_and_the_night_survive_a_restart(fake_ha):
+    r = await _marked(fake_ha)
+    saved = r.dump()
+    assert saved["left"] == {"light.d1": {"brightness": 100, "colour": None}} and saved["night"] == N
+    r.shutdown()
+    r2 = _runner(fake_ha)
+    r2.load(saved)
+    assert r2.left == r.left and r2.night == N and "light.d1" in r2.by_hand
+    r2.apply(ON, night=N)
+    await r2.settle()
+    assert fake_ha.state("light.d1") == "off" and "light.d1" in r2.left
+    r2.apply(ON, night="2026-09-23")
+    await r2.settle()
+    assert fake_ha.state("light.d1") == "on" and r2.left == {}
+
+
+async def test_a_mark_with_no_level_survives_a_restart(fake_ha):
+    r = _runner(fake_ha)
+    r.apply({"light.p": ON["light.p"]}, night=N)
+    await r.settle()
+    await _on(fake_ha, "light.d1")
+    saved = r.dump()
+    assert saved["left"] == {"light.d1": None}
+    r.shutdown()
+    r2 = _runner(fake_ha)
+    r2.load(saved)
+    assert r2.left == {"light.d1": None} and "light.d1" in r2.by_hand
+
+
+async def test_with_no_lamp_left_alone_the_record_is_as_before(fake_ha):
+    r = await _marked(fake_ha)
+    r.end_night()
+    assert set(r.dump()) == {"targets", "by_hand", "fade"}
+
+
+async def test_a_record_from_before_loads(fake_ha):
+    r = _runner(fake_ha)
+    r.load({"targets": {"light.p": {"brightness": 100, "colour": None}}, "by_hand": ["light.p"], "fade": None})
+    assert r.left == {} and r.night is None and r.by_hand == {"light.p"}
+    assert r.targets == {"light.p": LampTarget(100, None)}
+
+
+async def test_a_record_naming_a_lamp_no_longer_left_alone_loads_without_it(fake_ha):
+    r = await _marked(fake_ha)
+    saved = r.dump()
+    r.shutdown()
+    r2 = _runner(fake_ha)
+    r2.group_list[0].leave_alone = False
+    r2.load(saved)
+    assert r2.left == {} and r2.night == N
+
+
+async def test_a_lamp_whose_group_lost_the_flag_is_taken_back(fake_ha):
+    r = await _marked(fake_ha)
+    r.group_list[0].leave_alone = False
+    fake_ha.calls.clear()
+    r.apply(ON, night=N)
+    await r.settle()
+    assert _to(fake_ha, "light.d1") and fake_ha.state("light.d1") == "on" and r.left == {} and not r.by_hand
+
+
+async def test_a_left_lamp_is_not_owed_nor_faded(fake_ha):
+    now = [1000.0]
+    r = await _marked(fake_ha)
+    r.clock = lambda: now[0]
+    fake_ha.set("light.d1", "unavailable")
+    r.apply(ON, night=N)
+    await r.settle()
+    assert "light.d1" not in r.owed
+    fake_ha.set("light.d1", "off")
+    fake_ha.set("light.p", "off")
+    fake_ha.calls.clear()
+    assert r.apply(ON, 120, night=N) is True
+    assert "light.d1" not in r.fade.starts and "light.p" in r.fade.starts
+    now[0] = 1060.0
+    await r.step(now[0])
+    now[0] = 1120.0
+    await r.step(now[0])  # lands
+    await r.settle()
+    assert not _to(fake_ha, "light.d1") and fake_ha.state("light.d1") == "off"
+
+
+async def test_a_door_light_back_as_it_went_gets_its_level(fake_ha):
+    r = _runner(fake_ha)
+    r.running = True
+    r.apply(ON, night=N)
+    await r.settle()
+    await fake_ha.fire("light.d1", "unavailable")
+    r.apply(OFF, night=N)
+    await r.settle()
+    assert "light.d1" in r.owed
+    fake_ha.calls.clear()
+    await _on(fake_ha, "light.d1")  # back as it was last seen: on at 100%
+    await r.settle()
+    assert ("light", "turn_off", {"entity_id": ["light.d1"]}, None) in fake_ha.calls
+    assert fake_ha.state("light.d1") == "off" and "light.d1" not in r.left and not r.by_hand and not r.owed
+
+
+async def test_a_door_light_back_as_it_went_while_the_look_is_not_run_is_neither_sent_nor_marked(fake_ha):
+    # Back as it was last seen: nobody changed it, so it is not left alone; with Cadence not running the look (a hold),
+    # nothing is sent, as for any lamp, and the next look sends it its level.
+    r = _runner(fake_ha)
+    r.running = True
+    r.apply(ON, night=N)
+    await r.settle()
+    await fake_ha.fire("light.d1", "unavailable")
+    r.running = False
+    fake_ha.calls.clear()
+    await _on(fake_ha, "light.d1")
+    await r.settle()
+    assert not fake_ha.calls and "light.d1" not in r.left and "light.d1" not in r.by_hand
+
+
+async def test_a_door_light_back_changed_is_left(fake_ha):
+    r = _runner(fake_ha)
+    r.running = True
+    r.apply(ON, night=N)
+    await r.settle()
+    await fake_ha.fire("light.d1", "unavailable")
+    fake_ha.calls.clear()
+    old, new = fake_ha.set("light.d1", "off")
+    assert r.on_state("light.d1", old, new) == "left"
+    await r.settle()
+    assert not fake_ha.calls and r.left == {"light.d1": ON["light.d1"]} and "light.d1" in r.by_hand
+    assert _said(r, "light.d1") == ["light.d1 was changed by hand (Cadence sent 100%, it reports off): left alone until the night ends"]
+
+
+async def test_a_door_light_back_dimmed_is_left(fake_ha):
+    r = _runner(fake_ha)
+    r.running = True
+    r.apply(ON, night=N)
+    await r.settle()
+    await fake_ha.fire("light.d1", "unavailable")
+    await _on(fake_ha, "light.d1", brightness=128)
+    await r.settle()
+    assert "light.d1" in r.left and fake_ha.attr("light.d1", "brightness") == 128
+
+
+async def test_a_door_light_back_where_the_look_has_it_is_not_marked(fake_ha):
+    # Changed while away (last seen off), but back at its level: nothing to leave alone, and nothing is sent.
+    r = _runner(fake_ha)
+    r.running = True
+    r.apply(OFF, night=N)
+    await r.settle()
+    await fake_ha.fire("light.d1", "unavailable")
+    r.apply(ON, night=N)
+    await r.settle()
+    fake_ha.calls.clear()
+    await _on(fake_ha, "light.d1")
+    await r.settle()
+    assert "light.d1" not in r.left and not r.by_hand and "light.d1" not in r.owed and not fake_ha.calls
+
+
+async def test_a_left_door_light_back_as_it_went_stays_left(fake_ha):
+    r = await _marked(fake_ha)
+    await fake_ha.fire("light.d1", "unavailable")
+    fake_ha.calls.clear()
+    await fake_ha.fire("light.d1", "off")  # back as it was: off, as the guest left it
+    await r.settle()
+    assert not fake_ha.calls and "light.d1" in r.left
+
+
+async def test_a_door_light_back_with_nothing_remembered_is_left(fake_ha):
+    r = _runner(fake_ha)
+    r.apply(ON, night=N)
+    await r.settle()
+    saved = r.dump()
+    r.shutdown()
+    fake_ha.set("light.d1", "unavailable")
+    r2 = _runner(fake_ha)
+    r2.load(saved)
+    r2.running = True
+    r2.resume()
+    assert not r2.left  # unreachable: nothing found changed
+    fake_ha.calls.clear()
+    await fake_ha.fire("light.d1", "off")
+    await r2.settle()
+    assert r2.left == {"light.d1": ON["light.d1"]} and not fake_ha.calls
+
+
+async def test_a_door_light_back_just_after_a_restart_gets_no_grace(fake_ha):
+    r = _runner(fake_ha)
+    r.running = True
+    r.apply(OFF, night=N)
+    await r.settle()
+    r.resume()  # within RESUME_GRACE_S from here
+    for eid in ("light.d1", "light.p"):
+        await fake_ha.fire(eid, "unavailable")
+    fake_ha.calls.clear()
+    await _on(fake_ha, "light.d1")
+    await _on(fake_ha, "light.p")
+    await r.settle()
+    assert r.left == {"light.d1": OFF["light.d1"]} and r.by_hand == {"light.d1"}  # light.p: reports what it was
+    assert not fake_ha.calls
+
+
+async def test_a_door_light_found_changed_after_a_restart_is_left(fake_ha):
+    r = _runner(fake_ha)
+    r.apply(ON, night=N)
+    await r.settle()
+    saved = r.dump()
+    r.shutdown()
+    fake_ha.set("light.d1", "off")  # while Cadence was away: no report
+    fake_ha.set("light.p", "off")
+    r2 = _runner(fake_ha)
+    r2.load(saved)
+    r2.resume()
+    assert r2.left == {"light.d1": ON["light.d1"]} and r2.by_hand == {"light.d1"}  # light.p: taken by the next look
+    assert _said(r2, "found changed") == ["light.d1 was found changed after Cadence was away: left alone until the night ends"]
+    fake_ha.calls.clear()
+    r2.apply(ON, night=N)
+    await r2.settle()
+    assert not _to(fake_ha, "light.d1") and _to(fake_ha, "light.p") and fake_ha.state("light.d1") == "off"
+
+
+async def test_resume_remembers_where_a_door_light_was_seen(fake_ha):
+    # After a reconnect, the level read from Home Assistant is what a lamp that then drops out is compared with.
+    r = _runner(fake_ha)
+    r.running = True
+    r.apply(ON, night=N)
+    await r.settle()
+    saved = r.dump()
+    r.shutdown()
+    r2 = _runner(fake_ha)
+    r2.load(saved)
+    r2.running = True
+    r2.resume()
+    assert not r2.left
+    fake_ha.set("light.d1", "unavailable")  # (no report: its going is not heard)
+    fake_ha.calls.clear()
+    await _on(fake_ha, "light.d1")  # back as it was seen at the resume
+    await r2.settle()
+    assert "light.d1" not in r2.left and _to(fake_ha, "light.d1")
+
+
+async def test_resume_leaves_a_door_light_that_is_mid_fade(fake_ha):
+    now = [1000.0]
+    r = _runner(fake_ha)
+    r.clock = lambda: now[0]
+    assert r.apply(ON, 120, night=N) is True
+    now[0] = 1060.0
+    await r.step(now[0])
+    await r.settle()
+    assert 0 < fake_ha.attr("light.d1", "brightness") < 255  # between its start and its target
+    r.resume()
+    assert r.left == {} and not r.by_hand
+    r.stop_all()
+    await r.settle()
+
+
+async def test_resume_leaves_a_door_light_its_check_still_waits_on(fake_ha, slow_checks):
+    r = _runner(fake_ha)
+    fake_ha.deaf = {"light.d1"}
+    r.apply(ON, night=N)
+    await asyncio.sleep(0.05)  # the burst has gone out; its check still waits on light.d1
+    r.resume()  # a reconnect
+    assert r.left == {} and not r.by_hand
+    fake_ha.deaf = set()
+    await r.settle()
+    assert fake_ha.state("light.d1") == "on"  # the check re-sent it
+
+
+async def test_a_door_light_the_look_does_not_name_is_left_once_switched(fake_ha):
+    fake_ha.lamp("light.d1", "on", brightness=255)
+    r = _runner(fake_ha)
+    r.apply({"light.p": ON["light.p"]}, night=N)
+    await r.settle()
+    await _on(fake_ha, "light.d1", brightness=128)  # a brightness-only change does not mark
+    assert not r.left and not r.by_hand
+    old, new = fake_ha.set("light.d1", "off")
+    assert r.on_state("light.d1", old, new) == "left"
+    assert r.left == {"light.d1": None} and "light.d1" in r.by_hand
+    assert _said(r, "light.d1") == ["light.d1 was switched off by hand: left alone until the night ends"]
+    fake_ha.calls.clear()
+    r.apply(ON, night=N)
+    await r.settle()
+    assert not _to(fake_ha, "light.d1") and fake_ha.state("light.d1") == "off"
+
+
+async def test_a_door_light_the_look_does_not_name_back_switched_is_left(fake_ha):
+    r = _runner(fake_ha)
+    r.apply({"light.p": ON["light.p"]}, night=N)
+    await r.settle()
+    await fake_ha.fire("light.d1", "off")  # seen off (reported again: no change)
+    assert not r.left
+    await fake_ha.fire("light.d1", "unavailable")
+    await _on(fake_ha, "light.d1")
+    assert r.left == {"light.d1": None}
+    assert _said(r, "light.d1") == ["light.d1 was switched on by hand: left alone until the night ends"]
+
+
+async def test_a_door_light_the_look_does_not_name_back_as_it_went_is_not_marked(fake_ha):
+    r = _runner(fake_ha)
+    r.apply({"light.p": ON["light.p"]}, night=N)
+    await r.settle()
+    await _on(fake_ha, "light.d1", brightness=200)  # (marked: switched on by hand) ...
+    r.end_night()  # ... and forgotten, but seen on
+    await fake_ha.fire("light.d1", "unavailable")
+    await _on(fake_ha, "light.d1", brightness=100)  # on again: a brightness alone is nobody's business
+    assert not r.left and not r.by_hand
+
+
+async def test_a_door_light_the_look_does_not_name_back_with_nothing_remembered_is_left(fake_ha):
+    # Not seen since the start: whether it was changed is not known, so it is left as it is.
+    r = _runner(fake_ha)
+    r.apply({"light.p": ON["light.p"]}, night=N)
+    await r.settle()
+    fake_ha.set("light.d1", "unavailable")  # (no report)
+    await fake_ha.fire("light.d1", "off")
+    assert r.left == {"light.d1": None}
+
+
+async def test_a_switch_door_light_switched_during_a_fade_that_has_not_reached_it_is_left(fake_ha):
+    fake_ha.switch("switch.d2", "on")
+    fake_ha.lamp("light.d1", "on", brightness=255)
+    now = [1000.0]
+    r = _runner(fake_ha)
+    r.clock = lambda: now[0]
+    assert r.apply(OFF, 120, night=N) is True
+    ends = r.fade.ends
+    now[0] = 1030.0
+    await r.step(now[0])
+    await r.settle()
+    assert fake_ha.state("switch.d2") == "on"  # a switch going off switches when the fade lands
+    await fake_ha.fire("switch.d2", "off", friendly_name="switch.d2")
+    await fake_ha.fire("switch.d2", "on", friendly_name="switch.d2")
+    assert r.left == {"switch.d2": OFF["switch.d2"]} and "switch.d2" in r.fade.dropped
+    said = "switch.d2 was changed by hand (Cadence sent on, it reports off): left alone until the night ends"  # where the fade has it
+    assert _said(r, "switch.d2") == [said]
+    now[0] = ends
+    await r.step(now[0])
+    await r.settle()
+    assert fake_ha.state("switch.d2") == "on" and not [c for c in fake_ha.calls if c[0] == "switch"]
+
+
+async def test_a_report_of_a_door_light_the_fade_has_not_reached_that_does_not_switch_it_does_not_mark(fake_ha):
+    fake_ha.switch("switch.d2", "on")
+    now = [1000.0]
+    r = _runner(fake_ha)
+    r.clock = lambda: now[0]
+    assert r.apply(OFF, 120, night=N) is True
+    await fake_ha.fire("switch.d2", "on", friendly_name="switch.d2")  # reported again, still on
+    assert not r.left and not r.by_hand
+    r.stop_all()
+    await r.settle()
+
+
+async def test_a_late_report_of_a_door_light_the_fade_had_reached_before_a_reconnect_does_not_mark_it(fake_ha):
+    # After a reconnect the fade sends each lamp afresh; until then a lamp it had already taken on from off reports on
+    # against a start of off. Only a report that switches it is someone's doing.
+    now = [1000.0]
+    r = _runner(fake_ha)
+    r.clock = lambda: now[0]
+    assert r.apply(ON, 120, night=N) is True
+    now[0] = 1060.0
+    await r.step(now[0])
+    await r.settle()
+    assert fake_ha.state("light.d1") == "on"
+    r.resume()
+    await _on(fake_ha, "light.d1", brightness=140)
+    assert not r.left and not r.by_hand
+    r.stop_all()
+    await r.settle()
+
+
+async def test_a_door_light_changed_mid_fade_is_left(fake_ha):
+    now = [1000.0]
+    r = _runner(fake_ha)
+    r.clock = lambda: now[0]
+    r.judges_by_hand = lambda: True
+    assert r.apply(ON, 120, night=N) is True
+    now[0] = 1060.0
+    await r.step(now[0])
+    await r.settle()
+    old, new = fake_ha.set("light.d1", "off")
+    assert r.on_state("light.d1", old, new) == "left"
+    assert r.left == {"light.d1": ON["light.d1"]} and "light.d1" in r.fade.dropped
+    assert _said(r, "light.d1") and "left alone until the night ends" in _said(r, "light.d1")[0]
+    now[0] = r.fade.ends
+    await r.step(now[0])
+    await r.settle()
+    assert fake_ha.state("light.d1") == "off"
+
+
+async def test_a_door_light_back_changed_mid_fade_leaves_the_fade(fake_ha):
+    now = [1000.0]
+    r = _runner(fake_ha)
+    r.clock = lambda: now[0]
+    r.running = True
+    assert r.apply(ON, 120, night=N) is True
+    now[0] = 1060.0
+    await r.step(now[0])
+    await r.settle()
+    await fake_ha.fire("light.d1", "unavailable")
+    fake_ha.calls.clear()
+    await fake_ha.fire("light.d1", "off")  # last seen part-way on
+    await r.settle()
+    assert "light.d1" in r.left and "light.d1" in r.fade.dropped and not _to(fake_ha, "light.d1")
+    now[0] = r.fade.ends
+    await r.step(now[0])
+    await r.settle()
+    assert fake_ha.state("light.d1") == "off"
+
+
+async def test_a_door_light_back_mid_fade_at_its_target_is_left_where_it_is_unmarked(fake_ha):
+    # Changed while away (last seen part-way), but back at its target: not left alone, and not pulled back to the line.
+    now = [1000.0]
+    r = _runner(fake_ha)
+    r.clock = lambda: now[0]
+    r.running = True
+    assert r.apply(ON, 120, night=N) is True
+    now[0] = 1060.0
+    await r.step(now[0])
+    await r.settle()
+    await fake_ha.fire("light.d1", "unavailable")
+    fake_ha.calls.clear()
+    await _on(fake_ha, "light.d1")  # 100%: the look's target
+    now[0] = 1080.0
+    await r.step(now[0])
+    await r.settle()
+    assert "light.d1" not in r.left and not r.by_hand and "light.d1" in r.fade.dropped
+    assert not _to(fake_ha, "light.d1") and fake_ha.attr("light.d1", "brightness") == 255
+    await fake_ha.fire("light.d1", "off")  # a later change is still someone's
+    assert "light.d1" in r.left
+    r.stop_all()
+    await r.settle()
+
+
+async def test_an_activated_scene_leaves_its_door_lights_for_the_night(fake_ha):
+    r = _runner(fake_ha)
+    r.apply(ON, night=N)
+    await r.settle()
+    r.activated({"light.d1": LampTarget(30, None)})
+    assert r.left == {"light.d1": ON["light.d1"]} and "light.d1" in r.by_hand
+    r.try_now({"switch.d2": LampTarget(0, None)})
+    await r.settle()
+    assert "switch.d2" in r.by_hand and "switch.d2" not in r.left
+    r.apply(ON, night=N)
+    await r.settle()
+    assert r.by_hand == {"light.d1"} and fake_ha.state("switch.d2") == "on"
+
+
+async def test_an_ordinary_lamp_comes_back_as_before(fake_ha, monkeypatch):
+    r = _runner(fake_ha)
+    r.running = True
+    # back against an on target: its level, as a burst of one
+    r.apply(ON, night=N)
+    await r.settle()
+    await fake_ha.fire("light.p", "unavailable")
+    await fake_ha.fire("light.p", "off")
+    await r.settle()
+    assert fake_ha.state("light.p") == "on" and not r.by_hand and len(_to(fake_ha, "light.p")) == 2
+    # unreachable at the burst: owed, and sent when it comes back
+    fake_ha.set("light.p", "unavailable")
+    r.apply(ON, night=N)
+    await r.settle()
+    assert "light.p" in r.owed
+    await fake_ha.fire("light.p", "off")
+    await r.settle()
+    assert fake_ha.state("light.p") == "on" and "light.p" not in r.owed
+    # back on against an off target, long after a start-up: someone asked for that light
+    monkeypatch.setattr(lamp_runner, "RESUME_GRACE_S", 0.0)
+    r.apply(OFF, night=N)
+    await r.settle()
+    await fake_ha.fire("light.p", "unavailable")
+    n = len(fake_ha.calls)
+    await _on(fake_ha, "light.p")
+    await r.settle()
+    assert fake_ha.state("light.p") == "on" and "light.p" in r.by_hand and "light.p" not in r.left
+    assert len(fake_ha.calls) == n
+    assert not r._seen.keys() - {"light.d1", "switch.d2"}  # nothing remembered for an ordinary lamp
+
+
+async def test_a_try_sends_to_a_left_lamp_and_leaves_it_marked(fake_ha):
+    r = await _marked(fake_ha)
+    fake_ha.calls.clear()
+    r.try_now({"light.d1": LampTarget(50, None)})
+    await r.settle()
+    assert ("light", "turn_on", {"entity_id": ["light.d1"]}, {"brightness_pct": 50}) in fake_ha.calls
+    assert "light.d1" in r.left and "light.d1" in r.by_hand
+    assert r.preview({"light.d1": LampTarget(70, None)}) == {"light.d1"}
+    await r.settle()
+    assert ("light", "turn_on", {"entity_id": ["light.d1"]}, {"brightness_pct": 70}) in fake_ha.calls
+    assert r.left == {"light.d1": ON["light.d1"]}
+    fake_ha.calls.clear()
+    r.apply(ON, night=N)
+    await r.settle()
+    assert not _to(fake_ha, "light.d1")
+
+
+async def test_a_switch_door_light_is_left_too(fake_ha):
+    r = _runner(fake_ha)
+    r.apply(ON, night=N)
+    await r.settle()
+    assert fake_ha.state("switch.d2") == "on"
+    old, new = fake_ha.set("switch.d2", "off", friendly_name="switch.d2")
+    assert r.on_state("switch.d2", old, new) == "left"
+    assert r.left == {"switch.d2": ON["switch.d2"]}
+    assert _said(r, "switch.d2") == ["switch.d2 was changed by hand (Cadence sent on, it reports off): left alone until the night ends"]
+    fake_ha.calls.clear()
+    r.apply(ON, night=N)
+    await r.settle()
+    assert not _to(fake_ha, "switch.d2") and fake_ha.state("switch.d2") == "off"
+    r.apply(ON, night="2026-09-23")
+    await r.settle()
+    assert ("switch", "turn_on", {"entity_id": ["switch.d2"]}, None) in fake_ha.calls and fake_ha.state("switch.d2") == "on"
+
+
+async def test_a_site_with_no_left_alone_group_marks_nothing_new(fake_ha):
+    r = _runner(fake_ha)
+    r.group_list[0].leave_alone = False
+    r.running = True
+    r.apply(ON, night=N)
+    await r.settle()
+    old, new = fake_ha.set("light.d1", "off")
+    assert r.on_state("light.d1", old, new) == "by_hand"
+    fake_ha.set("light.p", "off")
+    r.resume()
+    assert r.left == {} and r._seen == {} and r.by_hand == {"light.d1"}

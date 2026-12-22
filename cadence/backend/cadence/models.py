@@ -134,6 +134,7 @@ class LampGroup(BaseModel):
     name: str
     entities: list[str] = Field(default_factory=list)
     min_percent: int = Field(default=1, ge=1, le=100)
+    leave_alone: bool = False  # a lamp changed by hand is left as it was set until the night ends, not the next look
 
     @field_validator("entities")
     @classmethod
