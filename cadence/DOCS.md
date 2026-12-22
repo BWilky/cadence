@@ -615,16 +615,22 @@ levels and the keypad LED lights.
 
 ### Lamps
 
-Lamps are ordinary Home Assistant lights that are not on the Lutron system: Wi-Fi bulbs in floor
-lamps and bookshelf lamps, say. Cadence can make them part of the looks, so that they change with
+Lamps are Home Assistant lights and switches that Cadence sets one by one, outside the keypad
+scenes: Wi-Fi bulbs in floor lamps and bookshelf lamps, an outdoor light on a plug, say. A Lutron
+zone can be a lamp too. Cadence can make them part of the looks, so that they change with
 the keypad scenes at a chapter start, fade with them, and come on with them when someone walks into
 a building that has put itself to sleep. Their levels are kept in Cadence and set on the **Lamps**
 page.
 
-- A **lamp** is any `light.` entity you put in a group. Cadence reads from Home Assistant what each
-  one can do (on and off only, dim, tone, colour) and offers only that.
+- A **lamp** is any light or switch you put in a group. Cadence reads from Home Assistant what each
+  light can do (on and off only, dim, tone, colour) and offers only that. A switch is on or off: a
+  lamp scene shows **on** and **off** for it, with no slider, tone, colour or lowest level.
 - A **lamp group** is a named set of lamps, such as "Lounge lamps", with the lowest level they can
-  dim to. A lamp is in one group at most. A lamp in no group is left alone.
+  dim to. A lamp is in one group at most, on the whole site: saving a group with a lamp that another
+  group holds, in this storyline or another, is refused, and the message names that group (and its
+  storyline, when it is another's). A lamp in no group is left alone. (This is "left alone" in the
+  other sense: Cadence sends it nothing. For lamps that are left alone only once someone has changed
+  them, see *Groups that are left alone* below.)
 - A **lamp scene** is a named set of levels, one for each lamp it holds: a brightness (0% is off)
   and, where the lamp can show it, a tone (how warm its white is, in kelvin) or a colour. A lamp
   scene can set one **tone or colour for all lamps**; every lamp follows it unless its row is set to
@@ -664,6 +670,16 @@ turns the lamps off; without one the lamps stay on in a building Cadence counts 
   Wi-Fi bulbs are each reached on their own, so one that lags or misses now and then is to be
   expected; the re-send is there to catch it.
 
+**Switches and Lutron zones.** A switch is switched on or off with its own switch service. In a
+burst it is switched with the rest. In a slow fade a switch going on is switched at the start, and one
+going off at the end. One that is unreachable when a look is sent is switched when it comes back, as a
+light is. A switch that is the light on a keypad button of a Cadence Scene's keypad scene cannot be a
+lamp, because those switches are how Cadence reads the keypads; the message names the Cadence Scene.
+A Lutron zone can be a lamp, and Cadence steps it like any other lamp. If a keypad scene a Cadence
+Scene uses also sets that zone, the keypad scene and the lamp scene will pull against each other:
+the group's page names such a lamp and the Cadence Scene whose keypad scene sets it (in any
+storyline). It is a warning only, and there is none without the Lutron Scene Fade integration.
+
 **The lowest level.** Many bulbs cannot dim all the way down: a WiZ bulb asked for 3% shows 10%.
 Set the group's *Lowest level these lamps can dim to* to that floor (10 for WiZ bulbs; 1 if they
 dim smoothly to nothing). The sliders start there, and a level saved below it is sent as the floor,
@@ -680,6 +696,41 @@ when occupied, where a lamp switched on in an empty building, or changed by hand
 fade-off, starts one just as a light would (see *With Run only when occupied* below). Cadence
 remembers these lamps through a restart.
 
+**Groups that are left alone.** A group's page has a switch, **Once changed by hand, leave alone
+until the night ends**, for lights people switch for themselves, such as a light outside a guest
+room. For a lamp in such a group:
+
+- Anything Cadence did not do marks it: its own switch, its maker's app, a dashboard, a tablet,
+  another automation, a Home Assistant lamp scene Cadence wrote, activated by something else. A lamp
+  the look gives no level is marked too, when it is switched on or off.
+- While it is marked, no look sends to it, no fade steps it, no check sends it again, and a chapter
+  set to **Put them back** does not put it back. Lamps of other groups follow the chapter as before.
+- A look applied by hand in the app does not take it back. **Try it** and the preview on the Lamps
+  page, and **Test now** on a Cadence scene, do send to it, and it stays marked. The same presses on
+  a lamp that is not marked do not leave it alone for the night: the next look takes it.
+- It is let go when the night ends: the first chapter to start on a later date than the one it was
+  marked on takes it again. Sooner if whoever changed it puts it back where Cadence had it (it must
+  be at the level the look had for it when it was marked, and the look must still have it there;
+  nothing is sent to it). If the look has moved on, it stays marked: a light switched off at dusk is
+  not switched off again at two in the morning.
+- After a start, an update or a lost connection to Home Assistant, Cadence cannot know what happened
+  meanwhile. A marked lamp found changed is marked. One found exactly as it was last seen is sent
+  its level when Cadence runs the look. A lamp that was away when Cadence started, or that comes
+  back changed, is marked. The 30 seconds after a connection in which a lamp coming back is never
+  counted as changed do not apply to these lamps.
+- In a dry run no lamp is left alone for the night: a change counts as by hand until the next look,
+  as for any lamp.
+- On a day that runs only when occupied, a marked lamp that is on does not stop the building counting
+  as dark, and the off scene and the fade-off leave it as it is.
+- Cadence keeps the marks, and the night, through a restart. Activity says it once for each lamp:
+  "was changed by hand: left alone until the night ends".
+- **A known limit.** For up to 18 seconds after a look is sent, Cadence is still checking that each
+  lamp got there, and a change made in that time is sent again, to these lamps too.
+
+A group that is not set to be left alone behaves as before. A site that adds no switch to a group
+and sets no group to be left alone sees nothing new in 0.22.0. Going back to 0.21 needs every switch
+taken out of your lamp groups first, or restore the backup made with this update.
+
 **A lamp switched off at its own switch** shows as unavailable in Home Assistant, and Cadence sends it
 nothing. When it comes back:
 
@@ -694,7 +745,8 @@ nothing. When it comes back:
 
 **Test, Try it and preview.** **Test now** on a Cadence scene and **Try it** on a lamp scene send the
 lamps their levels as a burst, with the check. Lamps set by them, or by a preview, count as changed
-by hand, so the look leaves them as you set them until the next look. In a dry run nothing is sent to
+by hand, so the look leaves them as you set them until the next look (a lamp that is already left alone
+stays so, as above). In a dry run nothing is sent to
 a lamp and nothing is marked. The Activity log gets one line per burst, with what would have been
 sent; one per slow fade, naming the lamps and how long it takes; and, for previews, one at most every
 minute however often a slider moves.
@@ -773,6 +825,7 @@ link to Lamps. Both tables are listed by name. Ids are made from the name when y
 | Name | The group's name. |
 | Lamps | How many lamps it has. |
 | Dims from | The lowest level its lamps can dim to. It is left out on a narrow screen. |
+| Left alone | "Yes" when the group is left alone once changed by hand, a dash when not. It is left out on a narrow screen. |
 | In lamp scenes | How many lamp scenes hold a level for at least one of its lamps. A dash means none. It is left out on a narrow screen. |
 
 The menu of a lamp scene has **Edit**, **Inspect**, **Try it**, **Duplicate** and **Delete**.
@@ -785,7 +838,8 @@ no group apart) and the Cadence scenes that use it. **Edit lamp scene** in the p
 lamp scene's page. **Duplicate** makes a copy named after the lamp scene with "(copy)" added, and
 opens it.
 
-The menu of a group has **Edit** and **Delete**. **Delete** asks you to press it again. When lamp
+On a lamp scene's page, a lamp that is left alone shows a **Left alone tonight** chip. On a group's
+page, a lamp that a keypad scene also sets is named under its row. The menu of a group has **Edit** and **Delete**. **Delete** asks you to press it again. When lamp
 scenes hold levels for the group's lamps, a note under it says how many, and that without the group
 Cadence leaves those lamps alone. The lamp scenes keep their levels, which then show under *Not in a
 group*.

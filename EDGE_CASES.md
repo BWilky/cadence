@@ -397,6 +397,121 @@ Most entries are one of a few mistakes. Check a new feature against each.
   `::test_a_try_does_not_end_a_mark_even_after_its_check`, `::test_an_activated_scene_does_not_end_a_mark_after_its_check`,
   `::test_the_note_of_a_send_goes_with_the_mark`.
 
+### A page left open from before left-alone groups saves a group
+- **Scenario:** a Lamps page loaded on 0.21 is still open after the update to 0.22; a group that was set to be left
+  alone is saved from it.
+- **Catch:** the old page sends no `leave_alone`, so the model filled in "no" and the group quietly stopped being left
+  alone, with nothing to say so.
+- **Rule now:** a save with no `leave_alone` key keeps the stored value; a page that sends it changes it. A new group
+  from such a page is not left alone.
+- **Guarded by:** `tests/test_lamps_api.py::test_a_save_from_an_old_page_keeps_left_alone`,
+  `::test_a_save_can_switch_left_alone_off`, `::test_a_new_group_from_an_old_page_is_not_left_alone`.
+
+### A group loses the flag, or a lamp leaves it, during the night
+- **Scenario:** a lamp is marked left alone; later in the same night its group is saved without the flag, or the lamp
+  is moved to another group.
+- **Catch:** the mark outlived the choice that made it, so Cadence kept off a lamp that was no longer meant to be left
+  alone, until the night ended.
+- **Rule now:** `left` is cut to the lamps still in a left-alone group at every look and when the record is loaded; the
+  lamp is taken by the next look. The note of a preview or Try goes with the mark.
+- **Guarded by:** `tests/test_lamps_left.py::test_a_lamp_whose_group_lost_the_flag_is_taken_back`,
+  `::test_a_record_naming_a_lamp_no_longer_left_alone_loads_without_it`.
+
+### A restart in the night
+- **Scenario:** Cadence restarts or is updated after a lamp was left alone, and before the night is over.
+- **Catch:** marks or the night they belong to kept only in memory would be lost: the next look of the same night would
+  send to a lamp a guest had switched off, or the first look after the restart would take every mark back.
+- **Rule now:** the marks and the night are saved with the lamps' record, only while some lamp is left alone (with none,
+  the record is as 0.21.0 wrote it). With none saved, the night is the date of the stored look (a real date only). A
+  look of the same night leaves the lamp; the first look of a later night takes it.
+- **Guarded by:** `tests/test_lamps_left.py::test_the_marks_and_the_night_survive_a_restart`,
+  `::test_a_restart_in_the_night_keeps_the_door_light_left`, `::test_a_restart_with_no_marks_still_knows_its_night`,
+  `::test_the_first_chapter_of_the_next_day_takes_it_back`.
+
+### A change made while Cadence was away
+- **Scenario:** a guest switches off a left-alone door light while Cadence is stopped (an update) or cut off from Home
+  Assistant. Cadence hears nothing, and Home Assistant's states are replaced with no report at the connection.
+- **Catch:** nothing marked the lamp, so the next send of the look switched the guest's light back on. The opposite
+  mistake: marking every lamp not at its level would leave alone one that only missed its send.
+- **Rule now:** at a start or a reconnect each left-alone lamp away from the look's level (and not in a fade under
+  way, nor waited on by a check) is compared with where it was last seen. Changed, or not seen since the start: marked
+  and left. As it was last seen: it only missed its send, so it is sent its level when Cadence runs the look, and left
+  owed when it does not. In a dry run nothing is marked.
+- **Guarded by:** `tests/test_lamps_left.py::test_a_door_light_found_changed_after_a_restart_is_left`,
+  `::test_a_door_light_owed_and_back_after_a_restart_is_left`,
+  `::test_a_door_light_owed_and_back_as_it_went_while_away_gets_its_level_at_the_reconnect`,
+  `::test_a_door_light_back_as_it_went_while_away_and_the_look_not_run_stays_owed`,
+  `::test_resume_leaves_a_door_light_its_check_still_waits_on`.
+
+### A look applied by hand after midnight
+- **Scenario:** a door light is left alone on the evening of the 22nd. At 01:00 on the 23rd someone applies a later
+  chapter of the 22nd's day by hand (Apply now, or a chapter picked in the app).
+- **Catch:** the look carried the date it was applied on, a later date than the marks, so it ended last night's marks
+  and sent the guest's light its level.
+- **Rule now:** a look applied by hand passes no night, so it never ends marks. The first chapter on the schedule that
+  starts on a later date does.
+- **Guarded by:** `tests/test_lamps_left.py::test_a_look_applied_by_hand_after_midnight_does_not_end_last_nights_marks`,
+  `::test_a_look_applied_by_hand_leaves_the_door_light`.
+
+### A stored night that is not a date
+- **Scenario:** the stored look's date, or the night saved with the marks, is damaged ("later", an empty string, a
+  number).
+- **Catch:** nights are compared as text, so any string would have ended the marks, or been kept as a night nothing
+  could ever be later than.
+- **Rule now:** only an ISO date is a night; anything else is none. With no night the marks are kept by the first look
+  that names one, and taken back by the next night's.
+- **Guarded by:** `tests/test_lamps_left.py::test_a_stored_look_date_that_is_not_a_date_seeds_no_night` (the engine's
+  start) and `::test_a_night_that_is_not_a_date_is_none` (the runner's load).
+
+### A dry run leaving door lights marked for the night
+- **Scenario:** dry run is on; a left-alone lamp is away from the look's level, whether it was changed or Cadence
+  simply sent nothing.
+- **Catch:** in a dry run Cadence has sent nothing, so a lamp away from the look was not changed against anything it
+  set. Marking it left it alone until the night ended, in a dry run that sent nothing, and it stayed so after the dry
+  run was turned off.
+- **Rule now:** in a dry run no lamp is marked for the night: a change is by hand until the next look, as for any lamp,
+  and the check at a start marks nothing. Marks made live before are kept and honoured.
+- **Guarded by:** `tests/test_lamps_left.py::test_a_restart_in_a_dry_run_leaves_no_door_light_for_the_night`,
+  `::test_a_door_light_changed_in_a_dry_run_is_by_hand_until_the_next_look`,
+  `::test_a_mark_made_live_survives_a_look_in_a_dry_run`.
+
+### A left-alone lamp changed while a look's check still waits on it
+- **Scenario:** a look is sent; within the 18 seconds of its check (3, 7 and 15 seconds, and a last look) a guest
+  switches a left-alone lamp the look gave a level.
+- **Catch:** the check cannot tell the change from a lamp that has not arrived yet, so it sends the level again.
+- **Rule now:** none: a known limit. Ending the check early would mark lamps that report their level in steps. After
+  the check the lamp is marked as any change is. A start or a reconnect leaves a lamp its check waits on to the check.
+- **Guarded by:** nothing for the limit itself; `tests/test_lamps_left.py::test_resume_leaves_a_door_light_its_check_still_waits_on`
+  pins the reconnect half.
+
+### A late report of the previous look
+- **Scenario:** a left-alone lamp the new look gives no level; a report of what the previous look sent arrives after the
+  new look is applied.
+- **Catch:** the report reads as a switch against nothing, and marks the lamp.
+- **Rule now:** none: a known limit. The mark, if made, ends with the night like any other.
+- **Guarded by:** nothing.
+
+## Lamps across storylines and stored links
+
+### Two storylines reconciling mirrored lamp scenes
+- **Scenario:** two storylines save lamp scenes at the same moment, each engine with its own queue of Home Assistant
+  scene writes.
+- **Catch:** one storyline's reconcile read the list of mirrored scenes before the other's new scene was written, then
+  removed the new scene as one no lamp scene owned.
+- **Rule now:** the engines of a site share one `HASceneSync` and one chain of jobs, so a reconcile never runs beside
+  another storyline's write. The refusal "scene configuration refused Cadence" is said once for the site.
+- **Guarded by:** `tests/test_storylines.py::test_one_storylines_new_lamp_scene_survives_the_others_reconcile`,
+  `::test_scene_configuration_refused_is_said_once_for_the_site`, `::test_a_lone_engine_keeps_its_own_mirror_chain`.
+
+### A stored scene link that cannot be read
+- **Scenario:** a stored Cadence Scene has a keypad link that does not validate (a missing entity).
+- **Catch:** the lamp group page's warning route answered 500, and saving a lamp group, which reads every link to refuse a
+  switch that is a keypad light, raised the same error, so no group could be saved.
+- **Rule now:** a link that cannot be read is left out, once, by the one reader both use (`_readable_links`); the route
+  answers, and a group of ordinary lamps saves, while a group holding a real keypad light is still refused.
+- **Guarded by:** `tests/test_lamps_api.py::test_a_stored_link_that_cannot_be_read_is_skipped_not_an_error`,
+  `tests/test_lamps_switch.py::test_a_stored_link_that_cannot_be_read_does_not_stop_a_group_being_saved`.
+
 ## Known and accepted
 
 - A parentless, userless call on a light Cadence is fading, from something that is neither an automation nor a
