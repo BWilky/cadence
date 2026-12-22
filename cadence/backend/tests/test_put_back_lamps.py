@@ -109,6 +109,15 @@ def _by_hand_lines(engine) -> list[str]:
     return [e["message"] for e in reversed(engine.store.recent_log()) if e["kind"] == "action" and "changed by hand" in e["message"]]
 
 
+LONG_STILL = 0.6  # the still time of the tests that check, mid-wait, that nothing was sent yet
+
+
+async def _long_still() -> None:
+    """Longer than LONG_STILL."""
+    await asyncio.sleep(LONG_STILL + 0.12)
+    await _settle()
+
+
 async def _judged() -> None:
     """Long enough for a judging to have waited and acted."""
     await asyncio.sleep(SETTLE + 0.07)
@@ -122,13 +131,14 @@ async def _still() -> None:
 
 
 # ----------------------------------------------------------------------------- a lamp at its own switch: put back
-async def test_a_lamp_switched_at_its_own_switch_is_re_sent(engine, fake_ha):
+async def test_a_lamp_switched_at_its_own_switch_is_re_sent(engine, fake_ha, monkeypatch):
+    monkeypatch.setattr(engine_module, "STILL_S", LONG_STILL)  # "still waiting" below holds with half a second to spare
     await _lamps_up(engine, fake_ha)
     await _at_its_switch(fake_ha)
     assert engine.lamps.by_hand == {LAMP}  # marked while it waits, so nothing else sends to it
     await _judged()
     assert fake_ha.calls == [] and _said(engine) == [] and not engine.hold.active  # waiting for the lights to be still
-    await _still()
+    await _long_still()
     assert _sent_to(fake_ha, LAMP) == [AT_40]  # one send, as a burst
     assert _restores(fake_ha) == []  # no keypad change was part of it: no keypad scene pressed
     assert LAMP not in engine.lamps.by_hand and fake_ha.attr(LAMP, "brightness") == 102
@@ -140,16 +150,20 @@ async def test_a_lamp_switched_at_its_own_switch_is_re_sent(engine, fake_ha):
     assert not engine.lamps.by_hand  # the burst's check took its own change
 
 
-async def test_a_lamp_changed_again_at_its_switch_keeps_the_wait_going(engine, fake_ha):
+async def test_a_lamp_changed_again_at_its_switch_keeps_the_wait_going(engine, fake_ha, monkeypatch):
+    # A long still time (0.8 s): the second change comes about 0.55 s before the first change's still time is up, and
+    # the check that nothing was sent comes just past it, about 0.2 s before the second change's.
+    monkeypatch.setattr(engine_module, "STILL_S", 0.8)
     await _lamps_up(engine, fake_ha)
     await _at_its_switch(fake_ha)
     await _judged()
-    await asyncio.sleep(STILL * 0.4)
+    await asyncio.sleep(0.15)
     await _at_its_switch(fake_ha, state="on", brightness=30)  # fiddled with again, before the still time is up
-    await asyncio.sleep(STILL * 0.6)
+    await asyncio.sleep(0.6)
     await _settle()
     assert _sent_to(fake_ha, LAMP) == []  # past the first change's still time: the second keeps it waiting
-    await _still()
+    await asyncio.sleep(0.8 + 0.12)
+    await _settle()
     assert _sent_to(fake_ha, LAMP) == [AT_40]
     assert _said(engine) == [f"{SWITCHED}: put back"]
 
@@ -688,7 +702,10 @@ async def test_stopping_ends_the_landing_check(engine, fake_ha):
 
 
 # ----------------------------------------------------------------------------- a lamp Home Assistant refused
-async def test_a_refused_lamp_stays_by_hand_and_is_not_sent_again(engine, fake_ha):
+async def test_a_refused_lamp_stays_by_hand_and_is_not_sent_again(engine, fake_ha, monkeypatch):
+    # The burst's check first looks half a second after the send (three seconds in the add-on), long after the refusal
+    # is answered: with the fixture's 50 ms a slow machine let the check look first, and re-send.
+    monkeypatch.setattr(lamp_runner, "CHECK_AT", (0.5, 0.6, 0.7))
     await _lamps_up(engine, fake_ha)
     tried: list = []
     fake_ha.failing[("light", "turn_on")] = lambda target, data: tried.append(target) or "refused"

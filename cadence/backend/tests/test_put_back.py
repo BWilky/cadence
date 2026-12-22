@@ -146,6 +146,15 @@ async def _still() -> None:
     await _settle()
 
 
+LONG_STILL = 0.6  # the still time of the tests that check, mid-wait, that nothing was sent yet
+
+
+async def _long_still() -> None:
+    """Longer than LONG_STILL."""
+    await asyncio.sleep(LONG_STILL + 0.12)
+    await _settle()
+
+
 async def _until_restored(fake_ha, n: int, scene: str = SUNNY) -> None:
     """Until the `n`th restore has been sent (at most two seconds)."""
     for _ in range(100):
@@ -165,7 +174,8 @@ GAVE_UP = f"{TEXT}: keeps being changed, so Cadence has stopped putting it back"
 
 
 # ----------------------------------------------------------------------------- a wall control: put back
-async def test_a_wall_change_is_put_back(engine, fake_ha):
+async def test_a_wall_change_is_put_back(engine, fake_ha, monkeypatch):
+    monkeypatch.setattr(engine_module, "STILL_S", LONG_STILL)  # "still waiting" below holds with half a second to spare
     sc = CadenceScene(**engine.store.get(KIND_SCENE, "day_sunny"))
     sc.extra_actions = [HAAction(domain="input_boolean", service="turn_on", target={"entity_id": "input_boolean.sign"})]
     engine.store.put(KIND_SCENE, "day_sunny", sc.model_dump())
@@ -175,7 +185,7 @@ async def test_a_wall_change_is_put_back(engine, fake_ha):
     assert not engine.hold.active  # nothing holds at once on a chapter that puts its lights back
     await _judged()
     assert not engine.hold.active and fake_ha.calls == [] and _said(engine) == []  # waiting for the lights to be still
-    await _still()
+    await _long_still()
     # The look's keypad scene, the quick way, and nothing else: no extra actions, no music.
     assert fake_ha.calls == [("scene", "turn_on", {"entity_id": SUNNY}, None)]
     assert not engine.hold.active
@@ -380,7 +390,8 @@ async def test_the_wait_restarts_while_lights_keep_changing(engine, fake_ha):
     assert _said(engine) == [f"{TEXT}: put back"]
 
 
-async def test_further_wall_changes_fold_into_the_wait(engine, fake_ha):
+async def test_further_wall_changes_fold_into_the_wait(engine, fake_ha, monkeypatch):
+    monkeypatch.setattr(engine_module, "STILL_S", LONG_STILL)  # "nothing yet" below holds with half a second to spare
     await _ready(engine, fake_ha)
     await _wall(fake_ha)
     await _judged()
@@ -388,7 +399,7 @@ async def test_further_wall_changes_fold_into_the_wait(engine, fake_ha):
     await fake_ha.fire(EVENING_LED, "on")
     await _judged()
     assert _restores(fake_ha) == []
-    await _still()
+    await _long_still()
     assert len(_restores(fake_ha)) == 1
     text = "Hall Pots and Porch Pendant switched off at a wall control"
     assert _said(engine) == [f"{text}: put back"]  # one wait, one message
