@@ -383,7 +383,9 @@ arrangement: a list of the template's chapters, the same chapters from the Chapt
 date can arrange for itself; dragging or right-clicking a chapter on the grid does the same in one
 step. **Reset** puts the day back on its template. Chapter changes, auto mode and the notes are saved
 with **Save day**; occupied or vacant is saved as you press it. Closing the fold does not lose
-anything you have changed inside it.
+anything you have changed inside it. If you have changes not yet saved and leave the Planner (for
+example with **Edit chapter**), Cadence asks whether to discard them. Closing the pane does not ask:
+its changes are dropped.
 
 **A date's own arrangement is made of chapters from the list.** It is a temporary template for that
 one date. For each chapter on it you can change which chapter it is (**Chapter**), **Starts**,

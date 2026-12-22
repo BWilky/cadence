@@ -13,6 +13,11 @@ export function freshId(current: { id: string }[], from = Date.now(), prefix = "
   return prefix + n.toString(36);
 }
 
+/** A chapter's fade for reading: in seconds under a minute ("6 s" for 0.1), else in minutes ("20 min"). */
+export function fmtFade(minutes: number): string {
+  return minutes < 1 ? `${Math.max(1, Math.round(minutes * 60))} s` : `${minutes} min`;
+}
+
 /** A new shared chapter: one empty look, a 20 minute fade, no music. */
 export function blankChapter(id: string, name: string, color: string): ChapterDef {
   return {

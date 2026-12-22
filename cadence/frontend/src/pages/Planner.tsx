@@ -11,6 +11,7 @@ import { useSensorGroups } from "../components/SensorRef";
 import { WindowsEditor, defaultStart } from "../components/StartEditor";
 import type { TrackContext } from "../components/Track";
 import { Btn, Chip, Confirm, Disclosure, doubleTapHandlers, DropMenu, Field, Fold, Icon, IconBtn, Loading, Page, Row, Section, Segmented, Toggle, toast } from "../components/ui";
+import { useUnsavedGuard } from "../components/unsaved";
 import type { DropItem } from "../components/ui";
 import type { Chapter, ChapterDef, DayPlan, DayView, ResolvedChapter, Settings, Template, TemplateOutlook } from "../types";
 
@@ -641,6 +642,9 @@ function DayPane(props: { view: DayView; templates: Template[]; defaultId: strin
   const picking = useRef(false);
   const [asking, setAsking] = useState<{ template: Template | null; outlook: TemplateOutlook | null } | null>(null); // today's pick, asking how
   const dirty = JSON.stringify(plan) !== JSON.stringify(view.plan ?? emptyPlan(view.date));
+  // Leaving the Planner (a link such as "Edit chapter", "Chapters…", the navigation) asks while there are unsaved
+  // edits. The pane is not a route: closing it (Escape, the close button, a press outside) does not ask.
+  const guard = useUnsavedGuard(dirty, fmtDay(view.date));
   const focusRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     focusRef.current?.scrollIntoView({ block: "center" });
@@ -747,6 +751,7 @@ function DayPane(props: { view: DayView; templates: Template[]; defaultId: strin
 
   return (
     <>
+      {guard.dialog}
       <div className="backdrop" onMouseDown={props.onClose} />
       <div className="pane" role="dialog" aria-label={`Plan for ${fmtDay(view.date)}`}>
         <header className="content-head">

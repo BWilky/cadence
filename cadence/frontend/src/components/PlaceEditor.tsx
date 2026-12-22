@@ -1,5 +1,5 @@
 import { mdiPencilOutline, mdiPower } from "@mdi/js";
-import { byName, useOf } from "../chapterUse";
+import { byName, fmtFade, useOf } from "../chapterUse";
 import type { Chapter, ChapterDef } from "../types";
 import { SensorRef } from "./SensorRef";
 import { StartEditor } from "./StartEditor";
@@ -8,7 +8,7 @@ import { Field, Icon, Toggle } from "./ui";
 /** A chapter's looks, fade and music in a few words: "2 looks · 20 min fade · ♫ music". */
 export function chapterSummary(c: { variants: unknown[]; fade_minutes: number; music: unknown }): string {
   const n = c.variants.length;
-  return [`${n} look${n === 1 ? "" : "s"}`, c.fade_minutes ? `${c.fade_minutes} min fade` : null, c.music ? "♫ music" : null].filter(Boolean).join(" · ");
+  return [`${n} look${n === 1 ? "" : "s"}`, c.fade_minutes ? `${fmtFade(c.fade_minutes)} fade` : null, c.music ? "♫ music" : null].filter(Boolean).join(" · ");
 }
 
 /**

@@ -1,7 +1,7 @@
 import { mdiBookmarkMultipleOutline, mdiBookOpenPageVariantOutline, mdiContentCopy, mdiPencilOutline, mdiPlus, mdiTrashCanOutline } from "@mdi/js";
 import { useEffect, useState } from "react";
 import { api, decodeId, describeStart, navigate } from "../api";
-import { blankChapter, byName, chapterUses, describeChapterUse, freshId, whyChapterKept } from "../chapterUse";
+import { blankChapter, byName, chapterUses, describeChapterUse, fmtFade, freshId, whyChapterKept } from "../chapterUse";
 import type { ChapterUse } from "../chapterUse";
 import { ChapterEditor } from "../components/ChapterEditor";
 import { useSensorGroups } from "../components/SensorRef";
@@ -169,7 +169,7 @@ export function Chapters({ path }: { path: string }) {
               ),
             },
             { key: "looks", head: "Looks", cell: (c) => (c.variants.length === 1 ? "1 look" : `${c.variants.length} looks`) },
-            { key: "fade", head: "Fade", narrowHide: true, cell: (c) => (c.fade_minutes ? `${c.fade_minutes} min` : "–") },
+            { key: "fade", head: "Fade", narrowHide: true, cell: (c) => (c.fade_minutes ? fmtFade(c.fade_minutes) : "–") },
             { key: "music", head: "Music", narrowHide: true, cell: (c) => musicCell(c) },
             {
               key: "used",
