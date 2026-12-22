@@ -36,10 +36,11 @@ def _runner(fake_ha) -> LampRunner:
     r = LampRunner(
         fake_ha,
         lambda level, message, detail=None: logged.append({"level": level, "message": message, "detail": detail}),
-        lambda: False,
+        lambda: r.dry,
         lambda: groups,
         lambda: None,
     )
+    r.dry = False  # type: ignore[attr-defined]  # a dry run while True
     r.logged = logged  # type: ignore[attr-defined]
     r.group_list = groups  # type: ignore[attr-defined]
     fake_ha.on_state(r.on_state)
@@ -140,6 +141,67 @@ async def test_a_first_night_keeps_marks_made_before_any_night(fake_ha):
     r.apply(ON, night="2026-09-23")
     await r.settle()
     assert r.left == {} and fake_ha.state("light.d1") == "on"
+
+
+async def test_the_night_only_moves_forwards(fake_ha):
+    r = await _marked(fake_ha, night="2026-09-23")
+    fake_ha.calls.clear()
+    r.apply(ON, night="2026-09-22")  # an earlier night: nothing changes
+    await r.settle()
+    assert "light.d1" in r.left and r.night == "2026-09-23" and not _to(fake_ha, "light.d1")
+    r.apply(ON, night="2026-09-23")  # the later night again: still kept
+    await r.settle()
+    assert "light.d1" in r.left and r.night == "2026-09-23" and not _to(fake_ha, "light.d1")
+    r.apply(ON, night="2026-09-24")
+    await r.settle()
+    assert r.left == {} and r.night == "2026-09-24" and fake_ha.state("light.d1") == "on"
+
+
+async def test_a_restart_in_a_dry_run_leaves_no_door_light_for_the_night(fake_ha):
+    r = _runner(fake_ha)
+    r.apply(ON, night=N)
+    await r.settle()
+    saved = r.dump()
+    r.shutdown()
+    fake_ha.set("light.d1", "off")  # away from its level, with no report
+    r2 = _runner(fake_ha)
+    r2.dry = True
+    r2.load(saved)
+    r2.resume()
+    assert r2.left == {} and not r2.by_hand and not _said(r2, "found changed")
+
+
+async def test_a_door_light_changed_in_a_dry_run_is_by_hand_until_the_next_look(fake_ha):
+    r = _runner(fake_ha)
+    r.dry = True
+    r.running = True
+    r.apply(ON, night=N)  # nothing is sent: the lamps stay off
+    await r.settle()
+    old, new = fake_ha.set("light.d1", "on", **fake_ha.lamps["light.d1"], brightness=128)
+    assert r.on_state("light.d1", old, new) == "by_hand"
+    assert r.by_hand == {"light.d1"} and r.left == {}
+    assert _said(r, "light.d1") == ["light.d1 was changed by hand (Cadence sent 100%, it reports 50%): left as it is until the next look"]
+    await fake_ha.fire("switch.d2", "unavailable")
+    await fake_ha.fire("switch.d2", "on", friendly_name="switch.d2")  # back: as any lamp, its level (only said, dry)
+    assert "switch.d2" not in r.left and "switch.d2" not in r.by_hand
+    r.apply({"light.p": ON["light.p"]}, night=N)  # the next look, still dry, takes light.d1 back
+    await r.settle()
+    assert not r.by_hand and r.left == {}
+    old, new = fake_ha.set("light.d1", "off")  # a lamp the look gives no level: nobody's business, as before
+    assert r.on_state("light.d1", old, new) is None and not r.by_hand and r.left == {}
+
+
+async def test_a_mark_made_live_survives_a_look_in_a_dry_run(fake_ha):
+    r = await _marked(fake_ha)
+    r.dry = True
+    r.apply(ON, night=N)
+    await r.settle()
+    assert r.left == {"light.d1": ON["light.d1"]} and "light.d1" in r.by_hand
+    r.dry = False
+    fake_ha.calls.clear()
+    r.apply(ON, night=N)
+    await r.settle()
+    assert not _to(fake_ha, "light.d1") and fake_ha.state("light.d1") == "off"
 
 
 async def test_end_night_forgets_the_marks(fake_ha):

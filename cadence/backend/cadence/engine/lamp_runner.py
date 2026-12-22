@@ -364,15 +364,15 @@ class LampRunner:
     def apply(self, targets: dict[str, LampTarget], seconds: float = 0.0, night: str | None = None) -> bool:
         """Take every lamp of a new look to its target: over `seconds` from MIN_LUTRON_FADE_S, else in one burst.
         Returns at once; True if a slow fade started. Lamps changed by hand are the look's again, except those left
-        alone until the night ends (`left`): a look of a later `night` than the last one's forgets them first, a look
-        with no night (a fade-off's) keeps them, and so does a look of the same night. A lamp still left alone is not
-        sent to, faded, checked or owed."""
+        alone until the night ends (`left`): a look of a later `night` than the last one's forgets them first; a look
+        with no night (a fade-off's) keeps them, and so does one of the same night or an earlier one, which leaves
+        `night` as it is. A lamp still left alone is not sent to, faded, checked or owed."""
         if self._shut:
             return False
         self.stop_all()  # a Test still checking its lamps would pull them away from the new look
-        if night is not None:
+        if night is not None and (self.night is None or night > self.night):  # the night only moves forwards
             # (marks made before any look named its night belong to a night not known: the first night keeps them)
-            if self.night is not None and night > self.night:
+            if self.night is not None:
                 self.left.clear()
             self.night = night
         if self.left:
@@ -448,8 +448,10 @@ class LampRunner:
         """After a start-up or a reconnect Home Assistant's states were replaced with no report, so a change made
         meanwhile was not heard. Each lamp of a left-alone group is seen where it is now; one the look has a target
         for, not marked by hand, reachable, not in a fade under way nor waited on by a check (whose business it is),
-        and not at its target is left alone until the night ends."""
+        and not at its target is left alone until the night ends. In a dry run nothing is marked: Cadence has sent
+        nothing, so a lamp away from the look was not changed against anything it set."""
         alone = self._left_alone()
+        dry = bool(alone) and self.is_dry_run()
         fade = self.fade
         marked = False
         for entity in sorted(alone):
@@ -459,7 +461,7 @@ class LampRunner:
                 continue
             self._seen[entity] = live
             target = self.targets.get(entity)
-            if target is None or entity in self.by_hand or self._checking(entity):
+            if dry or target is None or entity in self.by_hand or self._checking(entity):
                 continue
             if fade is not None and entity in fade.starts and entity not in fade.dropped:
                 continue
@@ -800,6 +802,9 @@ class LampRunner:
         seen = self._seen.get(entity_id)  # (before this report)
         if alone and live is not None:
             self._seen[entity_id] = live
+        # In a dry run Cadence has sent nothing, so a lamp away from the look was not changed against anything it set:
+        # a left-alone lamp is then marked as any lamp is, until the next look. Marks made before are kept and honoured.
+        alone = alone and not self.is_dry_run()
         if entity_id in self.left:
             self._left_report(entity_id, was, live, new)
             return None
