@@ -12,7 +12,7 @@
   other: see the warning below.
 - **A lamp is in one group, on the whole site.** Saving a group with a lamp that another group holds,
   in this storyline or another, is refused, and the message names that group (and its storyline, when
-  it is another's). Groups that already share a lamp keep working; only a new save is refused. A
+  it is another's). Groups that already share a lamp keep working; only a save is refused. A
   switch that is the light on a keypad button of a Cadence Scene's keypad scene cannot be a lamp: those
   switches are how Cadence reads the keypads. The message names the Cadence Scene.
 - **Groups that are left alone.** A lamp group has a new switch, **Once changed by hand, leave alone
@@ -25,7 +25,9 @@
   being activated by something else. A look applied by hand in the app does not take a left-alone lamp
   back. **Try it** and the preview on the Lamps page, and **Test now** on a Cadence scene, do send to
   one, and it stays left alone. The same presses on a lamp that is not left alone do not leave it alone
-  for the night: the next look takes it, as before.
+  for the night: the next look takes it, as before. But if someone changes it after the press (a guest
+  switches it off, say), it is left alone from then on. What it reports in the 20 seconds after a
+  press, or at the level the press sent, is the press's own.
 - **When a left-alone lamp is let go.** At the first chapter that starts on a later date than the one
   the lamp was changed on, the look takes it again. A lamp that whoever changed it puts back where
   Cadence had it is let go sooner, and nothing is sent to it. If the look has moved on since, it stays
@@ -34,9 +36,9 @@
   on or off.
 - **After a restart, an update or a lost connection** to Home Assistant, a left-alone lamp found
   changed is left alone. One found as it was last seen (it only missed its send) is sent its level. A
-  lamp that was away when Cadence started cannot be compared, so it counts as changed. The lamps left
-  alone, and the night, are kept through a restart. In a dry run no lamp is left alone for the night:
-  a change counts as by hand until the next look, as for any lamp.
+  lamp that was away when Cadence started cannot be compared, so it counts as changed, unless it comes
+  back at its level. The lamps left alone, and the night, are kept through a restart. In a dry run no
+  lamp is left alone for the night: a change counts as by hand until the next look, as for any lamp.
 - **The Lamps page** shows a **Left alone** column in the Groups table, and a **Left alone tonight**
   chip on a lamp that is. On a day that runs only when occupied, a left-alone lamp that is on does not
   stop the building counting as dark, and the off scene and its fade leave it as it is.
@@ -46,11 +48,13 @@
 - **If you add no switch to a lamp group and mark no group "left alone", you will see nothing new.**
   Nothing stored is rewritten by the update.
 - **Going back to 0.21 needs every switch taken out of your lamp groups first, or restore the backup
-  made with this update.**
+  made with this update.** Going back also forgets which lamps were left alone, so the next look may
+  switch one back on.
 - **Also fixed:** two storylines saving lamp scenes at the same moment could remove each other's
   mirrored Home Assistant scene; they now share one queue. The warning that a status is over the size
   limit names the sensor it is about. A saved scene link that cannot be read no longer stops a lamp
-  group from being saved.
+  group from being saved, nor does a saved group with no name. A lamp group that cannot be read still
+  never stops a look: the keypad scenes go out and the look is kept.
 
 ## 0.21.0
 

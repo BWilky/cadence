@@ -707,17 +707,21 @@ room. For a lamp in such a group:
   set to **Put them back** does not put it back. Lamps of other groups follow the chapter as before.
 - A look applied by hand in the app does not take it back. **Try it** and the preview on the Lamps
   page, and **Test now** on a Cadence scene, do send to it, and it stays marked. The same presses on
-  a lamp that is not marked do not leave it alone for the night: the next look takes it.
+  a lamp that is not marked do not leave it alone for the night: the next look takes it. But if
+  someone changes it after the press (a guest switches it off, say), it is marked from then on, as any
+  lamp changed by hand is. What the lamp reports in the 20 seconds after a press, or at the level the
+  press sent, is taken as the press's own.
 - It is let go when the night ends: the first chapter to start on a later date than the one it was
   marked on takes it again. Sooner if whoever changed it puts it back where Cadence had it (it must
   be at the level the look had for it when it was marked, and the look must still have it there;
   nothing is sent to it). If the look has moved on, it stays marked: a light switched off at dusk is
   not switched off again at two in the morning.
 - After a start, an update or a lost connection to Home Assistant, Cadence cannot know what happened
-  meanwhile. A marked lamp found changed is marked. One found exactly as it was last seen is sent
-  its level when Cadence runs the look. A lamp that was away when Cadence started, or that comes
-  back changed, is marked. The 30 seconds after a connection in which a lamp coming back is never
-  counted as changed do not apply to these lamps.
+  meanwhile. A lamp of such a group found changed is left alone from then on. One found exactly as it
+  was last seen is sent its level when Cadence runs the look. A lamp that was away when Cadence
+  started, or that comes back changed, is marked, unless it comes back at its level. The 30 seconds
+  after a connection in which a lamp coming back is never counted as changed do not apply to these
+  lamps.
 - In a dry run no lamp is left alone for the night: a change counts as by hand until the next look,
   as for any lamp.
 - On a day that runs only when occupied, a marked lamp that is on does not stop the building counting
@@ -727,9 +731,13 @@ room. For a lamp in such a group:
 - **A known limit.** For up to 18 seconds after a look is sent, Cadence is still checking that each
   lamp got there, and a change made in that time is sent again, to these lamps too.
 
+A lamp group Cadence cannot read (a saved group that is damaged) never stops a look: the keypad
+scenes are sent and the look is kept as sent, and Activity says the lamps were not sent their levels.
+
 A group that is not set to be left alone behaves as before. A site that adds no switch to a group
 and sets no group to be left alone sees nothing new in 0.22.0. Going back to 0.21 needs every switch
-taken out of your lamp groups first, or restore the backup made with this update.
+taken out of your lamp groups first, or restore the backup made with this update. Going back also
+forgets which lamps were left alone, so the next look may switch one back on.
 
 **A lamp switched off at its own switch** shows as unavailable in Home Assistant, and Cadence sends it
 nothing. When it comes back:
@@ -746,7 +754,8 @@ nothing. When it comes back:
 **Test, Try it and preview.** **Test now** on a Cadence scene and **Try it** on a lamp scene send the
 lamps their levels as a burst, with the check. Lamps set by them, or by a preview, count as changed
 by hand, so the look leaves them as you set them until the next look (a lamp that is already left alone
-stays so, as above). In a dry run nothing is sent to
+stays so, and one of a group that is left alone is left for the night if someone changes it afterwards,
+as above). In a dry run nothing is sent to
 a lamp and nothing is marked. The Activity log gets one line per burst, with what would have been
 sent; one per slow fade, naming the lamps and how long it takes; and, for previews, one at most every
 minute however often a slider moves.
@@ -1066,10 +1075,11 @@ a look applied by hand, a template change) always work, whatever the chapter's c
 - On a day that runs only when occupied, the day's own off scene pressed at a wall keypad is left
   standing: it is how people leave. So is every light switched off one by one, because that lights
   the same button. Any other off button is put back.
-- Lamps (lights that are not Lutron zones) on a chapter that puts its lights back are put back too,
-  by the same wait and the same limits. A lamp changed with nothing in Home Assistant behind it reads
-  "by hand" (not "at a wall control"). A lamp's own late report of a level Cadence sent it is not put
-  back and does not count toward the limits; the lamp is left as it is until the next look.
+- Lamps on a chapter that puts its lights back are put back too, by the same wait and the same
+  limits. A lamp in a group that is left alone is never put back (see *Groups that are left alone*).
+  A lamp changed with nothing in Home Assistant behind it reads "by hand" (not "at a wall control").
+  A lamp's own late report of a level Cadence sent it is not put back and does not count toward the
+  limits; the lamp is left as it is until the next look.
   A lamp Cadence gives up on, or one changed through Home Assistant, is left as it was set and does
   not hold the building: the rest carries on. Only a change to the keypad lights begins a hold here.
 - Nothing is put back into an empty building, while a hold is in force, while auto mode is off, or

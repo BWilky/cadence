@@ -15,6 +15,10 @@ from cadence.models import CadenceScene, LampColour, LampGroup, LampLevel, LampS
 from .conftest import make_engine
 from .test_engine import TZ, _configure, _freeze
 from .test_lamps_engine import CT, NINE, _give
+from .test_lamps_presence import FADE_S as PRESENCE_FADE_S
+from .test_lamps_presence import START as PRESENCE_START
+from .test_lamps_presence import _setup as _presence_lamps
+from .test_lamps_presence import _step as _presence_step
 from .test_presence import OFF_LED, SENSOR
 
 N = "2026-09-22"
@@ -536,6 +540,8 @@ async def test_resume_remembers_where_a_door_light_was_seen(fake_ha):
 
 
 async def test_resume_leaves_a_door_light_that_is_mid_fade(fake_ha):
+    # A real restart: a new runner, with nothing seen, takes the saved fade back. The lamp is between its start and its
+    # target because the fade put it there, not because someone changed it.
     now = [1000.0]
     r = _runner(fake_ha)
     r.clock = lambda: now[0]
@@ -544,10 +550,16 @@ async def test_resume_leaves_a_door_light_that_is_mid_fade(fake_ha):
     await r.step(now[0])
     await r.settle()
     assert 0 < fake_ha.attr("light.d1", "brightness") < 255  # between its start and its target
-    r.resume()
-    assert r.left == {} and not r.by_hand
-    r.stop_all()
-    await r.settle()
+    saved = r.dump()
+    r.shutdown()
+    r2 = _runner(fake_ha)
+    r2.clock = lambda: now[0]
+    r2.load(saved)
+    assert r2.fade is not None and "light.d1" in r2.fade.starts and not r2._seen
+    r2.resume()
+    assert r2.left == {} and not r2.by_hand and not _said(r2, "found changed")
+    r2.stop_all()
+    await r2.settle()
 
 
 async def test_resume_leaves_a_door_light_its_check_still_waits_on(fake_ha, slow_checks):
@@ -1440,6 +1452,98 @@ async def test_a_saved_fade_is_resumed_although_the_groups_cannot_be_read(fake_h
     assert 0 < fake_ha.attr("light.d1", "brightness") < 255  # carried on along its line
     r2.stop_all()
     await r2.settle()
+
+
+# ------------------------------------------------------------------ final review: the engine's part in lamps left alone
+def _door_building(engine, fake_ha, now: list[float]) -> None:
+    """test_lamps_presence's building (run only when occupied, someone there at nine), with light.a a door light (left
+    alone) and light.b on the path: the look takes light.a to 40%, the off scene both to 0."""
+    _presence_lamps(engine, fake_ha, now, led="off", sensor="on")
+    engine.delete_lamp_group("lounge")
+    engine.save_lamp_group(LampGroup(id="door", name="Door", entities=["light.a"], min_percent=10, leave_alone=True))
+    engine.save_lamp_group(LampGroup(id="path", name="Path", entities=["light.b"], min_percent=10))
+
+
+async def test_a_door_light_changed_during_the_fade_off_stops_it_as_any_lamp_does(engine, fake_ha):
+    now = [PRESENCE_START]
+    _door_building(engine, fake_ha, now)
+    await engine.tick()
+    await engine.lamps.settle()
+    await fake_ha.fire(SENSOR, "off")
+    _freeze(engine, NINE + timedelta(minutes=61))
+    await engine.tick()
+    assert engine.presence.state == "fading_off" and "light.a" in engine.lamps.fade.starts
+    await _presence_step(engine, now, PRESENCE_START + 300)  # light.a has been sent a step of the fade
+    t = NINE + timedelta(minutes=66)
+    _freeze(engine, t)
+    await fake_ha.fire("light.a", "on", **fake_ha.lamps["light.a"], brightness=200, **CT)  # a guest, at its own switch
+    assert set(engine.lamps.left) == {"light.a"} and engine.presence.touched == ["light.a"]
+    _freeze(engine, t + timedelta(seconds=3))
+    await engine.tick()
+    await engine.lamps.settle()
+    assert engine.presence.state == "in_use" and engine.hold.active
+    assert fake_ha.attr("light.a", "brightness") == 200 and set(engine.lamps.left) == {"light.a"}
+    engine.lamps.stop_all()
+    await engine.lamps.settle()
+
+
+async def test_a_door_light_changed_on_a_put_back_chapter_is_never_judged(engine, fake_ha, monkeypatch):
+    monkeypatch.setattr(hands, "SETTLE_S", 0.03)
+    monkeypatch.setattr(hands, "BLIND_S", 0)
+    monkeypatch.setattr(engine_module, "STILL_S", 0.25)
+    _door(engine, fake_ha)
+    t = engine.store.get(KIND_TEMPLATE, "standard_day")
+    for ch in t["chapters"]:
+        if ch["id"] == "daytime_am":
+            ch["on_hand_change"] = "put_back"
+    engine.store.put(KIND_TEMPLATE, "standard_day", t)
+    await _tick_at(engine, SUNNY_AM)
+    assert engine._puts_lamps_back()
+    await fake_ha.fire("light.a", "off", **fake_ha.lamps["light.a"])  # at its own switch
+    assert set(engine.lamps.left) == {"light.a"}
+    assert not engine._lamp_judging  # no judging task
+    await asyncio.sleep(0.03 + 0.1)  # past the time a judging would have taken
+    assert engine._put_back is None and engine._put_back_task is None  # and no wait
+    assert not engine.hold.active
+    engine.lamps.stop_all()
+    await engine.lamps.settle()
+
+
+async def test_a_marked_door_light_is_sent_nothing_by_the_fade_off_the_off_scene_or_the_return(engine, fake_ha):
+    now = [PRESENCE_START]
+    _door_building(engine, fake_ha, now)
+    await engine.tick()
+    await engine.lamps.settle()
+    assert fake_ha.attr("light.a", "brightness") == 102
+    await fake_ha.fire("light.a", "on", **fake_ha.lamps["light.a"], brightness=200, **CT)  # a guest, at its own switch
+    assert set(engine.lamps.left) == {"light.a"}
+    await fake_ha.fire(SENSOR, "off")
+    fake_ha.calls.clear()
+    _freeze(engine, NINE + timedelta(minutes=61))  # quiet past the timeout: the fade-off
+    await engine.tick()
+    await engine.lamps.settle()
+    assert engine.presence.state == "fading_off"
+    assert engine.lamps.fade is None or "light.a" not in engine.lamps.fade.starts
+    await _presence_step(engine, now, PRESENCE_START + PRESENCE_FADE_S + 1)
+    _freeze(engine, NINE + timedelta(minutes=72))  # past its end: the off scene
+    await engine.tick()
+    await engine.lamps.settle()
+    assert engine.presence.state == "empty"
+    await fake_ha.fire(OFF_LED, "on")  # the Lutron side has gone dark; light.a is still on, left alone
+    for minutes in (73, 74):
+        _freeze(engine, NINE + timedelta(minutes=minutes))
+        await engine.tick()
+    assert engine.presence.state == "empty" and engine.presence.led_confirmed and engine._is_dark(OFF_LED) is True
+    assert not engine.hold.active
+    _freeze(engine, NINE + timedelta(minutes=80))
+    await fake_ha.fire(SENSOR, "on")  # someone walks back in: the look returns
+    await engine.tick()
+    await engine.lamps.settle()
+    assert engine.presence.state == "in_use"
+    assert not _lamp_calls(fake_ha, "light.a") and fake_ha.attr("light.a", "brightness") == 200
+    assert set(engine.lamps.left) == {"light.a"}
+    engine.lamps.stop_all()
+    await engine.lamps.settle()
 
 
 # ------------------------------------------------------------------ final review: saving beside a stored group with no name

@@ -441,7 +441,8 @@ Most entries are one of a few mistakes. Check a new feature against each.
   `::test_a_door_light_owed_and_back_after_a_restart_is_left`,
   `::test_a_door_light_owed_and_back_as_it_went_while_away_gets_its_level_at_the_reconnect`,
   `::test_a_door_light_back_as_it_went_while_away_and_the_look_not_run_stays_owed`,
-  `::test_resume_leaves_a_door_light_its_check_still_waits_on`.
+  `::test_resume_leaves_a_door_light_its_check_still_waits_on`, `::test_resume_leaves_a_door_light_that_is_mid_fade` (a
+  real restart: a new runner with nothing seen, so the fade's own guard is what keeps the lamp unmarked).
 
 ### A look applied by hand after midnight
 - **Scenario:** a door light is left alone on the evening of the 22nd. At 01:00 on the 23rd someone applies a later
@@ -484,6 +485,30 @@ Most entries are one of a few mistakes. Check a new feature against each.
 - **Guarded by:** nothing for the limit itself; `tests/test_lamps_left.py::test_resume_leaves_a_door_light_its_check_still_waits_on`
   pins the reconnect half.
 
+### A change after a Try, a Test or a preview
+- **Scenario:** someone presses **Try it** or **Test now**, or drags a preview slider, and the press reaches a door light
+  that is not left alone yet. Later the same night, after the press's check, a guest switches that light off at its
+  own switch.
+- **Catch:** the press leaves the lamp marked by hand until the next look only (someone's own press in the app must not
+  leave a door light for the whole night), and every report of a lamp marked by hand was dropped. The guest's change was
+  never heard, and the next look of the same night switched the light back on. A lamp marked by hand in a dry run did
+  the same once the dry run ended.
+- **Rule now:** for a left-alone lamp marked by hand until the next look, the runner notes what the press sent and when
+  (not saved). A report from it, not in a dry run and outside any check's window, that changes its level (on to off,
+  off to on, or brightness beyond the tolerance; back from unreachable, against where it was last seen) leaves it alone
+  until the night ends, unless it is the press's own: at the level the press sent, however late, or within 20 seconds of
+  the press (a slider's previews report late and out of order). With no note (a dry-run mark, or after a restart) any
+  such change marks it. From then on it is as any lamp left alone. The note goes at the next look, at the end of the
+  night, when the lamp is the look's again, and when it stops being left-alone. A lamp of a group that is not left alone
+  is as before.
+- **Guarded by:** `tests/test_lamps_left.py::test_a_change_after_a_try_or_a_preview_leaves_the_door_light_for_the_night`,
+  `::test_a_change_after_a_scene_test_leaves_the_door_light_for_the_night`,
+  `::test_a_previews_own_late_reports_inside_the_settle_time_mark_nothing`,
+  `::test_a_report_at_the_level_a_press_sent_marks_nothing_however_late`,
+  `::test_a_door_light_marked_in_a_dry_run_is_left_once_changed_after_it`, `::test_an_ordinary_lamp_after_a_try_is_as_before`,
+  `::test_a_change_after_a_try_while_its_check_still_waits_is_the_checks`,
+  `::test_a_tried_door_light_back_from_unreachable_is_compared_with_where_it_was_seen`.
+
 ### A late report of the previous look
 - **Scenario:** a left-alone lamp the new look gives no level; a report of what the previous look sent arrives after the
   new look is applied.
@@ -511,6 +536,19 @@ Most entries are one of a few mistakes. Check a new feature against each.
   answers, and a group of ordinary lamps saves, while a group holding a real keypad light is still refused.
 - **Guarded by:** `tests/test_lamps_api.py::test_a_stored_link_that_cannot_be_read_is_skipped_not_an_error`,
   `tests/test_lamps_switch.py::test_a_stored_link_that_cannot_be_read_does_not_stop_a_group_being_saved`.
+
+### A lamp group that cannot be read
+- **Scenario:** a stored lamp group does not validate (an entity that is neither a light nor a switch, a level out of
+  range), written by hand or by a fault.
+- **Catch:** the hand watch reads the lamp groups to watch their switches, and `apply` asks for it after the keypad
+  scenes are pressed and before the look is recorded. The error escaped `apply`, the look was never recorded, and the
+  tick pressed the keypad scene again at every tick. After a reconnect, the look for left-alone lamps changed meanwhile
+  ran before the saved lamp fade was carried on, so the same group stopped the fade's resume.
+- **Rule now:** the lamps never stop the lights. The hand watch watches the look's lights alone when the groups cannot be
+  read, and logs why once; the look is applied once and recorded, and the lamps' own failure is said as before. The
+  saved fade is carried on first, and the look for changed lamps runs in a guard of its own.
+- **Guarded by:** `tests/test_lamps_left.py::test_a_lamp_group_that_cannot_be_read_never_stops_a_look`,
+  `::test_a_saved_fade_is_resumed_although_the_groups_cannot_be_read`.
 
 ## Known and accepted
 
