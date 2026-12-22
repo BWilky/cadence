@@ -54,6 +54,11 @@ export function Now({ live }: { live: Live }) {
       </Page>
     );
 
+  // The latest change by hand, from today, that did not start a hold (a hold is shown by the hold card).
+  const hc = st.hand_change;
+  const handDid: Record<string, string> = { put_back: "put back", carry_on: "carrying on", gave_up: "Cadence has stopped putting it back" };
+  const handDone = hc && hc.outcome !== "hold" && handDid[hc.outcome] && hc.at.slice(0, 10) === st.date ? { ...hc, did: handDid[hc.outcome] } : null;
+
   const act = async (fn: () => Promise<unknown>, ok: string) => {
     setBusy(true);
     try {
@@ -133,6 +138,7 @@ export function Now({ live }: { live: Live }) {
                 sub={st.last_apply ? <span className="mono">{`${st.last_apply.chapter_id} / ${st.last_apply.variant_key ?? "-"}`}</span> : "never"}
                 right={st.last_apply ? <span className="row-val">{fmtTime(st.last_apply.at)}</span> : null}
               />
+              {handDone ? <Row compact icon={mdiHandBackRightOutline} title={`${handDone.text}: ${handDone.did}`} right={<span className="row-val">{fmtTime(handDone.at)}</span>} /> : null}
             </div>
             {st.chapter_hold ? (
               <div className="sub" style={{ background: "color-mix(in srgb, var(--accent) 12%, transparent)" }}>
@@ -256,7 +262,7 @@ export function Now({ live }: { live: Live }) {
                 </div>
               </div>
             ) : (
-              <p className="help">No manual hold. Pressing a keypad scene by hand pauses Cadence until the next chapter.</p>
+              <p className="help">No manual hold. What happens when the lights are changed by hand depends on the chapter's choice.</p>
             )}
             <div className="act-grid">
               <Act icon={mdiRefresh} title="Re-apply current chapter" sub="Fires the chapter's scenes and starts its music again" disabled={busy} onClick={() => act(() => api.post("api/engine/apply", {}), "Re-applied the current chapter")} />

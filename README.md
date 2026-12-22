@@ -23,6 +23,8 @@ then install **Cadence**, start it with **Dry run** on, and open it from the sid
 Full documentation lives in [`cadence/DOCS.md`](cadence/DOCS.md).
 How the add-on works inside (the engine, what is stored, how it talks to Home Assistant, and what to
 check before changing something) is in [`ARCHITECTURE.md`](ARCHITECTURE.md).
+The scenarios that went wrong, or would have, and the rule that stops each one, are in
+[`EDGE_CASES.md`](EDGE_CASES.md); read the sections for what you are changing before you build.
 
 The dashboard cards for phones and wall tablets live in their own repository,
 [`cadence-card`](https://github.com/BWilky/cadence-card).
@@ -32,6 +34,7 @@ The dashboard cards for phones and wall tablets live in their own repository,
 ```
 repository.yaml          add-on repository manifest
 ARCHITECTURE.md          how the add-on works inside; read before changing it
+EDGE_CASES.md            scenarios that went wrong and the rule that stops each; read before building
 cadence/                 the add-on
   config.yaml            add-on manifest (ingress, options, schema)
   Dockerfile             node build of the UI + python runtime

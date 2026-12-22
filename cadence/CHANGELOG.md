@@ -1,5 +1,39 @@
 # Changelog
 
+## 0.21.0
+
+- **What happens when the lights are changed by hand is now each chapter's choice.** On a chapter's
+  page, under **When the lights are changed by hand**, pick one of four: **Hold until the next
+  chapter**, **Hold for a set time**, **Carry on**, or **Put them back**. Every chapter starts on
+  **Hold until the next chapter**, which is what Cadence did before, so nothing changes until you
+  change a chapter's choice, apart from the clearer message below.
+- **Settings no longer has "Manual hold behaviour".** The choice is on each chapter's page instead.
+  A building that held for a set time has that time moved onto each of its chapters, as **Hold for a
+  set time**, at the first start; nothing it was doing changes.
+- **Hold for a set time.** When the minutes are up the lights fade back to the chapter's look, over the
+  chapter's own fade. The music is not started again. Nothing fades back into an empty building or
+  while auto mode is off, and it is not tried again later. The hold still ends early at the next
+  chapter, on Resume and so on. A hold's length is fixed when it begins: editing the chapter during a
+  hold changes the next one.
+- **Carry on.** The change is left and Cadence keeps running. The next look or chapter replaces it. For
+  a sky or motion change to replace it before the next chapter, the chapter needs **Change look while
+  the chapter runs** on.
+- **Put them back.** A change made at a wall control (a keypad or dimmer; the Lutron app and the
+  repeater's own timeclock count the same) is put back once the lights have been still for about ten
+  seconds. A change from a tablet, a dashboard, a person in Home Assistant, an automation or a script is
+  left alone and holds until the next chapter. Cadence gives up and holds after three put-backs in ten
+  minutes, or ten in one chapter. On a day that runs only when occupied, that day's own off scene
+  pressed at a wall keypad stands, and so does every light switched off one by one; any other off
+  button is put back. Lamps are put back too. Cadence's own controls always work.
+- **The message says which lights, what happened, and who or what did it.** "Hall Pots and Hall
+  Pendant switched off at a wall control", "... by Sam from Home Assistant", "... by the automation
+  Evening Routine". Activity then says what Cadence did: "holding until 23:00", "carrying on", "put
+  back", "left as set, holding until 23:00", "could not be put back", or "keeps being changed, so
+  Cadence has stopped putting it back". A lamp changed with nothing in Home Assistant behind it reads
+  "by hand".
+- **The Now page** shows one row under the chapter for a change that was carried on, put back or given
+  up on. A hold shows on the hold card, as before.
+
 ## 0.20.0
 
 - **Chapters are kept once, on a new Chapters page.** Until now each template held its own chapters,

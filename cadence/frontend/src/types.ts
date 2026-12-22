@@ -602,6 +602,8 @@ export interface EngineStatus {
   occupied: boolean | null;
   occupied_reason?: OccupiedReason;
   hold: ManualHold;
+  // The latest change by hand Cadence judged. `text` says which lights, what happened and who or what; `outcome` is what it did.
+  hand_change?: { at: string; text: string; outcome: "hold" | "carry_on" | "put_back" | "gave_up" } | null;
   sun: { sunrise: string | null; sunset: string | null; elevation: number | null };
   fading: { led: string; want: string; until: string }[];
   timeline: ResolvedChapter[];

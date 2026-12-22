@@ -13,8 +13,10 @@ source, SpotifyPlus playlists, Sonos players), so every look of a chapter plays 
 Cadence only drives the building while **auto mode** is active: a weekly schedule, an external
 Home Assistant entity (a template `binary_sensor` you define), or either of them.
 
-When someone presses a real keypad button, Cadence notices the RA2 LED switches change and **holds**
-— it stops re-asserting the schedule until the next chapter begins.
+When someone changes the lights by hand, Cadence notices the RA2 LED switches change and does what the
+chapter says: it **holds** until the next chapter, holds for a set time, carries on, or puts the lights
+back. A chapter holds until the next chapter unless you choose otherwise (see *When the lights are
+changed by hand* below).
 
 ## Installation
 
@@ -106,7 +108,8 @@ whether it is on. The same chapter can be used more than once in a template.
 - its own motion sensor and motion hold time, under **Motion & behaviour**,
 - its own sky timing (see *Sky* below),
 - its **Fade (min)**,
-- its music.
+- its music,
+- what Cadence does **when the lights are changed by hand** (see below).
 
 **What a template decides for each use**, which is not carried from one template to another:
 
@@ -597,7 +600,9 @@ time. When the time is up Cadence fires the scene itself, so the lights settle o
 levels and the keypad LED lights.
 
 - A light someone changes by hand during the fade is left alone, and the scene is not fired at the
-  end. A keypad button pressed during the fade starts a manual hold and stops the fade.
+  end. A keypad button pressed during the fade is a change by hand, and what Cadence does about it is the
+  chapter's choice (see *When the lights are changed by hand*). A hold stops the fade; a chapter that
+  puts its lights back carries the fade on over the time left.
 - A fade shorter than one minute, a look applied by hand (**Apply now**, a dashboard card, the test
   button on a scene) and any scene that is not a Lutron keypad scene fire directly, as before.
 - Without the integration everything fires directly, as before. The Activity tab says so once per
@@ -669,7 +674,8 @@ has a short fade of its own, set in its maker's app, that can soften the jump.
 **Changed by hand.** Once a lamp has reached its level and the check is done with it, a lamp that
 changes (dimmed in the Home Assistant app, say) is left as it is until the next look. A lamp changed
 during a slow fade leaves the fade and the others carry on. On its own this does not start a manual
-hold: the rest of the building carries on with the schedule. The exception is a day that runs only
+hold: the rest of the building carries on with the schedule. On a chapter set to **Put them back** a
+lamp is put back too (see *When the lights are changed by hand*). The exception is a day that runs only
 when occupied, where a lamp switched on in an empty building, or changed by hand during the
 fade-off, starts one just as a light would (see *With Run only when occupied* below). Cadence
 remembers these lamps through a restart.
@@ -871,7 +877,8 @@ Things worth knowing:
   today** and a day plan set to *auto off* or to its own windows still do.
 - Lights switched on by hand get the same timeout. While the building is empty, the off scene's LED
   going dark means someone switched a light on: Cadence counts the building as in use and leaves
-  their lights alone (a manual hold) until the next chapter or until it empties again. This relies
+  their lights alone (a manual hold, which ends at the next chapter, or after the chapter's set time if
+  it holds for a set time) or until it empties again. This relies
   on the LED being lit only when every light on that button is off; if it never lights, Cadence
   falls back to the sensor alone. One of the off scene's lamps coming on counts the same way (see
   *Lamps* for when the building counts as dark).
@@ -928,8 +935,9 @@ Things worth knowing:
 - **A hand-picked template, a rule or a day's own chapters** inside a period decide what a visitor gets
   on that day. The away lights still return whenever the building is quiet; the app and the
   `template` command say so when you set one.
-- **A keypad button pressed on away lights** is an ordinary manual hold until the next chapter. It does
-  not count as a visit. Someone arriving, or the building going back to away lights, ends a hold.
+- **A keypad button pressed on away lights** is a change by hand like any other: what Cadence does is
+  the choice of the chapter that is running, which holds until the next chapter unless you chose
+  otherwise. It does not count as a visit. Someone arriving, or the building going back to away lights, ends a hold.
 - **If the sensor is unavailable** during a visit the building stays as it is, and the Activity log
   says so.
 - **Music** is not touched by Away itself. If the day's template starts music during a visit and the
@@ -939,11 +947,74 @@ Things worth knowing:
 - The Planner marks the days of a period *Away*; the columns keep showing each day's own template,
   which is what a visitor gets.
 
+### When the lights are changed by hand
+
+Every chapter says what Cadence does when someone changes its lights by hand. It is set on the
+chapter's own page, under **When the lights are changed by hand**. It is not a setting of the
+building: Settings no longer has "Manual hold behaviour". There are four choices:
+
+- **Hold until the next chapter.** Cadence leaves the change alone and sends nothing until the next
+  chapter starts. This is how every chapter starts out, and what Cadence did before, so nothing changes
+  until you change a chapter's choice (apart from the clearer message, below).
+- **Hold for a set time.** The same hold, but it lasts the **Minutes** you give. When they are up the
+  lights fade back to the chapter's look, over the chapter's own fade. The music is not started again.
+  Nothing fades back into an empty building, or while auto mode is off, and it is not tried again
+  later. The hold still ends early at the next chapter, on **Resume automation now**, and so on. The
+  length is fixed when the hold begins: editing the chapter during a hold changes the next hold, not
+  this one.
+- **Carry on.** The change is left as it is and Cadence keeps running. The next look or the next
+  chapter replaces it. For the sky or motion to replace it sooner, before the next chapter, the
+  chapter needs **Change look while the chapter runs** on.
+- **Put them back.** The lights Cadence set go back to the chapter's look, as described next.
+
+**Telling who changed a light.** Cadence works out where a change came from, two seconds after it. A
+change with no Home Assistant call behind it is a change at a wall control: a keypad or a dimmer on the
+wall. Anything else that talks to the Lutron system directly counts the same, such as the Lutron app or
+the repeater's own timeclock. A change from a tablet, a dashboard, a person in Home Assistant, an
+automation or a script came through Home Assistant. When Cadence cannot tell, it treats the change as
+one made through Home Assistant. Cadence's own controls (the card, the app, **Resume automation now**,
+a look applied by hand, a template change) always work, whatever the chapter's choice.
+
+**What Put them back does.**
+
+- Only a change made at a wall control is put back. A change made through Home Assistant is left alone
+  and holds until the next chapter, as on **Hold until the next chapter**. A change Cadence cannot place
+  is left alone and holds too.
+- Cadence waits until the lights have been still for about ten seconds (and no more than a minute, if
+  they keep moving), then restores the look. A put-back made while the chapter is still fading in
+  carries the fade on over the time left.
+- It gives up and holds after three put-backs in ten minutes, or ten in one chapter, so it never
+  fights someone all evening. Activity says so.
+- On a day that runs only when occupied, the day's own off scene pressed at a wall keypad is left
+  standing: it is how people leave. So is every light switched off one by one, because that lights
+  the same button. Any other off button is put back.
+- Lamps (lights that are not Lutron zones) on a chapter that puts its lights back are put back too,
+  by the same wait and the same limits. A lamp changed with nothing in Home Assistant behind it reads
+  "by hand" (not "at a wall control"). A lamp switched by a person within a few seconds of Cadence's
+  own send to it is left as it is.
+- Nothing is put back into an empty building, while a hold is in force, while auto mode is off or
+  during an away period, and in a dry run it is only logged.
+
+**The message.** Activity and the Now page say which lights, what happened, and who or what did it:
+
+- "Hall Pots and Hall Pendant switched off at a wall control"
+- "Hall Pots and Hall Pendant switched off by Sam from Home Assistant"
+- "Hall Pots and Hall Pendant switched off by the automation Evening Routine"
+
+Then Activity says what Cadence did, after a colon: "holding until 23:00" (or "holding until the next
+chapter"), "carrying on", "put back", "left as set, holding until 23:00" (a change through Home
+Assistant on a chapter that puts lights back), "could not be put back", or "keeps being changed, so
+Cadence has stopped putting it back". The hold card shows the first part: which lights, what
+happened, and who or what. On the Now page, a change that carried on, was put back, or was given up on gets one row under the chapter,
+with the time; a hold shows on the hold card.
+
 ### Manual hold
 
-A keypad LED changing when Cadence didn't expect it (outside the grace window that covers each
-chapter's fade) starts a hold. The Now page and the dashboard cards show it, with when it ends.
-**Resume automation now** on the Now page, or resuming from a dashboard card, ends it early.
+A hold begins when the chapter's choice is one of the two holds and a keypad LED changes when Cadence
+didn't expect it (outside the grace window that covers each chapter's fade), or when a light is changed
+through Home Assistant on a chapter that puts its lights back. The Now page and the dashboard cards
+show it, with when it ends. **Resume automation now** on the Now page, or resuming from a dashboard
+card, ends it early.
 
 ### The Settings page
 
@@ -966,9 +1037,9 @@ groups, the calendars, the weekly schedule) is stored as you left it. Away perio
 that does not wait for the button: they are saved as you add or remove them.
 
 - **General.** **Safety** has **Dry run**; the add-on's own Dry run option is a second guard, and while
-  it is on, nothing is sent even if this is off. **Behaviour** has **Manual hold behaviour** (hold until
-  the next chapter, or for a fixed time, which shows **Hold minutes**) and **Fade Lutron scenes and
+  it is on, nothing is sent even if this is off. **Behaviour** has **Fade Lutron scenes and
   lamps over each chapter's fade time**, the switch described under *Slow fades for Lutron scenes*.
+  What a change by hand does is on each chapter's page, not here.
   Under **Fine tuning** are **LED grace (s)**, how soon after Cadence fires a scene a keypad LED change
   is counted as Cadence's own (each chapter's fade time is added to it), and **Tick (s)**, how often
   Cadence checks the building, at least 5 seconds.

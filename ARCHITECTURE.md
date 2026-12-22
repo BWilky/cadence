@@ -175,6 +175,8 @@ There are two dry-run switches: the add-on option and `Settings.dry_run` in the 
 
 ## 6. What is stored
 
+Scenarios that went wrong while changing what is stored, and the rules that now stop them, are in `EDGE_CASES.md` ("Upgrades and stored documents" and "Saving from the app"); read them before changing a stored shape.
+
 Everything is a JSON document keyed by `(kind, id)` in one SQLite table, `docs`. A second table, `log`, holds the activity log (the newest 5,000 or so rows). `store.py` only moves JSON on and off disk; the pydantic models give documents their shape.
 
 Each engine reads and writes through a view of the store (`storylines.py`, `StorylineStore`) that shows only its storyline's documents. For `main` the view is the plain store: the same keys, and no `storyline_id` added. Every view, `main`'s included, joins shared chapters into templates and plans (first row below). For another storyline, the rest of the table:
@@ -403,6 +405,8 @@ The engine then adjusts the result:
 A Cadence Scene id that no longer exists is skipped without an error.
 
 ### 8.9 Hands-on changes and the manual hold
+
+Scenarios that went wrong here, and the rules that now stop them, are in `EDGE_CASES.md` ("Holds", "Telling who changed a light" and "Put them back"); read them before changing anything below.
 
 Cadence learns that a look has landed, and that someone has pressed a keypad, from the keypad LED switches.
 
@@ -862,6 +866,7 @@ The front end has no tests. `npm run typecheck` and `npm run build` are the chec
 
 | If you change | Also |
 |---|---|
+| Any feature or fix | Read the sections of `EDGE_CASES.md` it touches first, and add an entry for any new scenario a review or the building finds, with the test that guards it. |
 | The shape of `Settings` | Add a step to `migrate.py` and raise `CURRENT` (safe to run twice, never raises). Change the default of `Settings.schema_version`, the seeds, `types.ts`, and `DOCS.md`. A migration that touches a field in `STORYLINE_FIELDS` must also reach the `storyline` documents, which hold those fields for every storyline but `main`. A new `Settings` field is the site's, shared by every storyline, unless it is added to `STORYLINE_FIELDS`. |
 | Any model in `models.py` | `frontend/src/types.ts`. A stored document of the old shape must still load: give new fields defaults. A removed field needs no migration (unknown keys are ignored on load and dropped at the next save); add a case to `tests/test_old_documents.py`. |
 | What the engine must remember | Add it to `_persist_runtime` and load it in `Engine.__init__`. |
@@ -913,6 +918,7 @@ Found while writing this file, and true of 0.14.0; the last six were found while
 |---|---|
 | What each feature does, in the owner's words | `cadence/DOCS.md` |
 | What changed in each version | `cadence/CHANGELOG.md` |
+| Scenarios that went wrong, and the rule that stops each | `EDGE_CASES.md` |
 | The domain words | The top of `cadence/backend/cadence/models.py` |
 | How the status entities are cut down | The top of `engine/publish.py` |
 | The light level tracker's rules | The top of `engine/sky.py`, and `tests/test_sky.py` |

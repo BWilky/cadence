@@ -1,0 +1,314 @@
+# Edge cases
+
+Things that went wrong, or would have, and the rule that now stops each one. Read the section for the part of
+Cadence you are changing before you build, and add an entry when a review or the building finds a new one.
+
+Each entry: **the scenario**, **the catch** (what went wrong or would have), **the rule now**, and the test that
+guards it.
+
+## How to use this file
+
+- Before a feature: read the sections it touches and ask whether your change reopens any entry.
+- In review: a finding that is a new scenario gets an entry here in the same change as its fix.
+- An entry without a guarding test is a debt: say so in the entry.
+
+## What these have in common
+
+Most entries are one of a few mistakes. Check a new feature against each.
+
+1. **A fix with no test that fails without it.** Remove the fix; if nothing goes red, the test guards nothing. A
+   later change can also empty a test that was real (see "A tap elsewhere" below). Run the check again whenever a
+   rule next to the fix changes.
+2. **A test stand-in that does not send what the real system sends.** Tests passed while the real fade
+   integration's step calls broke the feature, because the fake sent none. When a feature depends on what Home
+   Assistant or an integration emits, make the fake emit it first.
+3. **Something that waits, then sends.** By the time it sends, the chapter, the look, a hold or the building may
+   have changed. Take the engine's lock, check again, then send.
+4. **A stored shape changed, a reader missed.** List every reader and writer of the document, including checks
+   such as "is this scene used", migrations, seeds and the front end's helpers.
+5. **A page left open across an update.** It holds the old shape and will save it. Decide what the server does
+   with it: accept, convert, or refuse with a reload message. Never silently drop or fork.
+6. **A restart at the worst moment.** Before, during and just after each new timer or pending action: what is
+   stored, what is lost, what is sent at the first tick.
+7. **Guessing who did something.** When Cadence cannot tell, it leans toward leaving the building alone: a hold,
+   never a send.
+8. **Cadence mistaking its own actions for someone else's**, or someone else's for its own: its sends, its fade's
+   steps, another storyline's sends, a restore's own LED change.
+9. **An empty building.** Anything new that sends must be stopped by "run only when occupied", an away period,
+   auto mode off, a hold and dry run, exactly as a look is.
+
+---
+
+## Upgrades and stored documents
+
+### An upgrade in the middle of a running chapter
+- **Scenario:** the add-on updates while a chapter is on, with music playing, a manual hold in force, or a day
+  that has its own arrangement.
+- **Catch:** a change to how chapters are stored could have made the first tick see "a different chapter" and
+  send the look or restart the music.
+- **Rule now:** a use keeps its id through the upgrade; the runtime record still names the same chapter.
+- **Guarded by:** `tests/test_shared_chapters.py::test_migration_keeps_the_running_chapter`, `::test_the_upgrade_keeps_a_running_chapter_and_its_music`, `::test_the_upgrade_keeps_a_manual_hold`.
+
+### A restart half-way through an upgrade
+- **Scenario:** the add-on stops after some documents were rewritten and before others.
+- **Rule now:** every migration is safe to run again and ends in the same state as a clean run.
+- **Guarded by:** `tests/test_shared_chapters.py::test_an_upgrade_stopped_half_way_ends_as_a_clean_one`, `::test_migration_is_safe_to_run_twice`.
+
+### A page left open from before chapters were shared
+- **Scenario:** a browser tab loaded on the old version saves a template after the update.
+- **Catch:** its chapters had no link to the shared list, so the save quietly made a renamed copy, and could pin a
+  template to content the owner had since changed.
+- **Rule now:** a chapter sent whole for a place the stored document holds as a use is refused (409, "reload").
+- **Guarded by:** `tests/test_shared_chapters_api.py::test_a_page_from_before_the_upgrade_cannot_change_a_look`, `::test_a_page_from_before_the_upgrade_cannot_pin_a_template_to_old_content`, `::test_a_day_page_from_before_the_upgrade_is_told_to_reload`.
+
+### A shared chapter that cannot be read
+- **Scenario:** a stored chapter document is malformed.
+- **Catch:** every template that used it failed to load, and the engine loads all templates together.
+- **Rule now:** it reads as "(missing chapter)", which sends nothing.
+- **Guarded by:** `tests/test_shared_chapters.py::test_a_chapter_that_does_not_read_is_missing`.
+
+### Deleting a chapter an old day still uses
+- **Scenario:** a chapter used only by a date long past is deleted; later that date is opened and saved.
+- **Catch:** the save was refused as "unknown chapter", so the old day could never be saved again.
+- **Rule now:** an unknown chapter is refused only when it is new to the document.
+- **Guarded by:** `tests/test_shared_chapters_api.py::test_an_old_day_whose_chapter_is_gone_can_still_be_saved`.
+
+### Two chapters that look like a rename of each other
+- **Scenario:** the upgrade merges equal chapters, and renames different ones that share a name by adding a
+  bracket. An owner's own chapter is called "Coffee Bar (weekend)".
+- **Catch:** any name of the form "X (…)" was taken as "X, renamed by an earlier run", so it swallowed a plain
+  "Coffee Bar" with the same content.
+- **Rule now:** only the forms the upgrade writes count: a number, a date, or a stored template's name.
+- **Guarded by:** `tests/test_shared_chapters.py::test_promote_keeps_an_owners_own_bracketed_name_apart`.
+
+### Saving a note on an old day
+- **Catch:** any save of a day promoted its written-out chapters into the shared list, filling it with history.
+- **Rule now:** days older than the upgrade's window keep the copy they have.
+- **Guarded by:** `tests/test_shared_chapters_api.py::test_an_old_day_keeps_its_own_copy_when_saved`, `::test_a_day_inside_the_window_is_still_shared`.
+
+### A migration that never finishes
+- **Scenario:** a migration acts while a stored setting has a certain value, and the page that could change that
+  setting is removed in the same release.
+- **Rule now:** the migration writes the setting back so it acts once.
+- **Guarded by:** `tests/test_hold_for.py::test_migration_gives_chapters_the_buildings_minutes` (it checks the setting is written back and a second run changes nothing).
+
+### Two migrations in the wrong order
+- **Catch:** the hold-length migration, run after the chapter-sharing one, would have found only new documents
+  already holding the default, and lost the building's minutes.
+- **Rule now:** it runs first, and reaches chapters still written inside templates and plans.
+- **Guarded by:** `tests/test_hold_for.py::test_migration_reaches_chapters_not_yet_shared`.
+
+### Going back a version
+- **Scenario:** 0.19 cannot read templates saved by 0.20.
+- **Rule now:** none in code. The changelog says so, and an update is installed with a backup.
+
+## Saving from the app
+
+### Pointing a use at a different chapter
+- **Catch:** a helper that protects music from very old pages copied the *previous* chapter's music onto the use,
+  which the server then refused as "this page is out of date".
+- **Rule now:** that helper passes over any chapter that is a use.
+- **Guarded by:** `tests/test_shared_chapters_api.py::test_a_place_can_change_its_chapter`.
+
+### A list on the page that is older than the server's
+- **Scenario:** an action makes the server create something (a chapter), and the page shows it from a list it
+  loaded earlier.
+- **Catch:** the new chapter showed as "(missing chapter)" and invited a "repair".
+- **Rule now:** the list is reloaded after any action that can create.
+- **Guarded by:** by hand (the front end has no tests).
+
+### Links inside a pane that is not a route
+- **Catch:** the Planner's day pane gained links that leave the page; unsaved edits vanished without a question.
+- **Rule now:** the pane uses the unsaved-changes guard for leaving the Planner; closing the pane does not ask.
+- **Guarded by:** by hand.
+
+### A drag grip under a text row
+- **Catch:** giving text `position: relative` put it above an earlier positioned grip, so short blocks could not
+  be dragged, in the Planner as well as the new slate.
+- **Rule now:** grips have their own stacking level.
+- **Guarded by:** by hand: drag a 30-minute chapter by the middle of its top edge on both pages.
+
+## Holds
+
+### A hold lost at a restart
+- **Catch (0.15.0):** the first tick ran before Home Assistant had given the time zone, read the clock as UTC, saw
+  "another chapter" and released the hold.
+- **Rule now:** the place is stored and read back at start; with none stored, a chapter boundary does not release
+  a hold before the connection.
+- **Guarded by:** `tests/test_activity.py::test_a_restart_that_ticks_before_home_assistant_connects_keeps_the_day`, `::test_a_restart_keeps_a_manual_hold`, `::test_the_upgrade_from_a_version_that_did_not_save_the_place_keeps_a_manual_hold`. Seen working on a building 2026-12-21.
+
+### A timed hold that ends by lighting an empty building
+- **Scenario:** on a day that runs only when occupied, a lamp is switched on in the empty building; the hold
+  that follows is timed; nobody is ever seen.
+- **Catch:** when the minutes ran out, the "fade back to the chapter's look" sent the whole look into the empty
+  building. The older guard relied on "the look wanted is the look on", which the fade back bypassed.
+- **Rule now:** no fade back when the look was only noted and never sent.
+- **Guarded by:** `tests/test_hold_for.py::test_a_lamp_switched_on_in_an_empty_building_gets_no_fade_back`, `::test_a_template_switch_that_waits_with_a_hold_by_hand_gets_no_fade_back`, `::test_a_light_touched_during_the_fade_off_on_the_switchs_tick_gets_no_fade_back`, `::test_nothing_fades_back_into_a_building_fading_off`.
+
+### A restart exactly as a timed hold ends
+- **Catch:** the hold was released on a tick that could not send, and no later tick saw anything to do.
+- **Rule now:** a timed hold whose time has passed waits for a connected tick.
+- **Guarded by:** `tests/test_hold_for.py::test_a_restart_across_the_end_still_fades_back`, `::test_home_assistant_dropping_across_the_end_still_fades_back`.
+
+### A hold that is not a change by hand
+- **Scenario:** a template switch that waits finds the lights on and starts a hold of its own.
+- **Rule now:** only a hold begun by a change by hand follows the chapter's "hold for X minutes".
+- **Guarded by:** `tests/test_template_waits.py::test_the_hold_a_waiting_switch_began_does_not_time_out`.
+
+### A second change while the first is being judged
+- **Scenario:** lights changed; the hold released within two seconds (Resume); lights changed again inside the
+  same two seconds.
+- **Catch:** the second change was only added to the pending judging and began no hold.
+- **Rule now:** a change that finds no hold in force begins one, and the pending judging speaks for it.
+- **Guarded by:** `tests/test_hand_changes.py::test_a_second_change_after_the_hold_ended_holds_again`.
+
+### A hold nobody was told about
+- **Catch:** the Activity line is written two seconds after the hold begins; a stop in between left a hold with no
+  line.
+- **Rule now:** the stop path and the failure path write the line.
+- **Guarded by:** `tests/test_hand_changes.py::test_a_stop_inside_the_wait_still_says_the_hold`,
+  `::test_a_failure_while_acting_still_says_the_hold`.
+
+### One press, two LED changes
+- **Scenario:** pressing another scene drops the current look's LED and lights the other's.
+- **Rule now:** one judging, one message.
+- **Guarded by:** `tests/test_hand_changes.py::test_one_press_one_message`.
+
+## Telling who changed a light
+
+### Cadence has no user of its own
+- **Catch:** every add-on talks to Home Assistant as the same Supervisor user, so "not Cadence's user" would have
+  called another add-on's change Cadence's own.
+- **Rule now:** Cadence knows its calls by the context id Home Assistant returns for each.
+- **Guarded by:** `tests/test_hands.py::test_cadences_own_look_is_not_a_cause`.
+
+### A tablet that presses a Lutron scene
+- **Scenario:** a dashboard card presses a keypad scene through Home Assistant.
+- **Catch:** the lights change on the Lutron side and carry no trace of the press, so they read as a wall control.
+- **Rule now:** a scene, switch or button press on anything of the Lutron system, a moment before, is the cause.
+- **Guarded by:** `tests/test_hands.py::test_a_scene_pressed_through_home_assistant`.
+
+### The device lists cannot be read
+- **Catch:** without them nothing "belongs to the Lutron system", so the tablet's scene press read as a wall
+  control.
+- **Rule now:** until they are read, every scene, switch and button counts.
+- **Guarded by:** `tests/test_hands.py::test_registries_that_cannot_be_read`, `::test_unread_registries_lean_through_home_assistant`, `::test_not_yet_read_registries_lean_the_same_way`.
+
+### A tap elsewhere in the building
+- **Catch:** a tap on another room's light within five seconds was blamed for a change here.
+- **Rule now:** a `light` call is a cause only for the lights it names.
+- **Also a lesson:** this narrowing emptied the test of another fix (fade steps skipped during a wait): it still
+  passed with that fix removed. The test was rewritten with a scene press.
+- **Guarded by:** `tests/test_hands.py::test_a_light_call_reaches_only_the_lights_it_names`,
+  `::test_a_call_elsewhere_is_not_blamed_on_a_step`.
+
+### The fade's own steps
+- **Scenario:** a look arrives by a 20-minute fade, which the fade integration sends as many `light` calls with
+  no user and no parent.
+- **Catch:** Cadence did not know them as its own: a wall change during a fade read as "through Home Assistant",
+  and during a put-back wait Cadence held against its own fade.
+- **Rule now:** while Cadence's fade is stepping a light, such a call on it is Cadence's own.
+- **Guarded by:** `tests/test_put_back.py::test_a_restore_during_the_entry_fade_fades_on`,
+  `tests/test_hands.py::test_what_is_not_a_cadence_fades_step`.
+
+### Another storyline's sends
+- **Rule now:** what is Cadence's own is shared by every storyline in the process.
+- **Guarded by:** `tests/test_hands.py::test_storylines_share_what_is_cadences_own`.
+
+### Remembering for less time than the longest wait
+- **Catch:** 30 seconds of history against a wait of up to 60: an early tablet change could be forgotten and
+  undone.
+- **Rule now:** the history covers the longest wait.
+- **Guarded by:** `tests/test_put_back_lamps.py::test_the_watch_keeps_the_longest_wait` (the memory, `hands.KEEP_S`, must cover the longest wait), `::test_a_dashboard_change_to_a_waiting_lamp_long_before_the_restore_is_seen`, `::test_a_dashboard_change_to_a_look_light_long_before_the_restore_is_seen`.
+
+### Just started, or nothing seen
+- **Rule now:** not known means "through Home Assistant": never a put-back.
+- **Guarded by:** `tests/test_hands.py::test_unknown_is_through_home_assistant`,
+  `tests/test_put_back.py::test_no_restore_when_cadence_cannot_tell`.
+
+## Put them back
+
+### A restore that meets a chapter change
+- **Catch:** the wait came due while a new chapter was being applied, saw the old look as still on, and pressed
+  it over the new one.
+- **Rule now:** the last checks and the send run under the engine's lock, and are made again once it is held.
+- **Guarded by:** `tests/test_put_back.py::test_a_restore_waits_for_a_look_being_applied`.
+
+### A slow, patient fight
+- **Catch:** "three in ten minutes" never trips for a change every five minutes: a person or a timer was fought
+  all evening.
+- **Rule now:** also at most ten put-backs in one chapter.
+- **Guarded by:** `tests/test_put_back.py::test_gives_up_after_ten_in_a_chapter`, `::test_the_chapter_count_starts_again_whenever_the_chapter_changes`.
+
+### A tablet change during the wait
+- **Catch:** during the wait the look's LED is already off, so a second change is never judged; the restore undid
+  a change someone made on purpose.
+- **Rule now:** before restoring, anything that changed through Home Assistant since the wait began turns the
+  restore into a hold.
+- **Guarded by:** `tests/test_put_back.py::test_a_change_through_home_assistant_during_the_wait_holds`; for lamps `tests/test_put_back_lamps.py::test_a_lamp_changed_from_a_dashboard_during_the_wait_is_left_as_set`.
+
+### Cadence's own restore read as a new change
+- **Rule now:** a restore tells the LED watcher what to expect.
+- **Guarded by:** `tests/test_put_back.py::test_restore_is_not_a_hand_change` (it fails when the expectation is
+  removed; an earlier version of the test did not).
+
+### A restore that does not land
+- **Scenario:** a hand still on the dimmer, or a press that was lost.
+- **Rule now:** a check that the restore landed runs on its own, apart from the wait. If the look's LED is still not
+  lit when its time is up, it counts as one more change, so it goes through the wait and the limits again; a dry
+  run, which can never relight an LED, is not checked. A change of lamps alone never ends the check, whatever the
+  wait is doing and even past the limits; what ends it is a keypad change by hand, a newer restore's check, a hold,
+  a new look or chapter, auto mode off, the building emptying, Home Assistant away or back, and a stop.
+- **Guarded by:** `tests/test_put_back.py::test_a_look_that_will_not_land_gives_up`,
+  `::test_dry_run_logs_the_restore`; `tests/test_put_back_lamps.py::test_a_restore_that_landed_is_not_tried_again`,
+  `::test_a_second_lamp_change_after_the_lamp_wait_keeps_the_landing_check`,
+  `::test_a_lamp_change_while_the_keypad_restore_is_sent_keeps_its_landing_check`,
+  `::test_a_lamp_change_past_the_limits_keeps_the_landing_check`, `::test_a_keypad_change_ends_the_landing_check`,
+  `::test_a_new_look_ends_the_landing_check`, `::test_a_hold_ends_the_landing_check`,
+  `::test_stopping_ends_the_landing_check`.
+
+### A restore during a fade-in
+- **Catch:** pressing the scene jumped the lights to their final levels; then, once the fade was restarted
+  instead, a check at the fade's end could undo a later tablet change.
+- **Rule now:** the restore restarts the fade over the time left; during a fade the integration's "someone took
+  this light" event is the signal, and a restarted fade gets no end-of-fade check.
+- **Guarded by:** `tests/test_put_back.py::test_a_restore_during_the_entry_fade_fades_on`, `::test_a_light_let_go_of_is_no_longer_under_the_fade`, `::test_a_restore_that_fades_on_is_not_checked_for_landing`.
+
+### The off button
+- **Scenario:** on a day that runs only when occupied, its off scene is how people leave.
+- **Rule now:** that scene stands; every other off press is put back. Every light switched off one by one lights
+  the same LED and so also stands.
+- **Guarded by:** `tests/test_put_back.py::test_the_templates_off_scene_stands`,
+  `::test_another_off_button_is_put_back`.
+
+### Home Assistant refuses the restore
+- **Rule now:** it is said as "could not be put back" and not counted.
+- **Guarded by:** `tests/test_put_back.py::test_a_restore_that_home_assistant_refuses_is_not_counted`; for lamps `tests/test_put_back_lamps.py::test_a_lamp_whose_send_is_refused_is_not_put_back`.
+
+### A lamp changed just after a keypad restore
+- **Catch:** the lamp's change replaced the wait and with it the check that the keypad restore had landed, so a
+  restore that did not land was never noticed. (A first fix kept the check inside the wait, and a second lamp
+  change after the lamp wait still ended it.)
+- **Rule now:** the check is its own task, apart from any wait; a change of lamps alone never ends it (see "A restore
+  that does not land" above).
+- **Guarded by:** `tests/test_put_back_lamps.py::test_a_lamp_change_keeps_a_keypad_restores_landing_check`,
+  `::test_a_second_lamp_change_after_the_lamp_wait_keeps_the_landing_check`.
+
+### A lamp's late report of Cadence's own send
+- **Catch:** it could be marked by hand and then "put back", using up the limit.
+- **Rule now:** a report that carries one of Cadence's own contexts is not put back and not counted; the lamp stays as
+  Cadence left it and the usual "changed by hand" line is written.
+- **Guarded by:** `tests/test_put_back_lamps.py::test_a_late_report_of_cadences_own_send_is_not_put_back`,
+  `::test_cadence_own_lamp_sends_are_its_own`.
+
+### A restart during a wait
+- **Rule now:** nothing about a wait is stored; nothing is sent afterwards.
+- **Guarded by:** `tests/test_put_back.py::test_restart_drops_a_pending_restore`.
+
+## Known and accepted
+
+- A parentless, userless call on a light Cadence is fading, from something that is neither an automation nor a
+  script, cannot be told from a fade step. It ends in a hold, never a restore.
+- After an add-on restart in the middle of a fade Cadence tracks no fade job; changes then lean to a hold.
+- An app that talks to the Lutron system directly, and the repeater's own timeclock, read as a wall control.
+- Every read of a template also reads the chapter list.
