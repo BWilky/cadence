@@ -345,3 +345,13 @@ async def test_a_0_13_store_runs_as_before_and_gains_nothing(store, fake_ha, tmp
     assert store.list("storyline") == []
     assert eng.settings().schema_version == 2
     assert all("storyline" not in row for row in store.recent_log(200))
+
+
+async def test_another_storylines_keypad_scene_is_named_too(engine, store, fake_ha, tmp_path):
+    ext = _storyline(store, fake_ha, tmp_path)
+    doc = engine.store.get("scene", "day_sunny")
+    engine.store.put("scene", "day_sunny", {**doc, "ha_scenes": [{"entity_id": "scene.kp_day"}]})
+    fake_ha.lutron_scenes["scene.kp_day"] = ["light.a", "light.z"]
+    ext.save_lamp_group(LampGroup(id="g", name="G", entities=["light.a"]))
+    assert await ext.lamp_overlaps() == {"light.a": [{"scene": doc["name"], "storyline": engine.storyline_name(), "own": False}]}
+    assert await engine.lamp_overlaps() == {}  # main holds no lamp group: the exterior's lamps are not its business

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import httpx
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -115,3 +116,58 @@ def test_a_new_group_from_an_old_page_is_not_left_alone(engine):
     c = _client(engine)
     assert c.put("/api/lamp-groups/lounge", json=GROUP).status_code == 200
     assert engine.store.get("lamp_group", "lounge")["leave_alone"] is False
+
+
+# ---------------------------------------------------------------- a lamp a keypad scene also sets
+def _aclient(engine) -> httpx.AsyncClient:
+    app = FastAPI()
+    app.include_router(build_router(engine))
+    app.include_router(build_lamp_router(engine))
+    return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://cadence")
+
+
+def _link_day_sunny(engine) -> str:
+    """Gives the Cadence Scene day_sunny a keypad scene to press; answers the scene's name."""
+    doc = engine.store.get(KIND_SCENE, "day_sunny")
+    engine.store.put(KIND_SCENE, "day_sunny", {**doc, "ha_scenes": [{"entity_id": "scene.kp_day"}]})
+    return doc["name"]
+
+
+async def test_a_lamp_a_keypad_scene_sets_is_named(engine, fake_ha):
+    name = _link_day_sunny(engine)
+    fake_ha.lutron_scenes["scene.kp_day"] = ["light.a", "light.z"]
+    engine.save_lamp_group(LampGroup(id="g", name="G", entities=["light.a", "light.b"]))
+    async with _aclient(engine) as c:
+        got = (await c.get("/api/lamp-groups/overlaps")).json()
+    assert got == {"light.a": [{"scene": name, "storyline": engine.storyline_name(), "own": True}]}
+
+
+async def test_no_integration_no_warning(engine, fake_ha):
+    _link_day_sunny(engine)
+    engine.save_lamp_group(LampGroup(id="g", name="G", entities=["light.a"]))
+    async with _aclient(engine) as c:
+        assert (await c.get("/api/lamp-groups/overlaps")).json() == {}
+
+
+async def test_one_question_per_keypad_scene_and_none_without_lamps(engine, fake_ha):
+    name = _link_day_sunny(engine)
+    other = engine.store.get(KIND_SCENE, "day_cloudy")
+    engine.store.put(KIND_SCENE, "day_cloudy", {**other, "ha_scenes": [{"entity_id": "scene.kp_day"}]})  # the same keypad scene twice
+    fake_ha.lutron_scenes["scene.kp_day"] = ["light.a"]
+    asked = lambda: [c for c, _ in fake_ha.call_contexts if c[1] == "get_scene"]  # noqa: E731
+    assert await engine.lamp_overlaps() == {} and asked() == []  # no lamp group: no call at all
+    engine.save_lamp_group(LampGroup(id="g", name="G", entities=["light.a"]))
+    got = await engine.lamp_overlaps()
+    assert len(asked()) == 1
+    assert {w["scene"] for w in got["light.a"]} == {name, other["name"]}
+
+
+async def test_a_failing_question_names_nothing_and_raises_nothing(engine, fake_ha):
+    _link_day_sunny(engine)
+    engine.save_lamp_group(LampGroup(id="g", name="G", entities=["light.a"]))
+
+    async def boom(_entity_id):
+        raise RuntimeError("down")
+
+    engine.exec.lutron_scene_lights = boom  # type: ignore[method-assign]
+    assert await engine.lamp_overlaps() == {}

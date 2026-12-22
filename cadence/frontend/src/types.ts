@@ -83,6 +83,12 @@ export interface LampScene {
   levels: Record<string, LampLevel>; // light entity id -> level
 }
 
+export interface LampOverlap {
+  scene: string; // the Cadence Scene whose link presses a keypad scene that also sets the lamp
+  storyline: string;
+  own: boolean; // in this storyline
+}
+
 export interface LampGroup {
   id: string;
   name: string;

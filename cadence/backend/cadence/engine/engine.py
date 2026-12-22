@@ -694,6 +694,31 @@ class Engine:
         self.wake()
         return g
 
+    async def lamp_overlaps(self) -> dict[str, list[dict]]:
+        """For each lamp in this storyline's groups that a keypad scene also sets: the Cadence Scenes, in every storyline,
+        whose links press such a scene. One question per distinct keypad scene, none when there is no lamp to ask about,
+        and a scene that cannot be read names nothing."""
+        mine = {lamp for g in self.lamp_groups() for lamp in g.entities}
+        if not mine:
+            return {}
+        pressed: dict[str, list[dict]] = {}  # keypad scene entity -> the Cadence Scenes whose links press it
+        for sid in storyline_ids(self.store.base):
+            for scene in scoped(self.store.base, sid).list(KIND_SCENE):
+                for raw in scene.get("ha_scenes") or []:
+                    who = {"scene": scene.get("name") or scene.get("id"), "storyline": self._storyline_title(sid), "own": sid == self.storyline}
+                    if who not in pressed.setdefault(SceneLink(**raw).entity_id, []):
+                        pressed[SceneLink(**raw).entity_id].append(who)
+        out: dict[str, list[dict]] = {}
+        for entity_id, who in pressed.items():
+            try:
+                lights = await self.exec.lutron_scene_lights(entity_id)
+            except Exception:  # noqa: BLE001
+                continue
+            for lamp in dict.fromkeys(lights):
+                if lamp in mine:
+                    out.setdefault(lamp, []).extend(w for w in who if w not in out.get(lamp, []))
+        return out
+
     def delete_lamp_group(self, group_id: str) -> bool:
         deleted = self.store.delete(KIND_LAMP_GROUP, group_id)
         self._mirror_all()

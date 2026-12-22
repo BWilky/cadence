@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { AwayResult, AwayStatus, Boot, EngineStatus, LampDiff, LampGroup, LampLevel, LampLive, LampScene, LogEntry, SetTemplateAnswer, SetTemplateBody, TemplateOutlook, TemplateRun } from "./types";
+import type { AwayResult, AwayStatus, Boot, EngineStatus, LampDiff, LampGroup, LampLevel, LampLive, LampOverlap, LampScene, LogEntry, SetTemplateAnswer, SetTemplateBody, TemplateOutlook, TemplateRun } from "./types";
 
 declare global {
   interface Window {
@@ -69,6 +69,7 @@ export const awayApi = {
 export const lampsApi = {
   groups: () => api.get<LampGroup[]>("api/lamp-groups"),
   putGroup: (g: LampGroup) => api.put<LampGroup>(`api/lamp-groups/${encodeURIComponent(g.id)}`, g), // refused if a lamp is in another group
+  overlaps: () => api.get<Record<string, LampOverlap[]>>("api/lamp-groups/overlaps"), // lamps a keypad scene also sets, by lamp
   delGroup: (id: string) => api.del<{ deleted: boolean }>(`api/lamp-groups/${encodeURIComponent(id)}`),
   scenes: () => api.get<LampScene[]>("api/lamp-scenes"),
   putScene: (s: LampScene) => api.put<LampScene>(`api/lamp-scenes/${encodeURIComponent(s.id)}`, s),

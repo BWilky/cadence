@@ -23,6 +23,10 @@ def build_lamp_router(host: Engine | Site) -> APIRouter:
     async def list_lamp_groups(engine: Engine = Depends(pick)) -> list[LampGroup]:
         return engine.lamp_groups()
 
+    @r.get("/lamp-groups/overlaps")
+    async def lamp_overlaps(engine: Engine = Depends(pick)) -> dict[str, list[dict]]:
+        return await engine.lamp_overlaps()
+
     @r.put("/lamp-groups/{group_id}")
     async def put_lamp_group(group_id: str, group: LampGroup, engine: Engine = Depends(pick)) -> LampGroup:
         if group.id != group_id:

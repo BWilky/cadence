@@ -1,8 +1,8 @@
 import { mdiClose, mdiLampOutline, mdiTrashCanOutline } from "@mdi/js";
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { lampsApi } from "../api";
 import { describeGroupHeld } from "../lampUse";
-import type { LampGroup, LampScene } from "../types";
+import type { LampGroup, LampOverlap, LampScene } from "../types";
 import { useUnsavedGuard } from "./unsaved";
 import { Btn, Chip, Confirm, EntityPicker, Field, IconBtn, NumberInput, Section, Toggle, toast } from "./ui";
 
@@ -15,6 +15,12 @@ export function LampGroupEditor(props: { group: LampGroup; holding: LampScene[];
   const [saving, setSaving] = useState(false);
   const dirty = JSON.stringify(g) !== JSON.stringify(props.group);
   const guard = useUnsavedGuard(dirty, props.group.name);
+  const [overlaps, setOverlaps] = useState<Record<string, LampOverlap[]>>({});
+  const loadOverlaps = useCallback(() => {
+    lampsApi.overlaps().then(setOverlaps, () => setOverlaps({})); // a failed fetch shows nothing and says nothing
+  }, []);
+  useEffect(loadOverlaps, [loadOverlaps]);
+  const warned = g.entities.some((e) => overlaps[e]?.length);
 
   const save = async () => {
     if (g.min_percent == null) return;
@@ -22,6 +28,7 @@ export function LampGroupEditor(props: { group: LampGroup; holding: LampScene[];
     try {
       await lampsApi.putGroup({ ...g, min_percent: g.min_percent });
       await props.onSaved();
+      loadOverlaps();
       toast("Group saved");
     } catch (e) {
       toast((e as Error).message, true); // e.g. a lamp that is already in another group
@@ -68,12 +75,21 @@ export function LampGroupEditor(props: { group: LampGroup; holding: LampScene[];
       </Section>
 
       <Section icon={mdiLampOutline} title="Lamps" count={`${g.entities.length}`} intro="A lamp is a light or a switch, and is in one group at most.">
+        {warned ? <p className="help">A lamp that a keypad scene also sets will be pulled both ways. Take it out of one of them.</p> : null}
         {g.entities.map((e, i) => (
-          <div key={e} className="flex items-start gap-2">
-            <div className="min-w-0 flex-1">
-              <EntityPicker value={e} domains={LAMP_DOMAINS} allowClear={false} filter={(x) => x.entity_id === e || !g.entities.includes(x.entity_id)} onChange={(v) => v && setLamp(i, v)} />
+          <div key={e} className="flex flex-col gap-1">
+            <div className="flex items-start gap-2">
+              <div className="min-w-0 flex-1">
+                <EntityPicker value={e} domains={LAMP_DOMAINS} allowClear={false} filter={(x) => x.entity_id === e || !g.entities.includes(x.entity_id)} onChange={(v) => v && setLamp(i, v)} />
+              </div>
+              <IconBtn icon={mdiClose} size="sm" danger label="Remove" onClick={() => setG({ ...g, entities: g.entities.filter((_, j) => j !== i) })} />
             </div>
-            <IconBtn icon={mdiClose} size="sm" danger label="Remove" onClick={() => setG({ ...g, entities: g.entities.filter((_, j) => j !== i) })} />
+            {(overlaps[e] ?? []).map((o) => (
+              <div key={`${o.storyline}/${o.scene}`} className="warn-text">
+                Also set by the keypad scene of {o.scene}
+                {o.own ? "" : ` (${o.storyline})`}
+              </div>
+            ))}
           </div>
         ))}
         <EntityPicker value={null} domains={LAMP_DOMAINS} placeholder="Add a lamp…" filter={(x) => !g.entities.includes(x.entity_id)} onChange={(v) => v && setG({ ...g, entities: [...g.entities, v] })} />
