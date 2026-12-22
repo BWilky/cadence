@@ -39,8 +39,8 @@
   Check any automation or dashboard that matches a chapter by its name.
 - **The upgrade is one way.** Version 0.19 cannot read templates saved by 0.20, so going back needs a
   backup taken before the update. Take one first.
-- **Reload any open page after the update.** A page left open from before cannot change a shared
-  chapter through a template save; it is told to reload.
+- **Reload any open page after the update.** A page left open from before the update is refused when
+  it saves a template or a date, and asks to be reloaded.
 
 ## 0.19.0
 

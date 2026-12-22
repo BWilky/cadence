@@ -65,13 +65,21 @@ def _check_uses(engine: Engine, chapters: list[Chapter], stored: list[dict]) -> 
     music sent with the template would be lost without a word: it comes from a page loaded before chapters were
     shared, and is refused.
 
+    A chapter sent written out in full, with no `ref`, whose id the stored document holds as a use of a shared chapter
+    comes from the same old page, and is refused the same way: shared as a new chapter, an edit to it would become a
+    renamed copy, and even an unchanged one could pin the template to what the chapter was before someone changed it.
+    A whole chapter new to the document, or one stored whole too, is shared on save (`_share`).
+
     A place the stored document already has, with the same id and chapter, may name a chapter that is gone (or does
     not read): an old day can lose its chapter by a delete, and must still save. It reads as a missing chapter, and
     there is nothing to compare it with. `stored` is the document's chapters as stored."""
     defs = engine.store.chapter_defs()  # a chapter that does not read is left out: a missing one, as on the page
     kept = {(c.get("id"), c.get("ref")) for c in stored if isinstance(c, dict) and c.get("ref")}
+    used = {cid for cid, _ in kept}  # the ids the stored document holds as uses of shared chapters
     for ch in chapters:
         if not ch.ref:
+            if ch.id in used:
+                raise HTTPException(409, STALE_PAGE)
             continue
         if ch.ref not in defs:
             if (ch.id, ch.ref) in kept:

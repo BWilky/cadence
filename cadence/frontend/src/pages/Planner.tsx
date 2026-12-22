@@ -1,7 +1,7 @@
 import { mdiAccountGroupOutline, mdiCalendar, mdiCalendarMonthOutline, mdiChevronLeft, mdiChevronRight, mdiClose, mdiLoading, mdiPlus } from "@mdi/js";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { addDays, api, describeStart, fmtTime, hhmm, minutesOfDay, navigate, planApi, todayISO, type useLive } from "../api";
-import { byName, freshId, useOf, withPlaces } from "../chapterUse";
+import { byName, fmtFade, freshId, useOf, withPlaces } from "../chapterUse";
 import { ContextMenu, type MenuItem, type MenuState } from "../components/ContextMenu";
 import { DayColumn } from "../components/DayColumn";
 import { AUTOMATIC, DayTemplateList, SwitchTodayDialog } from "../components/DayTemplate";
@@ -619,7 +619,7 @@ function ChapterDetail({ res, fade }: { res: ResolvedChapter | undefined; fade: 
   }
   return (
     <div className="flex flex-col gap-0.5 pl-6 text-[11px] muted">
-      {fade ? <div>fade {fade} min</div> : null}
+      {fade ? <div>fade {fmtFade(fade)}</div> : null}
       {res?.music_name ? <div>♫ music for: {res.music_name}</div> : null}
       {[...groups.entries()].map(([text, zones], i) => (
         <div key={i} className="truncate">

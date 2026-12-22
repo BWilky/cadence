@@ -8,7 +8,7 @@ from datetime import datetime
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from cadence.api.routes import build_router
+from cadence.api.routes import STALE_PAGE, build_router
 from cadence.engine.engine import KIND_TEMPLATE
 from cadence.models import Chapter, ChapterPace, SkyConfig
 from tests.test_engine import TZ, _configure, _freeze
@@ -158,6 +158,8 @@ def test_a_page_from_before_chapters_had_their_own_times_cannot_wipe_them(engine
     kept = next(c for c in engine.store.get(KIND_TEMPLATE, "standard_day")["chapters"] if c["id"] == "daytime_am")
     assert kept["pace"] == {"stay_minutes": 60, "quiet_end_minutes": 10}
     for c in body["chapters"]:
-        c["pace"] = None  # today's page sends it: null takes the chapter's own times away
-    assert _client(engine).put("/api/templates/standard_day", json=body).status_code == 200
-    assert next(c for c in engine.store.get(KIND_TEMPLATE, "standard_day")["chapters"] if c["id"] == "daytime_am")["pace"] is None
+        c["pace"] = None  # whole chapters again, now that they are shared: the page is from before, and is told to reload
+    r = _client(engine).put("/api/templates/standard_day", json=body)
+    assert r.status_code == 409 and r.json()["detail"] == STALE_PAGE
+    kept = next(c for c in engine.store.get(KIND_TEMPLATE, "standard_day")["chapters"] if c["id"] == "daytime_am")
+    assert kept["pace"] == {"stay_minutes": 60, "quiet_end_minutes": 10}

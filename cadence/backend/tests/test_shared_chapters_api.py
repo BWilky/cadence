@@ -360,6 +360,70 @@ def test_seed_import_shares_its_chapters(store, fake_ha, tmp_path):
     assert c.get("/api/chapters").json()
 
 
+# ----------------------------------------------------------------------------- a page left open since before the upgrade
+
+
+def _coffee(doc: dict) -> dict:
+    return next(ch for ch in doc["chapters"] if ch["id"] == "coffee")
+
+
+def test_a_page_from_before_the_upgrade_cannot_change_a_look(store, fake_ha, tmp_path):
+    site, c = _site_client(store, fake_ha, tmp_path)
+    old_page = copy.deepcopy(store.get("template", "standard_day"))  # what a page loaded before the upgrade holds
+    site.share_chapters()
+    chapters, template = c.get("/api/chapters").json(), copy.deepcopy(store.get("template", "standard_day"))
+
+    _coffee(old_page)["variants"][0]["scene_ids"] = ["day_sunny"]
+    r = c.put("/api/templates/standard_day", json=old_page)
+    assert r.status_code == 409 and r.json()["detail"] == RELOAD
+    assert c.get("/api/chapters").json() == chapters
+    assert store.get("template", "standard_day") == template
+
+
+def test_a_page_from_before_the_upgrade_cannot_pin_a_template_to_old_content(store, fake_ha, tmp_path):
+    site, c = _site_client(store, fake_ha, tmp_path)
+    old_page = copy.deepcopy(store.get("template", "standard_day"))
+    site.share_chapters()
+    coffee = next(d for d in c.get("/api/chapters").json() if d["id"] == "coffee")
+    assert c.put("/api/chapters/coffee", json={**coffee, "fade_minutes": 45}).status_code == 200  # edited on another device
+    chapters = c.get("/api/chapters").json()
+
+    old_page["description"] = "typed on the old page"
+    r = c.put("/api/templates/standard_day", json=old_page)
+    assert r.status_code == 409 and r.json()["detail"] == RELOAD
+    assert c.get("/api/chapters").json() == chapters
+    page = next(t for t in c.get("/api/templates").json() if t["id"] == "standard_day")
+    assert (_coffee(page)["ref"], _coffee(page)["fade_minutes"]) == ("coffee", 45)
+    assert page["description"] != "typed on the old page"
+
+
+def test_a_day_page_from_before_the_upgrade_is_told_to_reload(store, fake_ha, tmp_path):
+    site, c = _site_client(store, fake_ha, tmp_path)
+    c.put("/api/chapters/c1", json=_def())
+    day = (_today(site) + timedelta(days=3)).isoformat()
+    assert c.put(f"/api/plans/{day}", json={"date": day, "chapters": [_place("own_1", "c1")]}).status_code == 200
+    stored = copy.deepcopy(store.get("plan", day))
+
+    whole = {k: v for k, v in c.get(f"/api/plans/{day}").json()["chapters"][0].items() if k != "ref"}
+    r = c.put(f"/api/plans/{day}", json={"date": day, "chapters": [whole]})
+    assert r.status_code == 409 and r.json()["detail"] == RELOAD
+    assert store.get("plan", day) == stored
+    assert [d["id"] for d in c.get("/api/chapters").json()] == ["c1"]
+
+
+def test_a_new_whole_chapter_beside_shared_ones_is_still_shared(store, fake_ha, tmp_path):
+    site, c = _site_client(store, fake_ha, tmp_path)
+    site.share_chapters()
+    page = next(t for t in c.get("/api/templates").json() if t["id"] == "standard_day")
+    page["chapters"].append(_inline("brunch", "Brunch", "10:30", fade_minutes=10))
+    r = c.put("/api/templates/standard_day", json=page)
+    assert r.status_code == 200
+    brunch = next(ch for ch in r.json()["chapters"] if ch["id"] == "brunch")
+    assert brunch["ref"] and brunch["name"] == "Brunch"
+    assert brunch["ref"] in [d["id"] for d in c.get("/api/chapters").json()]
+    assert next(ch for ch in store.get("template", "standard_day")["chapters"] if ch["id"] == "brunch")["ref"] == brunch["ref"]
+
+
 # ----------------------------------------------------------------------------- an old day keeps its copy
 
 
