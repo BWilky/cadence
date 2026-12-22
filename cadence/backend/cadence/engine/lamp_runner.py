@@ -409,9 +409,12 @@ class LampRunner:
     async def settle(self) -> None:
         """Wait until every background send and check has finished, and any fade stepping told to stop (tests and
         shutdown). A fade still under way is not waited on: its stepping lasts until the fade ends, many minutes off,
-        so mid-fade this waits only for the sends and checks of the steps taken so far."""
+        so mid-fade this waits only for the sends and checks of the steps taken so far. Each pass yields to the loop: a
+        task that has finished leaves `_tasks` only when its done-callback runs, and a gather of tasks all finished
+        completes without yielding, so without it a finished task whose callback is still queued would spin this."""
         while self._tasks or self._stopping():
             await asyncio.gather(*self._tasks, *self._stopping(), return_exceptions=True)
+            await asyncio.sleep(0)
 
     def _stopping(self) -> list[asyncio.Task]:
         return [task for task in self._steppers if task is not self._stepper]
@@ -512,7 +515,8 @@ class LampRunner:
         its send, or came back during the gap): that is nobody's doing, and it is taken as one that comes back as it
         went (`on_state`): sent its target if Cadence runs the look, else left, owed if it was. Not seen since the
         start: left alone. In a dry run nothing is marked: Cadence has sent nothing, so a lamp away from the look was
-        not changed against anything it set."""
+        not changed against anything it set. A lamp a press marked by hand until the next look only is looked at as
+        its report would have been (`_found_pressed`)."""
         alone = self._left_alone()
         dry = bool(alone) and self.is_dry_run()
         fade = self.fade
@@ -524,12 +528,18 @@ class LampRunner:
                 continue
             before = self._seen.get(entity)
             self._seen[entity] = live
+            if dry or self._checking(entity):
+                continue
+            caps = caps_for(entity, state.get("attributes") or {})
+            if entity in self.by_hand:
+                if entity not in self.left and self._found_pressed(entity, before, live, caps):
+                    changed = True
+                continue
             target = self.targets.get(entity)
-            if dry or target is None or entity in self.by_hand or self._checking(entity):
+            if target is None:
                 continue
             if fade is not None and entity in fade.starts and entity not in fade.dropped:
                 continue
-            caps = caps_for(entity, state.get("attributes") or {})
             if is_there(live, target, caps):
                 continue
             if before is not None and _same_level(before, live, caps):
@@ -539,14 +549,34 @@ class LampRunner:
                         changed = True
                     self._burst({entity: command(target, caps)}, {entity: target}, look=True)
                 continue
-            self.left[entity] = target
-            self.by_hand.add(entity)
-            self.owed.discard(entity)
+            self._found(entity, live)
             changed = True
-            detail = {"entity_id": entity, "reported": live.model_dump()}
-            self._log("info", f"{entity} was found changed after Cadence was away: left alone until the night ends", detail)
         if changed:
             self.on_change()
+
+    def _found_pressed(self, entity: str, before: LampLevel | None, live: LampLevel, caps: LampCaps) -> bool:
+        """A lamp of a left-alone group that a press (a Try, a Test, a preview) marked by hand until the next look only,
+        seen after a start-up or a reconnect. Away from where it was last seen before (`before`) and from the level the
+        press sent, someone changed it while Cadence could not hear: it is left alone until the night ends, as its report
+        would have made it (`_handed_report`), and the note goes with the mark. The settle time after a press is not
+        applied: what Home Assistant has now is where the lamp is, not a late report. With nothing seen (a restart, which
+        also forgets the press) nothing is known: it stays as it is. A lamp marked by hand with no press noted (in a dry
+        run) is not looked at here. True if it was marked."""
+        press = self._pressed.get(entity)
+        if press is None or before is None or _same_level(before, live, caps) or is_there(live, press.target, caps):
+            return False
+        del self._pressed[entity]
+        self._found(entity, live)
+        return True
+
+    def _found(self, entity: str, live: LampLevel) -> None:
+        """A lamp of a left-alone group found changed after Cadence was away: left alone until the night ends, keeping
+        the look's target for it (None: the look names no level for it), and said. The caller calls `on_change`."""
+        self.left[entity] = self.targets.get(entity)
+        self.by_hand.add(entity)
+        self.owed.discard(entity)
+        detail = {"entity_id": entity, "reported": live.model_dump()}
+        self._log("info", f"{entity} was found changed after Cadence was away: left alone until the night ends", detail)
 
     @staticmethod
     def _loop_running() -> bool:

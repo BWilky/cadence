@@ -25,8 +25,8 @@
   being activated by something else. A look applied by hand in the app does not take a left-alone lamp
   back. **Try it** and the preview on the Lamps page, and **Test now** on a Cadence scene, do send to
   one, and it stays left alone. The same presses on a lamp that is not left alone do not leave it alone
-  for the night: the next look takes it, as before. But if someone changes it after the press (a guest
-  switches it off, say), it is left alone from then on. What it reports in the 20 seconds after a
+  for the night: the next look takes it, as before. A lamp in a group that is left alone, pressed this
+  way and then changed by someone, is left alone from then on. What it reports in the 20 seconds after a
   press, or at the level the press sent, is the press's own.
 - **When a left-alone lamp is let go.** At the first chapter that starts on a later date than the one
   the lamp was changed on, the look takes it again. A lamp that whoever changed it puts back where

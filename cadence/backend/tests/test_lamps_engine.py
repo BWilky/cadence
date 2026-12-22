@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from datetime import datetime
 
 import pytest
 
 from cadence.config import Options
 from cadence.engine import lamp_runner
-from cadence.engine.engine import KIND_RUNTIME, KIND_SCENE, KIND_TEMPLATE, Engine
+from cadence.engine.engine import KIND_LAMP_GROUP, KIND_RUNTIME, KIND_SCENE, KIND_TEMPLATE, Engine
 from cadence.engine.lamps import LampTarget
 from cadence.models import CadenceScene, LampColour, LampGroup, LampLevel, LampScene
 
@@ -455,3 +456,28 @@ async def test_a_test_without_lamps_changes_nothing(engine, fake_ha):
     await engine.lamps.settle()
     assert not changes and not engine.lamps.by_hand
     assert not [c for c in fake_ha.calls if c[0] == "light"]
+
+
+# ------------------------------------------------------------------ what 0.22.0 left: a quiet log
+async def test_an_unreadable_lamp_group_is_logged_once_not_per_change(engine, fake_ha, caplog):
+    _lamps(engine, fake_ha)
+    fake_ha.switch("switch.s")
+    bad = {"id": "bad", "name": "Bad", "entities": ["sensor.not_a_lamp"]}
+    engine.store.put(KIND_LAMP_GROUP, "bad", bad)
+
+    async def changes() -> None:
+        for i in range(10):
+            await fake_ha.fire("light.a", "on", **fake_ha.lamps["light.a"], brightness=100 + i)
+            await fake_ha.fire("switch.s", "on" if i % 2 else "off")
+
+    caplog.clear()
+    with caplog.at_level(logging.WARNING, logger="cadence"):
+        await changes()  # 20 light and switch changes
+    assert len([r for r in caplog.records if r.levelno >= logging.WARNING]) == 1
+    engine.store.delete(KIND_LAMP_GROUP, "bad")  # read again: the next failure is said again
+    await fake_ha.fire("light.a", "off")
+    engine.store.put(KIND_LAMP_GROUP, "bad", bad)
+    caplog.clear()
+    with caplog.at_level(logging.WARNING, logger="cadence"):
+        await changes()
+    assert len([r for r in caplog.records if r.levelno >= logging.WARNING]) == 1

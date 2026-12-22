@@ -58,7 +58,7 @@ from ..models import (
     hand_mode,
 )
 from ..store import Store
-from ..storylines import KIND_STORYLINE, MAIN, StorylineStore, scoped, storyline_ids
+from ..storylines import KIND_STORYLINE, MAIN, StorylineStore, _owner, scoped, storyline_ids
 from . import hands
 from .actions import LAND_MARGIN_S, LUTRON_FADE, LUTRON_FADE_FINISHED, LUTRON_FADE_RELEASED, MIN_LUTRON_FADE_S, Executor
 from .ha_scenes import HASceneSync, was_activated
@@ -319,6 +319,7 @@ class Engine:
         self._off_lamps: set[str] = set()  # the lamps the off scene turns off: one on means the building is not dark
         self._off_lamps_failed: str | None = None  # why they last could not be worked out, logged once
         self._watch_failed: str | None = None  # why the lamp groups last could not be read for the hand watch, logged once
+        self._lamp_changes_failed: str | None = None  # ... and for a light's or switch's change, logged once
         self._presence_warned: str | None = None
         self._presence_hold_pending: str | None = None
         self._presence_saved: str | None = None
@@ -684,15 +685,17 @@ class Engine:
         return {d["id"]: LampScene(**d) for d in self.store.list(KIND_LAMP_SCENE)}
 
     def save_lamp_group(self, g: LampGroup) -> LampGroup:
+        # Raw, with the key each is stored under: a stored group need not be readable, nor carry its id or a name.
+        stored = [(key, doc) for key, doc in self.store.base.keyed(KIND_LAMP_GROUP) if isinstance(doc, dict)]
         for sid in storyline_ids(self.store.base):  # a lamp is in one group on the whole site, whichever storyline holds it
             mine = sid == self.storyline
-            for doc in scoped(self.store.base, sid).list(KIND_LAMP_GROUP):  # raw: a stored group need not be readable
+            for key, doc in stored:
                 held = doc.get("entities")
-                if (mine and doc.get("id") == g.id) or not isinstance(held, list):
+                if _owner(doc) != sid or (mine and key == g.id) or not isinstance(held, list):
                     continue
                 for lamp in g.entities:
                     if lamp in held:
-                        name = doc.get("name") or doc.get("id") or "another group"  # a group with no name: by its key
+                        name = doc.get("name") or key  # a group with no name: by its key
                         raise ValueError(f"{lamp} is already in {name}" + ("" if mine else f" ({self._storyline_title(sid)})"))
         keypad = {
             link.led_entity: scene.get("name") or scene.get("id")
@@ -1047,7 +1050,7 @@ class Engine:
             except Exception:  # noqa: BLE001 — the watch must never stop the rest of a state change
                 log.warning("a light's change could not be noted: %s", entity_id, exc_info=True)
         try:
-            if entity_id.startswith(("light.", "switch.")) and entity_id in self.lamps.watched():  # the prefix first: this runs on every change
+            if entity_id.startswith(("light.", "switch.")) and entity_id in self._lamps_heard():  # the prefix first: this runs on every change
                 heard = self.lamps.on_state(entity_id, old, new)
                 if heard == "by_hand":
                     self._lamp_by_hand(entity_id, reported=read_level(old) is not None)  # (not one coming back)
@@ -1098,6 +1101,20 @@ class Engine:
                 self.motion_last_on[entity_id] = time.time()
             self.wake()
             return
+
+    def _lamps_heard(self) -> set[str]:
+        """Every lamp in a group, for a light's or a switch's change. It never raises: with lamp groups that cannot be
+        read it answers none, and says why once for each reason (as `_watch` does), not at every change."""
+        try:
+            lamps = self.lamps.watched()
+        except Exception as exc:  # noqa: BLE001 — runs in the WebSocket reader, on every light's change
+            why = f"{type(exc).__name__}: {exc}"
+            if self._lamp_changes_failed != why:
+                self._lamp_changes_failed = why
+                log.warning("the lamp groups could not be read; a lamp's change is not handled until they can be", exc_info=True)
+            return set()
+        self._lamp_changes_failed = None
+        return lamps
 
     def _current_template_chapters(self) -> list[Chapter]:
         return self._chapters_for(self.now().date())

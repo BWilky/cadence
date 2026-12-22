@@ -245,3 +245,16 @@ async def test_a_stored_link_that_cannot_be_read_does_not_stop_a_group_being_sav
     assert engine.store.get("lamp_group", "g") is not None
     with pytest.raises(ValueError, match="is the keypad light of Day"):  # the readable link still guards its switch
         engine.save_lamp_group(LampGroup(id="h", name="H", entities=["switch.kp_day"]))
+
+
+# ------------------------------------------------------------------ what 0.22.0 left: a stored group with no name and no id
+async def test_a_nameless_stored_group_is_named_by_its_key_and_can_be_saved_again(engine, store, fake_ha, tmp_path):
+    store.put("storyline", "exterior", {"id": "exterior", "name": "Exterior"})
+    store.put("lamp_group", "porch", {"entities": ["light.x"], "storyline_id": "exterior"})  # another storyline's: no name, no id
+    store.put("lamp_group", "hall", {"entities": ["light.h"]})  # this storyline's: no name, no id
+    with pytest.raises(ValueError, match=r"^light\.x is already in porch \(Exterior\)$"):
+        engine.save_lamp_group(LampGroup(id="new", name="New", entities=["light.x"]))
+    with pytest.raises(ValueError, match=r"^light\.h is already in hall$"):
+        engine.save_lamp_group(LampGroup(id="new", name="New", entities=["light.h"]))
+    engine.save_lamp_group(LampGroup(id="hall", name="Hall", entities=["light.h"]))  # itself, by the key it is stored under
+    assert store.get("lamp_group", "hall") == LampGroup(id="hall", name="Hall", entities=["light.h"]).model_dump()

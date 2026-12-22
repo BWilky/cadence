@@ -509,6 +509,27 @@ Most entries are one of a few mistakes. Check a new feature against each.
   `::test_a_change_after_a_try_while_its_check_still_waits_is_the_checks`,
   `::test_a_tried_door_light_back_from_unreachable_is_compared_with_where_it_was_seen`.
 
+### A change during an outage after a Try, a Test or a preview
+- **Scenario:** a press reaches a door light that is not left alone yet, as above. Later, while the connection to Home
+  Assistant is down, a guest switches that light off. Home Assistant's states are replaced at the reconnect with no
+  report.
+- **Catch:** the check at a reconnect looked only at lamps not marked by hand, and the press had marked this one by hand
+  until the next look. The guest's change was never found, and the next look of the same night switched the light back
+  on.
+- **Rule now:** at the reconnect such a lamp (marked by hand by a press, with the press's note) is compared with where it
+  was last seen before the gap. Changed (on to off, off to on, or brightness beyond the tolerance) and not at the level
+  the press sent, it is left alone until the night ends, as a report would have left it, and the note goes. The 20
+  seconds after a press are not applied: what Home Assistant has at the reconnect is where the lamp is. A lamp found at
+  the look's level is marked too (someone set it there; a later look of the night may want another). After a restart
+  nothing was seen and the press is forgotten, so whether it was changed is not known: it stays marked by hand until
+  the next look. A lamp of a group that is not left alone is as before.
+- **Guarded by:** `tests/test_lamps_left.py::test_a_change_during_an_outage_after_a_try_is_found`,
+  `::test_an_outage_after_a_try_with_nothing_changed_marks_nothing`,
+  `::test_an_outage_after_a_try_with_the_lamp_at_the_level_the_press_sent_marks_nothing`,
+  `::test_a_change_during_an_outage_to_the_looks_level_after_a_try_is_found`,
+  `::test_a_change_during_an_outage_soon_after_a_press_is_found`, `::test_a_restart_after_a_try_knows_nothing_and_marks_nothing`,
+  `::test_an_outage_after_a_try_leaves_an_ordinary_lamp_as_before`.
+
 ### A late report of the previous look
 - **Scenario:** a left-alone lamp the new look gives no level; a report of what the previous look sent arrives after the
   new look is applied.
@@ -546,9 +567,22 @@ Most entries are one of a few mistakes. Check a new feature against each.
   ran before the saved lamp fade was carried on, so the same group stopped the fade's resume.
 - **Rule now:** the lamps never stop the lights. The hand watch watches the look's lights alone when the groups cannot be
   read, and logs why once; the look is applied once and recorded, and the lamps' own failure is said as before. The
-  saved fade is carried on first, and the look for changed lamps runs in a guard of its own.
+  saved fade is carried on first, and the look for changed lamps runs in a guard of its own. A light's or a switch's
+  change while the groups cannot be read is not handled as a lamp's, and why is logged once for each reason, not at
+  every change (a review of 0.22.0 found a warning with its whole trace for each one).
 - **Guarded by:** `tests/test_lamps_left.py::test_a_lamp_group_that_cannot_be_read_never_stops_a_look`,
-  `::test_a_saved_fade_is_resumed_although_the_groups_cannot_be_read`.
+  `::test_a_saved_fade_is_resumed_although_the_groups_cannot_be_read`,
+  `tests/test_lamps_engine.py::test_an_unreadable_lamp_group_is_logged_once_not_per_change`.
+
+### A stored lamp group with no name or no id
+- **Scenario:** a stored lamp group's document has no `name`, or no `id` in its body (written by hand or by a fault),
+  and a group is saved beside it, or it is saved again itself.
+- **Catch:** the refusal of a lamp another group holds named such a group "another group" when it was another
+  storyline's, and a group whose stored body had no `id` was refused for holding its own lamps when saved again.
+- **Rule now:** stored groups are read with the key each is stored under: one with no name is named by its key, and the
+  group being saved is told from the others by that key.
+- **Guarded by:** `tests/test_lamps_switch.py::test_a_nameless_stored_group_is_named_by_its_key_and_can_be_saved_again`,
+  `tests/test_lamps_left.py::test_a_stored_group_with_no_name_is_named_by_its_key_not_an_error`.
 
 ## Known and accepted
 
@@ -559,6 +593,8 @@ Most entries are one of a few mistakes. Check a new feature against each.
 - Every read of a template also reads the chapter list.
 - Another storyline's look changing a light of this storyline's look reads as a wall control.
 - A lamp changed in colour only is not put back.
+- A door light dimmed by hand after a Try, a Test or a preview, in steps of two points or fewer per report, is not
+  heard as a change: each report is compared with the one before it, within the brightness tolerance.
 - A "Hold for a set time" hold can announce an end time later than the next chapter, which ends it first. The
   announced time is not shortened, because the next chapter's start is not always known (a chapter that starts on a
   condition, such as bedtime, a sensor or the sun, may start later than its earliest time), and a hold must never

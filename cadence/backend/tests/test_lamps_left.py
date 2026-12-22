@@ -1,6 +1,7 @@
 """Lamp groups that are left alone: a lamp in one, once changed by hand, is sent nothing until the night ends."""
 
 import asyncio
+import signal
 from datetime import datetime, timedelta
 
 import pytest
@@ -1554,3 +1555,122 @@ async def test_a_stored_group_with_no_name_is_named_by_its_key_not_an_error(engi
         engine.save_lamp_group(LampGroup(id="new", name="New", entities=["light.x"]))
     engine.save_lamp_group(LampGroup(id="new", name="New", entities=["light.z"]))
     assert engine.store.get(KIND_LAMP_GROUP, "new")["entities"] == ["light.z"]
+
+
+# ------------------------------------------------------------------ what 0.22.0 left: a change during an outage after a press
+async def _cut_off(fake_ha, r: LampRunner, eid: str, state: str | None, **attrs) -> None:
+    """The connection to Home Assistant is lost; meanwhile `eid` is set to `state` (no report is heard); it comes back
+    and the runner resumes, as at a reconnect."""
+    fake_ha.connected.clear()
+    if state is not None:
+        fake_ha.set(eid, state, **attrs)
+    fake_ha.connected.set()
+    r.resume()
+
+
+@pytest.mark.parametrize("press", ["try", "preview"])
+async def test_a_change_during_an_outage_after_a_try_is_found(fake_ha, press):
+    r, now = await _tried(fake_ha, press)  # light.d1 at 50%, marked by hand until the next look only, with a note
+    now[0] += lamp_runner.HANDED_SETTLE_S + 1
+    await _cut_off(fake_ha, r, "light.d1", "off")  # a guest switches it off while Cadence cannot hear
+    assert r.left == {"light.d1": ON["light.d1"]} and "light.d1" in r.by_hand
+    assert "light.d1" not in r._pressed  # the note goes with the mark: from now on it is as any lamp left alone
+    assert _said(r, "found changed") == ["light.d1 was found changed after Cadence was away: left alone until the night ends"]
+    fake_ha.calls.clear()
+    r.apply(ON, night=N)  # the next look of the same night
+    await r.settle()
+    assert not _to(fake_ha, "light.d1") and fake_ha.state("light.d1") == "off" and "light.d1" in r.left
+
+
+async def test_an_outage_after_a_try_with_nothing_changed_marks_nothing(fake_ha):
+    r, now = await _tried(fake_ha, "try")
+    now[0] += lamp_runner.HANDED_SETTLE_S + 1
+    await _cut_off(fake_ha, r, "light.d1", None)  # nothing changed meanwhile
+    assert r.left == {} and "light.d1" in r.by_hand and "light.d1" in r._pressed and not _said(r, "found changed")
+    await _on(fake_ha, "light.d1", brightness=204)  # 80%, heard, past the settle time and not what the press sent
+    assert r.left == {"light.d1": ON["light.d1"]}  # marked as before the outage: the note was kept
+
+
+async def test_an_outage_after_a_try_with_the_lamp_at_the_level_the_press_sent_marks_nothing(fake_ha):
+    # The lamp was last seen at 80% (taken as the press's own, inside the settle time); during the outage it is at 50%,
+    # the level the press sent (its late report, say): the press's own, as when heard.
+    r, now = await _tried(fake_ha, "try")
+    await _on(fake_ha, "light.d1", brightness=204)
+    now[0] += lamp_runner.HANDED_SETTLE_S + 1
+    await _cut_off(fake_ha, r, "light.d1", "on", **fake_ha.lamps["light.d1"], brightness=128)
+    assert r.left == {} and "light.d1" in r.by_hand and not _said(r, "found changed")
+
+
+async def test_a_change_during_an_outage_to_the_looks_level_after_a_try_is_found(fake_ha):
+    # Two readings: a lamp found at the look's level is not marked when nothing pressed it (`_found_changed` skips it), but
+    # after a press someone set it there, and a change heard live would mark it (`_handed_report`). The one that leaves it
+    # as someone set it is taken: marked, so a later look of the same night with another level does not move it.
+    r, now = await _tried(fake_ha, "try")
+    now[0] += lamp_runner.HANDED_SETTLE_S + 1
+    await _cut_off(fake_ha, r, "light.d1", "on", **fake_ha.lamps["light.d1"], brightness=255)  # 100%: the look's level
+    assert r.left == {"light.d1": ON["light.d1"]}
+    fake_ha.calls.clear()
+    r.apply({**ON, "light.d1": LampTarget(30, None)}, night=N)
+    await r.settle()
+    assert not _to(fake_ha, "light.d1") and fake_ha.attr("light.d1", "brightness") == 255
+
+
+async def test_a_change_during_an_outage_soon_after_a_press_is_found(fake_ha):
+    # Two readings: the 20 seconds after a press in which a heard report is the press's own (a slider's previews report
+    # late and out of order) could be applied at the reconnect too. It is not: Home Assistant's state at the reconnect is
+    # where the lamp is now, and away from both where it was seen and what the press sent, someone set it there.
+    r, now = await _tried(fake_ha, "preview")
+    now[0] += lamp_runner.HANDED_SETTLE_S - 5
+    await _cut_off(fake_ha, r, "light.d1", "off")
+    assert r.left == {"light.d1": ON["light.d1"]}
+
+
+async def test_a_restart_after_a_try_knows_nothing_and_marks_nothing(fake_ha):
+    # After a restart the press is forgotten (`_pressed` is not saved) and nothing has been seen: whether the lamp was
+    # changed is not known, so it stays marked by hand until the next look, as it was.
+    r, now = await _tried(fake_ha, "try")
+    saved = r.dump()
+    r.shutdown()
+    fake_ha.set("light.d1", "off")  # while Cadence was away: no report
+    r2 = _runner(fake_ha)
+    r2.load(saved)
+    r2.resume()
+    assert r2.left == {} and "light.d1" in r2.by_hand and not _said(r2, "found changed")
+
+
+async def test_an_outage_after_a_try_leaves_an_ordinary_lamp_as_before(fake_ha):
+    r = _runner(fake_ha)
+    r.running = True
+    r.apply(ON, night=N)
+    await r.settle()
+    r.try_now({"light.p": LampTarget(50, None)})
+    await r.settle()
+    assert "light.p" in r.by_hand and "light.p" not in r._pressed
+    await _cut_off(fake_ha, r, "light.p", "off")
+    assert r.left == {} and r.by_hand == {"light.p"} and not _said(r, "found changed")
+
+
+async def test_settle_returns_when_a_finished_tasks_callback_is_still_queued(fake_ha):
+    # The state the review saw after `activated`, when a re-send finished as its check ended: a task in `_tasks` that is
+    # done, with its done-callback (which takes it out of `_tasks`) still queued. `asyncio.gather` of tasks all done
+    # completes at once (Python 3.12 and later), so without a yield `settle` would spin and never let that callback run.
+    # Built here directly, not through a check's timing: a re-send is spawned as a check spawns one, and `settle` is
+    # called the moment it is seen done, before the loop has run the callback. An alarm turns the spin (which no
+    # `wait_for` can interrupt: the loop never gets control back) into a failure rather than a hung test.
+    r = _runner(fake_ha)
+    resend = r._spawn(r._send({"light.d1": ("turn_on", {"brightness_pct": 50})}, {}), True)
+    while not resend.done():  # each pass lets the loop run once; the callback is queued when the re-send ends
+        await asyncio.sleep(0)
+    assert resend in r._tasks  # done, and its callback not yet run
+
+    def spun(*_):
+        raise TimeoutError("settle spun without letting the event loop run")
+
+    was = signal.signal(signal.SIGALRM, spun)
+    signal.setitimer(signal.ITIMER_REAL, 3)
+    try:
+        await asyncio.wait_for(r.settle(), 2)
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, was)
+    assert not r._tasks
