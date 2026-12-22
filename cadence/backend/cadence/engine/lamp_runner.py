@@ -492,12 +492,14 @@ class LampRunner:
         self.on_change()
         self._burst(commands, self.targets, look=True, through_hold=True)
 
-    def put_back(self, lamps: Iterable[str]) -> set[str]:
+    async def put_back(self, lamps: Iterable[str]) -> set[str]:
         """Put lamps changed by hand back into the look (a chapter that puts its lights back, once the lights have been
         still): each counts as changed by hand no longer and is sent its target, as a burst of the look with its check
         (a hold stops it). One in the look's slow fade rejoins it instead, sent its point on the line now (nothing is
-        sent in a dry run, as for a lamp that comes back during a fade). One that cannot be reached is owed. Only lamps
-        still marked by hand that the look has a target for are taken; returns them."""
+        sent in a dry run, as for a lamp that comes back during a fade). One that cannot be reached is owed, as a lamp
+        unreachable when a look is sent is. Only lamps still marked by hand that the look has a target for are taken.
+        Everything up to the sends is done before this first waits. Returns, once Home Assistant has answered, the
+        lamps it took the call for (in a dry run, those it would have been sent to)."""
         if self._shut:
             return set()
         back = {e for e in lamps if e in self.by_hand and e in self.targets}
@@ -524,9 +526,28 @@ class LampRunner:
         rest = {e: self.targets[e] for e in back - joining}
         commands = self._commands(rest)
         self.on_change()
-        self._send_steps(steps)
-        self._burst(commands, rest, look=True)
-        return back
+        errors: dict[str, str] = {}
+        sending: dict[asyncio.Task, set[str]] = {}  # each send, and the lamps it is for
+        if steps:  # as `_send_steps`, keeping what failed
+            self.owed -= steps.keys()
+            sending[self._spawn(self._send(steps, errors), True)] = set(steps)
+        if (task := self._burst(commands, rest, look=True, errors=errors)) is not None:
+            sending[task] = set(commands)
+        if self.is_dry_run():  # what would have been sent: the burst's lamps, and a fade's that can be reached
+            return set(commands) | {e for e in joining if read_level(self.ha.states.get(e)) is not None}
+        if sending:
+            await asyncio.wait(sending)
+        stopped = {e for task, lamps in sending.items() if task.cancelled() for e in lamps}  # a hold or a new look
+        return (steps.keys() | commands.keys()) - errors.keys() - stopped
+
+    def say_by_hand(self, entity_id: str) -> None:
+        """Say a lamp changed by hand as its own report does on any chapter, with what the look asks of it and what it
+        reports now (the engine left its saying to itself, then found it was Cadence's own late report)."""
+        target, state = self.targets.get(entity_id), self.ha.states.get(entity_id)
+        live = read_level(state)
+        if target is None or live is None or state is None:
+            return
+        self._say_by_hand(entity_id, command(target, caps_of(state.get("attributes") or {})), live)
 
     def try_now(self, targets: dict[str, LampTarget]) -> None:
         """Send these levels now, as a burst with its check (a scene's Test button). The lamps then count as changed
@@ -592,25 +613,34 @@ class LampRunner:
         self.on_change()
         self._burst(self._commands(targets, owe=False), targets, look=False, send=send)
 
-    def _burst(self, commands: Commands, targets: dict[str, LampTarget], *, look: bool, through_hold: bool = False, send: bool = True) -> None:
+    def _burst(
+        self,
+        commands: Commands,
+        targets: dict[str, LampTarget],
+        *,
+        look: bool,
+        through_hold: bool = False,
+        send: bool = True,
+        errors: dict[str, str] | None = None,
+    ) -> asyncio.Task | None:
         """Send `commands` at once (unless not `send`: they were sent already), then check them against `targets`, in
         the background. A look's check (`look`) leaves lamps changed by hand alone and owes those it finds unreachable;
         a test's check does neither. A hold (`stop`) stops a look's burst and check unless `through_hold`; a new look
-        stops every one."""
+        stops every one. Returns the send's task (None when nothing is sent), whose failures go in `errors`."""
         if not commands:
-            return
+            return None
         if self.is_dry_run():
             self._log("info", f"DRY RUN — would send {_lamps(len(commands))} their levels", {"commands": _described(commands)})
-            return
-        errors: dict[str, str] = {}
+            return None
+        errors = {} if errors is None else errors
         started = asyncio.get_running_loop().time()
         check = _Check(set(commands), look)  # in the check window from the moment the burst leaves
         stoppable = look and not through_hold
-        if send:
-            self._spawn(self._send(commands, errors), stoppable)
+        sending = self._spawn(self._send(commands, errors), stoppable) if send else None
         task = self._spawn(self._check(dict(targets), check, started, errors), stoppable)
         self._checks[task] = check
         task.add_done_callback(lambda done: self._checks.pop(done, None))
+        return sending
 
     def _commands(self, targets: dict[str, LampTarget], *, owe: bool = True) -> Commands:
         """The command for every reachable lamp, even one already at its level; the unreachable are owed (`owe`)."""

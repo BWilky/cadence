@@ -15,7 +15,10 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Literal
 
-KEEP_S = 30  # how long calls, starts and light changes are kept
+# How long calls, starts and light changes are kept: longer than the longest wait to put the lights back (the engine's
+# STILL_MAX_S, 60) plus SETTLE_S and BEFORE_S, so a change made at its start is still known when it ends (a test holds
+# the engine to it).
+KEEP_S = 90
 BEFORE_S = 5  # a call this long before the change can be its cause
 AROUND_S = 3  # a light that changed this long before the LED change, or within SETTLE_S after, is part of it
 SETTLE_S = 2  # the engine waits this long before judging
@@ -62,16 +65,25 @@ class HandChange:
             return f"by the script {self.by}" if self.by else "by a script"
         return "from the Cadence app" if self.by == "Cadence" else "from Home Assistant"
 
-    def words(self, name_of: Callable[[str], str]) -> str:
-        """The change in plain words: the lights by their names, how they changed, and where from."""
+    def words(self, name_of: Callable[[str], str], lamps: Iterable[str] = ()) -> str:
+        """The change in plain words: the lights by their names, how they changed, and where from. Of a change with no
+        Home Assistant call behind it, `lamps` (lights with a switch, remote or app of their own) read "by hand" and the
+        rest "at a wall control": "Hall Pots switched off at a wall control and Desk Lamp switched off by hand"."""
         if self.lights:
-            names = [name_of(e) for e, _ in self.lights]
-            kinds = {k for _, k in self.lights}
-            verb = f"switched {kinds.pop()}" if kinds in ({"off"}, {"on"}) else "changed"
-            return f"{_joined(names)} {verb} {self._from('at a wall control')}"
+            own = set(lamps) if self.source == "wall" else set()
+            parts = [[(e, k) for e, k in self.lights if e not in own], [(e, k) for e, k in self.lights if e in own]]
+            said = {0: "at a wall control", 1: "by hand"}
+            order = sorted((i for i in (0, 1) if parts[i]), key=lambda i: self.lights.index(parts[i][0]))
+            return " and ".join(self._lights_words(parts[i], name_of, said[i]) for i in order)
         if self.scene:
             return f"The scene {name_of(self.scene)} was pressed {self._from('at a wall keypad')}"
         return look_changed([])
+
+    def _lights_words(self, lights: list[tuple[str, str]], name_of: Callable[[str], str], wall: str) -> str:
+        names = [name_of(e) for e, _ in lights]
+        kinds = {k for _, k in lights}
+        verb = f"switched {kinds.pop()}" if kinds in ({"off"}, {"on"}) else "changed"
+        return f"{_joined(names)} {verb} {self._from(wall)}"
 
 
 def look_changed(scenes: list[str]) -> str:
@@ -266,6 +278,16 @@ class HandWatch:
         started, which carry the fade's context."""
         wanted = set(lights)
         return max((c.at for c in self._changes if c.entity_id in wanted and not self._a_fade_step(c)), default=None)
+
+    def own_change(self, entity_id: str, at: float) -> bool:
+        """Whether the latest change of `entity_id` kept up to `at` (and no more than `AROUND_S` before it) carries the
+        context of one of Cadence's own calls that was not deliberate (a look's send, a fade's step): a late report of
+        Cadence's own, nobody's doing."""
+        for c in reversed(self._changes):
+            if c.entity_id == entity_id and c.at <= at:
+                own = self._own_of(c.context_id) if at - c.at <= AROUND_S else None
+                return own is not None and not own[1]
+        return False
 
     def _a_fade_step(self, c: _Change) -> bool:
         own = self._own_of(c.context_id)

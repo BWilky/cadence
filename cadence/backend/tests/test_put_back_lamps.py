@@ -6,6 +6,7 @@ and the Lamps page's are someone's press."""
 from __future__ import annotations
 
 import asyncio
+import time
 
 import pytest
 
@@ -15,10 +16,12 @@ from cadence.engine.engine import KIND_SCENE, KIND_TEMPLATE
 from cadence.engine.lamps import LampTarget
 from cadence.models import CadenceScene, LampColour, LampGroup, LampLevel, LampScene
 
-from .test_hand_changes import HALL, SUNNY_LED, _look_up, _said, _settle, _switch, _until
-from .test_hands import _hear, call, ctx
+from .test_hand_changes import HALL, NAMES, PORCH, SUNNY_LED, _look_up, _said, _settle, _switch, _until
+from .test_hands import Clock, _hear, call, ctx
 from .test_lamps_engine import _give
-from .test_put_back import GAVE_UP, _restores, _wall
+from .test_put_back import GAVE_UP, TEXT, _grace, _restores, _until_restored, _wall
+
+REAL_STILL_MAX_S = engine_module.STILL_MAX_S  # (as the engine has it, before the fixtures shorten it)
 
 SETTLE = 0.03  # the judging's wait, in these tests
 STILL = 0.25  # the still time, in these tests
@@ -26,7 +29,7 @@ LAMP, FLOOR = "light.desk_lamp", "light.floor_lamp"
 LAMP_NAMES = {LAMP: "Desk Lamp", FLOOR: "Floor Lamp"}
 CT = {"color_mode": "color_temp", "color_temp_kelvin": 2700}
 AT_40 = {"brightness_pct": 40, "color_temp_kelvin": 2700}  # the look's level for the desk lamp
-SWITCHED = "Desk Lamp switched off at a wall control"
+SWITCHED = "Desk Lamp switched off by hand"  # a lamp has its own switch, remote or app: not "at a wall control"
 
 
 @pytest.fixture(autouse=True)
@@ -146,7 +149,7 @@ async def test_a_lamp_changed_again_at_its_switch_keeps_the_wait_going(engine, f
     assert _sent_to(fake_ha, LAMP) == []  # past the first change's still time: the second keeps it waiting
     await _still()
     assert _sent_to(fake_ha, LAMP) == [AT_40]
-    assert _said(engine) == ["Desk Lamp switched off at a wall control: put back"]
+    assert _said(engine) == [f"{SWITCHED}: put back"]
 
 
 async def test_cadence_own_lamp_sends_are_its_own(engine, fake_ha):
@@ -238,7 +241,7 @@ async def test_a_lamp_changed_during_a_keypad_wait_is_put_back_with_it(engine, f
     await _judged()
     await _still()
     assert len(_restores(fake_ha)) == 1 and _sent_to(fake_ha, LAMP) == [AT_40]
-    assert _said(engine) == ["Hall Pots and Desk Lamp switched off at a wall control: put back"]
+    assert _said(engine) == ["Hall Pots switched off at a wall control and Desk Lamp switched off by hand: put back"]
     assert len(engine._restores) == 1 and LAMP not in engine.lamps.by_hand
 
 
@@ -250,7 +253,7 @@ async def test_a_keypad_change_during_a_lamp_wait_presses_the_scenes(engine, fak
     await _judged()
     await _still()
     assert len(_restores(fake_ha)) == 1 and _sent_to(fake_ha, LAMP) == [AT_40]
-    assert _said(engine) == ["Desk Lamp and Hall Pots switched off at a wall control: put back"]
+    assert _said(engine) == ["Desk Lamp switched off by hand and Hall Pots switched off at a wall control: put back"]
 
 
 async def test_a_wait_about_to_end_waits_for_a_lamp_being_judged(engine, fake_ha, monkeypatch):
@@ -262,7 +265,7 @@ async def test_a_wait_about_to_end_waits_for_a_lamp_being_judged(engine, fake_ha
     await asyncio.sleep(0.15 + STILL + 0.15)
     await _settle()
     assert len(_restores(fake_ha)) == 1 and _sent_to(fake_ha, LAMP) == [AT_40]
-    assert _said(engine) == ["Hall Pots and Desk Lamp switched off at a wall control: put back"]
+    assert _said(engine) == ["Hall Pots switched off at a wall control and Desk Lamp switched off by hand: put back"]
 
 
 async def test_a_look_light_changed_from_home_assistant_during_a_lamp_wait_is_judged_as_any_other(engine, fake_ha, monkeypatch):
@@ -385,7 +388,7 @@ async def test_a_lamp_put_back_during_the_lamps_fade_rejoins_it(engine, fake_ha)
     assert engine.lamps.fade is fade and LAMP not in fade.dropped and LAMP not in engine.lamps.by_hand
     sent = _sent_to(fake_ha, LAMP)
     assert sent and sent[-1] == point[1] and sent[-1] != AT_40  # its point on the line, not the look's end
-    assert _said(engine) == ["Desk Lamp switched on at a wall control: put back"]  # (it was off before the fade)
+    assert _said(engine) == ["Desk Lamp switched on by hand: put back"]  # (it was off before the fade)
 
 
 # ----------------------------------------------------------------------------- stopping
@@ -394,5 +397,134 @@ async def test_a_lamp_being_judged_when_cadence_stops_is_dropped(engine, fake_ha
     await _at_its_switch(fake_ha)
     await engine.stop()
     await asyncio.sleep(SETTLE + STILL + 0.1)
-    assert engine._put_back is None and not _sent_to(fake_ha, LAMP) and _said(engine) == []
+    assert engine._put_back is None and not _sent_to(fake_ha, LAMP)
+    assert _said(engine) == ["Desk Lamp was changed by hand: not put back, Cadence stopped"]  # said once, and nothing more
     assert engine.lamps.by_hand == {LAMP}
+
+
+# ----------------------------------------------------------------------------- a keypad restore still being checked
+async def test_a_lamp_change_keeps_a_keypad_restores_landing_check(engine, fake_ha):
+    _grace(engine, 0.6)
+    await _lamps_up(engine, fake_ha)
+    await _wall(fake_ha)
+    await _until_restored(fake_ha, 1)  # pressed; its LED never lights again (a lost press, a dimmer held)
+    await asyncio.sleep(0.05)
+    await _at_its_switch(fake_ha)  # inside the restore's grace: a wait of the lamp alone
+    await _until_restored(fake_ha, 2)
+    assert len(_restores(fake_ha)) == 2  # the keypad look is still tried again
+    await _still()
+    await engine.lamps.settle()
+    assert _sent_to(fake_ha, LAMP) == [AT_40]  # and the lamp put back, once
+    assert _said(engine) == [f"{TEXT}: put back", f"{SWITCHED}: put back", f"{TEXT}: put back"]
+
+
+async def test_the_retry_after_a_mixed_restore_names_only_the_keypad_lights(engine, fake_ha):
+    _grace(engine, 0.4)
+    await _lamps_up(engine, fake_ha)
+    await _wall(fake_ha)
+    await _judged()
+    await _at_its_switch(fake_ha)  # folded in: one restore of both
+    await _until_restored(fake_ha, 2)  # its LED never lights: tried again
+    await _settle()
+    mixed = "Hall Pots switched off at a wall control and Desk Lamp switched off by hand"
+    assert _said(engine) == [f"{mixed}: put back", f"{TEXT}: put back"]
+    assert _sent_to(fake_ha, LAMP) == [AT_40]  # the lamp's burst checked it: not sent again
+
+
+# ----------------------------------------------------------------------------- what could not be put back
+async def test_a_refused_keypad_part_is_said_apart_from_the_lamps(engine, fake_ha):
+    await _lamps_up(engine, fake_ha)
+    fake_ha.failing[("scene", "turn_on")] = "refused"
+    await _wall(fake_ha)
+    await _judged()
+    await _at_its_switch(fake_ha)
+    await _judged()
+    await _still()
+    assert _sent_to(fake_ha, LAMP) == [AT_40]
+    assert _said(engine) == [f"{SWITCHED}: put back; {TEXT}: could not be put back"]
+    assert len(engine._restores) == 1 and engine.hand_change["text"] == SWITCHED
+
+
+async def test_a_lamp_that_cannot_be_reached_is_owed_not_put_back(engine, fake_ha):
+    await _lamps_up(engine, fake_ha)
+    await _at_its_switch(fake_ha)
+    await _judged()
+    await fake_ha.fire(LAMP, "unavailable", friendly_name="Desk Lamp")  # its wall switch cut its power while Cadence waited
+    await _still()
+    assert _sent_to(fake_ha, LAMP) == [] and len(engine._restores) == 0
+    assert _said(engine) == [f"{SWITCHED}: could not be put back"]
+    assert LAMP in engine.lamps.owed and LAMP not in engine.lamps.by_hand  # as a lamp unreachable when a look is sent
+    await fake_ha.fire(LAMP, "on", **fake_ha.lamps[LAMP], **CT, brightness=255)  # back: sent its level, as owed lamps are
+    await engine.lamps.settle()
+    assert _sent_to(fake_ha, LAMP) == [AT_40] and fake_ha.attr(LAMP, "brightness") == 102
+
+
+async def test_a_lamp_whose_send_is_refused_is_not_put_back(engine, fake_ha):
+    await _lamps_up(engine, fake_ha)
+    fake_ha.failing[("light", "turn_on")] = "refused"
+    await _at_its_switch(fake_ha)
+    await _judged()
+    await _still()
+    assert _said(engine) == [f"{SWITCHED}: could not be put back"] and len(engine._restores) == 0
+
+
+# ----------------------------------------------------------------------------- Cadence's own late report
+async def test_a_late_report_of_cadences_own_send_is_not_put_back(engine, fake_ha):
+    await _lamps_up(engine, fake_ha)
+    look = ("light", "turn_on", {"entity_id": [LAMP]}, AT_40)
+    cid = [c for done, c in fake_ha.call_contexts if done == look][-1]
+    # Long after its check, the lamp reports a level of the look's own send that it passed through on the way.
+    await fake_ha.fire(LAMP, "on", context=ctx(cid), **fake_ha.lamps[LAMP], **CT, brightness=30)
+    assert engine.lamps.by_hand == {LAMP}  # as the runner leaves it on any chapter
+    await _judged()
+    await _still()
+    assert fake_ha.calls == [] and len(engine._restores) == 0 and engine._put_back is None
+    assert _said(engine) == [] and len(_by_hand_lines(engine)) == 1
+
+
+# ----------------------------------------------------------------------------- the watch keeps the longest wait
+def test_the_watch_keeps_the_longest_wait():
+    assert hands.KEEP_S >= REAL_STILL_MAX_S + hands.SETTLE_S + hands.BEFORE_S
+
+
+async def _forty_seconds_on(engine, fake_ha, clock) -> None:
+    """The watch's clock moves forty seconds on, and something else is noted, so it drops what it no longer keeps."""
+    clock.t += 40
+    await fake_ha.fire("light.elsewhere", "on")
+
+
+async def test_a_dashboard_change_to_a_waiting_lamp_long_before_the_restore_is_seen(engine, fake_ha, monkeypatch):
+    monkeypatch.setattr(engine_module, "STILL_MAX_S", REAL_STILL_MAX_S)
+    await _lamps_up(engine, fake_ha)
+    clock = Clock(time.time())
+    engine.hands.clock = clock
+    await _at_its_switch(fake_ha)
+    await _judged()
+    clock.t += 0.1
+    await _from_dashboard(fake_ha)
+    await _forty_seconds_on(engine, fake_ha, clock)
+    await _still()
+    assert _sent_to(fake_ha, LAMP) == [] and engine.lamps.by_hand == {LAMP}
+    assert _said(engine) == ["Desk Lamp switched on by Sam from Home Assistant: left as set"]
+
+
+async def test_a_dashboard_change_to_a_look_light_long_before_the_restore_is_seen(engine, fake_ha, monkeypatch):
+    monkeypatch.setattr(engine_module, "STILL_MAX_S", REAL_STILL_MAX_S)
+    await _lamps_up(engine, fake_ha)
+    clock = Clock(time.time())
+    engine.hands.clock = clock
+    await _wall(fake_ha)
+    await _judged()
+    clock.t += 0.1
+    fake_ha.set("person.sam", "home", user_id="u-sam", friendly_name="Sam")
+    await _hear(fake_ha, call("light", "turn_on", "dash3", user="u-sam", entity_id=PORCH))
+    await fake_ha.fire(PORCH, "on", context=ctx("dash3", user="u-sam"), friendly_name=NAMES[PORCH], brightness=90)
+    await _forty_seconds_on(engine, fake_ha, clock)
+    await _still()
+    text = "Porch Pendant changed by Sam from Home Assistant"
+    assert engine.hold.active and engine.hold.reason == text and _restores(fake_ha) == []
+    assert _said(engine) == [f"{text}: left as set, {_until_hold(engine)}", f"{TEXT}: not put back, a hold began"]
+
+
+def _until_hold(engine) -> str:
+    return f"holding until {_until(engine)}"
