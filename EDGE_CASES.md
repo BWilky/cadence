@@ -170,16 +170,6 @@ Most entries are one of a few mistakes. Check a new feature against each.
   removed, and when the presence path passes `by_hand=True`. (Until the fix wave after the whole-branch review it ran
   on chapters left at the default, and guarded nothing.)
 
-### A timed hold that announces an end it will not reach
-- **Scenario:** a chapter holds for 60 minutes after a change by hand; the change comes half an hour before the next
-  chapter.
-- **Catch:** the hold's end was the change plus 60 minutes, so Activity and the pages said "holding until 23:30" for a
-  hold the next chapter ends at 23:00, and it was marked timed.
-- **Rule now:** the hold ends at the earlier of the two. It is timed (and fades back) only when the minutes end
-  before the next chapter; otherwise it is an ordinary hold, and the next chapter applies.
-- **Guarded by:** `tests/test_hold_for.py::test_minutes_that_end_before_the_next_chapter_are_timed`,
-  `::test_minutes_past_the_next_chapter_are_an_ordinary_hold`.
-
 ### A second change while the first is being judged
 - **Scenario:** lights changed; the hold released within two seconds (Resume); lights changed again inside the
   same two seconds.
@@ -363,5 +353,9 @@ Most entries are one of a few mistakes. Check a new feature against each.
   then.
 - Another storyline's look changing a light of this storyline's look reads as a wall control.
 - A lamp changed in colour only is not put back.
+- A "Hold for a set time" hold can announce an end time later than the next chapter, which ends it first. The
+  announced time is not shortened, because the next chapter's start is not always known (a chapter that starts on a
+  condition, such as bedtime, a sensor or the sun, may start later than its earliest time), and a hold must never
+  outlast its minutes.
 - "Hold for a set time" has no give-up limit: something that keeps changing a light is undone each time the minutes
   run out, all chapter.
