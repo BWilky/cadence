@@ -13,6 +13,7 @@ import pytest
 from cadence.engine import engine as engine_module
 from cadence.engine import hands
 from cadence.engine.engine import KIND_SCENE, KIND_TEMPLATE
+from cadence.engine.hands import HandChange
 from cadence.models import AwayRuntime, CadenceScene, HAAction, PresenceRuntime, SceneLink
 
 from .conftest import make_engine
@@ -300,6 +301,43 @@ async def test_a_light_let_go_of_on_a_chapter_that_holds_changes_nothing(engine,
     assert not engine.hold.active and engine._hand_pending is None and _said(engine) == []
     assert fake_ha.calls == [] and engine.exec.lutron_fades
     assert HALL in next(iter(engine.exec.lutron_fades.values())).overridden
+
+
+@pytest.mark.parametrize("reason", ["override", "stopped"])
+async def test_a_light_let_go_of_is_no_longer_under_the_fade(engine, fake_ha, monkeypatch, reason):
+    monkeypatch.setattr(hands, "FADE_AFTER_S", 0)
+    await _mid_fade(engine, fake_ha, timedelta(minutes=5), mode="hold")
+    data = {"job_id": _job(engine), "entity_id": PORCH, "reason": reason, "scene": SUNNY}
+    await fake_ha.emit_event("lutron_scene_fade_released", data)
+    await asyncio.sleep(0.01)
+    t0 = engine.hands.clock()
+    # A call with no user and no parent on it (an automation on a timer, say) is through Home Assistant again...
+    await _hear(fake_ha, call("light", "turn_on", "auto9", entity_id=PORCH))
+    await fake_ha.fire(PORCH, "on", context=ctx("auto9"), friendly_name=NAMES[PORCH], brightness=90)
+    # ...while one on a light the fade still steps is the fade's.
+    await _step(engine, fake_ha, HALL, 120)
+
+    def since(lights):
+        return engine.hands.through_ha_since(lights, t0, lutron=engine._lutron, expand=engine._expand_target, user_name=engine._user_name)
+
+    assert since([PORCH]) is not None and since([HALL]) is None
+
+
+async def test_a_change_found_before_the_lock_is_not_lost_under_it(engine, fake_ha):
+    await _ready(engine, fake_ha)
+    await _wall(fake_ha)
+    await _judged()
+    seen = HandChange(lights=[(PORCH, "off")], scene=None, source="user", by="Sam", known=True)
+    found = [seen]  # found once, outside the lock; gone (aged out) by the time the lock is held
+
+    def once(*_a, **_k):
+        return found.pop() if found else None
+
+    engine.hands.through_ha_since = once  # type: ignore[method-assign]
+    await _still()
+    await _settle()
+    text = "Porch Pendant switched off by Sam from Home Assistant"
+    assert engine.hold.active and engine.hold.reason == text and _restores(fake_ha) == []
 
 
 async def test_the_chapter_count_starts_again_whenever_the_chapter_changes(engine, fake_ha):

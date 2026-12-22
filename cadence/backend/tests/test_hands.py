@@ -459,6 +459,39 @@ def test_a_cadence_fades_steps_are_its_own():
     assert w.last_change([PORCH]) is None and w.last_change([HALL, PORCH]) == 1101.0
 
 
+def test_a_call_elsewhere_is_not_blamed_on_a_step():
+    w, clock = watch()
+    w.fading([HALL, PORCH])
+    change(w, clock, 1100.0, HALL, "on", "off")  # the wall change a wait began with
+    step(w, clock, 1101.0, PORCH, level=130)
+    clock.t = 1102.0
+    w.note_call(call("light", "turn_on", "dash-k", user="u-sam", entity_id="light.kitchen"))  # Sam, another room's light
+    step(w, clock, 1103.0, PORCH, level=135)  # the fade's next step, a second later
+    lutron = LUTRON | {"light.kitchen"}
+    got = w.through_ha_since([HALL, PORCH], 1100.0, lutron=lambda e: e in lutron, expand=expand, user_name=USERS.get)
+    assert got is None
+
+
+def test_a_switched_loads_steps_are_its_own():
+    fan = "switch.hall_fan"
+    w, clock = watch()
+    w.watch([fan])
+    w.fading([HALL, fan])
+    clock.t = 1101.0
+    w.note_call(call("switch", "turn_on", "job7", entity_id=fan))
+    clock.t = 1101.05
+    w.note_state(fan, st("off"), st("on", "job7"))
+    assert since(w, [HALL, fan], 1100.0) is None and w.last_change([fan]) is None
+    w2, clock2 = watch()
+    w2.watch([fan])
+    w2.fading([HALL])  # a load no fade steps: the same call is through Home Assistant
+    clock2.t = 1101.0
+    w2.note_call(call("switch", "turn_on", "auto7", entity_id=fan))
+    clock2.t = 1101.05
+    w2.note_state(fan, st("off"), st("on", "auto7"))
+    assert since(w2, [HALL, fan], 1100.0) is not None
+
+
 def test_a_step_heard_before_the_fade_was_told_is_its_own():
     w, clock = watch()
     step(w, clock, 1100.0, PORCH)  # the integration's first step can come before its answer

@@ -197,6 +197,7 @@ class Engine:
         # every call the executor makes, by the context id Home Assistant answers.
         self.hands = HandWatch()
         self.exec.on_call = self.hands.note_own
+        self._let_go: set[tuple[str, str]] = set()  # (job id, light) the Lutron Scene Fade integration let go of
         self.exec.on_fades = self._fades_changed
         # Home Assistant's entity and device lists, read at each connection for the hand watch: entity id -> its
         # platform, area, device and labels; device id -> its area. None until read, and when they cannot be.
@@ -1465,8 +1466,8 @@ class Engine:
             while True:
                 if self._wait_ends(w):
                     return
-                meanwhile = self._through_ha_meanwhile(w) is not None
-                if not meanwhile:
+                meanwhile = self._through_ha_meanwhile(w)
+                if meanwhile is None:
                     left = self._still_for(w)
                     if left > 0:
                         await asyncio.sleep(left)
@@ -1478,7 +1479,8 @@ class Engine:
                 async with self._lock:
                     if self._wait_ends(w):
                         return
-                    ha_change = self._through_ha_meanwhile(w)
+                    # Found again, or as found before the lock (the tick may have held it long enough for it to age out).
+                    ha_change = self._through_ha_meanwhile(w) or meanwhile
                     if ha_change is not None:
                         self._hold_for_meanwhile(w, ha_change)
                         return
@@ -3683,9 +3685,13 @@ class Engine:
 
     def _on_lutron_released(self, event: dict) -> None:
         data = event.get("data") or {}
-        job = self.exec.lutron_fades.get(str(data.get("job_id")))
+        job_id = str(data.get("job_id"))
+        job = self.exec.lutron_fades.get(job_id)
         self.exec.lutron_released(data)
         p, eid = self.presence, data.get("entity_id")
+        if job is not None and isinstance(eid, str) and eid in job.entities:
+            self._let_go.add((job_id, eid))  # the integration no longer steps it: no longer under Cadence's fade
+            self._fades_changed()
         # Not tied to a job Cadence tracks: after a restart it tracks none, and the fade-off is the only fade there is.
         if p and p.state == "fading_off" and data.get("reason") == "override" and eid in p.snapshot:
             self._touched(eid)
@@ -3696,8 +3702,11 @@ class Engine:
                 self._hand_changed(eid, "off")
 
     def _fades_changed(self) -> None:
-        """The Lutron fades Cadence tracks changed: tell the hand watch which lights they step (`HandWatch.fading`)."""
-        self.hands.fading({e for job in self.exec.lutron_fades.values() for e in job.entities})
+        """The Lutron fades Cadence tracks changed, or let go of a light: tell the hand watch which lights they still
+        step (`HandWatch.fading`)."""
+        jobs = self.exec.lutron_fades
+        self._let_go = {(j, e) for j, e in self._let_go if j in jobs}
+        self.hands.fading({e for j, job in jobs.items() for e in job.entities if (j, e) not in self._let_go})
 
     def _lamp_scene_activated(self, entity_id: str, new: dict | None) -> None:
         """Something other than Cadence activated a lamp scene's Home Assistant scene (Cadence never does): check its
