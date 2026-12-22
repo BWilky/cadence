@@ -36,6 +36,7 @@ MISSING_NAME = "(missing chapter)"
 # A place whose chapter is gone: one empty look, no music, no fade. It loads, and sends nothing.
 _MISSING_LOOK = {"key": "default", "label": "Default", "when": {}, "scene_ids": [], "note": ""}
 _UNSAFE = re.compile(r"[^a-z0-9_]")
+_RENAMED = re.compile(r"[0-9]+|[0-9]{4}-[0-9]{2}-[0-9]{2}")  # what an earlier run put in brackets: a number, or a date
 _ID_MAX = 64
 
 
@@ -101,17 +102,26 @@ def _with_suffix(base: str, n: int) -> str:
     return base[: _ID_MAX - len(suffix)] + suffix
 
 
-def _same_name(stored: str, name: str) -> bool:
-    """A stored chapter's name is this name, or this name as an earlier run renamed it (``"Coffee (Quiet day)"``)."""
-    return stored == name or stored.startswith(f"{name} (")
+def _same_name(stored: str, name: str, sources: set[str]) -> bool:
+    """A stored chapter's name is this name, or this name as an earlier run renamed it: ``"<name> (<suffix>)"`` where
+    the suffix is a number (``"Night (2)"``), a date (``"Coffee (2026-09-22)"``) or the name of a template in
+    ``sources`` (``"Coffee (Quiet day)"``). Any other bracket is the owner's own name, and another chapter."""
+    if stored == name:
+        return True
+    head = f"{name} ("
+    if not (stored.startswith(head) and stored.endswith(")")):
+        return False
+    suffix = stored[len(head) : -1]
+    return bool(_RENAMED.fullmatch(suffix)) or suffix in sources
 
 
 def promote(store: Any, doc: dict, source: str) -> list[str]:
     """Turn the chapters written out in full on a template or plan document into uses of shared chapters. Returns
     what to tell the owner.
 
-    A chapter equal to a stored one in everything but its name, and named as it is (or as an earlier run renamed it),
-    uses that one. Any other is stored as a new chapter, under its own id made safe. Two different chapters with one
+    A chapter equal to a stored one in everything but its name, and named as it is (or as an earlier run renamed it:
+    a number, a date or one of the storyline's template names in brackets after its name, ``_same_name``), uses that
+    one. Any other is stored as a new chapter, under its own id made safe. Two different chapters with one
     name both stay: the later is renamed after ``source`` (the template's name, or the plan's date), or numbered when
     both come from ``source``. ``doc`` is changed in place: each chapter shared gets its ``ref`` and loses its shared
     fields. A chapter that does not read as a chapter stays as it is, with a note. Uses only ``store.list`` and
@@ -132,6 +142,7 @@ def promote(store: Any, doc: dict, source: str) -> list[str]:
             continue
         stored.append((content.pop("id"), content.pop("name"), content))
     names = {name for _, name, _ in stored}
+    sources = {str(t.get("name") or t.get("id")) for t in store.list("template") if isinstance(t, dict)}  # the template names a rename may carry
     made_here: set[str] = set()  # names of the chapters stored by this call, all from `source`
 
     for ch in list(_chapters(doc)):
@@ -143,7 +154,7 @@ def promote(store: Any, doc: dict, source: str) -> list[str]:
             notes.append(f"Chapter '{ch.get('name') or ch.get('id')}' in {source} could not be read, so it was not added to the list of chapters")
             continue
         name = content.pop("name") or str(ch.get("id") or "")
-        matches = [(sid, sname) for sid, sname, other in stored if other == content and _same_name(sname, name)]
+        matches = [(sid, sname) for sid, sname, other in stored if other == content and _same_name(sname, name, sources)]
         if matches:
             matches.sort(key=lambda m: m[1] != name)  # one called just this first
             ref = matches[0][0]

@@ -12,7 +12,7 @@ from pydantic import BaseModel, ValidationError
 from ..chapters import KIND_CHAPTER, SHARED_FIELDS, promote, users
 from ..engine.engine import KIND_LAMP_SCENE, KIND_PLAN, KIND_SCENE, KIND_TEMPLATE, Engine
 from ..engine.site import Site, UnknownStoryline
-from ..migrate import migrate_chapters
+from ..migrate import SHARE_DAYS_BACK, migrate_chapters
 from ..models import (
     CadenceScene,
     Chapter,
@@ -352,6 +352,8 @@ def build_router(host: Engine | Site) -> APIRouter:
     async def put_chapter(chapter_id: str, chapter: ChapterDef, engine: Engine = Depends(pick)) -> ChapterDef:
         if chapter.id != chapter_id:
             raise HTTPException(400, "id mismatch")
+        if not chapter.name.strip():
+            raise HTTPException(400, "a chapter needs a name")
         engine.store.put(KIND_CHAPTER, chapter_id, chapter.model_dump())
         engine.days_stale()
         engine.wake()
@@ -436,7 +438,8 @@ def build_router(host: Engine | Site) -> APIRouter:
         _keep_unsent(plan.chapters, stored.get("chapters"))
         _check_uses(engine, (plan.chapters or []) + plan.extra_chapters, _listed(stored.get("chapters")) + _listed(stored.get("extra_chapters")))
         doc = plan.model_dump()
-        _share(engine, doc, day)
+        if day >= (engine.now().date() - timedelta(days=SHARE_DAYS_BACK)).isoformat():
+            _share(engine, doc, day)  # an older day keeps the copy it has, as the upgrade left it
         engine.store.put(KIND_PLAN, day, doc)
         engine.days_stale()
         engine.wake()

@@ -358,3 +358,51 @@ def test_seed_import_shares_its_chapters(store, fake_ha, tmp_path):
     for t in templates:
         assert t["chapters"] and all(ch.get("ref") for ch in t["chapters"]), t["id"]
     assert c.get("/api/chapters").json()
+
+
+# ----------------------------------------------------------------------------- an old day keeps its copy
+
+
+def test_an_old_day_keeps_its_own_copy_when_saved(store, fake_ha, tmp_path):
+    site, c = _site_client(store, fake_ha, tmp_path)
+    old = (_today(site) - timedelta(days=21)).isoformat()
+    own = copy.deepcopy(store.get("template", "standard_day")["chapters"][:3])
+    own[1]["fade_minutes"] = 7
+    store.put("plan", old, {"date": old, "chapters": own})
+    site.share_chapters()
+    before = c.get("/api/chapters").json()
+
+    plan = c.get(f"/api/plans/{old}").json()
+    plan["notes"] = "a note"
+    r = c.put(f"/api/plans/{old}", json=plan)
+    assert r.status_code == 200
+    assert c.get("/api/chapters").json() == before
+    stored = store.get("plan", old)
+    assert stored["notes"] == "a note"
+    assert not any(ch.get("ref") for ch in stored["chapters"])
+    assert [ch["name"] for ch in c.get(f"/api/plans/{old}").json()["chapters"]] == [ch["name"] for ch in own]
+    assert c.put(f"/api/plans/{old}", json=c.get(f"/api/plans/{old}").json()).status_code == 200
+
+
+def test_a_day_inside_the_window_is_still_shared(store, fake_ha, tmp_path):
+    site, c = _site_client(store, fake_ha, tmp_path)
+    edge = (_today(site) - timedelta(days=2)).isoformat()
+    outside = (_today(site) - timedelta(days=3)).isoformat()
+    for day in (edge, outside):
+        r = c.put(f"/api/plans/{day}", json={"date": day, "chapters": [_inline("own_1", "Own morning")]})
+        assert r.status_code == 200
+    assert store.get("plan", edge)["chapters"][0]["ref"]
+    assert not store.get("plan", outside)["chapters"][0].get("ref")
+    assert [d["name"] for d in c.get("/api/chapters").json()] == ["Own morning"]
+
+
+# ----------------------------------------------------------------------------- a chapter needs a name
+
+
+def test_a_chapter_needs_a_name(store, fake_ha, tmp_path):
+    _, c = _site_client(store, fake_ha, tmp_path)
+    for name in ("", "   "):
+        r = c.put("/api/chapters/c1", json=_def(name=name))
+        assert r.status_code == 400 and r.json()["detail"] == "a chapter needs a name"
+    assert c.get("/api/chapters").json() == []
+    assert c.put("/api/chapters/c1", json=_def(name="Morning")).status_code == 200

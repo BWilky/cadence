@@ -36,6 +36,9 @@ KIND_SCENE = "scene"
 KIND_TEMPLATE = "template"
 KIND_PLAN = "plan"
 CURRENT = 2
+# Days from this many days before today onward have their chapters shared (by the upgrade, and by a save of the day);
+# older days keep the copy they have: they are history, and the Planner shows them as they ran.
+SHARE_DAYS_BACK = 2
 
 
 def migrate_settings(store: Store) -> bool:
@@ -245,15 +248,15 @@ def migrate_chapters(store: Store | StorylineStore, today: date | None = None) -
     """Turn the chapters written out in templates and in coming days into shared chapters. Returns what to tell the
     owner. `store` is an engine's store view: each storyline has its own list of chapters.
 
-    Every template is moved, then every day from two days before `today` onward; older days keep the copy they have
-    (they are history, and the Planner shows them as they ran). `chapters.promote` does the work: equal chapters
+    Every template is moved, then every day from `SHARE_DAYS_BACK` days before `today` onward; older days keep the
+    copy they have (they are history, and the Planner shows them as they ran). `chapters.promote` does the work: equal chapters
     become one, and two different chapters with one name both stay, the later renamed. The places keep their ids, so
     the chapter that is running stays the running one and the building sees nothing.
 
     A chapter that has been moved has a `ref`, so a second run finds nothing to do, and a template put back from
     before the upgrade is moved again, onto the chapters it had. One document's trouble is logged and never stops the
     others, nor the add-on starting."""
-    lo = ((today or date.today()) - timedelta(days=2)).isoformat()
+    lo = ((today or date.today()) - timedelta(days=SHARE_DAYS_BACK)).isoformat()
     notes: list[str] = []
     moved = False
     for kind in (KIND_TEMPLATE, KIND_PLAN):

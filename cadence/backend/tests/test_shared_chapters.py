@@ -7,6 +7,7 @@ templates and coming days into shared ones without the building seeing anything.
 
 from __future__ import annotations
 
+import asyncio
 import copy
 import json
 from datetime import date, datetime, timedelta
@@ -226,6 +227,51 @@ def test_promote_finds_a_renamed_chapter_again(store):
     assert doc["chapters"][0]["ref"] == next(d["id"] for d in _chapter_docs(view) if d["name"] == "Coffee (Quiet day)")
 
 
+def test_promote_keeps_an_owners_own_bracketed_name_apart(store):
+    view = scoped(store)
+    coffee = _inline("coffee", "Coffee Bar", "06:45", fade_minutes=20)
+    view.put("template", "aaa_first", {"id": "aaa_first", "name": "First", "chapters": [{**coffee, "id": "c_a", "name": "Coffee Bar (weekend)"}]})
+    view.put("template", "standard_day", {"id": "standard_day", "name": "Standard day", "chapters": [coffee]})
+    notes = migrate_chapters(view)
+    assert sorted(d["name"] for d in _chapter_docs(view)) == ["Coffee Bar", "Coffee Bar (weekend)"]
+    assert view.get("template", "aaa_first")["chapters"][0]["name"] == "Coffee Bar (weekend)"
+    assert view.get("template", "standard_day")["chapters"][0]["name"] == "Coffee Bar"
+    assert not [n for n in notes if n.startswith("Two different chapters")]
+
+
+def test_promote_finds_a_numbered_chapter_again(store):
+    view = scoped(store)
+    nights = {"id": "nights", "name": "Nights", "chapters": [_inline("n1", "Night", "21:00"), _inline("n2", "Night", "23:00", fade_minutes=5)]}
+    view.put("template", "nights", copy.deepcopy(nights))
+    migrate_chapters(view)
+    count = len(_chapter_docs(view))
+    view.put("template", "nights", copy.deepcopy(nights))  # the pre-upgrade document, put back
+    doc = view.get("template", "nights")
+    assert promote(view, doc, "Nights") == []
+    assert len(_chapter_docs(view)) == count
+    assert doc["chapters"][1]["ref"] == next(d["id"] for d in _chapter_docs(view) if d["name"] == "Night (2)")
+
+
+def test_promote_finds_a_chapter_renamed_after_a_date_again(store):
+    view = scoped(store)
+    view.put("chapter", "c1", _def("c1", "Morning"))
+    view.put("chapter", "c2", _def("c2", "Morning (2026-09-22)", fade_minutes=5))
+    doc = {"date": "2026-09-30", "chapters": [_inline("own_1", "Morning", fade_minutes=5)]}
+    assert promote(view, doc, "2026-09-30") == []
+    assert doc["chapters"][0]["ref"] == "c2"
+
+
+def test_promote_finds_a_chapter_renamed_after_another_template_again(store):
+    view = scoped(store)
+    _coffee_days(view)  # Busy day's Coffee keeps the name; Quiet day's becomes "Coffee (Quiet day)"
+    migrate_chapters(view)
+    count = len(_chapter_docs(view))
+    holiday = {"id": "holiday", "name": "Holiday", "chapters": [_inline("coffee", "Coffee", "08:00")]}  # Quiet day's Coffee
+    assert promote(view, holiday, "Holiday") == []
+    assert len(_chapter_docs(view)) == count
+    assert holiday["chapters"][0]["ref"] == next(d["id"] for d in _chapter_docs(view) if d["name"] == "Coffee (Quiet day)")
+
+
 # ----------------------------------------------------------------------------- migrate_chapters
 
 
@@ -261,6 +307,157 @@ async def test_migration_keeps_the_running_chapter(engine, store, fake_ha, tmp_p
     await again.tick()
     assert not [c for c in fake_ha.calls[n:] if c[:2] == ("scene", "turn_on")]
     assert again.applied["chapter_id"] == applied["chapter_id"]
+
+
+# ---- the upgrade on a running building, as `main.py` drives it: an engine ticks on chapters written out in full, then
+# the add-on restarts on 0.20 (a new `Site` on the same store, `share_chapters`, the first ticks). The building must
+# see nothing: no service call, and the same applied look, music and runtime records.
+
+APPLIED = ("date", "chapter_id", "variant_key", "music")
+RUNTIME = ("triggered", "released", "music_failed")
+
+
+async def _two_ticks(engine) -> None:
+    await engine.tick()
+    await asyncio.sleep(0.05)  # the music starts in a task of its own
+    await engine.tick()
+
+
+async def _upgrade_while_running(store, fake_ha, tmp_path, setup=None, *, hold: bool = False):
+    """Run the starter day, every chapter with music, at 09:00 today (the upgrade moves days from two days ago on, by
+    the clock), with `setup(engine, day)` done first; then restart as the upgrade does. Returns the engine after the
+    upgrade."""
+    load_seed(store, "starter")
+    t = store.get("template", "standard_day")
+    for ch in t["chapters"]:
+        ch["music"] = {"plays": [{"kind": "play", "entity_id": "media_player.bar", "label": ch["name"]}], "setup": [], "choices": []}
+    store.put("template", "standard_day", t)
+    before = make_engine(store, fake_ha, tmp_path)
+    _configure(before, fake_ha)
+    when = datetime.now(TZ).replace(hour=9, minute=0, second=0, microsecond=0)
+    if setup:
+        setup(before, when.date())
+    _freeze(before, when)
+    await _two_ticks(before)
+    if hold:
+        before._begin_hold("test")
+        before._persist_runtime()
+    assert ("media_player", "media_play", {"entity_id": "media_player.bar"}, None) in fake_ha.calls  # the music is on
+    assert not any(ch.get("ref") for ch in store.get("template", "standard_day")["chapters"])
+    n, applied, runtime = len(fake_ha.calls), copy.deepcopy(before.applied), copy.deepcopy(store.get("runtime", "state"))
+    assert applied["music"]
+
+    site = Site(fake_ha, store, Options(dry_run=False, data_dir=tmp_path), lambda e: None)  # type: ignore[arg-type]
+    site.share_chapters()
+    after = site.main
+    after._on_connection(True)
+    _freeze(after, when)
+    await _two_ticks(after)
+
+    assert all(ch.get("ref") for ch in store.get("template", "standard_day")["chapters"])  # the upgrade did run
+    assert fake_ha.calls[n:] == []
+    assert {k: after.applied.get(k) for k in APPLIED} == {k: applied.get(k) for k in APPLIED}
+    stored = store.get("runtime", "state")
+    assert {k: stored.get(k) for k in RUNTIME} == {k: runtime.get(k) for k in RUNTIME}
+    return after
+
+
+async def test_the_upgrade_keeps_a_running_chapter_and_its_music(store, fake_ha, tmp_path):
+    after = await _upgrade_while_running(store, fake_ha, tmp_path)
+    assert after.applied["chapter_id"] == "daytime_am"
+
+
+async def test_the_upgrade_keeps_a_manual_hold(store, fake_ha, tmp_path):
+    after = await _upgrade_while_running(store, fake_ha, tmp_path, hold=True)
+    assert after.hold.active
+
+
+def _detached_with_a_forced_look(engine, day: date) -> None:
+    engine.detach_day(day)
+    raw = engine.store.get("plan", day.isoformat())
+    raw["chapter_overrides"] = [{"chapter_id": "daytime_am", "variant_key": "cloudy"}]
+    next(ch for ch in raw["chapters"] if ch["id"] == "meal_lunch")["fade_minutes"] = 3  # the owner changed this day's copy
+    engine.store.put("plan", day.isoformat(), raw)
+
+
+async def test_the_upgrade_keeps_a_detached_day_with_a_forced_look(store, fake_ha, tmp_path):
+    after = await _upgrade_while_running(store, fake_ha, tmp_path, _detached_with_a_forced_look)
+    assert after.applied["variant_key"] == "cloudy"
+    day = after.applied["date"]
+    plan, template = store.get("plan", day), store.get("template", "standard_day")
+    assert all(ch.get("ref") for ch in plan["chapters"])
+    refs = {ch["id"]: ch["ref"] for ch in template["chapters"]}
+    own = next(ch for ch in plan["chapters"] if ch["id"] == "meal_lunch")
+    assert own["ref"] != refs["meal_lunch"]
+    assert after.store.get("chapter", own["ref"])["fade_minutes"] == 3
+    assert all(ch["ref"] == refs[ch["id"]] for ch in plan["chapters"] if ch["id"] != "meal_lunch")
+
+
+def _extras_and_a_moved_start(engine, day: date) -> None:
+    t = engine.store.get("template", "standard_day")
+    extra = copy.deepcopy(next(ch for ch in t["chapters"] if ch["id"] == "meal_lunch"))
+    extra["id"], extra["start"] = "extra_1", {"kind": "clock", "time": "08:45"}
+    moved = {"chapter_id": "daytime_am", "start": {"kind": "clock", "time": "08:00"}}
+    engine.store.put("plan", day.isoformat(), {"date": day.isoformat(), "extra_chapters": [extra], "chapter_overrides": [moved]})
+
+
+async def test_the_upgrade_keeps_a_day_with_extra_chapters(store, fake_ha, tmp_path):
+    after = await _upgrade_while_running(store, fake_ha, tmp_path, _extras_and_a_moved_start)
+    assert after.applied["chapter_id"] == "extra_1"
+    plan = store.get("plan", after.applied["date"])
+    meal = next(ch for ch in store.get("template", "standard_day")["chapters"] if ch["id"] == "meal_lunch")
+    assert plan["extra_chapters"][0]["ref"] == meal["ref"]  # the same chapter as the template's lunch
+    assert plan["chapter_overrides"][0]["start"]["time"] == "08:00"
+
+
+def _two_templates(store) -> None:
+    load_seed(store, "starter")
+    t = store.get("template", "standard_day")
+    weekend = copy.deepcopy(t)
+    weekend["id"], weekend["name"] = "weekend", "Weekend"
+    weekend["chapters"][1]["fade_minutes"] = 3
+    store.put("template", "weekend", weekend)
+
+
+def _shared(store) -> tuple[dict, dict]:
+    chapters = {d["id"]: d["name"] for d in store.list("chapter")}
+    refs = {(t["id"], ch["id"]): ch["ref"] for t in store.list("template") for ch in t["chapters"]}
+    return chapters, refs
+
+
+def test_an_upgrade_stopped_half_way_ends_as_a_clean_one(tmp_path):
+    from cadence.store import Store
+
+    def fresh(name: str) -> Store:
+        s = Store(tmp_path / f"{name}.db")
+        _two_templates(s)
+        return s
+
+    clean = fresh("clean")
+    migrate_chapters(scoped(clean))
+    want = _shared(clean)
+    assert len(want[0]) > 1 and all(want[1].values())
+
+    # stopped after the chapter documents were written, before any template was
+    chapters_only = fresh("chapters_only")
+    view = scoped(chapters_only)
+    for t in view.list("template"):
+        promote(view, copy.deepcopy(t), t["name"])
+    assert all(not ch.get("ref") for t in chapters_only.list("template") for ch in t["chapters"])
+    migrate_chapters(view)
+    assert _shared(chapters_only) == want
+
+    # stopped after the first template was written, before the second
+    one_template = fresh("one_template")
+    view = scoped(one_template)
+    first = view.list("template")[0]
+    promote(view, first, first["name"])
+    view.put("template", first["id"], first)
+    migrate_chapters(view)
+    assert _shared(one_template) == want
+
+    for s in (clean, chapters_only, one_template):
+        s.close()
 
 
 def test_migration_moves_coming_days_and_leaves_old_ones(engine):
