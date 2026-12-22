@@ -17,8 +17,9 @@ from collections.abc import Callable, Coroutine, Iterable
 from dataclasses import dataclass, field
 from typing import Any
 
+from ..ha.client import context_id
 from ..models import LampColour, LampGroup, LampLevel
-from .actions import MIN_LUTRON_FADE_S
+from .actions import MIN_LUTRON_FADE_S, deliberate_now
 from .lamps import LampTarget, _hue_gap, along, caps_of, command, is_there, min_percent_of, read_level
 
 log = logging.getLogger(__name__)
@@ -172,6 +173,12 @@ class LampRunner:
         self._dry_said = False  # this fade's passes skipped in a dry run have been said (once per fade)
         self._dry_preview_said: float | None = None  # when a preview was last said in a dry run (on `clock`)
         self._shut = False  # shut down: the saved state is left as it is for the restart
+        # Told of every call Home Assistant took, with its context id and whether it was someone's press in the app
+        # (`Executor.deliberate()`), so the hand watch knows Cadence's own lamp sends (the engine sets it).
+        self.on_call: Callable[[str | None, bool], Any] | None = None
+        # Whether the engine judges a lamp's change by hand itself, and says it (a chapter that puts its lights back):
+        # then the runner does not say it. Asked only for a lamp's own report, not for one coming back.
+        self.judges_by_hand: Callable[[], bool] = lambda: False
 
     @property
     def fading(self) -> bool:
@@ -485,6 +492,42 @@ class LampRunner:
         self.on_change()
         self._burst(commands, self.targets, look=True, through_hold=True)
 
+    def put_back(self, lamps: Iterable[str]) -> set[str]:
+        """Put lamps changed by hand back into the look (a chapter that puts its lights back, once the lights have been
+        still): each counts as changed by hand no longer and is sent its target, as a burst of the look with its check
+        (a hold stops it). One in the look's slow fade rejoins it instead, sent its point on the line now (nothing is
+        sent in a dry run, as for a lamp that comes back during a fade). One that cannot be reached is owed. Only lamps
+        still marked by hand that the look has a target for are taken; returns them."""
+        if self._shut:
+            return set()
+        back = {e for e in lamps if e in self.by_hand and e in self.targets}
+        if not back:
+            return set()
+        self._release(back)
+        self.by_hand -= back
+        fade = self.fade
+        joining = {e for e in back if fade is not None and e in fade.starts}
+        steps: Commands = {}
+        if fade is not None and joining:
+            fade.dropped -= joining
+            if not self.is_dry_run():
+                now = self.clock()
+                floors = min_percent_of(self.groups())
+                for entity in sorted(joining):
+                    state = self.ha.states.get(entity)
+                    if read_level(state) is None:
+                        continue  # unreachable: it is sent the line when it comes back
+                    point = along(fade.starts[entity], self.targets[entity], max(0.0, (now - fade.started) / fade.seconds), floors.get(entity, 1))
+                    cmd = command(point, caps_of(state.get("attributes") or {}))
+                    self._remember(entity, now, point, cmd)
+                    steps[entity] = cmd
+        rest = {e: self.targets[e] for e in back - joining}
+        commands = self._commands(rest)
+        self.on_change()
+        self._send_steps(steps)
+        self._burst(commands, rest, look=True)
+        return back
+
     def try_now(self, targets: dict[str, LampTarget]) -> None:
         """Send these levels now, as a burst with its check (a scene's Test button). The lamps then count as changed
         by hand, so the look leaves them as the test set them; the look's own targets do not change. In a dry run it
@@ -618,7 +661,8 @@ class LampRunner:
         self.by_hand.add(entity_id)
         self.owed.discard(entity_id)
         self.on_change()
-        self._say_by_hand(entity_id, command(target, caps), live)
+        if came_back or not self.judges_by_hand():
+            self._say_by_hand(entity_id, command(target, caps), live)
         return "by_hand"
 
     def _fade_report(self, entity_id: str, live: LampLevel | None, came_back: bool, new: dict | None) -> str | None:
@@ -649,7 +693,8 @@ class LampRunner:
         self.by_hand.add(entity_id)
         self.owed.discard(entity_id)
         self.on_change()
-        self._say_by_hand(entity_id, sent.command, live)
+        if not self.judges_by_hand():
+            self._say_by_hand(entity_id, sent.command, live)
         return "by_hand"
 
     def _say_by_hand(self, entity_id: str, sent: tuple[str, dict], live: LampLevel) -> None:
@@ -668,13 +713,22 @@ class LampRunner:
         await asyncio.gather(*(self._call(service, ids, data, errors) for service, ids, data in _batches(commands)))
 
     async def _call(self, service: str, ids: list[str], data: dict, errors: dict[str, str]) -> None:
+        """One light call; a call Home Assistant took is told to `on_call`, as the executor tells its own: a look's, a
+        fade's or a put-back's send is Cadence's own, one made inside `Executor.deliberate()` (the Lamps page) is
+        someone's press."""
         try:
-            await self.ha.call_service("light", service, target={"entity_id": ids}, data=data or None)
+            res = await self.ha.call_service("light", service, target={"entity_id": ids}, data=data or None)
         except Exception as exc:  # noqa: BLE001 — a failed call touches only its own lamps; the check names them
             why = str(exc) or type(exc).__name__
             log.debug("light.%s %s failed: %s", service, ids, why)
             for entity in ids:
                 errors[entity] = why
+            return
+        if self.on_call is not None:
+            try:
+                self.on_call(context_id(res), deliberate_now())
+            except Exception:  # noqa: BLE001 — the call went out; noting it must not turn that into a failure
+                log.exception("could not note a lamp call's context")
 
     def _look(self, check: _Check, targets: dict[str, LampTarget]) -> Commands:
         """Read each waiting lamp: drop those there (and, for a look, those changed by hand), owe those gone

@@ -97,11 +97,13 @@ class FakeHA:
         raise HAError(f"unknown_command: {msg_type}")
 
     async def call_service(self, domain, service, *, target=None, data=None, return_response=False):
-        """Answers as Home Assistant does, with the call's context (`{"context": {"id": ...}}`), and keeps the id."""
-        res = await self._call_service(domain, service, target, data, return_response)
-        return {**res, "context": {"id": self.call_contexts[-1][1], "parent_id": None, "user_id": None}}
+        """Answers as Home Assistant does, with the call's own context (`{"context": {"id": ...}}`), and keeps the id. Calls
+        made together (a lamp burst's) each answer their own."""
+        given: dict = {}
+        res = await self._call_service(domain, service, target, data, return_response, given)
+        return {**res, "context": {"id": given["id"], "parent_id": None, "user_id": None}}
 
-    async def _call_service(self, domain, service, target, data, return_response):
+    async def _call_service(self, domain, service, target, data, return_response, given):
         refusal = self.failing.get((domain, service))
         if callable(refusal):
             refusal = refusal(target, data)
@@ -110,6 +112,7 @@ class FakeHA:
         if refusal:
             raise RuntimeError(refusal)
         ctx = self.context()
+        given["id"] = ctx["id"]
         self.call_contexts.append(((domain, service, target, data), ctx["id"]))
         if domain == "lutron_scene_fade":
             scene = (data or {}).get("scene")

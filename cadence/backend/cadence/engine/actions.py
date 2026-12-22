@@ -36,6 +36,12 @@ CallHeard = Callable[["str | None", bool], Any]
 _deliberate: contextvars.ContextVar[bool] = contextvars.ContextVar("cadence_deliberate", default=False)
 
 
+def deliberate_now() -> bool:
+    """Whether a call made here would be someone's press in the app (inside `Executor.deliberate()`): the lamp runner
+    reports its own calls with it."""
+    return _deliberate.get()
+
+
 @dataclass
 class LutronFade:
     """A fade Cadence started in the Lutron Scene Fade integration, remembered until it lands or is stopped."""
@@ -68,7 +74,8 @@ class Executor:
     @staticmethod
     @contextlib.contextmanager
     def deliberate() -> Iterator[None]:
-        """Calls made inside are someone's press in the app (the Scenes page's Test), not a look Cadence applies."""
+        """Calls made inside are someone's press in the app (the Scenes page's Test, the Lamps page's sends), not a look
+        Cadence applies. Tasks started inside (a lamp burst's check and its re-sends) are marked too."""
         token = _deliberate.set(True)
         try:
             yield
@@ -80,7 +87,7 @@ class Executor:
         res = await self.ha.call_service(domain, service, **kwargs)
         if self.on_call is not None:
             try:
-                self.on_call(context_id(res), _deliberate.get())
+                self.on_call(context_id(res), deliberate_now())
             except Exception:  # noqa: BLE001 — the call went out; noting it must not turn that into a failure
                 log.exception("could not note a call's context")
         return res
