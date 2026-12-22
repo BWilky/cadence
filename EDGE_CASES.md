@@ -369,6 +369,34 @@ Most entries are one of a few mistakes. Check a new feature against each.
 - **Rule now:** nothing about a wait is stored; nothing is sent afterwards.
 - **Guarded by:** `tests/test_put_back.py::test_restart_drops_a_pending_restore`.
 
+## Lamps left alone
+
+### A damaged record of the lamps left alone
+- **Scenario:** the saved lamp record has an entry for the lamps left alone until the night ends that cannot be read
+  (a wrong type, a level that is not a number, a list where a map belongs).
+- **Catch:** it was read in the same step as the look's targets and the lamps changed by hand, so one bad entry
+  dropped the whole record: after the restart Cadence had no targets, no lamp changed by hand and no fade, and the
+  next look sent to lamps people had set.
+- **Rule now:** the lamps left alone are read after the rest, entry by entry; one that cannot be read is dropped alone
+  (a lamp of it that was saved changed by hand stays so until the next look), and a night that is not a date is none.
+  The targets, the lamps changed by hand and the fade stand.
+- **Guarded by:** `tests/test_lamps_left.py::test_a_damaged_left_record_costs_only_its_own_entries`,
+  `::test_a_damaged_left_entry_leaves_the_good_ones`.
+
+### A preview through the level a lamp was left at
+- **Scenario:** a door light is switched off by a guest and left alone for the night; someone drags its group's slider
+  in the lamp editor, through the look's level, and back down.
+- **Catch:** a preview has no check, so the lamp's own report of the preview reached the rule that frees a lamp put
+  back where Cadence had it by whoever changed it. The lamp was freed, and the next look of the same night switched
+  the guest's light on. A Try or an activated scene could do the same with a report that came after its check ended.
+- **Rule now:** a lamp left alone that a preview, a Try or an activated scene has sent to since it was marked is never
+  freed by its own reports for the rest of that night. The note goes when the lamp stops being left alone (a later
+  night, the night ending, its group no longer left alone); it is not saved, so after a restart such a lamp can be
+  freed again by being put back.
+- **Guarded by:** `tests/test_lamps_left.py::test_a_preview_through_the_kept_level_does_not_end_a_mark`,
+  `::test_a_try_does_not_end_a_mark_even_after_its_check`, `::test_an_activated_scene_does_not_end_a_mark_after_its_check`,
+  `::test_the_note_of_a_send_goes_with_the_mark`.
+
 ## Known and accepted
 
 - A parentless, userless call on a light Cadence is fading, from something that is neither an automation nor a

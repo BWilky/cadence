@@ -811,3 +811,141 @@ async def test_a_site_with_no_left_alone_group_marks_nothing_new(fake_ha):
     fake_ha.set("light.p", "off")
     r.resume()
     assert r.left == {} and r._seen == {} and r.by_hand == {"light.d1"}
+
+
+# ------------------------------------------------------------------ review, round 1
+
+GOOD = {
+    "targets": {"light.d1": {"brightness": 100, "colour": None}, "light.p": {"brightness": 100, "colour": None}},
+    "by_hand": ["light.d1", "light.p"],
+}
+FADE = {"started": 1000.0, "seconds": 120.0, "starts": {"light.p": {"brightness": 0}}}
+
+
+@pytest.mark.parametrize("bad", [{"light.d1": {"brightness": "x"}}, ["light.d1"], {"light.d1": "oops"}])
+async def test_a_damaged_left_record_costs_only_its_own_entries(fake_ha, bad):
+    r = _runner(fake_ha)
+    r.load({**GOOD, "fade": FADE, "left": bad, "night": N})
+    assert r.targets == {"light.d1": LampTarget(100, None), "light.p": LampTarget(100, None)}
+    assert r.by_hand == {"light.d1", "light.p"}  # light.d1 was saved changed by hand: so it stays, until the next look
+    assert r.left == {} and r.night == N and r.fade is not None and set(r.fade.starts) == {"light.p"}
+
+
+async def test_a_damaged_left_entry_leaves_the_good_ones(fake_ha):
+    r = _runner(fake_ha)
+    left = {"light.d1": {"brightness": "x"}, "switch.d2": {"brightness": 100, "colour": None}}
+    r.load({**GOOD, "fade": None, "left": left, "night": 20260922})  # and a night that is not a date
+    assert r.left == {"switch.d2": LampTarget(100, None)} and r.night is None
+    assert r.by_hand == {"light.d1", "light.p", "switch.d2"} and len(r.targets) == 2
+
+
+async def test_a_preview_through_the_kept_level_does_not_end_a_mark(fake_ha):
+    r = await _marked(fake_ha)
+    assert r.preview({"light.d1": LampTarget(100, None)}) == {"light.d1"}  # the look's level, as the slider passes it
+    await r.settle()
+    assert fake_ha.attr("light.d1", "brightness") == 255
+    assert r.left == {"light.d1": ON["light.d1"]} and "light.d1" in r.by_hand and not _said(r, "back where")
+    r.preview({"light.d1": LampTarget(0, None)})  # and back down
+    await r.settle()
+    fake_ha.calls.clear()
+    r.apply(ON, night=N)
+    await r.settle()
+    assert not _to(fake_ha, "light.d1") and fake_ha.state("light.d1") == "off"
+
+
+async def test_a_try_does_not_end_a_mark_even_after_its_check(fake_ha):
+    r = await _marked(fake_ha)
+    r.try_now({"light.d1": LampTarget(30, None)})
+    await r.settle()  # the Try's check has ended
+    await _on(fake_ha, "light.d1")  # later, at the kept level: a change of level, outside any check
+    assert "light.d1" in r.left and not _said(r, "back where")
+
+
+async def test_an_activated_scene_does_not_end_a_mark_after_its_check(fake_ha):
+    r = _runner(fake_ha)
+    r.apply(ON, night=N)
+    await r.settle()
+    r.activated({"light.d1": LampTarget(30, None)})
+    await r.settle()  # its check has sent light.d1 the scene's level, and ended
+    assert fake_ha.attr("light.d1", "brightness") == 76
+    await _on(fake_ha, "light.d1")
+    assert r.left == {"light.d1": ON["light.d1"]} and not _said(r, "back where")
+
+
+async def test_the_note_of_a_send_goes_with_the_mark(fake_ha):
+    r = await _marked(fake_ha)
+    r.preview({"light.d1": LampTarget(0, None)})
+    await r.settle()
+    r.end_night()
+    await fake_ha.fire("light.d1", "off")  # marked again, with no send since
+    await _on(fake_ha, "light.d1")
+    assert "light.d1" not in r.left and len(_said(r, "back where")) == 1
+    await fake_ha.fire("light.d1", "off")
+    r.preview({"light.d1": LampTarget(0, None)})
+    await r.settle()
+    r.apply(ON, night="2026-09-23")  # a later night: the marks and the note go
+    await r.settle()
+    await fake_ha.fire("light.d1", "off")
+    await _on(fake_ha, "light.d1")
+    assert "light.d1" not in r.left and len(_said(r, "back where")) == 2
+
+
+async def test_a_door_light_owed_and_back_as_it_went_while_away_gets_its_level_at_the_reconnect(fake_ha):
+    r = _runner(fake_ha)
+    r.running = True
+    r.apply(ON, night=N)
+    await r.settle()
+    await fake_ha.fire("light.d1", "unavailable")  # last seen on, at 100%
+    r.apply(OFF, night=N)
+    await r.settle()
+    assert "light.d1" in r.owed
+    fake_ha.set("light.d1", "on", **fake_ha.lamps["light.d1"], brightness=255)  # back while Home Assistant was away: no report
+    fake_ha.calls.clear()
+    r.resume()
+    await r.settle()
+    assert ("light", "turn_off", {"entity_id": ["light.d1"]}, None) in fake_ha.calls and fake_ha.state("light.d1") == "off"
+    assert "light.d1" not in r.left and not r.by_hand and not r.owed
+
+
+async def test_a_door_light_back_as_it_went_while_away_and_the_look_not_run_stays_owed(fake_ha):
+    r = _runner(fake_ha)
+    r.running = True
+    r.apply(ON, night=N)
+    await r.settle()
+    await fake_ha.fire("light.d1", "unavailable")
+    r.apply(OFF, night=N)
+    await r.settle()
+    fake_ha.set("light.d1", "on", **fake_ha.lamps["light.d1"], brightness=255)
+    r.running = False
+    fake_ha.calls.clear()
+    r.resume()
+    await r.settle()
+    assert not fake_ha.calls and "light.d1" in r.owed and not r.left and not r.by_hand
+
+
+async def test_a_door_light_owed_and_back_after_a_restart_is_left(fake_ha):
+    r = _runner(fake_ha)
+    r.running = True
+    r.apply(ON, night=N)
+    await r.settle()
+    await fake_ha.fire("light.d1", "unavailable")
+    r.apply(OFF, night=N)
+    await r.settle()
+    saved = r.dump()
+    r.shutdown()
+    fake_ha.set("light.d1", "on", **fake_ha.lamps["light.d1"], brightness=255)
+    r2 = _runner(fake_ha)
+    r2.load(saved)
+    r2.running = True
+    fake_ha.calls.clear()
+    r2.resume()  # nothing remembered: whether it was changed is not known
+    await r2.settle()
+    assert r2.left == {"light.d1": OFF["light.d1"]} and not fake_ha.calls
+
+
+async def test_end_night_with_nothing_left_changes_nothing(fake_ha):
+    r = _runner(fake_ha)
+    changes: list[int] = []
+    r.on_change = lambda: changes.append(1)
+    r.end_night()
+    assert not changes
