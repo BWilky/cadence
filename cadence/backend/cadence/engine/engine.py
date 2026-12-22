@@ -11,6 +11,7 @@ import logging
 import math
 import time
 import uuid
+from collections import deque
 from collections.abc import Callable, Iterable
 from dataclasses import asdict
 from datetime import date, datetime, timedelta
@@ -115,7 +116,29 @@ def _same_chapter(seen: Any, running: list | None) -> bool:
     return seen == running
 
 
-HOLDING_MODES = ("hold", "hold_for", "put_back")  # a chapter choice that holds on a change by hand (put_back: for now)
+HOLDING_MODES = ("hold", "hold_for")  # a chapter choice that holds at once on a change by hand
+
+# Put them back (a chapter whose choice is "put_back"): a change made at a wall control is undone once the look's lights
+# have been still for STILL_S seconds, and no later than STILL_MAX_S after the change. When RESTORES restores were sent
+# in the last RESTORES_WITHIN_S seconds, the next such change holds instead.
+STILL_S = 10
+STILL_MAX_S = 60
+RESTORES = 3
+RESTORES_WITHIN_S = 600
+
+
+def _folded(first: HandChange, then: HandChange) -> HandChange:
+    """Two wall changes as one: the lights of both, in the order they first changed (a light changed both ways reads
+    "changed"), and the scene pressed first."""
+    kinds = dict(first.lights)
+    order = [e for e, _ in first.lights]
+    for e, k in then.lights:
+        if e not in kinds:
+            order.append(e)
+            kinds[e] = k
+        elif kinds[e] != k:
+            kinds[e] = "changed"
+    return HandChange(lights=[(e, kinds[e]) for e in order], scene=first.scene or then.scene, source="wall", by=None, known=True)
 
 
 def _strings(value: Any) -> set[str]:
@@ -189,6 +212,16 @@ class Engine:
         # `_hand_changed`). One at a time: a second LED change of the same press adds to it.
         self._hand_task: asyncio.Task | None = None
         self._hand_pending: dict | None = None
+        # Put them back: the one wait for the look's lights to be still (`_put_back_when_still`) and what it waits with
+        # (`_put_back`), the tasks to cancel on stop, and when restores were sent (the limit). None of it is saved: a
+        # restart drops a wait that was pending.
+        self._put_back_task: asyncio.Task | None = None
+        self._put_back: dict | None = None
+        self._put_back_tasks: set[asyncio.Task] = set()
+        self._restores: deque[float] = deque()
+        self._last_restore: tuple[set[str], float] | None = None  # the LEDs the last restore expects, and until when
+        self._holds_begun = 0  # counts holds begun, so a wait knows that one began meanwhile, even one that has ended
+        self._presence_off: str | None = None  # the off scene of the day that runs only when occupied, as the tick found it
         # The lamps of the look: bursts, checks and lamps changed by hand. Every change to what it keeps is saved.
         # What it sends is logged as the executor's actions are.
         self.lamps = LampRunner(
@@ -315,7 +348,17 @@ class Engine:
             task.cancel()  # the reconcile at the next start-up catches up
         await asyncio.gather(*mirroring, return_exceptions=True)
         # A change by hand still being judged keeps the hold it began, with its first reason, and the hold is said.
-        judging = [t for t in (self._hand_task, *self._look_tasks) if t is not None and t.get_loop() is asyncio.get_running_loop()]
+        # A change waiting to be put back is dropped, and said: nothing is sent for it, now or after the restart.
+        waiting, self._put_back = self._put_back, None
+        if waiting is not None and waiting["phase"] == "waiting":
+            try:
+                text = self._change_words(waiting["change"], waiting["names"])
+                self._log("info", "override", f"{text}: not put back, Cadence stopped", {**self._change_detail(waiting["change"]), "outcome": None})
+            except Exception:  # noqa: BLE001 — the store may be what failed, or already closed on the way out
+                log.warning("a change waiting to be put back could not be said", exc_info=True)
+        judging = [
+            t for t in (self._hand_task, *self._look_tasks, *self._put_back_tasks) if t is not None and t.get_loop() is asyncio.get_running_loop()
+        ]
         for task in judging:
             task.cancel()
         await asyncio.gather(*judging, return_exceptions=True)
@@ -1033,20 +1076,28 @@ class Engine:
                 return
             if now_ts < until:
                 return  # transitional flicker inside the grace window
-        if self.applied is None or not (self.last_status and self.last_status.auto_active):
+        if not self._running_the_look():
             return
-        if self.presence and self.presence.state != "in_use":
-            return  # an empty or emptying building: keypad LEDs follow the lights going off, nobody pressed anything
-        if self.away and self.away.state == "returning":
-            return  # the lights are on their way back to the away look, and keypad LEDs follow them
         if (entity_id in self.active_leds and ns == "off") or (entity_id not in self.active_leds and ns == "on"):
             self._hand_changed(entity_id, ns)
+
+    def _running_the_look(self) -> bool:
+        """Whether Cadence is running the look, so that a keypad change is someone's doing: a look is on, auto mode is on,
+        the building is in use, and the lights are not on their way back to the away look."""
+        if self.applied is None or not (self.last_status and self.last_status.auto_active):
+            return False
+        if self.presence and self.presence.state != "in_use":
+            return False  # an empty or emptying building: keypad LEDs follow the lights going off, nobody pressed anything
+        if self.away and self.away.state == "returning":
+            return False  # the lights are on their way back to the away look, and keypad LEDs follow them
+        return True
 
     def _hand_changed(self, led: str, state: str) -> None:
         """Someone changed the lights: the look's LED went off, or another scene's came on. On a chapter that holds,
         the hold begins here and now, as it always has, with a reason that names the look; which lights changed, and
         by whom or what, is worked out two seconds later by `_judge_hand_change`, which says it in Activity and acts
-        on the chapter's choice. Runs in the WebSocket reader: it never waits."""
+        on the chapter's choice. On a chapter that puts its lights back no hold begins here: the judging decides.
+        Runs in the WebSocket reader: it never waits."""
         self._by_hand()
         pending = self._hand_pending
         if pending is None and self.hold.active:
@@ -1064,6 +1115,9 @@ class Engine:
                 pending.update(mode=mode, since=self.hold.since, said=False)  # judged as the hold now in force
             elif mode == "carry_on" and not self.hold.active:
                 pending.update(mode=mode, since=None)  # the first change's hold has ended, and the chapter carries on
+            elif mode == "put_back" and not self.hold.active and pending["mode"] != mode:
+                # The first change's hold has ended, and the chapter now puts its lights back: judged as of now.
+                pending.update(mode=mode, since=None, look=self._look_key(), holds=self._holds_begun)
         else:
             try:
                 loop = asyncio.get_running_loop()
@@ -1079,6 +1133,9 @@ class Engine:
                 "since": self.hold.since if began else None,
                 "said": False,  # the Activity line of the hold it began has been written
                 "pressed": [],
+                # For a chapter that puts its lights back: the look that was on, and how many holds had begun.
+                "look": self._look_key(),
+                "holds": self._holds_begun,
             }
             self._hand_task = loop.create_task(self._judge_hand_change())
             self._hand_task.add_done_callback(self._hand_done)
@@ -1105,8 +1162,9 @@ class Engine:
 
     async def _judge_hand_change(self) -> None:
         """Wait `SETTLE_S` for the lights' own changes, work out which lights changed and where the change came from,
-        then say so and act on the chapter's choice: hold (the hold began at once; its reason is set now), or carry on.
-        A failure here is logged, and the change counts as made through Home Assistant and not known."""
+        then say so and act on the chapter's choice: hold (the hold began at once; its reason is set now), carry on, or
+        put back (`_act_put_back`). A failure here is logged, and the change counts as made through Home Assistant and
+        not known."""
         try:
             await asyncio.sleep(hands.SETTLE_S)
             pending = self._hand_pending
@@ -1172,21 +1230,38 @@ class Engine:
         name = self.ha.attr(entity_id, "friendly_name")
         return str(name) if name else entity_id.split(".", 1)[-1].replace("_", " ")
 
-    def _act_on_hand_change(self, pending: dict, change: HandChange, names: dict[str, str]) -> None:
-        """Say the change in Activity, keep it for the Now page, and act on the chapter's choice."""
-        text = change.words(lambda e: names.get(e) or self._ha_name(e)) if (change.lights or change.scene) else self._look_words()
-        detail = {
+    def _change_words(self, change: HandChange, names: dict[str, str]) -> str:
+        """The change in plain words; the look's words when it names nothing."""
+        return change.words(lambda e: names.get(e) or self._ha_name(e)) if (change.lights or change.scene) else self._look_words()
+
+    def _change_detail(self, change: HandChange) -> dict:
+        """The Activity line's detail for a change: every light, by name, and where it came from."""
+        return {
             "lights": [{"entity_id": e, "name": self._ha_name(e), "change": k} for e, k in change.lights],
             "scene": change.scene,
             "source": change.source,
             "by": change.by,
             "known": change.known,
         }
+
+    def _kept(self, when: str, text: str, outcome: str) -> None:
+        """Keep the latest change for the Now page."""
+        self.hand_change = {"at": when, "text": text, "outcome": outcome}
+        self._persist_runtime()
+        self._emit_status_soon()
+
+    def _act_on_hand_change(self, pending: dict, change: HandChange, names: dict[str, str]) -> None:
+        """Say the change in Activity, keep it for the Now page, and act on the chapter's choice."""
+        text = self._change_words(change, names)
+        detail = self._change_detail(change)
         mode = pending["mode"]
+        if mode == "put_back":
+            self._act_put_back(pending, change, names, text, detail)
+            return
         if mode == "carry_on":
             outcome = "carry_on"
             self._log("info", "override", f"{text}: carrying on", {**detail, "outcome": outcome})
-        else:  # hold, hold_for, and (until Cadence can put the lights back) put_back
+        else:  # hold, hold_for
             outcome = "hold"
             if not self._holds_for(pending):
                 # The hold this change began has already ended (Resume, a chapter change in the two seconds): said as
@@ -1196,9 +1271,206 @@ class Engine:
             self._set_hold_reason(text)
             self._log("warning", "override", f"{text}: {self._holding_words()}", {**detail, "outcome": outcome})
             pending["said"] = True
-        self.hand_change = {"at": pending["when"], "text": text, "outcome": outcome}
-        self._persist_runtime()
-        self._emit_status_soon()
+        self._kept(pending["when"], text, outcome)
+
+    # ------------------------------------------------------------------ put them back
+    def _act_put_back(self, pending: dict, change: HandChange, names: dict[str, str], text: str, detail: dict) -> None:
+        """A change on a chapter that puts its lights back, once judged. Made at a wall control: put back once the look's
+        lights have been still (`_wall_change`). Made through Home Assistant, or Cadence cannot tell: a hold begins now,
+        two seconds later than on a chapter that holds, and the change is left as set. The template's own off scene
+        pressed on a day that runs only when occupied: a hold too, as on a chapter that holds, and the presence logic
+        does what it does today. No hold begins once Cadence no longer runs the look the change was made to."""
+        off = self._off_scene_pressed(pending)
+        if not change.through_ha and not off:
+            self._wall_change(change, names, at=pending["at"], when=pending["when"], look=pending.get("look"), holds=pending.get("holds", 0))
+            return
+        if not self.hold.active and self._running_the_look() and pending.get("look") == self._look_key():
+            self._begin_hold(text, said=False)
+            pending["since"] = self.hold.since
+        if not self._holds_for(pending):
+            # A hold already in force, or Cadence no longer runs that look (the building emptied, auto mode went off, the
+            # chapter changed): nothing begins, and the latest change kept for the Now page stays as it was.
+            self._log("info", "override", f"{text}: left as set", {**detail, "outcome": None})
+            return
+        tail = self._holding_words() if off else f"left as set, {self._holding_words()}"
+        self._log("warning", "override", f"{text}: {tail}", {**detail, "outcome": "hold"})
+        pending["said"] = True
+        self._kept(pending["when"], text, "hold")
+
+    def _off_scene_pressed(self, pending: dict) -> bool:
+        """Whether the change lit the keypad LED of the off scene of the day that runs only when occupied (its own off
+        scene, while presence runs): how people leave, which is never put back."""
+        sc = self.scenes().get(self._presence_off) if self._presence_off and self.presence else None
+        leds = {ln.led_entity for ln in sc.ha_scenes if ln.led_entity} if sc else set()
+        return bool(leds.intersection(pending["pressed"]))
+
+    def _look_key(self) -> tuple | None:
+        """The look that is on, to tell whether it is still the one: its day, chapter, variant and Cadence Scenes. None
+        when no look was sent (only noted, or waiting for the next chapter)."""
+        a = self.applied
+        if not a or a.get("noted") or a.get("deferred"):
+            return None
+        return (a.get("date"), a.get("chapter_id"), a.get("variant_key"), tuple(a.get("scenes") or ()))
+
+    def _put_back_stops(self, look: tuple | None, holds: int) -> str | None:
+        """Why the look `look` may not be put back now (in plain words), or None when it may: no hold has begun since
+        `holds` were counted, Home Assistant is connected, Cadence runs the look as `_check_led` asks, and it is still the
+        look that was on."""
+        if self.hold.active or holds != self._holds_begun:
+            return "a hold began"
+        if not self.ha.connected.is_set():
+            return "Home Assistant is not connected"
+        if not (self.last_status and self.last_status.auto_active):
+            return "auto mode is off"
+        if self.presence and self.presence.state == "empty":
+            return "the building is empty"
+        if self.presence and self.presence.state != "in_use":
+            return "the lights are fading off"
+        if self.away and self.away.state == "returning":
+            return "the away lights are coming back"
+        now = self._look_key()
+        if look is None or now is None:
+            return "no look is on"
+        if now[:2] != look[:2]:
+            return "the chapter changed"
+        if now != look:
+            return "the look changed"
+        return None
+
+    def _wall_change(self, change: HandChange, names: dict[str, str], *, at: float, when: str, look: tuple | None, holds: int) -> None:
+        """A change made at a wall control, on a chapter that puts its lights back, seen at `at` (the hand watch's clock):
+        folded into the wait under way, if one is, else a new wait begins, unless `RESTORES` restores were sent in the last
+        `RESTORES_WITHIN_S` seconds: then Cadence stops putting it back and holds. Runs in a task, never in a listener."""
+        w = self._put_back
+        if w is not None and w["phase"] == "waiting":
+            w["change"] = _folded(w["change"], change)  # one wait, one message: the lights changed since the first
+            w["names"].update(names)
+            w["latest"] = max(w["latest"], at)
+            return
+        text = self._change_words(change, names)
+        detail = self._change_detail(change)
+        why = self._put_back_stops(look, holds)
+        if why:
+            self._log("info", "override", f"{text}: not put back, {why}", {**detail, "outcome": None})
+            return
+        self._cancel_put_back()  # a restore still being checked: this change is the newer
+        now = self.hands.clock()
+        while self._restores and now - self._restores[0] >= RESTORES_WITHIN_S:
+            self._restores.popleft()
+        if len(self._restores) >= RESTORES:
+            reason = f"{text}: keeps being changed, so Cadence has stopped putting it back"
+            self._begin_hold(reason, said=False)
+            self._log("warning", "override", f"{reason}: {self._holding_words()}", {**detail, "outcome": "gave_up"})
+            self._kept(when, text, "gave_up")
+            return
+        self._put_back = {
+            "phase": "waiting",  # then "sending", then "checking" whether the restore landed
+            "change": change,
+            "names": dict(names),
+            "first": at,  # the wait lasts no longer than STILL_MAX_S from here
+            "latest": at,  # the latest change folded in
+            "when": when,
+            "look": look,
+            "holds": holds,
+        }
+        task = asyncio.get_running_loop().create_task(self._put_back_when_still(change))
+        self._put_back_task = task
+        self._put_back_tasks.add(task)
+        task.add_done_callback(self._put_back_done)
+
+    def _put_back_done(self, task: asyncio.Task) -> None:
+        self._put_back_tasks.discard(task)
+        if self._put_back_task is task:  # the current wait is over, however it ended: nothing can fold into it any more
+            self._put_back_task, self._put_back = None, None
+
+    def _cancel_put_back(self) -> None:
+        """Drop the wait or the check under way. A restore being sent is left to finish (it is said and counted)."""
+        task, w = self._put_back_task, self._put_back
+        self._put_back_task, self._put_back = None, None
+        if task is not None and task is not asyncio.current_task() and not (w and w["phase"] == "sending"):
+            task.cancel()
+
+    async def _put_back_when_still(self, change: HandChange) -> None:
+        """The wait of a change made at a wall control (`change`, with whatever is folded into it meanwhile): until the
+        look's lights have been still for `STILL_S`, and no longer than `STILL_MAX_S` from the first change. Then, if
+        Cadence may (`_put_back_stops`), the look is restored (`_restore_look`). A restore whose LED has not lit when its
+        grace time ends was undone or did not land: it is one more wall change, with the same words."""
+        w = self._put_back
+        if w is None:
+            return
+        try:
+            while True:
+                why = self._put_back_stops(w["look"], w["holds"])
+                if why:
+                    if self._put_back is w:
+                        self._put_back = None
+                    text = self._change_words(w["change"], w["names"])
+                    self._log("info", "override", f"{text}: not put back, {why}", {**self._change_detail(w["change"]), "outcome": None})
+                    return
+                now = self.hands.clock()
+                last = self.hands.last_change(self._look_lights or ())
+                still_since = max(w["latest"], last if last is not None else w["latest"])
+                due = min(still_since + STILL_S, w["first"] + STILL_MAX_S)
+                if now >= due:
+                    break
+                await asyncio.sleep(due - now)
+            w["phase"] = "sending"
+            text = self._change_words(w["change"], w["names"])
+            detail = self._change_detail(w["change"])
+            sent = await self._restore_look()
+            if not sent:
+                if self._put_back is w:
+                    self._put_back = None
+                self._log("info", "override", f"{text}: not put back, the look has nothing to press", {**detail, "outcome": None})
+                return
+            self._restores.append(self.hands.clock())
+            self._log("info", "override", f"{text}: put back", {**detail, "outcome": "put_back"})
+            self._kept(w["when"], text, "put_back")
+            if self._put_back is not w or self._last_restore is None:
+                return  # a newer change has its own wait
+            w["phase"] = "checking"
+            leds, until = self._last_restore
+            await asyncio.sleep(max(0.0, until - time.time()))
+            if self._put_back is not w:
+                return
+            self._put_back = None
+            if not any(self.expected_leds.get(led) == ("on", until) and not self.ha.is_on(led) for led in leds):
+                return  # it landed (a later change is judged as any other)
+            when = self.now().isoformat(timespec="seconds")
+            self._wall_change(w["change"], w["names"], at=self.hands.clock(), when=when, look=w["look"], holds=w["holds"])
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001 — a task's failure must not go unseen
+            log.exception("a change could not be put back")
+
+    def _restore_grace(self) -> float:
+        """How long a restore's LEDs may take to light: the usual grace after Cadence's own press."""
+        return float(self.settings().override_grace_seconds)
+
+    async def _restore_look(self) -> bool:
+        """Put the look that is on back: press its keypad scenes again (the Cadence Scenes in `applied`, each link with
+        `scene.turn_on` and the link's own `transition`), as quickly as a look applied by hand, and expect their LEDs.
+        A slow fade of the look still under way is stopped first, or it would move the lights away again. Nothing else:
+        no extra actions, no music, no day journal entry, no lamp's "by hand" mark cleared, and not through `apply`.
+        Dry run is honoured by the executor. False when there was nothing to press."""
+        scenes = self.scenes()
+        ids = (self.applied or {}).get("scenes") or []
+        links = [ln for sid in ids if isinstance(sid, str) and sid in scenes for ln in scenes[sid].ha_scenes]
+        if not links:
+            return False
+        if self.exec.lutron_fades:
+            await self.exec.stop_lutron_fades()
+            if self.transition and not self.lamps.fading:
+                self.transition = None
+                self._persist_runtime()
+        for link in links:
+            data = {"transition": link.transition} if link.transition is not None else None
+            await self.exec.call("scene", "turn_on", target={"entity_id": link.entity_id}, data=data)
+        leds = {ln.led_entity for ln in links if ln.led_entity}
+        until = time.time() + self._restore_grace()
+        self._expect_leds(leds, until)
+        self._last_restore = (leds, until)
+        return True
 
     def _holding_words(self) -> str:
         """ "holding until HH:MM", or "holding until the next chapter" when the hold's end is not known."""
@@ -1225,6 +1497,7 @@ class Engine:
         way. The reason never says how long the hold lasts: the pages add its end."""
         if self.hold.active:
             return
+        self._holds_begun += 1
         now = self.now()
         ch = self._hold_chapter
         timed = by_hand and hand_mode(ch) == "hold_for"
@@ -2025,6 +2298,7 @@ class Engine:
         pcfg = None if self.away else self._presence_config(tmpl, plan, s)
         self._presence_members = self._sensor_members(pcfg.sensor, s) | self._sensor_members(pcfg.keep_awake, s) if pcfg else set()
         auto_active, auto_reason = self._auto_state(day, s, plan, now, presence=pcfg is not None, away=self._away_on)
+        self._presence_off = pcfg.off_scene_id if pcfg and auto_active else None  # its press is never put back
         try:
             if self._journal_live:
                 self._journal_detect(day, tmpl, current, add_days(day, -1) if carried else day, auto_active, auto_reason)
@@ -2121,6 +2395,7 @@ class Engine:
                 self._begin_hold(reason, by_hand=reason != LIGHTS_FOUND_ON)
 
         can_apply = bool(auto_active and current and chapter_obj and self.ha.connected.is_set())
+        judging = bool(self._hand_pending and self._hand_pending.get("mode") == "put_back")  # a change to put back, or hold
         vkey = variant.key if variant else None
         if swap and not can_apply:
             swap["outcome"] = "auto_off" if not auto_active else "disconnected" if not self.ha.connected.is_set() else "nothing"
@@ -2228,11 +2503,13 @@ class Engine:
                     if not chapter_obj.reevaluate and have["chapter_id"] == current.chapter_id and have["date"] == src_iso:
                         back = next((v for v in chapter_obj.variants if v.key == have["variant_key"]), variant)
                     await self.apply(chapter_obj, back, current, entering_chapter=True, ctx=ctx, music="keep", prefix=fade_back)
-            elif have != want and not waiting:
+            elif have != want and not waiting and not (judging and not chapter_changed):
+                # (While a change on a chapter that puts its lights back is judged, no new look of the chapter is sent,
+                # as none would be under the hold a chapter that holds begins at once.)
                 if chapter_changed or chapter_obj.reevaluate or self.applied is None:
                     await self.apply(chapter_obj, variant, current, entering_chapter=chapter_changed, ctx=ctx)
         # Cadence is running the look: a lamp that comes back is sent its level.
-        self.lamps.running = can_apply and not self.hold.active and (presence is None or presence.state == "in_use")
+        self.lamps.running = can_apply and not self.hold.active and not judging and (presence is None or presence.state == "in_use")
         try:
             self.lamps.ensure_stepping()  # a fade resumed at start-up, before the event loop ran, steps from the first tick
         except Exception:  # noqa: BLE001 — the lamps must never stop the tick
