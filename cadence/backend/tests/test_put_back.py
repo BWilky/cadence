@@ -17,21 +17,25 @@ from cadence.models import AwayRuntime, CadenceScene, HAAction, PresenceRuntime,
 
 from .conftest import make_engine
 from .test_engine import _freeze
-from .test_hand_changes import EVENING_LED, HALL, NINE, PORCH, SUNNY, SUNNY_LED, _judged, _look_up, _said, _settle, _switch, _until
+from .test_hand_changes import EVENING_LED, HALL, NINE, PORCH, SUNNY, SUNNY_LED, _look_up, _said, _settle, _switch, _until
 from .test_hands import _hear, call, ctx
+from .test_hold_for import _chapter
 from .test_presence import _block
 from .test_storylines import _storyline
 
-STILL = 0.4  # the still time, in these tests
+SETTLE = 0.03  # the judging's wait, in these tests
+STILL = 0.25  # the still time, in these tests
 TEXT = "Hall Pots switched off at a wall control"
 OFF_LED, HALL_OFF_LED = "switch.led_all_off", "switch.led_hall_off"
+CLOUDY, CLOUDY_LED = "scene.day_cloudy", "switch.led_day_cloudy"
 SENSOR = "binary_sensor.motion"
+LAMP = "light.desk_lamp"
 
 
 @pytest.fixture(autouse=True)
 def quick(monkeypatch):
-    """Judge after a twentieth of a second, see from the moment the engine connected, and wait a short still time."""
-    monkeypatch.setattr(hands, "SETTLE_S", 0.05)
+    """Judge after three hundredths of a second, see from the moment the engine connected, and wait a short still time."""
+    monkeypatch.setattr(hands, "SETTLE_S", SETTLE)
     monkeypatch.setattr(hands, "BLIND_S", 0)
     monkeypatch.setattr(engine_module, "STILL_S", STILL)
     monkeypatch.setattr(engine_module, "STILL_MAX_S", 3.0)
@@ -47,9 +51,16 @@ async def _no_wait_left(engine):
     await asyncio.gather(*tasks, return_exceptions=True)
 
 
-def _grace(engine, seconds: float = 0.2) -> None:
+def _grace(engine, seconds: float) -> None:
     """A restore's LEDs get a short grace time, so whether it landed is known soon."""
     engine._restore_grace = lambda: seconds  # type: ignore[method-assign]
+
+
+def _no_slow_fades(engine) -> None:
+    """Looks go out at once (no Lutron slow fade): a restore then presses the scene."""
+    s = engine.settings()
+    s.lutron_fade = False
+    engine.save_settings(s)
 
 
 def _off_scenes(engine, fake_ha) -> None:
@@ -77,38 +88,59 @@ async def _ready(engine, fake_ha, **chapter) -> None:
     fake_ha.calls.clear()
 
 
-def _restores(fake_ha) -> list[tuple]:
-    return [c for c in fake_ha.calls if c[:3] == ("scene", "turn_on", {"entity_id": SUNNY})]
+async def _mid_fade(engine, fake_ha, into: timedelta) -> None:
+    """Daytime's 20-minute entry fade under way, `into` it: the look's LED has not lit yet."""
+    await _look_up(engine, fake_ha, "put_back")
+    assert engine.exec.lutron_fades and engine.transition is not None
+    fake_ha.set(SUNNY_LED, "off")  # (as it is until the fade lands)
+    engine.active_leds.discard(SUNNY_LED)
+    engine.expected_leds[SUNNY_LED] = ("on", time.time() + 20 * 60 + 60)
+    _freeze(engine, NINE + into)
+    await _settle()
+    fake_ha.calls.clear()
 
 
-async def _wall(fake_ha, *lights: str, pressed: str | None = None) -> None:
+def _restores(fake_ha, scene: str = SUNNY) -> list[tuple]:
+    return [c for c in fake_ha.calls if c[:3] == ("scene", "turn_on", {"entity_id": scene})]
+
+
+async def _wall(fake_ha, *lights: str, pressed: str | None = None, led: str = SUNNY_LED) -> None:
     """Lights switched off at a wall control (or another scene pressed there): the look's LED goes off."""
     for eid in lights or (HALL,):
         await _switch(fake_ha, eid, "off")
     if pressed:
         await fake_ha.fire(pressed, "on")
-    await fake_ha.fire(SUNNY_LED, "off")
+    await fake_ha.fire(led, "off")
+
+
+async def _judged() -> None:
+    """Long enough for a judging to have waited and acted."""
+    await asyncio.sleep(SETTLE + 0.07)
+    await _settle()
 
 
 async def _still() -> None:
     """Longer than the still time."""
-    await asyncio.sleep(STILL + 0.15)
+    await asyncio.sleep(STILL + 0.12)
     await _settle()
 
 
-async def _until_restored(fake_ha, n: int) -> None:
+async def _until_restored(fake_ha, n: int, scene: str = SUNNY) -> None:
     """Until the `n`th restore has been sent (at most two seconds)."""
     for _ in range(100):
-        if len(_restores(fake_ha)) >= n:
+        if len(_restores(fake_ha, scene)) >= n:
             return
         await asyncio.sleep(0.02)
 
 
-async def _landed(fake_ha, *lights: str) -> None:
+async def _landed(fake_ha, *lights: str, led: str = SUNNY_LED) -> None:
     """The restore lands: its lights come back, and so does the look's LED."""
     for eid in lights or (HALL,):
         await _switch(fake_ha, eid, "on")
-    await fake_ha.fire(SUNNY_LED, "on")
+    await fake_ha.fire(led, "on")
+
+
+GAVE_UP = f"{TEXT}: keeps being changed, so Cadence has stopped putting it back"
 
 
 # ----------------------------------------------------------------------------- a wall control: put back
@@ -145,26 +177,58 @@ async def test_a_links_own_transition_is_sent(engine, fake_ha):
     assert fake_ha.calls == [("scene", "turn_on", {"entity_id": SUNNY}, {"transition": 3})]
 
 
-async def test_a_restore_stops_the_looks_own_slow_fade_first(engine, fake_ha):
-    await _look_up(engine, fake_ha, "put_back")
-    assert engine.exec.lutron_fades and engine.transition is not None  # the look's 20-minute fade is under way
-    fake_ha.calls.clear()
+async def test_a_restore_leaves_every_lamps_by_hand_mark(engine, fake_ha):
+    await _ready(engine, fake_ha)
+    engine.lamps.by_hand.add(LAMP)  # someone set a lamp by hand earlier
     await _wall(fake_ha)
     await _judged()
     await _still()
+    assert len(_restores(fake_ha)) == 1
+    assert LAMP in engine.lamps.by_hand
+
+
+# ----------------------------------------------------------------------------- during the chapter's own slow fade
+async def test_a_restore_during_the_entry_fade_fades_on(engine, fake_ha):
+    await _mid_fade(engine, fake_ha, timedelta(minutes=5))
+    transition = dict(engine.transition)
+    await _wall(fake_ha, pressed=EVENING_LED, led=OFF_LED)  # Evening pressed at a wall keypad, five minutes in
+    await _judged()
+    await _still()
+    # The look's fade again, from where the lights are, over the 15 minutes it had left; no press that would jump it.
+    assert [c[:2] for c in fake_ha.calls] == [("lutron_scene_fade", "stop"), ("lutron_scene_fade", "fade_to_scene")]
+    assert fake_ha.calls[-1][3] == {"scene": SUNNY, "duration": 900}
+    assert _restores(fake_ha) == []
+    assert engine.transition == transition  # the chapter still arrives when it would have
+    assert engine.expected_leds[SUNNY_LED][0] == "on" and engine.expected_leds[SUNNY_LED][1] > time.time() + 900
+    assert _said(engine) == [f"{TEXT}: put back"]
+    await fake_ha.fire(EVENING_LED, "off")  # the fade's end: the scene is pressed, its LED lights
+    await fake_ha.fire(SUNNY_LED, "on")
+    assert SUNNY_LED in engine.active_leds and SUNNY_LED not in engine.expected_leds  # the look landed
+    assert engine._hand_task is None
+    await _judged()
+    assert not engine.hold.active and len(_said(engine)) == 1
+
+
+async def test_a_restore_near_the_fades_end_presses_the_scene(engine, fake_ha):
+    await _mid_fade(engine, fake_ha, timedelta(minutes=19, seconds=30))  # thirty seconds left
+    await _wall(fake_ha, pressed=EVENING_LED, led=OFF_LED)
+    await _judged()
+    await _still()
     assert [c[:2] for c in fake_ha.calls] == [("lutron_scene_fade", "stop"), ("scene", "turn_on")]
-    assert not engine.exec.lutron_fades and engine.transition is None
+    assert len(_restores(fake_ha)) == 1
+    assert engine.transition is None
 
 
+# ----------------------------------------------------------------------------- the wait
 async def test_the_wait_restarts_while_lights_keep_changing(engine, fake_ha):
     await _ready(engine, fake_ha)
     await _wall(fake_ha)
     await _judged()
-    for state in ("on", "off", "on", "off", "on", "off"):  # a hand still on the dimmer, for twice the still time
-        await asyncio.sleep(0.1)
+    for state in ("on", "off") * 5:  # a hand still on the dimmer, for twice the still time
+        await asyncio.sleep(0.06)
         await _switch(fake_ha, HALL, state)
         assert _restores(fake_ha) == []
-    await asyncio.sleep(0.1)
+    await asyncio.sleep(0.06)
     assert _restores(fake_ha) == []
     await _still()
     assert len(_restores(fake_ha)) == 1
@@ -186,21 +250,63 @@ async def test_further_wall_changes_fold_into_the_wait(engine, fake_ha):
     assert engine.hand_change["text"] == text
 
 
+async def test_a_change_to_another_look_is_not_folded(engine, fake_ha):
+    _no_slow_fades(engine)
+    await _ready(engine, fake_ha, reevaluate=True)
+    s = engine.settings()
+    s.sky.smooth_minutes = 0
+    s.sky.min_stay_minutes = 0
+    engine.save_settings(s)
+    fake_ha.lutron_scenes[CLOUDY] = [HALL, PORCH]
+    await _wall(fake_ha)
+    await _judged()
+    fake_ha.set("sensor.lux", "100")  # the sky clouds over during the wait: Daytime's Cloudy look goes out
+    _freeze(engine, NINE + timedelta(seconds=5))
+    await engine.tick()
+    await _settle()
+    await fake_ha.fire(CLOUDY_LED, "on")
+    for k in list(engine.expected_leds):
+        engine.expected_leds[k] = (engine.expected_leds[k][0], time.time() - 1)
+    await _wall(fake_ha, PORCH, led=CLOUDY_LED)  # and Porch Pendant is switched off on the new look
+    await _judged()
+    assert _said(engine) == [f"{TEXT}: not put back, the look changed"]
+    await _still()
+    assert _restores(fake_ha) == [] and len(_restores(fake_ha, CLOUDY)) == 2  # the tick's look, then the restore
+    # (The judging names Hall Pots too: its change was seconds ago. In these tests the seconds are short.)
+    said = _said(engine)
+    assert len(said) == 2 and "Porch Pendant" in said[1] and said[1].endswith("at a wall control: put back")
+
+
 async def test_the_wait_has_a_limit(engine, fake_ha, monkeypatch):
-    monkeypatch.setattr(engine_module, "STILL_MAX_S", 0.6)
+    monkeypatch.setattr(engine_module, "STILL_MAX_S", 0.4)
     await _ready(engine, fake_ha)
     started = time.monotonic()
     await _wall(fake_ha)
     sent_at = None
     state = "on"
-    while time.monotonic() - started < 1.5:  # the dimmer never stops moving
-        await asyncio.sleep(0.05)
+    while time.monotonic() - started < 1.0:  # the dimmer never stops moving
+        await asyncio.sleep(0.04)
         await _switch(fake_ha, HALL, state)
         state = "off" if state == "on" else "on"
         if sent_at is None and _restores(fake_ha):
             sent_at = time.monotonic() - started
-    assert sent_at is not None and 0.55 <= sent_at < 1.2
+    assert sent_at is not None and 0.35 <= sent_at < 0.8
     assert len(_restores(fake_ha)) == 1
+
+
+async def test_the_wait_lets_a_newer_change_be_judged_first(engine, fake_ha, monkeypatch):
+    await _ready(engine, fake_ha)
+    await _wall(fake_ha)
+    await _judged()
+    monkeypatch.setattr(hands, "SETTLE_S", STILL * 2)  # the next change is still being judged when the wait is over
+    await _hear(fake_ha, call("scene", "turn_on", "tab1", entity_id="scene.evening"))  # a wall tablet
+    await fake_ha.fire(EVENING_LED, "on")
+    await _still()
+    assert _restores(fake_ha) == []  # it waits for that judging
+    await asyncio.sleep(STILL)
+    await _settle()
+    assert _restores(fake_ha) == [] and engine.hold.active
+    assert _said(engine)[-1] == f"{TEXT}: not put back, a hold began"
 
 
 # ----------------------------------------------------------------------------- through Home Assistant: held
@@ -249,6 +355,27 @@ async def test_no_restore_when_cadence_cannot_tell(engine, fake_ha, monkeypatch,
     assert _said(engine) == [f"{look}: left as set, holding until {_until(engine)}"]
     await _still()
     assert _restores(fake_ha) == []
+
+
+@pytest.mark.parametrize("how", ["dashboard", "tablet"])
+async def test_a_change_through_home_assistant_during_the_wait_holds(engine, fake_ha, how):
+    await _ready(engine, fake_ha)
+    await _wall(fake_ha)  # the look's LED goes off: what comes next makes no keypad change, and is never judged
+    await _judged()
+    if how == "dashboard":
+        fake_ha.set("person.sam", "home", user_id="u-sam", friendly_name="Sam")
+        await _hear(fake_ha, call("light", "turn_off", "dash1", user="u-sam", entity_id=PORCH))
+        await _switch(fake_ha, PORCH, "off", ctx("dash1", user="u-sam"))
+        text = "Porch Pendant switched off by Sam from Home Assistant"
+    else:  # a tablet's card presses a keypad scene Cadence has no LED for: only the lights change
+        await _hear(fake_ha, call("scene", "turn_on", "tab1", entity_id="scene.porch_dim"))
+        await _switch(fake_ha, PORCH, "off")
+        text = "Porch Pendant switched off from Home Assistant"
+    await _still()
+    assert _restores(fake_ha) == []
+    assert engine.hold.active and engine.hold.reason == text
+    assert _said(engine) == [f"{text}: left as set, holding until {_until(engine)}", f"{TEXT}: not put back, a hold began"]
+    assert engine.hand_change["text"] == text and engine.hand_change["outcome"] == "hold"
 
 
 # ----------------------------------------------------------------------------- off buttons
@@ -303,17 +430,17 @@ async def test_another_off_button_is_put_back(engine, fake_ha, occupied_only):
 
 # ----------------------------------------------------------------------------- the restore itself
 async def test_restore_is_not_a_hand_change(engine, fake_ha):
-    _grace(engine)
     await _ready(engine, fake_ha)
+    engine.active_leds.clear()  # as after a restart: the active LEDs are rebuilt at the next apply
     await _wall(fake_ha, pressed=EVENING_LED)
     await _until_restored(fake_ha, 1)
     assert len(_restores(fake_ha)) == 1
-    await fake_ha.fire(EVENING_LED, "off")  # the restore: the other scene's LED goes out, the look's comes back
+    await fake_ha.fire(EVENING_LED, "off")  # the restore's press: the other scene's LED goes out, the look's lights
     await _landed(fake_ha)
-    assert engine._hand_task is None and SUNNY_LED in engine.active_leds
+    assert engine._hand_task is None  # the look's LED coming on was expected: not another scene pressed
+    assert SUNNY_LED in engine.active_leds
     await _judged()
-    await asyncio.sleep(0.25)  # past the restore's grace: it landed
-    await _settle()
+    await _still()
     assert not engine.hold.active and len(_restores(fake_ha)) == 1
     assert _said(engine) == [f"{TEXT}: put back"]
 
@@ -328,33 +455,72 @@ async def test_nothing_new_is_sent_while_the_change_is_judged(engine, fake_ha):
     fake_ha.set("sensor.lux", "100")  # the sky clouds over inside the two seconds
     _freeze(engine, NINE + timedelta(seconds=1))
     await engine.tick()
-    assert not [c for c in fake_ha.calls if "scene.day_cloudy" in str(c)]  # as on a chapter that holds
+    assert not [c for c in fake_ha.calls if CLOUDY in str(c)]  # as on a chapter that holds
     assert engine.lamps.running is False
 
 
-# ----------------------------------------------------------------------------- the limit
+async def test_a_restore_waits_for_a_look_being_applied(engine, fake_ha):
+    await _ready(engine, fake_ha)
+    await _wall(fake_ha)
+    await _judged()
+    real = engine.exec.apply_scene
+
+    async def slow(sc, **kw):
+        await asyncio.sleep(STILL * 2)  # a slow Home Assistant while the next chapter's look goes out
+        return await real(sc, **kw)
+
+    engine.exec.apply_scene = slow  # type: ignore[method-assign]
+    _freeze(engine, NINE.replace(hour=11, minute=50))  # Daytime Meal
+
+    async def locked_tick() -> None:
+        async with engine._lock:  # as the engine's loop runs it
+            await engine.tick()
+
+    await locked_tick()  # the wait comes due while the new chapter's look is being applied
+    await _settle()
+    await asyncio.sleep(0.05)
+    assert _restores(fake_ha) == []
+    assert engine.applied["chapter_id"] == "meal_lunch"
+    assert _said(engine) == [f"{TEXT}: not put back, the chapter changed"]
+
+
+async def test_a_restore_that_home_assistant_refuses_is_not_counted(engine, fake_ha):
+    await _ready(engine, fake_ha)
+    fake_ha.failing[("scene", "turn_on")] = "refused"
+    await _wall(fake_ha)
+    await _judged()
+    await _still()
+    assert _said(engine) == [f"{TEXT}: could not be put back"]
+    assert len(engine._restores) == 0 and engine._chapter_restores[1] == 0 and not engine.hold.active
+    assert engine.hand_change is None
+    del fake_ha.failing[("scene", "turn_on")]
+    await _wall(fake_ha, PORCH, pressed=EVENING_LED)  # the next change is judged as usual
+    await _judged()
+    await _still()
+    assert len(_restores(fake_ha)) == 1
+
+
+# ----------------------------------------------------------------------------- the limits
 async def test_gives_up_after_three(engine, fake_ha):
-    _grace(engine)
+    _grace(engine, 0.15)
     await _ready(engine, fake_ha)
     for n in range(1, 4):
         await _wall(fake_ha)
         await _until_restored(fake_ha, n)
         assert len(_restores(fake_ha)) == n
         await _landed(fake_ha)
-        await asyncio.sleep(0.25)  # past the restore's grace: it landed
+        await asyncio.sleep(0.2)  # past the restore's grace: it landed
         assert len(_restores(fake_ha)) == n
     await _wall(fake_ha)  # a fourth time, within ten minutes
     await _judged()
-    reason = f"{TEXT}: keeps being changed, so Cadence has stopped putting it back"
-    assert engine.hold.active and engine.hold.reason == reason
-    assert _said(engine) == [f"{TEXT}: put back"] * 3 + [f"{reason}: holding until {_until(engine)}"]
+    assert engine.hold.active and engine.hold.reason == GAVE_UP
+    assert _said(engine) == [f"{TEXT}: put back"] * 3 + [f"{GAVE_UP}: holding until {_until(engine)}"]
     assert engine.hand_change["outcome"] == "gave_up"
     await _still()
     assert len(_restores(fake_ha)) == 3
 
 
 async def test_the_limit_counts_ten_minutes(engine, fake_ha):
-    _grace(engine)
     await _ready(engine, fake_ha)
     engine._restores.extend([engine.hands.clock() - 700] * 3)  # three restores, longer than ten minutes ago
     await _wall(fake_ha)
@@ -363,18 +529,51 @@ async def test_the_limit_counts_ten_minutes(engine, fake_ha):
     assert not engine.hold.active and len(_restores(fake_ha)) == 1
 
 
+async def test_gives_up_after_ten_in_a_chapter(engine, fake_ha, monkeypatch):
+    # Ten minutes stand for 0.3 s here, and the restores come about 0.25 s apart: never three within "ten minutes",
+    # as when someone dims a light again every five minutes.
+    monkeypatch.setattr(engine_module, "STILL_S", 0.1)
+    monkeypatch.setattr(engine_module, "RESTORES_WITHIN_S", 0.3)
+    _no_slow_fades(engine)
+    _chapter(engine, "daytime_pm", on_hand_change="put_back")
+    await _ready(engine, fake_ha)
+    for n in range(1, 11):
+        await _wall(fake_ha)
+        await _until_restored(fake_ha, n)
+        assert len(_restores(fake_ha)) == n and not engine.hold.active
+        await asyncio.sleep(0.1)
+        await _landed(fake_ha)
+    await _wall(fake_ha)  # the eleventh
+    await _judged()
+    assert engine.hold.active and engine.hold.reason == GAVE_UP
+    assert _said(engine)[-1] == f"{GAVE_UP}: holding until {_until(engine)}"
+    await asyncio.sleep(0.2)
+    assert len(_restores(fake_ha)) == 10
+    # The next chapter starts the count again (and ends the hold).
+    _freeze(engine, NINE.replace(hour=13, minute=20))  # Daytime again, its afternoon chapter
+    await engine.tick()
+    await _settle()
+    assert not engine.hold.active and engine.applied["chapter_id"] == "daytime_pm"
+    await _landed(fake_ha)
+    for k in list(engine.expected_leds):
+        engine.expected_leds[k] = (engine.expected_leds[k][0], time.time() - 1)
+    await _wall(fake_ha)
+    await _until_restored(fake_ha, 12)  # the afternoon chapter's own look, then its restore
+    assert len(_restores(fake_ha)) == 12 and not engine.hold.active
+    assert _said(engine)[-1] == f"{TEXT}: put back"
+
+
 async def test_a_look_that_will_not_land_gives_up(engine, fake_ha):
-    _grace(engine)
+    _grace(engine, 0.1)
     await _ready(engine, fake_ha)
     await _wall(fake_ha)  # and the keypad never lights the look's LED again
-    for _ in range(40):
+    for _ in range(30):
         await asyncio.sleep(0.1)
         if engine.hold.active:
             break
-    reason = f"{TEXT}: keeps being changed, so Cadence has stopped putting it back"
     assert len(_restores(fake_ha)) == 3
-    assert engine.hold.active and engine.hold.reason == reason
-    assert _said(engine) == [f"{TEXT}: put back"] * 3 + [f"{reason}: holding until {_until(engine)}"]
+    assert engine.hold.active and engine.hold.reason == GAVE_UP
+    assert _said(engine) == [f"{TEXT}: put back"] * 3 + [f"{GAVE_UP}: holding until {_until(engine)}"]
 
 
 # ----------------------------------------------------------------------------- when no restore is sent
@@ -429,6 +628,22 @@ async def test_no_restore_when_cadence_no_longer_runs_the_look(engine, fake_ha, 
     assert _said(engine) == [f"{TEXT}: not put back, {words}"]
 
 
+@pytest.mark.parametrize("back", [False, True])
+async def test_no_restore_when_home_assistant_disconnects(engine, fake_ha, back):
+    await _ready(engine, fake_ha)
+    await _wall(fake_ha)
+    await _judged()
+    fake_ha.connected.clear()  # Home Assistant goes away during the wait
+    engine._on_connection(False)
+    if back:  # and comes back before the wait is over: what it did meanwhile is not known
+        fake_ha.connected.set()
+        engine._on_connection(True)
+    await _still()
+    assert _restores(fake_ha) == []
+    words = "Home Assistant reconnected" if back else "Home Assistant is not connected"
+    assert _said(engine) == [f"{TEXT}: not put back, {words}"]
+
+
 @pytest.mark.parametrize("how", ["tablet", "begun and ended"])
 async def test_no_restore_when_a_hold_began_meanwhile(engine, fake_ha, how):
     await _ready(engine, fake_ha)
@@ -448,6 +663,7 @@ async def test_no_restore_when_a_hold_began_meanwhile(engine, fake_ha, how):
 
 
 async def test_dry_run_logs_the_restore(engine, fake_ha):
+    _grace(engine, 0.1)
     await _ready(engine, fake_ha)
     s = engine.settings()
     s.dry_run = True
@@ -456,9 +672,15 @@ async def test_dry_run_logs_the_restore(engine, fake_ha):
     await _judged()
     await _still()
     assert fake_ha.calls == []
-    logged = [e["message"] for e in engine.store.recent_log()]
-    assert any(m.startswith("DRY RUN — would call scene.turn_on") and SUNNY in m for m in logged)
+
+    def would() -> list[str]:
+        lines = [e["message"] for e in engine.store.recent_log()]
+        return [m for m in lines if m.startswith("DRY RUN — would call scene.turn_on") and SUNNY in m]
+
+    assert len(would()) == 1
     assert _said(engine) == [f"{TEXT}: put back"]
+    await _still()  # past the grace: a dry run lights no LED, and that is not a restore that did not land
+    assert len(would()) == 1 and not engine.hold.active
 
 
 async def test_restart_drops_a_pending_restore(engine, fake_ha, store, tmp_path):
@@ -484,7 +706,6 @@ async def test_two_storylines_do_not_share_a_wait(engine, store, fake_ha, tmp_pa
     ext.store.put(KIND_TEMPLATE, "x_day", t)
     yard, yard_led = "light.yard", "switch.led_x_night"
     fake_ha.set(yard, "on", brightness=200, friendly_name="Yard")
-    fake_ha.lutron_scenes = {SUNNY: [HALL, PORCH], "scene.x_night": [yard]}
     await _ready(engine, fake_ha)
     fake_ha.lutron_scenes["scene.x_night"] = [yard]  # (`_look_up` set the building's scenes afresh)
     _freeze(ext, NINE)
@@ -495,15 +716,21 @@ async def test_two_storylines_do_not_share_a_wait(engine, store, fake_ha, tmp_pa
         ext.expected_leds[k] = (ext.expected_leds[k][0], time.time() - 1)
     fake_ha.calls.clear()
     await _wall(fake_ha)  # the building's lights at a wall
-    await asyncio.sleep(0.1)
+    await asyncio.sleep(0.05)
     await fake_ha.fire(yard, "off", friendly_name="Yard")  # and, a moment later, the yard's
     await fake_ha.fire(yard_led, "off")
     await _judged()
     assert engine._put_back_task is not None and ext._put_back_task is not None
     assert engine._put_back_task is not ext._put_back_task
     await _still()
-    await asyncio.sleep(0.15)
+    await asyncio.sleep(0.1)
     turned = [c[2]["entity_id"] for c in fake_ha.calls if c[:2] == ("scene", "turn_on")]
     assert sorted(turned) == ["scene.day_sunny", "scene.x_night"]  # each storyline put back its own look, once
     assert engine.hand_change["outcome"] == "put_back" and engine.hand_change["text"] == TEXT
     assert ext.hand_change["outcome"] == "put_back" and ext.hand_change["text"] == "Yard switched off at a wall control"
+    for task in list(ext._put_back_tasks):
+        task.cancel()
+
+
+def test_the_constants():
+    assert (engine_module.RESTORES, engine_module.RESTORES_WITHIN_S, engine_module.RESTORES_PER_CHAPTER) == (3, 600, 10)

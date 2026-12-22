@@ -227,7 +227,52 @@ class HandWatch:
                 if c.context_id:
                     contexts.add(c.context_id)
         changed = [(e, _kind(first[e].old, last[e].new)) for e in sorted(first, key=lambda e: first[e].at)]
-        # The latest call that reached the change and was not Cadence applying a look.
+        cause = self._cause(at, set(first), contexts, lutron, expand)
+        if cause is None:
+            if changed or pressed:
+                return HandChange(lights=changed, scene=pressed, source="wall", by=None, known=True)
+            return unknown
+        source, by = self._who(cause, user_name)
+        return HandChange(lights=changed, scene=pressed, source=source, by=by, known=True)
+
+    def through_ha_since(
+        self,
+        lights: Iterable[str] | None,
+        since: float,
+        *,
+        lutron: Callable[[str], bool],
+        expand: Callable[[dict], set[str]],
+        user_name: Callable[[str], str | None],
+    ) -> HandChange | None:
+        """A change to any of `lights` after `since` that came through Home Assistant, by the rules of `judge`: a call in
+        the `BEFORE_S` before it, not Cadence applying a look, that reached it. The first such call, as a `HandChange`
+        with the lights it changed; None when every change of theirs kept is a wall control's (or none is kept)."""
+        look = set(lights or [])
+        found: _Call | None = None
+        seen: dict[str, list[_Change]] = {}
+        for c in self._changes:
+            if c.entity_id not in look or c.at <= since:
+                continue
+            cause = self._cause(c.at, {c.entity_id}, {c.context_id} if c.context_id else set(), lutron, expand)
+            if cause is None or (found is not None and cause is not found):
+                continue
+            found = cause
+            seen.setdefault(c.entity_id, []).append(c)
+        if found is None:
+            return None
+        source, by = self._who(found, user_name)
+        changed = [(e, _kind(cs[0].old, cs[-1].new)) for e, cs in seen.items()]
+        return HandChange(lights=changed, scene=None, source=source, by=by, known=True)
+
+    def blind_since(self, since: float) -> bool:
+        """Whether Home Assistant was (re)connected after `since`: what it did in between is not known."""
+        return self._connected_at is not None and self._connected_at > since
+
+    def _cause(
+        self, at: float, changed: set[str], contexts: set[str], lutron: Callable[[str], bool], expand: Callable[[dict], set[str]]
+    ) -> _Call | None:
+        """The latest call heard in the `BEFORE_S` up to `at` that reached the change (the lights `changed`, carrying
+        `contexts`) and was not Cadence applying a look."""
         cause: _Call | None = None
         for c in self._calls:
             if not at - BEFORE_S <= c.at <= at:
@@ -235,14 +280,9 @@ class HandWatch:
             own = self._own.get(c.id) if c.id else None
             if own is not None and not own[1]:
                 continue
-            if self._reaches(c, set(first), contexts, lutron, expand):
+            if self._reaches(c, changed, contexts, lutron, expand):
                 cause = c
-        if cause is None:
-            if changed or pressed:
-                return HandChange(lights=changed, scene=pressed, source="wall", by=None, known=True)
-            return unknown
-        source, by = self._who(cause, user_name)
-        return HandChange(lights=changed, scene=pressed, source=source, by=by, known=True)
+        return cause
 
     @staticmethod
     def _reaches(c: _Call, changed: set[str], contexts: set[str], lutron: Callable[[str], bool], expand: Callable[[dict], set[str]]) -> bool:

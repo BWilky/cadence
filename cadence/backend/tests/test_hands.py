@@ -398,6 +398,53 @@ def test_a_light_change_that_is_not_one():
     assert judge(w, [HALL], 1100.5).lights == [(HALL, "off")]
 
 
+def since(w: HandWatch, lights, at: float) -> HandChange | None:
+    return w.through_ha_since(lights, at, lutron=lambda e: e in LUTRON, expand=expand, user_name=USERS.get)
+
+
+def test_through_home_assistant_since():
+    w, clock = watch()
+    change(w, clock, 1100.0, HALL, "on", "off")  # the wall change a wait began with
+    assert since(w, [HALL, PORCH], 1100.0) is None  # nothing after it
+    change(w, clock, 1101.0, HALL, "off", "on")  # more at the wall
+    assert since(w, [HALL, PORCH], 1100.0) is None
+    clock.t = 1102.0
+    w.note_own("look1", False)  # Cadence applying a look: not through Home Assistant by anyone
+    w.note_call(call("scene", "turn_on", "look1", entity_id=ALL_OFF))
+    change(w, clock, 1102.2, PORCH, "on", "off", cid="look1")
+    assert since(w, [HALL, PORCH], 1100.0) is None
+    clock.t = 1103.0
+    w.note_call(call("light", "turn_off", "d1", user="u-sam", entity_id=PORCH))  # Sam, on a dashboard
+    change(w, clock, 1103.1, PORCH, "off", "on", cid="d1")
+    change(w, clock, 1103.3, DESK, "on", "off", cid="d1")  # not a look light
+    got = since(w, [HALL, PORCH], 1100.0)
+    assert got is not None and got.through_ha and got.by == "Sam" and got.source == "user"
+    assert got.lights == [(PORCH, "on")]
+    assert since(w, [HALL, PORCH], 1103.1) is None  # only what came after
+    assert since(w, None, 1100.0) is None  # the look's lights not known: nothing to tell
+
+
+def test_a_tablets_scene_press_since():
+    w, clock = watch()
+    clock.t = 1103.0
+    w.note_call(call("scene", "turn_on", "t1", entity_id=ALL_OFF))  # a Lutron scene: its lights carry no context
+    change(w, clock, 1103.5, PORCH, "on", "off")
+    got = since(w, [HALL, PORCH], 1100.0)
+    assert got is not None and got.through_ha and got.by is None
+    assert since(w, [HALL, PORCH], 1100.0) == since(w, [HALL, PORCH], 1100.0)
+    clock.t = 1110.0
+    change(w, clock, 1110.0, HALL, "on", "off")  # long after the press: a wall change
+    assert since(w, [HALL], 1100.0) is None
+
+
+def test_blind_since():
+    w, clock = watch()
+    assert not w.blind_since(1050.0)
+    clock.t = 1200.0
+    w.connected()
+    assert w.blind_since(1100.0) and not w.blind_since(1200.0)
+
+
 # ---------------------------------------------------------------------------------------------- fed by the engine
 def _configure(engine) -> None:
     s = engine.settings()
