@@ -14,12 +14,14 @@ import pytest
 
 from cadence.chapters import KIND_CHAPTER
 from cadence.engine import hands, lamp_runner
-from cadence.engine.engine import KIND_PLAN, KIND_TEMPLATE, Engine
+from cadence.engine.engine import KIND_PLAN, KIND_SCENE, KIND_TEMPLATE, Engine
 from cadence.engine.lamp_runner import LampRunner
 from cadence.engine.lamps import LampTarget
 from cadence.models import (
+    CadenceScene,
     ChapterDef,
     ChapterHold,
+    ChapterOverride,
     ChapterStart,
     DayPlan,
     LampColour,
@@ -907,13 +909,131 @@ async def test_the_default_takes_over_over_its_own_fade(engine, fake_ha, monkeyp
         return real(self, targets, seconds, night)
 
     monkeypatch.setattr(LampRunner, "apply", apply)
+    now = [time.time()]
+    engine.lamps.clock = lambda: now[0]  # the fade runs on the clock the test moves
     await _tick(engine, at(19, 0))
     await engine.lamps.settle()
     assert fake_ha.state("switch.d") == "on"
     handed.clear()
+    start, before = now[0], len(_to(fake_ha, "switch.d"))
     await _tick(engine, at(23, 5))
     assert handed == [({"light.a": OFF, "light.b": OFF, "light.c": OFF, "switch.d": OFF}, 120.0)]
-    assert engine.lamps.look_under_way and fake_ha.state("switch.d") == "on"  # (it switches at the fade's end)
+    assert engine.lamps.look_under_way
+    for t, lo, hi in ((start + 60, 51, 51), (start + 119, 1, 50)):  # half way down the line (20 %), then a second before it lands
+        now[0] = t
+        await engine.lamps.step(t)
+        await engine.lamps.settle()
+        assert lo <= fake_ha.attr("light.b", "brightness") <= hi
+        assert fake_ha.state("switch.d") == "on" and not _to(fake_ha, "switch.d")[before:]  # not before the landing
+    now[0] = start + 120
+    await engine.lamps.step(now[0])
+    await engine.lamps.settle()
+    assert fake_ha.state("light.b") == "off" and fake_ha.state("switch.d") == "off"
+    assert [c[1] for c in _to(fake_ha, "switch.d")[before:]] == ["turn_off"]  # once, as the fade lands
+    assert not engine.lamps.look_under_way
+
+
+# ------------------------------------------------------------------------------- lamps beneath: which day decides
+
+
+def _carried(engine, fake_ha, *, yday: str, today: str) -> None:
+    """The day (D) runs "standard_day", whose Evening (18:00) has light.a at 40 %; the next day runs "other", whose
+    Morning is at 07:00. `yday` and `today` say what each template gives the lamps a look does not name; the one that
+    says "default" picks Night (light.b at 20 %)."""
+    _grounds(engine, fake_ha)
+    _lamps(engine, "evening", "day_sunny", {"light.a": 40})
+    _lamps(engine, "night", "day_cloudy", {"light.b": 20})
+    _def(engine)
+    pick = {"default": "night", "leave": None}
+    _tmpl(engine, _ch("evening", clock("18:00"), "day_sunny"), default=pick[yday], unnamed_lamps=yday)
+    _tmpl(engine, _ch("morning", clock("07:00"), "evening_dark"), tid="other", name="Other", default=pick[today], unnamed_lamps=today)
+    _plan(engine, TOMORROW, template_id="other")
+
+
+@pytest.mark.usefixtures("quick_checks")
+async def test_a_carried_chapter_from_a_day_that_leaves_them_sends_no_zeros(engine, fake_ha):
+    """Yesterday's Evening, carried into a day whose template takes the default, is yesterday's template's chapter: its
+    lamps are as that template says, so the lamps its look does not name are left."""
+    _carried(engine, fake_ha, yday="leave", today="default")
+    await _tick(engine, at(1, 0, day=23))
+    await engine.lamps.settle()
+    assert _chapter(engine) == "evening" and engine.last_status.carry_over.chapter_id == "evening"
+    assert engine.last_status.beneath["id"] == "night"  # (today's template does pick a default)
+    assert engine.lamps.targets == {"light.a": _at(40)}
+    assert not _to(fake_ha, "light.b") and not _to(fake_ha, "light.c") and not _to(fake_ha, "switch.d")
+
+
+@pytest.mark.usefixtures("quick_checks")
+async def test_a_carried_chapter_from_a_day_that_takes_the_default_is_laid_over_it(engine, fake_ha):
+    """The reverse: Evening's template takes the default, the next day's leaves them. Carried over, Evening's look is
+    laid over its own template's default."""
+    _carried(engine, fake_ha, yday="default", today="leave")
+    await _tick(engine, at(1, 0, day=23))
+    await engine.lamps.settle()
+    assert _chapter(engine) == "evening" and engine.last_status.carry_over.chapter_id == "evening"
+    assert engine.lamps.targets == {"light.a": _at(40), "light.b": _at(20), "light.c": OFF, "switch.d": OFF}
+    assert _scene_calls(fake_ha.calls) == [SUNNY]
+
+
+@pytest.mark.usefixtures("quick_checks")
+@pytest.mark.parametrize("unnamed", ["default", None])
+async def test_a_day_with_its_own_chapters_says_for_itself(engine, fake_ha, unnamed):
+    """A day with its own chapters keeps its own say on the lamps, whatever its template says: "default" (with a pick)
+    lays its chapters' looks over the default; none (as a day detached before this release has) leaves them."""
+    _grounds(engine, fake_ha)
+    _lamps(engine, "evening", "day_sunny", {"light.a": 40})
+    _lamps(engine, "night", "day_cloudy", {"light.b": 20})
+    _def(engine)
+    template_says = "leave" if unnamed == "default" else "default"  # the template says the other thing
+    _tmpl(engine, _ch("evening", clock("18:00"), "day_cloudy"), default="night", unnamed_lamps=template_says)
+    _plan(engine, D, chapters=[_ch("evening", clock("18:00"), "day_sunny")], default_chapter="night", unnamed_lamps=unnamed)
+    await _tick(engine, at(19, 0))
+    await engine.lamps.settle()
+    assert _chapter(engine) == "evening" and engine.applied["scenes"] == ["day_sunny"]  # (the day's own chapter)
+    if unnamed == "default":
+        assert engine.lamps.targets == {"light.a": _at(40), "light.b": _at(20), "light.c": OFF, "switch.d": OFF}
+    else:
+        assert engine.lamps.targets == {"light.a": _at(40)}
+        assert not _to(fake_ha, "light.b") and not _to(fake_ha, "switch.d")
+
+
+@pytest.mark.usefixtures("quick_checks")
+async def test_the_away_template_says_on_away_lights(engine, fake_ha):
+    """On away lights the Away template's chapters run, and it is the Away template that says: it takes the default (its
+    own, Away glow), while the day's template leaves them."""
+    _grounds(engine, fake_ha)
+    _away_setup(engine, fake_ha)
+    _lamps(engine, "away_up", "away_day", {"light.a": 40})
+    _lamps(engine, "glow", "away_night", {"light.b": 20})
+    away = engine.store.get(KIND_TEMPLATE, "away")
+    away["default_chapter"], away["unnamed_lamps"] = "away_glow", "default"
+    engine.store.put(KIND_TEMPLATE, "away", away)
+    _def(engine, "away_glow", "Away glow", "away_night")
+    await engine.tick()
+    await engine.lamps.settle()
+    assert engine.last_status.away["state"] == "away" and engine.applied["chapter_id"] == "away_day"
+    assert engine.lamps.targets == {"light.a": _at(40), "light.b": _at(20), "light.c": OFF, "switch.d": OFF}
+    assert AWAY_NIGHT not in fake_ha.calls  # the default's keypad scene: not pressed
+
+
+@pytest.mark.usefixtures("quick_checks")
+async def test_a_look_forced_for_the_day_is_the_chapters_alone(engine, fake_ha):
+    """The day forces Evening's "dim" look. The default beneath it has a look with that key too, but its look is chosen
+    as its own: the day's forced look is the chapter's, not the default's."""
+    _grounds(engine, fake_ha)
+    engine.store.put(KIND_SCENE, "lamps_dim", CadenceScene(id="lamps_dim", name="Lamps dim").model_dump())
+    _lamps(engine, "evening", "day_sunny", {"light.a": 40})
+    _lamps(engine, "evening_dim", "evening_dark", {"light.a": 10})
+    _lamps(engine, "night", "day_cloudy", {"light.b": 20})
+    _lamps(engine, "night_dim", "lamps_dim", {"light.b": 5})
+    _def(engine, variants=[Variant(key="dim", label="Dim", scene_ids=["lamps_dim"]), Variant(key="on", label="On", scene_ids=["day_cloudy"])])
+    looks = [Variant(key="on", label="On", scene_ids=["day_sunny"]), Variant(key="dim", label="Dim", scene_ids=["evening_dark"])]
+    _tmpl(engine, _ch("evening", clock("18:00"), variants=looks), unnamed_lamps="default")
+    _plan(engine, D, chapter_overrides=[ChapterOverride(chapter_id="evening", variant_key="dim")])
+    calls = await _tick(engine, at(19, 0))
+    await engine.lamps.settle()
+    assert engine.last_status.variant["key"] == "dim" and _scene_calls(calls) == [EVENING]  # the chapter's forced look
+    assert engine.lamps.targets == {"light.a": _at(10), "light.b": _at(20), "light.c": OFF, "switch.d": OFF}  # its own "on"
 
 
 # ------------------------------------------------------------------------------- lamps beneath: no default, as before

@@ -681,6 +681,20 @@ Most entries are one of a few mistakes. Check a new feature against each.
   `::test_the_look_beneath_is_chosen_with_the_chapters_context_at_its_apply`,
   `::test_a_left_lamp_is_not_sent_to_by_a_look_laid_over_the_default`, `::test_a_missing_default_never_switches_lamps_off`.
 
+### Which day says what the lamps beneath get
+- **Scenario:** yesterday's last chapter is carried into a day whose template says the other thing; a day has chapters
+  of its own; the building is on away lights; the day forces a chapter's look.
+- **Catch:** reading today's template would lay a carried chapter's look over a default its own template never picked
+  (or leave lamps its template switches off); the day's template would speak for a day with its own chapters or for the
+  Away template; the day's forced look could pick the default's look of the same key.
+- **Rule now:** the day the chapter is of decides (`_day_pick(src_day)`): yesterday's template for a chapter carried
+  over, the Away template on away lights, the day's own setting for a day with its own chapters (none: they are left).
+  The day's forced look is the chapter's alone; the default's look is chosen as its own.
+- **Guarded by:** `tests/test_default_chapter.py::test_a_carried_chapter_from_a_day_that_leaves_them_sends_no_zeros`,
+  `::test_a_carried_chapter_from_a_day_that_takes_the_default_is_laid_over_it`,
+  `::test_a_day_with_its_own_chapters_says_for_itself`, `::test_the_away_template_says_on_away_lights`,
+  `::test_a_look_forced_for_the_day_is_the_chapters_alone`.
+
 ## Known and accepted
 
 - A parentless, userless call on a light Cadence is fading, from something that is neither an automation nor a
@@ -703,3 +717,5 @@ Most entries are one of a few mistakes. Check a new feature against each.
   one. The look that is on is that same default's.
 - The first tick after a start ends no lamp night: a change to or from the default made while Cadence was stopped
   leaves the lamps left alone as they are, until the next change the schedule makes.
+- A lamp added to a lamp group while a look is on, the default's among them, is sent nothing until the next look is
+  applied: the look's targets, the default's "every other lamp off" included, are worked out when the look is applied.
