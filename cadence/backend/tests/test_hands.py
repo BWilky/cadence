@@ -133,6 +133,53 @@ def test_a_scene_pressed_through_home_assistant():
     assert judge(w, [HALL], 1101.0).source == "wall"
 
 
+def test_a_call_to_every_light():
+    # The literal "all" reaches every light, whatever the domain that can change one.
+    for domain in ("light", "homeassistant", "switch"):
+        w, clock = watch()
+        w.note_call(call(domain, "turn_off", f"all-{domain}", entity_id="all"))
+        change(w, clock, 1100.5, DESK, "on", "off")
+        got = judge(w, [DESK], 1101.0, lutron=set())
+        assert (got.source, got.known, got.lights) == ("home_assistant", True, [(DESK, "off")]), domain
+    # A light or homeassistant call with no target at all reaches every light too.
+    for domain in ("light", "homeassistant"):
+        w, clock = watch()
+        w.note_call(call(domain, "turn_off", f"none-{domain}", user="u-sam"))
+        change(w, clock, 1100.5, DESK, "on", "off")
+        assert (judge(w, [DESK], 1101.0, lutron=set()).source, judge(w, [DESK], 1101.0, lutron=set()).by) == ("user", "Sam")
+    # (A scene call with no target still reaches nothing: test_a_scene_pressed_through_home_assistant.)
+
+
+def test_a_lutron_scene_fade_call_reaches_the_change():
+    # Someone's fade through the integration names its scene in its data, not as a target.
+    w, clock = watch()
+    w.note_call(call("lutron_scene_fade", "fade_to_scene", "f1", user="u-sam", scene=ALL_OFF, duration=60))
+    change(w, clock, 1100.5, HALL, "on", "off")
+    got = judge(w, [HALL], 1101.0, lutron=set())
+    assert (got.source, got.by) == ("user", "Sam")
+    # Cadence's own, applying a look: not a cause.
+    w, clock = watch()
+    w.note_call(call("lutron_scene_fade", "fade_to_scene", "f2", scene=ALL_OFF, duration=60))
+    w.note_own("f2", False)
+    change(w, clock, 1100.5, HALL, "on", "off")
+    assert judge(w, [HALL], 1101.0, lutron=set()).source == "wall"
+
+
+def test_a_looks_switches_are_watched():
+    fan = "switch.hall_fan"
+    w, clock = watch()
+    change(w, clock, 1100.0, fan, "on", "off")  # not watched: not kept
+    assert w.last_change([fan]) is None
+    w.watch({fan, HALL})
+    change(w, clock, 1100.1, "switch.other", "on", "off")
+    change(w, clock, 1100.2, fan, "off", "on")
+    assert w.last_change(["switch.other"]) is None and w.last_change([fan]) == 1100.2
+    assert judge(w, [fan, HALL], 1100.5).lights == [(fan, "on")]
+    w.watch(set())  # another look: its switches only
+    change(w, clock, 1100.3, fan, "on", "off")
+    assert w.last_change([fan]) == 1100.2
+
+
 def test_an_area_call():
     w, clock = watch()
     w.note_call(call("light", "turn_on", "c7", area_id=["hall"]))

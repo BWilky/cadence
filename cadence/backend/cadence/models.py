@@ -876,3 +876,5 @@ class EngineStatus(BaseModel):
     events_dropped: int = 0  # how many older events the journal's cap removed today
     tomorrow: dict | None = None
     transition: dict | None = None
+    # The latest change by hand Cadence judged: {at (ISO), text, outcome: "hold" | "carry_on" | "put_back" | "gave_up"}.
+    hand_change: dict | None = None

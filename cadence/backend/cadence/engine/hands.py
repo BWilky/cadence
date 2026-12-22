@@ -24,7 +24,10 @@ BLIND_S = 10  # after a start or a reconnect Cadence cannot tell
 MAX_KEPT = 5000  # of each kind, however busy Home Assistant is inside KEEP_S
 
 HAND_EVENTS = ("call_service", "automation_triggered", "script_started")  # the bus events the watch is fed
-REACH_DOMAINS = frozenset({"light", "scene", "switch", "button", "homeassistant"})  # calls in these can change a light
+# Calls in these can change a light. A call in the Lutron Scene Fade integration's names its scene in its data, not as a
+# target: any that is not Cadence applying a look reaches the change.
+REACH_DOMAINS = frozenset({"light", "scene", "switch", "button", "homeassistant", "lutron_scene_fade"})
+EVERY_LIGHT_DOMAINS = frozenset({"light", "homeassistant"})  # a call in these with no target at all reaches every light
 TARGET_KEYS = ("entity_id", "area_id", "device_id", "label_id")
 _UNREAD = (None, "unknown", "unavailable")
 
@@ -63,7 +66,12 @@ class HandChange:
             return f"{_joined(names)} {verb} {self._from('at a wall control')}"
         if self.scene:
             return f"The scene {name_of(self.scene)} was pressed {self._from('at a wall keypad')}"
-        return "The lights were changed by hand"
+        return look_changed([])
+
+
+def look_changed(scenes: list[str]) -> str:
+    """The words for a change whose lights are not known: the look's scenes by name, when it has any."""
+    return f"The lights of {_joined(scenes)} were changed by hand" if scenes else "The lights were changed by hand"
 
 
 def _joined(names: list[str]) -> str:
@@ -117,6 +125,7 @@ class HandWatch:
         self._starts: deque[_Start] = deque(maxlen=MAX_KEPT)
         self._changes: deque[_Change] = deque(maxlen=MAX_KEPT)
         self._own: dict[str, tuple[float, bool]] = {}  # context id of a call Cadence made -> (when, deliberate)
+        self._switches: frozenset[str] = frozenset()  # the switched loads of the look that is on, noted like lights
 
     # ------------------------------------------------------------------ fed
     def connected(self) -> None:
@@ -151,9 +160,16 @@ class HandWatch:
         kind: Literal["automation", "script"] = "automation" if event.get("event_type") == "automation_triggered" else "script"
         self._starts.append(_Start(now, kind, data.get("name") or data.get("entity_id"), _context(event).get("id")))
 
+    def watch(self, entities: Iterable[str]) -> None:
+        """The lights of the look that is on: its `switch.` entities (a keypad scene can set switched loads) are noted
+        from now on like lights. Each call replaces the last."""
+        self._switches = frozenset(e for e in entities if e.startswith("switch."))
+
     def note_state(self, entity_id: str, old: dict | None, new: dict | None) -> None:
-        """A light's state change. Kept when it went on or off, or its level moved while on; not when it went to or came
-        back from being unreachable."""
+        """A light's state change, or a watched switch's. Kept when it went on or off, or its level moved while on; not
+        when it went to or came back from being unreachable."""
+        if entity_id.startswith("switch.") and entity_id not in self._switches:
+            return
         now = self._drop_old()
         was, is_ = (old or {}).get("state"), (new or {}).get("state")
         if was in _UNREAD or is_ in _UNREAD:
@@ -230,8 +246,15 @@ class HandWatch:
     def _reaches(c: _Call, changed: set[str], contexts: set[str], lutron: Callable[[str], bool], expand: Callable[[dict], set[str]]) -> bool:
         if c.id and c.id in contexts:
             return True  # a changed light carries the call's context: the call changed it
-        if c.domain not in REACH_DOMAINS or not c.target:
+        if c.domain not in REACH_DOMAINS:
             return False
+        if c.domain == "lutron_scene_fade":
+            return True  # the Lutron system's own fades, named by their scene in the call's data
+        if not c.target:
+            return c.domain in EVERY_LIGHT_DOMAINS  # no target at all: every light
+        named = c.target.get("entity_id")
+        if named == "all" or (isinstance(named, list) and "all" in named):
+            return True  # every entity: every light, and everything of the Lutron system
         reached = expand(c.target)
         return bool(reached & changed) or any(lutron(e) for e in reached)
 

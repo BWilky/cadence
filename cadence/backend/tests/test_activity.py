@@ -129,7 +129,7 @@ async def test_hand_change_holds_and_resume_releases(engine, fake_ha):
     await engine.tick()
     assert kinds(engine)[-1] == ("hold", "hold")
     e = engine.last_status.events[-1]
-    assert "led_day_sunny" in e["reason"] and e["until"] == engine.last_status.next_chapter["at"]
+    assert e["reason"] == "The lights of Daytime — Sunny were changed by hand" and e["until"] == engine.last_status.next_chapter["at"]
     assert await engine.handle_command({"command": "resume"})
     await engine.tick()
     assert kinds(engine)[-1] == ("hold_released", "lit")

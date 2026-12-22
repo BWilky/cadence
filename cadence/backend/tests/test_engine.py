@@ -87,7 +87,7 @@ async def test_manual_led_change_starts_hold_until_next_chapter(engine, fake_ha)
         engine.expected_leds[k] = (engine.expected_leds[k][0], time.time() - 1)
     await fake_ha.fire("switch.led_evening", "on")
     assert engine.hold.active
-    assert "led_evening" in engine.hold.reason
+    assert engine.hold.reason == "The lights of Daytime — Sunny were changed by hand"
     # While held, a sky change must not re-apply.
     n = len(fake_ha.calls)
     fake_ha.set("sensor.lux", "50")

@@ -55,9 +55,10 @@ from ..models import (
 )
 from ..store import Store
 from ..storylines import KIND_STORYLINE, MAIN, StorylineStore, scoped, storyline_ids
+from . import hands
 from .actions import LAND_MARGIN_S, LUTRON_FADE, LUTRON_FADE_FINISHED, LUTRON_FADE_RELEASED, MIN_LUTRON_FADE_S, Executor
 from .ha_scenes import HASceneSync, was_activated
-from .hands import HAND_EVENTS, TARGET_KEYS, HandWatch
+from .hands import HAND_EVENTS, TARGET_KEYS, HandChange, HandWatch, look_changed
 from .journal import REPEAT_SECONDS, Journal
 from .lamp_runner import LampRunner
 from .lamps import LampCaps, LampTarget, caps_of, diff, grab, read_level, resolve
@@ -114,6 +115,15 @@ def _same_chapter(seen: Any, running: list | None) -> bool:
     return seen == running
 
 
+def _strings(value: Any) -> set[str]:
+    """A target's value as the strings it names: one string, or the strings of a list. Anything else names nothing."""
+    if isinstance(value, str):
+        return {value}
+    if isinstance(value, (list, tuple, set, frozenset)):
+        return {v for v in value if isinstance(v, str)}
+    return set()
+
+
 def _named_storyline(data: dict) -> str:
     """The storyline a `cadence_command` is for: its `storyline` field, `main` when that is missing or empty."""
     return str(data.get("storyline") or "").strip() or MAIN
@@ -166,6 +176,16 @@ class Engine:
         self._devices: dict[str, str | None] = {}
         self._registry_failed = False  # said in Activity, once until a read works
         self._registry_tasks: set[asyncio.Task] = set()
+        # The lights and switched loads of the keypad scenes of the look that is on, asked of the Lutron Scene Fade
+        # integration in a spawned task whenever a look is applied: None until answered, or when they cannot be asked
+        # for. `_look_asked` counts the asks, so an answer for a look no longer on is dropped.
+        self._look_lights: set[str] | None = None
+        self._look_asked = 0
+        self._look_tasks: set[asyncio.Task] = set()
+        # A change by hand being judged: the one task that waits and judges, and what it is waiting with (see
+        # `_hand_changed`). One at a time: a second LED change of the same press adds to it.
+        self._hand_task: asyncio.Task | None = None
+        self._hand_pending: dict | None = None
         # The lamps of the look: bursts, checks and lamps changed by hand. Every change to what it keeps is saved.
         # What it sends is logged as the executor's actions are.
         self.lamps = LampRunner(
@@ -202,6 +222,8 @@ class Engine:
         self._restore_place(rt.get("place"))
         self.applied: dict | None = rt.get("applied")  # {date, chapter_id, variant_key, at}
         self.hold = ManualHold(**rt.get("hold", {})) if rt.get("hold") else ManualHold()
+        # The latest change by hand Cadence judged: {at, text, outcome}, for the Now page.
+        self.hand_change: dict | None = rt.get("hand") if isinstance(rt.get("hand"), dict) else None
         self.auto_override: str = rt.get("auto_override", "none")
         self.auto_override_date: str | None = rt.get("auto_override_date")
         self.triggered: dict[str, str] = rt.get("triggered", {})  # "date|chapter_id" -> ISO start
@@ -289,6 +311,11 @@ class Engine:
         for task in mirroring:
             task.cancel()  # the reconcile at the next start-up catches up
         await asyncio.gather(*mirroring, return_exceptions=True)
+        # A change by hand still being judged keeps the hold it began, with its first reason.
+        judging = [t for t in (self._hand_task, *self._look_tasks) if t is not None and t.get_loop() is asyncio.get_running_loop()]
+        for task in judging:
+            task.cancel()
+        await asyncio.gather(*judging, return_exceptions=True)
         if self._task:
             self._task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
@@ -319,6 +346,7 @@ class Engine:
             {
                 "applied": self.applied,
                 "hold": self.hold.model_dump(),
+                "hand": self.hand_change,
                 "auto_override": self.auto_override,
                 "auto_override_date": self.auto_override_date,
                 "triggered": self.triggered,
@@ -800,6 +828,8 @@ class Engine:
         try:
             entities = await self.ha.command("config/entity_registry/list")
             devices = await self.ha.command("config/device_registry/list")
+            if not isinstance(entities, list) or not isinstance(devices, list):  # not the lists: as good as not read
+                raise ValueError("Home Assistant did not answer with its lists")
             registry = {e["entity_id"]: e for e in entities or [] if isinstance(e, dict) and e.get("entity_id")}
             areas = {d["id"]: d.get("area_id") for d in devices or [] if isinstance(d, dict) and d.get("id")}
         except Exception as exc:  # noqa: BLE001 — without them a change is judged on the entities a call names
@@ -829,16 +859,20 @@ class Engine:
 
     def _expand_target(self, target: dict) -> set[str]:
         """The entities a call's target reaches: those it names, and those of the areas, devices and labels it names. An
-        entity is in an area when it is set there, or when it has no area of its own and its device is there."""
-        named = {key: {v for v in ([val] if isinstance(val, str) else val or []) if isinstance(v, str)} for key, val in target.items()}
+        entity is in an area when it is set there, or when it has no area of its own and its device is there. What it
+        cannot read (a number, a nested list, a registry entry of another shape) is passed over: it never raises."""
+        named = {key: _strings(val) for key, val in target.items()} if isinstance(target, dict) else {}
         out = set(named.get("entity_id", set()))
         areas, devices, labels = (named.get(k, set()) for k in TARGET_KEYS[1:])
         if not self._registry or not (areas or devices or labels):
             return out
         for eid, entry in self._registry.items():
             device = entry.get("device_id")
-            area = entry.get("area_id") or self._devices.get(device or "")
-            if (area and area in areas) or (device and device in devices) or labels & set(entry.get("labels") or []):
+            device = device if isinstance(device, str) else None
+            area = entry.get("area_id")
+            area = area if isinstance(area, str) and area else self._devices.get(device or "")
+            area = area if isinstance(area, str) else None
+            if (area and area in areas) or (device and device in devices) or labels & _strings(entry.get("labels")):
                 out.add(eid)
         return out
 
@@ -852,7 +886,7 @@ class Engine:
         return None
 
     async def _on_state(self, entity_id: str, old: dict | None, new: dict | None) -> None:
-        if entity_id.startswith("light."):
+        if entity_id.startswith(("light.", "switch.")):  # (the watch keeps only the switches of the look that is on)
             try:
                 self.hands.note_state(entity_id, old, new)
             except Exception:  # noqa: BLE001 — the watch must never stop the rest of a state change
@@ -999,12 +1033,143 @@ class Engine:
             return  # an empty or emptying building: keypad LEDs follow the lights going off, nobody pressed anything
         if self.away and self.away.state == "returning":
             return  # the lights are on their way back to the away look, and keypad LEDs follow them
-        if entity_id in self.active_leds and ns == "off":
-            self._by_hand()
-            self._begin_hold(f"{entity_id} turned off by hand")
-        elif entity_id not in self.active_leds and ns == "on":
-            self._by_hand()
-            self._begin_hold(f"{entity_id} activated by hand")
+        if (entity_id in self.active_leds and ns == "off") or (entity_id not in self.active_leds and ns == "on"):
+            self._hand_changed(entity_id, ns)
+
+    def _hand_changed(self, led: str, state: str) -> None:
+        """Someone changed the lights: the look's LED went off, or another scene's came on. On a chapter that holds,
+        the hold begins here and now, as it always has, with a reason that names the look; which lights changed, and
+        by whom or what, is worked out two seconds later by `_judge_hand_change`, which says it in Activity and acts
+        on the chapter's choice. Runs in the WebSocket reader: it never waits."""
+        self._by_hand()
+        pending = self._hand_pending
+        if pending is None and self.hold.active:
+            return  # a hold already in force stays as it is: a change during it is not judged
+        if pending is None:
+            mode = hand_mode(self._hold_chapter)
+            if mode in ("hold", "hold_for", "put_back"):  # (put_back holds until Cadence can put the lights back)
+                self._begin_hold(self._look_words(), said=False)
+            try:
+                loop = asyncio.get_running_loop()
+            except RuntimeError:
+                return  # no event loop (never so in a running add-on): the hold stands, with the look's words
+            pending = self._hand_pending = {
+                "at": self.hands.clock(),
+                "when": self.now().isoformat(timespec="seconds"),
+                "mode": mode,
+                "since": self.hold.since if self.hold.active else None,
+                "pressed": [],
+            }
+            self._hand_task = loop.create_task(self._judge_hand_change())
+            self._hand_task.add_done_callback(self._hand_done)
+        if state == "on" and led not in pending["pressed"]:
+            pending["pressed"].append(led)  # another scene's LED: that scene was pressed
+
+    def _hand_done(self, task: asyncio.Task) -> None:
+        if self._hand_task is task:
+            self._hand_task = None
+
+    def _look_names(self) -> list[str]:
+        """The names of the Cadence Scenes of the look that is on."""
+        scenes = self.scenes()
+        ids = (self.applied or {}).get("scenes") or []
+        return [scenes[sid].name for sid in ids if isinstance(sid, str) and sid in scenes]
+
+    def _look_words(self) -> str:
+        """The reason a hold begins with, before the change is judged: "The lights of <the look> were changed by hand"."""
+        try:
+            return look_changed(self._look_names())
+        except Exception:  # noqa: BLE001 — the hold must begin whatever the scenes say
+            log.warning("the look's scenes could not be named", exc_info=True)
+            return look_changed([])
+
+    async def _judge_hand_change(self) -> None:
+        """Wait `SETTLE_S` for the lights' own changes, work out which lights changed and where the change came from,
+        then say so and act on the chapter's choice: hold (the hold began at once; its reason is set now), or carry on.
+        A failure here is logged, and the change counts as made through Home Assistant and not known."""
+        try:
+            await asyncio.sleep(hands.SETTLE_S)
+            pending = self._hand_pending
+            if pending is None:
+                return
+            names: dict[str, str] = {}
+            try:
+                change = await self._what_changed(pending, names)
+            except asyncio.CancelledError:
+                raise
+            except Exception:  # noqa: BLE001 — lean towards "through Home Assistant": never put back on a guess
+                log.warning("could not tell where a change by hand came from", exc_info=True)
+                change = HandChange(lights=[], scene=None, source="home_assistant", by=None, known=False)
+            self._act_on_hand_change(pending, change, names)
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001 — a task's failure must not go unseen
+            log.exception("a change by hand could not be judged")
+        finally:
+            self._hand_pending = None
+
+    async def _what_changed(self, pending: dict, names: dict[str, str]) -> HandChange:
+        """The `HandChange` for `pending`. Fills `names` with the names of the scenes pressed."""
+        if self._look_lights is None and (self.applied or {}).get("scenes"):
+            # Not asked for since this look (a restart keeps the look, not its lights): asked for now.
+            await self._learn_look_lights(list(self.applied["scenes"]), self._look_asked)
+        pressed = None
+        if pending["pressed"]:
+            pressed, name = self._pressed_scene(pending["pressed"][0])
+            names[pressed] = name
+        return self.hands.judge(
+            self._look_lights, pending["at"], pressed=pressed, lutron=self._lutron, expand=self._expand_target, user_name=self._user_name
+        )
+
+    def _pressed_scene(self, led: str) -> tuple[str, str]:
+        """The Home Assistant scene a keypad LED belongs to, and its name: the Cadence Scene's that holds it, else Home
+        Assistant's."""
+        for sc in self.scenes().values():
+            for link in sc.ha_scenes:
+                if link.led_entity == led:
+                    return link.entity_id, sc.name
+        return led, self._ha_name(led)
+
+    def _ha_name(self, entity_id: str) -> str:
+        """An entity's name in Home Assistant; its id's own part, as words, when it has none."""
+        name = self.ha.attr(entity_id, "friendly_name")
+        return str(name) if name else entity_id.split(".", 1)[-1].replace("_", " ")
+
+    def _act_on_hand_change(self, pending: dict, change: HandChange, names: dict[str, str]) -> None:
+        """Say the change in Activity, keep it for the Now page, and act on the chapter's choice."""
+        text = change.words(lambda e: names.get(e) or self._ha_name(e)) if (change.lights or change.scene) else self._look_words()
+        detail = {
+            "lights": [{"entity_id": e, "name": self._ha_name(e), "change": k} for e, k in change.lights],
+            "scene": change.scene,
+            "source": change.source,
+            "by": change.by,
+            "known": change.known,
+        }
+        mode = pending["mode"]
+        if mode == "carry_on":
+            outcome = "carry_on"
+            self._log("info", "override", f"{text}: carrying on", {**detail, "outcome": outcome})
+        else:  # hold, hold_for, and (until Cadence can put the lights back) put_back
+            outcome = "hold"
+            if self.hold.active and self.hold.since == pending["since"]:
+                self._set_hold_reason(text)
+                self._log("warning", "override", f"{text}: {self._holding_words()}", {**detail, "outcome": outcome})
+            else:  # the hold this change began has already ended (a chapter change in the two seconds)
+                self._log("info", "override", text, {**detail, "outcome": outcome})
+        self.hand_change = {"at": pending["when"], "text": text, "outcome": outcome}
+        self._persist_runtime()
+        self._emit_status_soon()
+
+    def _holding_words(self) -> str:
+        """ "holding until HH:MM", or "holding until the next chapter" when the hold's end is not known."""
+        until = self.hold.until
+        if until:
+            try:
+                end = datetime.fromisoformat(until)
+                return f"holding until {(end.astimezone(self.tz) if end.tzinfo else end).strftime('%H:%M')}"
+            except ValueError:
+                pass
+        return "holding until the next chapter"
 
     def _by_hand(self) -> None:
         """Someone changed the lights: the hold is theirs from now on, even one a template change began, so whoever is
@@ -1013,9 +1178,11 @@ class Engine:
             self.presence.awaits_arrival = False
             self._persist_runtime()
 
-    def _begin_hold(self, reason: str, *, by_hand: bool = True) -> None:
+    def _begin_hold(self, reason: str, *, by_hand: bool = True, said: bool = True) -> None:
         """Start a manual hold. One begun by a change by hand, on a chapter that holds for a set time, ends after the
-        chapter's `hold_minutes` (`timed`); any other ends at the next chapter."""
+        chapter's `hold_minutes` (`timed`); any other ends at the next chapter. `said` False leaves the Activity line to
+        whoever begins it (a change by hand is said once it is judged); the day journal's event is written now either
+        way. The reason never says how long the hold lasts: the pages add its end."""
         if self.hold.active:
             return
         now = self.now()
@@ -1033,8 +1200,25 @@ class Engine:
         self.lamps.running = False  # the tick says so too; a lamp that comes back before it must not be sent to
         self.transition = None
         self._persist_runtime()
-        self._log("warning", "override", f"Manual change detected: {reason}. Holding until {until or 'next chapter'}.")
+        if said:
+            self._log("warning", "override", f"{reason[:1].upper()}{reason[1:]}: {self._holding_words()}")
         self._event("hold", reason=reason, until=datetime.fromisoformat(until).isoformat(timespec="seconds") if until else None)
+        self._emit_status_soon()
+
+    def _set_hold_reason(self, reason: str) -> None:
+        """Give the hold in force its reason once the change that began it is known; the day journal's `hold` event
+        for it carries the same words."""
+        if not self.hold.active or self.hold.reason == reason:
+            return
+        before, self.hold.reason = self.hold.reason, reason
+        self._persist_runtime()
+        try:
+            event = next((e for e in reversed(self.journal.events) if e.get("type") == "hold"), None)
+            if event is not None and event.get("reason") == before:
+                event["reason"] = reason
+                self._save_journal()
+        except Exception as exc:  # noqa: BLE001 — the journal is a record; it must never stop the lights
+            self._journal_broke(exc)
         self._emit_status_soon()
 
     def release_hold(self, reason: str = "released", why: str = "other") -> None:
@@ -2352,6 +2536,7 @@ class Engine:
             leds = await self.exec.apply_scene(sc, fade_seconds=fade_seconds)
             new_leds.update(leds)
         self._expect_leds(new_leds, until)
+        self._learn_look_lights_soon([c.id for c in chosen])  # for telling which lights a change by hand touched
         # A slow fade is under way only when the Lutron Scene Fade integration took one on or the lamps started one:
         # not in a dry run, nor when everything was sent directly (the integration is missing, or the lights were
         # already there).
@@ -2383,6 +2568,40 @@ class Engine:
             "sky": ctx.get("sky"),  # the light level the look was chosen with: what it is held at while the sky is quiet
         }
         self._persist_runtime()
+
+    def _learn_look_lights_soon(self, scene_ids: list[str]) -> None:
+        """Ask, in the background, for the lights of the look just applied (`_look_lights`). Until the answer comes they
+        are not known. Returns at once; with no event loop running it does nothing."""
+        self._look_asked += 1
+        self._look_lights = None
+        self.hands.watch(())
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        task = loop.create_task(self._learn_look_lights(scene_ids, self._look_asked))
+        self._look_tasks.add(task)
+        task.add_done_callback(self._look_tasks.discard)
+
+    async def _learn_look_lights(self, scene_ids: list[str], asked: int) -> None:
+        """The lights and switched loads of the keypad scenes of `scene_ids`, from the Lutron Scene Fade integration. Kept
+        only if no other look was applied meanwhile; none found (not Lutron scenes, the integration missing) leaves them
+        not known."""
+        try:
+            scenes = self.scenes()
+            lights: set[str] = set()
+            for sid in scene_ids:
+                sc = scenes.get(sid)
+                for link in sc.ha_scenes if sc else []:
+                    lights.update(await self.exec.lutron_scene_lights(link.entity_id))
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001 — then they are not known, and a change by hand names the look
+            log.warning("the look's lights could not be asked for", exc_info=True)
+            return
+        if asked == self._look_asked:
+            self._look_lights = lights or None
+            self.hands.watch(lights)
 
     def _start_music(self, chapter: Chapter, applied_on: str, s: Settings, mode: str) -> dict:
         """Start the chapter's music if it is due (see `apply`), and return what is on for the applied record:
@@ -3658,6 +3877,7 @@ class Engine:
             fading=fading,
             timeline=chapters,
             last_apply=self.applied,
+            hand_change=self.hand_change,
         )
 
     # ------------------------------------------------------------------ day plan operations

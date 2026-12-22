@@ -96,8 +96,8 @@ async def test_a_keypad_press_holds_only_its_own_storyline(engine, store, fake_h
     await fake_ha.fire("switch.led_x_late", "on")  # someone presses the second storyline's other scene
     assert ext.hold.active and not engine.hold.active
     await fake_ha.fire("switch.led_evening", "on")  # and the building's Evening
-    assert engine.hold.active and "led_evening" in engine.hold.reason
-    assert "led_x_late" in ext.hold.reason
+    assert engine.hold.active and engine.hold.reason == "The lights of Daytime — Sunny were changed by hand"
+    assert ext.hold.reason == "The lights of Night were changed by hand"
 
 
 async def test_a_lamp_belongs_to_its_storylines_engine(engine, store, fake_ha, tmp_path):
