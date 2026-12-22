@@ -94,6 +94,7 @@ def resolve_day(
         out.append(
             ResolvedChapter(
                 chapter_id=ch.id,
+                ref=ch.ref,
                 name=ch.name,
                 kind=ch.start.kind,
                 start=start.isoformat() if start else None,

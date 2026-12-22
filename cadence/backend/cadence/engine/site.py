@@ -13,6 +13,7 @@ from collections.abc import Callable
 from typing import Any
 
 from ..config import Options
+from ..migrate import migrate_chapters
 from ..models import Storyline
 from ..store import Store
 from ..storylines import KIND_STORYLINE, MAIN, storyline_ids, unused_storyline_documents
@@ -71,6 +72,19 @@ class Site:
 
     def wake(self) -> None:
         self._wake.set()
+
+    # ------------------------------------------------------------------ start
+    def share_chapters(self) -> None:
+        """Turn the chapters written out in each storyline's templates and coming days into shared ones
+        (`migrate_chapters`), and say in Activity what was done. Run once at start, before the first tick, and after
+        the starter seed has been loaded, so a fresh install's templates are moved too. Not in `Engine.__init__`: the
+        engines built by the tests keep their chapters written out, as the tests expect."""
+        for eng in list(self.engines.values()):
+            try:
+                for note in migrate_chapters(eng.store):
+                    eng._log("info", "system", note)
+            except Exception:  # noqa: BLE001 — one storyline's trouble must not stop the others
+                log.exception("chapters were not shared (storyline %s)", eng.storyline)
 
     # ------------------------------------------------------------------ loop
     async def tick_all(self) -> None:

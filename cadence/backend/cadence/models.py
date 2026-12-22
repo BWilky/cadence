@@ -13,7 +13,9 @@ Vocabulary
   optional **tone**, the colour the whole scene is drawn in. A Cadence Scene lists the lamp scenes it uses.
 * **Variant** — one of the sub-looks of a chapter ("Sunny", "Cloudy", "Dark", "Motion", ...),
   chosen by a condition on the outside world. A variant activates one or more Cadence Scenes.
+* **Shared chapter** — one entry in a storyline's list of chapters: its name, variants, fade and music.
 * **Chapter** — a block of the day with a start trigger (clock, sun, motion, asleep), its variants and its music.
+  On a template it is a use of a shared chapter, placed with its own start, hold and on/off switch.
 * **Chapter music** — what a chapter plays and how the zones are set, run once when the chapter comes on.
   It may hold **music choices**: other music for the days that pass their conditions (a date range, a weekday,
   a calendar event, a sensor). The first that matches is used; otherwise the chapter's own.
@@ -324,9 +326,32 @@ class ChapterPace(BaseModel):
     quiet_end_minutes: float = Field(default=30.0, ge=0)  # no sky step this close to the chapter's end (or within its fade, if longer)
 
 
-class Chapter(BaseModel):
-    id: str
+class ChapterDef(BaseModel):
+    """A shared chapter: one entry in a storyline's list of chapters, stored once (kind `chapter`) and used by any
+    number of templates and days. It holds what a chapter is wherever it runs; how it starts, its hold and whether it
+    is switched on belong to each place that uses it (`Chapter`)."""
+
+    id: str = Field(pattern=r"^[a-z0-9_]{1,64}$")
     name: str
+    note: str = ""
+    color: str | None = None
+    fade_minutes: float = 0
+    variants: list[Variant] = Field(default_factory=list)
+    motion_entity: str | None = None
+    motion_hold_minutes: float = 5
+    reevaluate: bool = True
+    music: ChapterMusic | None = None
+    pace: ChapterPace | None = None
+
+
+class Chapter(BaseModel):
+    """A chapter on a template's or a day's list. With a `ref` it is a use of a shared chapter (`ChapterDef`): the
+    store holds only the place (`id`, `ref`, `enabled`, `start`, `hold`) and the store view fills in the rest when the
+    template is read. Without one it carries everything itself, as every chapter did before chapters were shared."""
+
+    id: str
+    ref: str | None = None  # the shared chapter this place uses; None: the chapter is written out here in full
+    name: str = ""
     note: str = ""
     color: str | None = None
     enabled: bool = True
@@ -736,6 +761,7 @@ class RuleMatch(BaseModel):
 
 class ResolvedChapter(BaseModel):
     chapter_id: str
+    ref: str | None = None  # the shared chapter this place uses, if it uses one
     name: str
     kind: StartKind
     start: str | None  # ISO datetime when known, None for un-triggered motion/asleep chapters

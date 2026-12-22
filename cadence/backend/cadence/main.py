@@ -32,6 +32,7 @@ auth = auth_mod.Auth(opts)
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     ensure_starter(store)
+    site.share_chapters()  # after the starter seed, so its templates are moved too; before the first tick
     ha.start()
     site.start()
     log.info("Cadence %s up — dry run %s, google login %s", __version__, site.is_dry_run(), opts.google_enabled)

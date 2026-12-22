@@ -49,7 +49,8 @@ A building can have more than one **storyline**: parallel days that run side by 
 | Lamp | Any `light.` entity that is not a Lutron zone. | – |
 | Lamp group | A set of lamps with a shared floor, the lowest brightness at which they still work. | `LampGroup` |
 | Lamp scene | A brightness and optional colour per lamp, plus an optional tone for the whole scene. | `LampScene` |
-| Chapter | A block of the day: how it starts, an optional hold, a fade time, its music, its variants. | `Chapter` |
+| Shared chapter | One entry in a storyline's list of chapters: its name, colour, note, variants, fade, motion sensor, sky timing and music. Stored once and used by any number of templates and days; a change to it reaches every one. | `ChapterDef` |
+| Chapter | A block of the day: how it starts, an optional hold, a fade time, its music, its variants. On a template or a day it is a use of a shared chapter (`ref`): the place holds how it starts, its hold and whether it is switched on, and the rest comes from the shared chapter. A chapter with no `ref` is written out in full, as every chapter was before 0.20; it still runs. | `Chapter` |
 | Chapter music | What a chapter plays (`plays`) and how the zones are set (`setup`), plus its music choices. | `ChapterMusic` |
 | Music choice | Other music for the days that pass its conditions ("Christmas"). The manual says *condition*. | `MusicChoice` |
 | Variant | One look of a chapter: a condition and the Cadence Scenes it applies. The one with no condition is the default. The code says *variant*; the manual says *look*. | `Variant`, `VariantCondition` |
@@ -176,11 +177,12 @@ There are two dry-run switches: the add-on option and `Settings.dry_run` in the 
 
 Everything is a JSON document keyed by `(kind, id)` in one SQLite table, `docs`. A second table, `log`, holds the activity log (the newest 5,000 or so rows). `store.py` only moves JSON on and off disk; the pydantic models give documents their shape.
 
-Each engine reads and writes through a view of the store (`storylines.py`, `StorylineStore`) that shows only its storyline's documents. For `main` the view is the plain store: the same keys, and nothing added to any document. For another storyline:
+Each engine reads and writes through a view of the store (`storylines.py`, `StorylineStore`) that shows only its storyline's documents. For `main` the view is the plain store: the same keys, and nothing added to any document. Every view, `main`'s included, joins shared chapters into templates and plans (first row below). For another storyline, the rest of the table:
 
 | Kind | What the view does |
 |---|---|
-| `scene`, `template`, `lamp_group`, `lamp_scene` | Lists and gets only documents whose `storyline_id` is the storyline's (no `storyline_id` means `main`). A save adds `storyline_id`. A save over an id that belongs to another storyline is refused with `StorylineConflict` (the API answers 409). A delete of one deletes nothing and returns `False` (the API answers `{"deleted": false}`). |
+| `template`, `plan` (every storyline) | A get or a list fills each chapter that has a `ref` with the fields of its shared chapter (`chapters.join`, `SHARED_FIELDS`); the chapter documents are read only when some document returned has a `ref`. A chapter whose shared chapter is gone reads as `(missing chapter)` with one empty look, no music and no fade: it loads and sends nothing. A save stores each such chapter as its place alone (`chapters.strip`, `PLACE_FIELDS`: `id`, `ref`, `enabled`, `start`, `hold`), so a reader always sees whole chapters and the store never holds a second copy. A chapter without a `ref` is read and written as it is. |
+| `scene`, `template`, `lamp_group`, `lamp_scene`, `chapter` | Lists and gets only documents whose `storyline_id` is the storyline's (no `storyline_id` means `main`). A save adds `storyline_id`. A save over an id that belongs to another storyline is refused with `StorylineConflict` (the API answers 409). A delete of one deletes nothing and returns `False` (the API answers `{"deleted": false}`). |
 | `plan` | Kept under the kind `plan:<id>`, because plans are keyed by date. |
 | `runtime` | Kept under the kind `runtime:<id>`. |
 | `settings` | One flat view: the site's fields from `settings/main`, and the storyline's own fields (`STORYLINE_FIELDS`) from its `storyline` document. A save is split the same way. |
@@ -193,8 +195,9 @@ The kinds of document, and what each holds:
 |---|---|---|
 | `settings` | `main` | The `Settings` model: default template, rules, auto mode, sensors, sky, sensor groups, Away settings, and so on. |
 | `scene` | the scene's id | A `CadenceScene`. |
-| `template` | the template's id | A `Template`. |
-| `plan` | the date, `YYYY-MM-DD` | A `DayPlan`. Removed when it holds nothing. |
+| `template` | the template's id | A `Template`. A chapter that uses a shared chapter is stored as its place only. |
+| `chapter` | the chapter's id (a slug) | A `ChapterDef`: one shared chapter. |
+| `plan` | the date, `YYYY-MM-DD` | A `DayPlan`. Removed when it holds nothing. Its own chapters are stored as places, as a template's are. |
 | `lamp_group` | slug | A `LampGroup`. |
 | `lamp_scene` | slug | A `LampScene`. |
 | `away` | short random id | One `AwayPeriod` each. Kept apart from settings so a card adding a period and a Settings save cannot overwrite each other. |
@@ -229,6 +232,8 @@ Keys for the Away template's chapters carry an `away:` prefix (`Engine._ck`), so
 
 **Music moved from scenes to chapters in 0.13** (`migrate_music`, also run once at start, before anything reads a template). It needs no version number: a chapter saved before 0.13 has no `music` key at all, and one saved since always has one (`null` when it has no music), so a chapter is moved once and an owner who later removes a chapter's music does not get it back. For each such chapter, in templates and in detached days, `lift_chapter_music` collects the music of each look's scenes. If the looks agree the chapter gets it; if not, it gets the music of the look with the most actions (the default look on a tie) and a note is written to the activity log. A scene that held only music is taken out of the looks. The scene documents keep their old `music` key until they are next saved, which is what lets a second run find nothing to do. A template's off scene (section 8.10) keeps what it did to the music: `_as_extra` turns its music actions into `extra_actions`, marked `music_as_extra` so it happens once.
 
+**Chapters became shared in 0.20** (`migrate_chapters`, run by `Site.share_chapters` from `main.py`'s `lifespan`, once for each storyline, after `ensure_starter` and before the first tick). It needs no version number either: a chapter that has been moved has a `ref`, so a second run finds nothing to do, and a template put back from before the upgrade is moved again onto the chapters it had. It is not run in `Engine.__init__` because the starter seed is loaded after the site is built, and because the engines the tests build keep their chapters written out in full, which is what the tests describe. Every template is moved, then every day from two days ago onward; older days keep the copy they have. `chapters.promote` does the work for each document: a chapter equal to a stored one in everything but its name, and named as it is (or as an earlier run renamed it), uses that one; any other becomes a new chapter document under its own id made safe (`_2`, `_3` when the id is taken, in this storyline or another). Two different chapters with one name both stay: the later is renamed after its template (`Coffee (Quiet day)`), or numbered (`Night (2)`) when both are in one template, and a note says so in the activity log. The places keep their ids, so the chapter that is running stays the running one and the building sees nothing. A chapter that does not read as a chapter is left written out, with a note. `lift_chapter_music` passes over a chapter with a `ref`: its music, if any, is the shared chapter's.
+
 **Seeds** (`seed.py`, `seed_data/*.json`) are packaged starter configurations: scenes, templates and a settings patch. `starter` loads by itself on an empty database. Importing a seed writes only what is missing unless `replace` is asked for.
 
 ## 7. The data model
@@ -245,8 +250,10 @@ Settings ──► rules: TemplateRule[] ──► template_id
 Template ──► chapters: Chapter[]
          ──► presence: PresenceConfig ──► off_scene_id
 
-Chapter ──► start: ChapterStart   (clock | sun | motion | asleep | sensor)
+Chapter ──► ref ──► ChapterDef   (the shared chapter: name, looks, fade, music, ...; filled in by the store view)
+        ──► start: ChapterStart   (clock | sun | motion | asleep | sensor)
         ──► hold: ChapterHold
+        ──► enabled
         ──► pace: ChapterPace   (its own stay and end-of-chapter quiet time)
         ──► music: ChapterMusic ──► plays, setup: MusicAction[]
                                 ──► choices: MusicChoice[] ──► when: RuleCondition[]

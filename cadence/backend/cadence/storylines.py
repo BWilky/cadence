@@ -2,6 +2,9 @@
 
 Each storyline (a building's day of chapters) gets a ``StorylineStore`` that shows only its own
 documents. For ``main`` the view is the plain store: same keys, nothing added to any document.
+
+Every view, ``main``'s included, also joins shared chapters into templates and plans when they are read, and strips
+them out when they are written (``chapters.py``): a reader sees whole chapters, the store holds only the places.
 """
 
 from __future__ import annotations
@@ -10,14 +13,16 @@ from typing import Any
 
 from pydantic import ValidationError
 
+from .chapters import KIND_CHAPTER, has_refs, join, strip
 from .models import STORYLINE_FIELDS, Storyline
 from .store import Store
 
 MAIN = "main"
 KIND_STORYLINE = "storyline"
 
-_TAGGED = {"scene", "template", "lamp_group", "lamp_scene"}  # documents carrying a storyline_id
+_TAGGED = {"scene", "template", "lamp_group", "lamp_scene", KIND_CHAPTER}  # documents carrying a storyline_id
 _KEYED = {"plan", "runtime"}  # documents kept under a kind of their own per storyline
+_JOINED = {"template", "plan"}  # documents whose chapters may use shared chapters
 
 
 class StorylineConflict(Exception):
@@ -53,6 +58,13 @@ class StorylineStore:
     def _mine(self, doc: dict) -> bool:
         return _owner(doc) == self.storyline
 
+    def _joined(self, docs: list[dict]) -> list[dict]:
+        """Templates or plans with their shared chapters filled in. The chapters are read only when one is used."""
+        if not any(has_refs(d) for d in docs):
+            return docs
+        defs = {d["id"]: d for d in self.list(KIND_CHAPTER) if isinstance(d, dict) and isinstance(d.get("id"), str)}
+        return [join(d, defs) if has_refs(d) else d for d in docs]
+
     def _own_settings(self) -> dict:
         doc = self.base.get(KIND_STORYLINE, self.storyline)
         return dict(doc.get("settings") or {}) if doc else {}
@@ -70,20 +82,26 @@ class StorylineStore:
         doc = self.base.get(self._kind(kind), id_)
         if doc is not None and kind in _TAGGED and not self._mine(doc):
             return None
+        if doc is not None and kind in _JOINED:
+            return self._joined([doc])[0]
         return doc
 
     def list(self, kind: str) -> list[dict]:
         docs = self.base.list(self._kind(kind))
-        return [d for d in docs if self._mine(d)] if kind in _TAGGED else docs
+        docs = [d for d in docs if self._mine(d)] if kind in _TAGGED else docs
+        return self._joined(docs) if kind in _JOINED else docs
 
     def list_range(self, kind: str, lo: str, hi: str) -> list[dict]:
         docs = self.base.list_range(self._kind(kind), lo, hi)
-        return [d for d in docs if self._mine(d)] if kind in _TAGGED else docs
+        docs = [d for d in docs if self._mine(d)] if kind in _TAGGED else docs
+        return self._joined(docs) if kind in _JOINED else docs
 
     def put(self, kind: str, id_: str, body: dict) -> None:
         if kind == "settings" and id_ == "main" and self.storyline != MAIN:
             self._put_settings(body)
             return
+        if kind in _JOINED:
+            body = strip(body)  # a place that uses a shared chapter is stored as the place alone
         if kind in _TAGGED:
             existing = self.base.get(kind, id_)
             if existing is not None and not self._mine(existing):

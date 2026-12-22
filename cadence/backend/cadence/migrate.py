@@ -11,14 +11,20 @@ settings file put back from before an upgrade must not wipe what was set since, 
 
 Music (not a settings change, so it has no schema version): music actions used to sit in Cadence Scenes, and so in
 every look that named the scene. They belong to the chapter now. `migrate_music` moves them; see there.
+
+Shared chapters (no schema version either): chapters used to be written out in full inside each template and day.
+They are one list now, which templates and days point into. `migrate_chapters` moves them; see there.
 """
 
 from __future__ import annotations
 
+import copy
 import json
 import logging
 import math
+from datetime import date, timedelta
 
+from .chapters import KIND_CHAPTER, promote
 from .models import ChapterMusic, HAAction, RuleCondition, Settings, TemplateRule
 from .store import Store
 
@@ -186,7 +192,7 @@ def migrate_music(store: Store) -> list[str]:
 
 def lift_chapter_music(ch: dict, scenes: dict[str, dict], notes: list[str] | None = None, where: str = "") -> bool:
     """Give a chapter saved before chapters had music the music of its looks. True when the chapter was changed."""
-    if "music" in ch:
+    if ch.get("ref") or "music" in ch:  # a use of a shared chapter: the music, if any, is the shared chapter's
         return False
     ch.pop("music_only_on_entry", None)
     per_look: list[tuple[dict, list[dict]]] = []
@@ -229,6 +235,53 @@ def lift_chapter_music(ch: dict, scenes: dict[str, dict], notes: list[str] | Non
             f"The chapter keeps the music of '{look.get('label') or look.get('key')}'; music no longer changes with the look"
         )
     return True
+
+
+# ----------------------------------------------------------------------------- shared chapters
+
+
+def migrate_chapters(store: Store, today: date | None = None) -> list[str]:
+    """Turn the chapters written out in templates and in coming days into shared chapters. Returns what to tell the
+    owner. `store` is an engine's store view: each storyline has its own list of chapters.
+
+    Every template is moved, then every day from two days before `today` onward; older days keep the copy they have
+    (they are history, and the Planner shows them as they ran). `chapters.promote` does the work: equal chapters
+    become one, and two different chapters with one name both stay, the later renamed. The places keep their ids, so
+    the chapter that is running stays the running one and the building sees nothing.
+
+    A chapter that has been moved has a `ref`, so a second run finds nothing to do, and a template put back from
+    before the upgrade is moved again, onto the chapters it had. One document's trouble is logged and never stops the
+    others, nor the add-on starting."""
+    lo = ((today or date.today()) - timedelta(days=2)).isoformat()
+    notes: list[str] = []
+    moved = False
+    for kind in (KIND_TEMPLATE, KIND_PLAN):
+        try:
+            docs = store.list(kind) if kind == KIND_TEMPLATE else store.list_range(kind, lo, "9999-12-31")
+        except Exception:  # noqa: BLE001 — a stored value must never stop the add-on starting
+            log.exception("chapters were not shared: the stored %ss could not be read", kind)
+            continue
+        for raw in docs:
+            try:
+                doc_id = raw.get("id") if kind == KIND_TEMPLATE else raw.get("date")
+                if not doc_id:
+                    continue
+                source = str(raw.get("name") or doc_id) if kind == KIND_TEMPLATE else str(doc_id)
+                before = copy.deepcopy(raw)
+                notes.extend(promote(store, raw, source))
+                if raw != before:
+                    store.put(kind, doc_id, raw)
+                    moved = True
+            except Exception:  # noqa: BLE001
+                log.exception("the chapters of a stored %s were not shared", kind)
+    if moved:
+        try:
+            notes.insert(0, f"Chapters are now shared: {len(store.list(KIND_CHAPTER))} in the list")
+        except Exception:  # noqa: BLE001
+            log.exception("the shared chapters could not be counted")
+    for note in notes:
+        log.info("chapters: %s", note)
+    return notes
 
 
 def _only_music(scene: dict | None) -> bool:

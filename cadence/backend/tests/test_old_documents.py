@@ -32,3 +32,20 @@ async def test_settings_and_scenes_saved_with_tablet_zones_still_load(engine, st
     assert "zones" not in engine.last_status.model_dump()
     engine.save_settings(engine.settings())  # the next save drops what nothing reads any more
     assert "zones" not in store.get(KIND_SETTINGS, "main")
+
+
+async def test_a_template_saved_before_chapters_were_shared_still_runs(engine, store, fake_ha, tmp_path):
+    _configure(engine, fake_ha)
+    template = store.get("template", "standard_day")
+    for ch in template["chapters"]:
+        ch.pop("ref", None)  # 0.19 and before: every chapter written out in full, no shared chapter to point to
+    store.put("template", "standard_day", template)
+
+    engine = make_engine(store, fake_ha, tmp_path)  # a restart on the upgraded add-on
+    _freeze(engine, datetime(2026, 9, 22, 9, 0, tzinfo=TZ))
+    await engine.tick()
+
+    assert engine.last_status.chapter["name"] == "Daytime"
+    assert ("scene", "turn_on", {"entity_id": "scene.day_sunny"}, None) in fake_ha.calls
+    assert store.get("template", "standard_day") == template  # starting the engine does not share the chapters
+    assert store.list("chapter") == []
