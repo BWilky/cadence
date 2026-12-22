@@ -888,3 +888,5 @@ class EngineStatus(BaseModel):
     transition: dict | None = None
     # The latest change by hand Cadence judged: {at (ISO), text, outcome: "hold" | "carry_on" | "put_back" | "gave_up"}.
     hand_change: dict | None = None
+    # The chapter the day's template picked as its default, when it can be read: {id (the shared chapter's), name, color}.
+    beneath: dict | None = None

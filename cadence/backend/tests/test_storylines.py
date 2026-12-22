@@ -422,3 +422,38 @@ async def test_scene_configuration_refused_is_said_once_for_the_site(store, fake
 async def test_a_lone_engine_keeps_its_own_mirror_chain(engine, store, fake_ha, tmp_path):
     ext = _storyline(store, fake_ha, tmp_path)  # built on its own, not by a Site
     assert ext.ha_scenes is not engine.ha_scenes
+
+
+async def test_each_storyline_runs_its_own_default(engine, store, fake_ha, tmp_path):
+    """Each storyline's template picks its own shared chapter as its default; one storyline's chapter is not another's."""
+    from .test_chapter_ends import _ch, at, clock
+    from .test_default_chapter import _def, _tmpl
+
+    _configure(engine, fake_ha)
+    _def(engine, "glow", "Glow", "day_cloudy")
+    _tmpl(engine, _ch("day", clock("08:00"), end=clock("12:00")), default="glow")
+    ext = _storyline(store, fake_ha, tmp_path)
+    _def(ext, "x_glow", "Porch glow", "x_late")
+    x_day = ext.store.get("template", "x_day")
+    x_day["chapters"][0]["end"] = {"kind": "clock", "time": "06:00"}
+    x_day["default_chapter"] = "glow"  # main's chapter: not one the exterior can read
+    ext.store.put("template", "x_day", x_day)
+    _freeze(ext, at(12, 5))
+    fake_ha.calls.clear()
+    await ext.tick()
+    assert fake_ha.calls == [] and ext.last_status.beneath is None and ext.last_status.chapter is None
+    x_day["default_chapter"] = "x_glow"
+    ext.store.put("template", "x_day", x_day)
+    for eng in (engine, ext):
+        _freeze(eng, at(12, 5))
+        fake_ha.calls.clear()
+        await eng.tick()
+        sent = [t for d, sv, t, _ in fake_ha.calls if (d, sv) == ("scene", "turn_on")]
+        if eng is engine:
+            assert engine.applied["chapter_id"] == "default:glow" and engine.last_status.beneath["name"] == "Glow"
+            assert sent == [{"entity_id": "scene.day_cloudy"}]
+        else:
+            assert ext.applied["chapter_id"] == "default:x_glow" and ext.last_status.beneath["name"] == "Porch glow"
+            assert sent == [{"entity_id": "scene.x_late"}]
+    assert store.get("runtime:exterior", "state")["applied"]["chapter_id"] == "default:x_glow"
+    assert (store.get("runtime", "state") or {})["applied"]["chapter_id"] == "default:glow"

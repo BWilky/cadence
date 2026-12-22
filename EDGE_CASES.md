@@ -596,6 +596,35 @@ Most entries are one of a few mistakes. Check a new feature against each.
 - **Guarded by:** `tests/test_lamps_switch.py::test_a_nameless_stored_group_is_named_by_its_key_and_can_be_saved_again`,
   `tests/test_lamps_left.py::test_a_stored_group_with_no_name_is_named_by_its_key_not_an_error`.
 
+## The default
+
+### The default across midnight
+- **Scenario:** the default runs at 00:00 and today's template picks the same chapter, or a template whose chapters
+  are all switched off runs its default for several days.
+- **Catch:** a chapter's run is keyed by its id and its date, so a new date alone would read as a chapter change: the
+  look sent again, a manual hold released, a journal line, the put-back count reset.
+- **Rule now:** the default's id carries no date, and while the same `default:` id is applied its run keeps the date it
+  took over on. Nothing at midnight is a chapter change.
+- **Guarded by:** `tests/test_default_chapter.py::test_one_run_across_midnight`,
+  `::test_a_default_with_no_chapters_runs_all_day`.
+
+### A default that cannot be read
+- **Scenario:** a template picks a shared chapter that was deleted, does not read, or belongs to another storyline.
+- **Catch:** an empty default would be a look with no scenes, or "every lamp off".
+- **Rule now:** no default at all: nothing is sent, the status names none, and Activity warns once per start.
+- **Guarded by:** `tests/test_default_chapter.py::test_a_missing_default_chapter_is_no_default`,
+  `tests/test_storylines.py::test_each_storyline_runs_its_own_default`.
+
+### A lamp left alone under the default, by day
+- **Scenario:** a chapter ends at noon, the default runs, a left-alone lamp is changed at 15:00, and the next chapter
+  starts at 16:30 on the same date.
+- **Catch:** a lamp left alone stays so until a later night, and the date has not changed, so the next chapter would
+  leave it alone.
+- **Rule now:** the default's look passes no night, and the takeover and the first chapter after the default each end
+  the night first.
+- **Guarded by:** `tests/test_default_chapter.py::test_a_lamp_marked_under_the_default_is_taken_by_the_next_chapter`,
+  `::test_taking_over_ends_the_night_for_left_lamps`.
+
 ## Known and accepted
 
 - A parentless, userless call on a light Cadence is fading, from something that is neither an automation nor a
