@@ -590,3 +590,57 @@ async def test_the_night_ends_once_for_a_change_that_waits_to_be_sent(engine, fa
     assert engine.applied["chapter_id"] == "default:night" and len(ended) == 1
     assert EVENING in await _tick(engine, at(18, 0))
     assert len(ended) == 2  # the next change ends it again
+
+
+async def _left_under_the_default(engine, fake_ha) -> list[int]:
+    """The door group (light.a left alone); Day (08:00 to 12:00), the default after it, Afternoon at 16:30. The default
+    takes over at 12:05 (and is found current again at 12:10) and light.a is changed at 15:00. Returns the list `end_night` adds to from then on."""
+    _door(engine, fake_ha)
+    _def(engine, fade_minutes=0)
+    _tmpl(engine, _ch("day", clock("08:00"), fade_minutes=0, end=clock("12:00")), _ch("afternoon", clock("16:30"), "evening_dark", fade_minutes=0))
+    await _tick(engine, at(9, 0))
+    await _tick(engine, at(12, 5))
+    await engine.lamps.settle()
+    await _tick(engine, at(12, 10))
+    _freeze(engine, at(15, 0))
+    await fake_ha.fire("light.a", "on", **fake_ha.lamps["light.a"], brightness=200, **CT)
+    assert set(engine.lamps.left) == {"light.a"}
+    await _tick(engine, at(15, 1))
+    ended: list[int] = []
+    real = engine.lamps.end_night
+    engine.lamps.end_night = lambda: (ended.append(1), real())[1]
+    return ended
+
+
+async def test_a_look_applied_by_hand_under_the_default_neither_ends_nor_begins_a_night(engine, fake_ha):
+    """Day's look applied by hand while the default runs, then the tick's return to the default: the same run, no new
+    night, so the lamp left alone stays so and is sent nothing, as after any look applied by hand on a chapter."""
+    ended = await _left_under_the_default(engine, fake_ha)
+    fake_ha.calls.clear()
+    _freeze(engine, at(15, 5))
+    assert await engine.manual_apply("day", None)
+    await engine.lamps.settle()
+    assert engine.applied["chapter_id"] == "day"
+    assert CLOUDY in await _tick(engine, at(15, 6))  # back to the default's look
+    await engine.lamps.settle()
+    assert _chapter(engine) == "default:night" and engine.applied["chapter_id"] == "default:night"
+    assert ended == [] and set(engine.lamps.left) == {"light.a"}
+    assert not _lamp_calls(fake_ha, "light.a") and fake_ha.attr("light.a", "brightness") == 200
+
+
+async def test_a_chapter_applied_by_hand_under_the_default_still_ends_the_night_when_it_starts(engine, fake_ha):
+    """The mirror: Afternoon's look applied by hand while the default runs ends no night; Afternoon starting at 16:30 on
+    the schedule does, once, and its look takes the lamp."""
+    ended = await _left_under_the_default(engine, fake_ha)
+    _freeze(engine, at(15, 5))
+    assert await engine.manual_apply("afternoon", None)
+    await _tick(engine, at(15, 6))  # the schedule's chapter is still the default
+    await engine.lamps.settle()
+    assert ended == [] and set(engine.lamps.left) == {"light.a"}
+    fake_ha.calls.clear()
+    assert EVENING in await _tick(engine, at(16, 30))
+    await engine.lamps.settle()
+    assert _chapter(engine) == "afternoon" and ended == [1]
+    assert _lamp_calls(fake_ha, "light.a") and fake_ha.attr("light.a", "brightness") == 102 and engine.lamps.left == {}
+    await _tick(engine, at(16, 45))
+    assert ended == [1]

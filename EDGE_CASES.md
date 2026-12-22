@@ -610,7 +610,7 @@ Most entries are one of a few mistakes. Check a new feature against each.
 
 ### The same default after a day that ran nothing
 - **Scenario:** the default runs all of one day, the next day runs no template, and the day after picks the same
-  default (or a default could not be read for a while and comes back the next day).
+  default.
 - **Catch:** the run was kept whenever the same `default:` id was the last one applied, so the day after took over with
   nothing sent, no hold released and no journal line, and its start read two days back.
 - **Rule now:** the run keeps its date only when that default was running at midnight (yesterday's default, the same
@@ -626,6 +626,18 @@ Most entries are one of a few mistakes. Check a new feature against each.
   noted, once per change (`_night_at_change`); the apply does not end it.
 - **Guarded by:** `tests/test_default_chapter.py::test_the_night_ends_when_a_chapter_starts_on_an_empty_building_under_the_default`,
   `::test_the_night_ends_once_for_a_change_that_waits_to_be_sent`.
+
+### A look applied by hand under the default
+- **Scenario:** the default runs, a left-alone lamp is changed, and a chapter's look is applied by hand; the next tick
+  returns to the default. Later that chapter may start on the schedule.
+- **Catch:** the night was judged against what was last applied, so the tick's return to the same run of the default
+  read as a takeover: the night ended and the default's look took the lamp back, which a return to an ordinary chapter
+  after a look applied by hand never does.
+- **Rule now:** a look applied by hand neither ends nor begins a night. The tick judges a change against the chapter it
+  last found current, so only a change the schedule makes (the default taking over, a chapter starting while the
+  default is current) ends the night, once, including the start of a chapter whose look was applied by hand earlier.
+- **Guarded by:** `tests/test_default_chapter.py::test_a_look_applied_by_hand_under_the_default_neither_ends_nor_begins_a_night`,
+  `::test_a_chapter_applied_by_hand_under_the_default_still_ends_the_night_when_it_starts`.
 
 ### A default that cannot be read
 - **Scenario:** a template picks a shared chapter that was deleted, does not read, or belongs to another storyline.
@@ -661,3 +673,8 @@ Most entries are one of a few mistakes. Check a new feature against each.
   outlast its minutes.
 - "Hold for a set time" has no give-up limit: something that keeps changing a light is undone each time the minutes
   run out, all chapter.
+- A default that cannot be read across a midnight and then comes back with the same chapter id is kept as one run with
+  the run before it: nothing is sent again, a hold begun meanwhile stays on, and the status's start is still the old
+  one. The look that is on is that same default's.
+- The first tick after a start ends no lamp night: a change to or from the default made while Cadence was stopped
+  leaves the lamps left alone as they are, until the next change the schedule makes.

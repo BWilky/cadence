@@ -310,7 +310,7 @@ class Engine:
         self._beneath_now: tuple[Chapter, ResolvedChapter] | None = None
         self._beneath_watch: set[str] = set()
         self._default_warned: set[str] = set()  # templates (or days) whose default could not be read, said once per start
-        self._night_ended: tuple[str, str] | None = None  # the change to or from the default whose night was last ended
+        self._night_seen: tuple[str, str] | None = None  # (date, chapter id) the tick last found current, for the lamps' night
         self.sky_reading: SkyReading | None = None
         self._sky_down = False  # the light sensor was offline at the last reading, as Activity last said
         self._wake = wake if wake is not None else asyncio.Event()  # shared, when given, by the engines of one site
@@ -5063,19 +5063,18 @@ class Engine:
         )
 
     def _night_at_change(self, current: ResolvedChapter | None, src_iso: str) -> None:
-        """A chapter change to or from the default ends the night for the lamps left alone (by day, too, under the
-        default), whether the new chapter's look is sent now or only noted (an empty building): the lamps a look then
-        sends to are taken again. Once per change: until the change is recorded (auto off, not connected), later ticks do
-        not end it again. Sends nothing. Never for a day with no default: neither id is a default's."""
-        was = (self.applied or {}).get("chapter_id")
-        if current is None or not (_is_default(current.chapter_id) or _is_default(was)):
+        """A change the schedule makes to or from the default ends the night for the lamps left alone (by day, too, under
+        the default): the default taking over, and a chapter starting while the default is current. It ends whether the
+        new chapter's look is sent now or only noted (an empty building), once, as the tick first finds the new chapter
+        current. A look applied by hand neither ends nor begins a night, nor does the tick's return from it to the chapter
+        the schedule has current: the change is judged against the chapter the tick last found current, never against
+        what was last applied. Sends nothing. Never for a day with no default: neither chapter is a default."""
+        if current is None:
+            return  # (nothing current is no change: the next chapter is judged against the last one current)
+        now_on, before = (src_iso, current.chapter_id), self._night_seen
+        self._night_seen = now_on  # (in memory only: the first tick after a start ends no night)
+        if before is None or before == now_on or not (_is_default(current.chapter_id) or _is_default(before[1])):
             return
-        if (was, (self.applied or {}).get("date")) == (current.chapter_id, src_iso):
-            self._night_ended = None  # the change is recorded: the next one ends the night again
-            return
-        if self._night_ended == (src_iso, current.chapter_id):
-            return
-        self._night_ended = (src_iso, current.chapter_id)
         try:
             self.lamps.end_night()
         except Exception as exc:  # noqa: BLE001 — the lamps must never stop the tick
