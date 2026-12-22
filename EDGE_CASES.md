@@ -608,6 +608,25 @@ Most entries are one of a few mistakes. Check a new feature against each.
 - **Guarded by:** `tests/test_default_chapter.py::test_one_run_across_midnight`,
   `::test_a_default_with_no_chapters_runs_all_day`.
 
+### The same default after a day that ran nothing
+- **Scenario:** the default runs all of one day, the next day runs no template, and the day after picks the same
+  default (or a default could not be read for a while and comes back the next day).
+- **Catch:** the run was kept whenever the same `default:` id was the last one applied, so the day after took over with
+  nothing sent, no hold released and no journal line, and its start read two days back.
+- **Rule now:** the run keeps its date only when that default was running at midnight (yesterday's default, the same
+  chapter). Any other takeover is a chapter change.
+- **Guarded by:** `tests/test_default_chapter.py::test_a_day_that_runs_nothing_breaks_the_defaults_run`.
+
+### A chapter that starts on an empty building under the default
+- **Scenario:** run only when occupied. A left-alone lamp is changed under the default by day, the building empties,
+  and the next chapter starts with its look only noted; someone walks in later.
+- **Catch:** the night was ended at the look's apply, judged by the record before it, and the noted chapter had already
+  replaced the default's record, so the pickup kept the lamp left alone.
+- **Rule now:** the tick ends the night at the chapter change to or from the default, whether its look is sent or only
+  noted, once per change (`_night_at_change`); the apply does not end it.
+- **Guarded by:** `tests/test_default_chapter.py::test_the_night_ends_when_a_chapter_starts_on_an_empty_building_under_the_default`,
+  `::test_the_night_ends_once_for_a_change_that_waits_to_be_sent`.
+
 ### A default that cannot be read
 - **Scenario:** a template picks a shared chapter that was deleted, does not read, or belongs to another storyline.
 - **Catch:** an empty default would be a look with no scenes, or "every lamp off".
@@ -621,7 +640,7 @@ Most entries are one of a few mistakes. Check a new feature against each.
 - **Catch:** a lamp left alone stays so until a later night, and the date has not changed, so the next chapter would
   leave it alone.
 - **Rule now:** the default's look passes no night, and the takeover and the first chapter after the default each end
-  the night first.
+  the night, at the chapter change (see the entry below for a look only noted).
 - **Guarded by:** `tests/test_default_chapter.py::test_a_lamp_marked_under_the_default_is_taken_by_the_next_chapter`,
   `::test_taking_over_ends_the_night_for_left_lamps`.
 

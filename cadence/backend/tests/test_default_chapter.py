@@ -15,6 +15,7 @@ import pytest
 from cadence.chapters import KIND_CHAPTER
 from cadence.engine import hands
 from cadence.engine.engine import KIND_PLAN, KIND_TEMPLATE, Engine
+from cadence.engine.lamp_runner import LampRunner
 from cadence.models import ChapterDef, ChapterHold, ChapterStart, DayPlan, PresenceConfig, Template, Variant, VariantCondition
 
 from . import test_chapter_ends as ends
@@ -29,6 +30,7 @@ from .test_presence import FADE_OFF, SENSOR, _block
 from .test_presence import _setup as _presence_setup
 
 TOMORROW = "2026-09-23"
+DAY3 = "2026-09-24"
 YESTERDAY = "2026-09-21"
 DOOR = ChapterStart(kind="sensor", entity_id="binary_sensor.door", to_state="off")
 CHAPTER_KEYS = {"id", "name", "start", "fade_minutes", "color", "note", "kind"}  # what the status's chapter has
@@ -55,10 +57,10 @@ def _scene_calls(calls: list) -> list:
     return [c for c in calls if c[0] in ("scene", "lutron_scene_fade")]
 
 
-async def _evening_then_night(engine, fake_ha) -> None:
-    """Evening (18:00, scene.evening) ends at 23:00; the default, Night (scene.day_cloudy), takes over at 23:05."""
+async def _evening_then_night(engine, fake_ha, **night) -> None:
+    """Evening (18:00, scene.day_sunny) ends at 23:00; the default, Night (scene.day_cloudy), takes over at 23:05."""
     _configure(engine, fake_ha)
-    _def(engine)
+    _def(engine, **night)
     _tmpl(engine, _ch("morning", clock("07:00"), "evening_dark"), _ch("evening", clock("18:00"), "day_sunny", end=clock("23:00")))
     assert SUNNY in await _tick(engine, at(22, 0))
     assert CLOUDY in await _tick(engine, at(23, 5))
@@ -113,8 +115,12 @@ async def test_a_template_with_no_default_is_as_before(tmp_path, monkeypatch):
         before = await ends._whole_day(tmp_path, "off", late=True)
     monkeypatch.setattr(Engine, "_default_for", reading)
     monkeypatch.setattr(Engine, "_beneath_step", stepping)
+    nights: list[int] = []
+    end_night = LampRunner.end_night
+    monkeypatch.setattr(LampRunner, "end_night", lambda self: (nights.append(1), end_night(self))[1])
     now = await ends._whole_day(tmp_path, "on", late=True)
     assert now == before
+    assert nights == []  # the night is never ended for a day with no default
     assert entered and all(b is None for b in entered)  # the step ran (the chapters end), and found no default
     assert found and all(d is None for d in found)
     assert any(t["chapter"] is None for t in now)  # (there were gaps with nothing current)
@@ -203,7 +209,19 @@ async def test_the_defaults_looks_follow_motion(engine, fake_ha):
 
 
 async def test_one_run_across_midnight(engine, fake_ha):
-    await _evening_then_night(engine, fake_ha)
+    """The same default on both dates: one run. Nothing at midnight is a chapter change, and the run keeps the date it
+    took over on, through a change of its look after midnight too; a lamp left alone in the evening stays so."""
+    _door(engine, fake_ha)  # light.a left alone once changed
+    looks = [
+        Variant(key="busy", label="Busy", when=VariantCondition(motion=True), scene_ids=["day_sunny"]),
+        Variant(key="quiet", label="Quiet", scene_ids=["day_cloudy"]),
+    ]
+    fake_ha.set("binary_sensor.hall", "off", _age_s=3600)
+    await _evening_then_night(engine, fake_ha, variants=looks, motion_entity="binary_sensor.hall", motion_hold_minutes=0)
+    await engine.lamps.settle()
+    _freeze(engine, at(23, 30))
+    await fake_ha.fire("light.a", "on", **fake_ha.lamps["light.a"], brightness=200, **CT)
+    assert set(engine.lamps.left) == {"light.a"}
     applied = copy.deepcopy(engine.applied)
     assert applied["date"] == D
     said = len(engine.events)
@@ -217,10 +235,21 @@ async def test_one_run_across_midnight(engine, fake_ha):
         assert _chapter(engine) == "default:night" and engine.last_status.chapter["start"] == at(23, 0).isoformat()
         assert engine.hold.active == (when >= at(23, 55)), when
         when += timedelta(minutes=5)
+    await engine.lamps.settle()
     assert engine.applied == applied  # its date is still the date it took over on
     assert engine._chapter_restores == 2  # the same chapter run: the put-back count goes on
+    assert set(engine.lamps.left) == {"light.a"}  # still left alone: the night did not end at midnight
     assert not [e for e in engine.journal.events if e["type"] in ("chapter", "hold_released", "applied", "variant")]
     assert not [e for e in engine.events[said:] if e.get("type") == "log" and e["entry"]["kind"] == "chapter"]
+    # A look change of the default after midnight: the same run, under the date it took over on.
+    engine.release_hold()
+    _freeze(engine, at(0, 15, day=23))
+    await fake_ha.fire("binary_sensor.hall", "on")
+    assert _scene_calls(await _tick(engine, at(0, 15, day=23))) == [SUNNY]
+    await engine.lamps.settle()
+    assert (engine.applied["chapter_id"], engine.applied["variant_key"], engine.applied["date"]) == ("default:night", "busy", D)
+    assert engine.last_status.chapter["start"] == at(23, 0).isoformat()
+    assert not _journal(engine, "chapter") and set(engine.lamps.left) == {"light.a"}
 
 
 async def test_another_default_takes_over_at_midnight(engine, fake_ha):
@@ -478,3 +507,86 @@ async def test_the_default_is_current_on_the_tick_a_holders_end_settles_with_not
     assert _chapter(engine) == "default:night" and engine.last_status.chapter["start"] == at(22, 40).isoformat()
     assert engine.ended == {f"{D}|late": at(22, 40).isoformat(), f"{D}|wind": at(22, 40).isoformat()}
     assert await _tick(engine, at(22, 45)) == []
+
+
+async def test_a_day_that_runs_nothing_breaks_the_defaults_run(engine, fake_ha):
+    """The default ran all of one day; the next ran nothing; the day after picks the same default. It was not running at
+    midnight, so it takes over again: a chapter change, with its look, its journal line and a hold released."""
+    _configure(engine, fake_ha)
+    _def(engine)
+    _tmpl(engine)  # no chapters: the default all day
+    s = engine.settings()
+    s.default_template_id = None  # a day with no template of its own runs nothing
+    engine.save_settings(s)
+    _plan(engine, D, template_id="standard_day")
+    _plan(engine, DAY3, template_id="standard_day")
+    assert _scene_calls(await _tick(engine, at(3, 0))) == [CLOUDY]
+    assert await _tick(engine, at(12, 0, day=23)) == []
+    assert engine.last_status.chapter is None
+    _freeze(engine, at(12, 5, day=23))
+    engine._begin_hold("The lights were changed by hand")
+    said = len(_journal(engine, "chapter"))
+    assert CLOUDY in await _tick(engine, at(0, 5, day=24))
+    assert _chapter(engine) == "default:night" and engine.last_status.chapter["start"] == at(0, 0, day=24).isoformat()
+    assert (engine.applied["chapter_id"], engine.applied["date"]) == ("default:night", DAY3)
+    assert not engine.hold.active and _journal(engine, "hold_released")[-1]["why"] == "chapter"
+    assert [e["id"] for e in _journal(engine, "chapter")[said:]] == ["default:night"]
+
+
+async def test_the_night_ends_when_a_chapter_starts_on_an_empty_building_under_the_default(engine, fake_ha):
+    """Run only when occupied: a lamp left alone is changed under the default by day; the building empties, and the next
+    chapter starts with its look only noted. The night ends at that change, so the look that comes up when someone walks
+    in takes the lamp again. It is ended once, at the change, not again at the look."""
+    _door(engine, fake_ha)
+    _presence_setup(engine, fake_ha, at(9, 0), led="off", sensor="on")
+    _def(engine, fade_minutes=0)
+    chapters = [_ch("day", clock("08:00"), fade_minutes=0, end=clock("12:00")), _ch("afternoon", clock("16:30"), "evening_dark", fade_minutes=0)]
+    _tmpl(engine, *chapters, presence=PresenceConfig(**_block()))
+    ended: list[int] = []
+    real = engine.lamps.end_night
+    engine.lamps.end_night = lambda: (ended.append(1), real())[1]
+    await _tick(engine, at(9, 0))
+    assert ended == []  # (the day's first chapter: no default before it, nothing carried)
+    await _tick(engine, at(12, 5))
+    await engine.lamps.settle()
+    assert _chapter(engine) == "default:night" and len(ended) == 1  # the takeover
+    _freeze(engine, at(15, 0))
+    await fake_ha.fire("light.a", "on", **fake_ha.lamps["light.a"], brightness=200, **CT)
+    assert set(engine.lamps.left) == {"light.a"}
+    await fake_ha.fire(SENSOR, "off")
+    for when in (at(16, 10), at(16, 25)):
+        await _tick(engine, when)
+    await _tick(engine, at(16, 30))
+    assert engine.presence.state in ("empty", "fading_off")
+    assert (engine.applied["chapter_id"], bool(engine.applied.get("noted"))) == ("afternoon", True)
+    assert len(ended) == 2 and engine.lamps.left == {}  # at the change, the look only noted
+    fake_ha.calls.clear()
+    _freeze(engine, at(17, 0))
+    await fake_ha.fire(SENSOR, "on")
+    calls = await _tick(engine, at(17, 0))
+    await engine.lamps.settle()
+    assert EVENING in calls and engine.presence.state == "in_use"
+    assert _lamp_calls(fake_ha, "light.a") and fake_ha.attr("light.a", "brightness") == 102 and engine.lamps.left == {}
+    assert len(ended) == 2  # not again at the look
+
+
+async def test_the_night_ends_once_for_a_change_that_waits_to_be_sent(engine, fake_ha):
+    """Home Assistant away as the default takes over: nothing is sent or recorded, and the change waits. The night ends
+    once, at the change, not on every tick until the look goes out, nor again when it does."""
+    _configure(engine, fake_ha)
+    _def(engine)
+    _tmpl(engine, _ch("day", clock("08:00"), end=clock("12:00")), _ch("evening", clock("18:00"), "evening_dark"))
+    ended: list[int] = []
+    real = engine.lamps.end_night
+    engine.lamps.end_night = lambda: (ended.append(1), real())[1]
+    await _tick(engine, at(9, 0))
+    fake_ha.connected.clear()
+    for when in (at(12, 5), at(12, 10), at(12, 15)):
+        assert await _tick(engine, when) == []
+        assert _chapter(engine) == "default:night" and engine.applied["chapter_id"] == "day"
+    assert len(ended) == 1
+    fake_ha.connected.set()
+    assert CLOUDY in await _tick(engine, at(12, 20))
+    assert engine.applied["chapter_id"] == "default:night" and len(ended) == 1
+    assert EVENING in await _tick(engine, at(18, 0))
+    assert len(ended) == 2  # the next change ends it again

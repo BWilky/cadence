@@ -146,7 +146,7 @@ class Beneath:
     watch: set[str] = field(default_factory=set)  # motion sensors of the defaults, to wake the tick
 
 
-HOLDING_MODES =("hold", "hold_for")  # a chapter choice that holds at once on a change by hand
+HOLDING_MODES = ("hold", "hold_for")  # a chapter choice that holds at once on a change by hand
 
 # Put them back (a chapter whose choice is "put_back"): a change made at a wall control is undone once the look's lights
 # have been still for STILL_S seconds, and no later than STILL_MAX_S after the change. When RESTORES restores were sent
@@ -310,6 +310,7 @@ class Engine:
         self._beneath_now: tuple[Chapter, ResolvedChapter] | None = None
         self._beneath_watch: set[str] = set()
         self._default_warned: set[str] = set()  # templates (or days) whose default could not be read, said once per start
+        self._night_ended: tuple[str, str] | None = None  # the change to or from the default whose night was last ended
         self.sky_reading: SkyReading | None = None
         self._sky_down = False  # the light sensor was offline at the last reading, as Activity last said
         self._wake = wake if wake is not None else asyncio.Event()  # shared, when given, by the engines of one site
@@ -2560,6 +2561,7 @@ class Engine:
         mid = midnight(day, self.tz)
         if current is None and (pick[0] is not None or pick[1] is not None):
             take: tuple[Chapter, datetime, bool] | None = None  # (the default, when it took over, whether yesterday's carried)
+            one_run = False  # the default that ran at midnight runs on
             if ended is not None and ended.end is not None and (not was_carried or datetime.fromisoformat(ended.end) > mid):
                 if dflt is not None:
                     take = (dflt, datetime.fromisoformat(ended.end), False)
@@ -2571,16 +2573,18 @@ class Engine:
                 if ydflt is not None and (dflt is None or dflt.id == ydflt.id):
                     took = yend if yend is not None else midnight(add_days(day, -1), self.tz)
                     if dflt is not None:
-                        take = (dflt, took, False)  # the same chapter: one run
+                        take, one_run = (dflt, took, False), True  # the same chapter: one run
                     elif chapters:
-                        take = (ydflt, took, True)  # today's picks none: yesterday's runs on until today's first chapter
+                        take, one_run = (ydflt, took, True), True  # today's picks none: yesterday's runs on until today's first
                 elif dflt is not None:
                     take = (dflt, mid, False)
             if take is not None:
                 running, took, out.carried = take
                 have = self.applied or {}
-                if have.get("chapter_id") == running.id:
-                    # The same default is on: one run, however many midnights it has crossed. It keeps its date.
+                if one_run and have.get("chapter_id") == running.id:
+                    # The same default ran at midnight and is on: one run, however many midnights it has crossed. It keeps
+                    # its date. (Only here: a default that did not run at midnight, after a day that ran nothing or while it
+                    # could not be read, takes over again, a chapter change, whatever was last applied.)
                     with contextlib.suppress(TypeError, ValueError):
                         first = date.fromisoformat(have.get("date"))  # type: ignore[arg-type]
                         if first != took.date() and first <= day:
@@ -3098,6 +3102,7 @@ class Engine:
         if swap and self.presence and self.presence.awaits_arrival:
             self.presence.awaits_arrival = False  # a later switch settles what an earlier one left waiting
             self._persist_runtime()
+        self._night_at_change(current, src_iso)
         if presence and current and (presence.state != "in_use" or self._presence_hold_pending):
             # Nothing is sent to an empty building, and lights someone set by hand are theirs: the chapter
             # counts as current without being applied, so it is neither applied late nor releases their hold.
@@ -3567,17 +3572,9 @@ class Engine:
         applied_on = resolved.start[:10] if resolved.start else self.now().date().isoformat()
         lamp_fading = False
         default = _is_default(chapter.id)
-        was = self.applied or {}
-        takes_over = default and (was.get("chapter_id") != chapter.id or bool(was.get("noted")))  # (its look not yet on)
-        if not manual and (takes_over or (not default and _is_default(was.get("chapter_id")))):
-            # The default's look comes up as it takes over, or a chapter starts while the default is on: a new night
-            # begins, so the lamps left alone until the night ends (by day, too, under the default) are taken again.
-            try:
-                self.lamps.end_night()
-            except Exception as exc:  # noqa: BLE001 — the lamps must never stop the rest of the look
-                self._lamps_broke(exc)
         try:
-            # (by hand: no night; the default's look neither, so it never ends the marks of the night it runs in)
+            # (by hand: no night; the default's look neither, so it never ends the marks of the night it runs in: the tick
+            # ends the night when the chapter changes to or from the default, `_night_at_change`)
             lamp_fading = self.lamps.apply(self._lamp_targets(chosen), fade_seconds, night=None if manual or default else applied_on)
         except Exception as exc:  # noqa: BLE001 — the lamps must never stop the rest of the look
             self._lamps_broke(exc)
@@ -5064,6 +5061,25 @@ class Engine:
             last_apply=self.applied,
             hand_change=self.hand_change,
         )
+
+    def _night_at_change(self, current: ResolvedChapter | None, src_iso: str) -> None:
+        """A chapter change to or from the default ends the night for the lamps left alone (by day, too, under the
+        default), whether the new chapter's look is sent now or only noted (an empty building): the lamps a look then
+        sends to are taken again. Once per change: until the change is recorded (auto off, not connected), later ticks do
+        not end it again. Sends nothing. Never for a day with no default: neither id is a default's."""
+        was = (self.applied or {}).get("chapter_id")
+        if current is None or not (_is_default(current.chapter_id) or _is_default(was)):
+            return
+        if (was, (self.applied or {}).get("date")) == (current.chapter_id, src_iso):
+            self._night_ended = None  # the change is recorded: the next one ends the night again
+            return
+        if self._night_ended == (src_iso, current.chapter_id):
+            return
+        self._night_ended = (src_iso, current.chapter_id)
+        try:
+            self.lamps.end_night()
+        except Exception as exc:  # noqa: BLE001 — the lamps must never stop the tick
+            self._lamps_broke(exc)
 
     def _beneath_status(self, beneath: Beneath) -> None:
         """The default on the status: `beneath` names the day's template's default; while the default runs, the chapter
