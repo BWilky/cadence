@@ -150,7 +150,7 @@ cadence/                      the add-on
 
 `run.sh` runs `python -m cadence`. `__main__.py` reads the options, sets up logging and starts uvicorn on `cadence.main:app`, port 8099.
 
-**Wiring.** `main.py` builds everything at import time, in this order: options, the WebSocket `Broadcaster`, the `Store` (`<data_dir>/cadence.db`), the `HAClient`, the `Site`, the `Auth` object. `Site.__init__` builds the `main` engine first, then one engine for each `storyline` document. A storyline whose engine cannot be built is left out and named in the activity log; it does not stop the others. `Engine.__init__` loads the saved runtime state and registers its listeners on the client. The primary engine (`main`) also runs the settings migration and the music migration.
+**Wiring.** `main.py` builds everything at import time, in this order: options, the WebSocket `Broadcaster`, the `Store` (`<data_dir>/cadence.db`), the `HAClient`, the `Site`, the `Auth` object. `Site.__init__` builds the `main` engine first, then one engine for each `storyline` document that is used (a valid one stored under its own id; a hand-written one that is not is left out and named in the activity log). A storyline whose engine cannot be built is left out and named in the activity log; it does not stop the others. `Engine.__init__` loads the saved runtime state and registers its listeners on the client. The primary engine (`main`) also runs the settings migration and the music migration.
 
 **Start-up** (`lifespan`): load the starter seed if there are no templates at all, start the client, start the site's loop. **Shutdown:** stop the site, which stops each engine (each marks its three status entities unavailable), stop the client, close the store.
 
@@ -179,7 +179,7 @@ Scenarios that went wrong while changing what is stored, and the rules that now 
 
 Everything is a JSON document keyed by `(kind, id)` in one SQLite table, `docs`. A second table, `log`, holds the activity log (the newest 5,000 or so rows). `store.py` only moves JSON on and off disk; the pydantic models give documents their shape.
 
-Each engine reads and writes through a view of the store (`storylines.py`, `StorylineStore`) that shows only its storyline's documents. For `main` the view is the plain store: the same keys, and no `storyline_id` added. Every view, `main`'s included, joins shared chapters into templates and plans (first row below). For another storyline, the rest of the table:
+Each engine reads and writes through a view of the store (`storylines.py`, `StorylineStore`) that shows only its storyline's documents. `Store.keyed` (documents with their keys) is not reachable through a view: only `storylines.py` reads `storyline` documents that way, from the plain store. A new stored kind must be added to one of `storylines.py`'s two sets or to the shared list in `tests/test_storyline_store.py`, or that test fails. For `main` the view is the plain store: the same keys, and no `storyline_id` added. Every view, `main`'s included, joins shared chapters into templates and plans (first row below). For another storyline, the rest of the table:
 
 | Kind | What the view does |
 |---|---|
@@ -692,7 +692,7 @@ Cadence also listens for `lutron_scene_fade_finished` and `lutron_scene_fade_rel
 
 **The registries.** At each connection every engine reads `config/entity_registry/list` (`entity_id`, `platform`, `area_id`, `device_id`, `labels`) and `config/device_registry/list` (`id`, `area_id`) with `command`, in a spawned task. They are kept in memory only, for `_lutron` and `_expand_target`, and forgotten at each connection until read again (8.9 says what counts meanwhile). If they cannot be read, the primary engine says so once in Activity, until a read works.
 
-**Mirrored lamp scenes.** `_mirror_all`, run from any engine, reconciles every storyline's lamp scenes in one pass, each storyline's scenes against its own lamp groups (`HASceneSync.reconcile` takes `(scenes, groups)` pairs). On connect only the primary engine does it, so the work is not repeated.
+**Mirrored lamp scenes.** `_mirror_all`, run from any engine, reconciles every storyline's lamp scenes in one pass, each storyline's scenes against its own lamp groups (`HASceneSync.reconcile` takes `(scenes, groups)` pairs). On connect only the primary engine does it, so the work is not repeated. The engines of a `Site` share one `HASceneSync`, and with it one chain of mirror jobs (`tasks`, `last`): a reconcile never runs beside another storyline's write, so it cannot remove a scene written after it read its list, and "scene configuration refused Cadence" is said once for the site (in `main`'s log). A lone `Engine` builds its own. `Engine.mirrored()` waits for the whole chain's pending jobs.
 
 ## 13. The web API
 

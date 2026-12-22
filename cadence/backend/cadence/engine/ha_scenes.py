@@ -8,6 +8,7 @@ gave them, so the owner may rename the entity. Cadence never activates them itse
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable, Iterable
 from datetime import datetime
 from typing import Any
@@ -85,6 +86,10 @@ class HASceneSync:
         self.ha = ha
         self._log = log
         self.fallback = False  # the configuration API refused the add-on's token: scene.create, for this session
+        # The jobs that write the scenes, one after the other: `last` is the latest, which the next waits for. Shared
+        # by the engines of a site, so one storyline's reconcile never runs while another's write is half done.
+        self.tasks: set[asyncio.Task] = set()
+        self.last: asyncio.Task | None = None
 
     @staticmethod
     def _path(scene_id: str) -> str:

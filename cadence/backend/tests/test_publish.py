@@ -411,7 +411,7 @@ def test_a_status_still_over_the_limit_after_every_trim_is_logged_once_per_run(c
     from cadence.engine import publish
     from cadence.models import ResolvedChapter
 
-    monkeypatch.setattr(publish, "_over_limit", False)
+    monkeypatch.setattr(publish, "_over_limit", set())
 
     def attrs_of(st):
         return publish.build_entities(st, version="0", auto_mode="windows", auto_windows=[], auto_source="always")[STATUS_ENTITY][1]
@@ -479,3 +479,23 @@ def test_light_sensor_dropouts_stay_out_of_the_published_events():
     attrs = build_entities(st, version="t", auto_mode="windows", auto_windows=[], auto_source="always")[STATUS_ENTITY][1]
     assert [e.get("which") for e in attrs["events"]] == [None, None, "presence", "away"]
     assert attrs["events_dropped"] == 3 and len(st.events) == 5  # not counted as dropped; the status is left alone
+
+
+def test_the_size_warning_names_its_own_entity(caplog, monkeypatch):
+    from cadence.engine import publish
+
+    monkeypatch.setattr(publish, "_over_limit", set())
+    over = publish.MAX_ATTR_BYTES + 1
+    with caplog.at_level(logging.WARNING, logger="cadence.engine.publish"):
+        publish._warn_if_over("sensor.cadence_exterior_status", over)
+        publish._warn_if_over("sensor.cadence_exterior_status", over)  # a second call says nothing
+        said = [r for r in caplog.records if r.levelno == logging.WARNING]
+        assert len(said) == 1 and "sensor.cadence_exterior_status" in said[0].getMessage()
+        publish._warn_if_over(STATUS_ENTITY, over)  # main's entity still warns once, though the other has
+        said = [r for r in caplog.records if r.levelno == logging.WARNING]
+        assert len(said) == 2 and STATUS_ENTITY in said[1].getMessage()
+        publish._warn_if_over(STATUS_ENTITY, over)
+        publish._warn_if_over("sensor.cadence_exterior_status", 10)  # back under: a new run for it only
+        publish._warn_if_over("sensor.cadence_exterior_status", over)
+        publish._warn_if_over(STATUS_ENTITY, over)
+        assert len([r for r in caplog.records if r.levelno == logging.WARNING]) == 3

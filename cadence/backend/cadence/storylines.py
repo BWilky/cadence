@@ -47,6 +47,8 @@ class StorylineStore:
         self.storyline = storyline
 
     def __getattr__(self, name: str) -> Any:
+        if name == "keyed":  # documents with their keys are read by `storylines.py` from the plain store, unfiltered
+            raise AttributeError(name)
         return getattr(self.base, name)
 
     # ------------------------------------------------------------------ helpers

@@ -19,6 +19,8 @@ from functools import partial
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from pydantic import ValidationError
+
 from .. import __version__
 from ..chapters import join
 from ..config import Options
@@ -185,6 +187,7 @@ class Engine:
         *,
         lock: asyncio.Lock | None = None,
         wake: asyncio.Event | None = None,
+        scene_sync: HASceneSync | None = None,
     ) -> None:
         # The engine sees only its own storyline's documents; main's view is the plain store, and main's messages are
         # sent as they always were.
@@ -255,10 +258,9 @@ class Engine:
         self.lamps.on_call = self.hands.note_own  # its sends are Cadence's own, as the executor's are
         self.lamps.judges_by_hand = self._puts_lamps_back
         # The lamp scenes mirrored as Home Assistant scenes. Written in the background, one change at a time and in
-        # order: `_mirror_last` is the latest, which the next waits for.
-        self.ha_scenes = HASceneSync(ha, lambda level, message, detail=None: self._log(level, "system", message, detail))
-        self._mirror_tasks: set[asyncio.Task] = set()
-        self._mirror_last: asyncio.Task | None = None
+        # order (the sync's `last` is the latest, which the next waits for). The engines of a site share one, as they
+        # share the lock; a lone engine has its own.
+        self.ha_scenes = scene_sync or HASceneSync(ha, lambda level, message, detail=None: self._log(level, "system", message, detail))
         self.tz = ZoneInfo("UTC")
         self.sun: Sun | None = None
         # The light level, on the saved level list: the level restored below is saved by its key and read against it.
@@ -371,7 +373,7 @@ class Engine:
         self._wake.set()
         self.exec.cancel_all_fades()
         self.lamps.shutdown()  # keeps a lamp fade's saved plan for the restart, whatever is saved on the way out
-        mirroring = list(self._mirror_tasks)
+        mirroring = list(self._mirror_tasks)  # a site's engines stop together: the shared chain ends with the first
         for task in mirroring:
             task.cancel()  # the reconcile at the next start-up catches up
         await asyncio.gather(*mirroring, return_exceptions=True)
@@ -705,9 +707,13 @@ class Engine:
         for sid in storyline_ids(self.store.base):
             for scene in scoped(self.store.base, sid).list(KIND_SCENE):
                 for raw in scene.get("ha_scenes") or []:
+                    try:
+                        link = SceneLink(**raw)
+                    except (ValidationError, TypeError):
+                        continue  # a stored link that cannot be read names nothing
                     who = {"scene": scene.get("name") or scene.get("id"), "storyline": self._storyline_title(sid), "own": sid == self.storyline}
-                    if who not in pressed.setdefault(SceneLink(**raw).entity_id, []):
-                        pressed[SceneLink(**raw).entity_id].append(who)
+                    if who not in pressed.setdefault(link.entity_id, []):
+                        pressed[link.entity_id].append(who)
         out: dict[str, list[dict]] = {}
         for entity_id, who in pressed.items():
             try:
@@ -830,6 +836,10 @@ class Engine:
         return diff(saved, scene, groups, {e: self._lamp_name(e) for e in lamps}, caps=caps)
 
     # ------------------------------------------------------------------ lamp scenes as Home Assistant scenes
+    @property
+    def _mirror_tasks(self) -> set[asyncio.Task]:
+        return self.ha_scenes.tasks
+
     def _mirror_one(self, scene_id: str, name: str) -> None:
         """Bring one lamp scene's Home Assistant scene into step with the store: written, or removed if it is gone. One
         that another storyline holds is that storyline's to keep in step, and is left alone."""
@@ -868,8 +878,8 @@ class Engine:
             asyncio.get_running_loop()
         except RuntimeError:
             return
-        task = asyncio.create_task(self._mirroring(job, what, self._mirror_last))
-        self._mirror_last = task
+        task = asyncio.create_task(self._mirroring(job, what, self.ha_scenes.last))
+        self.ha_scenes.last = task
         self._mirror_tasks.add(task)
         task.add_done_callback(self._mirror_tasks.discard)
 

@@ -138,3 +138,26 @@ def test_storyline_keeps_only_its_own_settings_fields():
     assert set(STORYLINE_FIELDS) < set(Settings.model_fields)
     with pytest.raises(ValidationError):
         Storyline(id="Bad Id", name="x")
+
+
+def test_keyed_is_not_reachable_through_a_view(store):
+    main, ext = _two(store)
+    for view in (main, ext):
+        with pytest.raises(AttributeError):
+            view.keyed("storyline")
+    assert store.keyed("storyline")  # the plain store keeps it
+
+
+# Kinds the engine stores that every storyline shares, on purpose: the site's one settings document (its own fields
+# are read through `STORYLINE_FIELDS`), the away periods (the site's), and the storyline documents themselves.
+SHARED = {"settings", "away", "storyline"}
+
+
+def test_every_kind_the_engine_stores_is_placed():
+    from cadence import storylines
+    from cadence.engine import engine as engine_module
+
+    used = {value for name, value in vars(engine_module).items() if name.startswith("KIND_") and isinstance(value, str)}
+    assert used, "the engine names no stored kinds: this test no longer reads them"
+    placed = storylines._TAGGED | storylines._KEYED | SHARED
+    assert used <= placed, f"stored kinds that no storyline set or SHARED list places: {sorted(used - placed)}"

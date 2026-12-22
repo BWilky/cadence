@@ -355,3 +355,70 @@ async def test_another_storylines_keypad_scene_is_named_too(engine, store, fake_
     ext.save_lamp_group(LampGroup(id="g", name="G", entities=["light.a"]))
     assert await ext.lamp_overlaps() == {"light.a": [{"scene": doc["name"], "storyline": engine.storyline_name(), "own": False}]}
     assert await engine.lamp_overlaps() == {}  # main holds no lamp group: the exterior's lamps are not its business
+
+
+def _site_of_two(store, fake_ha, tmp_path):
+    """A Site with `main` and `exterior`, both connected, as the add-on builds it."""
+    from cadence.engine.site import Site
+
+    load_seed(store, "starter")
+    store.put("storyline", "exterior", {"id": "exterior", "name": "Exterior"})
+    site = Site(fake_ha, store, Options(dry_run=False, data_dir=tmp_path), lambda e: None)  # type: ignore[arg-type]
+    for eng in site.engines.values():
+        eng._on_connection(True)
+    return site
+
+
+async def test_one_storylines_new_lamp_scene_survives_the_others_reconcile(store, fake_ha, tmp_path):
+    site = _site_of_two(store, fake_ha, tmp_path)
+    main, ext = site.engine("main"), site.engine("exterior")
+    fake_ha.lamp("light.m_lamp")
+    fake_ha.lamp("light.x_porch")
+    _lamp_scene(main, "m_lamps", "m_glow", "light.m_lamp")
+    for more in ("m_two", "m_three", "m_four"):  # enough lamp scenes that the reconcile is a while writing them
+        main.save_lamp_scene(LampScene(id=more, name=more, levels={"light.m_lamp": LampLevel(brightness=30)}))
+    await main.mirrored()
+
+    plain_rest = fake_ha.rest
+
+    async def rest(method, path, json=None):
+        """Home Assistant's way: a posted configuration becomes a scene entity (named by its id), and each call takes a moment."""
+        await asyncio.sleep(0.005)
+        answer = await plain_rest(method, path, json)
+        if method == "POST":
+            fake_ha.set("scene." + json["id"], "2026-01-01T00:00:00+00:00", id=json["id"])
+        elif method == "DELETE":
+            fake_ha.states.pop("scene." + path.rsplit("/", 1)[1], None)
+        await asyncio.sleep(0.005)
+        return answer
+
+    fake_ha.rest = rest
+    ext.save_lamp_group(LampGroup(id="x_lamps", name="x_lamps", entities=["light.x_porch"]))
+    await ext.mirrored()
+    main._mirror_all()  # a reconcile that has read the lamp scenes as they are now...
+    await asyncio.sleep(0)
+    # ...and the other storyline writes a new one meanwhile
+    ext.save_lamp_scene(LampScene(id="x_glow", name="x_glow", levels={"light.x_porch": LampLevel(brightness=60)}))
+    await asyncio.gather(main.mirrored(), ext.mirrored())
+    assert {"/config/scene/config/cadence_lamps_m_glow", "/config/scene/config/cadence_lamps_x_glow"} <= set(fake_ha.scene_configs)
+    assert "scene.cadence_lamps_x_glow" in fake_ha.states
+
+
+async def test_scene_configuration_refused_is_said_once_for_the_site(store, fake_ha, tmp_path):
+    site = _site_of_two(store, fake_ha, tmp_path)
+    main, ext = site.engine("main"), site.engine("exterior")
+    fake_ha.rest_refused = 401
+    fake_ha.lamp("light.m_lamp")
+    fake_ha.lamp("light.x_porch")
+    _lamp_scene(main, "m_lamps", "m_glow", "light.m_lamp")
+    await main.mirrored()
+    _lamp_scene(ext, "x_lamps", "x_glow", "light.x_porch")
+    await ext.mirrored()
+    said = [e for e in store.recent_log(500) if "scene configuration refused Cadence" in e["message"]]
+    assert len(said) == 1
+    assert main.ha_scenes is ext.ha_scenes
+
+
+async def test_a_lone_engine_keeps_its_own_mirror_chain(engine, store, fake_ha, tmp_path):
+    ext = _storyline(store, fake_ha, tmp_path)  # built on its own, not by a Site
+    assert ext.ha_scenes is not engine.ha_scenes

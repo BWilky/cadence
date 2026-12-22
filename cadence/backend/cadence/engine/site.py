@@ -18,6 +18,7 @@ from ..models import Storyline
 from ..store import Store
 from ..storylines import KIND_STORYLINE, MAIN, storyline_ids, unused_storyline_documents
 from .engine import Engine
+from .ha_scenes import HASceneSync
 
 log = logging.getLogger(__name__)
 
@@ -35,7 +36,10 @@ class Site:
         self._stop = False
         self._task: asyncio.Task | None = None
         # main first: if it cannot be built the site cannot start, as before.
-        self.main = Engine(ha, store, opts, emit, MAIN, lock=self._lock, wake=self._wake)
+        # One chain of lamp scene writes for the site, as for the lock: a reconcile never overlaps another storyline's
+        # write, and a refusal by Home Assistant's scene configuration is said once. Said in main's log.
+        self._scenes = HASceneSync(ha, lambda level, message, detail=None: self.main._log(level, "system", message, detail))
+        self.main = Engine(ha, store, opts, emit, MAIN, lock=self._lock, wake=self._wake, scene_sync=self._scenes)
         self.engines: dict[str, Engine] = {MAIN: self.main}
         for key, why in unused_storyline_documents(store).items():  # a hand-written document's mistake is said
             self.skipped[key] = why
@@ -44,7 +48,7 @@ class Site:
             if sid == MAIN:
                 continue
             try:
-                self.engines[sid] = Engine(ha, store, opts, emit, sid, lock=self._lock, wake=self._wake)
+                self.engines[sid] = Engine(ha, store, opts, emit, sid, lock=self._lock, wake=self._wake, scene_sync=self._scenes)
             except Exception as exc:  # noqa: BLE001 — one storyline's trouble must not stop the others
                 self.skipped[sid] = str(exc)
                 self.main._log("error", "system", f"Storyline '{sid}' was left out: {exc}")

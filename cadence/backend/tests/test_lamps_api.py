@@ -171,3 +171,15 @@ async def test_a_failing_question_names_nothing_and_raises_nothing(engine, fake_
 
     engine.exec.lutron_scene_lights = boom  # type: ignore[method-assign]
     assert await engine.lamp_overlaps() == {}
+
+
+async def test_a_stored_link_that_cannot_be_read_is_skipped_not_an_error(engine, fake_ha):
+    name = _link_day_sunny(engine)
+    fake_ha.lutron_scenes["scene.kp_day"] = ["light.a"]
+    engine.save_lamp_group(LampGroup(id="g", name="G", entities=["light.a"]))
+    doc = engine.store.get(KIND_SCENE, "day_sunny")  # then the stored link goes bad, as a hand edit or an old version could leave it
+    engine.store.put(KIND_SCENE, "day_sunny", {**doc, "ha_scenes": [{"led_entity": "switch.no_scene_here"}, *doc["ha_scenes"]]})  # no entity_id
+    async with _aclient(engine) as c:
+        reply = await c.get("/api/lamp-groups/overlaps")
+    assert reply.status_code == 200
+    assert reply.json() == {"light.a": [{"scene": name, "storyline": engine.storyline_name(), "own": True}]}
