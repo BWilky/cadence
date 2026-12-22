@@ -21,11 +21,9 @@ const differ = (a: unknown, b: unknown) => JSON.stringify(a) !== JSON.stringify(
 
 // A new `Settings` key must be added here, or its tab shows no dot. Typed so that a key left out fails `npm run typecheck`:
 // it must cover every `Settings` key but the ones the page does not show.
-type NotShown = "rules" | "default_template_id" | "rule_scan_until" | "site_name" | "schema_version";
+type NotShown = "rules" | "default_template_id" | "rule_scan_until" | "site_name" | "schema_version" | "hold_mode" | "hold_timeout_minutes";
 const TAB_OF: Record<Exclude<keyof Settings, NotShown>, SettingsTab> = {
   dry_run: "general",
-  hold_mode: "general",
-  hold_timeout_minutes: "general",
   lutron_fade: "general",
   override_grace_seconds: "general",
   tick_seconds: "general",

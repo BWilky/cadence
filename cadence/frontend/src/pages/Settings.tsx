@@ -202,20 +202,6 @@ export function SettingsPage({ live, path }: { live: ReturnType<typeof useLive>;
           </Section>
 
           <Section icon={mdiHandBackRightOutline} title="Behaviour">
-            <div className="fields">
-              <Field label="Manual hold behaviour">
-                <select className="select sm w-56" value={s.hold_mode} onChange={(e) => setS({ ...s, hold_mode: e.target.value as Settings["hold_mode"] })}>
-                  <option value="next_chapter">Hold until the next chapter</option>
-                  <option value="timeout">Hold for a fixed time</option>
-                </select>
-              </Field>
-              {s.hold_mode === "timeout" ? (
-                <Field label="Hold minutes">
-                  <NumberInput value={s.hold_timeout_minutes} onChange={(v) => setS({ ...s, hold_timeout_minutes: v ?? 60 })} min={1} />
-                </Field>
-              ) : null}
-            </div>
-            <p className="help">What a change by hand does is chosen on each chapter's page. This sets how long a hold lasts.</p>
             <Toggle
               checked={s.lutron_fade ?? true}
               onChange={(v) => setS({ ...s, lutron_fade: v })}

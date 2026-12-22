@@ -56,3 +56,11 @@ def test_a_chapter_from_before_the_hand_setting_loads_as_hold():
 
     assert Chapter(id="a", name="Morning").on_hand_change == "hold"
     assert ChapterDef(id="a", name="Morning").on_hand_change == "hold"
+
+
+def test_a_chapter_from_before_hold_for_loads_with_sixty_minutes():
+    from cadence.models import Chapter, ChapterDef, ManualHold
+
+    assert Chapter(id="a", name="Morning").hold_minutes == 60
+    assert ChapterDef(id="a", name="Morning").hold_minutes == 60
+    assert ManualHold(active=True, until="2026-09-22T09:30:00-07:00").timed is False  # a hold from before: not timed

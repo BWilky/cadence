@@ -59,23 +59,22 @@ def _both_occupied_only(engine) -> None:
 
 # ----------------------------------------------------------------------------- templates that share chapter ids
 @pytest.mark.parametrize("same_ids", [True, False])
-async def test_a_hold_that_times_out_sends_nothing_to_a_building_nobody_was_seen_in(engine, fake_ha, same_ids):
+async def test_the_hold_a_waiting_switch_began_does_not_time_out(engine, fake_ha, same_ids):
+    """The hold begun on lights found on is not a change by hand: it is never timed, so it cannot run out before the
+    quiet time and send a look into a building nobody was seen in. (A timed hold: `test_hold_for`.)"""
     _templates(engine, fake_ha, same_ids=same_ids)
     _vacant_mode(engine, fake_ha)  # the default runs only when occupied, with a quiet time of 60 minutes
     _motion_looks(engine, same_ids=same_ids)
-    s = engine.settings()
-    s.hold_mode, s.hold_timeout_minutes = "timeout", 30  # the hold ends before the quiet time does
-    engine.save_settings(s)
     fake_ha.set("switch.led_all_off", "off")  # lights on
     engine.store.put(KIND_PLAN, "2026-09-22", DayPlan(date="2026-09-22", template_id="occupied").model_dump())
     await engine.tick()
     fake_ha.calls.clear()
     assert await engine.handle_command(_to_default())
     assert _outcome(engine) == "quiet" and engine.hold.active
-    _freeze(engine, NINE + timedelta(minutes=31))  # the hold has timed out; nobody has ever been on the sensor
+    _freeze(engine, NINE + timedelta(minutes=31))  # nobody has ever been on the sensor
     await engine.tick()
     await engine.tick()
-    assert not engine.hold.active and engine.presence.state == "in_use"
+    assert engine.hold.active and not engine.hold.timed and engine.presence.state == "in_use"
     assert _scenes(fake_ha) == []
 
 

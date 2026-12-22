@@ -183,10 +183,11 @@ export interface Chapter {
   reevaluate: boolean;
   music: ChapterMusic | null; // always sent, null included: a save without it keeps the stored music
   on_hand_change: HandChangeMode; // what a change made by hand does while the chapter runs
+  hold_minutes: number; // how long a "hold_for" hold lasts
   pace: ChapterPace | null; // its own times for following the sky; null: the building's. Always sent, as music is
 }
 
-export type HandChangeMode = "hold" | "carry_on" | "put_back";
+export type HandChangeMode = "hold" | "hold_for" | "carry_on" | "put_back";
 
 /** A shared chapter: one entry in the list of chapters (Chapters page). How it starts, its hold and whether it is on
  * belong to each template or day that uses it (`Chapter`). */
@@ -474,8 +475,8 @@ export interface Settings {
   override_grace_seconds: number;
   away: AwayConfig;
   lutron_fade: boolean;
-  hold_mode: "next_chapter" | "timeout";
-  hold_timeout_minutes: number;
+  hold_mode: "next_chapter" | "timeout"; // no longer used: each chapter says how long a hold lasts; kept as stored
+  hold_timeout_minutes: number; // no longer used, as hold_mode
   tick_seconds: number;
 }
 
@@ -560,6 +561,7 @@ export interface ManualHold {
   since?: string | null;
   until?: string | null;
   reason: string;
+  timed?: boolean; // ends at `until` (a chapter that holds for a set time); otherwise at the next chapter
 }
 
 export interface EngineStatus {

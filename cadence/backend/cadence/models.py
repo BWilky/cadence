@@ -326,8 +326,9 @@ class ChapterPace(BaseModel):
     quiet_end_minutes: float = Field(default=30.0, ge=0)  # no sky step this close to the chapter's end (or within its fade, if longer)
 
 
-# What a change made by hand does while a chapter runs.
-HandChangeMode = Literal["hold", "carry_on", "put_back"]
+# What a change made by hand does while a chapter runs. "hold" lasts until the next chapter, "hold_for" the chapter's
+# `hold_minutes` (or until the next chapter, if that comes first).
+HandChangeMode = Literal["hold", "hold_for", "carry_on", "put_back"]
 
 
 class ChapterDef(BaseModel):
@@ -347,6 +348,7 @@ class ChapterDef(BaseModel):
     music: ChapterMusic | None = None
     pace: ChapterPace | None = None
     on_hand_change: HandChangeMode = "hold"
+    hold_minutes: float = Field(default=60, gt=0)
 
 
 class Chapter(BaseModel):
@@ -370,6 +372,7 @@ class Chapter(BaseModel):
     music: ChapterMusic | None = None  # runs once when the chapter comes on; its looks carry no music
     pace: ChapterPace | None = None  # its own times for following the sky; None: the building's
     on_hand_change: HandChangeMode = "hold"  # what a change made by hand does while the chapter runs
+    hold_minutes: float = Field(default=60, gt=0)  # how long a "hold_for" hold lasts
 
 
 class TimeoutBand(BaseModel):
@@ -738,6 +741,8 @@ class Settings(BaseModel):
     override_grace_seconds: int = 120  # LED changes this soon after our own apply are ours
     away: AwayConfig = Field(default_factory=AwayConfig)
     lutron_fade: bool = True  # hand Lutron keypad scenes to the Lutron Scene Fade integration for the chapter's fade
+    # How long a hold lasted, before each chapter chose (`Chapter.hold_minutes`). Read only by `migrate.migrate_hold_length`;
+    # kept so stored settings load.
     hold_mode: Literal["next_chapter", "timeout"] = "next_chapter"
     hold_timeout_minutes: float = 60
     tick_seconds: int = 15
@@ -831,8 +836,9 @@ class DayView(BaseModel):
 class ManualHold(BaseModel):
     active: bool = False
     since: str | None = None
-    until: str | None = None
+    until: str | None = None  # the next chapter's start, or the end of a timed hold
     reason: str = ""
+    timed: bool = False  # ends at `until` (a chapter that holds for a set time); otherwise it ends at the next chapter
 
 
 class EngineStatus(BaseModel):

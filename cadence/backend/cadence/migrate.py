@@ -14,6 +14,10 @@ every look that named the scene. They belong to the chapter now. `migrate_music`
 
 Shared chapters (no schema version either): chapters used to be written out in full inside each template and day.
 They are one list now, which templates and days point into. `migrate_chapters` moves them; see there.
+
+How long a hold lasts (no schema version): it was one setting for the building (`Settings.hold_mode`,
+`hold_timeout_minutes`) and is each chapter's now (`on_hand_change: "hold_for"`, `hold_minutes`).
+`migrate_hold_length` gives the chapters what the building had; see there.
 """
 
 from __future__ import annotations
@@ -286,6 +290,81 @@ def migrate_chapters(store: Store | StorylineStore, today: date | None = None) -
     for note in notes:
         log.info("chapters: %s", note)
     return notes
+
+
+# ----------------------------------------------------------------------------- how long a hold lasts: from the building to the chapter
+
+
+def migrate_hold_length(store: Store | StorylineStore, today: date | None = None) -> list[str]:
+    """Give the chapters of `store`'s storyline (an engine's view) how long the building's hold lasted. Returns what to
+    tell the owner.
+
+    Only when the storyline's settings say "hold for a fixed time" (`hold_mode == "timeout"`): every chapter with no
+    `on_hand_change` key gets `"hold_for"` and the building's minutes (`hold_timeout_minutes`, 60 when it is missing or
+    not a positive number). That is every stored chapter document, and every chapter still written out in full in a
+    template or in a day from `SHARE_DAYS_BACK` days ago onward, so a building that upgrades from before shared chapters
+    keeps its minutes on the chapters `migrate_chapters` then makes of them. A chapter that has the key chose already, so
+    a second run finds nothing to do. Never raises."""
+    try:
+        raw = store.get(KIND_SETTINGS, "main") or {}
+        if not isinstance(raw, dict) or raw.get("hold_mode") != "timeout":
+            return []
+        minutes = _minutes(raw.get("hold_timeout_minutes"))
+    except Exception:  # noqa: BLE001 — a stored value must never stop the add-on starting
+        log.exception("the hold's length was not moved to the chapters: the settings could not be read")
+        return []
+
+    def give(ch: object) -> bool:
+        if not isinstance(ch, dict) or ch.get("ref") or "on_hand_change" in ch:
+            return False
+        ch["on_hand_change"], ch["hold_minutes"] = "hold_for", minutes
+        return True
+
+    changed = False
+    try:
+        for doc in store.list(KIND_CHAPTER):
+            try:
+                if isinstance(doc, dict) and doc.get("id") and give(doc):
+                    store.put(KIND_CHAPTER, doc["id"], doc)
+                    changed = True
+            except Exception:  # noqa: BLE001
+                log.exception("a stored chapter was not given the hold's length")
+    except Exception:  # noqa: BLE001
+        log.exception("the hold's length was not moved to the chapters: they could not be read")
+    lo = ((today or date.today()) - timedelta(days=SHARE_DAYS_BACK)).isoformat()
+    for kind in (KIND_TEMPLATE, KIND_PLAN):
+        try:
+            docs = store.list(kind) if kind == KIND_TEMPLATE else store.list_range(kind, lo, "9999-12-31")
+        except Exception:  # noqa: BLE001
+            log.exception("the hold's length was not moved to the chapters of the stored %ss", kind)
+            continue
+        for doc in docs:
+            try:
+                doc_id = doc.get("id") if kind == KIND_TEMPLATE else doc.get("date")
+                if not doc_id:
+                    continue
+                hits = [give(ch) for key in ("chapters", "extra_chapters") if isinstance(doc.get(key), list) for ch in doc[key]]
+                if any(hits):
+                    store.put(kind, doc_id, doc)
+                    changed = True
+            except Exception:  # noqa: BLE001
+                log.exception("the chapters of a stored %s were not given the hold's length", kind)
+    if not changed:
+        return []
+    note = f"Chapters now hold for {minutes:g} minutes after a change by hand, as the building's setting did"
+    log.info("hold: %s", note)
+    return [note]
+
+
+def _minutes(v: object) -> float:
+    """The building's hold minutes as a positive number; missing, zero, negative or not a number is 60."""
+    if isinstance(v, bool) or not isinstance(v, (int, float, str)):
+        return 60
+    try:
+        x = float(v)
+    except ValueError:
+        return 60
+    return x if math.isfinite(x) and x > 0 else 60
 
 
 def _only_music(scene: dict | None) -> bool:

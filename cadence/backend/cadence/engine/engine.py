@@ -51,6 +51,7 @@ from ..models import (
     TemplateRun,
     Variant,
     VariantCondition,
+    hand_mode,
 )
 from ..store import Store
 from ..storylines import KIND_STORYLINE, MAIN, StorylineStore, scoped, storyline_ids
@@ -123,6 +124,10 @@ def _tagged(emit: Callable[[dict], Any], storyline: str) -> Callable[[dict], Any
     return lambda message: emit({**message, "storyline": storyline})
 
 
+# Why the hold begun when "run only when occupied" starts on lights that are on is not a change by hand: it is never timed.
+LIGHTS_FOUND_ON = "lights were on when run only when occupied started"
+
+
 class Engine:
     def __init__(
         self,
@@ -180,6 +185,7 @@ class Engine:
         # The light level, on the saved level list: the level restored below is saved by its key and read against it.
         self.sky = SkyTracker(self.settings().sky)
         self._chapter_stay: float | None = None  # the running chapter's own minimum stay for a light level, if it has one
+        self._hold_chapter: Chapter | None = None  # the chapter running, as the tick last found it: a hold begun now is this chapter's
         self.sky_reading: SkyReading | None = None
         self._sky_down = False  # the light sensor was offline at the last reading, as Activity last said
         self._wake = wake if wake is not None else asyncio.Event()  # shared, when given, by the engines of one site
@@ -1007,18 +1013,20 @@ class Engine:
             self.presence.awaits_arrival = False
             self._persist_runtime()
 
-    def _begin_hold(self, reason: str) -> None:
+    def _begin_hold(self, reason: str, *, by_hand: bool = True) -> None:
+        """Start a manual hold. One begun by a change by hand, on a chapter that holds for a set time, ends after the
+        chapter's `hold_minutes` (`timed`); any other ends at the next chapter."""
         if self.hold.active:
             return
-        s = self.settings()
         now = self.now()
-        until = None
-        if s.hold_mode == "timeout":
-            until = (now + timedelta(minutes=s.hold_timeout_minutes)).isoformat()
+        ch = self._hold_chapter
+        timed = by_hand and hand_mode(ch) == "hold_for"
+        if timed and ch is not None:
+            until = (now + timedelta(minutes=ch.hold_minutes)).isoformat()
         else:
             nxt = self.last_status.next_chapter if self.last_status else None
             until = nxt.get("at") if nxt else None
-        self.hold = ManualHold(active=True, since=now.isoformat(), until=until, reason=reason)
+        self.hold = ManualHold(active=True, since=now.isoformat(), until=until, reason=reason, timed=timed)
         self.exec.cancel_all_fades()
         self.exec.stop_lutron_fades_soon()
         self.lamps.stop()
@@ -1786,6 +1794,7 @@ class Engine:
         if current:
             src_day = add_days(day, -1) if carried else day
             chapter_obj = next((c for c in self._chapters_for(src_day, live=True) if c.id == current.chapter_id), None)
+        self._hold_chapter = chapter_obj  # a hold begun from now on is this chapter's
 
         # Run only when occupied: step the building's state before anything is chosen or applied.
         # Set aside during an away period: Away decides what an empty building looks like, and when.
@@ -1885,7 +1894,7 @@ class Engine:
         if self._presence_hold_pending:
             reason, self._presence_hold_pending = self._presence_hold_pending, None
             if presence:
-                self._begin_hold(reason)
+                self._begin_hold(reason, by_hand=reason != LIGHTS_FOUND_ON)
 
         can_apply = bool(auto_active and current and chapter_obj and self.ha.connected.is_set())
         vkey = variant.key if variant else None
@@ -1926,13 +1935,18 @@ class Engine:
         # (Not on a first start, before Home Assistant has ever said where the building is: the clock is UTC then,
         # and the chapter it names is not the building's.)
         hold_over = chapter_changed and self._place is not None
-        if self.hold.active and (
-            hold_over or (self.hold.until and now >= datetime.fromisoformat(self.hold.until) and s.hold_mode == "timeout")
-        ):
+        # A timed hold (a chapter that holds for a set time) also ends when its minutes are up. The lights then fade back
+        # to the chapter's look, below, by the same path and on the same conditions as any look.
+        timed_out = bool(self.hold.timed and self.hold.until and now >= datetime.fromisoformat(self.hold.until))
+        fade_back: str | None = None
+        if self.hold.active and (hold_over or timed_out):
             if hold_over:
                 self.release_hold("released at chapter change", "chapter")
             else:
+                since, until = self.hold.since, self.hold.until
                 self.release_hold("timeout elapsed", "timeout")
+                lasted = (datetime.fromisoformat(until) - datetime.fromisoformat(since)).total_seconds() / 60 if since and until else 0
+                fade_back = f"Hold over after {round(lasted, 1):g} minutes: fading back to "
 
         if can_apply and swap and swap_applies and swap_waits:
             # Nothing is sent and a manual hold stays: "empty", "fading_off" or "quiet".
@@ -1978,7 +1992,14 @@ class Engine:
             want = {"date": src_iso, "chapter_id": current.chapter_id, "variant_key": vkey}
             have = {k: (self.applied or {}).get(k) for k in want}
             waiting = bool((self.applied or {}).get("deferred")) and not chapter_changed  # a swap "from the next chapter"
-            if have != want and not waiting:
+            if fade_back and not waiting:
+                # The hold's minutes are up: the chapter's look again, at the chapter's own fade, its music left as it is.
+                # A chapter that does not change look while it runs goes back to the look it had.
+                back = variant
+                if not chapter_obj.reevaluate and have["chapter_id"] == current.chapter_id and have["date"] == src_iso:
+                    back = next((v for v in chapter_obj.variants if v.key == have["variant_key"]), variant)
+                await self.apply(chapter_obj, back, current, entering_chapter=True, ctx=ctx, music="keep", prefix=fade_back)
+            elif have != want and not waiting:
                 if chapter_changed or chapter_obj.reevaluate or self.applied is None:
                     await self.apply(chapter_obj, variant, current, entering_chapter=chapter_changed, ctx=ctx)
         # Cadence is running the look: a lamp that comes back is sent its level.
@@ -2727,7 +2748,7 @@ class Engine:
             else:
                 p = PresenceRuntime(state="in_use", since=iso, last_activity=iso, cause="lights already on", lit=dark is False)
                 self._log("info", "presence", "Run only when occupied: lights are on with nobody on the sensors; they get the usual timeout")
-                self._presence_hold_pending = "lights were on when run only when occupied started"
+                self._presence_hold_pending = LIGHTS_FOUND_ON
             self.presence = p
             self._persist_runtime()
             return None

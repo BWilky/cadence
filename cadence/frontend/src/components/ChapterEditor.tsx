@@ -9,7 +9,8 @@ import { Btn, Chip, ColorPicker, Confirm, Dialog, DropMenu, EntityPicker, Field,
 import type { DropItem } from "./ui";
 
 const HAND_HELP: Record<HandChangeMode, string> = {
-  hold: "The change is left alone and Cadence sends nothing until the hold ends.",
+  hold: "The change is left alone and Cadence sends nothing until the next chapter.",
+  hold_for: "The change is left alone for this long. Then the lights fade back to this chapter's look.",
   carry_on: "The change is left alone and Cadence keeps running. The next look or chapter replaces it.",
   put_back: "After a wall control changes these lights, Cadence puts them back about ten seconds later. A change made from a tablet or Home Assistant is left alone and holds.",
 };
@@ -85,13 +86,21 @@ export function ChapterEditor({ chapter: c, scenes, onChange }: { chapter: Chapt
         </div>
         <Toggle icon={mdiSwapHorizontal} checked={c.reevaluate} onChange={(v) => onChange({ reevaluate: v })} label="Change look while the chapter runs" help="When the sky, motion or occupancy changes during this chapter, move to the look that matches. Off: the look is chosen once, when the chapter comes on. The music is never changed by this." />
         {c.reevaluate ? <Pace chapter={c} onChange={onChange} /> : null}
-        <Field label="When the lights are changed by hand">
-          <select className="select sm w-56" value={c.on_hand_change ?? "hold"} onChange={(e) => onChange({ on_hand_change: e.target.value as HandChangeMode })}>
-            <option value="hold">Hold</option>
-            <option value="carry_on">Carry on</option>
-            <option value="put_back">Put them back</option>
-          </select>
-        </Field>
+        <div className="fields top">
+          <Field label="When the lights are changed by hand">
+            <select className="select sm w-56" value={c.on_hand_change ?? "hold"} onChange={(e) => onChange({ on_hand_change: e.target.value as HandChangeMode })}>
+              <option value="hold">Hold until the next chapter</option>
+              <option value="hold_for">Hold for a set time</option>
+              <option value="carry_on">Carry on</option>
+              <option value="put_back">Put them back</option>
+            </select>
+          </Field>
+          {c.on_hand_change === "hold_for" ? (
+            <Field label="Minutes">
+              <NumberInput value={c.hold_minutes ?? 60} onChange={(v) => onChange({ hold_minutes: v ?? 60 })} step={1} min={1} width={80} />
+            </Field>
+          ) : null}
+        </div>
         <p className="help">{HAND_HELP[c.on_hand_change ?? "hold"]}</p>
       </Fold>
 
