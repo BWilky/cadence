@@ -1936,8 +1936,11 @@ class Engine:
         # and the chapter it names is not the building's.)
         hold_over = chapter_changed and self._place is not None
         # A timed hold (a chapter that holds for a set time) also ends when its minutes are up. The lights then fade back
-        # to the chapter's look, below, by the same path and on the same conditions as any look.
-        timed_out = bool(self.hold.timed and self.hold.until and now >= datetime.fromisoformat(self.hold.until))
+        # to the chapter's look, below, by the same path and on the same conditions as any look. While Home Assistant is
+        # not connected (the first tick after a start runs before it is) the hold waits, so the fade back is not lost.
+        timed_out = bool(
+            self.hold.timed and self.hold.until and now >= datetime.fromisoformat(self.hold.until) and self.ha.connected.is_set()
+        )
         fade_back: str | None = None
         if self.hold.active and (hold_over or timed_out):
             if hold_over:
@@ -1994,11 +1997,13 @@ class Engine:
             waiting = bool((self.applied or {}).get("deferred")) and not chapter_changed  # a swap "from the next chapter"
             if fade_back and not waiting:
                 # The hold's minutes are up: the chapter's look again, at the chapter's own fade, its music left as it is.
-                # A chapter that does not change look while it runs goes back to the look it had.
-                back = variant
-                if not chapter_obj.reevaluate and have["chapter_id"] == current.chapter_id and have["date"] == src_iso:
-                    back = next((v for v in chapter_obj.variants if v.key == have["variant_key"]), variant)
-                await self.apply(chapter_obj, back, current, entering_chapter=True, ctx=ctx, music="keep", prefix=fade_back)
+                # A chapter that does not change look while it runs goes back to the look it had. A look only noted was
+                # never on (an empty building, a template change that waited): there is nothing to go back to.
+                if not (self.applied or {}).get("noted"):
+                    back = variant
+                    if not chapter_obj.reevaluate and have["chapter_id"] == current.chapter_id and have["date"] == src_iso:
+                        back = next((v for v in chapter_obj.variants if v.key == have["variant_key"]), variant)
+                    await self.apply(chapter_obj, back, current, entering_chapter=True, ctx=ctx, music="keep", prefix=fade_back)
             elif have != want and not waiting:
                 if chapter_changed or chapter_obj.reevaluate or self.applied is None:
                     await self.apply(chapter_obj, variant, current, entering_chapter=chapter_changed, ctx=ctx)

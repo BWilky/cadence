@@ -303,8 +303,9 @@ def migrate_hold_length(store: Store | StorylineStore, today: date | None = None
     `on_hand_change` key gets `"hold_for"` and the building's minutes (`hold_timeout_minutes`, 60 when it is missing or
     not a positive number). That is every stored chapter document, and every chapter still written out in full in a
     template or in a day from `SHARE_DAYS_BACK` days ago onward, so a building that upgrades from before shared chapters
-    keeps its minutes on the chapters `migrate_chapters` then makes of them. A chapter that has the key chose already, so
-    a second run finds nothing to do. Never raises."""
+    keeps its minutes on the chapters `migrate_chapters` then makes of them. A chapter that has the key chose already.
+    Then the storyline's stored `hold_mode` is written back as "next_chapter" (through `store`, so a storyline's own
+    setting is the one changed): a second run finds nothing to do. Never raises."""
     try:
         raw = store.get(KIND_SETTINGS, "main") or {}
         if not isinstance(raw, dict) or raw.get("hold_mode") != "timeout":
@@ -349,6 +350,12 @@ def migrate_hold_length(store: Store | StorylineStore, today: date | None = None
                     changed = True
             except Exception:  # noqa: BLE001
                 log.exception("the chapters of a stored %s were not given the hold's length", kind)
+    # Done: the storyline's own stored setting says "until the next chapter" from now on, so this acts once, and a
+    # chapter written later without the key (a seed imported, a page left open) stays as it is.
+    try:
+        store.put(KIND_SETTINGS, "main", {**raw, "hold_mode": "next_chapter"})
+    except Exception:  # noqa: BLE001
+        log.exception("the building's hold setting could not be marked as moved")
     if not changed:
         return []
     note = f"Chapters now hold for {minutes:g} minutes after a change by hand, as the building's setting did"
