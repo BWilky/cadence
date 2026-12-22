@@ -367,7 +367,12 @@ class HandWatch:
         if named == "all" or (isinstance(named, list) and "all" in named):
             return True  # every entity: every light, and everything of the Lutron system
         reached = expand(c.target)
-        return bool(reached & changed) or any(lutron(e) for e in reached)
+        if reached & changed:
+            return True
+        # A press that changes lights on the Lutron side without leaving its context on them (a keypad scene, button or
+        # LED) reaches any change. A `light` call names the lights it changes, and they carry its context: it reaches
+        # only those (above).
+        return c.domain != "light" and any(lutron(e) for e in reached)
 
     def _who(self, c: _Call, user_name: Callable[[str], str | None]) -> tuple[Source, str | None]:
         own = self._own_of(c.id, c.parent_id)

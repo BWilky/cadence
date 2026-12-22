@@ -134,6 +134,40 @@ def test_a_scene_pressed_through_home_assistant():
     assert judge(w, [HALL], 1101.0).source == "wall"
 
 
+def test_a_light_call_reaches_only_the_lights_it_names():
+    kitchen = "light.kitchen"  # another room's Lutron light, not of the look
+    lutron = LUTRON | {kitchen}
+
+    def judged(w: HandWatch) -> HandChange:
+        return w.judge([HALL, PORCH], 1101.0, pressed=None, lutron=lambda e: e in lutron, expand=expand, user_name=USERS.get)
+
+    def since_(w: HandWatch) -> HandChange | None:
+        return w.through_ha_since([HALL, PORCH], 1098.0, lutron=lambda e: e in lutron, expand=expand, user_name=USERS.get)
+
+    # Sam turns on another room's Lutron light; two seconds later Hall Pots is switched off at a wall control.
+    w, clock = watch()
+    clock.t = 1099.0
+    w.note_call(call("light", "turn_on", "k1", user="u-sam", entity_id=kitchen))
+    change(w, clock, 1101.0, HALL, "on", "off")
+    assert judged(w).source == "wall" and since_(w) is None
+    # The same, but Sam presses a Lutron keypad scene: it changes lights with no context on them, so it may be the cause.
+    w, clock = watch()
+    clock.t = 1099.0
+    w.note_call(call("scene", "turn_on", "k2", user="u-sam", entity_id=ALL_OFF))
+    change(w, clock, 1101.0, HALL, "on", "off")
+    assert (judged(w).source, judged(w).by) == ("user", "Sam")
+    got = since_(w)
+    assert got is not None and got.by == "Sam"
+    # A light call that names a changed light (its context not on the change, as a Lutron light may report it).
+    w, clock = watch()
+    clock.t = 1099.0
+    w.note_call(call("light", "turn_off", "k3", user="u-sam", entity_id=[kitchen, HALL]))
+    change(w, clock, 1101.0, HALL, "on", "off")
+    assert (judged(w).source, judged(w).by) == ("user", "Sam")
+    got = since_(w)
+    assert got is not None and got.by == "Sam"
+
+
 def test_a_call_to_every_light():
     # The literal "all" reaches every light, whatever the domain that can change one.
     for domain in ("light", "homeassistant", "switch"):
