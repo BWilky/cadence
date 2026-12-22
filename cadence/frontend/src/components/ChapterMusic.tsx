@@ -1,7 +1,7 @@
 import { mdiArrowDown, mdiArrowUp, mdiClose, mdiMusicNote, mdiPencilOutline, mdiPlus, mdiSpeakerMultiple } from "@mdi/js";
 import { useEffect, useState } from "react";
 import { api } from "../api";
-import type { Chapter, ChapterMusic, MusicAction, MusicChoice, MusicKind, RuleCondition, RuleConditionKind, Settings } from "../types";
+import type { ChapterDef, ChapterMusic, MusicAction, MusicChoice, MusicKind, RuleCondition, RuleConditionKind, Settings } from "../types";
 import { PLAY_KINDS } from "../types";
 import { MUSIC_KINDS, MusicRow, musicSummary } from "./MusicRow";
 import { ConditionRow, KIND_LABEL, describeCondition, emptyCondition } from "./RuleEditor";
@@ -71,7 +71,7 @@ function useCalendars(): string[] {
 type Editing = { what: "own" } | { what: "choice"; id: string } | null;
 
 /** A chapter's music, as a short decision list. Everything is edited in a pop-up, so the chapter stays short. */
-export function MusicSection({ chapter: c, onChange }: { chapter: Chapter; onChange: (p: Partial<Chapter>) => void }) {
+export function MusicSection({ chapter: c, onChange }: { chapter: ChapterDef; onChange: (p: Partial<ChapterDef>) => void }) {
   const [editing, setEditing] = useState<Editing>(null);
   const music = c.music ?? null;
   const set = (m: ChapterMusic) => onChange({ music: isEmpty(m) ? null : m });

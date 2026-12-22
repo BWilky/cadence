@@ -169,6 +169,7 @@ export interface ChapterHold {
 
 export interface Chapter {
   id: string;
+  ref?: string | null; // the shared chapter this place uses; its name, looks, fade and music arrive filled in from it
   name: string;
   note: string;
   color?: string | null;
@@ -183,6 +184,10 @@ export interface Chapter {
   music: ChapterMusic | null; // always sent, null included: a save without it keeps the stored music
   pace: ChapterPace | null; // its own times for following the sky; null: the building's. Always sent, as music is
 }
+
+/** A shared chapter: one entry in the list of chapters (Chapters page). How it starts, its hold and whether it is on
+ * belong to each template or day that uses it (`Chapter`). */
+export type ChapterDef = Omit<Chapter, "enabled" | "start" | "hold" | "ref">;
 
 /** A chapter's own times for following the sky, in place of the building's (Settings → Light levels). */
 export interface ChapterPace {
@@ -473,11 +478,13 @@ export interface Settings {
 
 export interface ResolvedChapter {
   chapter_id: string;
+  ref?: string | null; // the shared chapter this place uses, if it uses one
   name: string;
   kind: StartKind;
   start: string | null;
   nominal: string;
   pending_condition: boolean;
+  latest?: string | null; // ISO: a waiting chapter starts at whatever its condition says by then; null: no hard start
   fade_minutes: number;
   color?: string | null;
   variants: Variant[];

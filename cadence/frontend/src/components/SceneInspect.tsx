@@ -1,11 +1,11 @@
 import { mdiInformationOutline } from "@mdi/js";
 import { describeStart } from "../api";
-import type { SceneUse } from "../sceneUse";
+import type { SceneUses } from "../sceneUse";
 import type { CadenceScene, LampScene } from "../types";
 import { Btn, Chip, Dialog } from "./ui";
 
-/** A scene at a glance, read only: what it holds and which templates use it. */
-export function SceneInspect(props: { scene: CadenceScene; lampScenes: LampScene[]; uses: SceneUse[] | null; sensorGroups?: { id: string; name: string }[]; onClose: () => void; onEdit: () => void }) {
+/** A scene at a glance, read only: what it holds and which templates and chapters use it. */
+export function SceneInspect(props: { scene: CadenceScene; lampScenes: LampScene[]; uses: SceneUses | null; sensorGroups?: { id: string; name: string }[]; onClose: () => void; onEdit: () => void }) {
   const { scene: s, lampScenes, uses } = props;
   const calls = s.extra_actions.length;
   const empty = !s.ha_scenes.length && !s.lamp_scene_ids.length && !calls;
@@ -66,13 +66,18 @@ export function SceneInspect(props: { scene: CadenceScene; lampScenes: LampScene
           <div className="label">Used by</div>
           {!uses ? (
             <div>Could not be loaded.</div>
-          ) : uses.length ? (
-            uses.flatMap((u) => [
-              ...u.chapters.flatMap((c) => c.looks.map((v) => <div key={`${u.template.id}/${c.chapter.id}/${v.key}`}>{`${u.template.name} › ${c.chapter.name} (${describeStart(c.chapter.start, props.sensorGroups)}) › ${v.label}`}</div>)),
-              ...(u.offScene ? [<div key={`${u.template.id}/off`}>{`${u.template.name}: off scene`}</div>] : []),
-            ])
+          ) : uses.templates.length || uses.chapters.length ? (
+            [
+              ...uses.templates.flatMap((u) => [
+                ...u.chapters.flatMap((c) => c.looks.map((v) => <div key={`${u.template.id}/${c.chapter.id}/${v.key}`}>{`${u.template.name} › ${c.chapter.name} (${describeStart(c.chapter.start, props.sensorGroups)}) › ${v.label}`}</div>)),
+                ...(u.offScene ? [<div key={`${u.template.id}/off`}>{`${u.template.name}: off scene`}</div>] : []),
+              ]),
+              ...uses.chapters.flatMap((d) =>
+                d.variants.filter((v) => v.scene_ids.includes(s.id)).map((v) => <div key={`chapter/${d.id}/${v.key}`}>{`${d.name} › ${v.label} (a chapter in no template)`}</div>),
+              ),
+            ]
           ) : (
-            <div className="muted">No template uses this scene.</div>
+            <div className="muted">Nothing uses this scene.</div>
           )}
         </section>
       </div>

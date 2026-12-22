@@ -1,6 +1,7 @@
 import { mdiAlertCircleOutline, mdiArrowDown, mdiArrowUp, mdiBookOpenPageVariantOutline, mdiContentCopy, mdiFilterOutline, mdiInformationOutline, mdiPause, mdiPencilOutline, mdiPlay, mdiPlus, mdiStarOffOutline, mdiStarOutline, mdiTrashCanOutline } from "@mdi/js";
 import { useEffect, useRef, useState } from "react";
 import { api, decodeId, describeRunWhen, describeVia, navigate, slug } from "../api";
+import { withPlaces } from "../chapterUse";
 import { RuleEditor, describeCondition, emptyRule } from "../components/RuleEditor";
 import { Table } from "../components/Table";
 import { TemplateEditor } from "../components/TemplateEditor";
@@ -66,13 +67,13 @@ export function Templates({ path }: { path: string }) {
     const current = await api.get<Template[]>("api/templates");
     let id = slug(name);
     if (current.some((t) => t.id === id)) id += "_" + Date.now().toString(36);
-    await api.put(`api/templates/${id}`, { id, name, description: "", color: COLORS[current.length % COLORS.length], chapters: [] });
+    await api.put(`api/templates/${id}`, withPlaces({ id, name, description: "", color: COLORS[current.length % COLORS.length], chapters: [] }));
     await reload();
     navigate("templates/" + encodeURIComponent(id));
   };
   const duplicate = async (t: Template) => {
     const id = slug(t.name + " copy") + "_" + Date.now().toString(36);
-    await api.put(`api/templates/${id}`, { ...t, id, name: t.name + " (copy)" });
+    await api.put(`api/templates/${id}`, withPlaces({ ...t, id, name: t.name + " (copy)" }));
     await reload();
     navigate("templates/" + encodeURIComponent(id));
   };

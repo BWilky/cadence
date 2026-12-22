@@ -1,11 +1,10 @@
-import { mdiArrowDown, mdiArrowUp, mdiClose, mdiLightbulbOnOutline, mdiMotionSensor, mdiMusicNote, mdiPlus, mdiPower, mdiSitemapOutline, mdiSpeakerMultiple, mdiPencil, mdiSwapHorizontal, mdiTimerSandComplete, mdiTune, mdiWeatherPartlyCloudy } from "@mdi/js";
+import { mdiArrowDown, mdiArrowUp, mdiClose, mdiLightbulbOnOutline, mdiMotionSensor, mdiMusicNote, mdiPlus, mdiSitemapOutline, mdiSpeakerMultiple, mdiPencil, mdiSwapHorizontal, mdiTimerSandComplete, mdiTune, mdiWeatherPartlyCloudy } from "@mdi/js";
 import { useState } from "react";
-import { describeStart, slug } from "../api";
-import type { CadenceScene, Chapter, ChapterPace, SkyLevel, Variant, VariantCondition } from "../types";
+import { slug } from "../api";
+import type { CadenceScene, ChapterDef, ChapterPace, SkyLevel, Variant, VariantCondition } from "../types";
 import { MusicSection, playsLine, setupLine, whenLine } from "./ChapterMusic";
-import { SensorRef, levelName, useSensorGroups, useSkyConfig, useSkyLevels } from "./SensorRef";
+import { levelName, useSkyConfig, useSkyLevels } from "./SensorRef";
 import { SkyLevelsDialog } from "./SkyLevels";
-import { StartEditor } from "./StartEditor";
 import { Btn, Chip, ColorPicker, Confirm, Dialog, DropMenu, EntityPicker, Field, Fold, Icon, IconBtn, NumberInput, Toggle } from "./ui";
 import type { DropItem } from "./ui";
 
@@ -18,7 +17,9 @@ function ordered(variants: Variant[]): Variant[] {
   return [...variants.filter((v) => v !== fallback), ...(fallback ? [fallback] : [])];
 }
 
-export function ChapterEditor({ chapter: c, scenes, onChange }: { chapter: Chapter; scenes: CadenceScene[]; onChange: (p: Partial<Chapter>) => void }) {
+/** What a shared chapter is wherever it runs: its name, colour, fade, note, looks, music and behaviour. How it starts, its
+ * hold and whether it is on belong to each template that uses it (`PlaceEditor`). */
+export function ChapterEditor({ chapter: c, scenes, onChange }: { chapter: ChapterDef; scenes: CadenceScene[]; onChange: (p: Partial<ChapterDef>) => void }) {
   const [moreOpen, setMoreOpen] = useState(false);
   const [flow, setFlow] = useState(false);
   const [levelsOpen, setLevelsOpen] = useState(false);
@@ -54,26 +55,6 @@ export function ChapterEditor({ chapter: c, scenes, onChange }: { chapter: Chapt
           <NumberInput value={c.fade_minutes} onChange={(v) => onChange({ fade_minutes: v ?? 0 })} step={1} min={0} width={80} />
         </Field>
       </div>
-      <Field label="Starts">
-        <StartEditor value={c.start} onChange={(s) => onChange({ start: s })} />
-      </Field>
-      <Field label="Hold" tuck help="While the sensor is in this state the chapter stays active and the following chapters wait. The hard end is a time of day; one earlier than the chapter's start means the next morning.">
-        <div className="flex flex-col gap-2">
-          <Toggle checked={!!c.hold} onChange={(v) => onChange({ hold: v ? { entity_id: "", while_state: "on", latest: "01:00" } : null })} label="Keep this chapter going while a sensor says so" />
-          {c.hold ? (
-            <div className="inline-text">
-              <SensorRef value={c.hold.entity_id} onChange={(v) => onChange({ hold: { ...c.hold!, entity_id: v ?? "" } })} />
-              <span>is</span>
-              <select className="select sm" value={c.hold.while_state} onChange={(e) => onChange({ hold: { ...c.hold!, while_state: e.target.value as "on" | "off" } })}>
-                <option value="on">on</option>
-                <option value="off">off</option>
-              </select>
-              <span>· hard end at</span>
-              <input type="time" className="input sm w-[7.5rem]" value={c.hold.latest ?? ""} onChange={(e) => onChange({ hold: { ...c.hold!, latest: e.target.value || null } })} />
-            </div>
-          ) : null}
-        </div>
-      </Field>
       <Field label="Note (shown on the Now page)">
         <textarea className="textarea w-full" value={c.note} onChange={(e) => onChange({ note: e.target.value })} />
       </Field>
@@ -98,7 +79,6 @@ export function ChapterEditor({ chapter: c, scenes, onChange }: { chapter: Chapt
         </div>
         <Toggle icon={mdiSwapHorizontal} checked={c.reevaluate} onChange={(v) => onChange({ reevaluate: v })} label="Change look while the chapter runs" help="When the sky, motion or occupancy changes during this chapter, move to the look that matches. Off: the look is chosen once, when the chapter comes on. The music is never changed by this." />
         {c.reevaluate ? <Pace chapter={c} onChange={onChange} /> : null}
-        <Toggle icon={mdiPower} tone={c.enabled ? "ok" : undefined} color="ok" checked={c.enabled} onChange={(v) => onChange({ enabled: v })} label="Chapter enabled" />
       </Fold>
 
       <MusicSection chapter={c} onChange={onChange} />
@@ -215,10 +195,9 @@ function describeWhen(when: VariantCondition, levels: SkyLevel[] | null): string
   return parts.join(" and ");
 }
 
-/** The chapter as a flow: what starts it, how its music is chosen, how its look is chosen. Read only. */
-function ChapterFlow({ open, onClose, chapter: c, scenes, looks }: { open: boolean; onClose: () => void; chapter: Chapter; scenes: CadenceScene[]; looks: Variant[] }) {
+/** The chapter as a flow: its fade, how its music is chosen, how its look is chosen. Read only. (How it starts belongs to each template that uses it.) */
+function ChapterFlow({ open, onClose, chapter: c, scenes, looks }: { open: boolean; onClose: () => void; chapter: ChapterDef; scenes: CadenceScene[]; looks: Variant[] }) {
   const levels = useSkyLevels();
-  const groups = useSensorGroups();
   if (!open) return null;
   const names = (v: Variant) => v.scene_ids.map((id) => scenes.find((x) => x.id === id)?.name ?? id).join(" + ") || "nothing";
   const music = c.music ?? null;
@@ -230,8 +209,7 @@ function ChapterFlow({ open, onClose, chapter: c, scenes, looks }: { open: boole
         <div className="flow-start">
           <span className="swatch" style={{ background: c.color ?? "#556" }} />
           <b>{c.name}</b>
-          <span>starts {describeStart(c.start, groups)}</span>
-          {c.fade_minutes ? <span>· lights fade in over {c.fade_minutes} min</span> : null}
+          {c.fade_minutes ? <span>lights fade in over {c.fade_minutes} min</span> : null}
         </div>
 
         <div className="flow-group">
@@ -318,7 +296,7 @@ const paceLine = (stay: number, quiet: number): string => `a light level is kept
 
 /** The chapter's own times for following the sky. Ticked, it runs at the building's (Settings → Light levels); unticking opens
  * a pop-up on a copy of them to change. What a light level is stays the building's either way. */
-function Pace({ chapter: c, onChange }: { chapter: Chapter; onChange: (p: Partial<Chapter>) => void }) {
+function Pace({ chapter: c, onChange }: { chapter: ChapterDef; onChange: (p: Partial<ChapterDef>) => void }) {
   const sky = useSkyConfig();
   const [open, setOpen] = useState(false);
   const own = c.pace ?? null;

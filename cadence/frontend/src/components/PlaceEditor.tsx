@@ -1,0 +1,76 @@
+import { mdiPencilOutline, mdiPower } from "@mdi/js";
+import type { Chapter, ChapterDef } from "../types";
+import { SensorRef } from "./SensorRef";
+import { StartEditor } from "./StartEditor";
+import { Field, Icon, Toggle } from "./ui";
+
+/** A chapter's looks, fade and music in a few words: "2 looks · 20 min fade · ♫ music". */
+export function chapterSummary(c: { variants: unknown[]; fade_minutes: number; music: unknown }): string {
+  const n = c.variants.length;
+  return [`${n} look${n === 1 ? "" : "s"}`, c.fade_minutes ? `${c.fade_minutes} min fade` : null, c.music ? "♫ music" : null].filter(Boolean).join(" · ");
+}
+
+/**
+ * What a template's use of a chapter holds of its own: which chapter, how it starts, its hold and whether it is on.
+ * The chapter's looks, fade and music are the shared chapter's and are changed on its own page ("Edit chapter").
+ * A chapter written out in full (no shared chapter yet) shows no choice of chapter and no link; one whose shared
+ * chapter is gone shows "(missing chapter)" in the choice, so another can be picked, and no link.
+ * `chapters` must be the loaded list: before it loads every chapter would read as missing.
+ */
+export function PlaceEditor({ chapter: c, chapters, onChange }: { chapter: Chapter; chapters: ChapterDef[]; onChange: (p: Partial<Chapter>) => void }) {
+  const choices = [...chapters].sort((a, b) => a.name.localeCompare(b.name));
+  const found = c.ref && choices.some((d) => d.id === c.ref) ? c.ref : null; // the shared chapter used, while it exists
+  const pick = (id: string) => {
+    const def = chapters.find((d) => d.id === id);
+    if (!def) return;
+    // The chapter's own fields come along, so the draft shows the chosen chapter at once; only the place is saved.
+    const { id: ref, ...shared } = def;
+    onChange({ ...shared, ref });
+  };
+  return (
+    <div className="flex flex-col gap-4 pt-1">
+      {c.ref ? (
+        <Field label="Chapter">
+          <select className="select sm w-full" value={found ?? ""} onChange={(e) => pick(e.target.value)}>
+            {found ? null : <option value="">(missing chapter)</option>}
+            {choices.map((d) => (
+              <option key={d.id} value={d.id}>
+                {d.name}
+              </option>
+            ))}
+          </select>
+        </Field>
+      ) : null}
+      <Field label="Starts">
+        <StartEditor value={c.start} onChange={(s) => onChange({ start: s })} />
+      </Field>
+      <Field label="Hold" tuck help="While the sensor is in this state the chapter stays active and the following chapters wait. The hard end is a time of day; one earlier than the chapter's start means the next morning.">
+        <div className="flex flex-col gap-2">
+          <Toggle checked={!!c.hold} onChange={(v) => onChange({ hold: v ? { entity_id: "", while_state: "on", latest: "01:00" } : null })} label="Keep this chapter going while a sensor says so" />
+          {c.hold ? (
+            <div className="inline-text">
+              <SensorRef value={c.hold.entity_id} onChange={(v) => onChange({ hold: { ...c.hold!, entity_id: v ?? "" } })} />
+              <span>is</span>
+              <select className="select sm" value={c.hold.while_state} onChange={(e) => onChange({ hold: { ...c.hold!, while_state: e.target.value as "on" | "off" } })}>
+                <option value="on">on</option>
+                <option value="off">off</option>
+              </select>
+              <span>· hard end at</span>
+              <input type="time" className="input sm w-[7.5rem]" value={c.hold.latest ?? ""} onChange={(e) => onChange({ hold: { ...c.hold!, latest: e.target.value || null } })} />
+            </div>
+          ) : null}
+        </div>
+      </Field>
+      <Toggle icon={mdiPower} tone={c.enabled ? "ok" : undefined} color="ok" checked={c.enabled} onChange={(v) => onChange({ enabled: v })} label="On in this template" help="Off: the chapter stays in the template but does not run." />
+      <div className="inline-text">
+        <span>{chapterSummary(c)}</span>
+        {found ? (
+          <a className="link inline-flex items-center gap-1" href={"#/chapters/" + encodeURIComponent(found)}>
+            <Icon path={mdiPencilOutline} size="xs" />
+            Edit chapter
+          </a>
+        ) : null}
+      </div>
+    </div>
+  );
+}

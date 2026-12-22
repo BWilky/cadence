@@ -1,12 +1,14 @@
 import { mdiArrowDown, mdiArrowUp, mdiContentCopy, mdiDotsHorizontal, mdiPlus, mdiStarOutline, mdiTrashCanOutline } from "@mdi/js";
-import { useState } from "react";
-import { api, describeStart } from "../api";
-import type { CadenceScene, Chapter, Settings, Template } from "../types";
-import { ChapterEditor } from "./ChapterEditor";
+import { useEffect, useState } from "react";
+import { api, describeStart, navigate } from "../api";
+import { withPlaces } from "../chapterUse";
+import type { CadenceScene, Chapter, ChapterDef, Settings, Template } from "../types";
+import { PlaceEditor } from "./PlaceEditor";
 import { PresenceEditor, presenceProblem } from "./Presence";
 import { defaultStart } from "./StartEditor";
 import { useUnsavedGuard } from "./unsaved";
-import { Btn, COLORS, Chip, ColorPicker, Confirm, DropMenu, Fold, Icon, IconBtn, Section, toast } from "./ui";
+import { Btn, Chip, ColorPicker, Confirm, DropMenu, Fold, Icon, IconBtn, Loading, Section, toast } from "./ui";
+import type { DropItem } from "./ui";
 
 export function TemplateEditor(props: { template: Template; scenes: CadenceScene[]; settings: Settings; isDefault: boolean; onSaved: () => Promise<void>; onDuplicate: () => Promise<void>; onDeleted: () => void }) {
   const [t, setT] = useState<Template>(props.template);
@@ -14,6 +16,13 @@ export function TemplateEditor(props: { template: Template; scenes: CadenceScene
   const dirty = JSON.stringify(t) !== JSON.stringify(props.template);
   const [saving, setSaving] = useState(false);
   const guard = useUnsavedGuard(dirty, props.template.name);
+  const [chapters, setChapters] = useState<ChapterDef[] | null>(null); // the shared chapters; null until they load
+  useEffect(() => {
+    api
+      .get<ChapterDef[]>("api/chapters")
+      .then(setChapters)
+      .catch((e) => toast(`Could not load the chapters: ${(e as Error).message}`, true));
+  }, []);
 
   const save = async () => {
     const problem = presenceProblem(t.presence);
@@ -25,7 +34,7 @@ export function TemplateEditor(props: { template: Template; scenes: CadenceScene
     try {
       const sorted = t.presence ? { ...t.presence, timeouts: [...t.presence.timeouts].sort((a, b) => a.start.localeCompare(b.start)) } : t.presence;
       // The draft becomes what was stored: the server fills in defaults, and the draft would otherwise still look unsaved.
-      setT(await api.put<Template>(`api/templates/${encodeURIComponent(t.id)}`, { ...t, presence: sorted }));
+      setT(await api.put<Template>(`api/templates/${encodeURIComponent(t.id)}`, withPlaces({ ...t, presence: sorted })));
       await props.onSaved();
       toast("Template saved");
     } catch (e) {
@@ -53,26 +62,19 @@ export function TemplateEditor(props: { template: Template; scenes: CadenceScene
     }
   };
   const setChapter = (id: string, patch: Partial<Chapter>) => setT({ ...t, chapters: t.chapters.map((c) => (c.id === id ? { ...c, ...patch } : c)) });
-  const addChapter = () => {
+  // A use of a shared chapter: its own place, with the chapter's fields alongside so the fold shows it before the save.
+  const addChapter = (def: ChapterDef) => {
     const id = "ch_" + Date.now().toString(36);
-    const c: Chapter = {
-      id,
-      name: "New chapter",
-      note: "",
-      color: COLORS[t.chapters.length % COLORS.length],
-      enabled: true,
-      start: defaultStart("clock"),
-      fade_minutes: 20,
-      variants: [{ key: "default", label: "Default", when: {}, scene_ids: [], note: "" }],
-      motion_entity: null,
-      motion_hold_minutes: 5,
-      reevaluate: true,
-      music: null,
-      pace: null,
-    };
+    const { id: ref, ...shared } = def;
+    const c: Chapter = { ...shared, id, ref, enabled: true, start: defaultStart("clock") };
     setT({ ...t, chapters: [...t.chapters, c] });
     setOpen(id);
   };
+  const addItems: DropItem[] = [
+    ...[...(chapters ?? [])].sort((a, b) => a.name.localeCompare(b.name)).map((d) => ({ label: d.name, swatch: d.color ?? null, onClick: () => addChapter(d) })),
+    ...(chapters?.length ? [{ divider: true } as const] : []),
+    { label: "New chapter…", icon: mdiPlus, onClick: () => navigate("chapters") },
+  ];
   const move = (i: number, dir: -1 | 1) => {
     const arr = [...t.chapters];
     const j = i + dir;
@@ -152,13 +154,17 @@ export function TemplateEditor(props: { template: Template; scenes: CadenceScene
               </DropMenu>
             }
           >
-            {open === c.id ? <ChapterEditor chapter={c} scenes={props.scenes} onChange={(p) => setChapter(c.id, p)} /> : null}
+            {open !== c.id ? null : chapters ? <PlaceEditor chapter={c} chapters={chapters} onChange={(p) => setChapter(c.id, p)} /> : <Loading />}
           </Fold>
         ))}
-        <button type="button" className="add-tile" onClick={addChapter}>
-          <Icon path={mdiPlus} />
-          Add chapter
-        </button>
+        <DropMenu items={addItems} width={260}>
+          {({ toggle }) => (
+            <button type="button" className="add-tile w-full" onClick={toggle} disabled={!chapters}>
+              <Icon path={mdiPlus} />
+              Add chapter
+            </button>
+          )}
+        </DropMenu>
       </div>
       <div className="savebar">
         <Btn variant="primary" disabled={!dirty || saving} onClick={save}>

@@ -1,16 +1,17 @@
 import { mdiAccountGroupOutline, mdiCalendar, mdiCalendarMonthOutline, mdiChevronLeft, mdiChevronRight, mdiClose, mdiLoading, mdiPlus } from "@mdi/js";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { addDays, api, describeStart, fmtTime, hhmm, minutesOfDay, planApi, todayISO, type useLive } from "../api";
-import { ChapterEditor } from "../components/ChapterEditor";
+import { withPlaces } from "../chapterUse";
 import { ContextMenu, type MenuItem, type MenuState } from "../components/ContextMenu";
 import { DayColumn } from "../components/DayColumn";
 import { AUTOMATIC, DayTemplateList, SwitchTodayDialog } from "../components/DayTemplate";
 import { musicSummary } from "../components/MusicRow";
+import { PlaceEditor } from "../components/PlaceEditor";
 import { useSensorGroups } from "../components/SensorRef";
 import { WindowsEditor, defaultStart } from "../components/StartEditor";
 import type { TrackContext } from "../components/Track";
-import { Btn, Chip, COLORS, Confirm, Disclosure, doubleTapHandlers, Field, Fold, Icon, IconBtn, Page, Row, Section, Segmented, Toggle, toast } from "../components/ui";
-import type { CadenceScene, Chapter, DayPlan, DayView, ResolvedChapter, Settings, Template, TemplateOutlook } from "../types";
+import { Btn, Chip, COLORS, Confirm, Disclosure, doubleTapHandlers, Field, Fold, Icon, IconBtn, Loading, Page, Row, Section, Segmented, Toggle, toast } from "../components/ui";
+import type { Chapter, ChapterDef, DayPlan, DayView, ResolvedChapter, Settings, Template, TemplateOutlook } from "../types";
 
 const HOUR_H_DEFAULT = 96; // px per hour: a quarter hour is a 24px row, one readable line
 const HOUR_H_MIN = 48;
@@ -44,7 +45,7 @@ export function Planner({ live }: { live: ReturnType<typeof useLive> }) {
   const [cache, setCache] = useState<Record<string, DayView>>({});
   const [loading, setLoading] = useState(false);
   const [templates, setTemplates] = useState<Template[]>([]);
-  const [scenes, setScenes] = useState<CadenceScene[]>([]);
+  const [chapters, setChapters] = useState<ChapterDef[] | null>(null); // the shared chapters, for a day's own chapters; null until they load
   const [defaultId, setDefaultId] = useState<string | null>(null); // only for the "Default" tag in a day's pane
   const [open, setOpen] = useState<string | null>(null); // day pane
   const [focusChapter, setFocusChapter] = useState<string | null>(null);
@@ -98,19 +99,20 @@ export function Planner({ live }: { live: ReturnType<typeof useLive> }) {
     return () => el.removeEventListener("wheel", wheel);
   }, []);
 
-  // The templates and which is the default; loaded again after every change made in a day's pane, so a template
-  // deleted or made the default elsewhere shows as such once a pick has been refused.
+  // The templates, which is the default, and the shared chapters; loaded again after every change made in a day's pane,
+  // so a template deleted or made the default elsewhere shows as such once a pick has been refused, and a chapter a
+  // save has just added to the list can be picked.
   const loadTemplates = useCallback(
     () =>
       Promise.all([
         api.get<Template[]>("api/templates").then(setTemplates),
         api.get<Settings>("api/settings").then((s) => setDefaultId(s.default_template_id ?? null)),
+        api.get<ChapterDef[]>("api/chapters").then(setChapters),
       ]).catch(() => undefined),
     [],
   );
   useEffect(() => {
     void loadTemplates();
-    api.get<CadenceScene[]>("api/scenes").then(setScenes).catch(() => undefined);
   }, [loadTemplates]);
 
   const fetchRange = useCallback(async (s: string, e: string) => {
@@ -161,7 +163,7 @@ export function Planner({ live }: { live: ReturnType<typeof useLive> }) {
     async (d: DayView, fn: (p: DayPlan) => DayPlan, ok: string) => {
       try {
         const base = d.detached && d.plan ? d.plan : await api.post<DayPlan>(`api/plans/${d.date}/detach`);
-        await api.put(`api/plans/${d.date}`, fn(base));
+        await api.put(`api/plans/${d.date}`, withPlaces(fn(base)));
         toast(ok);
       } catch (e) {
         toast((e as Error).message, true);
@@ -446,7 +448,7 @@ export function Planner({ live }: { live: ReturnType<typeof useLive> }) {
           view={openView}
           templates={templates}
           defaultId={defaultId}
-          scenes={scenes}
+          chapters={chapters}
           statusDate={st?.date}
           occupiedOnlyToday={!!st?.presence}
           focusChapter={focusChapter}
@@ -611,7 +613,7 @@ function ChapterDetail({ res, fade }: { res: ResolvedChapter | undefined; fade: 
 }
 
 /** Slide-over pane for one day. */
-function DayPane(props: { view: DayView; templates: Template[]; defaultId: string | null; scenes: CadenceScene[]; statusDate: string | undefined; occupiedOnlyToday: boolean; focusChapter: string | null; onClose: () => void; onSaved: () => Promise<unknown>; onCopy: () => void }) {
+function DayPane(props: { view: DayView; templates: Template[]; defaultId: string | null; chapters: ChapterDef[] | null; statusDate: string | undefined; occupiedOnlyToday: boolean; focusChapter: string | null; onClose: () => void; onSaved: () => Promise<unknown>; onCopy: () => void }) {
   const { view } = props;
   const groups = useSensorGroups();
   const [plan, setPlan] = useState<DayPlan>(view.plan ?? emptyPlan(view.date));
@@ -660,7 +662,7 @@ function DayPane(props: { view: DayView; templates: Template[]; defaultId: strin
     }
   };
   // The template is changed only by a pick, which saves at once: Save day sends it as stored.
-  const save = () => run(() => api.put(`api/plans/${view.date}`, { ...plan, template_id: view.plan?.template_id ?? null }), `Saved ${fmtDay(view.date)}`);
+  const save = () => run(() => api.put(`api/plans/${view.date}`, withPlaces({ ...plan, template_id: view.plan?.template_id ?? null })), `Saved ${fmtDay(view.date)}`);
   // A pick for any other day saves the day's template at once, with nothing else about the day changed. A refusal (a
   // template deleted meanwhile) says why, and the day and the list are loaded again either way.
   // A pick for today changes what the lights do, so it opens SwitchTodayDialog, which asks how and sends it; the pick
@@ -883,7 +885,7 @@ function DayPane(props: { view: DayView; templates: Template[]; defaultId: strin
                           ))}
                         </div>
                       ) : null}
-                      <ChapterEditor chapter={c} scenes={props.scenes} onChange={(patch) => setPlan({ ...plan, chapters: own.map((x) => (x.id === c.id ? { ...x, ...patch } : x)) })} />
+                      {props.chapters ? <PlaceEditor chapter={c} chapters={props.chapters} onChange={(patch) => setPlan({ ...plan, chapters: own.map((x) => (x.id === c.id ? { ...x, ...patch } : x)) })} /> : <Loading />}
                     </Fold>
                   );
                 })

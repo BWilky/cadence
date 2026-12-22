@@ -1,7 +1,8 @@
-import { mdiBookOpenPageVariantOutline, mdiCalendarMonthOutline, mdiCogOutline, mdiHistory, mdiHomeAssistant, mdiLampOutline, mdiLightningBoltOutline, mdiPaletteOutline, mdiPlayCircleOutline, mdiThemeLightDark } from "@mdi/js";
+import { mdiBookmarkMultipleOutline, mdiBookOpenPageVariantOutline, mdiCalendarMonthOutline, mdiCogOutline, mdiHistory, mdiHomeAssistant, mdiLampOutline, mdiLightningBoltOutline, mdiPaletteOutline, mdiPlayCircleOutline, mdiThemeLightDark } from "@mdi/js";
 import { useEffect, useState } from "react";
 import { boot, useHashRoute, useLive } from "./api";
 import { Chip, Icon, Toaster } from "./components/ui";
+import { Chapters } from "./pages/Chapters";
 import { Lamps } from "./pages/Lamps";
 import { Log } from "./pages/Log";
 import { Now } from "./pages/Now";
@@ -14,6 +15,7 @@ const NAV: { route: string; label: string; icon: string }[] = [
   { route: "now", label: "Now", icon: mdiPlayCircleOutline },
   { route: "planner", label: "Planner", icon: mdiCalendarMonthOutline },
   { route: "templates", label: "Templates", icon: mdiBookOpenPageVariantOutline },
+  { route: "chapters", label: "Chapters", icon: mdiBookmarkMultipleOutline },
   { route: "scenes", label: "Scenes", icon: mdiPaletteOutline },
   { route: "lamps", label: "Lamps", icon: mdiLampOutline },
   { route: "settings", label: "Settings", icon: mdiCogOutline },
@@ -39,6 +41,15 @@ export default function App() {
   const [page, ...rest] = route.split("/");
   const isPlanner = page === "planner";
   const current = NAV.some((n) => n.route === page) ? page : "now";
+  // On a phone the tab strip slides sideways: keep the chosen tab in view.
+  useEffect(() => {
+    const strip = document.querySelector<HTMLElement>(".tabbar");
+    const on = strip?.querySelector<HTMLElement>("a.on");
+    if (!strip || !on || strip.scrollWidth <= strip.clientWidth) return;
+    const tab = on.getBoundingClientRect();
+    const box = strip.getBoundingClientRect();
+    if (tab.left < box.left || tab.right > box.right) strip.scrollLeft += tab.left - box.left - (box.width - tab.width) / 2;
+  }, [current]);
 
   // One chip summarising the engine, like "1 offline" / "Paused" on the sheets.
   const chip = !st ? (
@@ -98,6 +109,7 @@ export default function App() {
         {current === "now" && <Now live={live} />}
         {isPlanner && <Planner live={live} />}
         {current === "templates" && <Templates path={rest.join("/")} />}
+        {current === "chapters" && <Chapters path={rest.join("/")} />}
         {current === "scenes" && <Scenes path={rest.join("/")} />}
         {current === "lamps" && <Lamps path={rest.join("/")} />}
         {current === "settings" && <SettingsPage live={live} path={rest.join("/")} />}

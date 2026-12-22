@@ -6,8 +6,9 @@ import { SceneInspect } from "../components/SceneInspect";
 import { Table } from "../components/Table";
 import { COLORS, IconBtn, Loading, Page, Section, toast } from "../components/ui";
 import type { DropItem } from "../components/ui";
-import { describeSceneUse, sceneUses, whySceneKept } from "../sceneUse";
-import type { CadenceScene, LampScene, Settings, Template } from "../types";
+import { describeSceneUse, sceneKept, sceneUses, whySceneKept } from "../sceneUse";
+import type { SceneUses } from "../sceneUse";
+import type { CadenceScene, ChapterDef, LampScene, Settings, Template } from "../types";
 
 const BACK = { href: "#/scenes", label: "Scenes" };
 
@@ -16,6 +17,7 @@ export function Scenes({ path }: { path: string }) {
   const [list, setList] = useState<CadenceScene[]>([]);
   const [lampScenes, setLampScenes] = useState<LampScene[]>([]);
   const [templates, setTemplates] = useState<Template[] | null>(null); // null: the request failed, so "Used by" is unknown, not "nothing"
+  const [chapters, setChapters] = useState<ChapterDef[] | null>(null); // the shared chapters; null as for the templates
   const [settings, setSettings] = useState<Settings | null>(null); // null: the request failed; Inspect then words a sensor start by its entity id
   const [inspecting, setInspecting] = useState<string | null>(null); // a scene id
   const [loaded, setLoaded] = useState(false);
@@ -26,12 +28,17 @@ export function Scenes({ path }: { path: string }) {
 
   const reload = async () => {
     try {
-      const [s, ls, t, st] = await Promise.all([
+      const [s, ls, t, ch, st] = await Promise.all([
         api.get<CadenceScene[]>("api/scenes"),
         lampsApi.scenes(),
         // A secondary column: its failure must not block the page, and the console says why it shows Unknown.
         api.get<Template[]>("api/templates").catch((e) => {
           console.warn("Could not load the templates:", e);
+          return null;
+        }),
+        // Secondary in the same way: a chapter that no template uses still keeps its scenes.
+        api.get<ChapterDef[]>("api/chapters").catch((e) => {
+          console.warn("Could not load the chapters:", e);
           return null;
         }),
         // Also secondary: it only names the sensor groups in Inspect.
@@ -42,6 +49,7 @@ export function Scenes({ path }: { path: string }) {
       ]);
       setList(s);
       setTemplates(t);
+      setChapters(ch);
       setSettings(st);
       setLampScenes(ls);
       setLoaded(true);
@@ -87,10 +95,12 @@ export function Scenes({ path }: { path: string }) {
     await api.del(`api/scenes/${encodeURIComponent(s.id)}`);
     await reload();
   };
-  // What keeps a scene in use, which is also why it cannot be deleted. With the templates unknown the server decides.
-  const usesOf = (s: CadenceScene) => (templates ? sceneUses(s.id, templates) : []);
+  // What keeps a scene in use, which is also why it cannot be deleted. With the templates or the chapters unknown: null,
+  // and the server decides.
+  const usesOf = (s: CadenceScene): SceneUses | null => (templates && chapters ? sceneUses(s.id, templates, chapters) : null);
   const sceneMenu = (s: CadenceScene): DropItem[] => {
-    const kept = usesOf(s).length > 0;
+    const uses = usesOf(s);
+    const kept = !!uses && sceneKept(uses);
     return [
       { label: "Edit", icon: mdiPencilOutline, onClick: () => navigate("scenes/" + encodeURIComponent(s.id)) },
       { label: "Inspect", icon: mdiInformationOutline, onClick: () => setInspecting(s.id) },
@@ -98,7 +108,7 @@ export function Scenes({ path }: { path: string }) {
       { label: "Duplicate", icon: mdiContentCopy, onClick: () => duplicate(s).catch(fail) },
       { divider: true },
       { label: "Delete", icon: mdiTrashCanOutline, danger: true, confirm: "Press again to delete", disabled: kept, onClick: () => remove(s).catch(failAndRefresh) },
-      ...(kept ? [{ note: whySceneKept(usesOf(s)) }] : []),
+      ...(uses && kept ? [{ note: whySceneKept(uses) }] : []),
     ];
   };
 
@@ -127,7 +137,7 @@ export function Scenes({ path }: { path: string }) {
               <div className="empty">This scene no longer exists.</div>
             </Section>
           ) : (
-            <SceneEditor key={current.id} scene={current} lampScenes={lampScenes} uses={templates ? sceneUses(current.id, templates) : null} onSaved={reload} onDeleted={() => reload().catch(fail)} />
+            <SceneEditor key={current.id} scene={current} lampScenes={lampScenes} uses={usesOf(current)} onSaved={reload} onDeleted={() => reload().catch(fail)} />
           )}
         </div>
       </Page>
@@ -150,7 +160,7 @@ export function Scenes({ path }: { path: string }) {
         title="Scenes"
         count={`${list.length}`}
         tuck={list.length > 0}
-        intro="A Cadence scene is a look for the building: one or more Home Assistant scenes (RA2 phantom buttons, WiZ scenes…) and lamp scenes. Music is set on each chapter, under Templates."
+        intro="A Cadence scene is a look for the building: one or more Home Assistant scenes (RA2 phantom buttons, WiZ scenes…) and lamp scenes. Music is set on each chapter, under Chapters."
         actions={<IconBtn icon={mdiPlus} label="New scene" size="sm" soft onClick={() => create().catch(fail)} />}
       >
         <Table
@@ -174,7 +184,14 @@ export function Scenes({ path }: { path: string }) {
               ),
             },
             { key: "holds", head: "Holds", narrowHide: true, cell: (s) => holds(s) },
-            { key: "used", head: "Used by", cell: (s) => (templates ? describeSceneUse(sceneUses(s.id, templates)) : <span title="Could not load the templates.">Unknown</span>) },
+            {
+              key: "used",
+              head: "Used by",
+              cell: (s) => {
+                const uses = usesOf(s);
+                return uses ? describeSceneUse(uses) : <span title={templates ? "Could not load the chapters." : "Could not load the templates."}>Unknown</span>;
+              },
+            },
           ]}
         />
       </Section>
@@ -183,7 +200,7 @@ export function Scenes({ path }: { path: string }) {
         <SceneInspect
           scene={inspected}
           lampScenes={lampScenes}
-          uses={templates ? sceneUses(inspected.id, templates) : null}
+          uses={usesOf(inspected)}
           sensorGroups={settings?.sensor_groups}
           onClose={() => setInspecting(null)}
           onEdit={() => {

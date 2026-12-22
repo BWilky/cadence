@@ -475,26 +475,37 @@ input[type="radio"] {
   .topbar .side-title {
     font-size: 20px;
   }
+  /* eight tabs do not fit a phone with their names whole: the strip slides sideways rather than cut the names */
   .tabbar {
     display: flex;
     gap: 2px;
     padding: 6px 8px calc(6px + env(safe-area-inset-bottom, 0));
     background: var(--sec);
     flex-shrink: 0;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+    overscroll-behavior-x: contain;
+  }
+  .tabbar::-webkit-scrollbar {
+    display: none;
   }
   .tabbar a {
-    flex: 1;
+    flex: 1 0 auto;
     display: flex;
     flex-direction: column;
     align-items: center;
     gap: 2px;
-    padding: 6px 2px;
+    padding: 6px 8px;
     border-radius: 10px;
     font-size: 11px;
     font-weight: 500;
     color: var(--text-2);
     text-decoration: none;
-    min-width: 0;
+    min-width: 52px;
+  }
+  .tabbar a .nav-name {
+    overflow: visible;
   }
   .tabbar a.on {
     background: var(--bg);
