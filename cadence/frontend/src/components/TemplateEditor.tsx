@@ -1,7 +1,7 @@
 import { mdiArrowDown, mdiArrowUp, mdiContentCopy, mdiDotsHorizontal, mdiPlus, mdiStarOutline, mdiTrashCanOutline } from "@mdi/js";
 import { useEffect, useState } from "react";
 import { api, describeStart, navigate } from "../api";
-import { withPlaces } from "../chapterUse";
+import { byName, useOf, withPlaces } from "../chapterUse";
 import type { CadenceScene, Chapter, ChapterDef, Settings, Template } from "../types";
 import { PlaceEditor } from "./PlaceEditor";
 import { PresenceEditor, presenceProblem } from "./Presence";
@@ -17,11 +17,13 @@ export function TemplateEditor(props: { template: Template; scenes: CadenceScene
   const [saving, setSaving] = useState(false);
   const guard = useUnsavedGuard(dirty, props.template.name);
   const [chapters, setChapters] = useState<ChapterDef[] | null>(null); // the shared chapters; null until they load
-  useEffect(() => {
+  const loadChapters = () =>
     api
       .get<ChapterDef[]>("api/chapters")
       .then(setChapters)
       .catch((e) => toast(`Could not load the chapters: ${(e as Error).message}`, true));
+  useEffect(() => {
+    void loadChapters();
   }, []);
 
   const save = async () => {
@@ -36,6 +38,7 @@ export function TemplateEditor(props: { template: Template; scenes: CadenceScene
       // The draft becomes what was stored: the server fills in defaults, and the draft would otherwise still look unsaved.
       setT(await api.put<Template>(`api/templates/${encodeURIComponent(t.id)}`, withPlaces({ ...t, presence: sorted })));
       await props.onSaved();
+      void loadChapters(); // a chapter written out in full was made a shared one by the save: the list must have it
       toast("Template saved");
     } catch (e) {
       toast((e as Error).message, true);
@@ -65,13 +68,12 @@ export function TemplateEditor(props: { template: Template; scenes: CadenceScene
   // A use of a shared chapter: its own place, with the chapter's fields alongside so the fold shows it before the save.
   const addChapter = (def: ChapterDef) => {
     const id = "ch_" + Date.now().toString(36);
-    const { id: ref, ...shared } = def;
-    const c: Chapter = { ...shared, id, ref, enabled: true, start: defaultStart("clock") };
+    const c: Chapter = { ...useOf(def), id, enabled: true, start: defaultStart("clock") };
     setT({ ...t, chapters: [...t.chapters, c] });
     setOpen(id);
   };
   const addItems: DropItem[] = [
-    ...[...(chapters ?? [])].sort((a, b) => a.name.localeCompare(b.name)).map((d) => ({ label: d.name, swatch: d.color ?? null, onClick: () => addChapter(d) })),
+    ...byName(chapters ?? []).map((d) => ({ label: d.name, swatch: d.color ?? null, onClick: () => addChapter(d) })),
     ...(chapters?.length ? [{ divider: true } as const] : []),
     { label: "New chapter…", icon: mdiPlus, onClick: () => navigate("chapters") },
   ];

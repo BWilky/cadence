@@ -107,7 +107,7 @@ export function Planner({ live }: { live: ReturnType<typeof useLive> }) {
       Promise.all([
         api.get<Template[]>("api/templates").then(setTemplates),
         api.get<Settings>("api/settings").then((s) => setDefaultId(s.default_template_id ?? null)),
-        api.get<ChapterDef[]>("api/chapters").then(setChapters),
+        api.get<ChapterDef[]>("api/chapters").then(setChapters, (e) => toast(`Could not load the chapters: ${(e as Error).message}`, true)),
       ]).catch(() => undefined),
     [],
   );
@@ -168,11 +168,12 @@ export function Planner({ live }: { live: ReturnType<typeof useLive> }) {
       } catch (e) {
         toast((e as Error).message, true);
       } finally {
-        // Also after a failure: a dragged chapter is drawn where it was dropped until the day refreshes.
-        await refreshDay(d.date).catch(() => undefined);
+        // Also after a failure: a dragged chapter is drawn where it was dropped until the day refreshes. The chapters
+        // too: a chapter added here is made a shared one by the save, and the day's pane must find it in the list.
+        await Promise.all([refreshDay(d.date), loadTemplates()]).catch(() => undefined);
       }
     },
-    [refreshDay],
+    [refreshDay, loadTemplates],
   );
   const pasteOnto = useCallback(
     async (targets: string[]) => {

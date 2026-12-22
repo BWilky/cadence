@@ -1,4 +1,5 @@
 import { mdiPencilOutline, mdiPower } from "@mdi/js";
+import { byName, useOf } from "../chapterUse";
 import type { Chapter, ChapterDef } from "../types";
 import { SensorRef } from "./SensorRef";
 import { StartEditor } from "./StartEditor";
@@ -18,14 +19,13 @@ export function chapterSummary(c: { variants: unknown[]; fade_minutes: number; m
  * `chapters` must be the loaded list: before it loads every chapter would read as missing.
  */
 export function PlaceEditor({ chapter: c, chapters, onChange }: { chapter: Chapter; chapters: ChapterDef[]; onChange: (p: Partial<Chapter>) => void }) {
-  const choices = [...chapters].sort((a, b) => a.name.localeCompare(b.name));
+  const choices = byName(chapters);
   const found = c.ref && choices.some((d) => d.id === c.ref) ? c.ref : null; // the shared chapter used, while it exists
   const pick = (id: string) => {
     const def = chapters.find((d) => d.id === id);
     if (!def) return;
     // The chapter's own fields come along, so the draft shows the chosen chapter at once; only the place is saved.
-    const { id: ref, ...shared } = def;
-    onChange({ ...shared, ref });
+    onChange(useOf(def));
   };
   return (
     <div className="flex flex-col gap-4 pt-1">

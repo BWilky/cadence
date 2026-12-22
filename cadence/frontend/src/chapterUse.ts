@@ -1,4 +1,16 @@
-import type { Chapter, Template } from "./types";
+import type { Chapter, ChapterDef, Template } from "./types";
+
+/** A sorted copy of `items`, by name. */
+export function byName<T extends { name: string }>(items: T[]): T[] {
+  return [...items].sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** What a use of the shared chapter `def` carries from it: its shared fields and `ref`. The server stores only the place,
+ * but a draft holds these so it shows the chapter before it is saved. */
+export function useOf(def: ChapterDef): Omit<Chapter, "id" | "enabled" | "start" | "hold"> {
+  const { id: ref, ...shared } = def;
+  return { ...shared, ref };
+}
 
 /** One template that uses a shared chapter, with each of its chapters that does (a chapter may be used more than once). */
 export interface ChapterUse {

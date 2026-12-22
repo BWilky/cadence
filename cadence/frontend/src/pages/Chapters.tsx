@@ -1,7 +1,7 @@
 import { mdiBookmarkMultipleOutline, mdiBookOpenPageVariantOutline, mdiContentCopy, mdiPencilOutline, mdiPlus, mdiTrashCanOutline } from "@mdi/js";
 import { useEffect, useState } from "react";
 import { api, decodeId, describeStart, navigate } from "../api";
-import { chapterUses, describeChapterUse, whyChapterKept } from "../chapterUse";
+import { byName, chapterUses, describeChapterUse, whyChapterKept } from "../chapterUse";
 import type { ChapterUse } from "../chapterUse";
 import { ChapterEditor } from "../components/ChapterEditor";
 import { useSensorGroups } from "../components/SensorRef";
@@ -156,7 +156,7 @@ export function Chapters({ path }: { path: string }) {
         {loading}
       </Page>
     );
-  const rows = [...list].sort((a, b) => a.name.localeCompare(b.name));
+  const rows = byName(list);
   return (
     <Page key={view} title="Chapters" icon={mdiBookmarkMultipleOutline}>
       <Section
