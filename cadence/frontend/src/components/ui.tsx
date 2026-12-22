@@ -389,13 +389,18 @@ export function useEntities(domain?: string): HAEntity[] {
   return list;
 }
 
-/** Entities of one or several domains in one list (`undefined`: every domain). */
+/** Entities of one or several domains in one list (`undefined`: every domain). Several domains are ordered by name
+ * across them, so a cut list (the picker shows 60) holds some of each. */
 function useEntitiesOf(domains: (string | undefined)[]): HAEntity[] {
   const [list, setList] = useState<HAEntity[]>([]);
   const key = domains.map((d) => d ?? "*").join(",");
   useEffect(() => {
     let alive = true;
-    Promise.all(key.split(",").map((d) => loadEntities(d === "*" ? undefined : d))).then((lists) => alive && setList(lists.flat()));
+    Promise.all(key.split(",").map((d) => loadEntities(d === "*" ? undefined : d))).then((lists) => {
+      const all = lists.flat();
+      if (lists.length > 1) all.sort((x, y) => x.name.localeCompare(y.name) || x.entity_id.localeCompare(y.entity_id));
+      if (alive) setList(all);
+    });
     return () => {
       alive = false;
     };

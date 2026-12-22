@@ -485,21 +485,24 @@ class LampRunner:
         end has passed is landed by the engine's next tick (its `ensure_stepping`), which comes after the tick has
         applied any look that changed meanwhile: that look then takes the lamps instead. With no event loop running
         (the engine still starting) it only sets that up: the stepping starts at the next `ensure_stepping`. A lamp of
-        a left-alone group changed while Cadence was away is found (`_found_changed`)."""
+        a left-alone group changed while Cadence was away is found (`_found_changed`), after the fade is carried on: lamp
+        groups that cannot be read stop only that."""
         if self._shut:
             return
         self._resumed_at = self.clock()
         self._sent.clear()  # lamps may have missed commands while Home Assistant was away: each is sent the line afresh
         self._previous.clear()
-        self._found_changed()
-        if self.fade is None:
-            return
-        if self.clock() < self.fade.ends:
-            self.ensure_stepping()
-            return
-        stepper, self._stepper = self._stepper, None  # its next pass would land the fade before the tick: left to it
-        if stepper is not None:
-            stepper.cancel()
+        if self.fade is not None:
+            if self.clock() < self.fade.ends:
+                self.ensure_stepping()
+            else:
+                stepper, self._stepper = self._stepper, None  # its next pass would land the fade before the tick: left to it
+                if stepper is not None:
+                    stepper.cancel()
+        try:
+            self._found_changed()
+        except Exception:  # noqa: BLE001 — a lamp group that cannot be read never stops the fade carrying on
+            log.warning("the lamps left alone could not be looked at after the connection; none is marked", exc_info=True)
 
     def _found_changed(self) -> None:
         """After a start-up or a reconnect Home Assistant's states were replaced with no report, so a change made
@@ -1081,10 +1084,10 @@ class LampRunner:
 
     def _say_by_hand(self, entity_id: str, sent: tuple[str, dict] | None, live: LampLevel, *, left: bool = False) -> None:
         """A lamp's report made it count as changed by hand: say so, with what Cadence sent it (None: nothing known) and
-        what it reports, and how long it is left (`left`: until the night ends). (Lamps a Test, a Try, a preview or an
-        activated scene set are not said here: that was someone's own doing.)"""
+        what it reports, and how long it is left (`left`: until the night ends). A switch reports on or off. (Lamps a
+        Test, a Try, a preview or an activated scene set are not said here: that was someone's own doing.)"""
         domain = domain_of(entity_id)
-        reported = _live_said(live)
+        reported = ("on" if live.brightness > 0 else "off") if domain == "switch" else _live_said(live)
         if sent is None:
             said = f"{entity_id} was changed by hand (it reports {reported})"
             detail = {"entity_id": entity_id, "sent": None, "reported": live.model_dump()}

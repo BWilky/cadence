@@ -7,7 +7,7 @@ import pytest
 
 from cadence.engine import engine as engine_module
 from cadence.engine import hands, lamp_runner
-from cadence.engine.engine import KIND_RUNTIME, KIND_SCENE, KIND_TEMPLATE
+from cadence.engine.engine import KIND_LAMP_GROUP, KIND_RUNTIME, KIND_SCENE, KIND_TEMPLATE
 from cadence.engine.lamp_runner import LampRunner
 from cadence.engine.lamps import LampTarget
 from cadence.models import CadenceScene, LampColour, LampGroup, LampLevel, LampScene
@@ -1369,6 +1369,15 @@ async def test_an_ordinary_lamp_after_a_try_is_as_before(fake_ha):
     assert fake_ha.state("light.p") == "on" and not r.by_hand
 
 
+async def test_a_switch_door_light_is_said_on_or_off(fake_ha):
+    r = _runner(fake_ha)
+    r.apply(OFF, night=N)
+    await r.settle()
+    old, new = fake_ha.set("switch.d2", "on", friendly_name="switch.d2")
+    assert r.on_state("switch.d2", old, new) == "left"
+    assert _said(r, "switch.d2") == ["switch.d2 was changed by hand (Cadence sent off, it reports on): left alone until the night ends"]
+
+
 async def test_a_change_after_a_scene_test_leaves_the_door_light_for_the_night(engine, fake_ha):
     _door(engine, fake_ha)
     await _tick_at(engine, SUNNY_AM)
@@ -1388,3 +1397,56 @@ async def test_a_change_after_a_scene_test_leaves_the_door_light_for_the_night(e
     assert any(m.startswith("light.a was changed by hand") and m.endswith("left alone until the night ends") for m in said)
     engine.lamps.stop_all()
     await engine.lamps.settle()
+
+
+# ------------------------------------------------------------------ final review: a lamp group that cannot be read
+async def test_a_lamp_group_that_cannot_be_read_never_stops_a_look(engine, fake_ha):
+    _configure(engine, fake_ha)
+    engine.store.put(KIND_LAMP_GROUP, "bad", {"id": "bad", "name": "Bad", "entities": ["sensor.not_a_lamp"]})
+    _freeze(engine, SUNNY_AM)
+    await engine.tick()
+    await engine.tick()
+    press = ("scene", "turn_on", {"entity_id": "scene.day_sunny"}, None)
+    assert fake_ha.calls.count(press) == 1
+    assert engine.applied["chapter_id"] == "daytime_am"
+    assert [e for e in engine.store.recent_log() if e["message"].startswith("Lamps not sent their levels")]  # said, as before
+    await engine.lamps.settle()
+
+
+async def test_a_saved_fade_is_resumed_although_the_groups_cannot_be_read(fake_ha):
+    now = [1000.0]
+    r = _runner(fake_ha)
+    r.clock = lambda: now[0]
+    assert r.apply(ON, 120, night=N) is True
+    saved = r.dump()
+    r.shutdown()
+    r2 = _runner(fake_ha)
+    r2.clock = lambda: now[0]
+    r2.load(saved)
+    groups, broken = r2.groups, [True]
+
+    def unreadable():
+        if broken[0]:
+            raise ValueError("a lamp group holds lights and switches only")
+        return groups()
+
+    r2.groups = unreadable
+    now[0] = 1060.0
+    r2.resume()
+    assert r2.fade is not None and r2._stepper is not None and not r2._stepper.done()
+    broken[0] = False
+    await r2.step(now[0])
+    await r2.settle()
+    assert 0 < fake_ha.attr("light.d1", "brightness") < 255  # carried on along its line
+    r2.stop_all()
+    await r2.settle()
+
+
+# ------------------------------------------------------------------ final review: saving beside a stored group with no name
+async def test_a_stored_group_with_no_name_is_named_by_its_key_not_an_error(engine, fake_ha):
+    engine.store.put(KIND_LAMP_GROUP, "old", {"id": "old", "entities": ["light.x"]})
+    engine.store.put(KIND_LAMP_GROUP, "odd", {"entities": ["light.y"]})
+    with pytest.raises(ValueError, match="light.x is already in old"):
+        engine.save_lamp_group(LampGroup(id="new", name="New", entities=["light.x"]))
+    engine.save_lamp_group(LampGroup(id="new", name="New", entities=["light.z"]))
+    assert engine.store.get(KIND_LAMP_GROUP, "new")["entities"] == ["light.z"]

@@ -94,7 +94,7 @@ export interface LampGroup {
   name: string;
   entities: string[];
   min_percent: number; // the lowest level these lamps can really dim to
-  leave_alone: boolean; // once one is changed by hand, none of it is touched again until the night ends
+  leave_alone: boolean; // a lamp of it changed by hand is left as it was set until the night ends (the rest are not)
 }
 
 /** What a lamp can do, read from its supported colour modes. */

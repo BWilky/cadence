@@ -318,6 +318,7 @@ class Engine:
         self._presence_members: set[str] = set()
         self._off_lamps: set[str] = set()  # the lamps the off scene turns off: one on means the building is not dark
         self._off_lamps_failed: str | None = None  # why they last could not be worked out, logged once
+        self._watch_failed: str | None = None  # why the lamp groups last could not be read for the hand watch, logged once
         self._presence_warned: str | None = None
         self._presence_hold_pending: str | None = None
         self._presence_saved: str | None = None
@@ -685,12 +686,14 @@ class Engine:
     def save_lamp_group(self, g: LampGroup) -> LampGroup:
         for sid in storyline_ids(self.store.base):  # a lamp is in one group on the whole site, whichever storyline holds it
             mine = sid == self.storyline
-            for doc in scoped(self.store.base, sid).list(KIND_LAMP_GROUP):
-                if mine and doc["id"] == g.id:
+            for doc in scoped(self.store.base, sid).list(KIND_LAMP_GROUP):  # raw: a stored group need not be readable
+                held = doc.get("entities")
+                if (mine and doc.get("id") == g.id) or not isinstance(held, list):
                     continue
                 for lamp in g.entities:
-                    if lamp in doc.get("entities", []):
-                        raise ValueError(f"{lamp} is already in {doc['name']}" + ("" if mine else f" ({self._storyline_title(sid)})"))
+                    if lamp in held:
+                        name = doc.get("name") or doc.get("id") or "another group"  # a group with no name: by its key
+                        raise ValueError(f"{lamp} is already in {name}" + ("" if mine else f" ({self._storyline_title(sid)})"))
         keypad = {
             link.led_entity: scene.get("name") or scene.get("id")
             for sid in storyline_ids(self.store.base)
@@ -767,10 +770,7 @@ class Engine:
             for entity in group.entities:
                 state = self.ha.states.get(entity)
                 level = read_level(state)
-                if state or entity.startswith("switch."):  # a switch can only be on or off, reached or not
-                    caps = caps_for(entity, (state or {}).get("attributes") or {})
-                else:
-                    caps = LampCaps(False, False, False, None, None)
+                caps = caps_for(entity, state.get("attributes") or {}) if state else LampCaps(False, False, False, None, None)
                 target = self.lamps.targets.get(entity)
                 rows.append(
                     {
@@ -3241,8 +3241,19 @@ class Engine:
 
     def _watch(self, lights: Iterable[str]) -> None:
         """What the hand watch holds: the switches of the look that is on, and every switch that is a lamp (the watch drops
-        any other switch's change, and each look applied resets what it holds)."""
-        self.hands.watch(set(lights) | {e for e in self.lamps.watched() if e.startswith("switch.")})
+        any other switch's change, and each look applied resets what it holds). It never raises: with lamp groups that
+        cannot be read it holds the look's lights alone, and says why once (the lamps never stop the lights)."""
+        try:
+            lamps = {e for e in self.lamps.watched() if e.startswith("switch.")}
+        except Exception as exc:  # noqa: BLE001 — called from `apply`, before the look is recorded
+            why = f"{type(exc).__name__}: {exc}"
+            if self._watch_failed != why:  # once per problem, not at every look
+                self._watch_failed = why
+                log.warning("the lamp groups could not be read; the hand watch holds the look's lights alone", exc_info=True)
+            lamps = set()
+        else:
+            self._watch_failed = None
+        self.hands.watch(set(lights) | lamps)
 
     def _learn_look_lights_soon(self, scene_ids: list[str]) -> None:
         """Ask, in the background, for the lights of the look just applied (`_look_lights`). Until the answer comes they
