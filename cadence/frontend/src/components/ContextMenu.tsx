@@ -36,8 +36,9 @@ export function ContextMenu({ menu, onClose }: { menu: MenuState | null; onClose
     };
     const key = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     const openedAt = Date.now();
-    // Ignore the scroll that may accompany the opening click (e.g. scroll-into-view); close on later ones.
-    const scroll = () => Date.now() - openedAt > 250 && onClose();
+    // Ignore the scroll that may accompany the opening click (e.g. scroll-into-view); close on later ones, but not on
+    // the menu's own: a long menu scrolls to its last items.
+    const scroll = (e: Event) => !ref.current?.contains(e.target as Node) && Date.now() - openedAt > 250 && onClose();
     document.addEventListener("mousedown", down);
     document.addEventListener("keydown", key);
     document.addEventListener("scroll", scroll, true);

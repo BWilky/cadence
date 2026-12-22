@@ -185,6 +185,7 @@ export function Templates({ path }: { path: string }) {
             <TemplateEditor
               key={current.id}
               template={current}
+              templates={list}
               scenes={scenes}
               settings={settings}
               isDefault={settings.default_template_id === current.id}

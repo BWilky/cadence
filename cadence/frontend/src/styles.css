@@ -1450,6 +1450,9 @@ label.row.toggle-row {
   max-height: 320px;
   overflow-y: auto;
 }
+.menu > * {
+  flex-shrink: 0; /* a long list scrolls; its rows and headings are never squeezed */
+}
 .menu-item {
   display: flex;
   align-items: center;
@@ -2395,15 +2398,49 @@ label.row.toggle-row {
 .daycol .block.current {
   box-shadow: inset 0 0 0 2px var(--accent);
 }
-.daycol .block .holdmark {
+/* a chapter that waits for its condition: the stretch it may start in, hatched inside the top of its block */
+.daycol .block .span {
   position: absolute;
-  left: 10px;
-  right: 10px;
-  bottom: 0;
-  height: 3px;
-  border-radius: 2px 2px 0 0;
-  background: repeating-linear-gradient(90deg, color-mix(in srgb, var(--accent) 70%, transparent) 0 4px, transparent 4px 8px);
+  left: 0;
+  right: 0;
+  top: 0;
+  background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--c) 32%, transparent) 0 2px, transparent 2px 8px);
+  box-shadow: inset 0 -1px 0 color-mix(in srgb, var(--c) 45%, transparent);
+}
+.daycol .block .n,
+.daycol .block .t {
+  position: relative; /* over the hatched band */
+}
+/* a hold that can keep a chapter going: a faint hatched tail in its colour over the blocks after it; presses go through */
+.daycol .holdtail {
+  position: absolute;
+  left: 5px;
+  right: 5px;
+  z-index: 2;
   pointer-events: none;
+  border-radius: 0 0 10px 10px;
+  /* faint by its colours, not by opacity, so the label at its foot stays legible */
+  background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--c) 35%, transparent) 0 2px, transparent 2px 8px);
+  box-shadow:
+    inset 2px 0 0 color-mix(in srgb, var(--c) 40%, transparent),
+    inset -2px 0 0 color-mix(in srgb, var(--c) 40%, transparent),
+    inset 0 -2px 0 color-mix(in srgb, var(--c) 40%, transparent);
+}
+.daycol .holdtail .lbl {
+  position: absolute;
+  right: 6px;
+  bottom: 4px;
+  max-width: calc(100% - 12px);
+  padding: 0 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--c) var(--card-amt), var(--bg));
+  color: color-mix(in srgb, var(--c) var(--ink-amt), var(--ink-mix));
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 14px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .daycol .block .grip {
   position: absolute;
@@ -2966,6 +3003,42 @@ label.row.toggle-row {
 .zoom-chip:hover {
   color: var(--text);
 }
+/* ---------- the template editor: the day as a slate, the picked chapter beside it ---------- */
+.slate-cols {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 14px;
+  align-items: start;
+}
+.slate-panel {
+  position: sticky; /* stays beside the part of the day being worked on */
+  top: 4px;
+  min-width: 0;
+}
+@media (max-width: 900px) {
+  .slate-cols {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .slate-panel {
+    position: static;
+  }
+}
+.slate {
+  display: grid;
+  margin: 8px 0;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.slate .gutter {
+  position: relative;
+}
+.slate-off {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
 /* the week grid is not text: never let a drag select it */
 .week-grid,
 .week-head {

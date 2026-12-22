@@ -1,18 +1,39 @@
-import { mdiArrowDown, mdiArrowUp, mdiContentCopy, mdiDotsHorizontal, mdiPlus, mdiStarOutline, mdiTrashCanOutline } from "@mdi/js";
-import { useEffect, useState } from "react";
-import { api, describeStart, navigate } from "../api";
-import { byName, useOf, withPlaces } from "../chapterUse";
+import { mdiContentCopy, mdiPlus, mdiStarOutline, mdiTrashCanOutline } from "@mdi/js";
+import { useEffect, useRef, useState } from "react";
+import { api, hhmm } from "../api";
+import { blankChapter, byName, chapterUses, freshId, useOf, withPlaces } from "../chapterUse";
 import type { CadenceScene, Chapter, ChapterDef, Settings, Template } from "../types";
+import { ContextMenu, type MenuItem, type MenuState } from "./ContextMenu";
 import { PlaceEditor } from "./PlaceEditor";
 import { PresenceEditor, presenceProblem } from "./Presence";
 import { defaultStart } from "./StartEditor";
+import { TemplateSlate } from "./TemplateSlate";
+import type { TrackContext } from "./Track";
 import { useUnsavedGuard } from "./unsaved";
-import { Btn, Chip, ColorPicker, Confirm, DropMenu, Fold, Icon, IconBtn, Loading, Section, toast } from "./ui";
+import { Btn, Chip, COLORS, ColorPicker, Confirm, Dialog, DropMenu, Field, Icon, Loading, Section, toast } from "./ui";
 import type { DropItem } from "./ui";
 
-export function TemplateEditor(props: { template: Template; scenes: CadenceScene[]; settings: Settings; isDefault: boolean; onSaved: () => Promise<void>; onDuplicate: () => Promise<void>; onDeleted: () => void }) {
+const NARROW = "(max-width: 900px)"; // the panel sits below the slate, out of sight
+const ADD_AT = "12:00"; // the start a chapter added from the button gets
+
+/** An id for a new use that none of `chapters` has. */
+function placeId(chapters: Chapter[]): string {
+  let n = Date.now();
+  while (chapters.some((c) => c.id === "ch_" + n.toString(36))) n += 1;
+  return "ch_" + n.toString(36);
+}
+
+/**
+ * A template's page: its name, description and colour, "Run only when occupied", then the day as a slate with the
+ * picked chapter's panel beside it (below it on a narrow screen), and the save bar. `templates` is every stored
+ * template, for "used in N templates".
+ */
+export function TemplateEditor(props: { template: Template; templates: Template[]; scenes: CadenceScene[]; settings: Settings; isDefault: boolean; onSaved: () => Promise<void>; onDuplicate: () => Promise<void>; onDeleted: () => void }) {
   const [t, setT] = useState<Template>(props.template);
-  const [open, setOpen] = useState<string | null>(props.template.chapters[0]?.id ?? null);
+  const [picked, setPicked] = useState<string | null>(null); // a use's id
+  const [menu, setMenu] = useState<MenuState | null>(null); // the right-click menu
+  const [naming, setNaming] = useState<string | null>(null); // "New chapter…" is asking for a name; the start it gets
+  const panelRef = useRef<HTMLDivElement>(null);
   const dirty = JSON.stringify(t) !== JSON.stringify(props.template);
   const [saving, setSaving] = useState(false);
   const guard = useUnsavedGuard(dirty, props.template.name);
@@ -25,6 +46,12 @@ export function TemplateEditor(props: { template: Template; scenes: CadenceScene
   useEffect(() => {
     void loadChapters();
   }, []);
+
+  // A use removed, or gone with a Discard, is no longer picked.
+  const place = picked ? (t.chapters.find((c) => c.id === picked) ?? null) : null;
+  useEffect(() => {
+    if (picked && !place) setPicked(null);
+  }, [picked, place]);
 
   const save = async () => {
     const problem = presenceProblem(t.presence);
@@ -64,25 +91,57 @@ export function TemplateEditor(props: { template: Template; scenes: CadenceScene
       toast((e as Error).message, true);
     }
   };
-  const setChapter = (id: string, patch: Partial<Chapter>) => setT({ ...t, chapters: t.chapters.map((c) => (c.id === id ? { ...c, ...patch } : c)) });
-  // A use of a shared chapter: its own place, with the chapter's fields alongside so the fold shows it before the save.
-  const addChapter = (def: ChapterDef) => {
-    const id = "ch_" + Date.now().toString(36);
-    const c: Chapter = { ...useOf(def), id, enabled: true, start: defaultStart("clock") };
-    setT({ ...t, chapters: [...t.chapters, c] });
-    setOpen(id);
+
+  // Every change to the chapters goes through the latest draft: "New chapter…" adds its use after a request.
+  const setChapter = (id: string, patch: Partial<Chapter>) => setT((cur) => ({ ...cur, chapters: cur.chapters.map((c) => (c.id === id ? { ...c, ...patch } : c)) }));
+  const moveStart = (id: string, minute: number) => setT((cur) => ({ ...cur, chapters: cur.chapters.map((c) => (c.id === id ? { ...c, start: { ...c.start, kind: "clock", time: hhmm(minute) } } : c)) }));
+  const removePlace = (id: string) => {
+    setT((cur) => ({ ...cur, chapters: cur.chapters.filter((c) => c.id !== id) }));
+    setPicked(null);
   };
+  // Pick a use; on a narrow screen the panel is below the slate, so bring it into view.
+  const show = (id: string) => {
+    setPicked(id);
+    if (window.matchMedia(NARROW).matches) requestAnimationFrame(() => panelRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }));
+  };
+  // A use of a shared chapter at a clock time, added at the end: its own place, with the chapter's fields alongside so
+  // the slate's panel shows it before the save.
+  const addPlace = (def: ChapterDef, at: string) => {
+    const id = placeId(t.chapters);
+    setT((cur) => ({ ...cur, chapters: [...cur.chapters, { ...useOf(def), id, enabled: true, start: { ...defaultStart("clock"), time: at } }] }));
+    show(id);
+  };
+  // "New chapter…": a shared chapter made and saved at once (as on the Chapters page), then used here.
+  const createChapter = async (name: string, at: string) => {
+    // The list here may be stale and a PUT overwrites: choose the id against what is stored now.
+    const current = await api.get<ChapterDef[]>("api/chapters");
+    const id = freshId(current);
+    const def = await api.put<ChapterDef>(`api/chapters/${encodeURIComponent(id)}`, blankChapter(id, name, COLORS[current.length % COLORS.length]));
+    setChapters([...current.filter((c) => c.id !== def.id), def]);
+    addPlace(def, at);
+  };
+
   const addItems: DropItem[] = [
-    ...byName(chapters ?? []).map((d) => ({ label: d.name, swatch: d.color ?? null, onClick: () => addChapter(d) })),
+    ...byName(chapters ?? []).map((d) => ({ label: d.name, swatch: d.color ?? null, onClick: () => addPlace(d, ADD_AT) })),
     ...(chapters?.length ? [{ divider: true } as const] : []),
-    { label: "New chapter…", icon: mdiPlus, onClick: () => navigate("chapters") },
+    { label: "New chapter…", icon: mdiPlus, onClick: () => setNaming(ADD_AT) },
   ];
-  const move = (i: number, dir: -1 | 1) => {
-    const arr = [...t.chapters];
-    const j = i + dir;
-    if (j < 0 || j >= arr.length) return;
-    [arr[i], arr[j]] = [arr[j], arr[i]];
-    setT({ ...t, chapters: arr });
+  const openMenu = (ctx: TrackContext) => {
+    const at = hhmm(ctx.minute);
+    const items: MenuItem[] = [
+      { label: `Add a chapter at ${at}`, title: true },
+      ...byName(chapters ?? []).map((d) => ({ label: d.name, onClick: () => addPlace(d, at) })),
+      ...(chapters?.length ? [{ divider: true, label: "" }] : []),
+      { label: "New chapter…", onClick: () => setNaming(at) },
+    ];
+    setMenu({ x: ctx.x, y: ctx.y, items });
+  };
+
+  // How many templates use the picked chapter, this one as it is drafted counted in.
+  const usedIn = (c: Chapter) => {
+    if (!c.ref || !chapters?.some((d) => d.id === c.ref)) return null;
+    const n = chapterUses(c.ref, [...props.templates.filter((x) => x.id !== t.id), t]).length;
+    return <span>· used in {n === 1 ? "1 template" : `${n} templates`}</span>;
   };
 
   return (
@@ -122,52 +181,45 @@ export function TemplateEditor(props: { template: Template; scenes: CadenceScene
 
       <PresenceEditor value={t.presence} onChange={(p) => setT({ ...t, presence: p })} scenes={props.scenes} />
 
-      <div className="flex flex-col gap-2">
-        {t.chapters.map((c, i) => (
-          <Fold
-            key={c.id}
-            open={open === c.id}
-            onToggle={() => setOpen(open === c.id ? null : c.id)}
-            dim={!c.enabled}
-            head={
-              <>
-                <span className="swatch" style={{ background: c.color ?? "#556" }} />
-                <span className="ft">{c.name}</span>
-                <span className="fs">{describeStart(c.start, props.settings.sensor_groups)}</span>
-                <span className="fs">
-                  {c.variants.length} look{c.variants.length === 1 ? "" : "s"}
-                  {c.music ? " · ♫ music" : ""}
-                  {c.fade_minutes ? ` · ${c.fade_minutes} min fade` : ""}
+      <div className="slate-cols">
+        <div className="flex min-w-0 flex-col gap-2">
+          <TemplateSlate template={t} picked={place?.id ?? null} groups={props.settings.sensor_groups} onPick={show} onMove={moveStart} onContext={openMenu} />
+          <DropMenu items={addItems} width={260}>
+            {({ toggle }) => (
+              <button type="button" className="add-tile w-full" onClick={toggle} disabled={!chapters}>
+                <Icon path={mdiPlus} />
+                Add chapter
+              </button>
+            )}
+          </DropMenu>
+        </div>
+        <div ref={panelRef} className="slate-panel">
+          {place ? (
+            <Section
+              title={
+                <span className="inline-flex min-w-0 items-center gap-2">
+                  <span className="swatch" style={{ background: place.color ?? "#556" }} />
+                  <span className="truncate">{place.name}</span>
                 </span>
-              </>
-            }
-            right={
-              <DropMenu
-                width={250}
-                items={[
-                  { label: "Move up", icon: mdiArrowUp, disabled: i === 0, onClick: () => move(i, -1) },
-                  { label: "Move down", icon: mdiArrowDown, disabled: i >= t.chapters.length - 1, onClick: () => move(i, 1) },
-                  { note: "Chapters run in order of their start times. This order only settles chapters that start at the same time." },
-                  { divider: true },
-                  { label: "Remove chapter", icon: mdiTrashCanOutline, danger: true, confirm: "Press again to remove", onClick: () => setT({ ...t, chapters: t.chapters.filter((x) => x.id !== c.id) }) },
-                ]}
-              >
-                {({ toggle }) => <IconBtn icon={mdiDotsHorizontal} size="xs" label={`More for ${c.name}`} onClick={toggle} />}
-              </DropMenu>
-            }
-          >
-            {open !== c.id ? null : chapters ? <PlaceEditor chapter={c} chapters={chapters} onChange={(p) => setChapter(c.id, p)} /> : <Loading />}
-          </Fold>
-        ))}
-        <DropMenu items={addItems} width={260}>
-          {({ toggle }) => (
-            <button type="button" className="add-tile w-full" onClick={toggle} disabled={!chapters}>
-              <Icon path={mdiPlus} />
-              Add chapter
-            </button>
+              }
+            >
+              {chapters ? <PlaceEditor key={place.id} chapter={place} chapters={chapters} onChange={(p) => setChapter(place.id, p)} aside={usedIn(place)} /> : <Loading />}
+              <div className="flex justify-end">
+                <Confirm text="Remove it from this template?" icon={mdiTrashCanOutline} sm onYes={() => removePlace(place.id)}>
+                  Remove from template
+                </Confirm>
+              </div>
+            </Section>
+          ) : (
+            <Section>
+              <p className="help">Pick a chapter on the day, or add one.</p>
+            </Section>
           )}
-        </DropMenu>
+        </div>
       </div>
+      <ContextMenu menu={menu} onClose={() => setMenu(null)} />
+      {naming !== null ? <NewChapterDialog at={naming} onClose={() => setNaming(null)} onCreate={(name) => createChapter(name, naming)} /> : null}
+
       <div className="savebar">
         <Btn variant="primary" disabled={!dirty || saving} onClick={save}>
           Save template
@@ -179,5 +231,47 @@ export function TemplateEditor(props: { template: Template; scenes: CadenceScene
         ) : null}
       </div>
     </div>
+  );
+}
+
+/** "New chapter…": asks for the name of a new shared chapter that this template then uses from `at`. */
+function NewChapterDialog(props: { at: string; onClose: () => void; onCreate: (name: string) => Promise<void> }) {
+  const [name, setName] = useState("");
+  const [busy, setBusy] = useState(false);
+  const go = async () => {
+    if (busy || !name.trim()) return;
+    setBusy(true);
+    try {
+      await props.onCreate(name.trim());
+      props.onClose();
+    } catch (e) {
+      toast((e as Error).message, true);
+      setBusy(false);
+    }
+  };
+  const close = () => !busy && props.onClose();
+  return (
+    <Dialog
+      open
+      sm
+      title="New chapter"
+      onClose={close}
+      foot={
+        <>
+          <span className="flex-1" />
+          <Btn variant="ghost" onClick={close}>
+            Cancel
+          </Btn>
+          <Btn variant="primary" disabled={busy || !name.trim()} onClick={go}>
+            Add chapter
+          </Btn>
+        </>
+      }
+    >
+      <Field label="Name">
+        <input type="text" className="input w-full" autoFocus value={name} placeholder="Evening" onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === "Enter" && void go()} />
+      </Field>
+      <p className="help">The chapter is kept on the Chapters page, where its looks, fade and music are set. This template uses it from {props.at}.</p>
+    </Dialog>
   );
 }

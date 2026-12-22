@@ -1,7 +1,7 @@
 import { mdiBookmarkMultipleOutline, mdiBookOpenPageVariantOutline, mdiContentCopy, mdiPencilOutline, mdiPlus, mdiTrashCanOutline } from "@mdi/js";
 import { useEffect, useState } from "react";
 import { api, decodeId, describeStart, navigate } from "../api";
-import { byName, chapterUses, describeChapterUse, whyChapterKept } from "../chapterUse";
+import { blankChapter, byName, chapterUses, describeChapterUse, freshId, whyChapterKept } from "../chapterUse";
 import type { ChapterUse } from "../chapterUse";
 import { ChapterEditor } from "../components/ChapterEditor";
 import { useSensorGroups } from "../components/SensorRef";
@@ -12,13 +12,6 @@ import type { DropItem } from "../components/ui";
 import type { CadenceScene, ChapterDef, Template } from "../types";
 
 const BACK = { href: "#/chapters", label: "Chapters" };
-
-/** An id for a new chapter that none of `current` has. */
-function freshId(current: ChapterDef[]): string {
-  let n = Date.now();
-  while (current.some((c) => c.id === "ch_" + n.toString(36))) n += 1;
-  return "ch_" + n.toString(36);
-}
 
 /** The Chapters page: `path` is "" for the table, "<id>" for a chapter's page. */
 export function Chapters({ path }: { path: string }) {
@@ -63,19 +56,7 @@ export function Chapters({ path }: { path: string }) {
     // The page's list may be stale and a PUT overwrites: choose the id against what is stored now.
     const current = await api.get<ChapterDef[]>("api/chapters");
     const id = freshId(current);
-    const c: ChapterDef = {
-      id,
-      name: "New chapter",
-      note: "",
-      color: COLORS[current.length % COLORS.length],
-      fade_minutes: 20,
-      variants: [{ key: "default", label: "Default", when: {}, scene_ids: [], note: "" }],
-      motion_entity: null,
-      motion_hold_minutes: 5,
-      reevaluate: true,
-      music: null,
-      pace: null,
-    };
+    const c = blankChapter(id, "New chapter", COLORS[current.length % COLORS.length]);
     await api.put(`api/chapters/${encodeURIComponent(id)}`, c);
     await reload();
     navigate("chapters/" + encodeURIComponent(id));

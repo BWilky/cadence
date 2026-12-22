@@ -16,9 +16,10 @@ export function chapterSummary(c: { variants: unknown[]; fade_minutes: number; m
  * The chapter's looks, fade and music are the shared chapter's and are changed on its own page ("Edit chapter").
  * A chapter written out in full (no shared chapter yet) shows no choice of chapter and no link; one whose shared
  * chapter is gone shows "(missing chapter)" in the choice, so another can be picked, and no link.
- * `chapters` must be the loaded list: before it loads every chapter would read as missing.
+ * `chapters` must be the loaded list: before it loads every chapter would read as missing. `aside` follows the link
+ * on its line (the template editor says there how many templates use the chapter).
  */
-export function PlaceEditor({ chapter: c, chapters, onChange }: { chapter: Chapter; chapters: ChapterDef[]; onChange: (p: Partial<Chapter>) => void }) {
+export function PlaceEditor({ chapter: c, chapters, onChange, aside }: { chapter: Chapter; chapters: ChapterDef[]; onChange: (p: Partial<Chapter>) => void; aside?: React.ReactNode }) {
   const choices = byName(chapters);
   const found = c.ref && choices.some((d) => d.id === c.ref) ? c.ref : null; // the shared chapter used, while it exists
   const pick = (id: string) => {
@@ -70,6 +71,7 @@ export function PlaceEditor({ chapter: c, chapters, onChange }: { chapter: Chapt
             Edit chapter
           </a>
         ) : null}
+        {aside}
       </div>
     </div>
   );

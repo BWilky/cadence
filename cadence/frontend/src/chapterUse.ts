@@ -5,6 +5,30 @@ export function byName<T extends { name: string }>(items: T[]): T[] {
   return [...items].sort((a, b) => a.name.localeCompare(b.name));
 }
 
+/** An id for a new shared chapter that none of `current` has. */
+export function freshId(current: ChapterDef[]): string {
+  let n = Date.now();
+  while (current.some((c) => c.id === "ch_" + n.toString(36))) n += 1;
+  return "ch_" + n.toString(36);
+}
+
+/** A new shared chapter: one empty look, a 20 minute fade, no music. */
+export function blankChapter(id: string, name: string, color: string): ChapterDef {
+  return {
+    id,
+    name,
+    note: "",
+    color,
+    fade_minutes: 20,
+    variants: [{ key: "default", label: "Default", when: {}, scene_ids: [], note: "" }],
+    motion_entity: null,
+    motion_hold_minutes: 5,
+    reevaluate: true,
+    music: null,
+    pace: null,
+  };
+}
+
 /** What a use of the shared chapter `def` carries from it: its shared fields and `ref`. The server stores only the place,
  * but a draft holds these so it shows the chapter before it is saved. */
 export function useOf(def: ChapterDef): Omit<Chapter, "id" | "enabled" | "start" | "hold"> {
