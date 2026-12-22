@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.routing import APIRoute
 from pydantic import BaseModel, ValidationError
 
-from ..chapters import KIND_CHAPTER, SHARED_FIELDS, promote, users
+from ..chapters import KIND_CHAPTER, SHARED_FIELDS, default_users, promote, users
 from ..engine.engine import KIND_LAMP_SCENE, KIND_PLAN, KIND_SCENE, KIND_TEMPLATE, Engine
 from ..engine.site import Site, UnknownStoryline
 from ..migrate import SHARE_DAYS_BACK, migrate_chapters
@@ -19,6 +19,7 @@ from ..models import (
     ChapterDef,
     ChapterMusic,
     ChapterPace,
+    ChapterStart,
     DayPlan,
     Settings,
     SkyConfig,
@@ -119,6 +120,42 @@ def _keep_unsent(chapters, stored: list[dict] | None) -> None:
                     setattr(ch, field, model(**kept))
                 except (ValidationError, TypeError):
                     pass
+
+
+def _keep_ends(chapters, stored: list[dict] | None) -> None:
+    """A page loaded before chapters could end sends places with no `end` at all (today's page always sends it, null
+    included). Such a place keeps the end the stored place with its id has, so an old page left open cannot wipe it.
+    This covers a place that uses a shared chapter as well, which `_keep_unsent` passes over. A place new to the
+    document has nothing stored to keep."""
+    have = {c.get("id"): c for c in stored or [] if isinstance(c, dict)}
+    for ch in chapters or []:
+        kept = (have.get(ch.id) or {}).get("end")
+        if "end" not in ch.model_fields_set and kept:
+            try:
+                ch.end = ChapterStart(**kept)
+            except (ValidationError, TypeError):
+                pass
+
+
+def _keep_default(body: Template | DayPlan, stored: dict) -> None:
+    """A page loaded before chapters could be a template's default sends no `default_chapter` or `unnamed_lamps` (today's
+    page always sends both, null included): each one not sent keeps what the stored document has."""
+    for field in ("default_chapter", "unnamed_lamps"):
+        kept = stored.get(field)
+        if field in body.model_fields_set or kept is None:
+            continue
+        try:  # checked as the model checks it
+            setattr(body, field, getattr(type(body).model_validate({**body.model_dump(), field: kept}), field))
+        except ValidationError:
+            pass
+
+
+def _check_default(engine: Engine, body: Template | DayPlan, stored: dict) -> None:
+    """The default a template or day names is one of this storyline's shared chapters. A day may keep a default that
+    is gone (it is stored as it was), as `_check_uses` lets a stored place."""
+    chosen = body.default_chapter
+    if chosen and chosen not in engine.store.chapter_defs() and chosen != stored.get("default_chapter"):
+        raise HTTPException(400, f"unknown chapter: {chosen}")
 
 
 def _keep_hand_choice(chapter: ChapterDef, stored: dict | None) -> None:
@@ -337,6 +374,9 @@ def build_router(host: Engine | Site) -> APIRouter:
             raise HTTPException(400, "run only when occupied: off scene not found")
         stored = engine.store.get(KIND_TEMPLATE, template_id) or {}
         _keep_unsent(t.chapters, stored.get("chapters"))
+        _keep_ends(t.chapters, stored.get("chapters"))
+        _keep_default(t, stored)
+        _check_default(engine, t, stored)
         _check_uses(engine, t.chapters, _listed(stored.get("chapters")))
         doc = t.model_dump()
         _share(engine, doc, t.name or template_id)
@@ -388,12 +428,17 @@ def build_router(host: Engine | Site) -> APIRouter:
         """Refused while a template, or a day from yesterday on, uses the chapter. Older days keep their place, and
         read as a missing chapter."""
         since = (engine.now().date() - timedelta(days=1)).isoformat()
-        templates, days = users(engine.store, chapter_id, since)
+        templates, days = users(engine.store, chapter_id, since, defaults=False)
+        default_templates, default_days = default_users(engine.store, chapter_id, since)
         why = []
         if templates:
             why.append(f"chapter is used by template(s): {', '.join(templates)}")
         if days:
             why.append(f"chapter is used on: {', '.join(days)}")
+        if default_templates:
+            why.append(f"chapter is the default of template(s): {', '.join(default_templates)}")
+        if default_days:
+            why.append(f"chapter is the default on: {', '.join(default_days)}")
         if why:
             raise HTTPException(409, "; ".join(why))
         return {"deleted": engine.store.delete(KIND_CHAPTER, chapter_id)}
@@ -460,6 +505,10 @@ def build_router(host: Engine | Site) -> APIRouter:
             raise HTTPException(400, "date mismatch")
         stored = engine.store.get(KIND_PLAN, day) or {}
         _keep_unsent(plan.chapters, stored.get("chapters"))
+        _keep_ends(plan.chapters, stored.get("chapters"))
+        _keep_ends(plan.extra_chapters, stored.get("extra_chapters"))
+        _keep_default(plan, stored)
+        _check_default(engine, plan, stored)
         _check_uses(engine, (plan.chapters or []) + plan.extra_chapters, _listed(stored.get("chapters")) + _listed(stored.get("extra_chapters")))
         doc = plan.model_dump()
         if day >= (engine.now().date() - timedelta(days=SHARE_DAYS_BACK)).isoformat():

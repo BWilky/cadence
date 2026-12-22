@@ -3522,6 +3522,7 @@ class Engine:
             plan.template_id = target.id if target else None
             if plan.chapters is not None:
                 plan.chapters, plan.chapter_overrides, plan.extra_chapters, plan.presence = None, [], [], None
+                plan.default_chapter, plan.unnamed_lamps = None, None
             self._save_plan(plan)
             if day == today and not target and self._scan_rules(day, self.settings(), now):
                 # The choice was cleared while a rule can still take the day: it takes it now, not a tick later.
@@ -4727,6 +4728,8 @@ class Engine:
             chapters, keep = self._snapshot_chapters(day, plan)
             tmpl = self._template_for(day)
             plan.presence = tmpl.presence.model_copy(deep=True) if tmpl and tmpl.presence else None
+            plan.default_chapter = tmpl.default_chapter if tmpl else None
+            plan.unnamed_lamps = tmpl.unnamed_lamps if tmpl else None
             plan.chapters = chapters
             plan.chapter_overrides = keep
             plan.extra_chapters = []
@@ -4747,6 +4750,7 @@ class Engine:
         plan.chapter_overrides = []
         plan.decision = None
         plan.presence = None
+        plan.default_chapter, plan.unnamed_lamps = None, None
         if self._plan_is_empty(plan):
             self.store.delete(KIND_PLAN, plan.date)
             plan = None
@@ -4778,6 +4782,9 @@ class Engine:
         chapters, keep = self._snapshot_chapters(source, src_plan)
         src_tmpl = self._template_for(source)
         src_presence = src_plan.presence if src_plan and src_plan.chapters is not None else (src_tmpl.presence if src_tmpl else None)
+        src_own = src_plan is not None and src_plan.chapters is not None
+        src_default = src_plan.default_chapter if src_own else (src_tmpl.default_chapter if src_tmpl else None)
+        src_lamps = src_plan.unnamed_lamps if src_own else (src_tmpl.unnamed_lamps if src_tmpl else None)
         out: list[DayPlan] = []
         for t in targets:
             if t == source:
@@ -4787,6 +4794,7 @@ class Engine:
             plan.chapter_overrides = [o.model_copy() for o in keep]
             plan.extra_chapters = []
             plan.presence = src_presence.model_copy(deep=True) if src_presence else None
+            plan.default_chapter, plan.unnamed_lamps = src_default, src_lamps
             plan.occupied = True
             if src_plan:
                 plan.auto = src_plan.auto

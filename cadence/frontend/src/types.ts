@@ -185,6 +185,7 @@ export interface Chapter {
   enabled: boolean;
   start: ChapterStart;
   hold?: ChapterHold | null;
+  end?: ChapterStart | null; // when it ends, if before the next one starts; null: it runs until the next starts. Always sent by a save
   fade_minutes: number;
   variants: Variant[];
   motion_entity?: string | null;
@@ -200,7 +201,7 @@ export type HandChangeMode = "hold" | "hold_for" | "carry_on" | "put_back";
 
 /** A shared chapter: one entry in the list of chapters (Chapters page). How it starts, its hold and whether it is on
  * belong to each template or day that uses it (`Chapter`). */
-export type ChapterDef = Omit<Chapter, "enabled" | "start" | "hold" | "ref">;
+export type ChapterDef = Omit<Chapter, "enabled" | "start" | "hold" | "end" | "ref">;
 
 /** A chapter's own times for following the sky, in place of the building's (Settings → Light levels). */
 export interface ChapterPace {
@@ -266,6 +267,8 @@ export interface Template {
   color?: string | null;
   chapters: Chapter[];
   presence?: PresenceConfig | null;
+  default_chapter?: string | null; // a shared chapter's id: runs whenever the template runs and no chapter does. Always sent by a save
+  unnamed_lamps?: "leave" | "default"; // the lamps a look does not name: left alone, or given the default's look. Always sent
 }
 
 /** One time a template ran, from `api/template-runs`. `via` is a plain string so a value from a later version still renders. */
@@ -404,6 +407,8 @@ export interface DayPlan {
   notes: string;
   decision?: TemplateDecision | null; // the rule that took this day
   presence?: PresenceConfig | null; // copied from the template when the day got its own chapters
+  default_chapter?: string | null; // likewise: matters only while the day has its own chapters. Always sent by a save
+  unnamed_lamps?: "leave" | "default" | null; // likewise
 }
 
 /** POST api/plans/{day}/template: change a day's template at once. `template_id: null` hands the day back to the rules
@@ -498,6 +503,10 @@ export interface ResolvedChapter {
   nominal: string;
   pending_condition: boolean;
   latest?: string | null; // ISO: a waiting chapter starts at whatever its condition says by then; null: no hard start
+  end?: string | null; // ISO: when the chapter ends, if it ends before the next starts and that is known
+  end_pending?: boolean; // its end is a waiting one that has not happened yet
+  end_latest?: string | null; // ISO: a waiting end happens by then whatever its condition says
+  end_kind?: StartKind | null;
   fade_minutes: number;
   color?: string | null;
   variants: Variant[];

@@ -365,6 +365,7 @@ class Chapter(BaseModel):
     enabled: bool = True
     start: ChapterStart = Field(default_factory=ChapterStart)
     hold: ChapterHold | None = None
+    end: ChapterStart | None = None  # when the chapter ends, if before the next one starts; None: it runs until the next starts
     fade_minutes: float = 0  # how long the fade into the chapter takes, for Lutron scenes and lamps alike
     variants: list[Variant] = Field(default_factory=list)
     motion_entity: str | None = None  # override the global motion entity for this chapter
@@ -450,6 +451,8 @@ class Template(BaseModel):
     color: str | None = None  # tints planner columns that run this template
     chapters: list[Chapter] = Field(default_factory=list)
     presence: PresenceConfig | None = None
+    default_chapter: str | None = None  # a shared chapter's id: runs whenever the template runs and no chapter does
+    unnamed_lamps: Literal["leave", "default"] = "leave"  # the lamps a look does not name: left alone, or given the default's look
 
 
 # ----------------------------------------------------------------------------- away mode
@@ -584,6 +587,8 @@ class DayPlan(BaseModel):
     occupied: bool | None = None  # True = forced occupied; None = from the rule that decided the day / whether anything runs
     notes: str = ""
     presence: PresenceConfig | None = None  # copied from the template when the day got its own chapters
+    default_chapter: str | None = None  # likewise: meaningful only while the day has its own chapters
+    unnamed_lamps: Literal["leave", "default"] | None = None  # likewise
     decision: TemplateDecision | None = None  # the rule that took this day; set once on the day itself, then left alone
 
     @property
@@ -783,6 +788,10 @@ class ResolvedChapter(BaseModel):
     kind: StartKind
     start: str | None  # ISO datetime when known, None for un-triggered motion/asleep chapters
     nominal: str  # ISO datetime used for ordering (earliest/latest for conditional kinds)
+    end: str | None = None  # ISO datetime the chapter ends at, when known (filled by the schedule)
+    end_pending: bool = False  # the chapter has a waiting end that has not happened yet
+    end_latest: str | None = None  # ISO datetime a waiting end happens at whatever its condition says
+    end_kind: StartKind | None = None  # the kind of the chapter's end
     pending_condition: bool = False  # armed but waiting for motion/asleep
     latest: str | None = None  # ISO datetime a waiting chapter starts at whatever its condition says; None = no hard start
     fade_minutes: float = 0

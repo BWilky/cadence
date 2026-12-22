@@ -510,3 +510,103 @@ def test_a_new_chapter_from_an_old_page_holds(store, fake_ha, tmp_path):
     _, c = _site_client(store, fake_ha, tmp_path)
     assert c.put("/api/chapters/c1", json=_from_an_old_page(_def())).status_code == 200
     assert (c.get("/api/chapters").json()[0]["on_hand_change"], c.get("/api/chapters").json()[0]["hold_minutes"]) == ("hold", 60)
+
+
+# ----------------------------------------------------------------------------- a template's default and a place's end
+
+
+END = {"kind": "clock", "time": "22:00"}
+
+
+def _with_end(place: dict, end: dict | None = END) -> dict:
+    return {**place, "end": end}
+
+
+def _stored_default(store) -> dict:
+    """A template stored with a default, the lamps choice and a place that ends, as a 0.23 page saved it."""
+    store.put("chapter", "night", _def("night", "Night"))
+    store.put("chapter", "c1", _def("c1", "Morning"))
+    store.put(
+        "template", "t1", {**_template("t1", "Quiet day", _with_end(_place("p1", "c1"))), "default_chapter": "night", "unnamed_lamps": "default"}
+    )
+
+
+async def test_a_template_keeps_its_default_and_an_end(store, fake_ha, tmp_path):
+    _, c = _site_client(store, fake_ha, tmp_path)
+    c.put("/api/chapters/c1", json=_def("c1", "Morning"))
+    c.put("/api/chapters/night", json=_def("night", "Night"))
+    body = {**_template("t1", "Quiet day", _with_end(_place("a", "c1"))), "default_chapter": "night", "unnamed_lamps": "default"}
+    r = c.put("/api/templates/t1", json=body)
+    assert r.status_code == 200
+    got = next(t for t in c.get("/api/templates").json() if t["id"] == "t1")
+    end = got["chapters"][0]["end"]
+    assert (got["default_chapter"], got["unnamed_lamps"], end["kind"], end["time"]) == ("night", "default", "clock", "22:00")
+    stored = store.get("template", "t1")
+    assert stored["default_chapter"] == "night" and stored["chapters"][0]["end"]["time"] == "22:00"
+    assert set(stored["chapters"][0]) == set(PLACE_FIELDS)  # the place only: no copy of the chapter
+
+
+async def test_a_page_from_before_keeps_the_default_the_lamps_choice_and_the_ends(store, fake_ha, tmp_path):
+    _, c = _site_client(store, fake_ha, tmp_path)
+    _stored_default(store)
+    old = _template("t1", "Quiet day", _place("p1", "c1", "09:00"))  # no default_chapter, unnamed_lamps or end key at all
+    assert c.put("/api/templates/t1", json=old).status_code == 200
+    stored = store.get("template", "t1")
+    assert (stored["default_chapter"], stored["unnamed_lamps"]) == ("night", "default")
+    assert stored["chapters"][0]["end"]["time"] == "22:00" and stored["chapters"][0]["start"]["time"] == "09:00"
+    # a whole chapter written out in full keeps its end the same way
+    store.put("template", "t2", _template("t2", "Whole", {**_inline("w1", "Whole"), "end": END}))
+    assert c.put("/api/templates/t2", json=_template("t2", "Whole", _inline("w1", "Whole"))).status_code == 200
+    assert store.get("template", "t2")["chapters"][0]["end"]["time"] == "22:00"
+    # a place new to the document has nothing to keep
+    assert c.put("/api/templates/t1", json=_template("t1", "Quiet day", _place("p1", "c1"), _place("p2", "c1", "12:00"))).status_code == 200
+    assert store.get("template", "t1")["chapters"][1].get("end") is None
+
+
+async def test_null_removes_them(store, fake_ha, tmp_path):
+    _, c = _site_client(store, fake_ha, tmp_path)
+    _stored_default(store)
+    body = {**_template("t1", "Quiet day", _with_end(_place("p1", "c1"), None)), "default_chapter": None, "unnamed_lamps": "leave"}
+    assert c.put("/api/templates/t1", json=body).status_code == 200
+    stored = store.get("template", "t1")
+    assert stored["default_chapter"] is None and stored["unnamed_lamps"] == "leave" and stored["chapters"][0].get("end") is None
+
+
+async def test_an_unknown_default_is_refused(store, fake_ha, tmp_path):
+    _, c = _site_client(store, fake_ha, tmp_path)
+    c.put("/api/chapters/c1", json=_def())
+    r = c.put("/api/templates/t1", json={**_template("t1", "Quiet day", _place("a", "c1")), "default_chapter": "nope"})
+    assert r.status_code == 400 and r.json()["detail"] == "unknown chapter: nope"
+    assert store.get("template", "t1") is None
+
+
+async def test_a_chapter_that_is_a_default_cannot_be_deleted(store, fake_ha, tmp_path):
+    _, c = _site_client(store, fake_ha, tmp_path)
+    _stored_default(store)
+    r = c.delete("/api/chapters/night")
+    assert r.status_code == 409 and r.json()["detail"] == "chapter is the default of template(s): Quiet day"
+    r = c.delete("/api/chapters/c1")  # used and not a default: the existing words
+    assert r.status_code == 409 and r.json()["detail"] == "chapter is used by template(s): Quiet day"
+    store.put("template", "t1", {**store.get("template", "t1"), "default_chapter": "c1"})
+    r = c.delete("/api/chapters/c1")
+    assert r.json()["detail"] == "chapter is used by template(s): Quiet day; chapter is the default of template(s): Quiet day"
+    store.put("template", "t1", {**store.get("template", "t1"), "default_chapter": None})
+    assert c.delete("/api/chapters/night").json() == {"deleted": True}
+
+
+async def test_a_day_keeps_its_own_default_from_an_old_page(store, fake_ha, tmp_path):
+    _, c = _site_client(store, fake_ha, tmp_path)
+    _stored_default(store)
+    day = (date.today() + timedelta(days=1)).isoformat()
+    own = _with_end(_place("own_1", "c1"))
+    store.put("plan", day, {"date": day, "chapters": [own], "default_chapter": "night", "unnamed_lamps": "default"})
+    assert c.put(f"/api/plans/{day}", json={"date": day, "chapters": [_place("own_1", "c1", "09:00")]}).status_code == 200
+    stored = store.get("plan", day)
+    assert (stored["default_chapter"], stored["unnamed_lamps"]) == ("night", "default")
+    assert stored["chapters"][0]["end"]["time"] == "22:00"
+    r = c.delete("/api/chapters/night")  # a day with its own chapters counts, like a template
+    assert r.status_code == 409 and day in r.json()["detail"]
+    r = c.put(f"/api/plans/{day}", json={"date": day, "chapters": [_place("own_1", "c1")], "default_chapter": None, "unnamed_lamps": None})
+    stored = store.get("plan", day)
+    assert stored["default_chapter"] is None and stored["unnamed_lamps"] is None
+    assert c.put(f"/api/plans/{day}", json={"date": day, "default_chapter": "nope"}).status_code == 400

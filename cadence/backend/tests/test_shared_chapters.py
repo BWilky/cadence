@@ -102,13 +102,13 @@ def test_music_is_not_lifted_into_a_use_of_a_shared_chapter():
 
 def test_strip_keeps_only_the_place():
     shared = {f: v for f, v in _def().items() if f in SHARED_FIELDS}
-    used = {**_place("a", "c1"), **shared}
+    used = {**_place("a", "c1"), "end": None, **shared}  # a place now holds an end too
     inline = _inline("b", "Evening")
     doc = {"id": "t", "name": "Day", "chapters": [used, inline]}
     before = copy.deepcopy(doc)
     out = strip(doc)
     assert set(out["chapters"][0]) == set(PLACE_FIELDS)
-    assert out["chapters"][0] == _place("a", "c1")
+    assert out["chapters"][0] == {**_place("a", "c1"), "end": None}
     assert out["chapters"][1] == inline
     assert doc == before
 
@@ -528,3 +528,24 @@ def test_the_site_shares_each_storylines_chapters(store, fake_ha, tmp_path):
     said = [(e.get("storyline"), e["message"]) for e in store.recent_log()]
     assert any(s == "ext" and m.startswith("Chapters are now shared: 1") for s, m in said)
     assert any(not s and m.startswith("Chapters are now shared: 9") for s, m in said)
+
+
+def test_a_day_given_its_own_chapters_takes_the_templates_default(engine, fake_ha):
+    _configure(engine, fake_ha)
+    tmpl = engine.store.get("template", "standard_day")
+    engine.store.put("template", "standard_day", {**tmpl, "default_chapter": "night", "unnamed_lamps": "default"})
+    first, second = date(2026, 9, 22), date(2026, 9, 23)
+    plan = engine.detach_day(first)
+    assert (plan.default_chapter, plan.unnamed_lamps) == ("night", "default")
+    assert engine.store.get("plan", first.isoformat())["default_chapter"] == "night"
+    out = engine.copy_day(first, [second])
+    assert (out[0].default_chapter, out[0].unnamed_lamps) == ("night", "default")
+    # a copy of a day that has its own default takes that one
+    own = engine.plan(first)
+    own.default_chapter, own.unnamed_lamps = "dusk", "leave"
+    engine.store.put("plan", first.isoformat(), own.model_dump())
+    third = date(2026, 9, 24)
+    out = engine.copy_day(first, [third])
+    assert (out[0].default_chapter, out[0].unnamed_lamps) == ("dusk", "leave")
+    engine.reset_day(first)  # back on the template: the day's own copies go
+    assert engine.plan(first) is None or (engine.plan(first).default_chapter, engine.plan(first).unnamed_lamps) == (None, None)

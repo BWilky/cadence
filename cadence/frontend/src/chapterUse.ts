@@ -39,7 +39,7 @@ export function blankChapter(id: string, name: string, color: string): ChapterDe
 
 /** What a use of the shared chapter `def` carries from it: its shared fields and `ref`. The server stores only the place,
  * but a draft holds these so it shows the chapter before it is saved. */
-export function useOf(def: ChapterDef): Omit<Chapter, "id" | "enabled" | "start" | "hold"> {
+export function useOf(def: ChapterDef): Omit<Chapter, "id" | "enabled" | "start" | "hold" | "end"> {
   const { id: ref, ...shared } = def;
   return { ...shared, ref };
 }
@@ -50,12 +50,12 @@ export interface ChapterUse {
   places: Chapter[]; // the template's chapters that use the shared chapter, in the template's order
 }
 
-/** Each template that uses the shared chapter `chapterId`, in order of template name. */
+/** Each template that uses the shared chapter `chapterId`, or names it as its default, in order of template name. */
 export function chapterUses(chapterId: string, templates: Template[]): ChapterUse[] {
   const uses: ChapterUse[] = [];
   for (const template of templates) {
     const places = (template.chapters ?? []).filter((c) => c.ref === chapterId);
-    if (places.length) uses.push({ template, places });
+    if (places.length || template.default_chapter === chapterId) uses.push({ template, places });
   }
   return uses.sort((a, b) => a.template.name.localeCompare(b.template.name));
 }
@@ -74,12 +74,12 @@ export function whyChapterKept(uses: ChapterUse[]): string {
 
 /**
  * What a template or a day stores of a chapter that uses a shared one: only its place (which chapter, when it starts,
- * its hold, whether it is on). The rest arrives filled in from the shared chapter and is changed on the Chapters page;
+ * its hold, when it ends, whether it is on). The rest arrives filled in from the shared chapter and is changed on the Chapters page;
  * sent back, a stale copy of it would be refused. A chapter with no shared chapter is sent whole, as it is.
  */
 export function placeOf(c: Chapter): Chapter {
   if (!c.ref) return c;
-  return { id: c.id, ref: c.ref, enabled: c.enabled, start: c.start, hold: c.hold ?? null } as Chapter;
+  return { id: c.id, ref: c.ref, enabled: c.enabled, start: c.start, hold: c.hold ?? null, end: c.end ?? null } as Chapter;
 }
 
 /** A template or a day plan as it is sent to be saved: each chapter that uses a shared one sent as its place only. */

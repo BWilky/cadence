@@ -71,3 +71,14 @@ def test_a_lamp_group_from_before_left_alone_loads(engine, store):
     store.put(KIND_LAMP_GROUP, "lounge", {"id": "lounge", "name": "Lounge", "entities": ["light.a"], "min_percent": 10})
     assert [g.leave_alone for g in engine.lamp_groups()] == [False]
     assert LampGroup(**store.get(KIND_LAMP_GROUP, "lounge")).leave_alone is False
+
+
+def test_a_template_a_plan_and_a_place_from_before_load():
+    from cadence.models import Chapter, DayPlan, Template
+
+    place = {"id": "a", "ref": "c", "enabled": True, "start": {"kind": "clock", "time": "08:00"}}
+    template = Template(**{"id": "t", "name": "T", "chapters": [place]})
+    assert (template.default_chapter, template.unnamed_lamps, template.chapters[0].end) == (None, "leave", None)
+    plan = DayPlan(**{"date": "2026-09-22", "chapters": [{"id": "a", "name": "A"}]})
+    assert (plan.default_chapter, plan.unnamed_lamps, plan.chapters[0].end) == (None, None, None)
+    assert Chapter(id="a", name="A").end is None

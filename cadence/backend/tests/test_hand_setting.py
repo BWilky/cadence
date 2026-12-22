@@ -22,7 +22,7 @@ def _inline(id_: str, name: str, **kw) -> dict:
 def test_a_chapter_carries_the_choice(store):
     view = scoped(store)
     view.put("chapter", "c1", _def(on_hand_change="put_back"))
-    place = {"id": "a", "ref": "c1", "enabled": True, "start": {"kind": "clock", "time": "08:00"}, "hold": None}
+    place = {"id": "a", "ref": "c1", "enabled": True, "start": {"kind": "clock", "time": "08:00"}, "hold": None, "end": None}
     view.put("template", "t1", {"id": "t1", "name": "Day", "chapters": [place]})
     assert "on_hand_change" in SHARED_FIELDS and "on_hand_change" not in PLACE_FIELDS
     assert set(store.get("template", "t1")["chapters"][0]) == set(PLACE_FIELDS)

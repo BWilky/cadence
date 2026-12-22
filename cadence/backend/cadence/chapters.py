@@ -32,7 +32,7 @@ SHARED_FIELDS = (
     "on_hand_change", "hold_minutes",
 )
 # What a place on a template or a day holds of its own.
-PLACE_FIELDS = ("id", "ref", "enabled", "start", "hold")
+PLACE_FIELDS = ("id", "ref", "enabled", "start", "hold", "end")
 CHAPTER_LISTS = ("chapters", "extra_chapters")  # a template's chapters; a day's own chapters and its legacy extras
 MISSING_NAME = "(missing chapter)"
 
@@ -200,9 +200,29 @@ def _uses(doc: Any, chapter_id: str) -> bool:
     return any(ch.get("ref") == chapter_id for ch in _chapters(doc))
 
 
-def users(store: Any, chapter_id: str, since: str) -> tuple[list[str], list[str]]:
+def _default_of(doc: Any, chapter_id: str) -> bool:
+    return isinstance(doc, dict) and doc.get("default_chapter") == chapter_id
+
+
+def users(store: Any, chapter_id: str, since: str, *, defaults: bool = True) -> tuple[list[str], list[str]]:
     """Where a shared chapter is used: the names of the templates, and the dates from ``since`` onward of the days
-    with chapters of their own, that place it."""
-    templates = [t.get("name") or t.get("id") for t in store.list("template") if _uses(t, chapter_id)]
-    days = [p.get("date") for p in store.list_range("plan", since, "9999-12-31") if _uses(p, chapter_id)]
+    with chapters of their own, that place it or (with ``defaults``) name it as their default."""
+
+    templates = [t.get("name") or t.get("id") for t in store.list("template") if _uses(t, chapter_id) or (defaults and _default_of(t, chapter_id))]
+    days = [
+        p.get("date")
+        for p in store.list_range("plan", since, "9999-12-31")
+        if _uses(p, chapter_id) or (defaults and isinstance(p.get("chapters"), list) and _default_of(p, chapter_id))
+    ]
+    return templates, days
+
+
+def default_users(store: Any, chapter_id: str, since: str) -> tuple[list[str], list[str]]:
+    """The templates, and the days from ``since`` onward with chapters of their own, that name the chapter as their default."""
+    templates = [t.get("name") or t.get("id") for t in store.list("template") if _default_of(t, chapter_id)]
+    days = [
+        p.get("date")
+        for p in store.list_range("plan", since, "9999-12-31")
+        if isinstance(p.get("chapters"), list) and _default_of(p, chapter_id)
+    ]
     return templates, days
