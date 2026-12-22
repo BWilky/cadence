@@ -572,6 +572,15 @@ export interface DayView {
   sunset: string | null;
   carry_over?: CarryOver | null;
   away?: boolean; // inside an away period: the Away template runs whenever the building is empty
+  beneath?: Beneath | null; // the default the day's template (or the day itself, with its own chapters) picks
+}
+
+/** The default beneath a day: the shared chapter that runs whenever the day's template runs and no chapter does. `id` is
+ * the shared chapter's; while it runs, the status's chapter id is "default:" + `id`. */
+export interface Beneath {
+  id: string;
+  name: string;
+  color?: string | null;
 }
 
 export interface ManualHold {
@@ -595,10 +604,12 @@ export interface EngineStatus {
   template_name: string | null;
   template_kind?: TemplateKind;
   template_reason?: string;
-  chapter: { id: string; name: string; start: string | null; fade_minutes: number; color?: string | null; note: string; kind: StartKind } | null;
+  // `beneath`: the default runs (its id is "default:<chapter id>"); `end`/`end_pending` only for a chapter with an end.
+  chapter: { id: string; name: string; start: string | null; fade_minutes: number; color?: string | null; note: string; kind: StartKind; beneath?: boolean; end?: string | null; end_pending?: boolean } | null;
   variant: { key: string; label: string } | null;
   scenes: { id: string; name: string; color?: string | null }[];
-  next_chapter: { id: string; name: string; at: string; pending_condition: boolean; kind: StartKind } | null;
+  // The default when the running chapter's end comes first (`beneath`): `at` is null for a waiting end.
+  next_chapter: { id: string; name: string; at: string | null; pending_condition?: boolean | null; kind: StartKind | null; beneath?: boolean } | null;
   // While Home Assistant is not answering the engine holds the level: `sensor` is "unknown", `mode`, `lux`, `smoothed`
   // and `elevation` are null, and before a first level is picked `state`, `level` and `name` are null too.
   sky: {
@@ -628,6 +639,7 @@ export interface EngineStatus {
   carry_over?: CarryOver | null;
   chapter_hold?: { chapter: string; chapter_id: string; entity_id: string; label?: string | null; while_state: string; until: string | null } | null;
   last_apply: { date: string; chapter_id: string; variant_key: string | null; at: string; scenes: string[] } | null;
+  beneath?: Beneath | null; // the default today's template picks
   presence?: PresenceStatus | null;
   away?: AwayStatus | null;
 }

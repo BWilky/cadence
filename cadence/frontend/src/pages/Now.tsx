@@ -113,7 +113,17 @@ export function Now({ live }: { live: Live }) {
         {/* ------------------------------------------------------------ left */}
         <div className="col">
           <Section icon={mdiPlayCircleOutline} title="Now">
-            <div className="big-title">{st.chapter?.name ?? "Nothing scheduled"}</div>
+            <div className="big-title">
+              {st.chapter?.name ?? "Nothing scheduled"}
+              {st.chapter?.beneath ? (
+                <>
+                  {" "}
+                  <Chip sm title="The default beneath the day: it runs whenever no chapter does">
+                    default
+                  </Chip>
+                </>
+              ) : null}
+            </div>
             {st.scenes.length ? (
               <div className="chips">
                 {st.scenes.map((s) => (
@@ -130,8 +140,27 @@ export function Now({ live }: { live: Live }) {
                 compact
                 icon={mdiSkipNext}
                 title="Next"
-                sub={st.next_chapter ? st.next_chapter.name : "Nothing more today"}
-                right={<span className="row-val">{st.next_chapter ? (st.next_chapter.pending_condition ? `waiting for ${st.next_chapter.kind}` : fmtTime(st.next_chapter.at)) : "—"}</span>}
+                sub={
+                  st.next_chapter ? (
+                    <>
+                      {st.next_chapter.name}
+                      {st.next_chapter.beneath ? <span className="muted"> · default</span> : null}
+                    </>
+                  ) : (
+                    "Nothing more today"
+                  )
+                }
+                right={
+                  <span className="row-val">
+                    {st.next_chapter
+                      ? st.next_chapter.pending_condition
+                        ? `waiting for ${st.next_chapter.kind}`
+                        : st.next_chapter.at
+                          ? fmtTime(st.next_chapter.at)
+                          : "when this one ends"
+                      : "—"}
+                  </span>
+                }
               />
               <Row
                 compact
@@ -175,7 +204,7 @@ export function Now({ live }: { live: Live }) {
           </Section>
 
           <Section icon={mdiCalendarToday} title="Today" count={st.date} actions={<span className="count">Click a chapter to jump to it</span>}>
-            <Track chapters={st.timeline} date={st.date} now={st.now} sunrise={st.sun.sunrise} sunset={st.sun.sunset} currentId={st.chapter?.id} variantOf={variantOf} onChapter={setPick} carryOver={st.carry_over} />
+            <Track chapters={st.timeline} date={st.date} now={st.now} sunrise={st.sun.sunrise} sunset={st.sun.sunset} currentId={st.chapter?.id} variantOf={variantOf} onChapter={setPick} carryOver={st.carry_over} beneath={st.beneath} />
             {pick ? (
               <div className="sub">
                 <div className="row">
@@ -253,7 +282,7 @@ export function Now({ live }: { live: Live }) {
                   title={`Manual hold — ${st.hold.reason}`}
                   sub={
                     <>
-                      Since {fmtTime(st.hold.since)} · resumes {st.hold.until ? fmtTime(st.hold.until) : "at the next chapter"}
+                      Since {fmtTime(st.hold.since)} · resumes {st.hold.until ? fmtTime(st.hold.until) : st.chapter?.end_pending ? "when the chapter ends" : "at the next chapter"}
                     </>
                   }
                 />

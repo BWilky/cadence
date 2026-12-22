@@ -2,7 +2,7 @@ import { mdiPencilOutline, mdiPower } from "@mdi/js";
 import { byName, fmtFade, useOf } from "../chapterUse";
 import type { Chapter, ChapterDef } from "../types";
 import { SensorRef } from "./SensorRef";
-import { StartEditor } from "./StartEditor";
+import { StartEditor, endsNextMorning } from "./StartEditor";
 import { Field, Icon, Toggle } from "./ui";
 
 /** A chapter's looks, fade and music in a few words: "2 looks · 20 min fade · ♫ music". */
@@ -11,8 +11,16 @@ export function chapterSummary(c: { variants: unknown[]; fade_minutes: number; m
   return [`${n} look${n === 1 ? "" : "s"}`, c.fade_minutes ? `${fmtFade(c.fade_minutes)} fade` : null, c.music ? "♫ music" : null].filter(Boolean).join(" · ");
 }
 
+/** The Ends field's help, and when a time chosen for the end is at or before the start, that it is the next morning. */
+function endHelp(c: Chapter): string {
+  const help = "When a chapter ends and no other has started, the default beneath takes over.";
+  const late = c.end ? endsNextMorning(c.end, c.start) : [];
+  if (!late.length) return help;
+  return `${help} ${late.join(" and ")} ${late.length > 1 ? "are" : "is"} at or before the start: the next morning.`;
+}
+
 /**
- * What a template's use of a chapter holds of its own: which chapter, how it starts, its hold and whether it is on.
+ * What a template's use of a chapter holds of its own: which chapter, how it starts and ends, its hold and whether it is on.
  * The chapter's looks, fade and music are the shared chapter's and are changed on its own page ("Edit chapter").
  * A chapter written out in full (no shared chapter yet) shows no choice of chapter and no link; one whose shared
  * chapter is gone shows "(missing chapter)" in the choice, so another can be picked, and no link.
@@ -45,6 +53,9 @@ export function PlaceEditor({ chapter: c, chapters, onChange, aside, where = "te
       ) : null}
       <Field label="Starts">
         <StartEditor value={c.start} onChange={(s) => onChange({ start: s })} />
+      </Field>
+      <Field label="Ends" help={endHelp(c)}>
+        <StartEditor end value={c.end ?? null} onChange={(e) => onChange({ end: e })} />
       </Field>
       <Field label="Hold" tuck help="While the sensor is in this state the chapter stays active and the following chapters wait. The hard end is a time of day; one earlier than the chapter's start means the next morning.">
         <div className="flex flex-col gap-2">

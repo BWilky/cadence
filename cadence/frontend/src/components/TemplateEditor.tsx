@@ -10,7 +10,7 @@ import { defaultStart } from "./StartEditor";
 import { TemplateSlate } from "./TemplateSlate";
 import type { TrackContext } from "./Track";
 import { useUnsavedGuard } from "./unsaved";
-import { Btn, Chip, COLORS, ColorPicker, Confirm, Dialog, DropMenu, Field, Icon, Loading, Section, toast } from "./ui";
+import { Btn, Chip, COLORS, ColorPicker, Confirm, Dialog, DropMenu, Field, Icon, Loading, Section, Segmented, toast } from "./ui";
 import type { DropItem } from "./ui";
 
 const NARROW = "(max-width: 900px)"; // the panel sits below the slate, out of sight
@@ -56,7 +56,10 @@ export function TemplateEditor(props: { template: Template; templates: Template[
     try {
       const sorted = t.presence ? { ...t.presence, timeouts: [...t.presence.timeouts].sort((a, b) => a.start.localeCompare(b.start)) } : t.presence;
       // The draft becomes what was stored: the server fills in defaults, and the draft would otherwise still look unsaved.
-      setT(await api.put<Template>(`api/templates/${encodeURIComponent(t.id)}`, withPlaces({ ...t, presence: sorted })));
+      // The default and the lamps choice are always sent, null included: the server keeps a stored value when a key is
+      // missing (a page from before them), so leaving them out could not take a default away.
+      const body = { ...t, presence: sorted, default_chapter: t.default_chapter ?? null, unnamed_lamps: t.unnamed_lamps ?? "leave" };
+      setT(await api.put<Template>(`api/templates/${encodeURIComponent(t.id)}`, withPlaces(body)));
       await props.onSaved();
       void loadChapters(); // a chapter written out in full was made a shared one by the save: the list must have it
       toast("Template saved");
@@ -90,6 +93,9 @@ export function TemplateEditor(props: { template: Template; templates: Template[
   // Only a clock start is dragged; the drawing can be a moment behind the draft, so the draft's start is checked again.
   const moveStart = (id: string, minute: number) =>
     setT((cur) => ({ ...cur, chapters: cur.chapters.map((c) => (c.id === id && c.start.kind === "clock" ? { ...c, start: { ...c.start, time: hhmm(minute) } } : c)) }));
+  // Only a clock end is dragged, and only one there is: a drag never gives a chapter an end it does not have.
+  const moveEnd = (id: string, minute: number) =>
+    setT((cur) => ({ ...cur, chapters: cur.chapters.map((c) => (c.id === id && c.end?.kind === "clock" ? { ...c, end: { ...c.end, time: hhmm(minute) } } : c)) }));
   const removePlace = (id: string) => {
     setT((cur) => ({ ...cur, chapters: cur.chapters.filter((c) => c.id !== id) }));
     setPicked(null);
@@ -188,10 +194,11 @@ export function TemplateEditor(props: { template: Template; templates: Template[
       </Section>
 
       <PresenceEditor value={t.presence} onChange={(p) => setT({ ...t, presence: p })} scenes={props.scenes} />
+      <BeneathEditor template={t} chapters={chapters} onChange={(patch) => setT((cur) => ({ ...cur, ...patch }))} />
 
       <div className="slate-cols">
         <div className="flex min-w-0 flex-col gap-2">
-          <TemplateSlate template={t} picked={place?.id ?? null} groups={props.settings.sensor_groups} onPick={show} onMove={moveStart} onContext={openMenu} />
+          <TemplateSlate template={t} picked={place?.id ?? null} groups={props.settings.sensor_groups} onPick={show} onMove={moveStart} onMoveEnd={moveEnd} onContext={openMenu} />
           <DropMenu items={addItems} width={260}>
             {({ toggle }) => (
               <button type="button" className="add-tile w-full" onClick={toggle} disabled={!chapters}>
@@ -239,6 +246,50 @@ export function TemplateEditor(props: { template: Template; templates: Template[
         ) : null}
       </div>
     </div>
+  );
+}
+
+/**
+ * The template's default: a shared chapter that runs whenever the template runs and no chapter does, drawn beneath the
+ * day on the slate. A chapter may be both used on the day and the default. With a default picked, what the lamps a look
+ * does not name do. `chapters` is null until the list loads; a default whose chapter is gone shows "(missing chapter)".
+ */
+function BeneathEditor(props: { template: Template; chapters: ChapterDef[] | null; onChange: (patch: Partial<Template>) => void }) {
+  const picked = props.template.default_chapter ?? null;
+  const choices = byName(props.chapters ?? []);
+  const found = picked !== null && choices.some((d) => d.id === picked);
+  return (
+    <Section>
+      <Field label="Default beneath the day" help="Runs whenever this template runs and no chapter does. Its music is not used.">
+        {props.chapters ? (
+          <select className="select sm w-full" value={picked ?? ""} onChange={(e) => props.onChange({ default_chapter: e.target.value || null })}>
+            <option value="">None</option>
+            {picked !== null && !found ? <option value={picked}>(missing chapter)</option> : null}
+            {choices.map((d) => (
+              <option key={d.id} value={d.id}>
+                {d.name}
+              </option>
+            ))}
+          </select>
+        ) : (
+          <Loading />
+        )}
+      </Field>
+      {picked !== null ? (
+        <Field label="Lamps a look does not name">
+          <Segmented
+            sm
+            className="wrap"
+            value={props.template.unnamed_lamps ?? "leave"}
+            onChange={(v) => props.onChange({ unnamed_lamps: v })}
+            options={[
+              { value: "leave", label: "Leave them as they are" },
+              { value: "default", label: "Take the default's level" },
+            ]}
+          />
+        </Field>
+      ) : null}
+    </Section>
   );
 }
 

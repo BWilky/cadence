@@ -71,7 +71,8 @@ export function Chapters({ path }: { path: string }) {
     await api.del(`api/chapters/${encodeURIComponent(c.id)}`);
     await reload();
   };
-  // The templates that use a chapter, which is also why it cannot be deleted. With the templates unknown the server decides.
+  // The templates that use a chapter or pick it as their default, which is also why it cannot be deleted. With the
+  // templates unknown the server decides.
   const usesOf = (c: ChapterDef): ChapterUse[] | null => (templates ? chapterUses(c.id, templates) : null);
   const chapterMenu = (c: ChapterDef): DropItem[] => {
     const uses = usesOf(c) ?? [];
@@ -259,7 +260,7 @@ function ChapterPage(props: { chapter: ChapterDef; scenes: CadenceScene[]; uses:
                 <a className="link" href={"#/templates/" + encodeURIComponent(u.template.id)}>
                   {u.template.name}
                 </a>
-                <span>· {u.places.map((p) => describeStart(p.start, groups)).join(", ")}</span>
+                <span>· {[...u.places.map((p) => describeStart(p.start, groups)), ...(u.beneath ? ["the default beneath the day"] : [])].join(", ")}</span>
               </div>
             ))}
           </div>

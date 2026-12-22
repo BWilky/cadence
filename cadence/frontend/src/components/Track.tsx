@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { hhmm, minutesOfDay, snapMinute } from "../api";
-import type { CalendarEvent, CarryOver, MusicAction, ResolvedChapter, TimeWindow } from "../types";
+import { fmtTime, hhmm, minutesOfDay, snapMinute } from "../api";
+import type { Beneath, CalendarEvent, CarryOver, MusicAction, ResolvedChapter, TimeWindow } from "../types";
 import { chapterVars } from "./ui";
 
 export interface TrackContext {
@@ -8,6 +8,73 @@ export interface TrackContext {
   chapter: ResolvedChapter | null;
   x: number;
   y: number;
+}
+
+/**
+ * Where a chapter's block stops on the day `date`, in minutes from 00:00 (1440 for anything later), when it starts at
+ * `s` and the next chapter drawn starts at `next` (1440 when none does). The times come from the server's row; nothing
+ * here works out a sun time or which day an end falls on.
+ * - No end: the block runs to the next start, as always.
+ * - A fixed end, or a waiting end that has come (`end`): the block stops at whichever comes first.
+ * - A waiting end not come yet (`end_pending`): the block runs to its earliest (`earliest`, "HH:MM" as the chapter has it;
+ *   from its start when empty; the next morning when not after the start, so beyond this day: the one rule worked out
+ *   here, because the row carries no earliest), and `tail` is the stretch
+ *   it may still be going, to its latest or the next start. With `earliest` unknown (undefined) there is no tail: the
+ *   block runs to its latest or the next start and `waits` says it may stop sooner.
+ * `endsFirst`: the block stops before the next start (the end comes first), so its bottom is not the next start's.
+ */
+export interface Reach {
+  bottom: number;
+  tail: { from: number; to: number } | null;
+  end: number | null; // a fixed end (or one that has come), when there is one
+  endsFirst: boolean;
+  waits: boolean;
+  stop: number; // by when the end has come at the latest, so no hold keeps the chapter past it (1440: not this day)
+}
+export function reachOf(c: ResolvedChapter, date: string, s: number, next: number, earliest?: string | null): Reach {
+  const on = (iso: string) => (iso.slice(0, 10) === date ? minutesOfDay(iso) : iso.slice(0, 10) > date ? 1440 : 0);
+  if (c.end) {
+    const end = on(c.end);
+    return { bottom: Math.min(next, end), tail: null, end, endsFirst: end < next, waits: false, stop: end };
+  }
+  if (!c.end_pending) return { bottom: next, tail: null, end: null, endsFirst: false, waits: false, stop: 1440 };
+  const stop = c.end_latest ? on(c.end_latest) : 1440;
+  const latest = Math.min(next, stop);
+  if (earliest === undefined) return { bottom: latest, tail: null, end: null, endsFirst: latest < next, waits: true, stop };
+  const m = earliest ? /^(\d{1,2}):(\d{2})/.exec(earliest) : null;
+  const at = m ? Number(m[1]) * 60 + Number(m[2]) : s;
+  // Not after the chapter's nominal start: the next morning, as the server reads it; never before the real start.
+  const from = !m ? s : at <= on(c.nominal) ? 1440 : Math.max(at, s);
+  if (from >= next) return { bottom: next, tail: null, end: null, endsFirst: false, waits: true, stop };
+  return { bottom: from, tail: latest > from ? { from, to: latest } : null, end: null, endsFirst: true, waits: true, stop };
+}
+
+/** The first stretch from `from` to 24:00 that none of `covered` (minutes, [start, end]) covers and is at least `min`
+ * minutes long, or null: where the default beneath the day is named, once. */
+export function firstGap(covered: [number, number][], min: number, from = 0): { from: number; to: number } | null {
+  let at = from;
+  for (const [a, b] of [...covered].sort((x, y) => x[0] - y[0])) {
+    if (a - at >= min) return { from: at, to: a };
+    at = Math.max(at, b);
+  }
+  return 1440 - at >= min ? { from: at, to: 1440 } : null;
+}
+
+/** The stretch around `at` that none of `covered` covers, from `from` at the earliest: where the default runs now. */
+export function stretchAround(covered: [number, number][], at: number, from = 0): { from: number; to: number } {
+  let a = from;
+  let b = 1440;
+  for (const [s, e] of covered) {
+    if (e <= at) a = Math.max(a, e);
+    if (s > at) b = Math.min(b, s);
+  }
+  return { from: a, to: Math.max(a, b) };
+}
+
+/** A waiting end in words, for a title or a label: "ends when quiet, by 23:00". */
+export function waitingEndText(c: ResolvedChapter, by: string | null): string {
+  const when = c.end_kind === "motion" ? "when quiet" : c.end_kind === "asleep" ? "when the building is asleep" : "when its sensor says";
+  return `ends ${when}${by ? `, by ${by}` : ""}`;
 }
 
 interface MusicPoint {
@@ -77,6 +144,7 @@ export function Track(props: {
   onContext?: (ctx: TrackContext) => void;
   onMoveStart?: (c: ResolvedChapter, minute: number) => void; // drag the left edge
   carryOver?: CarryOver | null;
+  beneath?: Beneath | null; // the default beneath the day: a greyed band under the blocks, named once
   hours?: boolean;
   hourLabels?: boolean;
   music?: boolean;
@@ -189,6 +257,28 @@ export function Track(props: {
   const showMusic = props.music !== false;
   const env = showMusic ? musicEnvelope(props.chapters, starts) : null;
 
+  // Where each block stops: the next start, or its end when that comes first (`reachOf`). A waiting end's earliest is
+  // not known here, so a block runs to the end's latest and is marked as one that may stop sooner.
+  const reaches = props.chapters.map((c, i) => {
+    if (!c.enabled) return null;
+    let next = 1440;
+    for (let j = i + 1; j < props.chapters.length; j++) {
+      if (props.chapters[j].enabled) {
+        next = starts[j];
+        break;
+      }
+    }
+    return reachOf(c, props.date, starts[i], next);
+  });
+  const ends = reaches.map((r) => r?.bottom ?? 1440);
+  const carryEnd = (() => {
+    const co = props.carryOver;
+    if (!co) return null;
+    const startedMins = props.chapters.map((c, i) => (c.enabled && c.start ? starts[i] : null)).filter((m): m is number => m !== null);
+    const firstStart = startedMins.length ? Math.min(...startedMins) : 1440;
+    return co.until ? minutesOfDay(co.until) : firstStart;
+  })();
+
   const ctxFromEvent = (e: React.MouseEvent<HTMLElement>, chapter: ResolvedChapter | null) => {
     if (!props.onContext) return;
     e.preventDefault();
@@ -250,12 +340,31 @@ export function Track(props: {
         return <div key={i} className="event" style={{ left: pct(s) + "%", width: Math.max(0.4, pct(e - s)) + "%" }} title={ev.summary ?? ""} />;
       })}
       {(() => {
+        // The default beneath the day: a greyed band under the blocks from where a carry-over stops, named once in the
+        // first stretch long enough that no block covers. While it runs (the chapter's id is "default:<id>") it is outlined.
+        const b = props.beneath;
+        if (!b) return null;
+        const from = Math.max(0, carryEnd ?? 0);
+        const covered = props.chapters.flatMap((c, i): [number, number][] => (c.enabled ? [[starts[i], ends[i]]] : []));
+        const gap = firstGap(covered, 45, from);
+        const span = Math.max(1, 1440 - from);
+        const now = props.currentId === "default:" + b.id && nowMin != null ? stretchAround(covered, nowMin, from) : null;
+        return (
+          <div className="beneath" style={{ left: pct(from) + "%", right: 0 }} title={`${b.name}: the default beneath the day, whenever no chapter runs`}>
+            {now ? <div className="now" style={{ left: ((now.from - from) / span) * 100 + "%", width: ((now.to - now.from) / span) * 100 + "%" }} /> : null}
+            {gap ? (
+              <span className="lbl" style={{ left: ((gap.from - from) / span) * 100 + "%", width: ((gap.to - gap.from) / span) * 100 + "%" }}>
+                {b.name} <span className="tag">default</span>
+              </span>
+            ) : null}
+          </div>
+        );
+      })()}
+      {(() => {
         // Yesterday's last chapter runs on until this day's first chapter starts.
         const co = props.carryOver;
-        if (!co) return null;
-        const startedMins = props.chapters.map((c, i) => (c.enabled && c.start ? starts[i] : null)).filter((m): m is number => m !== null);
-        const firstStart = startedMins.length ? Math.min(...startedMins) : 1440;
-        const end = co.until ? minutesOfDay(co.until) : firstStart;
+        if (!co || carryEnd === null) return null;
+        const end = carryEnd;
         if (end <= 0) return null;
         return (
           <div className={"block ghost " + (co.chapter_id === props.currentId ? "current" : "")} style={{ left: 0, width: pct(end) + "%", ...chapterVars(co.color) }} title={`${co.name} — carried over from the previous day`}>
@@ -266,13 +375,8 @@ export function Track(props: {
       {props.chapters.map((c, i) => {
         if (!c.enabled) return null;
         const s = starts[i];
-        let e = 1440;
-        for (let j = i + 1; j < props.chapters.length; j++) {
-          if (props.chapters[j].enabled) {
-            e = starts[j];
-            break;
-          }
-        }
+        const e = ends[i]; // the next start, or the end when that comes first
+        const waits = reaches[i]?.waits && reaches[i]?.endsFirst;
         const v = props.variantOf?.(c);
         const past = nowMin != null && e < nowMin;
         const held = !!c.held_by;
@@ -280,12 +384,14 @@ export function Track(props: {
         const fadeW = c.fade_minutes > 0 ? Math.min(100, (c.fade_minutes / Math.max(1, e - s)) * 100) : 0;
         const startText = held ? `waiting — held by ${c.held_by}` : c.start ? hhmm(s) : c.start_entity ? `waiting for ${c.start_entity} (hard start ${hhmm(s)})` : "waiting (" + hhmm(s) + ")";
         const holdText = c.hold ? `\nHolds while ${c.hold.label ?? c.hold.entity_id} is ${c.hold.while_state}${c.hold.latest ? ` (until ${c.hold.latest})` : ""}` : "";
+        const wait = c.end_pending ? waitingEndText(c, c.end_latest ? fmtTime(c.end_latest) : null) : "";
+        const endText = c.end ? `\nEnds ${fmtTime(c.end)}` : wait ? "\nE" + wait.slice(1) : "";
         return (
           <div
             key={c.chapter_id + i}
             className={cls}
             style={{ left: pct(s) + "%", width: Math.max(0.6, pct(e - s)) + "%", ...chapterVars(c.color) }}
-            title={`${c.name} — ${startText}${holdText}${c.source === "day" ? "\n(this day only)" : ""}${c.note ? "\n" + c.note : ""}`}
+            title={`${c.name} — ${startText}${endText}${holdText}${c.source === "day" ? "\n(this day only)" : ""}${c.note ? "\n" + c.note : ""}`}
             onClick={() => props.onChapter?.(c)}
             onContextMenu={(e) => ctxFromEvent(e, c)}
           >
@@ -303,6 +409,7 @@ export function Track(props: {
             ) : null}
             {fadeW > 0 ? <div className="fade" style={{ width: fadeW + "%" }} /> : null}
             {c.hold ? <div className="holdmark" /> : null}
+            {waits ? <div className="endmark" /> : null}
             {c.source === "day" ? <span className="mr-1 opacity-70">◆</span> : null}
             {held ? <span className="mr-1 opacity-70">⏸</span> : null}
             {c.name}

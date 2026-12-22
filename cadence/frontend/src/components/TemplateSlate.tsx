@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, describeStart, fmtTime, minutesOfDay, todayISO } from "../api";
 import { withPlaces } from "../chapterUse";
-import type { DayView, ResolvedChapter, SensorGroup, Template } from "../types";
+import type { Beneath, DayView, ResolvedChapter, SensorGroup, Template } from "../types";
 import { DayColumn } from "./DayColumn";
 import type { TrackContext } from "./Track";
 import { Chip, Loading, Section } from "./ui";
@@ -16,22 +16,23 @@ interface Preview {
   chapters: ResolvedChapter[];
   sunrise: string | null;
   sunset: string | null;
+  beneath?: Beneath | null; // the draft's default, when it names one that exists
 }
 
 /**
  * A template's day as a slate: an hour gutter and a `DayColumn` drawn from the server's preview of the draft, the
  * chapters switched off in it listed underneath, and a quiet line while the drawing cannot be refreshed. It only draws
- * and reports: a press on a chapter (`onPick`, with the use's id), a dragged start (`onMove`, minutes of the day) and a
- * right-click (`onContext`).
+ * and reports: a press on a chapter (`onPick`, with the use's id), a dragged start (`onMove`, minutes of the day), a
+ * dragged clock end (`onMoveEnd`) and a right-click (`onContext`). The template's default is drawn beneath the day.
  */
-export function TemplateSlate(props: { template: Template; picked: string | null; groups: SensorGroup[]; onPick: (id: string) => void; onMove: (id: string, minute: number) => void; onContext: (ctx: TrackContext) => void }) {
+export function TemplateSlate(props: { template: Template; picked: string | null; groups: SensorGroup[]; onPick: (id: string) => void; onMove: (id: string, minute: number) => void; onMoveEnd: (id: string, minute: number) => void; onContext: (ctx: TrackContext) => void }) {
   const t = props.template;
   const [preview, setPreview] = useState<Preview | null>(null);
   const [failed, setFailed] = useState(false);
   const asked = useRef(0); // the number of the latest request; an answer to an older one is dropped
   const first = useRef(true);
-  // Only the chapters change the drawing: the name, colour or presence do not ask again.
-  const key = JSON.stringify(withPlaces({ chapters: t.chapters }).chapters);
+  // Only the chapters and the default change the drawing: the name, colour or presence do not ask again.
+  const key = JSON.stringify([withPlaces({ chapters: t.chapters }).chapters, t.default_chapter ?? null]);
   useEffect(() => {
     const n = ++asked.current;
     const ask = () =>
@@ -85,7 +86,18 @@ export function TemplateSlate(props: { template: Template; picked: string | null
               </div>
             ))}
           </div>
-          <DayColumn view={view} currentId={props.picked} onChapter={(c) => props.onPick(c.chapter_id)} onContext={props.onContext} onMoveStart={(c, minute) => props.onMove(c.chapter_id, minute)} emptyText={preview ? "No chapters yet" : undefined} hourH={HOUR_H} keyboard />
+          <DayColumn
+            view={view}
+            currentId={props.picked}
+            onChapter={(c) => props.onPick(c.chapter_id)}
+            onContext={props.onContext}
+            onMoveStart={(c, minute) => props.onMove(c.chapter_id, minute)}
+            onMoveEnd={(c, minute) => props.onMoveEnd(c.chapter_id, minute)}
+            endEarliest={(c) => t.chapters.find((x) => x.id === c.chapter_id)?.end?.earliest ?? null}
+            emptyText={preview ? "No chapters yet" : undefined}
+            hourH={HOUR_H}
+            keyboard
+          />
         </div>
       )}
       {off.length ? (
@@ -104,10 +116,11 @@ export function TemplateSlate(props: { template: Template; picked: string | null
 }
 
 /** The preview as a day the column draws: no auto mode, no events, no plan; before the first chapter, what carries
- * over from the day before. */
+ * over from the day before (this template's last chapter, as if it ran yesterday too); the default beneath. */
 function dayOf(p: Preview): DayView {
   const on = p.chapters.find((c) => c.enabled); // they arrive in order of start
   const firstAt = on ? (on.start ?? on.nominal) : null;
+  const carried = firstAt && minutesOfDay(firstAt) > 0 ? carriedUntil(p, firstAt) : null;
   return {
     date: p.date,
     chapters: p.chapters,
@@ -118,7 +131,8 @@ function dayOf(p: Preview): DayView {
     events: [],
     plan: null,
     detached: false,
-    carry_over: firstAt && minutesOfDay(firstAt) > 0 ? { chapter_id: "", name: "Carried over from the day before", color: null, until: firstAt } : null,
+    carry_over: carried ? { chapter_id: "", name: "Carried over from the day before", color: null, until: carried } : null,
+    beneath: p.beneath ?? null,
     // Not drawn by the column; set only because a day has them.
     template_id: null,
     template_name: null,
@@ -131,4 +145,15 @@ function dayOf(p: Preview): DayView {
     conflicts: [],
     pending_rules: [],
   };
+}
+
+/** How long the day before carries over into the morning when its last chapter has an end, from the server's times: not at
+ * all when the end is on the same date (the chapter ended that evening); else until that end, or a waiting end's latest,
+ * when it comes before `firstAt`. A last chapter with no end (or a waiting end with no latest) carries on to `firstAt`. */
+function carriedUntil(p: Preview, firstAt: string): string | null {
+  const last = [...p.chapters].reverse().find((c) => c.enabled);
+  const end = last?.end ?? (last?.end_pending ? last.end_latest : null);
+  if (!last || !end) return firstAt;
+  if (end.slice(0, 10) <= p.date) return null;
+  return minutesOfDay(end) < minutesOfDay(firstAt) ? end : firstAt;
 }

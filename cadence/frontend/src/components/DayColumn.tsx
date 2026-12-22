@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { fmtTime, hhmm, minutesOfDay, snapMinute } from "../api";
+import { fmtTime, hhmm, minutesOfDay, SNAP_MINUTES, snapMinute } from "../api";
 import type { DayView, ResolvedChapter } from "../types";
 import { chapterVars, doubleTapHandlers } from "./ui";
-import type { TrackContext } from "./Track";
+import { firstGap, reachOf, stretchAround, waitingEndText, type TrackContext } from "./Track";
 
 // How long a second click or tap may follow the first to count as a double; the same as in `doubleTapHandlers`.
 const DOUBLE_TAP_MS = 350;
@@ -16,6 +16,12 @@ export function DayColumn(props: {
   onChapter?: (c: ResolvedChapter) => void;
   onContext?: (ctx: TrackContext) => void;
   onMoveStart?: (c: ResolvedChapter, minute: number) => void; // drag the top edge
+  // Drag the bottom edge of a block whose clock end comes before the next start. Without it such an edge has no grip
+  // (the Planner leaves it out for a day that follows its template: ends are not changed for one day).
+  onMoveEnd?: (c: ResolvedChapter, minute: number) => void;
+  // A waiting end's earliest as the chapter has it ("HH:MM"; null: none, so from its start), to draw where it may come
+  // from. Undefined (or no function): not known here, and the block is drawn to the end's latest instead.
+  endEarliest?: (c: ResolvedChapter) => string | null | undefined;
   emptyText?: string;
   className?: string;
   playhead?: boolean; // false = the parent draws one line across every column
@@ -35,19 +41,23 @@ export function DayColumn(props: {
   // The edge being dragged sits exactly under the pointer, snapped to the quarter hour. After the drop the
   // block stays where it was released (`dropped`) until the refreshed day arrives, so it never
   // snaps back to the old time while the save is in flight.
-  const [drag, setDrag] = useState<{ id: string; minute: number; dropped?: boolean } | null>(null);
+  // `end`: the bottom edge of a block with a clock end is being dragged (its end, kept between `lo` and `hi`, from `orig`).
+  const [drag, setDrag] = useState<{ id: string; minute: number; dropped?: boolean; end?: boolean } | null>(null);
+  const endDrag = useRef({ lo: 0, hi: 1440, orig: 0 });
   const baseStarts = chapters.map((c) => (c.start ? minutesOfDay(c.start) : minutesOfDay(c.nominal)));
-  const starts = baseStarts.map((m, i) => (drag && chapters[i].chapter_id === drag.id ? drag.minute : m));
+  const starts = baseStarts.map((m, i) => (drag && !drag.end && chapters[i].chapter_id === drag.id ? drag.minute : m));
 
   // The drop minute is read from the pointer-up event itself (React state can lag one move
   // behind), and listeners are bound once per drag.
   const dragId = drag && !drag.dropped ? drag.id : null;
+  const draggingEnd = !!drag?.end;
   useEffect(() => {
     if (!dragId) return;
     const minuteAt = (clientY: number) => {
       const rect = hostRef.current?.getBoundingClientRect();
       if (!rect) return null;
-      return snapMinute(((clientY - rect.top) / rect.height) * 1440);
+      const m = snapMinute(((clientY - rect.top) / rect.height) * 1440, draggingEnd ? 1440 : undefined);
+      return draggingEnd ? Math.max(endDrag.current.lo, Math.min(endDrag.current.hi, m)) : m;
     };
     const move = (e: PointerEvent) => {
       const m = minuteAt(e.clientY);
@@ -55,11 +65,12 @@ export function DayColumn(props: {
     };
     const up = (e: PointerEvent) => {
       const c = chapters.find((x) => x.chapter_id === dragId);
-      const orig = c ? baseStarts[chapters.indexOf(c)] : null;
+      const orig = c ? (draggingEnd ? endDrag.current.orig : baseStarts[chapters.indexOf(c)]) : null;
       const m = minuteAt(e.clientY);
       if (c && orig !== null && m != null && m !== orig) {
-        props.onMoveStart?.(c, m);
-        setDrag({ id: dragId, minute: m, dropped: true });
+        if (draggingEnd) props.onMoveEnd?.(c, m);
+        else props.onMoveStart?.(c, m);
+        setDrag({ id: dragId, minute: m, dropped: true, end: draggingEnd });
       } else setDrag(null);
     };
     const cancel = () => setDrag(null);
@@ -72,7 +83,7 @@ export function DayColumn(props: {
       window.removeEventListener("pointercancel", cancel);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dragId]);
+  }, [dragId, draggingEnd]);
   // The refreshed day carries the new start: let go of the dropped position.
   useEffect(() => setDrag((x) => (x?.dropped ? null : x)), [d]);
 
@@ -123,6 +134,16 @@ export function DayColumn(props: {
     return -1;
   };
 
+  // Where each block stops: at its end when that comes before the next start (`reachOf`); a dragged end where it is.
+  const reach = chapters.map((c, i) => {
+    if (!c.enabled) return null;
+    const j = nextOn(i);
+    const next = j >= 0 ? starts[j] : 1440;
+    const r = reachOf(c, d.date, starts[i], next, props.endEarliest?.(c));
+    return drag?.end && drag.id === c.chapter_id ? { ...r, bottom: Math.min(next, drag.minute), end: drag.minute, endsFirst: drag.minute < next } : r;
+  });
+  const hasEnd = (c: ResolvedChapter) => !!c.end || !!c.end_pending;
+
   const tone = d.occupied === false ? "vacant" : d.detached ? "own" : "following";
   const todayCls = isToday ? "today" : "";
   const enabledStarts = chapters.map((c, i) => (c.enabled && c.start ? starts[i] : null)).filter((m): m is number => m !== null);
@@ -137,7 +158,8 @@ export function DayColumn(props: {
   let prevBottom = -Infinity; // px below 00:00 where the block drawn above this one ends
   const order = chapters.map((_, i) => i).filter((i) => chapters[i].enabled).sort((a, b) => starts[a] - starts[b]);
   order.forEach((i, k) => {
-    const e = k + 1 < order.length ? starts[order[k + 1]] : 1440;
+    const e0 = k + 1 < order.length ? starts[order[k + 1]] : 1440;
+    const e = hasEnd(chapters[i]) ? Math.min(e0, reach[i]!.bottom) : e0;
     const top = starts[i] * ppm + 1;
     const real = (e - starts[i]) * ppm - 3;
     const h = Math.max(MIN_PX, real);
@@ -180,6 +202,31 @@ export function DayColumn(props: {
         const e = ev.end && ev.end.slice(0, 10) === d.date ? minutesOfDay(ev.end) : 1440;
         return <div key={i} className="event" style={{ top: pct(s) + "%", height: Math.max(0.4, pct(e - s)) + "%" }} title={ev.summary ?? ""} />;
       })}
+      {(() => {
+        // The default beneath the day: a greyed band under the blocks, named once, in the first stretch no block covers.
+        // It starts where a carry-over from the day before stops: that chapter, not the default, runs until then.
+        const b = d.beneath;
+        if (!b) return null;
+        const co = d.carry_over;
+        const coEnd = co ? (co.until ? minutesOfDay(co.until) : firstStart) : 0;
+        const top = Math.max(0, coEnd);
+        const covered = chapters.flatMap((c, i): [number, number][] => (c.enabled && reach[i] ? [[starts[i], Math.max(reach[i]!.bottom, starts[i] + MIN_PX / ppm)]] : []));
+        const gap = firstGap(covered, 22 / ppm, top);
+        const span = Math.max(1, 1440 - top);
+        // While it runs, the stretch it runs in now is outlined, as a current block is.
+        const now = props.currentId === "default:" + b.id && nowMin != null ? stretchAround(covered, nowMin, top) : null;
+        return (
+          <div className="beneath" style={{ top: pct(top) + "%", bottom: 0 }} title={`${b.name}: the default beneath the day, whenever no chapter runs`}>
+            {now ? <div className="now" style={{ top: ((now.from - top) / span) * 100 + "%", height: ((now.to - now.from) / span) * 100 + "%" }} /> : null}
+            {gap ? (
+              <div className="lbl" style={{ top: `calc(${((gap.from - top) / span) * 100}% + 4px)` }}>
+                <span className="name">{b.name}</span>
+                <span className="tag">default</span>
+              </div>
+            ) : null}
+          </div>
+        );
+      })()}
       {chapters.length === 0 && props.emptyText ? <div className="empty">{props.emptyText}</div> : null}
       {(() => {
         const co = d.carry_over;
@@ -196,10 +243,11 @@ export function DayColumn(props: {
         if (!c.enabled) return null;
         const s = starts[i];
         const nextIdx = nextOn(i);
-        const e = nextIdx >= 0 ? starts[nextIdx] : 1440;
+        const r = reach[i]!;
+        const e = r.bottom; // the next start, or the end when that comes first
         const next = nextIdx >= 0 ? chapters[nextIdx] : null;
         const v = props.variantOf?.(c);
-        const past = nowMin != null && e < nowMin;
+        const past = nowMin != null && (r.tail?.to ?? e) < nowMin;
         const held = !!c.held_by;
         const lay = layout[i];
         const room = lay.h - lay.cover; // px left for text once the block above is cleared
@@ -207,8 +255,13 @@ export function DayColumn(props: {
         const cls = ["block", size, lay.over ? "over" : "", c.chapter_id === props.currentId ? "current" : "", c.pending_condition ? "cond" : "", held ? "held" : "", past ? "dim" : ""].join(" ");
         const startText = held ? `waiting — held by ${c.held_by}` : c.start ? hhmm(s) : c.start_entity ? `waiting for ${c.start_entity} (hard start ${hhmm(s)})` : "waiting (" + hhmm(s) + ")";
         const holdText = c.hold ? `\nHolds while ${c.hold.label ?? c.hold.entity_id} is ${c.hold.while_state}${c.hold.latest ? ` (until ${c.hold.latest})` : ""}` : "";
+        const waitText = c.end_pending ? waitingEndText(c, c.end_latest ? fmtTime(c.end_latest) : null) : "";
+        const endText = r.end !== null ? `\nEnds ${r.end < 1440 ? hhmm(r.end) : fmtTime(c.end) + " the next day"}` : waitText ? "\nE" + waitText.slice(1) : "";
         const hasMusic = (c.music ?? []).length > 0;
-        const timeText = drag?.id === c.chapter_id ? hhmm(drag.minute) : c.pending_condition ? "~" + hhmm(s) : hhmm(s);
+        // A clock end that comes before the next start (and on this day) is dragged by the bottom edge.
+        const endGrip = !!props.onMoveEnd && ((drag?.end && drag.id === c.chapter_id) || (c.end_kind === "clock" && !c.end_pending && r.end !== null && r.endsFirst && r.end < 1440));
+        const startText0 = drag?.id === c.chapter_id && !drag.end ? hhmm(drag.minute) : c.pending_condition ? "~" + hhmm(s) : hhmm(s);
+        const timeText = r.end !== null && r.endsFirst && r.end < 1440 ? `${startText0}–${hhmm(r.end)}` : startText0;
         // A chapter that waits for its condition may start anywhere from its earliest time to its latest: a hatched band
         // across that stretch, inside the top of the block (to the foot of the day when the latest is the next morning).
         const spanEnd = c.pending_condition && c.latest ? (c.latest.slice(0, 10) === d.date ? minutesOfDay(c.latest) : 1440) : null;
@@ -217,7 +270,7 @@ export function DayColumn(props: {
             key={c.chapter_id + i}
             className={cls}
             style={{ top: `calc(${pct(s)}% + 1px)`, height: lay.h, paddingTop: lay.cover ? `calc(var(--pad-y) + ${lay.cover}px)` : undefined, ...chapterVars(c.color) }}
-            title={`${c.name} — ${startText}${holdText}${c.note ? "\n" + c.note : ""}`}
+            title={`${c.name} — ${startText}${endText}${holdText}${c.note ? "\n" + c.note : ""}`}
             onClick={() => !justToggled() && props.onChapter?.(c)}
             onContextMenu={(ev) => ctxFromEvent(ev, c)}
             {...(props.keyboard
@@ -236,7 +289,7 @@ export function DayColumn(props: {
             {spanEnd !== null && spanEnd > s ? <div className="span" style={{ height: (spanEnd - s) * ppm }} title={`Starts between ${hhmm(s)} and ${fmtTime(c.latest)}, when its condition comes`} /> : null}
             {props.onMoveStart && c.kind === "clock" ? (
               <div
-                className={"grip" + (dragId === c.chapter_id ? " active" : "")}
+                className={"grip" + (dragId === c.chapter_id && !drag?.end ? " active" : "")}
                 title="Drag to change the start time"
                 onPointerDown={(ev) => {
                   ev.preventDefault();
@@ -260,9 +313,24 @@ export function DayColumn(props: {
                 {v ? <span className="v"> · {v}</span> : null}
               </div>
             ) : null}
-            {props.onMoveStart && next && next.kind === "clock" ? (
+            {endGrip ? (
               <div
-                className={"grip bottom" + (dragId === next.chapter_id ? " active" : "")}
+                className={"grip bottom" + (dragId === c.chapter_id && drag?.end ? " active" : "")}
+                title={`Drag to change when ${c.name} ends`}
+                onPointerDown={(ev) => {
+                  ev.preventDefault();
+                  ev.stopPropagation();
+                  const hi = nextIdx >= 0 ? starts[nextIdx] : 1440;
+                  endDrag.current = { lo: Math.min(hi, s + SNAP_MINUTES), hi, orig: r.end ?? e };
+                  setDrag({ id: c.chapter_id, minute: r.end ?? e, end: true });
+                }}
+                onClick={(ev) => ev.stopPropagation()}
+              >
+                <span className="pill" />
+              </div>
+            ) : props.onMoveStart && next && next.kind === "clock" && !r.endsFirst ? (
+              <div
+                className={"grip bottom" + (dragId === next.chapter_id && !drag?.end ? " active" : "")}
                 title={`Drag to change when ${next.name} starts`}
                 onPointerDown={(ev) => {
                   ev.preventDefault();
@@ -281,16 +349,30 @@ export function DayColumn(props: {
         // A hold can keep a chapter going past the start of the next one: a hatched tail in its colour, from where the
         // next chapter starts to the hold's hard end (the foot of the day when that is the next morning, or when there is
         // none). It lies over the following blocks, faint, and lets every press through to them.
+        // An end ends the hold too: the tail stops by the end (a waiting end's latest), and is not drawn when that comes first.
         if (!c.enabled || !c.hold) return null;
         const j = nextOn(i);
         if (j < 0) return null;
         const from = starts[j];
-        const end = holdEnd(c.hold.latest, starts[i]);
+        const end = Math.min(holdEnd(c.hold.latest, starts[i]), reach[i]!.stop);
         if (end <= from) return null;
         const h = (end - from) * ppm - 3;
         return (
           <div key={"hold:" + c.chapter_id + i} className="holdtail" style={{ top: `calc(${pct(from)}% + 1px)`, height: Math.max(0, h), ...chapterVars(c.color) }}>
             {h >= 18 ? <span className="lbl">{c.hold.latest ? `can hold until ${c.hold.latest}` : "can hold"}</span> : null}
+          </div>
+        );
+      })}
+      {chapters.map((c, i) => {
+        // A waiting end: the stretch from its earliest to its latest (or the next start) in which the chapter may still
+        // be going, drawn as a hold's tail is, over the default beneath; presses go through.
+        const t = c.enabled ? reach[i]?.tail : null;
+        if (!t) return null;
+        const h = (t.to - t.from) * ppm - 3;
+        const by = c.end_latest && t.to === reach[i]!.stop ? fmtTime(c.end_latest) : null;
+        return (
+          <div key={"end:" + c.chapter_id + i} className="holdtail" style={{ top: `calc(${pct(t.from)}% + 1px)`, height: Math.max(0, h), ...chapterVars(c.color) }}>
+            {h >= 18 ? <span className="lbl">{waitingEndText(c, by)}</span> : null}
           </div>
         );
       })}

@@ -9,7 +9,7 @@ import { musicSummary } from "../components/MusicRow";
 import { PlaceEditor } from "../components/PlaceEditor";
 import { useSensorGroups } from "../components/SensorRef";
 import { WindowsEditor, defaultStart } from "../components/StartEditor";
-import type { TrackContext } from "../components/Track";
+import { waitingEndText, type TrackContext } from "../components/Track";
 import { Btn, Chip, Confirm, Disclosure, doubleTapHandlers, DropMenu, Field, Fold, Icon, IconBtn, Loading, Page, Row, Section, Segmented, Toggle, toast } from "../components/ui";
 import { useUnsavedGuard } from "../components/unsaved";
 import type { DropItem } from "../components/ui";
@@ -196,6 +196,17 @@ export function Planner({ live }: { live: ReturnType<typeof useLive> }) {
 
   const setChapterStart = (d: DayView, c: ResolvedChapter, at: string) =>
     editOwn(d, (p) => ({ ...p, chapters: (p.chapters ?? []).map((x) => (x.id === c.chapter_id ? { ...x, start: { ...defaultStart("clock"), time: at } } : x)) }), `${c.name} starts ${at}`);
+  // Only on a day with its own chapters (ends are not changed for one day of a template), and only a clock end it has.
+  const setChapterEnd = (d: DayView, c: ResolvedChapter, at: string) =>
+    editOwn(d, (p) => ({ ...p, chapters: (p.chapters ?? []).map((x) => (x.id === c.chapter_id && x.end?.kind === "clock" ? { ...x, end: { ...x.end, time: at } } : x)) }), `${c.name} ends ${at}`);
+  // A waiting end's earliest, from the chapters the day runs: its own, or its template's and the day's extra ones.
+  const endEarliest = (d: DayView) => {
+    const places = d.detached ? (d.plan?.chapters ?? []) : [...(templates.find((t) => t.id === d.template_id)?.chapters ?? []), ...(d.plan?.extra_chapters ?? [])];
+    return (c: ResolvedChapter) => {
+      const place = places.find((x) => x.id === c.chapter_id);
+      return place ? (place.end?.earliest ?? null) : undefined;
+    };
+  };
 
   const openMenu = (d: DayView, ctx: TrackContext) => {
     const at = hhmm(ctx.minute);
@@ -428,6 +439,8 @@ export function Planner({ live }: { live: ReturnType<typeof useLive> }) {
                 }}
                 onContext={(ctx) => openMenu(d, ctx)}
                 onMoveStart={(c, minute) => setChapterStart(d, c, hhmm(minute))}
+                onMoveEnd={d.detached ? (c, minute) => setChapterEnd(d, c, hhmm(minute)) : undefined}
+                endEarliest={endEarliest(d)}
                 emptyText={d.template_kind === "none" || (d.template_kind === "rule" && !d.template_id) ? "nothing runs" : undefined}
                 className={picked.has(date) ? "picked" : ""}
                 playhead={false}
@@ -573,7 +586,7 @@ function MonthPopover(props: { month: string; today: string; cache: Record<strin
 }
 
 function emptyPlan(date: string): DayPlan {
-  return { date, template_id: null, chapter_overrides: [], extra_chapters: [], chapters: null, auto: "default", auto_windows: [], occupied: null, notes: "", decision: null };
+  return { date, template_id: null, chapter_overrides: [], extra_chapters: [], chapters: null, auto: "default", auto_windows: [], occupied: null, notes: "", decision: null, default_chapter: null, unnamed_lamps: null };
 }
 
 function setVariant(p: DayPlan, cid: string, key: string | null): DayPlan {
@@ -745,7 +758,10 @@ function DayPane(props: { view: DayView; templates: Template[]; defaultId: strin
     <>
       <span className="swatch" style={{ background: c.color ?? "#556" }} />
       <span className={"ft" + (c.enabled ? "" : " opacity-50")}>{c.name}</span>
-      <span className="fs">{res?.start ? fmtTime(res.start) : describeStart(c.start, groups)}</span>
+      <span className="fs">
+        {res?.start ? fmtTime(res.start) : describeStart(c.start, groups)}
+        {res?.end ? `–${fmtTime(res.end)}` : res?.end_pending ? ` · ${waitingEndText(res, res.end_latest ? fmtTime(res.end_latest) : null)}` : ""}
+      </span>
     </>
   );
 

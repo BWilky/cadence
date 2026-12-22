@@ -48,6 +48,7 @@ export function useOf(def: ChapterDef): Omit<Chapter, "id" | "enabled" | "start"
 export interface ChapterUse {
   template: Template;
   places: Chapter[]; // the template's chapters that use the shared chapter, in the template's order
+  beneath: boolean; // the template picks it as its default
 }
 
 /** Each template that uses the shared chapter `chapterId`, or names it as its default, in order of template name. */
@@ -55,30 +56,37 @@ export function chapterUses(chapterId: string, templates: Template[]): ChapterUs
   const uses: ChapterUse[] = [];
   for (const template of templates) {
     const places = (template.chapters ?? []).filter((c) => c.ref === chapterId);
-    if (places.length || template.default_chapter === chapterId) uses.push({ template, places });
+    const beneath = template.default_chapter === chapterId;
+    if (places.length || beneath) uses.push({ template, places, beneath });
   }
   return uses.sort((a, b) => a.template.name.localeCompare(b.template.name));
 }
 
-/** The table's cell: "–", "Standard day", "Standard day ×2, Quiet day". */
+/** The table's cell: "–", "Standard day", "Standard day ×2, Quiet day", "Quiet day, the default of Standard day". */
 export function describeChapterUse(uses: ChapterUse[]): string {
   if (!uses.length) return "–";
-  return uses.map((u) => (u.places.length > 1 ? `${u.template.name} ×${u.places.length}` : u.template.name)).join(", ");
+  const placed = uses.filter((u) => u.places.length).map((u) => (u.places.length > 1 ? `${u.template.name} ×${u.places.length}` : u.template.name));
+  const beneath = uses.filter((u) => u.beneath).map((u) => `the default of ${u.template.name}`);
+  return [...placed, ...beneath].join(", ");
 }
 
-/** Why a chapter in use cannot be deleted: "Used by the template Standard day." / "Used by the templates Quiet day, Standard day." */
+/** Why a chapter in use cannot be deleted: "Used by the template Standard day." / "Used by the templates Quiet day,
+ * Standard day." / "The default of the template Quiet day.", both sentences when it is both. */
 export function whyChapterKept(uses: ChapterUse[]): string {
-  const names = uses.map((u) => u.template.name);
-  return names.length === 1 ? `Used by the template ${names[0]}.` : `Used by the templates ${names.join(", ")}.`;
+  const said = (names: string[], one: string, many: string) => (names.length ? (names.length === 1 ? `${one} ${names[0]}.` : `${many} ${names.join(", ")}.`) : null);
+  const placed = said(uses.filter((u) => u.places.length).map((u) => u.template.name), "Used by the template", "Used by the templates");
+  const beneath = said(uses.filter((u) => u.beneath).map((u) => u.template.name), "The default of the template", "The default of the templates");
+  return [placed, beneath].filter(Boolean).join(" ");
 }
 
 /**
  * What a template or a day stores of a chapter that uses a shared one: only its place (which chapter, when it starts,
  * its hold, when it ends, whether it is on). The rest arrives filled in from the shared chapter and is changed on the Chapters page;
- * sent back, a stale copy of it would be refused. A chapter with no shared chapter is sent whole, as it is.
+ * sent back, a stale copy of it would be refused. A chapter with no shared chapter is sent whole, as it is. `end` is
+ * always sent, null included: the server keeps a stored end when the key is missing (a page from before ends).
  */
 export function placeOf(c: Chapter): Chapter {
-  if (!c.ref) return c;
+  if (!c.ref) return { ...c, end: c.end ?? null };
   return { id: c.id, ref: c.ref, enabled: c.enabled, start: c.start, hold: c.hold ?? null, end: c.end ?? null } as Chapter;
 }
 

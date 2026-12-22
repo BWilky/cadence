@@ -1105,6 +1105,10 @@ button.chip:disabled {
 .tabs.fit {
   display: inline-flex;
 }
+.tabs.wrap .tab {
+  white-space: normal; /* long choices wrap on a phone rather than push the page sideways */
+  text-align: center;
+}
 .tabs.fit .tab {
   flex: 0 1 auto;
 }
@@ -1515,6 +1519,7 @@ label.row.toggle-row {
 }
 .menu-note {
   padding: 2px 12px 6px;
+  white-space: normal; /* a long reason (several templates, a default) wraps inside the menu */
 }
 .menu-item > .swatch {
   margin: 0 2px;
@@ -2219,6 +2224,47 @@ label.row.toggle-row {
   background: repeating-linear-gradient(180deg, color-mix(in srgb, var(--accent) 70%, transparent) 0 4px, transparent 4px 7px);
   pointer-events: none;
 }
+/* a waiting end the track cannot place: a hatched stripe at the block's end, as the hold's mark, in the chapter's colour */
+.track .block .endmark {
+  position: absolute;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  width: 4px;
+  background: repeating-linear-gradient(180deg, color-mix(in srgb, var(--c) 60%, transparent) 0 4px, transparent 4px 7px);
+  pointer-events: none;
+}
+/* the default beneath the day: one grey band under the blocks, its name once where it shows */
+.track .beneath {
+  position: absolute;
+  top: 18px;
+  bottom: 4px;
+  border-radius: 8px;
+  background: var(--soft2);
+  pointer-events: none;
+}
+.track.has-music .beneath {
+  bottom: 14px;
+}
+.track .beneath .now {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-radius: 8px;
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+.track .beneath .lbl {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  padding: 4px 8px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-2);
+}
 .track .block .grip {
   position: absolute;
   left: 0;
@@ -2413,6 +2459,47 @@ label.row.toggle-row {
 .daycol .block .n,
 .daycol .block .t {
   position: relative; /* over the hatched band */
+}
+/* the default beneath the day: one grey band under the blocks, its name once, in the first stretch no block covers */
+.daycol .beneath {
+  position: absolute;
+  left: 5px;
+  right: 5px;
+  border-radius: 10px;
+  background: var(--soft2);
+  pointer-events: none;
+}
+.daycol .beneath .now {
+  position: absolute;
+  left: 0;
+  right: 0;
+  border-radius: 10px;
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+.daycol .beneath .lbl {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--text-2);
+  white-space: nowrap;
+  overflow: hidden;
+}
+.daycol .beneath .lbl .name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.daycol .beneath .tag,
+.track .beneath .tag {
+  font-size: 10px;
+  font-weight: 500;
+  opacity: 0.8;
 }
 /* a hold that can keep a chapter going: a faint hatched tail in its colour over the blocks after it; presses go through */
 .daycol .holdtail {
