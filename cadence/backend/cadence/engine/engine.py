@@ -2415,11 +2415,13 @@ class Engine:
         s: Settings,
         now: datetime,
         asleep: bool | None,
+        chapters: list[ResolvedChapter],
         current: ResolvedChapter | None,
         carried: bool,
         ylast: ResolvedChapter | None,
         carry_over: CarryOver | None,
-    ) -> tuple[ResolvedChapter | None, bool, CarryOver | None]:
+        nxt: ResolvedChapter | None,
+    ) -> tuple[list[ResolvedChapter], ResolvedChapter | None, bool, CarryOver | None, ResolvedChapter | None]:
         """The tick's one step for chapters that end before the next one starts. Entered only when a row of today's, or
         yesterday's last chapter, has an end: a day whose chapters have none never comes here.
 
@@ -2427,34 +2429,50 @@ class Engine:
         is never armed for a chapter no longer running. Once the running chapter's end has come, nothing is current: the
         tick goes on exactly as before a day's first chapter with nothing carried over (nothing is sent, the status is
         idle, the lamp runner is told nothing runs), and a manual hold begun before the end is released as at any chapter
-        change. The chapter the tick carries over from yesterday is judged by yesterday's row. Returns the current
-        chapter, whether it is carried, and the carry-over, which ends when yesterday's last chapter does."""
+        change. The chapter the tick carries over from yesterday is judged by yesterday's row.
+
+        A waiting end that comes on the chapter whose own hold keeps the next one waiting ends that hold too: the day's
+        rows and holds are worked out again on this tick with the end in place, so the chapter kept waiting is current
+        now, starting at the end, and nothing of the ended chapter is chosen or sent.
+
+        Returns today's rows, the current chapter, whether it is carried, the carry-over (which ends when yesterday's
+        last chapter does) and the next chapter."""
         src = add_days(day, -1) if carried else day
         holder_ended = False
         if current is not None and current.end_pending:
             ch = next((c for c in self._chapters_for(src, live=True) if c.id == current.chapter_id), None)
             if ch is not None and self._arm_end(src, current, ch, day, s, now, asleep):
                 holder_ended = bool(self.active_hold and self.active_hold["chapter_id"] == current.chapter_id)
+        if holder_ended:
+            # Its own hold, keeping the next chapter waiting, ends with it (`_hold_release`). The holds were worked out
+            # before the end came: work them out again now, as the tick does, so the chapter kept waiting starts at the end
+            # on this tick and the ended chapter's look is never chosen (`_arm_conditional`'s starts are replayed).
+            yday = add_days(day, -1)
+            _, _, chapters = self._resolve(day, s, with_music=True, live=True)
+            ych_obj = next((c for c in self._chapters_for(yday, live=True) if ylast and c.id == ylast.chapter_id), None)
+            by_id = {c.id: c for c in self._chapters_for(day, live=True)}
+            self.active_hold = self._apply_holds(day, chapters, by_id, now, (ylast, ych_obj, yday) if ylast and ych_obj else None)
+            current, carried = latest_before(chapters, now), False
+            if current is None and ylast is not None and chapters:
+                current, carried = ylast, True
+            nxt = next_after(chapters, now)
+            if nxt is None:
+                nxt = next((r for r in self._resolve(add_days(day, 1), s, live=True)[2] if r.enabled), None)
+            src = yday if carried else day
         if carry_over is not None and ylast is not None and ylast.end is not None:
             yend = datetime.fromisoformat(ylast.end)
             if yend <= midnight(day, self.tz):
                 carry_over = None  # it ended last night: nothing runs on into this day
             elif carry_over.until is None or yend < datetime.fromisoformat(carry_over.until):
                 carry_over = carry_over.model_copy(update={"until": ylast.end})
-        if holder_ended:
-            # Its own hold, keeping the next chapter waiting, ends with it. The holds were worked out before the end came:
-            # the next tick, at once, works them out again and starts the next chapter at the end, with no tick between
-            # in which nothing is current.
-            self.wake()
-            return current, carried, carry_over
         if current is None or current.end is None or datetime.fromisoformat(current.end) > now:
-            return current, carried, carry_over
+            return chapters, current, carried, carry_over, nxt
         if current.end_kind in ("clock", "sun") and self._chapter_on == (src, current.chapter_id):
             self._log("info", "chapter", f"'{current.name}' ended")  # (a waiting end said so when it came)
         since = self.hold.since
         if self.hold.active and self._place is not None and (not since or datetime.fromisoformat(since) < datetime.fromisoformat(current.end)):
             self.release_hold("released at chapter change", "chapter")
-        return None, False, carry_over
+        return chapters, None, False, carry_over, nxt
 
     def _start_cause(self, ch: Chapter, s: Settings) -> str:
         """What started a conditional chapter, for the day journal: the start sensor by name, or motion / asleep."""
@@ -2762,7 +2780,7 @@ class Engine:
                     nxt = r
                     break
         if has_ends(chapters) or (ylast is not None and has_ends([ylast])):
-            current, carried, carry_over = self._chapter_ends(day, s, now, asleep, current, carried, ylast, carry_over)
+            chapters, current, carried, carry_over, nxt = self._chapter_ends(day, s, now, asleep, chapters, current, carried, ylast, carry_over, nxt)
 
         chapter_obj: Chapter | None = None
         if current:

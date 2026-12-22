@@ -199,6 +199,18 @@ Most entries are one of a few mistakes. Check a new feature against each.
   removed, and when the presence path passes `by_hand=True`. (Until the fix wave after the whole-branch review it ran
   on chapters left at the default, and guarded nothing.)
 
+### A waiting end on a chapter whose hold keeps the next one waiting
+- **Scenario:** a chapter has a hold that keeps the next chapter waiting while a sensor is on, and an end that waits
+  (motion going quiet, say), with looks that follow motion. The next chapter is due and held; then motion goes quiet.
+- **Catch:** the holds are worked out before the end is armed. In the first build, the chapter stayed current for that
+  tick and the next tick started the waiting chapter. On that one tick its look was chosen again, and the "quiet" look,
+  which its conditions pick exactly when the end comes, was sent a moment before the next chapter's.
+- **Rule now:** an end ends its own chapter's hold. When a waiting end comes on the chapter whose hold is the active
+  one, the day's rows and holds are worked out again in the same tick with the end in place: the chapter kept waiting is
+  current at once, starting at the end, and nothing of the ended chapter is chosen or sent.
+- **Guarded by:** `tests/test_chapter_ends.py::test_a_waiting_end_on_a_holder_sends_nothing_of_the_ended_chapter`,
+  `::test_a_waiting_end_ends_the_chapters_own_hold_on_the_same_tick`, `::test_an_end_ends_the_chapters_own_hold`.
+
 ### A second change while the first is being judged
 - **Scenario:** lights changed; the hold released within two seconds (Resume); lights changed again inside the
   same two seconds.

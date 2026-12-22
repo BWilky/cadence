@@ -107,10 +107,11 @@ def _late_day(engine) -> None:
     )
 
 
-async def _whole_day(tmp_path, name: str, *, late: bool) -> list:
+async def _whole_day(tmp_path, name: str, *, late: bool) -> list[dict]:
     """Tick every 15 minutes from 00:00 to 03:00 the next morning, with a sensor start, a manual hold, a restart, a sky
-    change, a chapter hold and the building falling asleep on the way. What each tick leaves: the calls it made,
-    `applied`, the status's chapter, next chapter, carry-over and hold, the journal and the saved runtime record."""
+    change, a chapter hold and the building falling asleep on the way. What each tick leaves: the calls it made in order,
+    the Activity lines it wrote, `applied`, the status's chapter, look, next chapter, carry-over, manual hold, chapter hold
+    and timeline, the journal and the saved runtime record."""
     hands.forget_own()
     eng, ha, store = _fresh(tmp_path, name)
     if late:
@@ -135,21 +136,29 @@ async def _whole_day(tmp_path, name: str, *, late: bool) -> list:
             ha.set("binary_sensor.asleep", "on")
         elif hhmm == "22 23:30":
             ha.set("binary_sensor.lounge", "off")
+        said = len(eng.events)
         calls = await _tick(eng, when)
         st = eng.last_status
         out.append(
-            (
-                when.isoformat(),
-                calls,
-                copy.deepcopy(eng.applied),
-                st.chapter,
-                st.next_chapter,
-                st.carry_over.model_dump() if st.carry_over else None,
-                st.hold.model_dump(),
-                [r.model_dump() for r in st.timeline],
-                eng.journal.dump(),
-                store.get(KIND_RUNTIME, "state"),
-            )
+            {
+                "at": when.isoformat(),
+                "calls": calls,
+                "activity": [
+                    (e["entry"]["level"], e["entry"]["kind"], e["entry"]["message"], e["entry"]["detail"])
+                    for e in eng.events[said:]
+                    if e.get("type") == "log"
+                ],
+                "applied": copy.deepcopy(eng.applied),
+                "chapter": st.chapter,
+                "variant": st.variant,
+                "next": st.next_chapter,
+                "carry_over": st.carry_over.model_dump() if st.carry_over else None,
+                "hold": st.hold.model_dump(),
+                "chapter_hold": st.chapter_hold,
+                "timeline": [r.model_dump() for r in st.timeline],
+                "journal": eng.journal.dump(),
+                "saved": store.get(KIND_RUNTIME, "state"),
+            }
         )
         when += timedelta(minutes=15)
     await eng.stop()
@@ -157,6 +166,11 @@ async def _whole_day(tmp_path, name: str, *, late: bool) -> list:
 
 
 async def test_a_template_with_no_ends_runs_a_whole_day_as_before(tmp_path, monkeypatch):
+    """What this proves: for a template whose chapters have no ends, the gate in front of the tick's new step stays
+    closed all day (the step is never entered), and the day runs the same with the step forced off, tick by tick, in
+    everything it sends, says, records and saves. The lines both arms share (the replay of `ended` in `_resolve`, the end
+    branch of `_hold_release`, the watched end sensors, the saved record) are inert there: they are guarded by the
+    existing chapter-hold and conditional-start tests, and by the upgrade comparison against the installed release."""
     entered = []
     step = Engine._chapter_ends
 
@@ -171,10 +185,11 @@ async def test_a_template_with_no_ends_runs_a_whole_day_as_before(tmp_path, monk
             before = await _whole_day(tmp_path, f"off{late}", late=late)
         now = await _whole_day(tmp_path, f"on{late}", late=late)
         assert now == before
-        assert any(calls for _, calls, *_ in now)  # (a day that sent something)
+        assert any(t["calls"] for t in now) and any(t["activity"] for t in now)  # (a day that sent and said something)
         if late:  # (yesterday's last chapter carried into the morning, and today's into the next)
-            assert all(carry for *_, carry, _, _, _, _ in now[:4]) and now[-1][3]["id"] == "late" and now[-1][5]
-        assert all("ended" not in saved for *_, saved in now)  # the record is the one 0.22.0 saved
+            assert all(t["carry_over"] for t in now[:4]) and now[-1]["chapter"]["id"] == "late" and now[-1]["carry_over"]
+            assert any(t["chapter_hold"] for t in now)  # (the evening's hold kept the late chapter waiting)
+        assert all("ended" not in t["saved"] for t in now)  # the record is the one 0.22.0 saved
     assert entered == []  # no chapter has an end: the step is never entered
 
 
@@ -475,7 +490,7 @@ async def test_an_end_ends_the_chapters_own_hold(engine, fake_ha):
     assert [e["why"] for e in _journal(engine, "chapter_hold_released")] == ["hard_end"]
 
 
-async def test_a_waiting_end_ends_the_chapters_own_hold_with_no_gap(engine, fake_ha):
+async def test_a_waiting_end_ends_the_chapters_own_hold_on_the_same_tick(engine, fake_ha):
     _configure(engine, fake_ha)
     fake_ha.set("binary_sensor.lounge", "on")
     fake_ha.set("binary_sensor.door", "on")
@@ -490,13 +505,36 @@ async def test_a_waiting_end_ends_the_chapters_own_hold_with_no_gap(engine, fake
     await _tick(engine, at(22, 30))
     assert _chapter(engine) == "late"
     fake_ha.set("binary_sensor.door", "off")
-    engine._wake.clear()
-    await _tick(engine, at(22, 40))
-    assert _chapter(engine) == "late"  # never nothing in between
-    assert engine.ended == {f"{D}|late": at(22, 40).isoformat()}
-    assert engine._wake.is_set()  # the next tick comes at once
-    assert CLOUDY in await _tick(engine, at(22, 40))
+    assert await _tick(engine, at(22, 40)) == [CLOUDY]  # the chapter kept waiting, on the tick the end came
     assert _chapter(engine) == "wind" and engine.last_status.chapter["start"] == at(22, 40).isoformat()
+    assert engine.ended == {f"{D}|late": at(22, 40).isoformat()}
+    assert engine.last_status.chapter_hold is None
+    assert next(r for r in engine.last_status.timeline if r.chapter_id == "wind").held_by is None
+    assert [e["why"] for e in _journal(engine, "chapter_hold_released")] == ["hard_end"]
+    assert await _tick(engine, at(22, 41)) == []
+
+
+async def test_a_waiting_end_on_a_holder_sends_nothing_of_the_ended_chapter(engine, fake_ha):
+    """A motion end with looks that follow motion: the chapter's quiet look is the one its conditions pick exactly when
+    the end comes. It must not be sent on the way to the chapter the hold kept waiting."""
+    _configure(engine, fake_ha)
+    fake_ha.set("binary_sensor.lounge", "on")
+    fake_ha.set("binary_sensor.hall", "on")
+    hold = ChapterHold(entity_id="binary_sensor.lounge", latest="01:30")
+    motion = [
+        Variant(key="busy", label="Busy", when=VariantCondition(motion=True), scene_ids=["evening_dark"]),
+        Variant(key="quiet", label="Quiet", scene_ids=["day_sunny"]),
+    ]
+    quiet = ChapterStart(kind="motion", earliest="22:00")
+    late = _ch("late", clock("20:00"), hold=hold, end=quiet, variants=motion, motion_entity="binary_sensor.hall", motion_hold_minutes=0)
+    _template(engine, _ch("morning", clock("07:00"), "day_sunny"), late, _ch("wind", clock("22:00"), "day_cloudy"))
+    assert EVENING in await _tick(engine, at(22, 30))
+    assert _chapter(engine) == "late"
+    fake_ha.set("binary_sensor.hall", "off")
+    calls = await _tick(engine, at(22, 40))
+    assert SUNNY not in calls  # the ended chapter's quiet look
+    assert calls == [CLOUDY] and _chapter(engine) == "wind"
+    assert SUNNY not in await _tick(engine, at(22, 41))
 
 
 # ----------------------------------------------------------------------------------------------- elsewhere
@@ -595,3 +633,46 @@ async def test_an_end_keeps_a_hold_before_home_assistant_has_said_where_the_buil
     engine._place = None
     await _tick(engine, at(12, 5))
     assert engine.last_status.chapter is None and engine.hold.active
+
+
+def _second_template(engine, day: Chapter) -> None:
+    """Template `t2`, chosen by hand for today: a chapter `day` of its own, with the look `day_cloudy`."""
+    t2 = Template(id="t2", name="Second", chapters=[day, _ch("evening", clock("18:00"), "evening_dark")])
+    engine.store.put(KIND_TEMPLATE, "t2", t2.model_dump())
+    engine.store.put(KIND_PLAN, D, DayPlan(date=D, template_id="t2").model_dump())
+
+
+async def test_an_end_that_came_does_nothing_to_a_chapter_with_no_end(engine, fake_ha):
+    """A waiting end came on a chapter `day`; the day then moves to another template whose chapter `day` has no end. That
+    one runs: the end remembered for the first is no end of its."""
+    _configure(engine, fake_ha)
+    fake_ha.set("binary_sensor.door", "on")
+    door = ChapterStart(kind="sensor", entity_id="binary_sensor.door", to_state="off")
+    _template(engine, _ch("day", clock("08:00"), end=door), _ch("evening", clock("18:00"), "evening_dark"))
+    await _tick(engine, at(9, 0))
+    fake_ha.set("binary_sensor.door", "off")
+    await _tick(engine, at(10, 0))
+    assert engine.ended == {f"{D}|day": at(10, 0).isoformat()}
+    _second_template(engine, _ch("day", clock("08:00"), "day_cloudy", variants=[Variant(key="t2", label="T2", scene_ids=["day_cloudy"])]))
+    assert CLOUDY in await _tick(engine, at(10, 15))
+    assert _chapter(engine) == "day" and engine.applied["variant_key"] == "t2"
+    row = next(r for r in engine.last_status.timeline if r.chapter_id == "day")
+    assert row.end is None and not row.end_pending
+
+
+async def test_an_end_that_came_stays_through_a_template_change(engine, fake_ha):
+    """The rule: an end that came is the day's, by chapter id, as a start that came is. A chapter with the same id and a
+    waiting end on the template the day moves to stays ended that day, even with its sensor back."""
+    _configure(engine, fake_ha)
+    fake_ha.set("binary_sensor.door", "on")
+    door = ChapterStart(kind="sensor", entity_id="binary_sensor.door", to_state="off")
+    _template(engine, _ch("day", clock("08:00"), end=door), _ch("evening", clock("18:00"), "evening_dark"))
+    await _tick(engine, at(9, 0))
+    fake_ha.set("binary_sensor.door", "off")
+    await _tick(engine, at(10, 0))
+    fake_ha.set("binary_sensor.door", "on")
+    _second_template(engine, _ch("day", clock("08:00"), "day_cloudy", end=door))
+    assert await _tick(engine, at(10, 15)) == []
+    assert engine.last_status.chapter is None
+    row = next(r for r in engine.last_status.timeline if r.chapter_id == "day")
+    assert row.end == at(10, 0).isoformat() and not row.end_pending
