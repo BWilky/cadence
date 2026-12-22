@@ -201,9 +201,10 @@ chapter with "(copy)" added, and opens it: a copy of "Coffee Bar" is named "Coff
 one template gets a chapter that differs from the others. **Delete** asks you to press it again.
 
 **A chapter that is used cannot be deleted.** That means a chapter that a template uses, or that
-a date uses from yesterday onward (a date's own arrangement in the Planner). The menu says which,
-for example "Used by the template Standard day." On the chapter's own page **Delete** is greyed out
-with the reason beside it. To delete a chapter, point its uses at another chapter first, or remove
+a date uses from yesterday onward (a date's own arrangement in the Planner). For a template, the menu
+says which, for example "Used by the template Standard day.", and on the chapter's own page
+**Delete** is greyed out with the reason beside it. The menu does not know about dates: when only a
+date uses the chapter, **Delete** can be pressed, and Cadence then refuses it and names the dates. To delete a chapter, point its uses at another chapter first, or remove
 them.
 
 A chapter's page is the chapter editor (name, colour, fade, note, **Motion & behaviour**, looks, sky
@@ -228,7 +229,8 @@ delete the other one here.
   and music) became one chapter, used by each of those templates.
 - Two different chapters with the same name both stay. The later one is renamed with its template's
   name in brackets, such as "Daytime (Weekend)", or with a number if that is taken too. The
-  **Activity** page says each time this happened.
+  **Activity** page says each time this happened. From then on the new name is what the status
+  sensor (`sensor.cadence_chapter`) and the timeline show while that chapter runs.
 - Dates from two days ago onward, and the chapters they had of their own, were moved the same way.
   Older dates keep the copy they have.
 - Starts, holds and on/off stayed with each template's use, so the chapter that is running is still
@@ -303,7 +305,9 @@ name. The template does not hold the chapters' looks, fades or music: those are 
 - **Pick a block** to open it in the side panel. The panel has **Chapter** (which chapter this use
   is; change it to point the use at another), **Starts**, **Hold** and **On in this template**,
   with a short summary of the chapter's looks, fade and music, **Edit chapter** (to the Chapters
-  page) and how many templates use the chapter. **Remove from template** takes the use out of this
+  page) and how many templates use the chapter. Changing **Chapter** for the use that is running now
+  changes the lights only if the new chapter's look differs, and the new chapter's music does not
+  start until that chapter next starts. **Remove from template** takes the use out of this
   template and leaves the chapter in the list. With nothing picked the panel says "Pick a chapter on
   the day, or add one."
 - **Drag a block's top edge** to move a start that is a clock time. Other kinds of start (sun,

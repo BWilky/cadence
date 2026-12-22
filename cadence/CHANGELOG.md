@@ -34,6 +34,9 @@
   moved the same way; older dates keep the copy they have. Look through the Chapters page afterwards:
   where two chapters are near-duplicates, point the uses at one and delete the other. The Activity
   page says what was renamed.
+- **A renamed chapter shows its new name everywhere.** Where the upgrade renamed a chapter, that
+  name (such as "Daytime (2)") is what `sensor.cadence_chapter` and the timeline show from then on.
+  Check any automation or dashboard that matches a chapter by its name.
 - **The upgrade is one way.** Version 0.19 cannot read templates saved by 0.20, so going back needs a
   backup taken before the update. Take one first.
 - **Reload any open page after the update.** A page left open from before cannot change a shared
