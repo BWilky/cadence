@@ -80,6 +80,8 @@ from .suntimes import Sun
 
 log = logging.getLogger(__name__)
 
+UNREAD_LUTRON = ("scene.", "switch.", "button.")  # what `_lutron` counts as the Lutron system's before the registries are read
+
 KIND_SETTINGS = "settings"
 KIND_SCENE = "scene"
 KIND_TEMPLATE = "template"
@@ -739,6 +741,7 @@ class Engine:
         self.exec.forget_lutron_fades()
         if up:
             self.hands.connected()  # what Home Assistant did while Cadence was away is not known
+            self._registry, self._devices = None, {}  # not read since this connection: `_lutron` leans the safe way
             self._load_registries_soon()
             try:
                 self.lamps.resume()  # a lamp fade saved before a restart, or under way across a reconnect, carries on
@@ -801,8 +804,8 @@ class Engine:
                 self._log(
                     "warning",
                     "system",
-                    f"Home Assistant's lists of devices and areas could not be read ({why}): a change made through Home Assistant "
-                    "to a whole area, or a keypad scene pressed from a tablet, may be taken for one made at a wall control",
+                    f"Home Assistant's device lists could not be read ({why}): any scene, switch or button pressed through Home "
+                    "Assistant will count as the cause of a light change",
                     {"error": why},
                 )
             self._registry_failed = True
@@ -810,8 +813,12 @@ class Engine:
         self._registry, self._devices, self._registry_failed = registry, areas, False
 
     def _lutron(self, entity_id: str) -> bool:
-        """Whether an entity is the Lutron system's (its integration's name has "lutron" in it)."""
-        entry = (self._registry or {}).get(entity_id)
+        """Whether an entity is the Lutron system's (its integration's name has "lutron" in it). While the registries
+        have not been read since the connection, any scene, switch or button counts: a tablet's press of a keypad scene
+        must never be taken for a wall control, so when unsure a change leans towards "through Home Assistant"."""
+        if self._registry is None:
+            return entity_id.startswith(UNREAD_LUTRON)
+        entry = self._registry.get(entity_id)
         return bool(entry) and "lutron" in str(entry.get("platform") or "").lower()
 
     def _expand_target(self, target: dict) -> set[str]:

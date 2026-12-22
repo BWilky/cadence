@@ -457,7 +457,7 @@ async def test_registries_that_cannot_be_read(engine, fake_ha):
             await asyncio.sleep(0)
     assert not engine._lutron(HALL)
     assert engine._expand_target({"entity_id": [HALL], "area_id": "hall"}) == {HALL}
-    said = [e for e in engine.events if e.get("type") == "log" and "lists of devices" in e["entry"]["message"]]
+    said = [e for e in engine.events if e.get("type") == "log" and "device lists" in e["entry"]["message"]]
     assert len(said) == 1
     # Read again at the next connection, where it works.
     del fake_ha.command
@@ -467,3 +467,61 @@ async def test_registries_that_cannot_be_read(engine, fake_ha):
         await asyncio.sleep(0)
     assert engine._lutron(HALL)
     assert engine._expand_target({"area_id": "hall"}) == {HALL}
+
+
+async def _scene_pressed_then_lights_change(engine, fake_ha) -> HandChange:
+    """Someone's `scene.turn_on` through Home Assistant, then 2 seconds later the look's light goes off with a context
+    no call made (the Lutron side changed it)."""
+    clock = Clock(1000.0)
+    engine.hands.clock = clock
+    engine.hands.connected()
+    fake_ha.set(HALL, "on", brightness=200)
+    clock.t = 1100.0
+    await _hear(fake_ha, call("scene", "turn_on", "tab1", entity_id="scene.reading_nook"))
+    clock.t = 1102.0
+    await fake_ha.fire(HALL, "off")
+    return engine.hands.judge([HALL], 1102.0, pressed=None, lutron=engine._lutron, expand=engine._expand_target, user_name=engine._user_name)
+
+
+async def test_unread_registries_lean_through_home_assistant(engine, fake_ha):
+    async def refused(msg_type, **kwargs):
+        raise RuntimeError("unauthorized")
+
+    fake_ha.command = refused
+    engine._on_connection(True)
+    for _ in range(5):
+        await asyncio.sleep(0)
+    # Any scene, switch or button counts as the Lutron system's; nothing else does.
+    assert engine._lutron("scene.reading_nook") and engine._lutron("switch.fan") and engine._lutron("button.doorbell")
+    assert not engine._lutron(HALL) and not engine._lutron("media_player.x")
+    got = await _scene_pressed_then_lights_change(engine, fake_ha)
+    assert (got.source, got.known, got.lights) == ("home_assistant", True, [(HALL, "off")])
+    assert got.through_ha
+    said = [e["entry"]["message"] for e in engine.events if e.get("type") == "log" and "device lists" in e["entry"]["message"]]
+    assert said == [
+        "Home Assistant's device lists could not be read (unauthorized): any scene, switch or button pressed through Home "
+        "Assistant will count as the cause of a light change"
+    ]
+
+
+async def test_not_yet_read_registries_lean_the_same_way(engine, fake_ha):
+    # Connected, the lists not read yet (the read has not run): the same leaning.
+    engine._registry = {"scene.reading_nook": {"entity_id": "scene.reading_nook", "platform": "homeassistant"}}
+    engine._on_connection(True)  # a reconnect: what was read before no longer counts until read again
+    assert engine._lutron("scene.reading_nook")
+    for _ in range(5):
+        await asyncio.sleep(0)
+    assert not engine._lutron("scene.reading_nook")  # read now: FakeHA registers nothing
+
+
+async def test_read_registries_a_scene_not_lutrons_is_a_wall_control(engine, fake_ha):
+    fake_ha.registry_entities = [
+        {"entity_id": "scene.reading_nook", "platform": "homeassistant", "area_id": None, "device_id": None, "labels": []},
+        {"entity_id": HALL, "platform": "lutron", "area_id": None, "device_id": None, "labels": []},
+    ]
+    engine._on_connection(True)
+    for _ in range(5):
+        await asyncio.sleep(0)
+    assert not engine._lutron("scene.reading_nook") and engine._lutron(HALL)
+    got = await _scene_pressed_then_lights_change(engine, fake_ha)
+    assert (got.source, got.known, got.lights) == ("wall", True, [(HALL, "off")])
