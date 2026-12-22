@@ -5,12 +5,12 @@ export function byName<T extends { name: string }>(items: T[]): T[] {
   return [...items].sort((a, b) => a.name.localeCompare(b.name));
 }
 
-/** An id ("ch_" and a time) that none of `current` has: for a new shared chapter, or a new use in a template. The same
- * `from` and list give the same id. */
-export function freshId(current: { id: string }[], from = Date.now()): string {
+/** An id (`prefix` and a time) that none of `current` has: for a new shared chapter, or a new use in a template ("ch_"),
+ * or in a day's own arrangement (the Planner's "own_"). The same `from`, prefix and list give the same id. */
+export function freshId(current: { id: string }[], from = Date.now(), prefix = "ch_"): string {
   let n = from;
-  while (current.some((c) => c.id === "ch_" + n.toString(36))) n += 1;
-  return "ch_" + n.toString(36);
+  while (current.some((c) => c.id === prefix + n.toString(36))) n += 1;
+  return prefix + n.toString(36);
 }
 
 /** A new shared chapter: one empty look, a 20 minute fade, no music. */

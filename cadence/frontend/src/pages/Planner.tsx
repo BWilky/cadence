@@ -1,7 +1,7 @@
 import { mdiAccountGroupOutline, mdiCalendar, mdiCalendarMonthOutline, mdiChevronLeft, mdiChevronRight, mdiClose, mdiLoading, mdiPlus } from "@mdi/js";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { addDays, api, describeStart, fmtTime, hhmm, minutesOfDay, planApi, todayISO, type useLive } from "../api";
-import { withPlaces } from "../chapterUse";
+import { addDays, api, describeStart, fmtTime, hhmm, minutesOfDay, navigate, planApi, todayISO, type useLive } from "../api";
+import { byName, freshId, useOf, withPlaces } from "../chapterUse";
 import { ContextMenu, type MenuItem, type MenuState } from "../components/ContextMenu";
 import { DayColumn } from "../components/DayColumn";
 import { AUTOMATIC, DayTemplateList, SwitchTodayDialog } from "../components/DayTemplate";
@@ -10,7 +10,8 @@ import { PlaceEditor } from "../components/PlaceEditor";
 import { useSensorGroups } from "../components/SensorRef";
 import { WindowsEditor, defaultStart } from "../components/StartEditor";
 import type { TrackContext } from "../components/Track";
-import { Btn, Chip, COLORS, Confirm, Disclosure, doubleTapHandlers, Field, Fold, Icon, IconBtn, Loading, Page, Row, Section, Segmented, Toggle, toast } from "../components/ui";
+import { Btn, Chip, Confirm, Disclosure, doubleTapHandlers, DropMenu, Field, Fold, Icon, IconBtn, Loading, Page, Row, Section, Segmented, Toggle, toast } from "../components/ui";
+import type { DropItem } from "../components/ui";
 import type { Chapter, ChapterDef, DayPlan, DayView, ResolvedChapter, Settings, Template, TemplateOutlook } from "../types";
 
 const HOUR_H_DEFAULT = 96; // px per hour: a quarter hour is a 24px row, one readable line
@@ -99,9 +100,10 @@ export function Planner({ live }: { live: ReturnType<typeof useLive> }) {
     return () => el.removeEventListener("wheel", wheel);
   }, []);
 
-  // The templates, which is the default, and the shared chapters; loaded again after every change made in a day's pane,
-  // so a template deleted or made the default elsewhere shows as such once a pick has been refused, and a chapter a
-  // save has just added to the list can be picked.
+  // The templates, which is the default, and the shared chapters (a day adds and swaps only these); loaded again after
+  // every change made in a day's pane, so a template deleted or made the default elsewhere shows as such once a pick has
+  // been refused, and a chapter a save has just added to the list (from a day kept from before chapters were shared)
+  // can be picked.
   const loadTemplates = useCallback(
     () =>
       Promise.all([
@@ -169,7 +171,8 @@ export function Planner({ live }: { live: ReturnType<typeof useLive> }) {
         toast((e as Error).message, true);
       } finally {
         // Also after a failure: a dragged chapter is drawn where it was dropped until the day refreshes. The chapters
-        // too: a chapter added here is made a shared one by the save, and the day's pane must find it in the list.
+        // too: a day kept from before chapters were shared has its chapters made shared ones by the save, and the
+        // day's pane must find them in the list.
         await Promise.all([refreshDay(d.date), loadTemplates()]).catch(() => undefined);
       }
     },
@@ -198,6 +201,19 @@ export function Planner({ live }: { live: ReturnType<typeof useLive> }) {
     const isToday = d.date === today;
     const c = ctx.chapter;
     const items: MenuItem[] = [];
+    // "Add chapter here": a use of one of the shared chapters from `at`. Greyed out until the list has loaded; with an
+    // empty list it says so and links to the Chapters page.
+    const addHere: MenuItem = !chapters
+      ? { label: "Add chapter here", hint: at, disabled: true }
+      : {
+          label: "Add chapter here",
+          children: chapters.length
+            ? byName(chapters).map((def) => ({ label: def.name, onClick: () => editOwn(d, (p) => ({ ...p, chapters: [...(p.chapters ?? []), useAt(def, p.chapters ?? [], at)] }), `Added ${def.name} at ${at}`) }))
+            : [
+                { label: "No chapters yet", disabled: true },
+                { label: "Chapters…", onClick: () => navigate("chapters") },
+              ],
+        };
     if (c) {
       const ov = d.plan?.chapter_overrides.find((o) => o.chapter_id === c.chapter_id);
       items.push({ label: c.name, title: true });
@@ -217,14 +233,15 @@ export function Planner({ live }: { live: ReturnType<typeof useLive> }) {
           ],
         });
       items.push({ label: `Move start to ${at}`, hint: at, onClick: () => setChapterStart(d, c, at) });
-      items.push({ label: "Duplicate here", hint: at, onClick: () => editOwn(d, (p) => ({ ...p, chapters: [...(p.chapters ?? []), dupChapter(p, c, at)] }), `Copied ${c.name} to ${at}`) });
-      items.push({ label: "Add new chapter here", hint: at, onClick: () => editOwn(d, (p) => ({ ...p, chapters: [...(p.chapters ?? []), newChapter(at, p)] }), `Added a chapter at ${at}`) });
+      // A chapter kept from before chapters were shared has none to use again: it gets one when the day is next saved.
+      if (c.ref) items.push({ label: "Duplicate here", hint: at, onClick: () => editOwn(d, (p) => ({ ...p, chapters: [...(p.chapters ?? []), dupPlace(p, c, at)] }), `Copied ${c.name} to ${at}`) });
+      items.push(addHere);
       if (isToday) items.push({ label: "Apply now", onClick: () => api.post("api/engine/apply", { chapter_id: c.chapter_id }).then(() => toast(`Applied ${c.name}`), (e) => toast(e.message, true)) });
       items.push({ divider: true, label: "" });
       items.push({ label: "Remove from this day", danger: true, onClick: () => editOwn(d, (p) => ({ ...p, chapters: (p.chapters ?? []).filter((x) => x.id !== c.chapter_id), chapter_overrides: p.chapter_overrides.filter((o) => o.chapter_id !== c.chapter_id) }), `Removed ${c.name}`) });
     } else {
       items.push({ label: `${fmtDay(d.date)} · ${at}`, title: true });
-      items.push({ label: "Add chapter here", hint: at, onClick: () => editOwn(d, (p) => ({ ...p, chapters: [...(p.chapters ?? []), newChapter(at, p)] }), `Added a chapter at ${at}`) });
+      items.push(addHere);
       items.push({ label: "Open day…", onClick: () => setOpen(d.date) });
       items.push({ divider: true, label: "" });
       items.push({
@@ -563,29 +580,29 @@ function setVariant(p: DayPlan, cid: string, key: string | null): DayPlan {
   return { ...p, chapter_overrides: key ? [...rest, { chapter_id: cid, variant_key: key }] : rest };
 }
 
-function newChapter(at: string, p: DayPlan): Chapter {
-  const n = p.chapters?.length ?? 0;
+/** A look forced for the day's chapter `cid` taken off the plan; a moved start or on/off in the same entry stays. Used
+ * when the chapter is swapped for another, whose looks have other keys. */
+function withoutForcedLook(p: DayPlan, cid: string): DayPlan {
   return {
-    id: "own_" + Date.now().toString(36),
-    name: "New chapter",
-    note: "",
-    color: COLORS[n % COLORS.length],
-    enabled: true,
-    start: { ...defaultStart("clock"), time: at },
-    fade_minutes: 20,
-    variants: [{ key: "default", label: "Default", when: {}, scene_ids: [], note: "" }],
-    motion_entity: null,
-    motion_hold_minutes: 5,
-    reevaluate: true,
-    music: null,
-    pace: null,
+    ...p,
+    chapter_overrides: p.chapter_overrides.flatMap((o) => (o.chapter_id !== cid || !o.variant_key ? [o] : o.start != null || o.enabled != null ? [{ ...o, variant_key: null }] : [])),
   };
 }
 
-function dupChapter(p: DayPlan, c: ResolvedChapter, at: string): Chapter {
-  const src = (p.chapters ?? []).find((x) => x.id === c.chapter_id);
-  const base: Chapter = src ? { ...src, variants: src.variants.map((v) => ({ ...v })) } : { ...newChapter(at, p), name: c.name, color: c.color ?? null, variants: c.variants.map((v) => ({ ...v })), fade_minutes: c.fade_minutes, note: c.note };
-  return { ...base, id: "own_" + Date.now().toString(36), name: base.name + " (copy)", start: { ...defaultStart("clock"), time: at } };
+const ADD_AT = "12:00"; // the start a chapter added from the pane's button gets
+
+/** A use of the shared chapter `def` on a day, on, from the clock time `at`, with an id none of `current` has. The
+ * chapter's own fields come along so the pane shows it before the save; only the place is sent (`withPlaces`). */
+function useAt(def: ChapterDef, current: Chapter[], at: string): Chapter {
+  return { ...useOf(def), id: freshId(current, Date.now(), "own_"), enabled: true, start: { ...defaultStart("clock"), time: at } };
+}
+
+/** "Duplicate here": another use of the chapter the day's `c` uses, from `at`, holding what that use holds (on/off and
+ * hold) under a new id. Only for a chapter that uses a shared one (`c.ref`); the result is sent as its place only. */
+function dupPlace(p: DayPlan, c: ResolvedChapter, at: string): Chapter {
+  const own = p.chapters ?? [];
+  const src = own.find((x) => x.id === c.chapter_id);
+  return { ...src, id: freshId(own, Date.now(), "own_"), ref: c.ref, enabled: src?.enabled ?? true, start: { ...defaultStart("clock"), time: at }, hold: src?.hold ?? null } as Chapter;
 }
 
 /** Music and fade details for one resolved chapter, shown only in the pane (the grid stays clean). */
@@ -704,6 +721,18 @@ function DayPane(props: { view: DayView; templates: Template[]; defaultId: strin
   const vk = (cid: string) => plan.chapter_overrides.find((o) => o.chapter_id === cid)?.variant_key ?? null;
   const resolved = (cid: string) => view.chapters.find((c) => c.chapter_id === cid);
   const own = plan.chapters;
+  // "+ Chapter": a use of one of the shared chapters from 12:00, opened at once; as the template editor's "Add chapter".
+  const addOwn = (def: ChapterDef) => {
+    const ch = useAt(def, own ?? [], ADD_AT);
+    setPlan({ ...plan, chapters: [...(own ?? []), ch] });
+    setOpenCh(ch.id);
+  };
+  const addItems: DropItem[] = props.chapters?.length
+    ? byName(props.chapters).map((def) => ({ label: def.name, swatch: def.color ?? null, onClick: () => addOwn(def) }))
+    : [
+        { label: "No chapters yet", onClick: () => undefined, disabled: true },
+        { label: "Chapters…", onClick: () => navigate("chapters") },
+      ];
   const tmpl = props.templates.find((t) => t.id === view.template_id);
   const vacant = view.occupied === false;
   const dt = new Date(view.date + "T12:00:00");
@@ -886,7 +915,17 @@ function DayPane(props: { view: DayView; templates: Template[]; defaultId: strin
                           ))}
                         </div>
                       ) : null}
-                      {props.chapters ? <PlaceEditor chapter={c} chapters={props.chapters} onChange={(patch) => setPlan({ ...plan, chapters: own.map((x) => (x.id === c.id ? { ...x, ...patch } : x)) })} /> : <Loading />}
+                      {props.chapters ? (
+                        <PlaceEditor
+                          where="day"
+                          chapter={c}
+                          chapters={props.chapters}
+                          // Another chapter picked: a look forced for this one has a key the new chapter's looks do not.
+                          onChange={(patch) => setPlan({ ...(patch.ref && patch.ref !== c.ref ? withoutForcedLook(plan, c.id) : plan), chapters: own.map((x) => (x.id === c.id ? { ...x, ...patch } : x)) })}
+                        />
+                      ) : (
+                        <Loading />
+                      )}
                     </Fold>
                   );
                 })
@@ -900,18 +939,14 @@ function DayPane(props: { view: DayView; templates: Template[]; defaultId: strin
                   );
                 })}
             {own ? (
-              <button
-                type="button"
-                className="add-tile"
-                onClick={() => {
-                  const ch = newChapter("12:00", plan);
-                  setPlan({ ...plan, chapters: [...own, ch] });
-                  setOpenCh(ch.id);
-                }}
-              >
-                <Icon path={mdiPlus} />
-                Chapter
-              </button>
+              <DropMenu items={addItems} width={260}>
+                {({ toggle }) => (
+                  <button type="button" className="add-tile w-full" onClick={toggle} disabled={!props.chapters}>
+                    <Icon path={mdiPlus} />
+                    Chapter
+                  </button>
+                )}
+              </DropMenu>
             ) : tmpl ? (
               <p className="help">Following the template. Press Customise to give this day its own chapters, or double-click the day on the grid to show its chapters, then drag or right-click one.</p>
             ) : !view.template_id ? (

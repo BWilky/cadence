@@ -17,9 +17,10 @@ export function chapterSummary(c: { variants: unknown[]; fade_minutes: number; m
  * A chapter written out in full (no shared chapter yet) shows no choice of chapter and no link; one whose shared
  * chapter is gone shows "(missing chapter)" in the choice, so another can be picked, and no link.
  * `chapters` must be the loaded list: before it loads every chapter would read as missing. `aside` follows the link
- * on its line (the template editor says there how many templates use the chapter).
+ * on its line (the template editor says there how many templates use the chapter). `where` says whose use it is, for
+ * the on/off switch's words: a template's (the default) or a day's in the Planner.
  */
-export function PlaceEditor({ chapter: c, chapters, onChange, aside }: { chapter: Chapter; chapters: ChapterDef[]; onChange: (p: Partial<Chapter>) => void; aside?: React.ReactNode }) {
+export function PlaceEditor({ chapter: c, chapters, onChange, aside, where = "template" }: { chapter: Chapter; chapters: ChapterDef[]; onChange: (p: Partial<Chapter>) => void; aside?: React.ReactNode; where?: "template" | "day" }) {
   const choices = byName(chapters);
   const found = c.ref && choices.some((d) => d.id === c.ref) ? c.ref : null; // the shared chapter used, while it exists
   const pick = (id: string) => {
@@ -62,7 +63,7 @@ export function PlaceEditor({ chapter: c, chapters, onChange, aside }: { chapter
           ) : null}
         </div>
       </Field>
-      <Toggle icon={mdiPower} tone={c.enabled ? "ok" : undefined} color="ok" checked={c.enabled} onChange={(v) => onChange({ enabled: v })} label="On in this template" help="Off: the chapter stays in the template but does not run." />
+      <Toggle icon={mdiPower} tone={c.enabled ? "ok" : undefined} color="ok" checked={c.enabled} onChange={(v) => onChange({ enabled: v })} label={where === "day" ? "On this day" : "On in this template"} help={where === "day" ? "Off: the chapter stays on this day's list but does not run." : "Off: the chapter stays in the template but does not run."} />
       <div className="inline-text">
         <span>{chapterSummary(c)}</span>
         {found ? (
