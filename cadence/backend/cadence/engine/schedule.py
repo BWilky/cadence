@@ -64,6 +64,30 @@ def resolve_start(start: ChapterStart, day: date, tz: ZoneInfo, sun: Sun | None)
     return None, nominal
 
 
+def _day_after(t: datetime, floor: datetime) -> datetime:
+    return t + timedelta(days=1) if t <= floor else t
+
+
+def resolve_end(
+    end: ChapterStart, day: date, floor: datetime, tz: ZoneInfo, sun: Sun | None
+) -> tuple[datetime | None, datetime | None]:
+    """Return (concrete end or None if it waits, the hard latest of a waiting end).
+
+    An end at or before `floor` (the chapter's start, or its nominal time while the start is unknown) is the next day's."""
+    if end.kind in ("clock", "sun"):
+        t, _ = resolve_start(end, day, tz, sun)
+        if t is not None and t <= floor:
+            t, _ = resolve_start(end, day + timedelta(days=1), tz, sun)
+        return t, None
+    earliest = _day_after(at(day, end.earliest, tz), floor) if end.earliest else None
+    latest = None
+    if end.latest:
+        latest = _day_after(at(day, end.latest, tz), floor)
+        if earliest is not None and latest <= earliest:
+            latest += timedelta(days=1)
+    return None, latest
+
+
 def resolve_day(
     day: date,
     template: Template | None,
@@ -91,6 +115,9 @@ def resolve_day(
             latest = at(day, ch.start.latest, tz)
             if latest <= nominal:
                 latest += timedelta(days=1)  # "latest 01:00" after "earliest 21:00" means the next morning
+        end_at, end_latest = None, None
+        if ch.end is not None:
+            end_at, end_latest = resolve_end(ch.end, day, start or nominal, tz, sun)
         out.append(
             ResolvedChapter(
                 chapter_id=ch.id,
@@ -99,6 +126,10 @@ def resolve_day(
                 kind=ch.start.kind,
                 start=start.isoformat() if start else None,
                 nominal=nominal.isoformat(),
+                end=end_at.isoformat() if end_at else None,
+                end_pending=ch.end is not None and ch.end.kind not in ("clock", "sun"),
+                end_latest=end_latest.isoformat() if end_latest else None,
+                end_kind=ch.end.kind if ch.end is not None else None,
                 pending_condition=start is None,
                 latest=latest.isoformat() if latest else None,
                 fade_minutes=ch.fade_minutes,
@@ -173,6 +204,29 @@ def next_after(chapters: list[ResolvedChapter], now: datetime) -> ResolvedChapte
         if ref > now:
             return r
     return None
+
+
+def covering(chapters: list[ResolvedChapter], now: datetime) -> ResolvedChapter | None:
+    """The chapter running at `now`: the latest one started, unless it has ended (an ended row never hands back to an earlier one)."""
+    cur = latest_before(chapters, now)
+    if cur is not None and cur.end is not None and datetime.fromisoformat(cur.end) <= now:
+        return None
+    return cur
+
+
+def has_ends(chapters: list[ResolvedChapter]) -> bool:
+    return any(r.enabled and (r.end is not None or r.end_pending) for r in chapters)
+
+
+def next_change(chapters: list[ResolvedChapter], now: datetime) -> tuple[str, str | None] | None:
+    """("end", iso) when the covering chapter's fixed end comes before the next start; otherwise None (use `next_after`)."""
+    cur = covering(chapters, now)
+    if cur is None or cur.end is None:
+        return None
+    nxt = next_after(chapters, now)
+    if nxt is not None and datetime.fromisoformat(nxt.start or nxt.nominal) <= datetime.fromisoformat(cur.end):
+        return None
+    return ("end", cur.end)
 
 
 def midnight(day: date, tz: ZoneInfo) -> datetime:

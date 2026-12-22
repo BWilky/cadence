@@ -1,7 +1,16 @@
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
-from cadence.engine.schedule import auto_windows_for, latest_before, next_after, resolve_day, window_active
+from cadence.engine.schedule import (
+    auto_windows_for,
+    covering,
+    has_ends,
+    latest_before,
+    next_after,
+    next_change,
+    resolve_day,
+    window_active,
+)
 from cadence.engine.suntimes import Sun
 from cadence.models import Chapter, ChapterOverride, ChapterStart, DayPlan, Settings, Template, TimeWindow, Variant, WeeklySchedule
 
@@ -98,3 +107,117 @@ def test_conditional_chapters_resolve_their_hard_start():
     assert res["f"].latest is None
     # A clock or sun chapter has a start, not a deadline (b's `latest` is only its no-sun fallback).
     assert res["a"].latest is None and res["b"].latest is None
+
+
+def _one(start: ChapterStart, end: ChapterStart | None, cid: str = "x") -> Template:
+    return Template(id="t", name="t", chapters=[Chapter(id=cid, name=cid, start=start, end=end)])
+
+
+def _row(template: Template, cid: str = "x"):
+    return next(r for r in resolve_day(DAY, template, None, Settings(), TZ, SUN) if r.chapter_id == cid)
+
+
+def test_a_clock_end_after_the_start_is_the_same_day():
+    r = _row(_one(ChapterStart(kind="clock", time="18:30"), ChapterStart(kind="clock", time="22:00")))
+    assert r.end == "2026-09-22T22:00:00-07:00"
+    assert (r.end_kind, r.end_pending, r.end_latest) == ("clock", False, None)
+
+
+def test_a_clock_end_at_or_before_the_start_is_the_next_day():
+    r = _row(_one(ChapterStart(kind="clock", time="23:30"), ChapterStart(kind="clock", time="02:00")))
+    assert r.end == "2026-09-23T02:00:00-07:00"
+    same = _row(_one(ChapterStart(kind="clock", time="23:30"), ChapterStart(kind="clock", time="23:30")))
+    assert same.end == "2026-09-23T23:30:00-07:00"
+
+
+def test_a_sunrise_end_on_an_evening_chapter_is_tomorrows_sunrise():
+    r = _row(_one(ChapterStart(kind="clock", time="18:30"), ChapterStart(kind="sun", sun_event="sunrise")))
+    tomorrow = SUN.resolve(date(2026, 9, 23), "sunrise", None, "setting", 0)
+    assert datetime.fromisoformat(r.end) == tomorrow
+    assert datetime.fromisoformat(r.end) > datetime(2026, 9, 23, 0, 0, tzinfo=TZ)
+    # a sunset end on the same chapter is tonight's, after the start
+    s = _row(_one(ChapterStart(kind="clock", time="12:00"), ChapterStart(kind="sun", sun_event="sunset")))
+    assert datetime.fromisoformat(s.end) == SUN.event(DAY, "sunset")
+
+
+def test_a_waiting_end_is_pending_with_its_latest():
+    r = _row(_one(ChapterStart(kind="clock", time="18:30"), ChapterStart(kind="asleep", earliest="21:00", latest="01:00")))
+    assert r.end is None and r.end_pending and r.end_kind == "asleep"
+    assert r.end_latest == "2026-09-23T01:00:00-07:00"
+    # earliest at or before the start is the next day's too, and latest stays after it
+    w = _row(_one(ChapterStart(kind="clock", time="18:30"), ChapterStart(kind="motion", earliest="06:00", latest="07:00")))
+    assert w.end_latest == "2026-09-23T07:00:00-07:00"
+    # no latest: it waits as long as it takes
+    n = _row(_one(ChapterStart(kind="clock", time="18:30"), ChapterStart(kind="sensor", entity_id="binary_sensor.x", earliest="20:00")))
+    assert n.end_pending and n.end is None and n.end_latest is None and n.end_kind == "sensor"
+
+
+def test_a_waiting_start_has_its_end_worked_out_against_its_nominal_time():
+    r = _row(_one(ChapterStart(kind="asleep", earliest="21:00", latest="01:00"), ChapterStart(kind="clock", time="20:00")))
+    assert r.start is None and r.end == "2026-09-23T20:00:00-07:00"
+
+
+def test_a_row_with_no_end_resolves_as_before():
+    res = resolve_day(DAY, tmpl(), None, Settings(), TZ, SUN)
+    for r in res:
+        assert (r.end, r.end_pending, r.end_latest, r.end_kind) == (None, False, None, None)
+    assert not has_ends(res)
+    for hour in range(0, 24, 2):
+        now = datetime(2026, 9, 22, hour, 15, tzinfo=TZ)
+        assert covering(res, now) is latest_before(res, now)
+        assert next_change(res, now) is None
+
+
+def _ending() -> list:
+    t = Template(
+        id="t",
+        name="t",
+        chapters=[
+            Chapter(id="a", name="A", start=ChapterStart(kind="clock", time="08:00")),
+            Chapter(id="b", name="B", start=ChapterStart(kind="clock", time="12:00"), end=ChapterStart(kind="clock", time="14:00")),
+            Chapter(id="c", name="C", start=ChapterStart(kind="clock", time="18:00")),
+        ],
+    )
+    return resolve_day(DAY, t, None, Settings(), TZ, SUN)
+
+
+def test_covering_is_none_once_the_row_has_ended():
+    res = _ending()
+    assert has_ends(res)
+    assert covering(res, datetime(2026, 9, 22, 13, 59, tzinfo=TZ)).chapter_id == "b"
+    assert covering(res, datetime(2026, 9, 22, 14, 0, tzinfo=TZ)) is None
+    assert covering(res, datetime(2026, 9, 22, 16, 0, tzinfo=TZ)) is None  # "a" does not come back
+    assert covering(res, datetime(2026, 9, 22, 10, 0, tzinfo=TZ)).chapter_id == "a"
+
+
+def test_covering_is_the_next_row_once_it_starts():
+    res = _ending()
+    assert covering(res, datetime(2026, 9, 22, 18, 0, tzinfo=TZ)).chapter_id == "c"
+    # a start beats an end: b's end after c's start does not hide c
+    t = Template(
+        id="t",
+        name="t",
+        chapters=[
+            Chapter(id="b", name="B", start=ChapterStart(kind="clock", time="12:00"), end=ChapterStart(kind="clock", time="20:00")),
+            Chapter(id="c", name="C", start=ChapterStart(kind="clock", time="18:00")),
+        ],
+    )
+    over = resolve_day(DAY, t, None, Settings(), TZ, SUN)
+    assert covering(over, datetime(2026, 9, 22, 19, 0, tzinfo=TZ)).chapter_id == "c"
+
+
+def test_next_change_names_the_end_only_when_it_comes_first():
+    res = _ending()
+    assert next_change(res, datetime(2026, 9, 22, 13, 0, tzinfo=TZ)) == ("end", "2026-09-22T14:00:00-07:00")
+    assert next_change(res, datetime(2026, 9, 22, 10, 0, tzinfo=TZ)) is None  # "a" has no end
+    assert next_change(res, datetime(2026, 9, 22, 15, 0, tzinfo=TZ)) is None  # nothing covers
+    t = Template(
+        id="t",
+        name="t",
+        chapters=[
+            Chapter(id="b", name="B", start=ChapterStart(kind="clock", time="12:00"), end=ChapterStart(kind="clock", time="20:00")),
+            Chapter(id="c", name="C", start=ChapterStart(kind="clock", time="18:00")),
+        ],
+    )
+    later = resolve_day(DAY, t, None, Settings(), TZ, SUN)
+    assert next_change(later, datetime(2026, 9, 22, 13, 0, tzinfo=TZ)) is None  # c starts first
