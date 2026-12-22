@@ -9,7 +9,7 @@ from datetime import datetime, timedelta
 
 import pytest
 
-from cadence.engine import hands, lamp_runner
+from cadence.engine import lamp_runner
 from cadence.engine.engine import KIND_RUNTIME, KIND_TEMPLATE
 from cadence.engine.site import Site
 from cadence.migrate import migrate_hold_length
@@ -133,46 +133,13 @@ async def test_when_the_minutes_are_up_the_look_fades_back(engine, fake_ha, sett
 
 async def test_a_timed_hold_still_ends_at_the_next_chapter(engine, fake_ha):
     await _lit_and_held(engine, fake_ha, 600)  # longer than the chapter has left
-    assert not engine.hold.timed  # so it is an ordinary hold, which the next chapter ends
+    assert engine.hold.timed
     _freeze(engine, datetime(2026, 9, 22, 11, 46, tzinfo=TZ))  # Daytime Meal
     await engine.tick()
     assert not engine.hold.active
     assert _logged(engine, "Manual hold released at chapter change")
     assert not _logged(engine, "Hold over")
     assert engine.applied["chapter_id"] == "meal_lunch"
-
-
-LUNCH = datetime(2026, 9, 22, 11, 45, tzinfo=TZ)  # the chapter after Daytime
-
-
-async def _said(engine, fake_ha, minutes: float, monkeypatch) -> None:
-    """`_lit_and_held`, and the change judged and said in Activity."""
-    monkeypatch.setattr(hands, "SETTLE_S", 0.05)
-    await _lit_and_held(engine, fake_ha, minutes)
-    await asyncio.sleep(0.15)
-    await _settle()
-
-
-async def test_minutes_that_end_before_the_next_chapter_are_timed(engine, fake_ha, monkeypatch):
-    """Daytime has 165 minutes left at nine: a hold for 164 of them ends on its own, and says so."""
-    await _said(engine, fake_ha, 164, monkeypatch)
-    assert engine.hold.active and engine.hold.timed
-    assert engine.hold.until == (LUNCH - timedelta(minutes=1)).isoformat()
-    assert _logged(engine, ": holding until 11:44")
-
-
-@pytest.mark.parametrize("minutes", [165, 600])
-async def test_minutes_past_the_next_chapter_are_an_ordinary_hold(engine, fake_ha, minutes, monkeypatch):
-    """A hold for the chapter's minutes that would end at or after the next chapter: it ends at the next chapter, says
-    so, and is not timed (no fade back; the next chapter applies)."""
-    await _said(engine, fake_ha, minutes, monkeypatch)
-    assert engine.hold.active and not engine.hold.timed
-    assert datetime.fromisoformat(engine.hold.until) == LUNCH
-    assert _logged(engine, ": holding until 11:45") and not _logged(engine, "holding until 12:")
-    _freeze(engine, LUNCH + timedelta(minutes=1))
-    await engine.tick()
-    assert not engine.hold.active and engine.applied["chapter_id"] == "meal_lunch"
-    assert _logged(engine, "Manual hold released at chapter change") and not _logged(engine, "Hold over")
 
 
 async def test_nothing_fades_back_into_a_building_fading_off(engine, fake_ha):

@@ -1762,25 +1762,20 @@ class Engine:
 
     def _begin_hold(self, reason: str, *, by_hand: bool = True, said: bool = True) -> None:
         """Start a manual hold. One begun by a change by hand, on a chapter that holds for a set time, ends after the
-        chapter's `hold_minutes` (`timed`) when those end before the next chapter; any other ends at the next chapter (a
-        hold whose minutes reach the next chapter is an ordinary one: no fade back, the next chapter applies). `said`
-        False leaves the Activity line to whoever begins it (a change by hand is said once it is judged); the day
-        journal's event is written now either way. The reason never says how long the hold lasts: the pages add its end."""
+        chapter's `hold_minutes` (`timed`); any other ends at the next chapter. `said` False leaves the Activity line to
+        whoever begins it (a change by hand is said once it is judged); the day journal's event is written now either
+        way. The reason never says how long the hold lasts: the pages add its end."""
         if self.hold.active:
             return
         self._holds_begun += 1
         now = self.now()
         ch = self._hold_chapter
         timed = by_hand and hand_mode(ch) == "hold_for"
-        nxt = self.last_status.next_chapter if self.last_status else None
-        until = nxt.get("at") if nxt else None
         if timed and ch is not None:
-            end = now + timedelta(minutes=ch.hold_minutes)
-            next_at = self._as_time(until)
-            if next_at is None or end < next_at:
-                until = end.isoformat()
-            else:
-                timed = False  # the next chapter comes first: it ends the hold, and nothing fades back
+            until = (now + timedelta(minutes=ch.hold_minutes)).isoformat()
+        else:
+            nxt = self.last_status.next_chapter if self.last_status else None
+            until = nxt.get("at") if nxt else None
         self.hold = ManualHold(active=True, since=now.isoformat(), until=until, reason=reason, timed=timed)
         self.exec.cancel_all_fades()
         self.exec.stop_lutron_fades_soon()
@@ -1792,16 +1787,6 @@ class Engine:
             self._log("warning", "override", f"{reason[:1].upper()}{reason[1:]}: {self._holding_words()}")
         self._event("hold", reason=reason, until=datetime.fromisoformat(until).isoformat(timespec="seconds") if until else None)
         self._emit_status_soon()
-
-    def _as_time(self, value: object) -> datetime | None:
-        """An ISO time as a time in the building's zone (one with no zone is the building's); None when it is not one."""
-        if not isinstance(value, str):
-            return None
-        try:
-            at = datetime.fromisoformat(value)
-        except ValueError:
-            return None
-        return at if at.tzinfo else at.replace(tzinfo=self.tz)
 
     def _set_hold_reason(self, reason: str) -> None:
         """Give the hold in force its reason once the change that began it is known; the day journal's `hold` event
