@@ -54,10 +54,12 @@ export function Now({ live }: { live: Live }) {
       </Page>
     );
 
-  // The latest change by hand, from today, that did not start a hold (a hold is shown by the hold card).
+  // The latest change by hand, from today, that did not start a hold. While a hold is in force only the hold card shows:
+  // an earlier change's line (put back, say) would read as what is happening now.
   const hc = st.hand_change;
   const handDid: Record<string, string> = { put_back: "put back", carry_on: "carrying on", gave_up: "Cadence has stopped putting it back" };
-  const handDone = hc && hc.outcome !== "hold" && handDid[hc.outcome] && hc.at.slice(0, 10) === st.date ? { ...hc, did: handDid[hc.outcome] } : null;
+  const handDone =
+    hc && !st.hold.active && hc.outcome !== "hold" && handDid[hc.outcome] && hc.at.slice(0, 10) === st.date ? { ...hc, did: handDid[hc.outcome] } : null;
 
   const act = async (fn: () => Promise<unknown>, ok: string) => {
     setBusy(true);
