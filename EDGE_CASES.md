@@ -381,7 +381,7 @@ Most entries are one of a few mistakes. Check a new feature against each.
   (a lamp of it that was saved changed by hand stays so until the next look), and a night that is not a date is none.
   The targets, the lamps changed by hand and the fade stand.
 - **Guarded by:** `tests/test_lamps_left.py::test_a_damaged_left_record_costs_only_its_own_entries`,
-  `::test_a_damaged_left_entry_leaves_the_good_ones`.
+  `::test_a_damaged_left_entry_leaves_the_good_ones`, `::test_a_night_that_is_not_a_date_is_none`.
 
 ### A preview through the level a lamp was left at
 - **Scenario:** a door light is switched off by a guest and left alone for the night; someone drags its group's slider

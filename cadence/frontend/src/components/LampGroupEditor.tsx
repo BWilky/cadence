@@ -4,7 +4,9 @@ import { lampsApi } from "../api";
 import { describeGroupHeld } from "../lampUse";
 import type { LampGroup, LampScene } from "../types";
 import { useUnsavedGuard } from "./unsaved";
-import { Btn, Chip, Confirm, EntityPicker, Field, IconBtn, NumberInput, Section, toast } from "./ui";
+import { Btn, Chip, Confirm, EntityPicker, Field, IconBtn, NumberInput, Section, Toggle, toast } from "./ui";
+
+const LAMP_DOMAINS = ["light", "switch"];
 
 // ------------------------------------------------------------------ a group (saved directly)
 
@@ -57,18 +59,24 @@ export function LampGroupEditor(props: { group: LampGroup; holding: LampScene[];
         <Field label="Lowest level these lamps can dim to (%)" help="WiZ bulbs need 10">
           <NumberInput value={g.min_percent} onChange={(v) => setG({ ...g, min_percent: v == null ? null : Math.max(1, Math.min(100, Math.round(v))) })} min={1} max={100} width={84} />
         </Field>
+        <Toggle
+          checked={g.leave_alone}
+          onChange={(v) => setG({ ...g, leave_alone: v })}
+          label="Once changed by hand, leave alone until the night ends"
+          help="For lights people switch for themselves, like a light outside a guest room. Cadence will not touch one again that night."
+        />
       </Section>
 
-      <Section icon={mdiLampOutline} title="Lamps" count={`${g.entities.length}`} intro="A lamp is in one group at most.">
+      <Section icon={mdiLampOutline} title="Lamps" count={`${g.entities.length}`} intro="A lamp is a light or a switch, and is in one group at most.">
         {g.entities.map((e, i) => (
           <div key={e} className="flex items-start gap-2">
             <div className="min-w-0 flex-1">
-              <EntityPicker value={e} domain="light" allowClear={false} filter={(x) => x.entity_id === e || !g.entities.includes(x.entity_id)} onChange={(v) => v && setLamp(i, v)} />
+              <EntityPicker value={e} domains={LAMP_DOMAINS} allowClear={false} filter={(x) => x.entity_id === e || !g.entities.includes(x.entity_id)} onChange={(v) => v && setLamp(i, v)} />
             </div>
             <IconBtn icon={mdiClose} size="sm" danger label="Remove" onClick={() => setG({ ...g, entities: g.entities.filter((_, j) => j !== i) })} />
           </div>
         ))}
-        <EntityPicker value={null} domain="light" placeholder="Add a lamp…" filter={(x) => !g.entities.includes(x.entity_id)} onChange={(v) => v && setG({ ...g, entities: [...g.entities, v] })} />
+        <EntityPicker value={null} domains={LAMP_DOMAINS} placeholder="Add a lamp…" filter={(x) => !g.entities.includes(x.entity_id)} onChange={(v) => v && setG({ ...g, entities: [...g.entities, v] })} />
       </Section>
 
       <div className="savebar">

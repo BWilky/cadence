@@ -73,7 +73,7 @@ export function Lamps({ path }: { path: string }) {
     const current = await lampsApi.groups();
     let id = slug(name);
     if (current.some((g) => g.id === id)) id += "_" + Date.now().toString(36);
-    await lampsApi.putGroup({ id, name, entities: [], min_percent: 1 });
+    await lampsApi.putGroup({ id, name, entities: [], min_percent: 1, leave_alone: false });
     await reload();
     navigate("lamps/group/" + encodeURIComponent(id));
   };
@@ -250,7 +250,7 @@ export function Lamps({ path }: { path: string }) {
         title="Groups"
         count={`${groups.length}`}
         tuck={groups.length > 0}
-        intro="Lamps are Home Assistant lights. Each is in one group at most; a lamp scene lists its lamps under their group."
+        intro="A lamp is a light or a switch, and is in one group at most; a lamp scene lists its lamps under their group."
         actions={<IconBtn icon={mdiPlus} label="New group" size="sm" soft onClick={() => createGroup().catch(fail)} />}
       >
         <Table
@@ -265,6 +265,7 @@ export function Lamps({ path }: { path: string }) {
             { key: "name", head: "Name", link: true, cell: (g) => g.name },
             { key: "lamps", head: "Lamps", className: "num", cell: (g) => g.entities.length },
             { key: "dims", head: "Dims from", narrowHide: true, cell: (g) => `${g.min_percent}%` },
+            { key: "left", head: "Left alone", narrowHide: true, cell: (g) => (g.leave_alone ? "Yes" : "–") },
             { key: "held", head: "In lamp scenes", narrowHide: true, cell: (g) => lampScenesHolding(g, scenes).length || "–" },
           ]}
         />

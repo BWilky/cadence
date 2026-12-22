@@ -297,6 +297,8 @@ class Engine:
         # it is cancelled or its end has passed; nothing in it ticks.
         self.transition: dict | None = rt.get("transition")
         self.lamps.load(rt.get("lamps"))
+        if self.lamps.night is None and isinstance((self.applied or {}).get("date"), str):
+            self.lamps.night = self.applied["date"]  # the runner saves its night only while a lamp is marked; it only moves forwards
         self.sky.load(rt.get("sky"))
         self._sky_saved = self.sky.dump()
         self._sky_down = self.sky.sun_leads  # "offline" was said before the restart: not said again, and no false "back"
@@ -688,12 +690,14 @@ class Engine:
                 raise ValueError(f"{lamp} is the keypad light of {keypad[lamp]}: it cannot be a lamp")
         self.store.put(KIND_LAMP_GROUP, g.id, g.model_dump())
         self._mirror_all()  # a lamp joining or leaving, or a new floor, changes what they hold
+        self._watch(self._look_lights or ())  # a switch that joined is watched at once, not from the next look
         self.wake()
         return g
 
     def delete_lamp_group(self, group_id: str) -> bool:
         deleted = self.store.delete(KIND_LAMP_GROUP, group_id)
         self._mirror_all()
+        self._watch(self._look_lights or ())
         self.wake()
         return deleted
 
@@ -742,6 +746,8 @@ class Engine:
                         "can": asdict(caps),
                         "target": {"brightness": target.brightness, "colour": target.colour} if target else None,
                         "by_hand": entity in self.lamps.by_hand,
+                        "left_alone": entity in self.lamps.left,
+                        "leave_alone": group.leave_alone,
                     }
                 )
         return rows
@@ -1000,8 +1006,11 @@ class Engine:
                 log.warning("a light's change could not be noted: %s", entity_id, exc_info=True)
         try:
             if entity_id.startswith(("light.", "switch.")) and entity_id in self.lamps.watched():  # the prefix first: this runs on every change
-                if self.lamps.on_state(entity_id, old, new) == "by_hand":
+                heard = self.lamps.on_state(entity_id, old, new)
+                if heard == "by_hand":
                     self._lamp_by_hand(entity_id, reported=read_level(old) is not None)  # (not one coming back)
+                elif heard == "left":
+                    self._lamp_by_hand(entity_id, reported=False)  # the fade-off hears of it; it is never judged for a put-back
                 if entity_id in self._off_lamps and ((old or {}).get("state") == "on") != ((new or {}).get("state") == "on"):
                     self.wake()  # on or off: the building may have gone dark, or stopped being dark
         except Exception:  # noqa: BLE001 — the lamps must never stop the rest of a state change
@@ -3148,7 +3157,7 @@ class Engine:
         applied_on = resolved.start[:10] if resolved.start else self.now().date().isoformat()
         lamp_fading = False
         try:
-            lamp_fading = self.lamps.apply(self._lamp_targets(chosen), fade_seconds)  # returns at once: the lamps leave with the keypads
+            lamp_fading = self.lamps.apply(self._lamp_targets(chosen), fade_seconds, night=applied_on)  # at once: the lamps leave with the keypads
         except Exception as exc:  # noqa: BLE001 — the lamps must never stop the rest of the look
             self._lamps_broke(exc)
         for sc in chosen:
@@ -3602,7 +3611,7 @@ class Engine:
     def _is_dark(self, off_led: str | None) -> bool | None:
         """Is the building dark? Not while any lamp the off scene turns off is on (one unreachable counts as off); else
         what the off scene's LED says: lit means every Lutron light is off. None when the LED is unknown or missing."""
-        if any(self.ha.is_on(e) for e in self._off_lamps):
+        if any(self.ha.is_on(e) for e in self._off_lamps if e not in self.lamps.left):  # a lamp left alone is nobody's to turn off
             return False
         return self.ha.is_on(off_led) if off_led else None
 

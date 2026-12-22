@@ -5,7 +5,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
-from ..engine.engine import Engine
+from ..engine.engine import KIND_LAMP_GROUP, Engine
 from ..engine.site import Site
 from ..models import LampGroup, LampLevel, LampScene
 from .routes import ConflictRoute, picker
@@ -27,6 +27,8 @@ def build_lamp_router(host: Engine | Site) -> APIRouter:
     async def put_lamp_group(group_id: str, group: LampGroup, engine: Engine = Depends(pick)) -> LampGroup:
         if group.id != group_id:
             raise HTTPException(400, "id mismatch")
+        if "leave_alone" not in group.model_fields_set:  # a page from before left alone sends none: the stored choice stands
+            group.leave_alone = bool((engine.store.get(KIND_LAMP_GROUP, group_id) or {}).get("leave_alone"))
         try:
             saved = engine.save_lamp_group(group)
         except ValueError as e:

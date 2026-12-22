@@ -8,7 +8,8 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from cadence.engine.engine import KIND_SCENE, KIND_SETTINGS
+from cadence.engine.engine import KIND_LAMP_GROUP, KIND_SCENE, KIND_SETTINGS
+from cadence.models import LampGroup
 
 from .conftest import make_engine
 from .test_engine import TZ, _configure, _freeze
@@ -64,3 +65,9 @@ def test_a_chapter_from_before_hold_for_loads_with_sixty_minutes():
     assert Chapter(id="a", name="Morning").hold_minutes == 60
     assert ChapterDef(id="a", name="Morning").hold_minutes == 60
     assert ManualHold(active=True, until="2026-09-22T09:30:00-07:00").timed is False  # a hold from before: not timed
+
+
+def test_a_lamp_group_from_before_left_alone_loads(engine, store):
+    store.put(KIND_LAMP_GROUP, "lounge", {"id": "lounge", "name": "Lounge", "entities": ["light.a"], "min_percent": 10})
+    assert [g.leave_alone for g in engine.lamp_groups()] == [False]
+    assert LampGroup(**store.get(KIND_LAMP_GROUP, "lounge")).leave_alone is False

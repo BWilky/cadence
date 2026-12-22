@@ -121,6 +121,43 @@ async def test_a_lamp_belongs_to_its_storylines_engine(engine, store, fake_ha, t
     assert "light.x_porch" in ext.lamps.by_hand and not engine.lamps.by_hand
 
 
+async def test_each_storyline_leaves_alone_its_own_lamps(engine, store, fake_ha, tmp_path):
+    _configure(engine, fake_ha)
+    ext = _storyline(store, fake_ha, tmp_path)
+    for eid in ("light.m_door", "light.x_door"):
+        fake_ha.lamp(eid)
+    for eng, group, scene, lamp in ((engine, "m_door", "m_glow", "light.m_door"), (ext, "x_door", "x_glow", "light.x_door")):
+        eng.save_lamp_group(LampGroup(id=group, name=group, entities=[lamp], leave_alone=True))
+        eng.save_lamp_scene(LampScene(id=scene, name=scene, tone=LampColour(kelvin=2700), levels={lamp: LampLevel(brightness=60)}))
+    for eng, look, glow in ((engine, "day_sunny", "m_glow"), (ext, "x_night", "x_glow")):
+        sc = CadenceScene(**eng.store.get("scene", look))
+        sc.lamp_scene_ids = [glow]
+        eng.store.put("scene", look, sc.model_dump())
+    now = datetime(2026, 9, 22, 9, 0, tzinfo=TZ)
+    _freeze(engine, now)
+    _freeze(ext, now)
+    await engine.tick()
+    await ext.tick()
+    await engine.lamps.settle()
+    await ext.lamps.settle()
+    await fake_ha.fire("light.x_door", "off")  # at its own switch
+    assert set(ext.lamps.left) == {"light.x_door"} and engine.lamps.left == {}
+    await fake_ha.fire("light.m_door", "off")
+    assert set(engine.lamps.left) == {"light.m_door"} and set(ext.lamps.left) == {"light.x_door"}
+    _freeze(ext, datetime(2026, 9, 23, 9, 0, tzinfo=TZ))  # a look of a later night in the second storyline only
+    await ext.tick()
+    await ext.lamps.settle()
+    assert ext.lamps.left == {} and set(engine.lamps.left) == {"light.m_door"}
+    await fake_ha.fire("light.x_door", "off")  # marked again, in the second storyline's new night
+    assert set(ext.lamps.left) == {"light.x_door"}
+    main2, ext2 = make_engine(store, fake_ha, tmp_path), _storyline(store, fake_ha, tmp_path)  # a restart
+    assert set(main2.lamps.left) == {"light.m_door"} and main2.lamps.night == "2026-09-22"
+    assert set(ext2.lamps.left) == {"light.x_door"} and ext2.lamps.night == "2026-09-23"
+    for eng in (engine, ext, main2, ext2):
+        eng.lamps.stop_all()
+        await eng.lamps.settle()
+
+
 async def test_a_restart_restores_each_storyline_its_own_state(engine, store, fake_ha, tmp_path):
     ext = _storyline(store, fake_ha, tmp_path)
     await engine.tick()

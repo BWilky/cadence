@@ -162,7 +162,7 @@ export function LampSceneEditor(props: {
   const lampOf = (entity: string, g: LampGroup): LampLive => {
     const row = liveOf.get(entity);
     if (row) return { ...row, min_percent: g.min_percent };
-    return { entity_id: entity, name: entity, group_id: g.id, group_name: g.name, min_percent: g.min_percent, reachable: false, level: null, can: NO_CAN, target: null, by_hand: false };
+    return { entity_id: entity, name: entity, group_id: g.id, group_name: g.name, min_percent: g.min_percent, reachable: false, level: null, can: NO_CAN, target: null, by_hand: false, left_alone: false, leave_alone: g.leave_alone };
   };
 
   // Preview: each committed change sends just the lamps it changed, as they would be sent (a following lamp takes the tone).

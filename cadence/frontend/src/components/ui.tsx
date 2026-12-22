@@ -389,16 +389,31 @@ export function useEntities(domain?: string): HAEntity[] {
   return list;
 }
 
+/** Entities of one or several domains in one list (`undefined`: every domain). */
+function useEntitiesOf(domains: (string | undefined)[]): HAEntity[] {
+  const [list, setList] = useState<HAEntity[]>([]);
+  const key = domains.map((d) => d ?? "*").join(",");
+  useEffect(() => {
+    let alive = true;
+    Promise.all(key.split(",").map((d) => loadEntities(d === "*" ? undefined : d))).then((lists) => alive && setList(lists.flat()));
+    return () => {
+      alive = false;
+    };
+  }, [key]);
+  return list;
+}
+
 export function EntityPicker(props: {
   value: string | null | undefined;
   onChange: (v: string | null) => void;
   domain?: string;
+  domains?: string[]; // several at once; `domain` does for one
   placeholder?: string;
   filter?: (e: HAEntity) => boolean;
   allowClear?: boolean;
   size?: "sm" | "md";
 }) {
-  const all = useEntities(props.domain);
+  const all = useEntitiesOf(props.domains ?? [props.domain]);
   const [q, setQ] = useState("");
   const [open, setOpen] = useState(false);
   const [hl, setHl] = useState(0);
@@ -429,7 +444,7 @@ export function EntityPicker(props: {
         <input
           type="search"
           className={"input" + (props.size === "md" ? "" : " sm")}
-          placeholder={props.placeholder ?? (props.domain ? `Search ${props.domain}.* …` : "Search entities…")}
+          placeholder={props.placeholder ?? (props.domains ? `Search ${props.domains.map((d) => d + ".*").join(", ")} …` : props.domain ? `Search ${props.domain}.* …` : "Search entities…")}
           value={open ? q : current ? `${current.name}` : props.value ?? ""}
           onFocus={() => {
             setOpen(true);

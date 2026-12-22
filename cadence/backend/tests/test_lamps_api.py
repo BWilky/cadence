@@ -94,3 +94,24 @@ def test_lamp_scene_and_group_ids_are_slugs(engine):
         assert c.put(f"/api/lamp-groups/{bad or '_'}", json={**GROUP, "id": bad}).status_code == 422
     assert c.put("/api/lamp-scenes/evening_2", json={**SCENE, "id": "evening_2"}).status_code == 200
     assert c.put(f"/api/lamp-groups/{'g' * 64}", json={**GROUP, "id": "g" * 64}).status_code == 200
+
+
+def test_a_save_from_an_old_page_keeps_left_alone(engine):
+    c = _client(engine)
+    assert c.put("/api/lamp-groups/lounge", json={**GROUP, "leave_alone": True}).status_code == 200
+    assert c.put("/api/lamp-groups/lounge", json=GROUP).status_code == 200  # no leave_alone key at all
+    assert engine.store.get("lamp_group", "lounge")["leave_alone"] is True
+    assert c.get("/api/lamp-groups").json()[0]["leave_alone"] is True
+
+
+def test_a_save_can_switch_left_alone_off(engine):
+    c = _client(engine)
+    assert c.put("/api/lamp-groups/lounge", json={**GROUP, "leave_alone": True}).status_code == 200
+    assert c.put("/api/lamp-groups/lounge", json={**GROUP, "leave_alone": False}).status_code == 200
+    assert engine.store.get("lamp_group", "lounge")["leave_alone"] is False
+
+
+def test_a_new_group_from_an_old_page_is_not_left_alone(engine):
+    c = _client(engine)
+    assert c.put("/api/lamp-groups/lounge", json=GROUP).status_code == 200
+    assert engine.store.get("lamp_group", "lounge")["leave_alone"] is False

@@ -15,6 +15,7 @@ import math
 import time
 from collections.abc import Callable, Coroutine, Iterable
 from dataclasses import dataclass, field
+from datetime import date
 from typing import Any
 
 from ..ha.client import context_id
@@ -148,6 +149,17 @@ def _same_level(a: LampLevel, b: LampLevel, caps: LampCaps) -> bool:
 
 def _target_raw(target: LampTarget) -> dict:
     return {"brightness": target.brightness, "colour": target.colour.model_dump() if target.colour else None}
+
+
+def _night_of(raw: Any) -> str | None:
+    """A stored night: an ISO date (`YYYY-MM-DD`), else none (any other string would compare later than every date)."""
+    if not isinstance(raw, str) or len(raw) != 10:
+        return None
+    try:
+        date.fromisoformat(raw)
+    except ValueError:
+        return None
+    return raw
 
 
 def _target_of(raw: dict) -> LampTarget:
@@ -338,7 +350,7 @@ class LampRunner:
             return
         left = self._load_left(raw.get("left"))
         by_hand |= left.keys()
-        night = raw.get("night") if isinstance(raw.get("night"), str) and raw.get("night") else None
+        night = _night_of(raw.get("night"))
         fade = None
         try:
             if plan := raw.get("fade"):

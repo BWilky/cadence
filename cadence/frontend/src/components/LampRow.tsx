@@ -54,6 +54,7 @@ export function nowText(lamp: LampLive): string {
 /** Whether a lamp gets a brightness slider. A lamp with no state at all says it can do nothing; it is given the slider
  *  so a level saved for it is never flattened to on or off while it is away. */
 export function dimmable(lamp: LampLive): boolean {
+  if (lamp.entity_id.startsWith("switch.")) return false; // a switch is on or off, reached or not
   const known = lamp.reachable || lamp.can.dim || lamp.can.tone || lamp.can.colour;
   return lamp.can.dim || !known;
 }
@@ -88,6 +89,7 @@ type Mode = "follow" | "tone" | "colour";
 export function LampRow(props: { lamp: LampLive; level: LampLevel | undefined; tone: LampColour | null; onChange: (l: LampLevel | undefined) => void }) {
   const { lamp, level, tone } = props;
   const can = lamp.can;
+  const isSwitch = lamp.entity_id.startsWith("switch.");
   const floor = Math.max(1, Math.min(100, lamp.min_percent));
   const kMin = can.min_kelvin ?? 2000;
   const kMax = can.max_kelvin ?? 6500;
@@ -103,7 +105,11 @@ export function LampRow(props: { lamp: LampLive; level: LampLevel | undefined; t
       </div>
       <div className="val">
         {nowText(lamp)}
-        {lamp.by_hand ? (
+        {lamp.left_alone ? (
+          <Chip sm className="ml-1.5" title="Changed by hand: Cadence will not touch it again until the night ends">
+            Left alone tonight
+          </Chip>
+        ) : lamp.by_hand ? (
           <Chip sm className="ml-1.5" title="Left as it is until the next look">
             changed by hand
           </Chip>
@@ -115,7 +121,7 @@ export function LampRow(props: { lamp: LampLive; level: LampLevel | undefined; t
   if (!level) {
     const add = () => {
       const now = lamp.level && lamp.level.brightness > 0 ? lamp.level.brightness : 100;
-      props.onChange({ brightness: Math.max(floor, now), colour: null });
+      props.onChange({ brightness: isSwitch ? 100 : Math.max(floor, now), colour: null });
     };
     return (
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
@@ -134,19 +140,19 @@ export function LampRow(props: { lamp: LampLive; level: LampLevel | undefined; t
   const set = (patch: Partial<LampLevel>) => props.onChange({ ...level, ...patch });
   const turn = (on: boolean) => {
     if (!on) lastOn.current = b > 0 ? b : lastOn.current;
-    set({ brightness: on ? Math.max(floor, Math.min(100, lastOn.current)) : 0 });
+    set({ brightness: on ? (isSwitch ? 100 : Math.max(floor, Math.min(100, lastOn.current))) : 0 });
   };
   const mode: Mode = level.colour == null ? "follow" : level.colour.kelvin != null ? "tone" : "colour";
   const options: { value: Mode; label: string }[] = [{ value: "follow", label: "Follows the scene" }];
-  if (can.tone || mode === "tone") options.push({ value: "tone", label: "Own tone" });
-  if (can.colour || mode === "colour") options.push({ value: "colour", label: "Own colour" });
+  if (!isSwitch && (can.tone || mode === "tone")) options.push({ value: "tone", label: "Own tone" });
+  if (!isSwitch && (can.colour || mode === "colour")) options.push({ value: "colour", label: "Own colour" });
   const setMode = (m: Mode) => {
     if (m === "follow") set({ colour: null });
     else if (m === "tone") set({ colour: { kelvin: clampK(tone?.kelvin ?? lamp.level?.colour?.kelvin ?? 2700) } });
     else set({ colour: { hs: tone?.hs ?? lamp.level?.colour?.hs ?? [30, 70] } });
   };
   const known = lamp.reachable || can.dim || can.tone || can.colour;
-  const keepsOwn = known && ((mode === "follow" && tone != null && !(tone.kelvin != null ? can.tone : can.colour)) || (mode === "tone" && !can.tone) || (mode === "colour" && !can.colour));
+  const keepsOwn = known && !isSwitch && ((mode === "follow" && tone != null && !(tone.kelvin != null ? can.tone : can.colour)) || (mode === "tone" && !can.tone) || (mode === "colour" && !can.colour));
   const kelvin = level.colour?.kelvin ?? 2700;
 
   return (

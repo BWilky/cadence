@@ -88,6 +88,7 @@ export interface LampGroup {
   name: string;
   entities: string[];
   min_percent: number; // the lowest level these lamps can really dim to
+  leave_alone: boolean; // once one is changed by hand, none of it is touched again until the night ends
 }
 
 /** What a lamp can do, read from its supported colour modes. */
@@ -111,6 +112,8 @@ export interface LampLive {
   can: LampCan;
   target: LampLevel | null; // the running look's target for it
   by_hand: boolean;
+  left_alone: boolean; // changed by hand and left alone until the night ends
+  leave_alone: boolean; // its group's choice
 }
 
 /** A row of a lamp scene's diff, saved against draft. */

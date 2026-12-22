@@ -1,13 +1,21 @@
 """Lamp groups that are left alone: a lamp in one, once changed by hand, is sent nothing until the night ends."""
 
 import asyncio
+from datetime import datetime
 
 import pytest
 
-from cadence.engine import lamp_runner
+from cadence.engine import engine as engine_module
+from cadence.engine import hands, lamp_runner
+from cadence.engine.engine import KIND_RUNTIME, KIND_SCENE, KIND_TEMPLATE
 from cadence.engine.lamp_runner import LampRunner
 from cadence.engine.lamps import LampTarget
-from cadence.models import LampColour, LampGroup, LampLevel
+from cadence.models import LampColour, LampGroup, LampLevel, LampScene
+
+from .conftest import make_engine
+from .test_engine import TZ, _configure, _freeze
+from .test_lamps_engine import CT, NINE, _give
+from .test_presence import OFF_LED, SENSOR
 
 N = "2026-09-22"
 ON = {"light.d1": LampTarget(100, None), "switch.d2": LampTarget(100, None), "light.p": LampTarget(100, None)}
@@ -949,3 +957,192 @@ async def test_end_night_with_nothing_left_changes_nothing(fake_ha):
     r.on_change = lambda: changes.append(1)
     r.end_night()
     assert not changes
+
+
+async def test_a_night_that_is_not_a_date_is_none(fake_ha):
+    for bad in ("later", "2026-9-22", "20260922", "2026-09-22T09:00", "9999-99-99", ""):
+        r = _runner(fake_ha)
+        r.load({**GOOD, "fade": None, "left": {"switch.d2": {"brightness": 100, "colour": None}}, "night": bad})
+        assert r.night is None and r.left == {"switch.d2": LampTarget(100, None)}, bad
+    r = _runner(fake_ha)
+    r.load({**GOOD, "fade": None, "left": {}, "night": N})
+    assert r.night == N
+
+
+# ----------------------------------------------------------------------------- in the engine
+SUNNY_AM, LATER_SAME_DAY = NINE, datetime(2026, 9, 22, 13, 30, tzinfo=TZ)
+NEXT_DAY_FIRST = datetime(2026, 9, 23, 0, 30, tzinfo=TZ)
+
+
+def _door(engine, fake_ha, leave_alone: bool = True) -> None:
+    """Group "door" (light.a, left alone) and group "path" (light.b); every scene's lamp scene has both at 40%."""
+    _configure(engine, fake_ha)
+    for eid in ("light.a", "light.b"):
+        fake_ha.lamp(eid)
+    engine.save_lamp_group(LampGroup(id="door", name="Door", entities=["light.a"], leave_alone=leave_alone))
+    engine.save_lamp_group(LampGroup(id="path", name="Path", entities=["light.b"]))
+    levels = {"light.a": LampLevel(brightness=40), "light.b": LampLevel(brightness=40)}
+    engine.save_lamp_scene(LampScene(id="evening", name="Evening lamps", tone=LampColour(kelvin=2700), levels=levels))
+    for doc in engine.store.list(KIND_SCENE):
+        _give(engine, doc["id"], "evening")
+    for doc in engine.store.list(KIND_TEMPLATE):
+        for ch in doc["chapters"]:
+            ch["fade_minutes"] = 0
+        engine.store.put(KIND_TEMPLATE, doc["id"], doc)
+
+
+async def _door_changed(engine, fake_ha) -> None:
+    """The look of nine lands, then someone sets light.a to 200 of 255 at its own switch: left alone for the night."""
+    _door(engine, fake_ha)
+    _freeze(engine, SUNNY_AM)
+    await engine.tick()
+    await engine.lamps.settle()
+    assert fake_ha.attr("light.a", "brightness") == 102 and fake_ha.attr("light.b", "brightness") == 102
+    await fake_ha.fire("light.a", "on", **fake_ha.lamps["light.a"], brightness=200, **CT)
+    assert set(engine.lamps.left) == {"light.a"}
+    fake_ha.calls.clear()
+
+
+async def _tick_at(engine, when: datetime) -> None:
+    _freeze(engine, when)
+    await engine.tick()
+    await engine.lamps.settle()
+
+
+def _lamp_calls(fake_ha, eid: str) -> list[tuple]:
+    return [c for c in fake_ha.calls if c[0] == "light" and eid in c[2]["entity_id"]]
+
+
+async def test_the_next_chapter_the_same_day_leaves_the_door_light(engine, fake_ha):
+    await _door_changed(engine, fake_ha)
+    await _tick_at(engine, LATER_SAME_DAY)
+    assert engine.applied["chapter_id"] != "daytime_am"
+    assert not _lamp_calls(fake_ha, "light.a") and fake_ha.attr("light.a", "brightness") == 200
+    assert set(engine.lamps.left) == {"light.a"}
+
+
+async def test_the_first_chapter_of_the_next_day_takes_it_back(engine, fake_ha):
+    await _door_changed(engine, fake_ha)
+    await _tick_at(engine, NEXT_DAY_FIRST)
+    assert engine.applied["date"] == "2026-09-23"
+    assert _lamp_calls(fake_ha, "light.a") and engine.lamps.left == {}
+    assert fake_ha.attr("light.a", "brightness") == 102
+
+
+async def test_a_look_applied_by_hand_leaves_the_door_light(engine, fake_ha):
+    await _door_changed(engine, fake_ha)
+    assert await engine.manual_apply("daytime_am", "sunny")
+    await engine.lamps.settle()
+    assert not _lamp_calls(fake_ha, "light.a") and set(engine.lamps.left) == {"light.a"}
+    assert _lamp_calls(fake_ha, "light.b") or fake_ha.attr("light.b", "brightness") == 102
+
+
+async def test_the_next_look_sends_the_path_light_not_the_door_light(engine, fake_ha):
+    await _door_changed(engine, fake_ha)
+    await fake_ha.fire("light.b", "on", **fake_ha.lamps["light.b"], brightness=200, **CT)  # an ordinary lamp, changed too
+    assert engine.lamps.by_hand == {"light.a", "light.b"} and set(engine.lamps.left) == {"light.a"}
+    await _tick_at(engine, LATER_SAME_DAY)
+    assert _lamp_calls(fake_ha, "light.b") and not _lamp_calls(fake_ha, "light.a")
+
+
+async def test_a_put_back_chapter_does_not_put_a_door_light_back(engine, fake_ha, monkeypatch):
+    monkeypatch.setattr(hands, "SETTLE_S", 0.03)
+    monkeypatch.setattr(hands, "BLIND_S", 0)
+    monkeypatch.setattr(engine_module, "STILL_S", 0.25)
+    monkeypatch.setattr(engine_module, "STILL_MAX_S", 3.0)
+    _door(engine, fake_ha)
+    t = engine.store.get(KIND_TEMPLATE, "standard_day")
+    for ch in t["chapters"]:
+        if ch["id"] == "daytime_am":
+            ch["on_hand_change"] = "put_back"
+    engine.store.put(KIND_TEMPLATE, "standard_day", t)
+    await _tick_at(engine, SUNNY_AM)
+    fake_ha.calls.clear()
+    await fake_ha.fire("light.a", "off", **fake_ha.lamps["light.a"])  # at its own switch
+    await fake_ha.fire("light.b", "off", **fake_ha.lamps["light.b"])
+    assert set(engine.lamps.left) == {"light.a"}
+    await asyncio.sleep(0.03 + 0.07 + 0.25 + 0.12)  # judged, still, and put back
+    await engine.lamps.settle()
+    assert not _lamp_calls(fake_ha, "light.a") and fake_ha.state("light.a") == "off"
+    assert _lamp_calls(fake_ha, "light.b") and fake_ha.state("light.b") == "on"  # the path light is put back
+    said = [e["message"] for e in engine.store.recent_log()]
+    assert any("light.a" in m and "left alone until the night ends" in m for m in said)
+    for task in [t for t in engine._put_back_tasks if not t.done()]:
+        task.cancel()
+
+
+async def test_the_live_rows_say_which_lamps_are_left(engine, fake_ha):
+    await _door_changed(engine, fake_ha)
+    rows = {r["entity_id"]: r for r in engine.lamps_live()}
+    assert (rows["light.a"]["left_alone"], rows["light.a"]["leave_alone"]) == (True, True)
+    assert (rows["light.b"]["left_alone"], rows["light.b"]["leave_alone"]) == (False, False)
+
+
+async def test_a_restart_in_the_night_keeps_the_door_light_left(engine, fake_ha, store, tmp_path):
+    await _door_changed(engine, fake_ha)
+    second = make_engine(store, fake_ha, tmp_path)
+    assert set(second.lamps.left) == {"light.a"} and second.lamps.night == "2026-09-22"
+    _freeze(second, LATER_SAME_DAY)
+    fake_ha.calls.clear()
+    await second.tick()
+    await second.lamps.settle()
+    assert not _lamp_calls(fake_ha, "light.a") and set(second.lamps.left) == {"light.a"}
+    second.lamps.stop_all()
+    await second.lamps.settle()
+
+
+async def test_a_restart_with_no_marks_still_knows_its_night(engine, fake_ha, store, tmp_path):
+    _door(engine, fake_ha)
+    await _tick_at(engine, SUNNY_AM)
+    assert engine.lamps.left == {} and "night" not in (store.get(KIND_RUNTIME, "state") or {}).get("lamps", {})
+    second = make_engine(store, fake_ha, tmp_path)
+    assert second.lamps.night == second.applied["date"] == "2026-09-22"
+    await fake_ha.fire("light.a", "on", **fake_ha.lamps["light.a"], brightness=200, **CT)
+    assert set(second.lamps.left) == {"light.a"}
+    _freeze(second, LATER_SAME_DAY)
+    fake_ha.calls.clear()
+    await second.tick()
+    await second.lamps.settle()
+    assert not _lamp_calls(fake_ha, "light.a")  # a look of that night leaves it
+    _freeze(second, NEXT_DAY_FIRST)
+    await second.tick()
+    await second.lamps.settle()
+    assert _lamp_calls(fake_ha, "light.a") and second.lamps.left == {}  # and one of the next takes it
+    second.lamps.stop_all()
+    await second.lamps.settle()
+    engine.lamps.stop_all()
+
+
+async def test_a_switch_that_joins_a_group_is_watched_at_once(engine, fake_ha):
+    _door(engine, fake_ha)
+    await _tick_at(engine, SUNNY_AM)
+    fake_ha.switch("switch.s")
+    assert "switch.s" not in engine.hands._switches
+    engine.save_lamp_group(LampGroup(id="plug", name="Plug", entities=["switch.s"]))
+    assert "switch.s" in engine.hands._switches  # without another look
+    engine.delete_lamp_group("plug")
+    assert "switch.s" not in engine.hands._switches
+
+
+async def test_a_left_lamp_that_is_on_does_not_keep_the_building_from_being_dark(engine, fake_ha):
+    now = [1000.0]
+    from .test_lamps_presence import _setup  # noqa: PLC0415
+
+    _setup(engine, fake_ha, now, led="off", sensor="on")
+    engine.delete_lamp_group("lounge")
+    engine.save_lamp_group(LampGroup(id="door", name="Door", entities=["light.a"], leave_alone=True))
+    engine.save_lamp_group(LampGroup(id="path", name="Path", entities=["light.b"]))
+    await engine.tick()
+    await engine.lamps.settle()
+    await fake_ha.fire("light.a", "on", **fake_ha.lamps["light.a"], brightness=200, **CT)  # changed by hand: left
+    assert set(engine.lamps.left) == {"light.a"}
+    await fake_ha.fire(SENSOR, "off")
+    await engine.tick()
+    assert engine._off_lamps == {"light.a", "light.b"}  # the off scene has both at 0
+    await fake_ha.fire("light.b", "off", **fake_ha.lamps["light.b"])
+    await fake_ha.fire(OFF_LED, "on")  # the Lutron side has gone dark; light.a is on, left alone
+    assert fake_ha.is_on("light.a") and engine._is_dark(OFF_LED) is True
+    engine.lamps.left.clear()  # the same lamp, not left alone: it keeps the building lit
+    assert engine._is_dark(OFF_LED) is False
+    engine.lamps.stop_all()
+    await engine.lamps.settle()
