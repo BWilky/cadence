@@ -468,6 +468,56 @@ async def test_a_pickup_and_the_fade_off_under_the_default_are_a_chapters(engine
     assert engine.presence.state == "fading_off" and FADE_OFF in calls
 
 
+async def test_the_default_does_not_take_over_before_home_assistant_has_said_where_the_building_is(store, fake_ha, tmp_path):
+    """A first start at 18:00 in the building: by the UTC clock (01:00 the next day) the evening ended at 23:00 and the
+    morning is hours away, so the default would take over. It does not on that tick: nothing is current, no night ends
+    and no chapter is noted for the night to be judged against. Once Home Assistant has answered, the evening starts, and
+    the default takes over at its end, ending the night once."""
+
+    def build(engine) -> None:
+        _def(engine)
+        _tmpl(engine, _ch("morning", clock("07:00")), _ch("evening", clock("18:30"), "evening_dark", end=clock("23:00")))
+
+    eng = await ends.first_start(store, fake_ha, tmp_path, build)
+    nights: list[int] = []
+    real = eng.lamps.end_night
+    eng.lamps.end_night = lambda: (nights.append(1), real())[1]
+    _freeze(eng, ends.utc(at(18, 0)))
+    await eng.tick()
+    assert _chapter(eng) is None and eng._night_seen is None and eng._beneath_took is None
+    assert eng.applied is None and eng.ended == {}
+    fake_ha.connected.set()
+    eng._on_connection(True)
+    assert EVENING in await _tick(eng, at(18, 35))
+    assert _chapter(eng) == "evening" and nights == []
+    assert CLOUDY in await _tick(eng, at(23, 5))
+    assert _chapter(eng) == "default:night" and nights == [1]
+    await eng.stop()
+
+
+async def test_a_first_tick_on_utc_notes_no_chapter_for_the_night(store, fake_ha, tmp_path):
+    """At 03:00 in the building the default runs (the morning ended at noon the day before); the UTC clock (10:00) finds the
+    morning running. That chapter is not noted for the night to be judged against, so the default the tick finds once Home
+    Assistant has answered is no change from it: no night ends."""
+
+    def build(engine) -> None:
+        _def(engine)
+        _tmpl(engine, _ch("morning", clock("07:00"), end=clock("12:00")))
+
+    eng = await ends.first_start(store, fake_ha, tmp_path, build)
+    nights: list[int] = []
+    real = eng.lamps.end_night
+    eng.lamps.end_night = lambda: (nights.append(1), real())[1]
+    _freeze(eng, ends.utc(at(3, 0)))
+    await eng.tick()
+    assert _chapter(eng) == "morning" and eng._night_seen is None
+    fake_ha.connected.set()
+    eng._on_connection(True)
+    assert CLOUDY in await _tick(eng, at(3, 5))
+    assert _chapter(eng) == "default:night" and nights == []
+    await eng.stop()
+
+
 async def test_a_restart_under_the_default_sends_nothing(engine, fake_ha, store, tmp_path):
     await _evening_then_night(engine, fake_ha)
     _freeze(engine, at(23, 10))

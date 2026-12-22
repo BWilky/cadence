@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import copy
 from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 
 from cadence.engine import engine as engine_module
 from cadence.engine import hands
@@ -790,6 +791,46 @@ async def test_an_end_keeps_a_hold_before_home_assistant_has_said_where_the_buil
     engine._place = None
     await _tick(engine, at(12, 5))
     assert engine.last_status.chapter is None and engine.hold.active
+
+
+async def first_start(store, fake_ha, tmp_path, build) -> Engine:
+    """An engine on its first start (a new install, a new storyline: no runtime record, so no place saved), before Home
+    Assistant has answered: its clock reads UTC. `build(engine)` sets the storyline up first, on an engine that ran."""
+    load_seed(store, "starter")
+    setup = make_engine(store, fake_ha, tmp_path)
+    _configure(setup, fake_ha)
+    fake_ha.set("binary_sensor.asleep", "off")
+    _asleep(setup)
+    build(setup)
+    await setup.stop()
+    store.put(KIND_RUNTIME, "state", {})
+    eng = make_engine(store, fake_ha, tmp_path, connect=False)
+    fake_ha.connected.clear()
+    assert eng._place is None
+    return eng
+
+
+def utc(when: datetime) -> datetime:
+    """`when` in the building, as the clock reads it before Home Assistant has said where the building is."""
+    return when.astimezone(ZoneInfo("UTC"))
+
+
+async def test_a_first_tick_on_utc_judges_no_waiting_end(store, fake_ha, tmp_path):
+    """At 18:00 in the building the UTC clock reads 01:00 the next day, past the evening's hard end. No end is armed, judged
+    or recorded on that tick: once Home Assistant has said where the building is, the evening starts and its look is sent."""
+    end = ChapterStart(kind="asleep", earliest="21:00", latest="01:00")
+    eng = await first_start(
+        store, fake_ha, tmp_path, lambda e: _template(e, _ch("morning", clock("07:00")), _ch("evening", clock("18:30"), "evening_dark", end=end))
+    )
+    _freeze(eng, utc(at(18, 0)))
+    await eng.tick()
+    assert eng.ended == {} and not _logged(eng, "ended")
+    assert "ended" not in (store.get(KIND_RUNTIME, "state") or {})  # nothing saved for the restart to replay
+    fake_ha.connected.set()
+    eng._on_connection(True)
+    assert EVENING in await _tick(eng, at(18, 35))
+    assert _chapter(eng) == "evening" and eng.ended == {}
+    await eng.stop()
 
 
 def _second_template(engine, day: Chapter) -> None:

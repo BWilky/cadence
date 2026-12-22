@@ -2502,8 +2502,13 @@ class Engine:
         When, once all that is settled, nothing is current, the default may be (`_beneath_step`): then the current chapter
         is the default's row, on this same tick.
 
+        Before Home Assistant has ever said where the building is (a first start: `self._place` is None), the clock reads
+        UTC and the chapter and day it names are not the building's: no waiting end is armed, judged or remembered, a fixed
+        end that has passed by that clock releases nothing and says nothing, and the default does not take over.
+
         Returns today's rows, the current chapter, whether it is carried, the carry-over (which ends when yesterday's
         last chapter does), the next chapter, and what was found of the default (None: nothing)."""
+        known = self._place is not None  # the building's clock (not UTC on a first start, before the connection)
         yday = add_days(day, -1)
         pick = self._day_pick(day)
         dflt = self._default_for(*pick)  # today's default, when the day's template picks one that can be read
@@ -2519,7 +2524,7 @@ class Engine:
             # chapter now current is judged the same way on this same tick. Each pass ends a chapter that had not ended.
             src = yday if carried else day
             holder_ended = False
-            if current is not None and current.end_pending:
+            if known and current is not None and current.end_pending:
                 ch = next((c for c in self._chapters_for(src, live=True) if c.id == current.chapter_id), None)
                 if ch is not None and self._arm_end(src, current, ch, day, s, now, asleep):
                     holder_ended = bool(self.active_hold and self.active_hold["chapter_id"] == current.chapter_id)
@@ -2548,12 +2553,14 @@ class Engine:
         ended: ResolvedChapter | None = None  # the chapter whose end has come
         was_carried = carried
         if current is not None and current.end is not None and datetime.fromisoformat(current.end) <= now:
-            if current.end_kind in ("clock", "sun") and self._chapter_on == (src, current.chapter_id):
+            if known and current.end_kind in ("clock", "sun") and self._chapter_on == (src, current.chapter_id):
                 self._log("info", "chapter", f"'{current.name}' ended")  # (a waiting end said so when it came)
             since = self.hold.since
-            if self.hold.active and self._place is not None and (not since or datetime.fromisoformat(since) < datetime.fromisoformat(current.end)):
+            if self.hold.active and known and (not since or datetime.fromisoformat(since) < datetime.fromisoformat(current.end)):
                 self.release_hold("released at chapter change", "chapter")
             ended, current, carried = current, None, False
+        if not known:
+            return chapters, current, carried, carry_over, nxt, None  # (the default does not take over on the UTC clock)
         beneath = self._beneath_step(day, now, chapters, current, src, ended, was_carried, ylast, nxt, pick, dflt)
         if beneath is not None and beneath.running is not None:
             current, carried = beneath.row, beneath.carried
@@ -5215,8 +5222,10 @@ class Engine:
         new chapter's look is sent now or only noted (an empty building), once, as the tick first finds the new chapter
         current. A look applied by hand neither ends nor begins a night, nor does the tick's return from it to the chapter
         the schedule has current: the change is judged against the chapter the tick last found current, never against
-        what was last applied. Sends nothing. Never for a day with no default: neither chapter is a default."""
-        if current is None:
+        what was last applied. Sends nothing. Never for a day with no default: neither chapter is a default. Nothing on a
+        tick before Home Assistant has ever said where the building is (a first start): the clock is UTC then, and the
+        chapter it finds is not the building's, so it is neither noted nor judged."""
+        if current is None or self._place is None:
             return  # (nothing current is no change: the next chapter is judged against the last one current)
         now_on, before = (src_iso, current.chapter_id), self._night_seen
         self._night_seen = now_on  # (in memory only: the first tick after a start ends no night)

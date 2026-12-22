@@ -716,10 +716,23 @@ Most entries are one of a few mistakes. Check a new feature against each.
   `::test_the_carry_over_on_the_tick_a_carried_holder_ends_is_the_next_ticks`.
 
 ### The clock before Home Assistant has said where the building is
-- **Scenario:** a first start, with the clock in UTC, on a tick that finds a chapter's end already past.
-- **Catch:** the end releases the manual hold of a chapter, as every chapter boundary did before 0.15.1.
-- **Rule now:** a boundary releases a hold only once the place is known (`self._place`), an end's included.
-- **Guarded by:** `tests/test_chapter_ends.py::test_an_end_keeps_a_hold_before_home_assistant_has_said_where_the_building_is`.
+- **Scenario:** a first start (a new install, a new storyline, a store with no runtime record), so no place is saved,
+  and the first tick runs before Home Assistant has answered, with the clock in UTC. At 18:00 in the building that clock
+  reads 01:00 the next day: past an evening's hard end, past a fixed end, or a time at which another chapter, or the
+  default, would be running.
+- **Catch:** the end released the manual hold of a chapter, as every chapter boundary did before 0.15.1. And a waiting
+  end found its hard latest "passed" and was remembered as come, and saved, so a restart did not undo it: that evening
+  never ran (with a default, the default ran in its place). The default could take over on that tick, and the chapter it
+  found was noted for the night, so the real chapter, once Home Assistant had answered, read as a change to or from the
+  default and ended the night for the lamps left alone.
+- **Rule now:** until the place is known (`self._place`) nothing about an end or the default is judged: no waiting end
+  is armed, judged or remembered, a fixed end that has passed by that clock releases no hold and says nothing (the status
+  shows nothing current for that tick, as before), the default does not take over, and the chapter found is not noted
+  for the night. Nothing is sent on that tick in any case (it is not connected).
+- **Guarded by:** `tests/test_chapter_ends.py::test_an_end_keeps_a_hold_before_home_assistant_has_said_where_the_building_is`,
+  `::test_a_first_tick_on_utc_judges_no_waiting_end`,
+  `tests/test_default_chapter.py::test_the_default_does_not_take_over_before_home_assistant_has_said_where_the_building_is`,
+  `::test_a_first_tick_on_utc_notes_no_chapter_for_the_night`.
 
 ### A template with no ends
 - **Scenario:** a template with no default and no chapter that ends, run for a whole day, after yesterday.
