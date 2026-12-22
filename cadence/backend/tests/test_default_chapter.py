@@ -13,10 +13,24 @@ from datetime import timedelta
 import pytest
 
 from cadence.chapters import KIND_CHAPTER
-from cadence.engine import hands
+from cadence.engine import hands, lamp_runner
 from cadence.engine.engine import KIND_PLAN, KIND_TEMPLATE, Engine
 from cadence.engine.lamp_runner import LampRunner
-from cadence.models import ChapterDef, ChapterHold, ChapterStart, DayPlan, PresenceConfig, Template, Variant, VariantCondition
+from cadence.engine.lamps import LampTarget
+from cadence.models import (
+    ChapterDef,
+    ChapterHold,
+    ChapterStart,
+    DayPlan,
+    LampColour,
+    LampGroup,
+    LampLevel,
+    LampScene,
+    PresenceConfig,
+    Template,
+    Variant,
+    VariantCondition,
+)
 
 from . import test_chapter_ends as ends
 from .conftest import make_engine
@@ -24,7 +38,7 @@ from .test_away import AWAY_DAY, AWAY_NIGHT
 from .test_away import _setup as _away_setup
 from .test_chapter_ends import CLOUDY, EVENING, SUNNY, D, _ch, _chapter, _journal, _logged, _tick, at, clock
 from .test_engine import _configure, _freeze
-from .test_lamps_engine import CT
+from .test_lamps_engine import CT, _give
 from .test_lamps_left import _door, _lamp_calls
 from .test_presence import FADE_OFF, SENSOR, _block
 from .test_presence import _setup as _presence_setup
@@ -644,3 +658,339 @@ async def test_a_chapter_applied_by_hand_under_the_default_still_ends_the_night_
     assert _lamp_calls(fake_ha, "light.a") and fake_ha.attr("light.a", "brightness") == 102 and engine.lamps.left == {}
     await _tick(engine, at(16, 45))
     assert ended == [1]
+
+
+# ----------------------------------------------------------------------------------------------- lamps beneath
+
+
+@pytest.fixture
+def quick_checks(monkeypatch):
+    """The lamp runner's checks a twentieth of a second apart, as the lamp tests have them, so a settle is quick."""
+    monkeypatch.setattr(lamp_runner, "CHECK_AT", (0.05, 0.10, 0.15))
+    monkeypatch.setattr(lamp_runner, "FINAL_LOOK_S", 0.05)
+
+
+def _grounds(engine, fake_ha) -> None:
+    """Group "door" (light.a, left alone once changed) and group "path" (light.b, light.c and switch.d), all off."""
+    _configure(engine, fake_ha)
+    for eid in ("light.a", "light.b", "light.c"):
+        fake_ha.lamp(eid)
+    fake_ha.switch("switch.d")
+    engine.save_lamp_group(LampGroup(id="door", name="Door", entities=["light.a"], leave_alone=True))
+    engine.save_lamp_group(LampGroup(id="path", name="Path", entities=["light.b", "light.c", "switch.d"]))
+
+
+def _lamps(engine, lsid: str, scene: str, levels: dict[str, int]) -> None:
+    """A lamp scene `lsid` (at 2700 K) with these levels, given to the Cadence scene `scene`."""
+    tone = LampColour(kelvin=2700)
+    engine.save_lamp_scene(LampScene(id=lsid, name=lsid.capitalize(), tone=tone, levels={e: LampLevel(brightness=b) for e, b in levels.items()}))
+    _give(engine, scene, lsid)
+
+
+def _at(level: int) -> LampTarget:
+    return LampTarget(level, LampColour(kelvin=2700))
+
+
+OFF = LampTarget(0, None)
+
+
+def _to(fake_ha, eid: str) -> list[tuple]:
+    """The light and switch calls that named `eid`."""
+    return [c for c in fake_ha.calls if c[0] in ("light", "switch") and eid in c[2]["entity_id"]]
+
+
+@pytest.mark.usefixtures("quick_checks")
+@pytest.mark.parametrize("looks", [[], [Variant(key="dark", label="Dark", scene_ids=[])]], ids=["no looks", "a look with no scenes"])
+async def test_an_empty_default_switches_every_lamp_off(engine, fake_ha, looks):
+    """The exterior's night: its default is empty, and when the evening ends every lamp of the storyline goes off. The
+    light and the switch the evening's look had on, a lamp no look names that someone switched on, and the door light
+    someone changed, left alone until the night ended: the takeover ends the night before the default's look goes out."""
+    _grounds(engine, fake_ha)
+    _lamps(engine, "evening", "day_sunny", {"light.a": 40, "light.b": 40, "switch.d": 100})
+    engine.store.put(KIND_CHAPTER, "dark", ChapterDef(id="dark", name="Dark", variants=looks).model_dump())
+    _tmpl(engine, _ch("morning", clock("07:00"), "evening_dark"), _ch("evening", clock("18:00"), "day_sunny", end=clock("23:00")), default="dark")
+    await _tick(engine, at(19, 0))
+    await engine.lamps.settle()
+    assert fake_ha.attr("light.b", "brightness") == 102 and fake_ha.state("switch.d") == "on"
+    await fake_ha.fire("light.a", "on", **fake_ha.lamps["light.a"], brightness=200, **CT)
+    await fake_ha.fire("light.c", "on", **fake_ha.lamps["light.c"], brightness=128, **CT)
+    assert set(engine.lamps.left) == {"light.a"}
+    fake_ha.calls.clear()
+    assert _scene_calls(await _tick(engine, at(23, 5))) == []  # no keypad scene: the default has none
+    await engine.lamps.settle()
+    assert _chapter(engine) == "default:dark" and engine.lamps.left == {}
+    assert engine.lamps.targets == {"light.a": OFF, "light.b": OFF, "light.c": OFF, "switch.d": OFF}
+    for eid in ("light.a", "light.b", "light.c", "switch.d"):
+        assert fake_ha.state(eid) == "off"
+        assert [c[1] for c in _to(fake_ha, eid)][:1] == ["turn_off"]
+
+
+@pytest.mark.usefixtures("quick_checks")
+async def test_the_default_sends_off_to_a_lamp_its_look_does_not_name(engine, fake_ha):
+    _grounds(engine, fake_ha)
+    _lamps(engine, "evening", "day_sunny", {"light.a": 40, "light.b": 40, "light.c": 40})
+    _lamps(engine, "night", "day_cloudy", {"light.b": 10})
+    _def(engine)  # Night: day_cloudy
+    _tmpl(engine, _ch("morning", clock("07:00"), "evening_dark"), _ch("evening", clock("18:00"), "day_sunny", end=clock("23:00")))
+    await _tick(engine, at(19, 0))
+    await engine.lamps.settle()
+    assert fake_ha.attr("light.c", "brightness") == 102
+    fake_ha.calls.clear()
+    assert CLOUDY in await _tick(engine, at(23, 5))  # the default's own keypad scene, while it runs
+    await engine.lamps.settle()
+    assert engine.lamps.targets == {"light.a": OFF, "light.b": _at(10), "light.c": OFF, "switch.d": OFF}
+    assert fake_ha.state("light.a") == "off" and fake_ha.state("light.c") == "off"
+    assert fake_ha.attr("light.b", "brightness") == round(10 * 255 / 100)
+
+
+def _beneath_day(engine, fake_ha, unnamed: str, **night) -> None:
+    """Evening (18:00) has light.a at 40 % (day_sunny); the default, Night, has light.a at 10 % and light.b at 20 %
+    (day_cloudy); light.c is on, set so by someone, and no look names it; switch.d is in no look either."""
+    _grounds(engine, fake_ha)
+    _lamps(engine, "evening", "day_sunny", {"light.a": 40})
+    _lamps(engine, "night", "day_cloudy", {"light.a": 10, "light.b": 20})
+    fake_ha.lamp("light.c", "on", brightness=200, **CT)
+    _def(engine, **night)
+    _tmpl(engine, _ch("evening", clock("18:00"), "day_sunny"), unnamed_lamps=unnamed)
+
+
+@pytest.mark.usefixtures("quick_checks")
+async def test_take_the_default_lays_the_look_over_it(engine, fake_ha):
+    """With "take the default": light.a from the chapter's look (which wins over the default's), light.b from the default's,
+    light.c and switch.d, which neither names, off. Only lamps are laid over: the default's keypad scene is not pressed."""
+    _beneath_day(engine, fake_ha, "default")
+    calls = await _tick(engine, at(19, 0))
+    await engine.lamps.settle()
+    assert _chapter(engine) == "evening"
+    assert _scene_calls(calls) == [SUNNY] and CLOUDY not in fake_ha.calls
+    assert engine.lamps.targets == {"light.a": _at(40), "light.b": _at(20), "light.c": OFF, "switch.d": OFF}
+    assert fake_ha.attr("light.a", "brightness") == 102 and fake_ha.attr("light.b", "brightness") == 51
+    assert fake_ha.state("light.c") == "off" and _to(fake_ha, "light.c")
+
+
+@pytest.mark.usefixtures("quick_checks")
+async def test_leave_them_sends_only_the_looks_own_lamps(engine, fake_ha):
+    _beneath_day(engine, fake_ha, "leave")
+    await _tick(engine, at(19, 0))
+    await engine.lamps.settle()
+    assert _chapter(engine) == "evening"
+    assert engine.lamps.targets == {"light.a": _at(40)}
+    assert not _to(fake_ha, "light.b") and not _to(fake_ha, "light.c") and not _to(fake_ha, "switch.d")
+    assert fake_ha.attr("light.c", "brightness") == 200
+
+
+@pytest.mark.usefixtures("quick_checks")
+@pytest.mark.parametrize("gone", ["missing", "unreadable"])
+async def test_a_missing_default_never_switches_lamps_off(engine, fake_ha, gone):
+    """With "take the default" and a default that is gone, or does not read: as "leave them"."""
+    _grounds(engine, fake_ha)
+    _lamps(engine, "evening", "day_sunny", {"light.a": 40})
+    fake_ha.lamp("light.c", "on", brightness=200, **CT)
+    if gone == "unreadable":
+        engine.store.put(KIND_CHAPTER, "night", {"id": "night", "variants": "not a list"})
+    _tmpl(engine, _ch("evening", clock("18:00"), "day_sunny"), unnamed_lamps="default")
+    await _tick(engine, at(19, 0))
+    await engine.lamps.settle()
+    assert _chapter(engine) == "evening" and engine.last_status.beneath is None
+    assert engine.lamps.targets == {"light.a": _at(40)}
+    assert not _to(fake_ha, "light.b") and not _to(fake_ha, "light.c") and not _to(fake_ha, "switch.d")
+    assert fake_ha.attr("light.c", "brightness") == 200
+
+
+@pytest.mark.usefixtures("quick_checks")
+async def test_a_left_lamp_is_not_sent_to_by_a_look_laid_over_the_default(engine, fake_ha):
+    """light.a (the door, left alone once changed) is named by the default's look only. Marked under Afternoon, it is
+    sent nothing by Evening, the same night, though Evening's look, laid over the default, gives it a level."""
+    _grounds(engine, fake_ha)
+    _lamps(engine, "path", "day_sunny", {"light.b": 40})
+    _give(engine, "evening_dark", "path")
+    _lamps(engine, "night", "day_cloudy", {"light.a": 30})
+    _def(engine)
+    _tmpl(engine, _ch("afternoon", clock("13:00"), "day_sunny"), _ch("evening", clock("18:00"), "evening_dark"), unnamed_lamps="default")
+    await _tick(engine, at(14, 0))
+    await engine.lamps.settle()
+    assert engine.lamps.targets["light.a"] == _at(30) and fake_ha.state("light.a") == "on"
+    _freeze(engine, at(15, 0))
+    await fake_ha.fire("light.a", "on", **fake_ha.lamps["light.a"], brightness=200, **CT)
+    assert set(engine.lamps.left) == {"light.a"}
+    fake_ha.calls.clear()
+    assert EVENING in await _tick(engine, at(18, 5))
+    await engine.lamps.settle()
+    assert _chapter(engine) == "evening" and set(engine.lamps.left) == {"light.a"}
+    assert not _to(fake_ha, "light.a") and fake_ha.attr("light.a", "brightness") == 200
+    assert _to(fake_ha, "light.b")  # (the look did go out)
+
+
+@pytest.mark.usefixtures("quick_checks")
+async def test_the_look_beneath_is_chosen_with_the_chapters_context_at_its_apply(engine, fake_ha):
+    """The default's look under a chapter is the one the chapter's context picks when the chapter's look is applied: a
+    change of sky that changes only the default's choice sends nothing; the next apply (here, by hand) takes it."""
+    s = engine.settings()
+    s.sky.smooth_minutes, s.sky.min_stay_minutes = 0, 0
+    engine.save_settings(s)
+    looks = [
+        Variant(key="bright", label="Bright", when=VariantCondition(sky=["sunny"]), scene_ids=["day_cloudy"]),
+        Variant(key="dim", label="Dim", scene_ids=["evening_dark"]),
+    ]
+    _beneath_day(engine, fake_ha, "default", variants=looks)
+    _lamps(engine, "dim", "evening_dark", {"light.b": 5})
+    await _tick(engine, at(19, 0))
+    await engine.lamps.settle()
+    assert engine.lamps.targets["light.b"] == _at(20)  # sunny: the default's bright look beneath
+    fake_ha.set("sensor.lux", "100")
+    fake_ha.calls.clear()
+    assert await _tick(engine, at(19, 20)) == []  # cloudy now: the chapter's look is the same, so nothing is sent
+    await engine.lamps.settle()
+    assert fake_ha.calls == [] and engine.lamps.targets["light.b"] == _at(20)
+    _freeze(engine, at(19, 25))
+    assert await engine.manual_apply("evening", None)
+    await engine.lamps.settle()
+    assert engine.lamps.targets == {"light.a": _at(40), "light.b": _at(5), "light.c": OFF, "switch.d": OFF}
+    assert fake_ha.attr("light.b", "brightness") == round(5 * 255 / 100)
+    assert EVENING not in fake_ha.calls and CLOUDY not in fake_ha.calls  # the default's keypad scenes: never
+
+
+@pytest.mark.usefixtures("quick_checks")
+async def test_a_look_applied_by_hand_is_laid_over_the_default(engine, fake_ha):
+    """A chapter's look applied by hand on a template that takes the default is the same look: laid over the default."""
+    _beneath_day(engine, fake_ha, "default")
+    tmpl = engine.store.get(KIND_TEMPLATE, "standard_day")
+    tmpl["chapters"].append(_ch("late", clock("21:00"), "evening_dark").model_dump())
+    engine.store.put(KIND_TEMPLATE, "standard_day", tmpl)
+    _lamps(engine, "late", "evening_dark", {"light.a": 60})
+    await _tick(engine, at(19, 0))
+    await engine.lamps.settle()
+    await fake_ha.fire("light.c", "on", **fake_ha.lamps["light.c"], brightness=128, **CT)  # someone switches it on
+    fake_ha.calls.clear()
+    _freeze(engine, at(19, 30))
+    assert await engine.manual_apply("late", None)
+    await engine.lamps.settle()
+    assert engine.applied["chapter_id"] == "late"
+    assert engine.lamps.targets == {"light.a": _at(60), "light.b": _at(20), "light.c": OFF, "switch.d": OFF}
+    assert fake_ha.state("light.c") == "off" and fake_ha.attr("light.a", "brightness") == 153
+    assert _scene_calls(fake_ha.calls) == [EVENING]
+
+
+@pytest.mark.usefixtures("quick_checks")
+async def test_the_default_applied_by_hand_sends_the_rest_off(engine, fake_ha):
+    """The default's look applied by hand while it runs: every lamp its look does not name goes off, as when it took over."""
+    _grounds(engine, fake_ha)
+    _lamps(engine, "night", "day_cloudy", {"light.b": 20})
+    _def(engine)
+    _tmpl(engine, _ch("evening", clock("18:00"), "evening_dark", end=clock("23:00")))
+    await _tick(engine, at(23, 5))
+    await engine.lamps.settle()
+    assert _chapter(engine) == "default:night"
+    await fake_ha.fire("light.c", "on", **fake_ha.lamps["light.c"], brightness=128, **CT)
+    fake_ha.calls.clear()
+    _freeze(engine, at(23, 10))
+    assert await engine.manual_apply(None, None)
+    await engine.lamps.settle()
+    assert engine.applied["chapter_id"] == "default:night"
+    assert engine.lamps.targets == {"light.a": OFF, "light.b": _at(20), "light.c": OFF, "switch.d": OFF}
+    assert fake_ha.state("light.c") == "off" and _to(fake_ha, "light.c")
+
+
+@pytest.mark.usefixtures("quick_checks")
+async def test_the_default_takes_over_over_its_own_fade(engine, fake_ha, monkeypatch):
+    """The default's look, with every other lamp off, goes out over the default's own fade, as any look over its
+    chapter's: the lamp runner is handed the targets and the fade, and a switch going off waits for the fade's end."""
+    _grounds(engine, fake_ha)
+    _lamps(engine, "evening", "day_sunny", {"light.b": 40, "switch.d": 100})
+    _def(engine, fade_minutes=2)
+    _tmpl(engine, _ch("evening", clock("18:00"), "day_sunny", end=clock("23:00")))
+    handed: list[tuple] = []
+    real = LampRunner.apply
+
+    def apply(self, targets, seconds=0.0, night=None):
+        handed.append((dict(targets), seconds))
+        return real(self, targets, seconds, night)
+
+    monkeypatch.setattr(LampRunner, "apply", apply)
+    await _tick(engine, at(19, 0))
+    await engine.lamps.settle()
+    assert fake_ha.state("switch.d") == "on"
+    handed.clear()
+    await _tick(engine, at(23, 5))
+    assert handed == [({"light.a": OFF, "light.b": OFF, "light.c": OFF, "switch.d": OFF}, 120.0)]
+    assert engine.lamps.look_under_way and fake_ha.state("switch.d") == "on"  # (it switches at the fade's end)
+
+
+# ------------------------------------------------------------------------------- lamps beneath: no default, as before
+
+
+async def _lamps_day(tmp_path, name: str, unnamed: str, default: str | None) -> list[dict]:
+    """A day and the morning after of a template that picks no default (or one that cannot be read), with lamps: a look
+    that follows the sky and changes with it, a look with no lamps, a lamp changed by hand and one left alone, lamps no
+    look names, a look applied by hand and a night that ends the next morning. Ticks every half hour from 06:00 to 08:00
+    the next day. What each step leaves: the lamp calls, the lamp runner's targets, its marks and `applied`."""
+    hands.forget_own()
+    eng, ha, _ = ends._fresh(tmp_path, name)
+    s = eng.settings()
+    s.sky.smooth_minutes, s.sky.min_stay_minutes = 0, 0
+    eng.save_settings(s)
+    _grounds(eng, ha)
+    _lamps(eng, "bright", "day_sunny", {"light.a": 40, "light.b": 40})
+    _lamps(eng, "dull", "day_cloudy", {"light.b": 10})
+    _lamps(eng, "late", "evening_dark", {"light.a": 20, "switch.d": 100})
+    sky = [
+        Variant(key="sunny", label="Sunny", when=VariantCondition(sky=["sunny"]), scene_ids=["day_sunny"]),
+        Variant(key="cloudy", label="Cloudy", scene_ids=["day_cloudy"]),
+    ]
+    noon = _ch("noon", clock("12:00"), "no_such_scene")  # a look with no lamps (and no scene)
+    chapters = [_ch("morning", clock("07:00"), variants=sky), noon, _ch("evening", clock("18:00"), "evening_dark")]
+    _tmpl(eng, *chapters, default=default, unnamed_lamps=unnamed)
+    out = []
+    when = at(6, 0)
+    while when <= at(8, 0, day=23):
+        hhmm = when.strftime("%d %H:%M")
+        _freeze(eng, when)
+        if hhmm == "22 09:00":
+            await ha.fire("light.a", "on", **ha.lamps["light.a"], brightness=200, **CT)  # left alone for the night
+            await ha.fire("light.c", "on", **ha.lamps["light.c"], brightness=128, **CT)  # named by no look
+        elif hhmm == "22 10:00":
+            ha.set("sensor.lux", "100", device_class="illuminance")
+        elif hhmm == "22 14:00":
+            assert await eng.manual_apply("morning", "sunny")
+            await eng.lamps.settle()
+        n = len(ha.calls)
+        await eng.tick()
+        await eng.lamps.settle()
+        out.append(
+            {
+                "at": hhmm,
+                "lamp_calls": [c for c in ha.calls[n:] if c[0] in ("light", "switch")],
+                "targets": dict(eng.lamps.targets),
+                "left": dict(eng.lamps.left),
+                "by_hand": set(eng.lamps.by_hand),
+                "applied": copy.deepcopy(eng.applied),
+            }
+        )
+        when += timedelta(minutes=30)
+    await eng.stop()
+    return out
+
+
+@pytest.mark.usefixtures("quick_checks")
+@pytest.mark.parametrize(("unnamed", "default"), [("leave", None), ("default", None), ("leave", "gone"), ("default", "gone")])
+async def test_a_template_with_no_default_sends_its_lamps_as_before(tmp_path, monkeypatch, unnamed, default):
+    """What this proves: for a template with no default that can be read, whatever it says of the lamps a look does not
+    name, every look's lamp targets and every call the lamp runner makes are the same, step by step, as with the new
+    step forced off (the targets of the look's own lamp scenes, as in 0.22.0); and each look's targets are exactly those."""
+    with monkeypatch.context() as off:
+        off.setattr(Engine, "_look_lamps", lambda self, chapter, chosen, ctx, src_day: self._lamp_targets(chosen))
+        before = await _lamps_day(tmp_path, "off", unnamed, default)
+    looked: list[tuple] = []
+    look = Engine._look_lamps
+
+    def spied(self, chapter, chosen, ctx, src_day):
+        got = look(self, chapter, chosen, ctx, src_day)
+        looked.append((got, self._lamp_targets(chosen)))
+        return got
+
+    monkeypatch.setattr(Engine, "_look_lamps", spied)
+    now = await _lamps_day(tmp_path, "on", unnamed, default)
+    assert now == before
+    assert len(looked) >= 5 and all(got == own for got, own in looked)
+    assert any(t["lamp_calls"] for t in now) and any(t["left"] for t in now)  # (lamps were sent, and one left alone)
+    assert not any("light.c" in c[2]["entity_id"] for t in now for c in t["lamp_calls"])  # named by no look: never sent

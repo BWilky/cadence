@@ -457,3 +457,29 @@ async def test_each_storyline_runs_its_own_default(engine, store, fake_ha, tmp_p
             assert sent == [{"entity_id": "scene.x_late"}]
     assert store.get("runtime:exterior", "state")["applied"]["chapter_id"] == "default:x_glow"
     assert (store.get("runtime", "state") or {})["applied"]["chapter_id"] == "default:glow"
+
+
+async def test_an_empty_default_switches_off_only_its_own_storylines_lamps(engine, store, fake_ha, tmp_path):
+    """The exterior's default is empty: when it takes over, every lamp of the exterior's groups goes off, and a lamp of
+    main's groups, on, is not touched, though nothing names it."""
+    from .test_chapter_ends import at
+
+    _configure(engine, fake_ha)
+    for eid in ("light.hall", "light.porch", "light.path"):
+        fake_ha.lamp(eid, "on", brightness=200, **CT)
+    engine.save_lamp_group(LampGroup(id="hall", name="Hall", entities=["light.hall"]))
+    ext = _storyline(store, fake_ha, tmp_path)
+    ext.save_lamp_group(LampGroup(id="porch", name="Porch", entities=["light.porch", "light.path"]))
+    ext.store.put("chapter", "x_dark", {"id": "x_dark", "name": "Dark", "variants": []})
+    x_day = ext.store.get("template", "x_day")
+    x_day["chapters"][0]["end"] = {"kind": "clock", "time": "06:00"}
+    x_day["default_chapter"] = "x_dark"
+    ext.store.put("template", "x_day", x_day)
+    _freeze(ext, at(12, 5))
+    fake_ha.calls.clear()
+    await ext.tick()
+    await ext.lamps.settle()
+    assert ext.applied["chapter_id"] == "default:x_dark"
+    assert fake_ha.state("light.porch") == "off" and fake_ha.state("light.path") == "off"
+    assert fake_ha.attr("light.hall", "brightness") == 200
+    assert not [c for c in fake_ha.calls if c[0] == "light" and "light.hall" in c[2]["entity_id"]]

@@ -656,6 +656,31 @@ Most entries are one of a few mistakes. Check a new feature against each.
 - **Guarded by:** `tests/test_default_chapter.py::test_a_lamp_marked_under_the_default_is_taken_by_the_next_chapter`,
   `::test_taking_over_ends_the_night_for_left_lamps`.
 
+### Lamps no look names when the default takes over
+- **Scenario:** the exterior's default is empty. At the end of its last chapter every lamp must go off: those the
+  evening's look had on, one no look names that someone switched on, and a door light someone changed.
+- **Catch:** the lamp runner sends only the lamps it is given targets for, so a lamp no look names would stay on, and a
+  door light left alone is sent nothing until its night ends.
+- **Rule now:** the default's look is laid over 0 for every lamp of the storyline's own lamp groups (`_look_lamps`), and
+  the takeover ends the night (`_night_at_change`) before the look goes out, so the door light is sent too. Another
+  storyline's lamps are never among them.
+- **Guarded by:** `tests/test_default_chapter.py::test_an_empty_default_switches_every_lamp_off`,
+  `::test_the_default_sends_off_to_a_lamp_its_look_does_not_name`,
+  `tests/test_storylines.py::test_an_empty_default_switches_off_only_its_own_storylines_lamps`.
+
+### A chapter that takes the default for its lamps
+- **Scenario:** a template whose lamps a look does not name take the default. Its default's look changes with the sky,
+  the chapter's does not; or a lamp left alone under one chapter is named, under the next chapter the same night, only
+  through the default; or the default is gone.
+- **Catch:** choosing the default's look on every tick would send lamps under a chapter whose own look has not changed;
+  the default's levels could reach a lamp left alone; a default that is gone could read as "every lamp off".
+- **Rule now:** the default's look is chosen with the chapter's context only when the chapter's look is applied (by the
+  schedule or by hand), and only its lamps are laid under the chapter's: its keypad scenes are not pressed. A lamp left
+  alone stays so whatever names it. A default that cannot be read is no default: the look's own lamps alone are sent.
+- **Guarded by:** `tests/test_default_chapter.py::test_take_the_default_lays_the_look_over_it`,
+  `::test_the_look_beneath_is_chosen_with_the_chapters_context_at_its_apply`,
+  `::test_a_left_lamp_is_not_sent_to_by_a_look_laid_over_the_default`, `::test_a_missing_default_never_switches_lamps_off`.
+
 ## Known and accepted
 
 - A parentless, userless call on a light Cadence is fading, from something that is neither an automation nor a

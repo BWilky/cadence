@@ -3205,12 +3205,15 @@ class Engine:
                 music="keep" if keep_music else "run",
                 prefix=swap.get("prefix") or "Template change → ",
                 transition=swap.get("transition", True),
+                src_day=src_day,
             )
         elif can_apply and pickup:
             if self.hold.active:
                 self.release_hold("released: the building is in use again", "in_use")
             self._event("lights_on", cause=pickup)
-            await self.apply(chapter_obj, variant, current, entering_chapter=True, ctx=ctx, quick=True, prefix=f"In use ({pickup}) → ")
+            await self.apply(
+                chapter_obj, variant, current, entering_chapter=True, ctx=ctx, quick=True, prefix=f"In use ({pickup}) → ", src_day=src_day
+            )
         elif can_apply and not self.hold.active and (presence is None or presence.state == "in_use"):
             want = {"date": src_iso, "chapter_id": current.chapter_id, "variant_key": vkey}
             have = {k: (self.applied or {}).get(k) for k in want}
@@ -3223,12 +3226,12 @@ class Engine:
                     back = variant
                     if not chapter_obj.reevaluate and have["chapter_id"] == current.chapter_id and have["date"] == src_iso:
                         back = next((v for v in chapter_obj.variants if v.key == have["variant_key"]), variant)
-                    await self.apply(chapter_obj, back, current, entering_chapter=True, ctx=ctx, music="keep", prefix=fade_back)
+                    await self.apply(chapter_obj, back, current, entering_chapter=True, ctx=ctx, music="keep", prefix=fade_back, src_day=src_day)
             elif have != want and not waiting and not (judging and not chapter_changed):
                 # (While a change on a chapter that puts its lights back is judged, no new look of the chapter is sent,
                 # as none would be under the hold a chapter that holds begins at once.)
                 if chapter_changed or chapter_obj.reevaluate or self.applied is None:
-                    await self.apply(chapter_obj, variant, current, entering_chapter=chapter_changed, ctx=ctx)
+                    await self.apply(chapter_obj, variant, current, entering_chapter=chapter_changed, ctx=ctx, src_day=src_day)
         if self._look_unwatched:
             look_on = (src_iso, current.chapter_id, vkey, chapter_obj.reevaluate) if current and chapter_obj else None
             self._watch_the_look_on(was_connected, look_on)
@@ -3528,6 +3531,7 @@ class Engine:
         fade_seconds_override: float | None = None,
         music: str = "once",
         transition: bool = True,
+        src_day: date | None = None,
     ) -> None:
         """Apply a chapter's variant, and start the chapter's music if it is due.
 
@@ -3535,7 +3539,8 @@ class Engine:
         the music already on, so it starts when the chapter comes on and a change of look, someone walking back
         in or a look picked by hand leaves it alone; "run" starts it whatever is on; "keep" leaves what plays.
         `transition` False keeps a slow fade out of the status's `transition` (the fade back to the away
-        lights, which has its own state); it changes nothing in what is sent."""
+        lights, which has its own state); it changes nothing in what is sent. `src_day` is the day the chapter is
+        of, whose template says what the lamps the look does not name get (`_look_lamps`); None: they are left."""
         scenes = self.scenes()
         chosen = [scenes[sid] for sid in (variant.scene_ids if variant else []) if sid in scenes]
         label = f"'{chapter.name}'" + (f" · {variant.label}" if variant else "")
@@ -3575,7 +3580,8 @@ class Engine:
         try:
             # (by hand: no night; the default's look neither, so it never ends the marks of the night it runs in: the tick
             # ends the night when the chapter changes to or from the default, `_night_at_change`)
-            lamp_fading = self.lamps.apply(self._lamp_targets(chosen), fade_seconds, night=None if manual or default else applied_on)
+            targets = self._look_lamps(chapter, chosen, ctx, src_day)
+            lamp_fading = self.lamps.apply(targets, fade_seconds, night=None if manual or default else applied_on)
         except Exception as exc:  # noqa: BLE001 — the lamps must never stop the rest of the look
             self._lamps_broke(exc)
         for sc in chosen:
@@ -3969,6 +3975,39 @@ class Engine:
         lamp_scenes = self.lamp_scenes()
         chosen = [lamp_scenes[i] for sc in scenes for i in sc.lamp_scene_ids if i in lamp_scenes]
         return resolve(chosen, self.lamp_groups())
+
+    def _look_lamps(self, chapter: Chapter, chosen: list[CadenceScene], ctx: dict, src_day: date | None) -> dict[str, LampTarget]:
+        """The lamps' targets for a look applied for the current chapter (`apply` only: a Test, the off scene, the
+        fade-off and the mirrored scenes ask `_lamp_targets`, as before).
+        - The default's own look: every lamp of this storyline's groups off, the look laid over that.
+        - A chapter's look on a template that gives the lamps a look does not name the default (`unnamed_lamps`
+          "default") and has a default that can be read: every lamp off, then the default's look, chosen with the
+          chapter's context at this apply, then the chapter's look, later winning. Only the lamps: the default's keypad
+          scenes, extra calls and music are not run.
+        - Otherwise, as before: the look's own lamps, and a lamp it does not name is not touched."""
+        if _is_default(chapter.id):
+            beneath: list[CadenceScene] = []
+        else:
+            dflt = self._lamps_beneath(src_day)
+            if dflt is None:
+                return self._lamp_targets(chosen)
+            look = self.choose_variant(dflt, None, ctx)
+            scenes = self.scenes()
+            beneath = [scenes[sid] for sid in (look.scene_ids if look else []) if sid in scenes]
+        off = {e: LampTarget(0, None) for g in self.lamp_groups() for e in g.entities}
+        return {**off, **self._lamp_targets([*beneath, *chosen])}
+
+    def _lamps_beneath(self, src_day: date | None) -> Chapter | None:
+        """The default a chapter of `src_day` lays its look over, for lamps: the default of what runs that day
+        (`_day_pick`) when it gives the lamps a look does not name the default and that default can be read; else None,
+        and the look's own lamps alone are sent."""
+        if src_day is None:
+            return None
+        tmpl, plan = self._day_pick(src_day)
+        unnamed = plan.unnamed_lamps if plan is not None else (tmpl.unnamed_lamps if tmpl is not None else None)
+        if unnamed != "default":
+            return None
+        return self._default_for(tmpl, plan)
 
     @staticmethod
     def _music_signature(actions: list[tuple[str, MusicAction]]) -> str:
@@ -4883,7 +4922,8 @@ class Engine:
                 target_res.start = self.now().isoformat()
             # Starting a chapter by hand starts its music too (and tries again music that was refused). Picking one of
             # its looks is a change of look: the music is left alone if it is this chapter's that is on.
-            await self.apply(ch, variant, target_res, entering_chapter=True, ctx=ctx, manual=True, music="once" if variant_key else "run")
+            music = "once" if variant_key else "run"
+            await self.apply(ch, variant, target_res, entering_chapter=True, ctx=ctx, manual=True, music=music, src_day=day)
             self.wake()
             return True
 
