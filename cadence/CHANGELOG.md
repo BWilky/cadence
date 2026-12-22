@@ -1,5 +1,67 @@
 # Changelog
 
+## 0.23.0
+
+- **A chapter can end.** On a template's page, the panel for a chapter has a new setting, **Ends**. It
+  is set the ways a start is: a clock time, the sun, when the building is asleep, when motion is quiet,
+  or when a sensor changes, with a "no sooner than" and an "at the latest" time for the kinds that
+  wait. A chapter with no end runs until the next one starts, as it always has. If the next chapter
+  starts first, the end is never used. An end at or before the chapter's own start is the next day's:
+  an evening that ends at 02:00 ends the morning after. A day with its own chapters can give them
+  ends too. A restart does not bring an ended chapter back.
+- **The default beneath the day.** A template can now pick one chapter from the list as its
+  **Default beneath the day**. It runs whenever the template runs and no chapter does: before the
+  day's first chapter (when nothing carries over from yesterday), and from the end of a chapter until
+  the next one starts. While it runs it is the current chapter: its name is on the Now page and the
+  tile, its looks follow the sky and motion as any chapter's do, and a change by hand does what the
+  chapter says. Its music is not used. Going to it ends a manual hold, as a new chapter does, and it
+  ends the night for lamps that are left alone, which are then sent the look again. A chapter that
+  starts while the default runs begins a new night too. If the default is the same chapter on both
+  sides of midnight it is one run: nothing is sent and no hold is released. A day that runs
+  only when occupied treats it as any other chapter. If the chosen chapter is deleted or cannot be
+  read, the template runs as if it had none, and Activity says so once.
+- **Lamps a look does not name.** A template with a default has a second choice, **Lamps a look does
+  not name**. **Leave them as they are** is how it has always been. **Take the default's level** lays
+  the chapter's look over the default's, lamp by lamp: a lamp the chapter names gets the chapter's
+  level, one it does not name gets the default's, and a lamp neither names is switched off. This is
+  for lamps only; a keypad scene sets all its zones. When the default itself runs, every lamp in the
+  groups of that storyline is switched off unless the default's look names it, so an empty default
+  is "everything off". A lamp that is left alone stays left alone under a chapter, whatever names it.
+- **A template with no default and no chapter that ends sees nothing new.** It sends the same to
+  Home Assistant, shows the same on the pages and cards, and keeps its record as before. **The update
+  converts nothing**: no template, day or chapter is changed, and both new settings start empty.
+- **Converting a template by hand.** For a template that has a Nightlight chapter at both ends of the
+  day (late in the evening, and again early in the morning):
+  1. Open the template. Under **Default beneath the day**, pick the Nightlight chapter.
+  2. Open the evening chapter, the one that runs before the late Nightlight. Under **Ends**, choose
+     the condition the late Nightlight's start had (for example "Ends at" the same time, or "Ends when
+     the building is asleep" with the same times).
+  3. Remove both Nightlight places from the template (**Remove from template** in the panel), and
+     save. The chapter stays in the list: it is now the default.
+  If the template must also set the lamps a look does not name, choose **Take the default's level**.
+- **What a manual hold says.** When the chapter that is running will end before the next one starts,
+  a hold is announced until the end ("holding until 22:00") instead of until the next chapter. When
+  the end waits on a condition and may come first, it says **until the chapter ends**.
+  The quiet time before a chapter ends, in which the sky does not move the lights, counts from the
+  end too, when that comes first (a waiting end, whose time is not known, does not count).
+- **The pages.** The slate and the Planner draw the default as a grey band beneath the day, named once,
+  and a chapter's block stops at its end. An end that waits is drawn as a hold's hatched tail is,
+  from its earliest to its latest time. The Now page shows the default's name with a quiet **default**
+  tag, and "Next" names the default when a chapter's end comes first. A chapter's row on the Chapters
+  page says when it is the default of a template, and it cannot be deleted while it is.
+- **What the dashboard cards show until their own release.** The chapter name on the tile is right:
+  the default's name while it runs. The timeline on the cards does not know about ends yet, so it
+  draws an ended chapter until the next one starts. The status carries the new information for the
+  next card release.
+- **Going back to 0.22 keeps running, but loses the defaults and the ends** at the next save of a
+  template or a day: 0.22 ignores what it does not know and then writes without it. Until then 0.22
+  runs the chapters as if none ended.
+- **Also from 0.22.0's review.** A light switched off by a guest during a lost connection to Home
+  Assistant, after it had been pressed by a Try, a Test or a preview, is now noticed when the
+  connection returns, in a group that is left alone. A damaged lamp group no longer fills Activity
+  with one warning for each light that changes. A saved lamp group with no name or no id no longer
+  confuses the check that keeps a lamp in one group.
+
 ## 0.22.0
 
 - **Any light or switch can be a lamp.** A lamp group now takes switches as well as lights: an outdoor

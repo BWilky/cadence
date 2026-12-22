@@ -114,6 +114,7 @@ whether it is on. The same chapter can be used more than once in a template.
 **What a template decides for each use**, which is not carried from one template to another:
 
 - how the chapter **starts**,
+- whether and when it **ends** (see *Chapters that end, and the default beneath the day* below),
 - whether it **holds**,
 - whether it is **on in this template**,
 - which chapter it is.
@@ -148,6 +149,46 @@ following chapters wait, until the sensor clears or a hard end time passes. A ha
 the chapter's start means the next morning, so *Late Night Crowd, hold while the lounge occupancy
 group is on, hard end 01:30* runs past midnight and the next day's Nightlight waits for it. The
 planner draws the previous day's chapter continuing into the early hours ("← Late Night Crowd").
+
+**Chapters that end, and the default beneath the day.** Until 0.23.0 a chapter always ran until the
+next one started, so a quiet look for the small hours had to be a chapter of its own, placed twice in
+every template. Now a use can **end**, and a template can name a chapter that runs underneath.
+
+- **Ends.** A use has an **Ends** setting, under its start. **When the next chapter starts** is the
+  default and is how every chapter has always worked. The other choices are set the ways a start is: a
+  clock time, a time relative to the sun, when the building is asleep, when motion is quiet, or when a
+  sensor changes, the last three with a "no sooner than" and an "at the latest" time. A chapter that is
+  still running when the next one starts is ended by that start: the end is then never used. An end at
+  or before the chapter's own start means the next day: an evening that ends at 02:00 ends the morning
+  after. A chapter that has ended does not come back, even after a restart, and a date with its own
+  chapters can give them ends as a template does.
+- **The default beneath the day.** A template has a **Default beneath the day**: one chapter from the
+  list, or none. It runs whenever the template runs and no chapter does: before the day's first
+  chapter (when yesterday's last chapter has ended, or nothing carries over), and from the end of a
+  chapter until the next one starts. While it runs it is the current chapter in every way: its looks
+  follow the light and motion as any chapter's do, its fade is used, a change by hand does what the
+  chapter says, and its name is on the Now page and the dashboard. Its music is not used. A chapter can be both
+  placed on the day and picked as the default.
+- **When it takes over,** a manual hold ends, as at any chapter change. The night ends too for lamps
+  that are left alone (see *Groups that are left alone*): they are sent the look again. The same
+  happens when a chapter starts while the default is running. If the default runs at midnight and the
+  new day's template picks the same chapter, it carries on as one run: nothing is sent, no hold is
+  released and the lamps stay as they are. If the new day picks another, that one takes over at
+  midnight. If the new day's template picks none, the default carries on until that day's first
+  chapter; if the new day runs no template, nothing is current and Cadence sends nothing, as before.
+  A template with a default and no chapter switched on runs the default all day.
+- **If the default cannot be read** (its chapter was deleted, say), the template runs as if it had
+  none, and Activity says so once. It never means "every lamp off".
+- **Run only when occupied is a separate thing.** The default is treated as any chapter is on such a
+  day: which look shows follows the day's occupancy settings.
+- **What does not change.** A template with no default and no chapter that ends runs exactly as it did
+  before 0.23.0, and the update changes nothing that is stored: converting a template is done by
+  hand. To convert one that has a Nightlight chapter at both ends of the day: pick Nightlight as the
+  default; give the evening chapter an end with the condition the late Nightlight's start had; then
+  remove the two Nightlight places from the template.
+- **Not yet.** Starting the default early by hand ("end this chapter now") is not offered. The
+  dashboard cards draw a chapter until the next one starts, an ended one included, until their own
+  release; the name on the tile is right.
 
 Cadence only changes what a chapter explicitly says. If Coffee Bar starts a playlist and Breakfast
 has no music, Breakfast changes the lights and leaves the music exactly as it is.
@@ -197,14 +238,15 @@ drops them). If you have unsaved edits and try to leave, Cadence asks whether to
 | Looks | How many looks it has. |
 | Fade | Its fade time, or a dash for none. It is left out on a narrow screen. |
 | Music | A note and the name of what it first plays, or a dash for no music. It is left out on a narrow screen. |
-| Used in | The templates that use it, with "×2" when a template uses it twice (for example "Standard day ×2, Quiet day"), or a dash when no template does. "Unknown" means Cadence could not load the templates, so it cannot tell; Delete is then left to try, and Cadence refuses it if something uses the chapter. |
+| Used in | The templates that use it, with "×2" when a template uses it twice (for example "Standard day ×2, Quiet day"), "the default of Quiet day" when a template picks it as its default beneath the day, or a dash when no template does. "Unknown" means Cadence could not load the templates, so it cannot tell; Delete is then left to try, and Cadence refuses it if something uses the chapter. |
 
 The row menu has **Edit**, **Duplicate** and **Delete**. **Duplicate** makes a copy named after the
 chapter with "(copy)" added, and opens it: a copy of "Coffee Bar" is named "Coffee Bar (copy)". This is how
 one template gets a chapter that differs from the others. **Delete** asks you to press it again.
 
-**A chapter that is used cannot be deleted.** That means a chapter that a template uses, or that
-a date uses from yesterday onward (a date's own arrangement in the Planner). For a template, the menu
+**A chapter that is used cannot be deleted.** That means a chapter that a template uses or picks as
+its default beneath the day, or that a date uses from yesterday onward (a date's own arrangement in
+the Planner). For a template, the menu
 says which, for example "Used by the template Standard day.", and on the chapter's own page
 **Delete** is greyed out with the reason beside it. The menu does not know about dates: when only a
 date uses the chapter, **Delete** can be pressed, and Cadence then refuses it and names the dates. To delete a chapter, point its uses at another chapter first, or remove
@@ -298,15 +340,16 @@ template that was chosen but replaced before any of its chapters came on. Cadenc
 ### A template's page
 
 The page opens with the template's name, description and colour and, under them, **Run only when
-occupied**. Below that is the day as a **slate**, with a panel for the chapter you pick beside it (below
+occupied** and **Default beneath the day** (with, once a default is picked, **Lamps a look does not
+name**). Below that is the day as a **slate**, with a panel for the chapter you pick beside it (below
 it on a narrow screen), and the page's own **Save template** and **Discard** buttons.
 
 The slate is a 24-hour day drawn as a column, midnight at the top, with each chapter the template
-uses as a block from its start to the start of the next one. A block shows its chapter's colour and
-name. The template does not hold the chapters' looks, fades or music: those are on the Chapters page.
+uses as a block from its start to the start of the next one, or to its own end when that comes first.
+A block shows its chapter's colour and name. The template does not hold the chapters' looks, fades or music: those are on the Chapters page.
 
 - **Pick a block** to open it in the side panel. The panel has **Chapter** (which chapter this use
-  is; change it to point the use at another), **Starts**, **Hold** and **On in this template**,
+  is; change it to point the use at another), **Starts**, **Ends**, **Hold** and **On in this template**,
   with a short summary of the chapter's looks, fade and music, **Edit chapter** (to the Chapters
   page) and how many templates use the chapter. Changing **Chapter** for the use that is running now
   changes the lights only if the new chapter's look differs, and the new chapter's music does not
@@ -314,7 +357,14 @@ name. The template does not hold the chapters' looks, fades or music: those are 
   template and leaves the chapter in the list. With nothing picked the panel says "Pick a chapter on
   the day, or add one."
 - **Drag a block's top edge** to move a start that is a clock time. Other kinds of start (sun,
-  sensor) are set in the panel.
+  sensor) are set in the panel. **Drag a block's bottom edge** to move its end when it has a clock
+  end that comes before the next chapter's start; otherwise it moves the next chapter's start. A drag
+  never makes an end: set one in the panel.
+- **The default beneath the day** is a grey band under the whole day, named once, with the chapters
+  drawn over it. Where no chapter runs, the band shows what runs: the time after a block's end, and
+  before the first chapter. A template with no default leaves the time after an end empty.
+- **An end that waits for a condition** is drawn as a hold's tail is: hatched, from its earliest time
+  to its latest (or the next start), with "ends when the building is asleep, by 23:30" on hover.
 - **Add a chapter** with the **Add chapter** button under the slate, or by right-clicking the slate at
   the time you want ("Add a chapter at 07:30"). Both list the chapters by name and
   **New chapter…**, which asks for a name, makes the chapter on the Chapters page (empty, to be
@@ -407,6 +457,12 @@ for that date. A look can still be **forced** for one date: a chapter with more 
 
 A date's own chapters keep their chapter in the list in use: a chapter used by a date from yesterday
 onward cannot be deleted from the Chapters page.
+
+**Defaults and ends in the Planner.** Each day is drawn as the template's slate is, the default
+beneath it as a grey band and each block ending where its chapter ends. A day that follows its template
+shows the ends but cannot move them; a day with its own chapters can drag a clock end by the bottom edge
+of a block. When a date is given its own chapters it takes the template's default and its **Lamps a
+look does not name** choice, as it takes the occupancy settings; they are kept with the date.
 
 ### Music
 
@@ -536,7 +592,9 @@ when the wait is over, the look comes up for whatever the level is then.
   chapter starts, the look stays put, because the next chapter is about to change it anyway. A
   next chapter that is waiting for a sensor counts from its hard start; with no hard start it is
   not known when it begins, so the rule does not apply. The same goes for a chapter that is being
-  held past the next one's start.
+  held past the next one's start. A chapter that ends at a set time (a clock or sun end) counts
+  from that end when it comes first. An end that waits for a condition is not known until it comes,
+  so it does not count, and a look may change in the minutes before it.
 
 When a look is held back like this, the sky shows the level it is really in; the look is still the
 one that was chosen before. The Now page says "holding until the next chapter" (or "until this
@@ -651,6 +709,21 @@ whose lamp scenes do not hold it leaves it as it is. So the off scene of *Run on
 the night look of an Away template and any other look meant to be dark each need a lamp scene that
 turns the lamps off; without one the lamps stay on in a building Cadence counts as dark.
 
+**Lamps a look does not name, and the default beneath the day.** A template that picks a default
+(see *Chapters that end, and the default beneath the day*) can change that. On the template's page,
+**Lamps a look does not name** has two choices. **Leave them as they are** is what is written above,
+and is how every template works until you change it. **Take the default's level** lays a chapter's look
+over the default's: each lamp gets the chapter's level if the chapter's look names it, else the default's
+level, else 0% (off). The default's look is chosen with the sky, motion and the rest as they are
+when the chapter's look is sent, and is not followed afterwards. Only lamps are laid over: a keypad
+scene sets all its zones, and the default's keypad scenes are pressed only while the default itself
+runs. A lamp that is left alone (below) stays so whatever names it. When the default itself runs,
+every lamp in this storyline's groups that its look does not name is switched off, left-alone lamps
+included, because the default taking over ends the night for them. A default with no looks, or looks
+with no lamp scenes, switches every lamp of the storyline off, which is how an exterior storyline goes
+dark. Another storyline's lamps are never touched. If the default cannot be read, no lamp is switched
+off because of it.
+
 - **Slow fades.** When a look has a fade of a minute or more (a chapter's **Fade (min)**, a template
   change, Away), the lamps fade over that time, alongside the Lutron lights; they do not need Lutron
   Scene Fade for it. Cadence moves each lamp in small steps from where it is to its level: a point of
@@ -709,10 +782,13 @@ room. For a lamp in such a group:
   page, and **Test now** on a Cadence scene, do send to it, and it stays marked. The same presses on
   a lamp that is not marked do not leave it alone for the night: the next look takes it. But if
   someone changes it after the press (a guest switches it off, say), it is marked from then on, as any
-  lamp changed by hand is. What the lamp reports in the 20 seconds after a press, or at the level the
-  press sent, is taken as the press's own.
+  lamp changed by hand is, and so is one found changed when the connection to Home Assistant comes
+  back, if it was changed while the connection was down. What the lamp reports in the 20 seconds after a
+  press, or at the level the press sent, is taken as the press's own. After a restart Cadence forgets
+  the press, and the lamp stays marked until the next look.
 - It is let go when the night ends: the first chapter to start on a later date than the one it was
-  marked on takes it again. Sooner if whoever changed it puts it back where Cadence had it (it must
+  marked on takes it again, and so does the default beneath the day taking over, or a chapter starting
+  while the default runs (a lamp changed by day, under the default, is not kept for the night). Sooner if whoever changed it puts it back where Cadence had it (it must
   be at the level the look had for it when it was marked, and the look must still have it there;
   nothing is sent to it). If the look has moved on, it stays marked: a light switched off at dusk is
   not switched off again at two in the morning.
@@ -1024,7 +1100,10 @@ building: Settings no longer has "Manual hold behaviour". There are four choices
   light switched off by hand just after Cadence restarts or is updated now holds too (see *After a
   restart or an update*, below), where before it went unnoticed. A building that was set
   to hold for a fixed time before is the exception: its chapters start on **Hold for a set time**, with
-  the minutes it had.
+  the minutes it had. A hold that would last until the next chapter lasts only until the chapter's
+  **end** when that comes first, and says so: "holding until 22:00", or "until the chapter ends" when
+  the end waits on a condition and may come first. When the chapter ends, the hold ends, and the default
+  beneath the day (if the template has one) takes over.
 - **Hold for a set time.** The same hold, but it lasts the **Minutes** you give. When they are up the
   lights fade back to the chapter's look, over the chapter's own fade. The music is not started again.
   Nothing fades back into an empty building, or while auto mode is off, and it is not tried again
@@ -1108,8 +1187,9 @@ with the time; a hold shows on the hold card.
 A hold begins when the chapter's choice is one of the two holds and a keypad LED changes when Cadence
 didn't expect it (outside the grace window that covers each chapter's fade), or when a light is changed
 through Home Assistant on a chapter that puts its lights back. The Now page and the dashboard cards
-show it, with when it ends. **Resume automation now** on the Now page, or resuming from a dashboard
-card, ends it early.
+show it, with when it ends: the next chapter's start, or the running chapter's end when that comes
+first ("until the chapter ends" when the end waits on a condition). **Resume automation now** on the
+Now page, or resuming from a dashboard card, ends it early.
 
 ### The Settings page
 

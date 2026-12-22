@@ -39,6 +39,11 @@ Most entries are one of a few mistakes. Check a new feature against each.
    steps, another storyline's sends, a restore's own LED change.
 9. **An empty building.** Anything new that sends must be stopped by "run only when occupied", an away period,
    auto mode off, a hold and dry run, exactly as a look is.
+10. **A new way a chapter can stop being current, or a current chapter that is in no template.** Since 0.23.0 a chapter
+    can end, and the default runs under the id `default:<chapter id>`, which no template or plan holds. Everything that
+    reads "the current chapter" by id, date or place (holds, the hand watch, the night for the lamps, the journal, the
+    music, previews, the status) must be asked what it does when nothing is current, and when the current chapter is
+    the default (see "Chapters that end" and "The default").
 
 ---
 
@@ -108,6 +113,21 @@ Most entries are one of a few mistakes. Check a new feature against each.
 - **Rule now:** each of the two not sent keeps what the stored chapter has; a page that sends them changes them.
 - **Guarded by:** `tests/test_shared_chapters_api.py::test_a_page_from_before_the_choice_keeps_it`,
   `::test_a_page_that_sends_the_choice_changes_it`, `::test_a_new_chapter_from_an_old_page_holds`.
+
+### A page left open from before the default and the ends
+- **Scenario:** a Templates page (or a Planner pane) loaded before 0.23.0 stays open across the update and saves a
+  template or a day with its own chapters. It sends no `default_chapter`, no `unnamed_lamps` and no `end` on any place.
+- **Catch:** a save that wrote the body as sent would drop the default, the lamps choice and every end, silently: the
+  night's lights would stop going out and nobody would know why. A chapter's own page cannot do this: an end belongs
+  to the place, not to the shared chapter.
+- **Rule now:** a key not sent (read from `model_fields_set`) keeps what is stored: the default and the lamps choice on
+  the document, and each place's end by place id, whole chapters written out in full included. A key sent as `null`
+  removes it, and a place new to the document has nothing to keep. A default naming no shared chapter is refused (400
+  `unknown chapter: <id>`), unless it is the one already stored. A chapter that is a template's or a day's default
+  cannot be deleted (409).
+- **Guarded by:** `tests/test_shared_chapters_api.py::test_a_page_from_before_keeps_the_default_the_lamps_choice_and_the_ends`,
+  `::test_a_day_keeps_its_own_default_from_an_old_page`, `::test_null_removes_them`, `::test_an_unknown_default_is_refused`,
+  `::test_a_chapter_that_is_a_default_cannot_be_deleted`, `tests/test_old_documents.py::test_a_template_a_plan_and_a_place_from_before_load`.
 
 ### Going back a version
 - **Scenario:** 0.19 cannot read templates saved by 0.20.
@@ -235,8 +255,8 @@ Most entries are one of a few mistakes. Check a new feature against each.
 - **Rule now:** a hold's end as the last tick found it is used only while it is still ahead (a waiting end only while
   its hard latest is). Otherwise the hold is announced as for a chapter with no end, until the next chapter, and that is
   when it ends; a next start already past is not named either (with the default after the end, "until the next
-  chapter", and the default's takeover on the next tick ends it). The tick works out the hold's end before anything in
-  it can begin a hold.
+  chapter", and the default's takeover ends it on the next tick: true between ticks only, see "Known and accepted").
+  The tick works out the hold's end before anything in it can begin a hold.
 - **Guarded by:** `tests/test_chapter_ends.py::test_a_hold_begun_just_after_an_end_is_not_announced_until_a_time_already_past`,
   `::test_a_hold_the_tick_begins_as_an_end_passes_is_announced_as_after_it`,
   `tests/test_default_chapter.py::test_a_hold_begun_just_after_an_end_with_the_default_after_it_names_no_past_time`.
@@ -626,6 +646,122 @@ Most entries are one of a few mistakes. Check a new feature against each.
 - **Guarded by:** `tests/test_lamps_switch.py::test_a_nameless_stored_group_is_named_by_its_key_and_can_be_saved_again`,
   `tests/test_lamps_left.py::test_a_stored_group_with_no_name_is_named_by_its_key_not_an_error`.
 
+## Chapters that end
+
+### A restart after a waiting end fired
+- **Scenario:** a chapter's end waits on a sensor (a door going quiet), the end comes at 10:00 and the chapter's look is
+  gone. The door is open again and someone walks by when Cadence restarts.
+- **Catch:** a chapter whose end is only "the sensor is quiet now" would be current again, with its motion look, as soon
+  as the sensor said otherwise: an ended chapter brought back by a restart.
+- **Rule now:** an end that came is remembered in the runtime record (`ended`, keyed like `triggered`, kept for today
+  and yesterday) and replayed onto the row at every resolve. A restart sends nothing for the chapter. A chapter with the
+  same id on the template the day moves to stays ended that day, as a started chapter stays started, and an end
+  remembered for one chapter is no end of another that has none.
+- **Guarded by:** `tests/test_chapter_ends.py::test_an_end_that_fired_survives_a_restart`,
+  `::test_ended_is_kept_for_today_and_yesterday_only`, `::test_an_end_that_came_stays_through_a_template_change`,
+  `::test_an_end_that_came_does_nothing_to_a_chapter_with_no_end`.
+
+### A start beats an end
+- **Scenario:** a chapter's end waits on a sensor, and the next chapter starts at 12:00 while it has not come.
+- **Catch:** the old chapter's end armed after the next one has started would end the wrong chapter, or fire a line in
+  Activity for a chapter that is not running.
+- **Rule now:** an end is armed only for the chapter that is current, and only from its `earliest`. A start that comes
+  first takes over and the end is never used.
+- **Guarded by:** `tests/test_chapter_ends.py::test_a_start_beats_an_end`,
+  `::test_a_waiting_end_is_not_armed_once_the_next_chapter_starts`.
+
+### An end at or before the start, and a hard end already past
+- **Scenario:** an evening chapter that starts at 23:30 ends at 02:00, or at sunrise; a waiting end's `earliest` is
+  21:00 on a chapter that starts at 23:00; a chapter that waits for the building to be asleep starts at 22:30 although
+  its hard end was 22:00.
+- **Catch:** an end read on the chapter's own date falls before the start, and the chapter would never run, or end
+  before it began.
+- **Rule now:** an end (and an `earliest` or `latest` of one) at or before the chapter's start, or its nominal time while
+  the start is not known, is the next day's. A hard end that passed before the chapter began ends it as it begins.
+- **Guarded by:** `tests/test_schedule.py::test_a_clock_end_at_or_before_the_start_is_the_next_day`,
+  `::test_a_sunrise_end_on_an_evening_chapter_is_tomorrows_sunrise`, `::test_a_waiting_end_is_pending_with_its_latest`,
+  `tests/test_chapter_ends.py::test_an_earliest_at_or_before_the_chapter_is_the_next_morning`,
+  `::test_a_hard_end_passed_before_a_late_start_ends_it_as_it_starts`.
+
+### An end after midnight, on yesterday's last chapter
+- **Scenario:** an evening that started at 23:30 ends at 00:30 and carries into the new day; or its end waits on a sensor,
+  or yesterday's chapter ended before midnight.
+- **Catch:** today's rows hold neither yesterday's chapter nor its end: the carried chapter would run for ever, or a
+  restart would forget an end that came after midnight, or the carry-over line would run on past the end.
+- **Rule now:** the carried chapter is judged by yesterday's row, and a waiting end that comes after midnight is
+  remembered under yesterday's date. A carry-over that ended before midnight is none, and one that ends today is cut to
+  the end. Yesterday's end counts when today has no chapters of its own that could carry it.
+- **Guarded by:** `tests/test_chapter_ends.py::test_yesterdays_chapter_ends_after_midnight`,
+  `::test_a_carry_over_that_ended_last_night_is_none`, `::test_yesterdays_waiting_end_is_remembered_under_yesterday`,
+  `::test_yesterdays_end_counts_when_today_has_none`.
+
+### An end that cannot be read
+- **Scenario:** a waiting end names a sensor that is unavailable, or a motion sensor that is not set.
+- **Catch:** "unknown" read as "quiet" would end the chapter in the middle of the evening.
+- **Rule now:** a sensor or motion that cannot be read ends nothing; the hard end still comes at its time.
+- **Guarded by:** `tests/test_chapter_ends.py::test_a_sensor_that_cannot_be_read_ends_nothing`,
+  `::test_a_motion_end_waits_while_motion_cannot_be_read`, `::test_a_waiting_end_fires_at_its_latest`.
+
+### A chapter that becomes current as its holder ends
+- **Scenario:** a chapter's hold keeps the next one waiting, the holder's end comes, and the chapter that was waiting has
+  an end of its own (already due, or waiting on a sensor that is already quiet); or several holders end in a chain.
+- **Catch:** the chapter that became current was not judged until the tick after, so its look was sent and its end came a
+  tick late; with a chain, one tick per link.
+- **Rule now:** the tick works out the day again after an end that ends a hold and judges the chapter that is now
+  current as any: one bounded loop, at most the day's rows plus one passes (cannot happen more; then the next tick
+  goes on, and says so in the log).
+- **Guarded by:** `tests/test_chapter_ends.py::test_the_chapter_a_holder_hands_to_has_its_own_end_judged_on_the_same_tick`,
+  `::test_the_same_chapter_released_by_its_holders_sensor_ends_as_it_starts`,
+  `::test_a_chain_of_holders_that_end_settles_on_one_tick`, `::test_settling_the_ends_is_bounded`,
+  `::test_the_carry_over_on_the_tick_a_carried_holder_ends_is_the_next_ticks`.
+
+### The clock before Home Assistant has said where the building is
+- **Scenario:** a first start, with the clock in UTC, on a tick that finds a chapter's end already past.
+- **Catch:** the end releases the manual hold of a chapter, as every chapter boundary did before 0.15.1.
+- **Rule now:** a boundary releases a hold only once the place is known (`self._place`), an end's included.
+- **Guarded by:** `tests/test_chapter_ends.py::test_an_end_keeps_a_hold_before_home_assistant_has_said_where_the_building_is`.
+
+### A template with no ends
+- **Scenario:** a template with no default and no chapter that ends, run for a whole day, after yesterday.
+- **Catch:** the new step in the tick, or a default's id read where a chapter's was, changing what a building that uses
+  neither sees: the sends, the `applied` record, the journal, the status, the entities.
+- **Rule now:** every new branch of `Engine.tick` is behind "a row has an end" or "the template picked a default": for
+  such a day `_chapter_ends` is not entered, `_night_at_change` returns when neither chapter is a default, and nothing
+  new is posted (`beneath` and a row's `end` are left out of the entities, not nulls).
+- **Guarded by:** `tests/test_chapter_ends.py::test_a_template_with_no_ends_runs_a_whole_day_as_before`,
+  `tests/test_default_chapter.py::test_a_template_with_no_default_is_as_before`,
+  `::test_a_template_with_no_default_sends_its_lamps_as_before`,
+  `::test_a_one_storyline_site_with_no_default_publishes_as_before`.
+
+### The sky near an end
+- **Scenario:** a chapter ends at 22:00, with a look that follows the light, and the light changes at 21:50.
+- **Catch:** the "quiet before the chapter ends" rule counted only the next start, so the look moved ten minutes before
+  the default took over.
+- **Rule now:** the quiet time counts from whichever comes first, the fixed end or the next start; another default
+  taking over at midnight counts too. A start after the end does not count. A waiting end is not known until it
+  comes, so it does not quiet the sky (see "Known and accepted").
+- **Guarded by:** `tests/test_sky_quiet.py::test_the_quiet_time_counts_from_the_end`,
+  `::test_the_quiet_time_does_not_count_from_an_end_a_start_comes_before`, `::test_a_waiting_end_does_not_quiet_the_sky`.
+
+### Ends and the default on a status over the size limit
+- **Scenario:** a day with many chapters and long events, over `MAX_ATTR_BYTES`.
+- **Catch:** a new key on every row pushes a status that fit over the limit, and the recorder then stores no attributes
+  at all.
+- **Rule now:** a row's `end` and `end_pending` and the status's `beneath` are posted only when there is one, and are
+  the last things trimmed, after the events; the rows are then as cards before ends knew them.
+- **Guarded by:** `tests/test_publish.py::test_the_rows_ends_and_the_default_go_last`,
+  `::test_trimming_order`, `tests/test_default_chapter.py::test_the_status_entity_names_what_is_beneath`.
+
+### Another storyline's ends and default
+- **Scenario:** two storylines; one has a chapter that ends with the default beneath it, the other the same chapter id.
+- **Catch:** `ended`, the default's id and the lamps it switches off are keyed by storyline or they are shared.
+- **Rule now:** each engine keeps its own `ended`, reads its own storyline's chapters for a default, switches off only
+  its own lamp groups, and names its own default on its own entities.
+- **Guarded by:** `tests/test_chapter_ends.py::test_an_end_is_the_storylines_own`,
+  `tests/test_storylines.py::test_each_storyline_runs_its_own_default`,
+  `::test_an_empty_default_switches_off_only_its_own_storylines_lamps`,
+  `tests/test_default_chapter.py::test_each_storylines_status_entity_names_its_own_default`.
+
 ## The default
 
 ### The default across midnight
@@ -633,8 +769,9 @@ Most entries are one of a few mistakes. Check a new feature against each.
   are all switched off runs its default for several days.
 - **Catch:** a chapter's run is keyed by its id and its date, so a new date alone would read as a chapter change: the
   look sent again, a manual hold released, a journal line, the put-back count reset.
-- **Rule now:** the default's id carries no date, and while the same `default:` id is applied its run keeps the date it
-  took over on. Nothing at midnight is a chapter change.
+- **Rule now:** the default's id carries no date, and a default that was running at midnight, when the new day's
+  template picks the same chapter, keeps the date it took over on (see "The same default after a day that ran
+  nothing" for when it does not). Nothing at midnight is then a chapter change.
 - **Guarded by:** `tests/test_default_chapter.py::test_one_run_across_midnight`,
   `::test_a_default_with_no_chapters_runs_all_day`.
 
@@ -672,9 +809,79 @@ Most entries are one of a few mistakes. Check a new feature against each.
 ### A default that cannot be read
 - **Scenario:** a template picks a shared chapter that was deleted, does not read, or belongs to another storyline.
 - **Catch:** an empty default would be a look with no scenes, or "every lamp off".
-- **Rule now:** no default at all: nothing is sent, the status names none, and Activity warns once per start.
+- **Rule now:** no default at all: nothing is sent, the status names none, and Activity warns once per start, no lamp is
+  switched off because of it, and the lamps choice "take the default" acts as "leave". A chapter that a template or a day
+  names as its default cannot be deleted (409), so this is a stored document that was damaged or written by hand.
 - **Guarded by:** `tests/test_default_chapter.py::test_a_missing_default_chapter_is_no_default`,
-  `tests/test_storylines.py::test_each_storyline_runs_its_own_default`.
+  `::test_a_missing_default_never_switches_lamps_off`,
+  `tests/test_shared_chapters_api.py::test_a_chapter_that_is_a_default_cannot_be_deleted`.
+
+### A day with its own chapters
+- **Scenario:** a date is given chapters of its own in the Planner (or copied, or detached), the template having a
+  default and a lamps choice; its chapters then end; and a page that does not know the default saves it.
+- **Catch:** a day with its own chapters reads neither a template's default nor its lamps choice, so the default would
+  stop running on that date, and the lamps beneath would be left, as soon as the day was customised.
+- **Rule now:** a day given its own chapters takes the template's `default_chapter` and `unnamed_lamps` as it takes the
+  occupancy settings; resetting the day, or a template picked over it, clears them. The day's own settings decide for
+  its chapters (`_day_pick`), and its chapters can end. A save from a page that does not send them keeps them.
+- **Guarded by:** `tests/test_shared_chapters.py::test_a_day_given_its_own_chapters_takes_the_templates_default`,
+  `tests/test_chapter_ends.py::test_a_day_with_its_own_chapters_can_end_them`,
+  `tests/test_default_chapter.py::test_a_day_with_its_own_chapters_says_for_itself`,
+  `tests/test_shared_chapters_api.py::test_a_day_keeps_its_own_default_from_an_old_page`.
+
+### A template with a default and no chapter switched on
+- **Scenario:** a template picks a default and has no enabled chapter, and yesterday ended in an evening chapter with
+  no end.
+- **Catch:** yesterday's last chapter carried into the day would run for ever and the default never would.
+- **Rule now:** such a template runs its default from 00:00 all day, and yesterday's chapter is not carried into it, as
+  it is not into a day with no chapters.
+- **Guarded by:** `tests/test_default_chapter.py::test_a_template_with_a_default_and_no_chapter_switched_on_carries_nothing_into_its_day`,
+  `::test_a_default_with_no_chapters_runs_all_day`.
+
+### A restart while the default runs
+- **Scenario:** the default is current, a manual hold is on, and Cadence restarts, once before and once after midnight.
+- **Catch:** the default is a chapter that is in no template, and a restart reading the saved `applied` record against
+  today's date would call it a chapter change: the look sent again, the hold released.
+- **Rule now:** the default's `applied` record is read as it is for any chapter: nothing is sent and the hold is kept,
+  across midnight too (one run). What is only in memory (when it took over after more than one midnight, whether a hold
+  was announced "until the chapter ends", the chapter the night was last judged against) reads as in "Known and accepted".
+- **Guarded by:** `tests/test_default_chapter.py::test_a_restart_under_the_default_sends_nothing`.
+
+### The default is a chapter to what follows
+- **Scenario:** under the default, someone changes a light by hand, the sensors empty the building, a look is applied by
+  hand, or someone walks in.
+- **Catch:** code that finds "the chapter" in a template by id would find none for `default:<id>`, and a hold, a pickup
+  or a fade-off would do nothing, or the wrong thing.
+- **Rule now:** the default is the current chapter with its own choice for a change by hand, its motion sensor and its
+  looks; a pickup and the fade-off treat it as a chapter; a look applied by hand goes to it when it is current
+  (`manual_apply` with no chapter id), laid over every lamp off, and ends no night.
+- **Guarded by:** `tests/test_default_chapter.py::test_a_change_by_hand_under_the_default_follows_its_choice`,
+  `::test_a_pickup_and_the_fade_off_under_the_default_are_a_chapters`,
+  `::test_a_hand_applied_look_goes_to_the_default_when_it_runs`, `::test_the_default_applied_by_hand_sends_the_rest_off`,
+  `::test_the_defaults_looks_follow_motion`.
+
+### The default when a holder's end settles with nothing current
+- **Scenario:** a chapter's hold keeps the next chapter (Wind down) waiting; the holder's end comes, and Wind down's own
+  end is already due, so once the day is worked out again nothing is current. The template has a default.
+- **Catch:** the default would take over only on the next tick, and the one before it could send Wind down's look, or
+  nothing.
+- **Rule now:** the default is judged after the ends are settled, on the same tick: its look is the one thing sent,
+  never Wind down's, and both ends are remembered as of that tick.
+- **Guarded by:** `tests/test_default_chapter.py::test_the_default_is_current_on_the_tick_a_holders_end_settles_with_nothing`.
+
+### What the status says of the default and the end
+- **Scenario:** a chapter with an end runs, and the default will follow it; the template picks none; tomorrow's default is
+  another.
+- **Catch:** cards that name "next" read the next chapter's start (07:00) while the default takes over at the end
+  (22:00), and nothing said which chapter was beneath.
+- **Rule now:** `next_chapter` names whichever comes first, the default at the end (or none while a waiting end has
+  not come), or the next chapter; `beneath` is on the status only when the day's template picks a default that can be
+  read; each timeline row carries its end; the default is never a row of the timeline.
+- **Guarded by:** `tests/test_default_chapter.py::test_next_names_the_default_at_the_end`,
+  `::test_the_status_entity_names_what_is_beneath`, `::test_the_chapter_entity_reads_the_defaults_name`,
+  `::test_tomorrow_on_the_status_names_its_default_and_ends`, `::test_the_planners_days_carry_them`,
+  `tests/test_chapter_ends.py::test_the_timeline_rows_carry_their_ends`,
+  `tests/test_shared_chapters_api.py::test_the_preview_carries_the_default_and_the_ends`.
 
 ### A lamp left alone under the default, by day
 - **Scenario:** a chapter ends at noon, the default runs, a left-alone lamp is changed at 15:00, and the next chapter
@@ -682,7 +889,8 @@ Most entries are one of a few mistakes. Check a new feature against each.
 - **Catch:** a lamp left alone stays so until a later night, and the date has not changed, so the next chapter would
   leave it alone.
 - **Rule now:** the default's look passes no night, and the takeover and the first chapter after the default each end
-  the night, at the chapter change (see the entry below for a look only noted).
+  the night, at the chapter change (see "A chapter that starts on an empty building under the default" for a look only
+  noted).
 - **Guarded by:** `tests/test_default_chapter.py::test_a_lamp_marked_under_the_default_is_taken_by_the_next_chapter`,
   `::test_taking_over_ends_the_night_for_left_lamps`.
 
@@ -695,7 +903,7 @@ Most entries are one of a few mistakes. Check a new feature against each.
   the takeover ends the night (`_night_at_change`) before the look goes out, so the door light is sent too. Another
   storyline's lamps are never among them.
 - **Guarded by:** `tests/test_default_chapter.py::test_an_empty_default_switches_every_lamp_off`,
-  `::test_the_default_sends_off_to_a_lamp_its_look_does_not_name`,
+  `::test_the_default_sends_off_to_a_lamp_its_look_does_not_name`, `::test_the_default_takes_over_over_its_own_fade`,
   `tests/test_storylines.py::test_an_empty_default_switches_off_only_its_own_storylines_lamps`.
 
 ### A chapter that takes the default for its lamps
@@ -742,7 +950,7 @@ Most entries are one of a few mistakes. Check a new feature against each.
 - **Scenario:** the default takes over at 23:00 and the days after run it all day.
 - **Catch:** from the second midnight on, the status's start read 00:00 of the first day.
 - **Rule now:** the engine remembers when the default last took over (in memory), and a run that keeps its date keeps
-  that time. After a restart it reads 00:00 of the first day (below).
+  that time. After a restart it reads 00:00 of the day it took over on (see "Known and accepted").
 - **Guarded by:** `tests/test_default_chapter.py::test_a_default_over_two_midnights_started_when_it_took_over`.
 
 ## Known and accepted
@@ -766,8 +974,35 @@ Most entries are one of a few mistakes. Check a new feature against each.
   the run before it: nothing is sent again, a hold begun meanwhile stays on, and the status's start is still the old
   one. The look that is on is that same default's.
 - The first tick after a start ends no lamp night: a change to or from the default made while Cadence was stopped
-  leaves the lamps left alone as they are, until the next change the schedule makes.
+  leaves the lamps left alone as they are, until the next change to or from the default, or a chapter of a later night.
 - A lamp added to a lamp group while a look is on, the default's among them, is sent nothing until the next look is
   applied: the look's targets, the default's "every other lamp off" included, are worked out when the look is applied.
 - After a restart, a default that has run across more than one midnight reads as started at 00:00 of the day it took
   over on: when in that day it took over is not saved.
+- A door light marked by hand in a dry run has no press noted: if it is then changed during an outage after the run goes
+  live and before the next look, that change is not found, and the light can be switched back on once.
+- A hold begun while a chapter with an end runs, and the next chapter is armed waiting for its condition, is announced
+  until that chapter's hard start. If the running chapter's own chapter hold keeps the next chapter back past it, the hold
+  ends later than announced (it was announced 11:00, and ends at 12:01 when the hold clears).
+- A hold the tick itself begins on the tick the default takes over, in an empty building that runs only when occupied,
+  keeps a time already past ("until 12:00") until the next chapter, as a hold begun on any chapter's start does. A hold
+  begun between two ticks is released by the takeover on the next tick.
+- The day after a chapter with a waiting end is shown (the Planner's days, `GET /days`) carrying the
+  evening on to the next day's first start, though the end's latest is earlier. The running tick judges the carried
+  chapter by its own end, and is right.
+- The pages work out for themselves that a waiting end's `earliest` at or before the chapter's start is the next
+  morning; the status rows carry no `earliest`. The Now track draws a waiting end up to its latest with a mark, not a
+  tail.
+- A template whose default is cleared keeps `unnamed_lamps: "default"` in the stored document. It does nothing without a
+  default, and takes effect again if a default is picked (the page shows the choice only then).
+- A day with no chapters of its own that is sent a `default_chapter` stores it and ignores it.
+- A manual hold announced "until the chapter ends" reads "until the next chapter" after a restart (the words only: the hold
+  ends at the same moment).
+- A waiting end with a hard latest does not quiet the sky, as a fixed end or a next chapter armed with a hard start
+  does: its time is not known until it comes, so a look may change in the minutes before it.
+- After an end with no default, a keypad change still begins a hold until the next chapter, as before a day's first
+  chapter. With the default after it, the default's own choice for a change by hand applies.
+- On the tick a waiting end comes on a chapter whose hold keeps the next one waiting, the status's carry-over can show a
+  different `until` from the next tick's. Only the status.
+- `ended` keys of days older than yesterday are pruned only when an end or a waiting start fires (as `triggered`): a
+  building that tried ends and removed them keeps a harmless key in its saved record.
