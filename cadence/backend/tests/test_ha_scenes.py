@@ -71,6 +71,28 @@ def test_scene_config_resolves_tone_floor_and_capabilities(fake_ha):
     assert cfg["entities"]["light.b"] == {"state": "off"} and cfg["entities"]["light.plain"] == {"state": "on"}
 
 
+def test_a_mirrored_scene_holds_a_switch_as_on_or_off(fake_ha):
+    fake_ha.lamp("light.a")
+    fake_ha.switch("switch.s", "on")
+    fake_ha.switch("switch.t")
+    g = [LampGroup(id="g", name="G", entities=["light.a", "switch.s", "switch.t", "switch.gone"], min_percent=10)]
+    s = LampScene(
+        id="evening",
+        name="Evening lamps",
+        tone=LampColour(kelvin=2700),
+        levels={
+            "light.a": LampLevel(brightness=40),
+            "switch.s": LampLevel(brightness=30),
+            "switch.t": LampLevel(brightness=0),
+            "switch.gone": LampLevel(brightness=100),  # no state: still a switch
+        },
+    )
+    entities = scene_config(s, g, fake_ha.states)["entities"]
+    assert entities["switch.s"] == {"state": "on"} and entities["switch.t"] == {"state": "off"}
+    assert entities["switch.gone"] == {"state": "on"}
+    assert entities["light.a"]["brightness"] == 102
+
+
 def test_scene_config_colour_range_ungrouped_and_unknown_lamps(fake_ha):
     fake_ha.lamp("light.colour", modes=("color_temp", "hs"))
     fake_ha.lamp("light.warm")  # 2700 to 5000 K

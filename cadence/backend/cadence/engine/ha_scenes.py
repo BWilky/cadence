@@ -14,7 +14,7 @@ from typing import Any
 
 from ..ha.client import HAError
 from ..models import LampGroup, LampScene
-from .lamps import LampCaps, caps_of, command, resolve
+from .lamps import SWITCH_CAPS, LampCaps, caps_for, command, resolve
 
 CONFIG_PREFIX = "cadence_lamps_"
 _REFUSED = {401, 403}  # the configuration API is closed to the add-on's token: scene.create and scene.delete instead
@@ -28,7 +28,7 @@ def scene_config(scene: LampScene, groups: list[LampGroup], states: dict) -> dic
     entities: dict[str, dict] = {}
     for entity, target in resolve([scene], groups).items():
         state = states.get(entity)
-        caps = caps_of(state.get("attributes") or {}) if state else _ANY_LAMP
+        caps = caps_for(entity, state.get("attributes") or {}) if state else (SWITCH_CAPS if entity.startswith("switch.") else _ANY_LAMP)
         service, data = command(target, caps)
         if service == "turn_off":
             entities[entity] = {"state": "off"}

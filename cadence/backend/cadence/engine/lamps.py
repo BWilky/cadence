@@ -238,7 +238,7 @@ def grab(scene: LampScene, groups: list[LampGroup], states: dict) -> tuple[LampS
             continue
         brightness = max(live.brightness, floors[entity]) if live.brightness > 0 else 0
         colour = live.colour
-        tone = _sent_colour(scene.tone, caps_of(state.get("attributes") or {}))
+        tone = _sent_colour(scene.tone, caps_for(entity, state.get("attributes") or {}))
         if colour is not None and tone is not None and _same_colour(colour, tone):
             colour = None
         levels[entity] = LampLevel(brightness=brightness, colour=colour)

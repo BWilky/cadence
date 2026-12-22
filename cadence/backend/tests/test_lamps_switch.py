@@ -1,13 +1,18 @@
 """A switch in a lamp group: on or off, switched with its own service, through the burst, the check and a fade."""
 
 import asyncio
+from dataclasses import asdict
 
 import pytest
 
 from cadence.engine import lamp_runner
+from cadence.engine.engine import KIND_TEMPLATE
 from cadence.engine.lamp_runner import LampRunner
 from cadence.engine.lamps import SWITCH_CAPS, LampTarget, caps_for, command
-from cadence.models import LampColour, LampGroup
+from cadence.models import LampColour, LampGroup, LampLevel, LampScene
+
+from .test_engine import _configure, _freeze
+from .test_lamps_engine import NINE, _give
 
 
 @pytest.fixture(autouse=True)
@@ -151,3 +156,80 @@ async def test_a_dry_run_says_the_switch_service(fake_ha):
     dry = [e for e in r.logged if e["message"].startswith("DRY RUN")]
     assert len(dry) == 1
     assert {"service": "switch.turn_on", "entity_id": ["switch.s"], "data": {}} in dry[0]["detail"]["commands"]
+
+
+# ----------------------------------------------------------------------------- the engine
+def _switch_look(engine, fake_ha, state: str = "off"):
+    """Lamps light.a and switch.s in one group; day_sunny's lamp scene takes light.a to 40% and switch.s to 100%."""
+    _configure(engine, fake_ha)
+    fake_ha.lamp("light.a")
+    fake_ha.switch("switch.s", state)
+    engine.save_lamp_group(LampGroup(id="g", name="G", entities=["light.a", "switch.s"], min_percent=10))
+    levels = {"light.a": LampLevel(brightness=40), "switch.s": LampLevel(brightness=100)}
+    engine.save_lamp_scene(LampScene(id="evening", name="Evening lamps", tone=LampColour(kelvin=2700), levels=levels))
+    _give(engine, "day_sunny", "evening")
+    for doc in engine.store.list(KIND_TEMPLATE):  # the look arrives as a burst
+        for ch in doc["chapters"]:
+            ch["fade_minutes"] = 0
+        engine.store.put(KIND_TEMPLATE, doc["id"], doc)
+
+
+async def test_the_look_switches_its_switch(engine, fake_ha):
+    _switch_look(engine, fake_ha)
+    _freeze(engine, NINE)
+    await engine.tick()
+    await engine.lamps.settle()
+    assert _switch_calls(fake_ha, "turn_on") == [("switch", "turn_on", {"entity_id": ["switch.s"]}, None)]
+    assert fake_ha.state("switch.s") == "on"
+    assert not engine.lamps.by_hand
+
+
+async def test_a_switch_changed_at_its_button_is_left_until_the_next_look(engine, fake_ha):
+    _switch_look(engine, fake_ha)
+    _freeze(engine, NINE)
+    await engine.tick()
+    await engine.lamps.settle()
+    await fake_ha.fire("switch.s", "off")
+    assert "switch.s" in engine.lamps.by_hand
+    said = [e["message"] for e in engine.store.recent_log() if "changed by hand" in e["message"]]
+    assert len(said) == 1 and said[0].startswith("switch.s was changed by hand") and said[0].endswith("left as it is until the next look")
+
+
+async def test_the_live_rows_say_a_switch_cannot_dim(engine, fake_ha):
+    _switch_look(engine, fake_ha, "on")
+    row = next(r for r in engine.lamps_live() if r["entity_id"] == "switch.s")
+    assert row["can"] == asdict(SWITCH_CAPS) and row["can"]["dim"] is False
+    assert row["reachable"] is True and row["level"].brightness == 100
+    fake_ha.set("switch.s", "unavailable")
+    row = next(r for r in engine.lamps_live() if r["entity_id"] == "switch.s")
+    assert row["can"] == asdict(SWITCH_CAPS) and row["reachable"] is False
+    del fake_ha.states["switch.s"]
+    row = next(r for r in engine.lamps_live() if r["entity_id"] == "switch.s")
+    assert row["can"] == asdict(SWITCH_CAPS) and row["reachable"] is False
+
+
+async def test_a_switch_is_always_in_the_hand_watch(engine, fake_ha):
+    _switch_look(engine, fake_ha)
+    engine._watch(())
+    assert engine.hands._switches == {"switch.s"}
+    engine._watch({"switch.kp_other", "light.a"})
+    assert engine.hands._switches == {"switch.s", "switch.kp_other"}
+
+
+async def test_the_editor_diff_judges_a_switch_as_one_that_cannot_tone(engine, fake_ha):
+    _switch_look(engine, fake_ha, "on")
+    cooler = LampScene(
+        id="evening",
+        name="Evening lamps",
+        tone=LampColour(kelvin=4000),
+        levels={"light.a": LampLevel(brightness=40), "switch.s": LampLevel(brightness=100)},
+    )
+    by_lamp = {c["entity_id"]: c for c in engine.lamp_diff(cooler)["changes"]}
+    assert by_lamp["light.a"]["summary"] == "cooler 1300 K"
+    assert by_lamp["switch.s"]["kind"] == "same" and by_lamp["switch.s"]["summary"] == ""  # a switch has no tone to change
+
+
+async def test_a_keypad_light_cannot_be_a_lamp(engine, fake_ha):
+    engine.store.put("scene", "kp", {"id": "kp", "name": "Day", "ha_scenes": [{"entity_id": "scene.kp_day", "led_entity": "switch.kp_day"}]})
+    with pytest.raises(ValueError, match="is the keypad light of Day"):
+        engine.save_lamp_group(LampGroup(id="g", name="G", entities=["switch.kp_day"]))

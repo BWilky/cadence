@@ -45,6 +45,7 @@ from ..models import (
     PresenceRuntime,
     ResolvedChapter,
     RuleMatch,
+    SceneLink,
     Settings,
     Template,
     TemplateDecision,
@@ -62,7 +63,7 @@ from .ha_scenes import HASceneSync, was_activated
 from .hands import HAND_EVENTS, TARGET_KEYS, HandChange, HandWatch, look_changed
 from .journal import REPEAT_SECONDS, Journal
 from .lamp_runner import LampRunner
-from .lamps import LampCaps, LampTarget, caps_of, diff, grab, read_level, resolve
+from .lamps import LampCaps, LampTarget, caps_for, diff, grab, read_level, resolve
 from .presence import timeout_minutes
 from .publish import COMMAND_EVENT, Publisher, build_days, build_entities
 from .rules import eval_condition, match_rule
@@ -651,6 +652,12 @@ class Engine:
         doc = self.store.base.get(KIND_STORYLINE, self.storyline) or {}
         return doc.get("name") or self.storyline
 
+    def _storyline_title(self, sid: str) -> str:
+        """What a storyline is called, by its id, whichever storyline asks: the site's name for `main`."""
+        if sid == MAIN:
+            return Settings(**(self.store.base.get(KIND_SETTINGS, "main") or {})).site_name
+        return (self.store.base.get(KIND_STORYLINE, sid) or {}).get("name") or sid
+
     def scenes(self) -> dict[str, CadenceScene]:
         return {d["id"]: CadenceScene(**d) for d in self.store.list(KIND_SCENE)}
 
@@ -661,12 +668,24 @@ class Engine:
         return {d["id"]: LampScene(**d) for d in self.store.list(KIND_LAMP_SCENE)}
 
     def save_lamp_group(self, g: LampGroup) -> LampGroup:
-        for other in self.lamp_groups():
-            if other.id == g.id:
-                continue
-            for lamp in g.entities:
-                if lamp in other.entities:
-                    raise ValueError(f"{lamp} is already in {other.name}")
+        for sid in storyline_ids(self.store.base):  # a lamp is in one group on the whole site, whichever storyline holds it
+            mine = sid == self.storyline
+            for doc in scoped(self.store.base, sid).list(KIND_LAMP_GROUP):
+                if mine and doc["id"] == g.id:
+                    continue
+                for lamp in g.entities:
+                    if lamp in doc.get("entities", []):
+                        raise ValueError(f"{lamp} is already in {doc['name']}" + ("" if mine else f" ({self._storyline_title(sid)})"))
+        keypad = {
+            link.led_entity: scene.get("name") or scene.get("id")
+            for sid in storyline_ids(self.store.base)
+            for scene in scoped(self.store.base, sid).list(KIND_SCENE)
+            for link in (SceneLink(**raw) for raw in scene.get("ha_scenes") or [])
+            if link.led_entity
+        }
+        for lamp in g.entities:
+            if lamp.startswith("switch.") and lamp in keypad:
+                raise ValueError(f"{lamp} is the keypad light of {keypad[lamp]}: it cannot be a lamp")
         self.store.put(KIND_LAMP_GROUP, g.id, g.model_dump())
         self._mirror_all()  # a lamp joining or leaving, or a new floor, changes what they hold
         self.wake()
@@ -706,7 +725,10 @@ class Engine:
             for entity in group.entities:
                 state = self.ha.states.get(entity)
                 level = read_level(state)
-                caps = caps_of(state.get("attributes") or {}) if state else LampCaps(False, False, False, None, None)
+                if state or entity.startswith("switch."):  # a switch can only be on or off, reached or not
+                    caps = caps_for(entity, (state or {}).get("attributes") or {})
+                else:
+                    caps = LampCaps(False, False, False, None, None)
                 target = self.lamps.targets.get(entity)
                 rows.append(
                     {
@@ -773,7 +795,7 @@ class Engine:
         saved = self.lamp_scenes().get(scene.id)
         lamps = {e for group in groups for e in group.entities} | scene.levels.keys() | (saved.levels.keys() if saved else set())
         attrs = {e: (self.ha.states.get(e) or {}).get("attributes") or {} for e in lamps}
-        caps = {e: caps_of(a) for e, a in attrs.items() if a.get("supported_color_modes")}  # where Home Assistant says
+        caps = {e: caps_for(e, a) for e, a in attrs.items() if e.startswith("switch.") or a.get("supported_color_modes")}  # where Home Assistant says
         return diff(saved, scene, groups, {e: self._lamp_name(e) for e in lamps}, caps=caps)
 
     # ------------------------------------------------------------------ lamp scenes as Home Assistant scenes
@@ -977,7 +999,7 @@ class Engine:
             except Exception:  # noqa: BLE001 — the watch must never stop the rest of a state change
                 log.warning("a light's change could not be noted: %s", entity_id, exc_info=True)
         try:
-            if entity_id.startswith("light.") and entity_id in self.lamps.watched():  # the prefix first: this runs on every change
+            if entity_id.startswith(("light.", "switch.")) and entity_id in self.lamps.watched():  # the prefix first: this runs on every change
                 if self.lamps.on_state(entity_id, old, new) == "by_hand":
                     self._lamp_by_hand(entity_id, reported=read_level(old) is not None)  # (not one coming back)
                 if entity_id in self._off_lamps and ((old or {}).get("state") == "on") != ((new or {}).get("state") == "on"):
@@ -3166,12 +3188,17 @@ class Engine:
         }
         self._persist_runtime()
 
+    def _watch(self, lights: Iterable[str]) -> None:
+        """What the hand watch holds: the switches of the look that is on, and every switch that is a lamp (the watch drops
+        any other switch's change, and each look applied resets what it holds)."""
+        self.hands.watch(set(lights) | {e for e in self.lamps.watched() if e.startswith("switch.")})
+
     def _learn_look_lights_soon(self, scene_ids: list[str]) -> None:
         """Ask, in the background, for the lights of the look just applied (`_look_lights`). Until the answer comes they
         are not known. Returns at once; with no event loop running it does nothing."""
         self._look_asked += 1
         self._look_lights = None
-        self.hands.watch(())
+        self._watch(())
         try:
             loop = asyncio.get_running_loop()
         except RuntimeError:
@@ -3198,7 +3225,7 @@ class Engine:
             return
         if asked == self._look_asked:
             self._look_lights = lights or None
-            self.hands.watch(lights)
+            self._watch(lights)
 
     def _start_music(self, chapter: Chapter, applied_on: str, s: Settings, mode: str) -> dict:
         """Start the chapter's music if it is due (see `apply`), and return what is on for the applied record:

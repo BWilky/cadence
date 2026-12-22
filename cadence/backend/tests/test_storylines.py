@@ -192,6 +192,42 @@ async def test_the_mirror_keeps_every_storylines_lamp_scenes(engine, store, fake
     assert both <= set(fake_ha.scene_configs)
 
 
+async def test_a_lamp_cannot_be_in_two_storylines(engine, store, fake_ha, tmp_path):
+    ext = _storyline(store, fake_ha, tmp_path)
+    engine.save_lamp_group(LampGroup(id="lounge", name="Lounge", entities=["light.a"]))
+    with pytest.raises(ValueError, match=r"light\.a is already in Lounge \(Cadence\)"):
+        ext.save_lamp_group(LampGroup(id="porch", name="Porch", entities=["light.a"]))
+    ext.save_lamp_group(LampGroup(id="porch", name="Porch", entities=["light.b"]))
+    with pytest.raises(ValueError, match=r"light\.b is already in Porch \(Exterior\)"):
+        engine.save_lamp_group(LampGroup(id="lounge", name="Lounge", entities=["light.a", "light.b"]))
+    with pytest.raises(ValueError, match=r"light\.a is already in Lounge$"):  # its own storyline: no storyline named
+        engine.save_lamp_group(LampGroup(id="other", name="Other", entities=["light.a"]))
+    engine.save_lamp_group(LampGroup(id="lounge", name="Lounge", entities=["light.a", "light.c"]))  # a group may be saved again
+
+
+async def test_a_keypad_light_of_another_storyline_cannot_be_a_lamp(engine, store, fake_ha, tmp_path):
+    ext = _storyline(store, fake_ha, tmp_path)  # its scene 'Night' has the keypad light switch.led_x_night
+    with pytest.raises(ValueError, match=r"switch\.led_x_night is the keypad light of Night: it cannot be a lamp"):
+        engine.save_lamp_group(LampGroup(id="g", name="G", entities=["switch.led_x_night"]))
+    with pytest.raises(ValueError, match="is the keypad light of"):
+        ext.save_lamp_group(LampGroup(id="g", name="G", entities=["switch.led_x_late"]))
+
+
+async def test_a_switch_lamp_reports_to_its_own_storyline_only(engine, store, fake_ha, tmp_path):
+    ext = _storyline(store, fake_ha, tmp_path)
+    fake_ha.switch("switch.s")
+    ext.save_lamp_group(LampGroup(id="x_lamps", name="x_lamps", entities=["switch.s"]))
+    ext.save_lamp_scene(LampScene(id="x_glow", name="x_glow", levels={"switch.s": LampLevel(brightness=100)}))
+    assert "switch.s" in ext.lamps.watched() and "switch.s" not in engine.lamps.watched()
+    ext.lamps.targets = {"switch.s": lamp_runner.LampTarget(100, None)}
+    fake_ha.set("switch.s", "on")
+    await fake_ha.fire("switch.s", "off")  # at its button
+    assert "switch.s" in ext.lamps.by_hand and not engine.lamps.by_hand
+    ext._watch(())
+    engine._watch(())
+    assert ext.hands._switches == {"switch.s"} and not engine.hands._switches  # each watch holds its own storyline's switches
+
+
 async def test_a_mirrored_scene_holds_only_its_own_storylines_lamps(engine, store, fake_ha, tmp_path):
     ext = _storyline(store, fake_ha, tmp_path)
     fake_ha.lamp("light.m_lamp")

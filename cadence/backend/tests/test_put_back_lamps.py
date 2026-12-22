@@ -58,18 +58,20 @@ async def _nothing_left(engine):
     await engine.lamps.settle()
 
 
-async def _lamps_up(engine, fake_ha, mode: str = "put_back", *, fade: float = 0, **chapter) -> None:
+async def _lamps_up(engine, fake_ha, mode: str = "put_back", *, fade: float = 0, switch: str | None = None, **chapter) -> None:
     """Daytime's Sunny look up and landed on a chapter whose choice is `mode`: its keypad scene, and its lamp scene,
     which takes the desk lamp to 40% and the floor lamp to 60%, both at 2700 K. Every chapter fades over `fade` minutes
-    (none by default: the lamps arrive as a burst)."""
+    (none by default: the lamps arrive as a burst). `switch`: a switch in the group too, which the look takes to on."""
+    if switch:
+        fake_ha.switch(switch, "on")
     for eid, name in LAMP_NAMES.items():
         if fade:
             fake_ha.lamp(eid, friendly_name=name)  # off: the look fades them in
         else:  # already where the look takes them, as long after it came: its burst changes nothing
             fake_ha.lamp(eid, "on", friendly_name=name, brightness=102 if eid == LAMP else 153, **CT)
         fake_ha.lamps[eid]["friendly_name"] = name  # (kept through every command the lamp obeys)
-    engine.save_lamp_group(LampGroup(id="desk", name="Desk", entities=[LAMP, FLOOR], min_percent=10))
-    levels = {LAMP: LampLevel(brightness=40), FLOOR: LampLevel(brightness=60)}
+    engine.save_lamp_group(LampGroup(id="desk", name="Desk", entities=[LAMP, FLOOR, *([switch] if switch else [])], min_percent=10))
+    levels = {LAMP: LampLevel(brightness=40), FLOOR: LampLevel(brightness=60), **({switch: LampLevel(brightness=100)} if switch else {})}
     engine.save_lamp_scene(LampScene(id="reading", name="Reading", tone=LampColour(kelvin=2700), levels=levels))
     _give(engine, "day_sunny", "reading")
     t = engine.store.get(KIND_TEMPLATE, "standard_day")
@@ -148,6 +150,19 @@ async def test_a_lamp_switched_at_its_own_switch_is_re_sent(engine, fake_ha, mon
     assert len(engine._restores) == 1 and engine._chapter_restores == 1
     await engine.lamps.settle()
     assert not engine.lamps.by_hand  # the burst's check took its own change
+
+
+async def test_a_switch_lamp_switched_at_its_button_is_put_back(engine, fake_ha, monkeypatch):
+    monkeypatch.setattr(engine_module, "STILL_S", LONG_STILL)
+    await _lamps_up(engine, fake_ha, switch="switch.desk_plug")
+    await fake_ha.fire("switch.desk_plug", "off")  # at its own button: no call behind it
+    assert "switch.desk_plug" in engine.lamps.by_hand
+    await _judged()
+    assert fake_ha.calls == [] and not engine.hold.active
+    await _long_still()
+    assert [c for c in fake_ha.calls if c[0] == "switch"] == [("switch", "turn_on", {"entity_id": ["switch.desk_plug"]}, None)]
+    assert fake_ha.state("switch.desk_plug") == "on" and "switch.desk_plug" not in engine.lamps.by_hand
+    assert _said(engine) == ["switch.desk_plug switched off by hand: put back"]
 
 
 async def test_a_lamp_changed_again_at_its_switch_keeps_the_wait_going(engine, fake_ha, monkeypatch):
