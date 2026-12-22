@@ -1,0 +1,320 @@
+"""The web API for shared chapters: the chapter list, template and day saves that keep chapters shared, and the
+preview of a template that is not saved yet."""
+
+from __future__ import annotations
+
+import copy
+from datetime import date, datetime, timedelta
+
+import httpx
+from fastapi import FastAPI
+
+from cadence.api import routes
+from cadence.chapters import MISSING_NAME, PLACE_FIELDS
+from cadence.models import ChapterDef, ChapterMusic, MusicAction, Template, Variant
+
+from .test_engine import TZ, _configure, _freeze
+from .test_storylines_api import _site_client
+
+DEFAULT_LOOK = {"key": "default", "label": "Default", "when": {}, "scene_ids": ["day_sunny"], "note": ""}
+RELOAD = "This page is from before chapters were shared. Reload it, then change the chapter on the Chapters page."
+
+
+def _def(id_: str = "c1", name: str = "Morning", **kw) -> dict:
+    kw.setdefault("variants", [Variant(**DEFAULT_LOOK)])
+    return ChapterDef(id=id_, name=name, **kw).model_dump()
+
+
+def _place(id_: str, ref: str, time: str = "08:00") -> dict:
+    return {"id": id_, "ref": ref, "enabled": True, "start": {"kind": "clock", "time": time}, "hold": None}
+
+
+def _inline(id_: str, name: str, time: str = "08:00", **kw) -> dict:
+    return {"id": id_, "name": name, "start": {"kind": "clock", "time": time}, "variants": [DEFAULT_LOOK], **kw}
+
+
+def _template(id_: str, name: str, *chapters: dict) -> dict:
+    return {"id": id_, "name": name, "chapters": list(chapters)}
+
+
+def _today(site) -> date:
+    return site.main.now().date()
+
+
+# ----------------------------------------------------------------------------- the chapter list
+
+
+def test_chapter_crud(store, fake_ha, tmp_path):
+    _, c = _site_client(store, fake_ha, tmp_path)
+    body = _def()
+    r = c.put("/api/chapters/c1", json=body)
+    assert r.status_code == 200 and r.json() == body
+    assert [d["id"] for d in c.get("/api/chapters").json()] == ["c1"]
+    assert c.put("/api/chapters/c1", json={**body, "fade_minutes": 15}).status_code == 200
+    assert c.get("/api/chapters").json()[0]["fade_minutes"] == 15
+    assert c.delete("/api/chapters/c1").json() == {"deleted": True}
+    assert c.get("/api/chapters").json() == []
+
+    r = c.put("/api/chapters/c2", json=body)
+    assert r.status_code == 400 and r.json()["detail"] == "id mismatch"
+    assert c.put("/api/chapters/Has Space", json={**body, "id": "Has Space"}).status_code == 422
+    assert c.get("/api/chapters").json() == []
+
+
+# ----------------------------------------------------------------------------- template and day saves
+
+
+def test_a_template_save_stores_only_the_place(store, fake_ha, tmp_path):
+    _, c = _site_client(store, fake_ha, tmp_path)
+    c.put("/api/chapters/c1", json=_def(fade_minutes=20))
+    logged = len(store.recent_log())
+    r = c.put("/api/templates/t1", json=_template("t1", "Quiet day", _place("a", "c1")))
+    assert r.status_code == 200
+    assert len(store.recent_log()) == logged  # nothing promoted, nothing said
+    got = r.json()["chapters"][0]
+    assert (got["id"], got["ref"], got["name"], got["fade_minutes"]) == ("a", "c1", "Morning", 20)
+    assert got["variants"] == _def()["variants"]
+    stored = store.get("template", "t1")["chapters"][0]
+    assert set(stored) == set(PLACE_FIELDS)
+    assert (stored["id"], stored["ref"], stored["enabled"], stored["start"]["time"], stored["hold"]) == ("a", "c1", True, "08:00", None)
+
+
+def test_unknown_chapter_is_refused(store, fake_ha, tmp_path):
+    _, c = _site_client(store, fake_ha, tmp_path)
+    r = c.put("/api/templates/t1", json=_template("t1", "Quiet day", _place("a", "nope")))
+    assert r.status_code == 400 and r.json()["detail"] == "unknown chapter: nope"
+    assert store.get("template", "t1") is None
+
+
+def test_old_page_cannot_change_a_shared_chapter_through_a_template(store, fake_ha, tmp_path):
+    _, c = _site_client(store, fake_ha, tmp_path)
+    c.put("/api/chapters/c1", json=_def())
+    c.put("/api/templates/t1", json=_template("t1", "Quiet day", _place("a", "c1")))
+    page = next(t for t in c.get("/api/templates").json() if t["id"] == "t1")
+    stored_chapter, stored_template = copy.deepcopy(store.get("chapter", "c1")), copy.deepcopy(store.get("template", "t1"))
+
+    changed = copy.deepcopy(page)
+    changed["chapters"][0]["variants"][0]["scene_ids"] = ["day_cloudy"]
+    r = c.put("/api/templates/t1", json=changed)
+    assert r.status_code == 409 and r.json()["detail"] == RELOAD
+    assert store.get("chapter", "c1") == stored_chapter
+    assert store.get("template", "t1") == stored_template
+
+    r = c.put("/api/templates/t1", json=page)
+    assert r.status_code == 200 and r.json() == page
+
+
+def test_an_inline_chapter_becomes_a_shared_one_on_save(store, fake_ha, tmp_path):
+    _, c = _site_client(store, fake_ha, tmp_path)
+    r = c.put("/api/templates/t1", json=_template("t1", "Quiet day", _inline("am", "Daytime", fade_minutes=20)))
+    assert r.status_code == 200
+    ref = r.json()["chapters"][0]["ref"]
+    assert ref and r.json()["chapters"][0]["name"] == "Daytime"
+    assert [d["id"] for d in c.get("/api/chapters").json()] == [ref]
+    assert store.get("template", "t1")["chapters"][0]["ref"] == ref
+
+    r = c.put("/api/templates/t2", json=_template("t2", "Busy day", _inline("pm", "Daytime", "13:00", fade_minutes=20)))
+    assert r.status_code == 200 and r.json()["chapters"][0]["ref"] == ref
+    assert len(c.get("/api/chapters").json()) == 1
+
+
+def test_plan_save_follows_the_same_rules(store, fake_ha, tmp_path):
+    site, c = _site_client(store, fake_ha, tmp_path)
+    c.put("/api/chapters/c1", json=_def())
+    day = (_today(site) + timedelta(days=3)).isoformat()
+    place = {"id": "own_1", "ref": "c1", "enabled": True, "start": {"kind": "clock", "time": "08:00"}}
+    r = c.put(f"/api/plans/{day}", json={"date": day, "chapters": [place]})
+    assert r.status_code == 200 and r.json()["chapters"][0]["name"] == "Morning"
+    assert set(store.get("plan", day)["chapters"][0]) <= set(PLACE_FIELDS)
+
+    r = c.put(f"/api/plans/{day}", json={"date": day, "chapters": [{**place, "ref": "nope"}]})
+    assert r.status_code == 400 and r.json()["detail"] == "unknown chapter: nope"
+    assert store.get("plan", day)["chapters"][0]["ref"] == "c1"
+
+    # a different chapter with the same name as c1: shared under a name that says which day it came from
+    r = c.put(f"/api/plans/{day}", json={"date": day, "chapters": [_inline("own_2", "Morning", fade_minutes=5)]})
+    assert r.status_code == 200
+    got = r.json()["chapters"][0]
+    assert got["ref"] and got["ref"] != "c1" and got["name"] == f"Morning ({day})"
+    said = f"Two different chapters were both called 'Morning': the one in {day} is now 'Morning ({day})'"
+    assert said in [e["message"] for e in store.recent_log()]
+    assert store.get("plan", day)["chapters"][0]["ref"] == got["ref"]
+
+
+# ----------------------------------------------------------------------------- deleting a chapter
+
+
+def test_delete_refused_while_used(store, fake_ha, tmp_path):
+    site, c = _site_client(store, fake_ha, tmp_path)
+    c.put("/api/chapters/c1", json=_def())
+    c.put("/api/templates/t1", json=_template("t1", "Quiet day", _place("a", "c1")))
+    r = c.delete("/api/chapters/c1")
+    assert r.status_code == 409 and r.json()["detail"] == "chapter is used by template(s): Quiet day"
+
+    tomorrow = (_today(site) + timedelta(days=1)).isoformat()
+    assert c.put(f"/api/plans/{tomorrow}", json={"date": tomorrow, "chapters": [_place("own_1", "c1")]}).status_code == 200
+    r = c.delete("/api/chapters/c1")
+    assert r.status_code == 409
+    assert r.json()["detail"] == f"chapter is used by template(s): Quiet day; chapter is used on: {tomorrow}"
+
+    assert c.delete("/api/templates/t1").json() == {"deleted": True}
+    r = c.delete("/api/chapters/c1")
+    assert r.status_code == 409 and r.json()["detail"] == f"chapter is used on: {tomorrow}"
+    assert store.get("chapter", "c1") is not None
+
+
+def test_delete_allowed_when_only_old_days_use_it(store, fake_ha, tmp_path):
+    site, c = _site_client(store, fake_ha, tmp_path)
+    c.put("/api/chapters/c1", json=_def())
+    old = (_today(site) - timedelta(days=30)).isoformat()
+    assert c.put(f"/api/plans/{old}", json={"date": old, "chapters": [_place("own_1", "c1")]}).status_code == 200
+    r = c.delete("/api/chapters/c1")
+    assert r.status_code == 200 and r.json() == {"deleted": True}
+    assert c.get(f"/api/plans/{old}").json()["chapters"][0]["name"] == MISSING_NAME
+
+
+# ----------------------------------------------------------------------------- storylines, scenes, light levels
+
+
+def test_chapters_belong_to_a_storyline(store, fake_ha, tmp_path):
+    _, c = _site_client(store, fake_ha, tmp_path)
+    ext = {"storyline": "exterior"}
+    assert c.put("/api/chapters/c_ext", json=_def("c_ext", "Porch glow"), params=ext).status_code == 200
+    assert [d["id"] for d in c.get("/api/chapters", params=ext).json()] == ["c_ext"]
+    assert "c_ext" not in [d["id"] for d in c.get("/api/chapters").json()]
+
+    r = c.put("/api/templates/t1", json=_template("t1", "Quiet day", _place("a", "c_ext")))
+    assert r.status_code == 400 and r.json()["detail"] == "unknown chapter: c_ext"
+
+    r = c.put("/api/chapters/c_ext", json=_def("c_ext", "Mine"))
+    assert r.status_code == 409 and "exterior" in r.json()["detail"]
+    assert store.get("chapter", "c_ext")["name"] == "Porch glow"
+
+
+def test_scene_delete_sees_chapters(store, fake_ha, tmp_path):
+    _, c = _site_client(store, fake_ha, tmp_path)
+    assert c.put("/api/scenes/lonely", json={"id": "lonely", "name": "Lonely"}).status_code == 200
+    look = {**DEFAULT_LOOK, "scene_ids": ["lonely"]}
+    c.put("/api/chapters/c1", json=_def(variants=[Variant(**look)]))
+    r = c.delete("/api/scenes/lonely")
+    assert r.status_code == 409 and r.json()["detail"] == "scene is used by chapter(s): Morning"
+    assert store.get("scene", "lonely") is not None
+
+
+def test_light_level_in_use_by_a_shared_chapter_cannot_be_removed(store, fake_ha, tmp_path):
+    _, c = _site_client(store, fake_ha, tmp_path)
+    s = c.get("/api/settings").json()
+    before = copy.deepcopy(s)
+    s["sky"]["levels"].append({"key": "bright", "name": "Bright", "low": 600, "high": 800})  # above Sunny (300 to 500)
+    assert c.put("/api/settings", json=s).status_code == 200
+    look = {"key": "bright", "label": "Bright", "when": {"sky": ["bright"]}, "scene_ids": []}
+    c.put("/api/chapters/dusk", json=_def("dusk", "Dusk", variants=[Variant(**look)]))  # used by no template
+    r = c.put("/api/settings", json=before)
+    assert r.status_code == 409 and r.json()["detail"] == "light level is used by chapter(s): Dusk"
+    assert "bright" in [lv["key"] for lv in c.get("/api/settings").json()["sky"]["levels"]]
+
+
+# ----------------------------------------------------------------------------- the running day
+
+
+def _app_client(engine) -> httpx.AsyncClient:
+    """An async client on an app serving `engine`, so requests share the engine's event loop."""
+    app = FastAPI()
+    app.include_router(routes.build_router(engine))
+    return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t")
+
+
+def _share_daytime(engine) -> dict:
+    """The starter's Daytime chapter made the shared chapter `c1`, which the starter template uses. Returns it."""
+    t = Template(**engine.store.get("template", "standard_day"))
+    doc = t.model_dump()
+    i = next(n for n, ch in enumerate(doc["chapters"]) if ch["id"] == "daytime_am")
+    shared = ChapterDef(**{**doc["chapters"][i], "id": "c1"}).model_dump()
+    engine.store.put("chapter", "c1", shared)
+    doc["chapters"][i] = {**{f: doc["chapters"][i][f] for f in PLACE_FIELDS if f != "ref"}, "ref": "c1"}
+    engine.store.put("template", "standard_day", doc)
+    return shared
+
+
+async def test_saving_a_chapter_reaches_the_running_day(engine, fake_ha):
+    _configure(engine, fake_ha)
+    shared = _share_daytime(engine)
+    _freeze(engine, datetime(2026, 9, 22, 9, 0, tzinfo=TZ))  # Daytime (08:30), lux 500: the sunny look
+    await engine.tick()
+    assert engine.last_status.chapter["name"] == "Daytime" and engine.last_status.variant["key"] == "sunny"
+    assert ("scene", "turn_on", {"entity_id": "scene.day_sunny"}, None) in fake_ha.calls
+    n = len(fake_ha.calls)
+
+    edited = copy.deepcopy(shared)
+    next(v for v in edited["variants"] if v["key"] == "sunny")["scene_ids"] = ["evening_dark"]
+    async with _app_client(engine) as c:
+        assert (await c.put("/api/chapters/c1", json=edited)).status_code == 200
+        _freeze(engine, datetime(2026, 9, 22, 9, 5, tzinfo=TZ))
+        await engine.tick()
+        # As for the same edit on a template whose chapters are written out in full: the engine sends a look again
+        # only when the chapter or the look changes, so the next tick sends nothing, and the running chapter now
+        # holds the new scene.
+        assert not [call for call in fake_ha.calls[n:] if call[:2] == ("scene", "turn_on")]
+        running = next(r for r in engine.last_status.timeline if r.chapter_id == "daytime_am")
+        assert running.ref == "c1"
+        assert next(v for v in running.variants if v["key"] == "sunny")["scene_ids"] == ["evening_dark"]
+        # The next time the look is applied, it is the new scene that goes out.
+        r = await c.post("/api/engine/apply", json={"chapter_id": "daytime_am", "variant_key": "sunny"})
+        assert r.status_code == 200
+    assert ("scene", "turn_on", {"entity_id": "scene.evening"}, None) in fake_ha.calls[n:]
+
+
+# ----------------------------------------------------------------------------- the preview
+
+
+def test_preview_resolves_a_draft_template(store, fake_ha, tmp_path):
+    _, c = _site_client(store, fake_ha, tmp_path)
+    s = c.get("/api/settings").json()
+    s["sensor_groups"] = [{"id": "lounge", "name": "Lounge", "entities": ["binary_sensor.a", "binary_sensor.b"]}]
+    assert c.put("/api/settings", json=s).status_code == 200
+    music = ChapterMusic(plays=[MusicAction(kind="play", entity_id="media_player.bar")])
+    c.put("/api/chapters/c1", json=_def(music=music))
+    c.put("/api/chapters/c2", json=_def("c2", "Nightlight"))
+    templates = c.get("/api/templates").json()
+    asleep = {"id": "b", "ref": "c2", "enabled": True, "start": {"kind": "asleep", "earliest": "21:00", "latest": "01:00"}}
+    held = {**_place("a", "c1"), "hold": {"entity_id": "group:lounge", "while_state": "on", "latest": "01:30"}}
+    draft = _template("draft", "Draft", asleep, held)
+
+    r = c.post("/api/templates/preview", json={"template": draft, "day": "2026-09-22"})
+    assert r.status_code == 200
+    got = r.json()
+    assert got["date"] == "2026-09-22"
+    assert got["sunrise"] and got["sunset"]
+    first, second = got["chapters"]
+    assert (first["chapter_id"], first["ref"], first["name"]) == ("a", "c1", "Morning")
+    assert first["start"].startswith("2026-09-22T08:00")
+    assert first["music"]
+    assert first["hold"]["label"] == "Lounge (group)"
+    assert (second["chapter_id"], second["ref"], second["name"]) == ("b", "c2", "Nightlight")
+    assert second["pending_condition"] is True and second["start"] is None
+    assert second["latest"].startswith("2026-09-23T01:00")
+    assert second["music"] == []
+
+    assert c.get("/api/templates").json() == templates
+    assert store.get("template", "draft") is None
+
+
+def test_preview_day_defaults_to_today(store, fake_ha, tmp_path):
+    site, c = _site_client(store, fake_ha, tmp_path)
+    c.put("/api/chapters/c1", json=_def())
+    r = c.post("/api/templates/preview", json={"template": _template("draft", "Draft", _place("a", "c1"))})
+    assert r.status_code == 200 and r.json()["date"] == _today(site).isoformat()
+    assert c.post("/api/templates/preview", json={"template": _template("d", "D"), "day": "soon"}).status_code == 400
+
+
+# ----------------------------------------------------------------------------- seeds
+
+
+def test_seed_import_shares_its_chapters(store, fake_ha, tmp_path):
+    _, c = _site_client(store, fake_ha, tmp_path)
+    assert c.post("/api/seeds/import", json={"name": "starter", "replace": True}).status_code == 200
+    templates = store.list("template")
+    assert templates
+    for t in templates:
+        assert t["chapters"] and all(ch.get("ref") for ch in t["chapters"]), t["id"]
+    assert c.get("/api/chapters").json()

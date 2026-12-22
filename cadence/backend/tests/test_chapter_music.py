@@ -407,7 +407,7 @@ def test_a_page_from_before_chapters_had_music_cannot_wipe_it(engine, store, fak
     body["name"] = "Renamed"
     assert _client(engine).put("/api/templates/standard_day", json=body).status_code == 200
     assert store.get(KIND_TEMPLATE, "standard_day")["name"] == "Renamed"
-    assert _chapter(store, "daytime_am").music.plays[0].label == "Coffee"
+    assert _chapter(engine.store, "daytime_am").music.plays[0].label == "Coffee"
 
 
 def test_todays_page_can_take_a_chapters_music_away(engine, store, fake_ha):

@@ -27,6 +27,7 @@ from datetime import date, timedelta
 from .chapters import KIND_CHAPTER, promote
 from .models import ChapterMusic, HAAction, RuleCondition, Settings, TemplateRule
 from .store import Store
+from .storylines import StorylineStore
 
 log = logging.getLogger(__name__)
 
@@ -240,7 +241,7 @@ def lift_chapter_music(ch: dict, scenes: dict[str, dict], notes: list[str] | Non
 # ----------------------------------------------------------------------------- shared chapters
 
 
-def migrate_chapters(store: Store, today: date | None = None) -> list[str]:
+def migrate_chapters(store: Store | StorylineStore, today: date | None = None) -> list[str]:
     """Turn the chapters written out in templates and in coming days into shared chapters. Returns what to tell the
     owner. `store` is an engine's store view: each storyline has its own list of chapters.
 

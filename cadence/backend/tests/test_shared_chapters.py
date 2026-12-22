@@ -16,7 +16,7 @@ from cadence.chapters import MISSING_NAME, PLACE_FIELDS, SHARED_FIELDS, join, pr
 from cadence.config import Options
 from cadence.engine.schedule import resolve_day
 from cadence.engine.site import Site
-from cadence.migrate import migrate_chapters
+from cadence.migrate import lift_chapter_music, migrate_chapters
 from cadence.models import Chapter, ChapterDef, ChapterHold, ChapterMusic, ChapterStart, MusicAction, Settings, Template, Variant
 from cadence.seed import load_seed
 from cadence.storylines import scoped
@@ -78,6 +78,25 @@ async def test_a_missing_chapter_loads_and_sends_nothing(engine, fake_ha):
     _freeze(engine, datetime(2026, 9, 22, 9, 0, tzinfo=TZ))
     await engine.tick()
     assert not [c for c in fake_ha.calls if c[:2] == ("scene", "turn_on")]
+    assert engine.last_status.chapter["name"] == MISSING_NAME  # it really ran the template whose chapter is gone
+
+
+def test_a_chapter_that_does_not_read_is_missing(engine):
+    engine.store.put("chapter", "c1", {**_def(), "variants": "x"})
+    engine.store.put("template", "t1", {"id": "t1", "name": "Day", "chapters": [_place("a", "c1")]})
+    t = Template(**engine.store.get("template", "t1"))
+    assert t.chapters[0].name == MISSING_NAME
+    assert engine.templates()["t1"].chapters[0].name == MISSING_NAME
+
+
+def test_music_is_not_lifted_into_a_use_of_a_shared_chapter():
+    scenes = {"day_sunny": {"id": "day_sunny", "name": "Sunny", "music": [{"kind": "play", "entity_id": "media_player.bar"}]}}
+    place = {**_place("a", "c1"), "variants": [copy.deepcopy(DEFAULT_LOOK)]}
+    before = copy.deepcopy(place)
+    assert lift_chapter_music(place, scenes) is False
+    assert place == before
+    written_out = {k: v for k, v in copy.deepcopy(place).items() if k != "ref"}
+    assert lift_chapter_music(written_out, scenes) is True  # the same chapter without a ref would take the music
 
 
 def test_strip_keeps_only_the_place():

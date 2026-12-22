@@ -1,7 +1,7 @@
 """A per-storyline view of the document store.
 
 Each storyline (a building's day of chapters) gets a ``StorylineStore`` that shows only its own
-documents. For ``main`` the view is the plain store: same keys, nothing added to any document.
+documents. For ``main`` the view is the plain store's documents under the same keys, with no ``storyline_id`` added.
 
 Every view, ``main``'s included, also joins shared chapters into templates and plans when they are read, and strips
 them out when they are written (``chapters.py``): a reader sees whole chapters, the store holds only the places.
@@ -14,7 +14,7 @@ from typing import Any
 from pydantic import ValidationError
 
 from .chapters import KIND_CHAPTER, has_refs, join, strip
-from .models import STORYLINE_FIELDS, Storyline
+from .models import STORYLINE_FIELDS, ChapterDef, Storyline
 from .store import Store
 
 MAIN = "main"
@@ -62,8 +62,20 @@ class StorylineStore:
         """Templates or plans with their shared chapters filled in. The chapters are read only when one is used."""
         if not any(has_refs(d) for d in docs):
             return docs
-        defs = {d["id"]: d for d in self.list(KIND_CHAPTER) if isinstance(d, dict) and isinstance(d.get("id"), str)}
+        defs = self.chapter_defs()
         return [join(d, defs) if has_refs(d) else d for d in docs]
+
+    def chapter_defs(self) -> dict[str, dict]:
+        """This storyline's shared chapters by id, as ``chapters.join`` takes them. A stored chapter that does not read
+        as a ``ChapterDef`` is left out, so a place that uses it reads as a missing chapter rather than making every
+        template that uses it fail to load."""
+        defs: dict[str, dict] = {}
+        for d in self.list(KIND_CHAPTER):
+            try:
+                defs[ChapterDef(**d).id] = d
+            except (ValidationError, TypeError):
+                continue
+        return defs
 
     def _own_settings(self) -> dict:
         doc = self.base.get(KIND_STORYLINE, self.storyline)

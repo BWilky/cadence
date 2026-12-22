@@ -155,9 +155,9 @@ def test_a_page_from_before_chapters_had_their_own_times_cannot_wipe_them(engine
     for c in body["chapters"]:
         c.pop("pace", None)
     assert _client(engine).put("/api/templates/standard_day", json=body).status_code == 200
-    kept = next(c for c in store.get(KIND_TEMPLATE, "standard_day")["chapters"] if c["id"] == "daytime_am")
+    kept = next(c for c in engine.store.get(KIND_TEMPLATE, "standard_day")["chapters"] if c["id"] == "daytime_am")
     assert kept["pace"] == {"stay_minutes": 60, "quiet_end_minutes": 10}
     for c in body["chapters"]:
         c["pace"] = None  # today's page sends it: null takes the chapter's own times away
     assert _client(engine).put("/api/templates/standard_day", json=body).status_code == 200
-    assert next(c for c in store.get(KIND_TEMPLATE, "standard_day")["chapters"] if c["id"] == "daytime_am")["pace"] is None
+    assert next(c for c in engine.store.get(KIND_TEMPLATE, "standard_day")["chapters"] if c["id"] == "daytime_am")["pace"] is None

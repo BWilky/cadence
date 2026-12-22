@@ -19,6 +19,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from .. import __version__
+from ..chapters import join
 from ..config import Options
 from ..ha.client import HAClient
 from ..migrate import CURRENT as SETTINGS_SCHEMA
@@ -3658,6 +3659,27 @@ class Engine:
         )
 
     # ------------------------------------------------------------------ planner support
+    def preview_template(self, t: Template, day: date) -> dict:
+        """A template that may not be saved, laid out on `day` as the Planner would draw it from that template alone:
+        its chapters joined with the stored shared chapters, with their start times and their music. Writes nothing."""
+        s = self.settings()
+        template = Template(**join(t.model_dump(), self.store.chapter_defs()))
+        chapters = resolve_day(day, template, None, s, self.tz, self.sun)
+        for r in chapters:  # sensors by the names the Planner shows them by, as in _resolve
+            if r.start_entity:
+                r.start_entity = self._sensor_label(r.start_entity, s)
+            if r.hold:
+                r.hold["label"] = self._sensor_label(r.hold.get("entity_id"), s)
+        self._enrich_music(chapters, {c.id: c for c in template.chapters}, day, s)
+        sr = self.sun.event(day, "sunrise") if self.sun else None
+        ss = self.sun.event(day, "sunset") if self.sun else None
+        return {
+            "date": day.isoformat(),
+            "chapters": chapters,
+            "sunrise": sr.isoformat() if sr else None,
+            "sunset": ss.isoformat() if ss else None,
+        }
+
     async def day_views(self, start: date, end: date) -> list[DayView]:
         s = self.settings()
         events = await self.fetch_events(start, end)

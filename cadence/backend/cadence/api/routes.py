@@ -9,10 +9,14 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.routing import APIRoute
 from pydantic import BaseModel, ValidationError
 
+from ..chapters import KIND_CHAPTER, SHARED_FIELDS, promote, users
 from ..engine.engine import KIND_LAMP_SCENE, KIND_PLAN, KIND_SCENE, KIND_TEMPLATE, Engine
 from ..engine.site import Site, UnknownStoryline
+from ..migrate import migrate_chapters
 from ..models import (
     CadenceScene,
+    Chapter,
+    ChapterDef,
     ChapterMusic,
     ChapterPace,
     DayPlan,
@@ -26,23 +30,60 @@ from ..models import (
 from ..seed import available_seeds, load_seed
 from ..storylines import MAIN, StorylineConflict, scoped, storyline_ids
 
+STALE_PAGE = "This page is from before chapters were shared. Reload it, then change the chapter on the Chapters page."
+
+
+def _looks(chapter: dict) -> list[dict]:
+    """A stored chapter's looks, passing over what is not one (a hand-edited document may hold anything)."""
+    variants = chapter.get("variants")
+    return [v for v in variants if isinstance(v, dict)] if isinstance(variants, list) else []
+
 
 def _chapters_using_levels(base, keys: set[str]) -> list[str]:
-    """Names of the chapters (each once) whose variants name one of these light levels: in any template, and in
-    a day plan's own chapters (`chapters`, or the legacy `extra_chapters` that still run on a template day).
-    Light levels are the site's, so every storyline's chapters count (`base` is the plain store)."""
+    """Names of the chapters (each once) whose variants name one of these light levels: in any template, in
+    a day plan's own chapters (`chapters`, or the legacy `extra_chapters` that still run on a template day), and in
+    the list of shared chapters, used or not. Light levels are the site's, so every storyline's chapters count (`base`
+    is the plain store)."""
     chapters: list[dict] = []
     for sid in storyline_ids(base):
         view = scoped(base, sid)
         chapters += [c for t in view.list(KIND_TEMPLATE) for c in t.get("chapters") or []]
         for d in view.list(KIND_PLAN):
             chapters += (d.get("chapters") or []) + (d.get("extra_chapters") or [])
+        chapters += view.list(KIND_CHAPTER)
     names: list[str] = []
     for c in chapters:
-        if any(keys & set((v.get("when") or {}).get("sky") or []) for v in c.get("variants") or []):
+        if any(keys & set((v.get("when") or {}).get("sky") or []) for v in _looks(c)):
             if c.get("name") not in names:
                 names.append(c.get("name"))
     return names
+
+
+def _check_uses(engine: Engine, chapters: list[Chapter]) -> None:
+    """Before a template or a day is saved: each chapter that uses a shared chapter names one of this storyline's,
+    and changes nothing of it. The store keeps only the place of such a chapter, so a change to its looks, fade or
+    music sent with the template would be lost without a word: it comes from a page loaded before chapters were
+    shared, and is refused."""
+    for ch in chapters:
+        if not ch.ref:
+            continue
+        stored = engine.store.get(KIND_CHAPTER, ch.ref)
+        try:
+            shared = ChapterDef(**stored).model_dump() if stored else None
+        except (ValidationError, TypeError):
+            shared = None  # a chapter that does not read is a missing one, as on the page
+        if shared is None:
+            raise HTTPException(400, f"unknown chapter: {ch.ref}")
+        sent = ch.model_dump()
+        if any(f in ch.model_fields_set and sent[f] != shared[f] for f in SHARED_FIELDS):
+            raise HTTPException(409, STALE_PAGE)
+
+
+def _share(engine: Engine, doc: dict, source: str) -> None:
+    """Make the chapters written out in full on a template or day document shared ones (`chapters.promote`), and say
+    in Activity what was renamed or could not be read."""
+    for note in promote(engine.store, doc, source):
+        engine._log("info", "system", note)
 
 
 def _keep_unsent(chapters, stored: list[dict] | None) -> None:
@@ -104,6 +145,11 @@ class RulePreviewBody(BaseModel):
     rule: TemplateRule
     start: str
     end: str
+
+
+class TemplatePreviewBody(BaseModel):
+    template: Template
+    day: str | None = None  # YYYY-MM-DD; none means today
 
 
 def _day(s: str) -> date:
@@ -213,6 +259,11 @@ def build_router(host: Engine | Site) -> APIRouter:
 
     @r.delete("/scenes/{scene_id}")
     async def delete_scene(scene_id: str, engine: Engine = Depends(pick)) -> dict:
+        chapters = [
+            c.get("name") or c.get("id") for c in engine.store.list(KIND_CHAPTER) if any(scene_id in (v.get("scene_ids") or []) for v in _looks(c))
+        ]
+        if chapters:
+            raise HTTPException(409, f"scene is used by chapter(s): {', '.join(chapters)}")
         used = [
             t["name"]
             for t in engine.store.list(KIND_TEMPLATE)
@@ -250,10 +301,18 @@ def build_router(host: Engine | Site) -> APIRouter:
         if t.presence and t.presence.enabled and not engine.store.get(KIND_SCENE, t.presence.off_scene_id or ""):
             raise HTTPException(400, "run only when occupied: off scene not found")
         _keep_unsent(t.chapters, (engine.store.get(KIND_TEMPLATE, template_id) or {}).get("chapters"))
-        engine.store.put(KIND_TEMPLATE, template_id, t.model_dump())
+        _check_uses(engine, t.chapters)
+        doc = t.model_dump()
+        _share(engine, doc, t.name or template_id)
+        engine.store.put(KIND_TEMPLATE, template_id, doc)
         engine.days_stale()
         engine.wake()
-        return t
+        return Template(**engine.store.get(KIND_TEMPLATE, template_id))
+
+    @r.post("/templates/preview")
+    async def preview_template(body: TemplatePreviewBody, engine: Engine = Depends(pick)) -> dict:
+        """A template, saved or not, laid out on a day (today if none is given): for the template editor's drawing."""
+        return engine.preview_template(body.template, _day(body.day) if body.day else engine.now().date())
 
     @r.delete("/templates/{template_id}")
     async def delete_template(template_id: str, engine: Engine = Depends(pick)) -> dict:
@@ -270,6 +329,35 @@ def build_router(host: Engine | Site) -> APIRouter:
             engine.forget_runs(template_id)
             engine.days_stale()
         return {"deleted": deleted}
+
+    # ---------------------------------------------------------------- shared chapters
+    @r.get("/chapters")
+    async def list_chapters(engine: Engine = Depends(pick)) -> list[ChapterDef]:
+        return [ChapterDef(**d) for d in engine.store.chapter_defs().values()]
+
+    @r.put("/chapters/{chapter_id}")
+    async def put_chapter(chapter_id: str, chapter: ChapterDef, engine: Engine = Depends(pick)) -> ChapterDef:
+        if chapter.id != chapter_id:
+            raise HTTPException(400, "id mismatch")
+        engine.store.put(KIND_CHAPTER, chapter_id, chapter.model_dump())
+        engine.days_stale()
+        engine.wake()
+        return chapter
+
+    @r.delete("/chapters/{chapter_id}")
+    async def delete_chapter(chapter_id: str, engine: Engine = Depends(pick)) -> dict:
+        """Refused while a template, or a day from yesterday on, uses the chapter. Older days keep their place, and
+        read as a missing chapter."""
+        since = (engine.now().date() - timedelta(days=1)).isoformat()
+        templates, days = users(engine.store, chapter_id, since)
+        why = []
+        if templates:
+            why.append(f"chapter is used by template(s): {', '.join(templates)}")
+        if days:
+            why.append(f"chapter is used on: {', '.join(days)}")
+        if why:
+            raise HTTPException(409, "; ".join(why))
+        return {"deleted": engine.store.delete(KIND_CHAPTER, chapter_id)}
 
     @r.get("/template-runs")
     async def template_runs(engine: Engine = Depends(pick)) -> dict[str, list[TemplateRun]]:
@@ -332,10 +420,13 @@ def build_router(host: Engine | Site) -> APIRouter:
         if plan.date != day:
             raise HTTPException(400, "date mismatch")
         _keep_unsent(plan.chapters, (engine.store.get(KIND_PLAN, day) or {}).get("chapters"))
-        engine.store.put(KIND_PLAN, day, plan.model_dump())
+        _check_uses(engine, (plan.chapters or []) + plan.extra_chapters)
+        doc = plan.model_dump()
+        _share(engine, doc, day)
+        engine.store.put(KIND_PLAN, day, doc)
         engine.days_stale()
         engine.wake()
-        return plan
+        return DayPlan(**engine.store.get(KIND_PLAN, day))
 
     @r.delete("/plans/{day}")
     async def delete_plan(day: str, engine: Engine = Depends(pick)) -> dict:
@@ -478,6 +569,8 @@ def build_router(host: Engine | Site) -> APIRouter:
             summary = load_seed(engine.store, body.name, replace=body.replace)
         except FileNotFoundError as exc:
             raise HTTPException(404, str(exc)) from exc
+        for note in migrate_chapters(engine.store, engine.now().date()):  # the seed's chapters are written out in full
+            engine._log("info", "system", note)
         engine.save_settings(engine.settings())
         return summary
 
