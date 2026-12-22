@@ -404,6 +404,9 @@ async def test_further_wall_changes_fold_into_the_wait(engine, fake_ha, monkeypa
     text = "Hall Pots and Porch Pendant switched off at a wall control"
     assert _said(engine) == [f"{text}: put back"]  # one wait, one message
     assert engine.hand_change["text"] == text
+    # The scene pressed during the wait is the fold's alone (naming the look's lights changed meanwhile cannot add it).
+    line = next(e for e in engine.store.recent_log() if e["kind"] == "override")
+    assert line["detail"]["scene"] == "scene.evening"
 
 
 async def test_a_look_light_changed_alone_during_the_wait_is_named(engine, fake_ha):

@@ -331,8 +331,8 @@ Most entries are one of a few mistakes. Check a new feature against each.
 
 ### A lamp's late report of Cadence's own send
 - **Catch:** it could be marked by hand and then "put back", using up the limit.
-- **Rule now:** a report that carries one of Cadence's own contexts is not put back and not counted; the lamp stays as
-  Cadence left it and the usual "changed by hand" line is written.
+- **Rule now:** a report that carries one of Cadence's own contexts is not put back and does not count toward the
+  limits; the lamp is left as it is until the next look, and Activity writes the usual "changed by hand" line.
 - **Guarded by:** `tests/test_put_back_lamps.py::test_a_late_report_of_cadences_own_send_is_not_put_back`,
   `::test_cadence_own_lamp_sends_are_its_own`.
 

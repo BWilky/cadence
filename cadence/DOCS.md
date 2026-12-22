@@ -1002,8 +1002,8 @@ a look applied by hand, a template change) always work, whatever the chapter's c
   the same button. Any other off button is put back.
 - Lamps (lights that are not Lutron zones) on a chapter that puts its lights back are put back too,
   by the same wait and the same limits. A lamp changed with nothing in Home Assistant behind it reads
-  "by hand" (not "at a wall control"). A lamp's own late report of a level Cadence sent it is not a
-  change by hand: it is not put back, does not count toward the limits, and the lamp is left as it is.
+  "by hand" (not "at a wall control"). A lamp's own late report of a level Cadence sent it is not put
+  back and does not count toward the limits; the lamp is left as it is until the next look.
   A lamp Cadence gives up on, or one changed through Home Assistant, is left as it was set and does
   not hold the building: the rest carries on. Only a change to the keypad lights begins a hold here.
 - Nothing is put back into an empty building, while a hold is in force, while auto mode is off, or
