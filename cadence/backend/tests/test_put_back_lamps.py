@@ -21,7 +21,7 @@ from .test_engine import _freeze
 from .test_hand_changes import EVENING_LED, HALL, NAMES, NINE, PORCH, SUNNY_LED, _look_up, _said, _settle, _switch, _until
 from .test_hands import Clock, _hear, call, ctx
 from .test_lamps_engine import _give
-from .test_put_back import GAVE_UP, TEXT, _grace, _restores, _until_restored, _wall
+from .test_put_back import GAVE_UP, TEXT, _grace, _landed, _restores, _until_restored, _wall
 
 REAL_STILL_MAX_S = engine_module.STILL_MAX_S  # (as the engine has it, before the fixtures shorten it)
 
@@ -543,6 +543,20 @@ async def _pressed_and_never_lit(engine, fake_ha, grace: float, **chapter) -> as
     await _settle()
     assert engine._landing is not None and not engine._landing.done()
     return engine._landing
+
+
+async def test_a_restore_that_landed_is_not_tried_again(engine, fake_ha):
+    _grace(engine, 0.6)
+    await _lamps_up(engine, fake_ha)
+    await _wall(fake_ha)
+    await _until_restored(fake_ha, 1)
+    await _settle()
+    await _landed(fake_ha)
+    await _at_its_switch(fake_ha)  # a lamp's wait beside the check
+    await asyncio.sleep(0.7)
+    await _still()
+    assert len(_restores(fake_ha)) == 1 and engine._landing is None
+    assert _said(engine) == [f"{TEXT}: put back", f"{SWITCHED}: put back"]
 
 
 async def test_a_second_lamp_change_after_the_lamp_wait_keeps_the_landing_check(engine, fake_ha, monkeypatch):

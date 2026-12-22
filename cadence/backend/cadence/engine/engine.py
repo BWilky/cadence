@@ -239,11 +239,9 @@ class Engine:
         # task -> lamp, until the judging acts.
         self._lamp_judging: dict[asyncio.Task, str] = {}
         # The check that a keypad restore landed (`_landing_check`): its own task, one at a time, apart from any wait.
-        # Only its own result, a keypad change by hand (`_drop_landing`, which also moves `_landing_gen` on, so a
-        # restore being sent starts none), what stops any restore (`_put_back_stops`, asked when it ends) and the
-        # engine stopping end it; nothing a lamp does touches it.
+        # Only its own result, a keypad change by hand (`_drop_landing`), what stops any restore (`_put_back_stops`,
+        # asked when it ends) and the engine stopping end it; nothing a lamp does touches it.
         self._landing: asyncio.Task | None = None
-        self._landing_gen = 0
         # The lamps of the look: bursts, checks and lamps changed by hand. Every change to what it keeps is saved.
         # What it sends is logged as the executor's actions are.
         self.lamps = LampRunner(
@@ -1472,9 +1470,8 @@ class Engine:
             task.cancel()
 
     def _drop_landing(self) -> None:
-        """End the landing check, and keep a restore being sent from starting one: a keypad change by hand came (a new
-        wait presses the scenes again), or a newer restore checks its own."""
-        self._landing_gen += 1
+        """End the landing check: a keypad change by hand came (its own wait presses the scenes again), or a newer
+        restore checks its own."""
         task, self._landing = self._landing, None
         if task is not None and task is not asyncio.current_task():
             task.cancel()
@@ -1503,8 +1500,6 @@ class Engine:
         changed, auto mode off, the building emptying, Home Assistant away or reconnected meanwhile)."""
         try:
             await asyncio.sleep(max(0.0, rec["until"] - time.time()))
-            if self._landing is not asyncio.current_task():
-                return
             self._landing = None
             if self._put_back_stops(rec["look"], rec["holds"], rec["since"]) is not None:
                 return
@@ -1615,15 +1610,15 @@ class Engine:
                     if self._still_for(w) > 0 or self._judging_now() is not None:
                         continue  # the lights moved, or another change came, while the tick held the lock
                     w["phase"] = "sending"
-                    gen = self._landing_gen  # a keypad change by hand from here on: this restore is not checked
                     lamps = await self.lamps.put_back(w["lamps"])  # marked and sent before anything else here waits
                     sent = await self._restore_look() if w["keypad"] else None
                     break
             if not self._said_put_back(w, lamps, sent):
                 return
-            if gen != self._landing_gen or self._last_restore is None or self.is_dry_run() or sent != "pressed":
-                return  # a keypad change by hand came meanwhile; a dry run lights no LED; a fade's change is its override;
-                # lamps alone press nothing (their burst checks them)
+            if self._last_restore is None or self.is_dry_run() or sent != "pressed":
+                return  # a dry run lights no LED; a fade's change is its override; lamps alone press nothing (their burst
+                # checks them). A keypad change by hand while this was sent has its own wait, whose restore's check
+                # replaces this one; should this one's grace end first, its change folds into that wait.
             self._check_landing(w, *self._last_restore)
         except asyncio.CancelledError:
             raise
