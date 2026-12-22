@@ -59,24 +59,33 @@ def _chapters_using_levels(base, keys: set[str]) -> list[str]:
     return names
 
 
-def _check_uses(engine: Engine, chapters: list[Chapter]) -> None:
+def _check_uses(engine: Engine, chapters: list[Chapter], stored: list[dict]) -> None:
     """Before a template or a day is saved: each chapter that uses a shared chapter names one of this storyline's,
     and changes nothing of it. The store keeps only the place of such a chapter, so a change to its looks, fade or
     music sent with the template would be lost without a word: it comes from a page loaded before chapters were
-    shared, and is refused."""
+    shared, and is refused.
+
+    A place the stored document already has, with the same id and chapter, may name a chapter that is gone (or does
+    not read): an old day can lose its chapter by a delete, and must still save. It reads as a missing chapter, and
+    there is nothing to compare it with. `stored` is the document's chapters as stored."""
+    defs = engine.store.chapter_defs()  # a chapter that does not read is left out: a missing one, as on the page
+    kept = {(c.get("id"), c.get("ref")) for c in stored if isinstance(c, dict) and c.get("ref")}
     for ch in chapters:
         if not ch.ref:
             continue
-        stored = engine.store.get(KIND_CHAPTER, ch.ref)
-        try:
-            shared = ChapterDef(**stored).model_dump() if stored else None
-        except (ValidationError, TypeError):
-            shared = None  # a chapter that does not read is a missing one, as on the page
-        if shared is None:
+        if ch.ref not in defs:
+            if (ch.id, ch.ref) in kept:
+                continue
             raise HTTPException(400, f"unknown chapter: {ch.ref}")
+        shared = ChapterDef(**defs[ch.ref]).model_dump()
         sent = ch.model_dump()
         if any(f in ch.model_fields_set and sent[f] != shared[f] for f in SHARED_FIELDS):
             raise HTTPException(409, STALE_PAGE)
+
+
+def _listed(value: object) -> list:
+    """A stored chapter list, or an empty one when the document holds none (a plan's `chapters` may be None)."""
+    return value if isinstance(value, list) else []
 
 
 def _share(engine: Engine, doc: dict, source: str) -> None:
@@ -89,9 +98,12 @@ def _share(engine: Engine, doc: dict, source: str) -> None:
 def _keep_unsent(chapters, stored: list[dict] | None) -> None:
     """A page loaded before chapters had music, or times of their own for following the sky, sends chapters with no
     `music` or `pace` at all (today's page always sends both, null included). Such a chapter keeps what it has in the
-    store, so an old page left open cannot wipe it."""
+    store, so an old page left open cannot wipe it. A chapter that uses a shared chapter is passed over: its music and
+    pace are the shared chapter's, and the store keeps only its place."""
     have = {c.get("id"): c for c in stored or [] if isinstance(c, dict)}
     for ch in chapters or []:
+        if ch.ref:
+            continue
         for field, model in (("music", ChapterMusic), ("pace", ChapterPace)):
             kept = (have.get(ch.id) or {}).get(field)
             if field not in ch.model_fields_set and kept:
@@ -300,8 +312,9 @@ def build_router(host: Engine | Site) -> APIRouter:
             raise HTTPException(400, "duplicate chapter ids")
         if t.presence and t.presence.enabled and not engine.store.get(KIND_SCENE, t.presence.off_scene_id or ""):
             raise HTTPException(400, "run only when occupied: off scene not found")
-        _keep_unsent(t.chapters, (engine.store.get(KIND_TEMPLATE, template_id) or {}).get("chapters"))
-        _check_uses(engine, t.chapters)
+        stored = engine.store.get(KIND_TEMPLATE, template_id) or {}
+        _keep_unsent(t.chapters, stored.get("chapters"))
+        _check_uses(engine, t.chapters, _listed(stored.get("chapters")))
         doc = t.model_dump()
         _share(engine, doc, t.name or template_id)
         engine.store.put(KIND_TEMPLATE, template_id, doc)
@@ -419,8 +432,9 @@ def build_router(host: Engine | Site) -> APIRouter:
     async def put_plan(day: str, plan: DayPlan, engine: Engine = Depends(pick)) -> DayPlan:
         if plan.date != day:
             raise HTTPException(400, "date mismatch")
-        _keep_unsent(plan.chapters, (engine.store.get(KIND_PLAN, day) or {}).get("chapters"))
-        _check_uses(engine, (plan.chapters or []) + plan.extra_chapters)
+        stored = engine.store.get(KIND_PLAN, day) or {}
+        _keep_unsent(plan.chapters, stored.get("chapters"))
+        _check_uses(engine, (plan.chapters or []) + plan.extra_chapters, _listed(stored.get("chapters")) + _listed(stored.get("extra_chapters")))
         doc = plan.model_dump()
         _share(engine, doc, day)
         engine.store.put(KIND_PLAN, day, doc)

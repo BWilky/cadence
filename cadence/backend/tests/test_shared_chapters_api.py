@@ -141,6 +141,23 @@ def test_plan_save_follows_the_same_rules(store, fake_ha, tmp_path):
     assert store.get("plan", day)["chapters"][0]["ref"] == got["ref"]
 
 
+def test_a_place_can_change_its_chapter(store, fake_ha, tmp_path):
+    site, c = _site_client(store, fake_ha, tmp_path)
+    music = ChapterMusic(plays=[MusicAction(kind="play", entity_id="media_player.bar")])
+    c.put("/api/chapters/c1", json=_def(music=music, pace={"stay_minutes": 60, "quiet_end_minutes": 10}))
+    c.put("/api/chapters/c2", json=_def("c2", "Evening"))
+    assert c.put("/api/templates/t1", json=_template("t1", "Quiet day", _place("a", "c1"))).status_code == 200
+    r = c.put("/api/templates/t1", json=_template("t1", "Quiet day", _place("a", "c2")))
+    assert r.status_code == 200 and r.json()["chapters"][0]["name"] == "Evening"
+    assert store.get("template", "t1")["chapters"][0]["ref"] == "c2"
+
+    day = (_today(site) + timedelta(days=3)).isoformat()
+    assert c.put(f"/api/plans/{day}", json={"date": day, "chapters": [_place("own_1", "c1")]}).status_code == 200
+    r = c.put(f"/api/plans/{day}", json={"date": day, "chapters": [_place("own_1", "c2")]})
+    assert r.status_code == 200 and r.json()["chapters"][0]["name"] == "Evening"
+    assert store.get("plan", day)["chapters"][0]["ref"] == "c2"
+
+
 # ----------------------------------------------------------------------------- deleting a chapter
 
 
@@ -171,6 +188,29 @@ def test_delete_allowed_when_only_old_days_use_it(store, fake_ha, tmp_path):
     r = c.delete("/api/chapters/c1")
     assert r.status_code == 200 and r.json() == {"deleted": True}
     assert c.get(f"/api/plans/{old}").json()["chapters"][0]["name"] == MISSING_NAME
+
+
+def test_an_old_day_whose_chapter_is_gone_can_still_be_saved(store, fake_ha, tmp_path):
+    site, c = _site_client(store, fake_ha, tmp_path)
+    c.put("/api/chapters/c1", json=_def())
+    old = (_today(site) - timedelta(days=30)).isoformat()
+    assert c.put(f"/api/plans/{old}", json={"date": old, "chapters": [_place("own_1", "c1")]}).status_code == 200
+    assert c.delete("/api/chapters/c1").status_code == 200
+
+    plan = c.get(f"/api/plans/{old}").json()
+    assert plan["chapters"][0]["name"] == MISSING_NAME
+    r = c.put(f"/api/plans/{old}", json=plan)
+    assert r.status_code == 200 and r.json() == plan
+    plan["notes"] = "Closed early"
+    assert c.put(f"/api/plans/{old}", json=plan).status_code == 200
+    assert store.get("plan", old)["notes"] == "Closed early"
+    assert store.get("plan", old)["chapters"][0]["ref"] == "c1"
+
+    added = {**plan, "chapters": plan["chapters"] + [_place("own_2", "gone", "12:00")]}
+    r = c.put(f"/api/plans/{old}", json=added)
+    assert r.status_code == 400 and r.json()["detail"] == "unknown chapter: gone"
+    moved = {**plan, "chapters": [{**plan["chapters"][0], "ref": "gone"}]}  # the same place, a chapter new to it
+    assert c.put(f"/api/plans/{old}", json=moved).status_code == 400
 
 
 # ----------------------------------------------------------------------------- storylines, scenes, light levels
