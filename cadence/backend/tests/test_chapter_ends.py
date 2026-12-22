@@ -676,3 +676,82 @@ async def test_an_end_that_came_stays_through_a_template_change(engine, fake_ha)
     assert engine.last_status.chapter is None
     row = next(r for r in engine.last_status.timeline if r.chapter_id == "day")
     assert row.end == at(10, 0).isoformat() and not row.end_pending
+
+
+def _holder_then(engine, fake_ha, wind_end: ChapterStart | None, *, late_end: ChapterStart | None = None, wind_hold=None, night=None):
+    """Late (20:00) keeps the chapters after it waiting while the lounge is on, and ends when the door goes off (or at
+    `late_end`); Wind down (22:00) has an end of its own."""
+    _configure(engine, fake_ha)
+    fake_ha.set("binary_sensor.lounge", "on")
+    fake_ha.set("binary_sensor.door", "on")
+    late = _ch("late", clock("20:00"), "evening_dark", hold=ChapterHold(entity_id="binary_sensor.lounge", latest="01:30"))
+    late.end = late_end or ChapterStart(kind="sensor", entity_id="binary_sensor.door", to_state="off")
+    chapters = [_ch("morning", clock("07:00"), "day_cloudy"), late, _ch("wind", clock("22:00"), "day_cloudy", end=wind_end, hold=wind_hold)]
+    _template(engine, *chapters, *([night] if night else []))
+
+
+WDOOR = ChapterStart(kind="sensor", entity_id="binary_sensor.wdoor", to_state="off")
+
+
+async def test_the_chapter_a_holder_hands_to_has_its_own_end_judged_on_the_same_tick(engine, fake_ha, store, tmp_path):
+    """Wind down's end (no earliest) already holds when Late's end lets it start: on the ordinary path it ends as it starts
+    and its look is never sent (see the control below). The same on the tick the holder ends."""
+    _holder_then(engine, fake_ha, WDOOR)
+    fake_ha.set("binary_sensor.wdoor", "off")
+    await _tick(engine, at(22, 30))
+    assert _chapter(engine) == "late"
+    fake_ha.set("binary_sensor.door", "off")
+    assert await _tick(engine, at(22, 40)) == []  # nothing of Wind down's look
+    assert engine.last_status.chapter is None
+    assert engine.ended == {f"{D}|late": at(22, 40).isoformat(), f"{D}|wind": at(22, 40).isoformat()}
+    await engine.stop()
+    again = make_engine(store, fake_ha, tmp_path)  # a restart on the next tick
+    fake_ha.set("binary_sensor.door", "on")
+    fake_ha.set("binary_sensor.wdoor", "on")
+    assert await _tick(again, at(22, 41)) == []
+    assert again.last_status.chapter is None
+
+
+async def test_the_same_chapter_released_by_its_holders_sensor_ends_as_it_starts(engine, fake_ha):
+    """The control: the hold let go by its own sensor, the ordinary path."""
+    _holder_then(engine, fake_ha, WDOOR)
+    fake_ha.set("binary_sensor.wdoor", "off")
+    await _tick(engine, at(22, 30))
+    fake_ha.set("binary_sensor.lounge", "off")
+    assert await _tick(engine, at(22, 40)) == []
+    assert engine.last_status.chapter is None
+    assert engine.ended == {f"{D}|wind": at(22, 40).isoformat()}
+
+
+async def test_a_chain_of_holders_that_end_settles_on_one_tick(engine, fake_ha):
+    """Late's end comes at its hard end, 22:30, which lets Wind down start then; Night (22:45) is due, and Wind down's own
+    hold keeps it waiting; Wind down's end already holds. On the one tick at 22:50 both end and Night is current."""
+    night = _ch("night", clock("22:45"), "day_sunny")
+    _holder_then(
+        engine,
+        fake_ha,
+        WDOOR,
+        late_end=ChapterStart(kind="sensor", entity_id="binary_sensor.door", to_state="off", latest="22:30"),
+        wind_hold=ChapterHold(entity_id="binary_sensor.lounge2", latest="01:30"),
+        night=night,
+    )
+    fake_ha.set("binary_sensor.lounge2", "on")
+    fake_ha.set("binary_sensor.wdoor", "off")
+    await _tick(engine, at(22, 20))
+    assert _chapter(engine) == "late"
+    assert await _tick(engine, at(22, 50)) == [SUNNY]  # Night's look only
+    assert _chapter(engine) == "night" and engine.last_status.chapter["start"] == at(22, 50).isoformat()
+    assert engine.ended == {f"{D}|late": at(22, 30).isoformat(), f"{D}|wind": at(22, 50).isoformat()}
+    assert [e["why"] for e in _journal(engine, "chapter_hold_released")] == ["hard_end", "hard_end"]
+    assert await _tick(engine, at(22, 51)) == []
+
+
+async def test_settling_the_ends_is_bounded(engine, fake_ha, monkeypatch, caplog):
+    """Each pass ends a chapter that had not ended, so it cannot go on; were an end ever to come again and again, the
+    step stops after one pass per row (and one more) and says so once."""
+    _holder_then(engine, fake_ha, None)
+    await _tick(engine, at(22, 30))
+    monkeypatch.setattr(Engine, "_arm_end", lambda self, *args: True)  # an end that "comes" and is never remembered
+    await _tick(engine, at(22, 40))
+    said = [r for r in caplog.records if "could not be settled" in r.getMessage()]
+    assert len(said) == 1 and "in 4 passes" in said[0].getMessage()  # three rows, plus one

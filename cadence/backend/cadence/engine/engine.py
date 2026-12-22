@@ -2433,21 +2433,30 @@ class Engine:
 
         A waiting end that comes on the chapter whose own hold keeps the next one waiting ends that hold too: the day's
         rows and holds are worked out again on this tick with the end in place, so the chapter kept waiting is current
-        now, starting at the end, and nothing of the ended chapter is chosen or sent.
+        now, starting at the end, and nothing of the ended chapter is chosen or sent. The chapter that becomes current so
+        is judged as any current chapter is, on the same tick: its own waiting end is armed, and may end it at once.
 
         Returns today's rows, the current chapter, whether it is carried, the carry-over (which ends when yesterday's
         last chapter does) and the next chapter."""
-        src = add_days(day, -1) if carried else day
-        holder_ended = False
-        if current is not None and current.end_pending:
-            ch = next((c for c in self._chapters_for(src, live=True) if c.id == current.chapter_id), None)
-            if ch is not None and self._arm_end(src, current, ch, day, s, now, asleep):
-                holder_ended = bool(self.active_hold and self.active_hold["chapter_id"] == current.chapter_id)
-        if holder_ended:
-            # Its own hold, keeping the next chapter waiting, ends with it (`_hold_release`). The holds were worked out
-            # before the end came: work them out again now, as the tick does, so the chapter kept waiting starts at the end
-            # on this tick and the ended chapter's look is never chosen (`_arm_conditional`'s starts are replayed).
-            yday = add_days(day, -1)
+        yday = add_days(day, -1)
+        passes = 0
+        while True:
+            # Arm and judge the running chapter's waiting end. When it comes on the chapter whose own hold keeps the next
+            # one waiting, that hold ends with it (`_hold_release`); the holds were worked out before the end came, so
+            # the day is worked out again here, as the tick does (`_arm_conditional`'s starts are replayed), and the
+            # chapter now current is judged the same way on this same tick. Each pass ends a chapter that had not ended.
+            src = yday if carried else day
+            holder_ended = False
+            if current is not None and current.end_pending:
+                ch = next((c for c in self._chapters_for(src, live=True) if c.id == current.chapter_id), None)
+                if ch is not None and self._arm_end(src, current, ch, day, s, now, asleep):
+                    holder_ended = bool(self.active_hold and self.active_hold["chapter_id"] == current.chapter_id)
+            if not holder_ended:
+                break
+            passes += 1
+            if passes > len(chapters) + 1:  # (cannot happen: an end that came is never armed again)
+                log.warning("the chapters' ends could not be settled in %d passes; the next tick goes on", passes - 1)
+                break
             _, _, chapters = self._resolve(day, s, with_music=True, live=True)
             ych_obj = next((c for c in self._chapters_for(yday, live=True) if ylast and c.id == ylast.chapter_id), None)
             by_id = {c.id: c for c in self._chapters_for(day, live=True)}
@@ -2458,7 +2467,6 @@ class Engine:
             nxt = next_after(chapters, now)
             if nxt is None:
                 nxt = next((r for r in self._resolve(add_days(day, 1), s, live=True)[2] if r.enabled), None)
-            src = yday if carried else day
         if carry_over is not None and ylast is not None and ylast.end is not None:
             yend = datetime.fromisoformat(ylast.end)
             if yend <= midnight(day, self.tz):
