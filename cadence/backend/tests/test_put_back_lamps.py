@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from datetime import timedelta
 
 import pytest
 
@@ -16,7 +17,8 @@ from cadence.engine.engine import KIND_SCENE, KIND_TEMPLATE
 from cadence.engine.lamps import LampTarget
 from cadence.models import CadenceScene, LampColour, LampGroup, LampLevel, LampScene
 
-from .test_hand_changes import HALL, NAMES, PORCH, SUNNY_LED, _look_up, _said, _settle, _switch, _until
+from .test_engine import _freeze
+from .test_hand_changes import EVENING_LED, HALL, NAMES, NINE, PORCH, SUNNY_LED, _look_up, _said, _settle, _switch, _until
 from .test_hands import Clock, _hear, call, ctx
 from .test_lamps_engine import _give
 from .test_put_back import GAVE_UP, TEXT, _grace, _restores, _until_restored, _wall
@@ -56,7 +58,7 @@ async def _nothing_left(engine):
     await engine.lamps.settle()
 
 
-async def _lamps_up(engine, fake_ha, mode: str = "put_back", *, fade: float = 0) -> None:
+async def _lamps_up(engine, fake_ha, mode: str = "put_back", *, fade: float = 0, **chapter) -> None:
     """Daytime's Sunny look up and landed on a chapter whose choice is `mode`: its keypad scene, and its lamp scene,
     which takes the desk lamp to 40% and the floor lamp to 60%, both at 2700 K. Every chapter fades over `fade` minutes
     (none by default: the lamps arrive as a burst)."""
@@ -74,7 +76,7 @@ async def _lamps_up(engine, fake_ha, mode: str = "put_back", *, fade: float = 0)
     for ch in t["chapters"]:
         ch["fade_minutes"] = fade
     engine.store.put(KIND_TEMPLATE, "standard_day", t)
-    await _look_up(engine, fake_ha, mode)
+    await _look_up(engine, fake_ha, mode, **chapter)
     await engine.lamps.settle()
     await _settle()
     if not fade:
@@ -528,3 +530,126 @@ async def test_a_dashboard_change_to_a_look_light_long_before_the_restore_is_see
 
 def _until_hold(engine) -> str:
     return f"holding until {_until(engine)}"
+
+
+# ----------------------------------------------------------------------------- the landing check is the keypad's alone
+async def _pressed_and_never_lit(engine, fake_ha, grace: float, **chapter) -> asyncio.Task:
+    """A keypad change put back: the look's scene pressed, and its LED never lights again (a lost press, a dimmer held).
+    Returns the restore's landing check."""
+    _grace(engine, grace)
+    await _lamps_up(engine, fake_ha, **chapter)
+    await _wall(fake_ha)
+    await _until_restored(fake_ha, 1)
+    await _settle()
+    assert engine._landing is not None and not engine._landing.done()
+    return engine._landing
+
+
+async def test_a_second_lamp_change_after_the_lamp_wait_keeps_the_landing_check(engine, fake_ha, monkeypatch):
+    # Room under the limits: with RESTORES at 3, the retry would be the fourth put-back in ten minutes and hold instead
+    # (`test_a_lamp_change_past_the_limits_keeps_the_landing_check`).
+    monkeypatch.setattr(engine_module, "RESTORES", 5)
+    await _pressed_and_never_lit(engine, fake_ha, 1.5)
+    await asyncio.sleep(0.05)
+    await _at_its_switch(fake_ha)  # a lamp's own wait, which puts it back
+    await _judged()
+    await _still()
+    await engine.lamps.settle()
+    assert _sent_to(fake_ha, LAMP) == [AT_40]
+    await _at_its_switch(fake_ha)  # and again, still inside the keypad restore's grace
+    await _judged()
+    await _until_restored(fake_ha, 2)
+    assert len(_restores(fake_ha)) == 2  # the keypad look is still tried again
+    assert _said(engine) == [f"{TEXT}: put back", f"{SWITCHED}: put back", f"{SWITCHED}: put back", f"{TEXT}: put back"]
+    await _still()
+    await engine.lamps.settle()
+    assert _sent_to(fake_ha, LAMP) == [AT_40, AT_40]
+
+
+async def test_a_lamp_change_while_the_keypad_restore_is_sent_keeps_its_landing_check(engine, fake_ha):
+    _grace(engine, 0.8)
+    await _lamps_up(engine, fake_ha)
+
+    async def slow(target, data):
+        await asyncio.sleep(0.2)  # a slow Home Assistant: the restore is being sent for a while
+
+    fake_ha.failing[("scene", "turn_on")] = slow
+    await _wall(fake_ha)
+    await _judged()
+    await asyncio.sleep(STILL)  # the restore is under way
+    assert engine._put_back is not None and engine._put_back["phase"] == "sending"
+    await _at_its_switch(fake_ha)
+    await _until_restored(fake_ha, 2)
+    assert len(_restores(fake_ha)) == 2
+    await _still()
+    await engine.lamps.settle()
+    assert _sent_to(fake_ha, LAMP) == [AT_40]
+
+
+async def test_a_lamp_change_past_the_limits_keeps_the_landing_check(engine, fake_ha):
+    await _pressed_and_never_lit(engine, fake_ha, 0.8)
+    engine._restores.extend([engine.hands.clock()] * 2)  # with the one just sent: the limit is reached
+    await _at_its_switch(fake_ha)
+    await _judged()
+    gave_up = f"{SWITCHED}: keeps being changed, so Cadence has stopped putting it back"
+    assert _said(engine)[-1] == gave_up and not engine.hold.active
+    await asyncio.sleep(0.8)
+    await _settle()
+    # The check ran on: the keypad look that did not land is handed back, past the limits too, and that holds.
+    assert engine.hold.active and engine.hold.reason == GAVE_UP
+    assert _said(engine)[-2:] == [gave_up, f"{GAVE_UP}: holding until {_until(engine)}"]
+
+
+async def test_a_keypad_change_ends_the_landing_check(engine, fake_ha):
+    check = await _pressed_and_never_lit(engine, fake_ha, 0.8)
+    await _wall(fake_ha, pressed=EVENING_LED)  # another scene pressed by hand: its own wait presses the look again
+    await _judged()
+    await _settle()
+    assert check.cancelled()
+    await _until_restored(fake_ha, 2)
+    assert engine._landing is not check  # the newer restore checks its own
+
+
+async def test_a_new_look_ends_the_landing_check(engine, fake_ha):
+    s = engine.settings()
+    s.sky.smooth_minutes = 0
+    s.sky.min_stay_minutes = 0
+    engine.save_settings(s)
+    await _pressed_and_never_lit(engine, fake_ha, 0.6, reevaluate=True)
+    fake_ha.set("sensor.lux", "100")  # Daytime's Cloudy look
+    _freeze(engine, NINE + timedelta(seconds=5))
+    await engine.tick()
+    await asyncio.sleep(0.7)
+    await _settle()
+    assert len(_restores(fake_ha)) == 1 and _said(engine) == [f"{TEXT}: put back"]
+
+
+async def test_a_hold_ends_the_landing_check(engine, fake_ha):
+    await _pressed_and_never_lit(engine, fake_ha, 0.6)
+    engine._begin_hold("Held from the app")
+    await asyncio.sleep(0.7)
+    await _settle()
+    assert len(_restores(fake_ha)) == 1
+    assert _said(engine) == [f"{TEXT}: put back", f"Held from the app: holding until {_until(engine)}"]
+
+
+async def test_stopping_ends_the_landing_check(engine, fake_ha):
+    check = await _pressed_and_never_lit(engine, fake_ha, 0.6)
+    await engine.stop()
+    assert check.cancelled()
+    await asyncio.sleep(0.7)
+    assert len(_restores(fake_ha)) == 1 and _said(engine) == [f"{TEXT}: put back"]
+
+
+# ----------------------------------------------------------------------------- a lamp Home Assistant refused
+async def test_a_refused_lamp_stays_by_hand_and_is_not_sent_again(engine, fake_ha):
+    await _lamps_up(engine, fake_ha)
+    tried: list = []
+    fake_ha.failing[("light", "turn_on")] = lambda target, data: tried.append(target) or "refused"
+    await _at_its_switch(fake_ha)
+    await _judged()
+    await _still()
+    await engine.lamps.settle()  # the burst's check has looked, and looked again
+    assert _said(engine) == [f"{SWITCHED}: could not be put back"]
+    assert tried == [{"entity_id": [LAMP]}]  # the put-back's one send, and no re-send after it
+    assert engine.lamps.by_hand == {LAMP}  # left as set until the next look

@@ -499,7 +499,8 @@ class LampRunner:
         sent in a dry run, as for a lamp that comes back during a fade). One that cannot be reached is owed, as a lamp
         unreachable when a look is sent is. Only lamps still marked by hand that the look has a target for are taken.
         Everything up to the sends is done before this first waits. Returns, once Home Assistant has answered, the
-        lamps it took the call for (in a dry run, those it would have been sent to)."""
+        lamps it took the call for (in a dry run, those it would have been sent to). A lamp whose call Home Assistant
+        refused is marked by hand again: nothing sends to it until the next look."""
         if self._shut:
             return set()
         back = {e for e in lamps if e in self.by_hand and e in self.targets}
@@ -538,6 +539,14 @@ class LampRunner:
         if sending:
             await asyncio.wait(sending)
         stopped = {e for task, lamps in sending.items() if task.cancelled() for e in lamps}  # a hold or a new look
+        if refused := errors.keys() & back:
+            # Not put back: marked by hand again, as a lamp left as set, so the burst's check (which has not looked yet:
+            # its first look is CHECK_AT[0] away) and anything else sends it nothing until the next look.
+            self._release(refused)
+            self.by_hand |= refused
+            if fade is not None:
+                fade.dropped |= refused & fade.starts.keys()
+            self.on_change()
         return (steps.keys() | commands.keys()) - errors.keys() - stopped
 
     def say_by_hand(self, entity_id: str) -> None:

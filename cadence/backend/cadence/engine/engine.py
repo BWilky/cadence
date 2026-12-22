@@ -238,8 +238,12 @@ class Engine:
         # The lamps changed by hand on a chapter that puts its lights back, each being judged (`_judge_lamp_change`):
         # task -> lamp, until the judging acts.
         self._lamp_judging: dict[asyncio.Task, str] = {}
-        # A keypad restore's landing check kept running beside a newer wait of lamps alone (`_wall_change`).
-        self._kept_check: asyncio.Task | None = None
+        # The check that a keypad restore landed (`_landing_check`): its own task, one at a time, apart from any wait.
+        # Only its own result, a keypad change by hand (`_drop_landing`, which also moves `_landing_gen` on, so a
+        # restore being sent starts none), what stops any restore (`_put_back_stops`, asked when it ends) and the
+        # engine stopping end it; nothing a lamp does touches it.
+        self._landing: asyncio.Task | None = None
+        self._landing_gen = 0
         # The lamps of the look: bursts, checks and lamps changed by hand. Every change to what it keeps is saved.
         # What it sends is logged as the executor's actions are.
         self.lamps = LampRunner(
@@ -1401,6 +1405,8 @@ class Engine:
         scenes are pressed when the wait ends); `lamps`: the lamps changed at their own switch (each re-sent its target).
         A lamp's change past the limits begins no hold: lamps never begin one, and it stays as it was set. Runs in a
         task, never in a listener."""
+        if keypad:
+            self._drop_landing()  # a keypad change by hand: the restore it follows is not checked any more
         w = self._put_back
         if w is not None and w["phase"] == "waiting":
             if w["look"] == look:
@@ -1409,8 +1415,6 @@ class Engine:
                 w["latest"] = max(w["latest"], at)
                 w["lamps"] |= set(lamps)
                 w["keypad"] = w["keypad"] or keypad
-                if keypad:
-                    self._drop_kept_check()  # this wait presses the keypad scenes again: the kept check has no more to do
                 return
             # A change to another look: the look changed during the wait, which ends; this change is a fresh one.
             self._not_put_back(w, self._look_moved(w["look"], look) or "the look changed")
@@ -1421,10 +1425,7 @@ class Engine:
         if why:
             self._log("info", "override", f"{text}: not put back, {why}", {**detail, "outcome": None})
             return
-        if not keypad and w is not None and w is self._put_back and w["phase"] == "checking" and w["look"] == look:
-            self._keep_check()  # lamps alone: the keypad restore's landing check carries on beside the new wait
-        else:
-            self._cancel_put_back()  # a restore still being checked: this change is the newer
+        self._cancel_put_back()  # a restore still being sent finishes (it is said and counted); its landing check is apart
         now = self.hands.clock()
         while self._restores and now - self._restores[0] >= RESTORES_WITHIN_S:
             self._restores.popleft()
@@ -1439,7 +1440,7 @@ class Engine:
             self._kept(when, text, "gave_up")
             return
         self._put_back = {
-            "phase": "waiting",  # then "sending", then "checking" whether the restore landed
+            "phase": "waiting",  # then "sending"
             "change": change,
             "names": dict(names),
             "first": at,  # the wait lasts no longer than STILL_MAX_S from here
@@ -1457,34 +1458,64 @@ class Engine:
 
     def _put_back_done(self, task: asyncio.Task) -> None:
         self._put_back_tasks.discard(task)
-        if self._kept_check is task:
-            self._kept_check = None
+        if self._landing is task:
+            self._landing = None
         if self._put_back_task is task:  # the current wait is over, however it ended: nothing can fold into it any more
             self._put_back_task, self._put_back = None, None
 
     def _cancel_put_back(self) -> None:
-        """Drop the wait or the check under way, and a kept landing check. A restore being sent is left to finish (it is
-        said and counted)."""
+        """Drop the wait under way. A restore being sent is left to finish (it is said and counted). The landing check of
+        an earlier restore is not the wait's: it is left alone."""
         task, w = self._put_back_task, self._put_back
         self._put_back_task, self._put_back = None, None
         if task is not None and task is not asyncio.current_task() and not (w and w["phase"] == "sending"):
             task.cancel()
-        self._drop_kept_check()
 
-    def _keep_check(self) -> None:
-        """A change of lamps alone came while a keypad restore's landing is checked: the check is kept running beside the
-        wait the change begins (`_kept_check`, one at a time: an older one is dropped), so a keypad restore that did not
-        land is still tried again."""
-        task = self._put_back_task
-        self._put_back_task, self._put_back = None, None
-        if task is not self._kept_check:
-            self._drop_kept_check()
-        self._kept_check = task
-
-    def _drop_kept_check(self) -> None:
-        task, self._kept_check = self._kept_check, None
+    def _drop_landing(self) -> None:
+        """End the landing check, and keep a restore being sent from starting one: a keypad change by hand came (a new
+        wait presses the scenes again), or a newer restore checks its own."""
+        self._landing_gen += 1
+        task, self._landing = self._landing, None
         if task is not None and task is not asyncio.current_task():
             task.cancel()
+
+    def _check_landing(self, w: dict, leds: set[str], until: float) -> None:
+        """Start the check that the keypad restore of the wait `w` landed (`_landing_check`), in place of any earlier."""
+        self._drop_landing()
+        rec = {
+            "change": self._part_of(w["change"], w["lamps"], of_lamps=False),  # the lamps were put back by their own burst
+            "names": w["names"],
+            "look": w["look"],
+            "holds": w["holds"],
+            "since": self.hands.clock(),
+            "leds": leds,
+            "until": until,
+        }
+        task = asyncio.get_running_loop().create_task(self._landing_check(rec))
+        self._landing = task
+        self._put_back_tasks.add(task)  # (cancelled with the rest when the engine stops)
+        task.add_done_callback(self._put_back_done)
+
+    async def _landing_check(self, rec: dict) -> None:
+        """When the restore's grace time ends: a restored LED still expected on and not lit means the restore was undone
+        or did not land, and the keypad change is handed back as one more wall change, with the keypad lights' words.
+        Nothing is done when what stops any restore holds now (`_put_back_stops`: a hold began, the look or chapter
+        changed, auto mode off, the building emptying, Home Assistant away or reconnected meanwhile)."""
+        try:
+            await asyncio.sleep(max(0.0, rec["until"] - time.time()))
+            if self._landing is not asyncio.current_task():
+                return
+            self._landing = None
+            if self._put_back_stops(rec["look"], rec["holds"], rec["since"]) is not None:
+                return
+            if not any(self.expected_leds.get(led) == ("on", rec["until"]) and not self.ha.is_on(led) for led in rec["leds"]):
+                return  # it landed (a later change is judged as any other)
+            when = self.now().isoformat(timespec="seconds")
+            self._wall_change(rec["change"], rec["names"], at=self.hands.clock(), when=when, look=rec["look"], holds=rec["holds"])
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001 — a task's failure must not go unseen
+            log.exception("a restore's landing could not be checked")
 
     def _wait_ends(self, w: dict) -> bool:
         """Whether the wait `w` ends without a restore (`_put_back_stops`): said when it does."""
@@ -1553,9 +1584,9 @@ class Engine:
         is restored (`_restore_look`). A change through Home Assistant to the look's lights meanwhile ends the wait with a
         hold instead (`_through_ha_meanwhile`). The hold and the restore happen only under the tick's lock, every check
         made again once it is held: neither can interleave with a look being applied or a fade-off starting. A restore
-        that pressed its scenes and whose LED has not lit when its grace time ends was undone or did not land: it is one
-        more wall change, with the same words (not in a dry run, which cannot light it). One that restarted the look's
-        slow fade is not checked: during a fade a change by hand is the integration's override (`_on_lutron_released`)."""
+        that pressed its scenes is then checked for landing, apart from any wait (`_check_landing`; not in a dry run,
+        which cannot light an LED). One that restarted the look's slow fade is not checked: during a fade a change by
+        hand is the integration's override (`_on_lutron_released`)."""
         w = self._put_back
         if w is None:
             return
@@ -1584,29 +1615,16 @@ class Engine:
                     if self._still_for(w) > 0 or self._judging_now() is not None:
                         continue  # the lights moved, or another change came, while the tick held the lock
                     w["phase"] = "sending"
+                    gen = self._landing_gen  # a keypad change by hand from here on: this restore is not checked
                     lamps = await self.lamps.put_back(w["lamps"])  # marked and sent before anything else here waits
                     sent = await self._restore_look() if w["keypad"] else None
                     break
             if not self._said_put_back(w, lamps, sent):
                 return
-            if self._put_back is not w or self._last_restore is None or self.is_dry_run() or sent != "pressed":
-                return  # a newer change has its own wait; a dry run lights no LED; a fade's change is its override; lamps
-                # alone press nothing (their burst checks them)
-            w["phase"] = "checking"
-            leds, until = self._last_restore
-            await asyncio.sleep(max(0.0, until - time.time()))
-            me = asyncio.current_task()
-            if self._put_back is not w and self._kept_check is not me:
-                return
-            if self._put_back is w:
-                self._put_back = None
-            if self._kept_check is me:
-                self._kept_check = None
-            if not any(self.expected_leds.get(led) == ("on", until) and not self.ha.is_on(led) for led in leds):
-                return  # it landed (a later change is judged as any other)
-            when = self.now().isoformat(timespec="seconds")
-            keypad = self._part_of(w["change"], w["lamps"], of_lamps=False)  # the lamps were put back by their own burst
-            self._wall_change(keypad, w["names"], at=self.hands.clock(), when=when, look=w["look"], holds=w["holds"])
+            if gen != self._landing_gen or self._last_restore is None or self.is_dry_run() or sent != "pressed":
+                return  # a keypad change by hand came meanwhile; a dry run lights no LED; a fade's change is its override;
+                # lamps alone press nothing (their burst checks them)
+            self._check_landing(w, *self._last_restore)
         except asyncio.CancelledError:
             raise
         except Exception:  # noqa: BLE001 — a task's failure must not go unseen
