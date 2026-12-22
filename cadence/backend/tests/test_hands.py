@@ -499,9 +499,10 @@ def test_a_call_elsewhere_is_not_blamed_on_a_step():
     change(w, clock, 1100.0, HALL, "on", "off")  # the wall change a wait began with
     step(w, clock, 1101.0, PORCH, level=130)
     clock.t = 1102.0
-    w.note_call(call("light", "turn_on", "dash-k", user="u-sam", entity_id="light.kitchen"))  # Sam, another room's light
+    # Sam, on a tablet, presses a Lutron scene of another room: a call that reaches any change not left out.
+    w.note_call(call("scene", "turn_on", "tab-s", user="u-sam", entity_id="scene.study_bright"))
     step(w, clock, 1103.0, PORCH, level=135)  # the fade's next step, a second later
-    lutron = LUTRON | {"light.kitchen"}
+    lutron = LUTRON | {"scene.study_bright"}
     got = w.through_ha_since([HALL, PORCH], 1100.0, lutron=lambda e: e in lutron, expand=expand, user_name=USERS.get)
     assert got is None
 
@@ -574,6 +575,30 @@ def test_a_fades_lights_count_a_little_after_it_ends():
     assert since(w, [HALL], 1099.0) is None
     step(w, clock, 1100.0 + FADE_AFTER_S + 1, HALL, job="later")
     assert since(w, [HALL], 1099.0) is not None
+
+
+def test_a_light_let_go_of_is_out_of_the_fade_at_once():
+    w, clock = watch()
+    w.fading([HALL, PORCH])
+    step(w, clock, 1100.0, PORCH)
+    clock.t = 1101.0
+    w.let_go(PORCH)  # the integration let go of it; the job goes on with Hall Pots
+    w.fading([HALL])
+    step(w, clock, 1101.5, PORCH, level=125)  # a step already on its way: the job's context says whose it is
+    assert since(w, [HALL, PORCH], 1099.0) is None
+    clock.t = 1102.0  # well inside FADE_AFTER_S: a call with no user and no parent on it is no longer the fade's
+    w.note_call(call("light", "turn_on", "auto9", entity_id=PORCH))
+    change(w, clock, 1102.05, PORCH, "on", "on", "auto9", brightness=90)
+    step(w, clock, 1102.5, HALL, job="job2")  # while a light the fade still steps is the fade's, in any context
+    got = since(w, [HALL, PORCH], 1099.0)
+    assert got is not None and got.lights == [(PORCH, "changed")] and (got.source, got.by) == ("home_assistant", None)
+    # A light two jobs step, let go of by one, is still under the other.
+    w2, clock2 = watch()
+    w2.fading([HALL])
+    w2.let_go(HALL)
+    w2.fading([HALL])
+    step(w2, clock2, 1100.5, HALL, job="job3")
+    assert since(w2, [HALL], 1099.0) is None
 
 
 def test_a_call_made_in_answer_to_cadences_own_is_its_own():

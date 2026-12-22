@@ -304,8 +304,7 @@ async def test_a_light_let_go_of_on_a_chapter_that_holds_changes_nothing(engine,
 
 
 @pytest.mark.parametrize("reason", ["override", "stopped"])
-async def test_a_light_let_go_of_is_no_longer_under_the_fade(engine, fake_ha, monkeypatch, reason):
-    monkeypatch.setattr(hands, "FADE_AFTER_S", 0)
+async def test_a_light_let_go_of_is_no_longer_under_the_fade(engine, fake_ha, reason):
     await _mid_fade(engine, fake_ha, timedelta(minutes=5), mode="hold")
     data = {"job_id": _job(engine), "entity_id": PORCH, "reason": reason, "scene": SUNNY}
     await fake_ha.emit_event("lutron_scene_fade_released", data)

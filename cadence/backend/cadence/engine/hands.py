@@ -163,9 +163,10 @@ class HandWatch:
 
     def fading(self, lights: Iterable[str]) -> None:
         """The lights under the Lutron Scene Fade jobs Cadence started, until told otherwise (each call replaces the
-        last; a light no longer told counts for `FADE_AFTER_S` more). The integration steps each with `light.turn_on` or
-        `turn_off` (a switched load with `switch.`) in a context of the job's own, with no user and no parent: such a call, on these lights only, is
-        Cadence's own (`_fade_step`), and so is every other in that context. A step heard just before is noted now."""
+        last; a light no longer told counts for `FADE_AFTER_S` more, unless `let_go` said it was let go of). The
+        integration steps each with `light.turn_on` or `turn_off` (a switched load with `switch.`) in a context of the
+        job's own, with no user and no parent: such a call, on these lights only, is Cadence's own (`_fade_step`), and so
+        is every other in that context. A step heard just before is noted now."""
         now = self._drop_old()
         new = set(lights)
         for e, until in list(self._fading.items()):
@@ -176,6 +177,12 @@ class HandWatch:
         for c in self._calls:
             if c.at >= now - BEFORE_S and self._fade_step(c, now):
                 _note_own(c.id, now, False, step=True)  # type: ignore[arg-type]
+
+    def let_go(self, entity_id: str) -> None:
+        """A light a job let go of while it runs (the integration released it): out of the fade at once, with none of the
+        `FADE_AFTER_S` a job's end leaves. A step of the job already on its way carries the job's context, noted as
+        Cadence's own from its earlier steps. Tell `fading` afterwards: a light another job still steps stays under it."""
+        self._fading.pop(entity_id, None)
 
     def note_call(self, event: dict) -> None:
         """A `call_service` event: `data` is {domain, service, service_data} with the target merged into the data."""
@@ -312,14 +319,16 @@ class HandWatch:
     ) -> HandChange | None:
         """A change to any of `lights` after `since` that came through Home Assistant, by the rules of `judge`: a call in
         the `BEFORE_S` before it, not Cadence's own (a look applied, a fade's step), that reached it; the changes made by
-        a Cadence fade's steps are not looked at (any call to the Lutron system reaches a change). The first such call, as a `HandChange`
-        with the lights it changed; None when every change of theirs kept is a wall control's (or none is kept)."""
+        a Cadence fade's steps are not looked at (a scene, switch, button or `homeassistant` call to anything of the Lutron
+        system, or a call to the fade integration, reaches any change; a `light` call only the lights it names). The
+        first such call, as a `HandChange` with the lights it changed; None when every change of theirs kept is a wall
+        control's (or none is kept)."""
         look = set(lights or [])
         found: _Call | None = None
         seen: dict[str, list[_Change]] = {}
         for c in self._changes:
             if c.entity_id not in look or c.at <= since or self._a_fade_step(c):
-                continue  # (a step's change would take any call to the Lutron system nearby for its cause)
+                continue  # (a step's change would take a call to the Lutron system nearby, other than a `light` call, for its cause)
             cause = self._cause(c.at, {c.entity_id}, {c.context_id} if c.context_id else set(), lutron, expand)
             if cause is None or (found is not None and cause is not found):
                 continue

@@ -3691,6 +3691,7 @@ class Engine:
         p, eid = self.presence, data.get("entity_id")
         if job is not None and isinstance(eid, str) and eid in job.entities:
             self._let_go.add((job_id, eid))  # the integration no longer steps it: no longer under Cadence's fade
+            self.hands.let_go(eid)  # at once, before `fading` is told: a job's end leaves a tail, a release none
             self._fades_changed()
         # Not tied to a job Cadence tracks: after a restart it tracks none, and the fade-off is the only fade there is.
         if p and p.state == "fading_off" and data.get("reason") == "override" and eid in p.snapshot:
