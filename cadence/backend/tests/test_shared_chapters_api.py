@@ -339,6 +339,34 @@ def test_preview_resolves_a_draft_template(store, fake_ha, tmp_path):
     assert store.get("template", "draft") is None
 
 
+def test_the_preview_carries_the_default_and_the_ends(store, fake_ha, tmp_path):
+    """The default a draft names is read from the storyline's chapters as the engine reads it; one that does not exist is
+    no default, with no error; the rows carry their ends; nothing is written or said."""
+    _, c = _site_client(store, fake_ha, tmp_path)
+    c.put("/api/chapters/c1", json=_def())
+    c.put("/api/chapters/c2", json=_def("c2", "Nightlight", color="#112233"))
+    ended = {**_place("a", "c1"), "end": {"kind": "clock", "time": "12:00"}}
+    door = {"kind": "sensor", "entity_id": "binary_sensor.door", "to_state": "off", "earliest": "21:00", "latest": "23:00"}
+    waiting = {**_place("b", "c1", "18:00"), "end": door}
+    draft = {**_template("draft", "Draft", ended, waiting, _place("c", "c1", "07:00")), "default_chapter": "c2"}
+    templates = c.get("/api/templates").json()
+    logged = len(store.recent_log())
+
+    got = c.post("/api/templates/preview", json={"template": draft, "day": "2026-09-22"}).json()
+    assert got["beneath"] == {"id": "c2", "name": "Nightlight", "color": "#112233"}
+    rows = {r["chapter_id"]: r for r in got["chapters"]}
+    assert rows["a"]["end"].startswith("2026-09-22T12:00") and (rows["a"]["end_pending"], rows["a"]["end_kind"]) == (False, "clock")
+    assert (rows["b"]["end"], rows["b"]["end_pending"], rows["b"]["end_kind"]) == (None, True, "sensor")
+    assert rows["b"]["end_latest"].startswith("2026-09-22T23:00")
+    assert (rows["c"]["end"], rows["c"]["end_pending"]) == (None, False)
+
+    r = c.post("/api/templates/preview", json={"template": {**draft, "default_chapter": "gone"}, "day": "2026-09-22"})
+    assert r.status_code == 200 and r.json()["beneath"] is None
+    assert c.post("/api/templates/preview", json={"template": _template("d", "D", ended)}).json()["beneath"] is None
+    assert len(store.recent_log()) == logged  # nothing said
+    assert c.get("/api/templates").json() == templates and store.get("template", "draft") is None
+
+
 def test_preview_day_defaults_to_today(store, fake_ha, tmp_path):
     site, c = _site_client(store, fake_ha, tmp_path)
     c.put("/api/chapters/c1", json=_def())

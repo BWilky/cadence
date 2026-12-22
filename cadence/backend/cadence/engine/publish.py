@@ -2,7 +2,7 @@
 
     sensor.cadence_status   state: auto | hold | off | idle
                             attributes: everything the Lovelace card needs to draw the day
-    sensor.cadence_chapter  state: the current chapter's name (or "none")
+    sensor.cadence_chapter  state: the current chapter's name, the default's while it runs (or "none")
     sensor.cadence_days     state: how many of the coming days have a template chosen by hand
                             attributes: the coming four weeks' templates, for giving a day a template from a phone
 
@@ -17,7 +17,12 @@ Each timeline row carries `music`: what the chapter starts and how the zones fad
 what a phone can show. Today's events, a fade under way and tomorrow's chapters are published too,
 for the card's activity timeline. The recorder stores no attributes at all once they pass 16 kB, so
 when a day gets close things go in an order (see _TRIMS): music details first, then older events,
-tomorrow, the music itself and the rest of the events. Today's chapters are never trimmed.
+tomorrow, the music itself and the rest of the events, and last the rows' ends and the default. Today's chapters are
+never trimmed.
+
+The default beneath the day (`beneath` on the status, `beneath: true` on the chapter while it runs) and a row's end
+(`end`, `end_pending`) are posted only when there is one: a day with no default and no ends posts exactly what it did
+before chapters could end.
 """
 
 from __future__ import annotations
@@ -114,9 +119,17 @@ def _drop_music(attrs: dict) -> None:
         row.pop("music_name", None)
 
 
+def _drop_ends(attrs: dict) -> None:
+    attrs.pop("beneath", None)
+    for row in attrs["timeline"]:
+        row.pop("end", None)  # as on versions before chapters could end
+        row.pop("end_pending", None)
+
+
 # What goes, in order, while the status is over MAX_ATTR_BYTES. Why a music action failed goes before the
 # cover art (that it failed stays), then the older events, tomorrow, the music, and the last of the events.
-# Today's chapters and the running transition are never trimmed.
+# The rows' ends and the default beneath go last of all: they belong with today's chapters, but a card can still draw
+# the day without them, as cards before them do. Today's chapters and the running transition are never trimmed.
 _TRIMS: tuple[Callable[[dict], None], ...] = (
     _drop_music_key("error"),
     _drop_music_key("image"),
@@ -124,6 +137,7 @@ _TRIMS: tuple[Callable[[dict], None], ...] = (
     _drop_tomorrow,
     _drop_music,
     _keep_newest_events(0),
+    _drop_ends,
 )
 
 # The status entities that were still over MAX_ATTR_BYTES after every trim when last built: warned already.
@@ -212,6 +226,9 @@ def build_entities(
             "nominal": r.nominal,
             "pending": r.pending_condition,
             "latest": r.latest,
+            # Only for a chapter with an end: when it ends (None while an end that waits has not come). A row with no end is
+            # posted as it always was.
+            **({"end": r.end, "end_pending": r.end_pending} if r.end is not None or r.end_pending else {}),
             "enabled": r.enabled,
             "fade": r.fade_minutes,
             "held_by": r.held_by,
@@ -255,6 +272,8 @@ def build_entities(
             else None
         ),
         "carry_over": st.carry_over.model_dump() if st.carry_over else None,
+        # The default beneath the day ({id, name, color}), only when the day's template picks one that can be read.
+        **({"beneath": st.beneath} if st.beneath else {}),
         "sky": (st.sky or {}).get("state"),
         # Only the two facts that change rarely. The smoothed lux and the reading move every tick and stay out.
         "sky_mode": (st.sky or {}).get("mode"),
@@ -304,6 +323,7 @@ def build_entities(
         "auto_active": st.auto_active,
         "template": st.template_name,
         "template_id": None if day_detached else st.template_id,
+        **({"beneath": True} if ch and ch.get("beneath") else {}),  # only while the default is the chapter
     }
     return {
         status_entity: (state, attrs),

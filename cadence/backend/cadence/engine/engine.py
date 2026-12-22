@@ -311,6 +311,14 @@ class Engine:
         self._beneath_watch: set[str] = set()
         self._default_warned: set[str] = set()  # templates (or days) whose default could not be read, said once per start
         self._night_seen: tuple[str, str] | None = None  # (date, chapter id) the tick last found current, for the lamps' night
+        # When a manual hold begun now ends, while the running chapter can end before the next one starts: {"until": ISO,
+        # or None for "when the chapter ends"}; None when it has no end (the hold lasts until the next chapter, as ever).
+        # As the tick last found it, like the status. `_held_to_end` is the `since` of a hold announced "until the chapter
+        # ends". `_beneath_took` is (default id, date, when) the default last took over, for a run across several
+        # midnights. None of these is saved.
+        self._hold_end: dict | None = None
+        self._held_to_end: str | None = None
+        self._beneath_took: tuple[str, date, datetime] | None = None
         self.sky_reading: SkyReading | None = None
         self._sky_down = False  # the light sensor was offline at the last reading, as Activity last said
         self._wake = wake if wake is not None else asyncio.Event()  # shared, when given, by the engines of one site
@@ -1877,7 +1885,8 @@ class Engine:
         return "faded" if faded else "pressed"
 
     def _holding_words(self) -> str:
-        """ "holding until HH:MM", or "holding until the next chapter" when the hold's end is not known."""
+        """ "holding until HH:MM", or "holding until the next chapter" when the hold's end is not known ("holding until the
+        chapter ends" for one begun while a waiting end could come first)."""
         until = self.hold.until
         if until:
             try:
@@ -1885,6 +1894,8 @@ class Engine:
                 return f"holding until {(end.astimezone(self.tz) if end.tzinfo else end).strftime('%H:%M')}"
             except ValueError:
                 pass
+        if self._held_to_end is not None and self._held_to_end == self.hold.since:
+            return "holding until the chapter ends"
         return "holding until the next chapter"
 
     def _by_hand(self) -> None:
@@ -1896,21 +1907,27 @@ class Engine:
 
     def _begin_hold(self, reason: str, *, by_hand: bool = True, said: bool = True) -> None:
         """Start a manual hold. One begun by a change by hand, on a chapter that holds for a set time, ends after the
-        chapter's `hold_minutes` (`timed`); any other ends at the next chapter. `said` False leaves the Activity line to
-        whoever begins it (a change by hand is said once it is judged); the day journal's event is written now either
-        way. The reason never says how long the hold lasts: the pages add its end."""
+        chapter's `hold_minutes` (`timed`); any other ends at the next chapter, or at the running chapter's end when that
+        comes first (`until` is then the fixed end, or None while a waiting end can come first: "until the chapter ends").
+        `said` False leaves the Activity line to whoever begins it (a change by hand is said once it is judged); the day
+        journal's event is written now either way. The reason never says how long the hold lasts: the pages add its end."""
         if self.hold.active:
             return
         self._holds_begun += 1
         now = self.now()
         ch = self._hold_chapter
         timed = by_hand and hand_mode(ch) == "hold_for"
+        to_end = False  # announced "until the chapter ends"
         if timed and ch is not None:
             until = (now + timedelta(minutes=ch.hold_minutes)).isoformat()
         else:
             nxt = self.last_status.next_chapter if self.last_status else None
             until = nxt.get("at") if nxt else None
+            if self._hold_end is not None:  # (only while the running chapter has an end)
+                until = self._hold_end["until"]
+                to_end = until is None
         self.hold = ManualHold(active=True, since=now.isoformat(), until=until, reason=reason, timed=timed)
+        self._held_to_end = self.hold.since if to_end else None
         self.exec.cancel_all_fades()
         self.exec.stop_lutron_fades_soon()
         self.lamps.stop()
@@ -2134,12 +2151,14 @@ class Engine:
         i = self.sky.cfg.index(key) if key is not None else None
         return {"sky": key, "light": None if i is None else i > 0}
 
-    def _sky_quiet(self, now: datetime, chapter: Chapter, nxt: ResolvedChapter | None, s: Settings) -> str | None:
+    def _sky_quiet(self, now: datetime, chapter: Chapter, nxt: ResolvedChapter | None, s: Settings, ends_at: str | None = None) -> str | None:
         """Why a change of light level must not move the lights right now, else None.
         "transition": a fade Cadence started on purpose is under way (a chapter's, a variant's, a template change's, the
         fade back to the away lights). Once it has landed the look follows the level as it then is, with no extra wait.
         "chapter_end": the next chapter can start within `quiet_end_minutes` (the chapter's own, if it has a pace of its
-        own, else the building's), or within this chapter's fade if that is longer.
+        own, else the building's), or within this chapter's fade if that is longer; or the running chapter stops being
+        current within that time at a moment already known, `ends_at` (its fixed end, or another default taking over at
+        midnight), whichever comes first. A waiting end is not known until it comes, and does not count.
         It comes up on the look for the level as it then is, so nothing is lost; a step now would only be a
         second change minutes before the first. A next chapter that is armed and waiting for its condition counts from
         its hard start (`latest`): it could start any moment, but a chapter waiting for motion all day must not keep the
@@ -2149,6 +2168,10 @@ class Engine:
             return "transition"
         if self.away and self.away.state == "returning":
             return "transition"
+        if ends_at is not None:  # (only for a chapter with a fixed end, or the default with another after it at midnight)
+            quiet = chapter.pace.quiet_end_minutes if chapter.pace else s.sky.quiet_end_minutes
+            if datetime.fromisoformat(ends_at) - now < timedelta(minutes=max(quiet, chapter.fade_minutes)):
+                return "chapter_end"
         if nxt is not None and self.active_hold is None:
             armed = nxt.start is None and now >= datetime.fromisoformat(nxt.nominal)
             ends = nxt.latest if armed else nxt.start or nxt.nominal
@@ -2556,7 +2579,8 @@ class Engine:
           yesterday's last chapter ended before it, or none of yesterday's chapters started. Only yesterday is looked at.
         A default that ran across midnight keeps the date it took over on (its `applied` date), so nothing at midnight is a
         chapter change. While a chapter that will end runs and its end comes before the next start, the status's next
-        chapter is the default after it."""
+        chapter is the default after it (tomorrow's, for an end that cannot come before midnight); while the default runs
+        and tomorrow's template picks another, with no chapter before it, that one at 00:00."""
         out = Beneath(info={"id": dflt.ref, "name": dflt.name, "color": dflt.color} if dflt is not None else None)
         mid = midnight(day, self.tz)
         if current is None and (pick[0] is not None or pick[1] is not None):
@@ -2581,14 +2605,21 @@ class Engine:
             if take is not None:
                 running, took, out.carried = take
                 have = self.applied or {}
+                known = True  # when it took over is known (not only the day)
                 if one_run and have.get("chapter_id") == running.id:
                     # The same default ran at midnight and is on: one run, however many midnights it has crossed. It keeps
                     # its date. (Only here: a default that did not run at midnight, after a day that ran nothing or while it
-                    # could not be read, takes over again, a chapter change, whatever was last applied.)
+                    # could not be read, takes over again, a chapter change, whatever was last applied.) It started when it
+                    # took over on that date, as last seen (`_beneath_took`); after a restart, at 00:00 of it.
                     with contextlib.suppress(TypeError, ValueError):
                         first = date.fromisoformat(have.get("date"))  # type: ignore[arg-type]
-                        if first != took.date() and first <= day:
-                            took = midnight(first, self.tz)
+                        kept = self._beneath_took
+                        if first <= day and kept is not None and kept[:2] == (running.id, first):
+                            took = kept[2]
+                        elif first != took.date() and first <= day:
+                            took, known = midnight(first, self.tz), False
+                if known:
+                    self._beneath_took = (running.id, took.date(), took)
                 out.running, out.src = running, took.date()
                 out.row = ResolvedChapter(
                     chapter_id=running.id,
@@ -2602,16 +2633,41 @@ class Engine:
                     variants=[v.model_dump() for v in running.variants],
                     note=running.note,
                 )
+                # Another default that takes over at 00:00 (tomorrow's template picks it, and no chapter starts first) is next.
+                upto = midnight(add_days(day, 1), self.tz)
+                if nxt is None or datetime.fromisoformat(nxt.start or nxt.nominal) > upto:
+                    after = self._default_for(*self._day_pick(add_days(day, 1)))
+                    if after is not None and after.id != running.id:
+                        out.next = {"id": after.id, "name": after.name, "at": upto.isoformat(), "kind": "clock", "beneath": True}
         elif current is not None and (current.end is not None or current.end_pending):
             after = dflt
-            if current.end is not None and datetime.fromisoformat(current.end) >= midnight(add_days(day, 1), self.tz):
-                after = self._default_for(*self._day_pick(add_days(day, 1)))  # it ends tomorrow: tomorrow's default follows
+            # An end that comes tomorrow, or a waiting one that cannot come before tomorrow: tomorrow's default follows it.
+            ends = datetime.fromisoformat(current.end) if current.end is not None else self._end_earliest(current, src, now)
+            if ends >= midnight(add_days(day, 1), self.tz):
+                after = self._default_for(*self._day_pick(add_days(day, 1)))
             if after is not None and self._end_comes_first(current, src, nxt, now):
                 out.next = {"id": after.id, "name": after.name, "at": current.end, "kind": current.end_kind, "beneath": True}
         out.watch = {c.motion_entity for c in (dflt, out.running) if c is not None and c.motion_entity}
         if out.running is None and out.info is None and out.next is None and not out.watch:
             return None
         return out
+
+    def _end_first(self, current: ResolvedChapter, src: date, nxt: ResolvedChapter | None, now: datetime) -> dict | None:
+        """When a manual hold begun now ends, for a running chapter with an end: {"until": whichever comes first, its fixed
+        end or the next chapter's start}; {"until": None} ("until the chapter ends") for a waiting end that can come first.
+        A next start already past (a chapter kept waiting by a hold, or armed and waiting for its condition) is not known,
+        so it is never named. None when the end has passed (the chapter is not running)."""
+        nxt_at = (nxt.start or nxt.nominal) if nxt is not None else None
+        if nxt_at is not None and datetime.fromisoformat(nxt_at) <= now:
+            nxt_at = None
+        if current.end is not None:
+            end = datetime.fromisoformat(current.end)
+            if end <= now:
+                return None
+            return {"until": nxt_at if nxt_at is not None and datetime.fromisoformat(nxt_at) < end else current.end}
+        if nxt_at is not None and not self._end_comes_first(current, src, nxt, now):
+            return {"until": nxt_at}
+        return {"until": None}
 
     def _end_comes_first(self, current: ResolvedChapter, src: date, nxt: ResolvedChapter | None, now: datetime) -> bool:
         """Whether the running chapter's end can come before the next chapter starts. A fixed end: it is before the next
@@ -2621,6 +2677,11 @@ class Engine:
         next_at = datetime.fromisoformat(nxt.start or nxt.nominal)
         if current.end is not None:
             return datetime.fromisoformat(current.end) < next_at
+        return self._end_earliest(current, src, now) < next_at
+
+    def _end_earliest(self, current: ResolvedChapter, src: date, now: datetime) -> datetime:
+        """The first moment the running chapter's waiting end can come: its `earliest`, as `_arm_end` reads it (at or
+        before the chapter's start, the next morning), else the chapter's start."""
         first = datetime.fromisoformat(current.start) if current.start else now
         ch = next((c for c in self._chapters_for(src, live=True) if c.id == current.chapter_id), None)
         if ch is not None and ch.end is not None and ch.end.earliest:
@@ -2628,7 +2689,7 @@ class Engine:
             if earliest <= datetime.fromisoformat(current.nominal):
                 earliest += timedelta(days=1)
             first = max(first, earliest)
-        return first < next_at
+        return first
 
     def _day_pick(self, day: date) -> tuple[Template | None, DayPlan | None]:
         """What picks `day`'s default as the building runs it now: the Away template on away lights; the day itself, when
@@ -2652,6 +2713,21 @@ class Engine:
         """Whether `day`, as the building runs it now, picks a default. Reads no chapter."""
         return self._picked(*self._day_pick(day)) is not None
 
+    def _read_default(self, ref: str) -> ChapterDef | None:
+        """The storyline's shared chapter `ref`, as a default reads it: None when it is gone or does not read. Says nothing."""
+        raw = self.store.get(KIND_CHAPTER, ref)
+        with contextlib.suppress(ValidationError, TypeError):
+            return ChapterDef(**raw) if isinstance(raw, dict) else None
+        return None
+
+    def _beneath_of(self, tmpl: Template | None, plan: DayPlan | None) -> dict | None:
+        """{id, name, color} of the default a template (or a day with its own chapters) picks, read as the tick reads it,
+        for the pages and tomorrow on the status: None when it picks none, or its chapter is gone or does not read. Says
+        nothing (the tick says, once, on the day it runs)."""
+        ref = self._picked(tmpl, plan)
+        d = self._read_default(ref) if ref is not None else None
+        return {"id": ref, "name": d.name, "color": d.color} if d is not None else None
+
     def _default_for(self, tmpl: Template | None, plan: DayPlan | None) -> Chapter | None:
         """The template's (or the day's own) default, read from the storyline's shared chapters and made a chapter: id
         `default:<chapter id>`, an empty start, switched on, with its looks, fade, motion sensor and what a change by hand
@@ -2660,10 +2736,7 @@ class Engine:
         ref = self._picked(tmpl, plan)
         if ref is None:
             return None
-        raw = self.store.get(KIND_CHAPTER, ref)
-        d: ChapterDef | None = None
-        with contextlib.suppress(ValidationError, TypeError):
-            d = ChapterDef(**raw) if isinstance(raw, dict) else None
+        d = self._read_default(ref)
         if d is None:
             own = plan is not None and plan.detached
             key = f"plan:{plan.date}" if own else f"template:{tmpl.id if tmpl else ''}"  # type: ignore[union-attr]
@@ -3067,6 +3140,11 @@ class Engine:
         held: str | None = None
         live_ctx = ctx
         applied = self.applied or {}
+        # When the running chapter stops being current, if that is known and may come before the next start: its fixed end,
+        # or another default taking over at midnight. None for a chapter with no end (the next start alone counts).
+        ends_at = current.end if current is not None and current.end is not None else None
+        if beneath is not None and beneath.running is not None and beneath.next is not None:
+            ends_at = beneath.next["at"]
         if (
             chapter_obj
             and chapter_obj.reevaluate
@@ -3078,7 +3156,7 @@ class Engine:
             and (applied.get("date"), applied.get("chapter_id")) == (src_iso, chapter_obj.id)
             and not (applied.get("noted") or applied.get("deferred"))
         ):
-            held = self._sky_quiet(now, chapter_obj, nxt, s)
+            held = self._sky_quiet(now, chapter_obj, nxt, s, ends_at)
             if held:
                 ctx = {**ctx, **self._sky_ctx(applied["sky"])}
         variant = self.choose_variant(chapter_obj, current.forced_variant if current else None, ctx) if chapter_obj else None
@@ -3260,6 +3338,10 @@ class Engine:
         )
         if beneath is not None:
             self._beneath_status(beneath)
+        # How long a hold begun from now on lasts, while the running chapter can end (None: until the next chapter).
+        self._hold_end = None
+        if current is not None and (current.end is not None or current.end_pending):
+            self._hold_end = self._end_first(current, src_day, nxt, now)
         self.last_status.occupied_reason = occupied_reason  # type: ignore[assignment]
         self.last_status.sky["held"] = held
         # The running chapter's own minimum stay, for the tracker's next reading (the tracker runs before the tick
@@ -3311,6 +3393,7 @@ class Engine:
         if tmpl is None and not chapters:
             return None
         dec = {"kind": "away"} if away else self._decide(nxt, s, plan)
+        beneath = self._beneath_of(tmpl, None if away else plan)
         return {
             "date": nxt.isoformat(),
             "template": tmpl.name if tmpl else None,
@@ -3327,10 +3410,14 @@ class Engine:
                     "nominal": r.nominal,
                     "latest": r.latest,
                     "fade": _minutes(r.fade_minutes),
+                    # Only for a chapter with an end, as on today's rows.
+                    **({"end": r.end, "end_pending": r.end_pending} if r.end is not None or r.end_pending else {}),
                 }
                 for r in chapters
                 if r.enabled
             ],
+            # Only when the day's template (or the day itself) picks a default that can be read: {id, name, color}.
+            **({"beneath": beneath} if beneath is not None else {}),
         }
 
     def _coming_days(self, day: date, s: Settings) -> list[dict]:
@@ -5053,6 +5140,8 @@ class Engine:
                     "color": current.color,
                     "note": current.note,
                     "kind": current.kind,
+                    # Only for a chapter with an end: when it ends (None while a waiting end has not come), for the pages.
+                    **({"end": current.end, "end_pending": current.end_pending} if current.end is not None or current.end_pending else {}),
                 }
                 if current
                 else None
@@ -5258,7 +5347,9 @@ class Engine:
     # ------------------------------------------------------------------ planner support
     def preview_template(self, t: Template, day: date) -> dict:
         """A template that may not be saved, laid out on `day` as the Planner would draw it from that template alone:
-        its chapters joined with the stored shared chapters, with their start times and their music. Writes nothing."""
+        its chapters joined with the stored shared chapters, with their start times, their ends and their music, and the
+        default it names (`beneath`: {id, name, color}, or None when it names none or a chapter that is gone). Writes and
+        says nothing."""
         s = self.settings()
         template = Template(**join(t.model_dump(), self.store.chapter_defs()))
         chapters = resolve_day(day, template, None, s, self.tz, self.sun)
@@ -5275,6 +5366,7 @@ class Engine:
             "chapters": chapters,
             "sunrise": sr.isoformat() if sr else None,
             "sunset": ss.isoformat() if ss else None,
+            "beneath": self._beneath_of(t, None),  # the default the draft names, read from the stored chapters
         }
 
     async def day_views(self, start: date, end: date) -> list[DayView]:
@@ -5299,6 +5391,15 @@ class Engine:
                 first = min((datetime.fromisoformat(r.start or r.nominal) for r in chapters if r.enabled), default=None)
                 if first is None or first > at(d, "00:00", self.tz):
                     carry = CarryOver(chapter_id=yl.chapter_id, name=yl.name, color=yl.color, until=first.isoformat() if first else None)
+                if carry is not None and yl.end is not None:  # (only a chapter with an end) it is carried until its end
+                    yend = datetime.fromisoformat(yl.end)
+                    if yend <= midnight(d, self.tz):
+                        carry = None
+                    elif carry.until is None or yend < datetime.fromisoformat(carry.until):
+                        carry = carry.model_copy(update={"until": yl.end})
+            beneath = self._beneath_of(tmpl, plan)  # the day's own template's default, or the day's own
+            if beneath is not None and not any(r.enabled for r in chapters):
+                carry = None  # its default runs all day: nothing is carried into it
             occ, why = self._occupancy(d, s, plan)
             dec = self._decide(d, s, plan)
             out.append(
@@ -5326,6 +5427,7 @@ class Engine:
                     sunset=ss.isoformat() if ss else None,
                     carry_over=carry,
                     away=any(p.start <= d.isoformat() <= p.end for p in periods),
+                    beneath=beneath,
                 )
             )
             d = add_days(d, 1)

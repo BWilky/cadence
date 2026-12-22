@@ -80,6 +80,49 @@ async def test_no_sky_step_near_the_end_of_a_chapter(engine, fake_ha):
     assert st.chapter["id"] == "meal_lunch" and st.variant["key"] == "cloudy" and st.sky["held"] is None
 
 
+async def test_the_quiet_time_counts_from_the_end(engine, fake_ha):
+    """Daytime ends at 10:00, long before Daytime Meal (11:45): the quiet time counts from whichever comes first."""
+    _configure(engine, fake_ha)
+    quick(engine)
+    _edit_template(engine, lambda raw: _chapter(raw, "daytime_am").update(end={"kind": "clock", "time": "10:00"}))
+    await _at(engine, 9, 0)
+    assert _press("scene.day_sunny") in fake_ha.calls
+    n = len(fake_ha.calls)
+    fake_ha.set("sensor.lux", "100")
+    await _at(engine, 9, 40)  # twenty minutes before the end
+    assert len(fake_ha.calls) == n
+    st = engine.last_status
+    assert st.sky["held"] == "chapter_end" and st.variant["key"] == "sunny" and st.next_chapter["id"] == "meal_lunch"
+
+
+async def test_the_quiet_time_does_not_count_from_an_end_a_start_comes_before(engine, fake_ha):
+    """An end after the next start is never used: the quiet time counts from the start, as before."""
+    _configure(engine, fake_ha)
+    quick(engine)
+    _edit_template(engine, lambda raw: _chapter(raw, "daytime_am").update(end={"kind": "clock", "time": "12:00"}))
+    await _at(engine, 9, 0)
+    n = len(fake_ha.calls)
+    fake_ha.set("sensor.lux", "100")
+    await _at(engine, 9, 40)
+    assert fake_ha.calls[n:] == [_press("scene.day_cloudy")]
+    assert engine.last_status.sky["held"] is None
+
+
+async def test_a_waiting_end_does_not_quiet_the_sky(engine, fake_ha):
+    """When an end that waits on a sensor will come is not known: the quiet time counts from the next start alone."""
+    _configure(engine, fake_ha)
+    quick(engine)
+    door = {"kind": "sensor", "entity_id": "binary_sensor.door", "to_state": "off", "earliest": "09:00", "latest": "10:00"}
+    _edit_template(engine, lambda raw: _chapter(raw, "daytime_am").update(end=door))
+    fake_ha.set("binary_sensor.door", "on")
+    await _at(engine, 9, 0)
+    n = len(fake_ha.calls)
+    fake_ha.set("sensor.lux", "100")
+    await _at(engine, 9, 40)
+    assert fake_ha.calls[n:] == [_press("scene.day_cloudy")]
+    assert engine.last_status.sky["held"] is None
+
+
 async def test_the_longer_of_quiet_end_and_the_fade_counts(engine, fake_ha):
     _configure(engine, fake_ha)
     quick(engine)

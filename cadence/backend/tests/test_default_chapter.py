@@ -17,6 +17,7 @@ from cadence.engine import hands, lamp_runner
 from cadence.engine.engine import KIND_PLAN, KIND_SCENE, KIND_TEMPLATE, Engine
 from cadence.engine.lamp_runner import LampRunner
 from cadence.engine.lamps import LampTarget
+from cadence.engine.publish import CHAPTER_ENTITY, STATUS_ENTITY
 from cadence.models import (
     CadenceScene,
     ChapterDef,
@@ -44,6 +45,7 @@ from .test_lamps_engine import CT, _give
 from .test_lamps_left import _door, _lamp_calls
 from .test_presence import FADE_OFF, SENSOR, _block
 from .test_presence import _setup as _presence_setup
+from .test_publish import _settle
 
 TOMORROW = "2026-09-23"
 DAY3 = "2026-09-24"
@@ -1114,3 +1116,255 @@ async def test_a_template_with_no_default_sends_its_lamps_as_before(tmp_path, mo
     assert len(looked) >= 5 and all(got == own for got, own in looked)
     assert any(t["lamp_calls"] for t in now) and any(t["left"] for t in now)  # (lamps were sent, and one left alone)
     assert not any("light.c" in c[2]["entity_id"] for t in now for c in t["lamp_calls"])  # named by no look: never sent
+
+
+# ----------------------------------------------------------------------------------------------- what people and cards see
+
+# What 0.22.0 posts, key for key and in order. A day with no default and no ends must post exactly these.
+MAIN_STATUS_KEYS = (
+    "friendly_name", "icon", "version", "date", "timezone", "dry_run", "ha_connected", "auto_active", "auto_reason",
+    "auto_override", "auto_mode", "auto_source", "auto_entity", "auto_windows", "template", "template_kind",
+    "template_reason", "chapter", "variant", "scenes", "next", "hold", "chapter_hold", "carry_over", "sky", "sky_mode",
+    "sky_sensor", "weather", "motion", "presence", "away", "occupied", "occupied_reason", "asleep", "sunrise", "sunset",
+    "timeline", "show", "template_id", "templates", "day_detached", "last_command", "events", "events_dropped",
+    "transition", "tomorrow",
+)  # fmt: skip
+MAIN_ROW_KEYS = ("id", "name", "color", "kind", "start", "nominal", "pending", "latest", "enabled", "fade", "held_by", "forced", "variants", "music")
+MAIN_CHAPTER_ENTITY_KEYS = (
+    "friendly_name", "icon", "chapter_id", "color", "since", "variant", "next", "next_at", "auto_active", "template", "template_id",
+)  # fmt: skip
+MAIN_TOMORROW_KEYS = ("date", "template", "template_id", "template_kind", "pending", "away", "chapters")
+MAIN_TOMORROW_ROW_KEYS = ("id", "name", "color", "kind", "nominal", "latest", "fade")
+NIGHT = {"id": "night", "name": "Night", "color": "#223344"}
+GLOW = {"id": "glow", "name": "Glow", "color": "#223344"}
+DAY4 = "2026-09-25"
+DAY5 = "2026-09-26"
+
+
+def _posted(fake_ha, entity_id: str) -> tuple[str, dict]:
+    _, state, attrs = next(p for p in reversed(fake_ha.posted) if p[0] == entity_id)
+    return state, attrs
+
+
+async def test_the_status_entity_names_what_is_beneath(engine, fake_ha):
+    _configure(engine, fake_ha)
+    _def(engine)
+    fake_ha.set("binary_sensor.door", "on")
+    evening = _ch("evening", clock("18:00"), "evening_dark", end=DOOR.model_copy(update={"earliest": "21:00"}))
+    _tmpl(engine, _ch("morning", clock("07:00"), "evening_dark"), _ch("day", clock("08:00"), end=clock("12:00")), evening)
+    await _tick(engine, at(9, 0))
+    await _settle()
+    _, attrs = _posted(fake_ha, STATUS_ENTITY)
+    assert attrs["beneath"] == NIGHT
+    assert [k for k in attrs if k not in MAIN_STATUS_KEYS] == ["beneath"]  # nothing else is new, nothing renamed
+    rows = {r["id"]: r for r in attrs["timeline"]}
+    assert (rows["day"]["end"], rows["day"]["end_pending"]) == (at(12, 0).isoformat(), False)
+    assert (rows["evening"]["end"], rows["evening"]["end_pending"]) == (None, True)
+    assert tuple(rows["morning"]) == MAIN_ROW_KEYS  # a row with no end is posted as it was
+    assert set(attrs["chapter"]) == {"id", "name", "color", "start", "kind"}
+    assert attrs["next"] == {"id": "default:night", "name": "Night", "at": at(12, 0).isoformat(), "pending": None}
+    # The pages' status: the running chapter's end, only for a chapter that has one.
+    assert (engine.last_status.chapter["end"], engine.last_status.chapter["end_pending"]) == (at(12, 0).isoformat(), False)
+    await _tick(engine, at(12, 5))
+    assert _chapter(engine) == "default:night" and set(engine.last_status.chapter) == CHAPTER_KEYS | {"beneath"}
+    await _tick(engine, at(18, 30))
+    assert (engine.last_status.chapter["end"], engine.last_status.chapter["end_pending"]) == (None, True)
+    # The default's chapter is gone: no default, and no key at all.
+    engine.store.delete(KIND_CHAPTER, "night")
+    await _tick(engine, at(18, 45))
+    await _settle()
+    _, attrs = _posted(fake_ha, STATUS_ENTITY)
+    assert "beneath" not in attrs and engine.last_status.beneath is None
+
+
+async def test_the_chapter_entity_reads_the_defaults_name(engine, fake_ha):
+    _configure(engine, fake_ha)
+    _def(engine)
+    _tmpl(engine, _ch("day", clock("08:00"), end=clock("12:00")), _ch("evening", clock("18:00"), "evening_dark"))
+    await _tick(engine, at(12, 5))
+    await _settle()
+    state, attrs = _posted(fake_ha, CHAPTER_ENTITY)
+    assert state == "Night"
+    assert (attrs["chapter_id"], attrs["color"], attrs["since"], attrs["beneath"]) == ("default:night", "#223344", at(12, 0).isoformat(), True)
+    assert (attrs["next"], attrs["next_at"]) == ("Evening", at(18, 0).isoformat())
+    assert tuple(attrs) == (*MAIN_CHAPTER_ENTITY_KEYS, "beneath")
+    state, status = _posted(fake_ha, STATUS_ENTITY)
+    assert state == "auto" and (status["chapter"]["id"], status["chapter"]["name"]) == ("default:night", "Night")
+    assert EVENING in await _tick(engine, at(18, 0))
+    await _settle()
+    state, attrs = _posted(fake_ha, CHAPTER_ENTITY)
+    assert state == "Evening" and tuple(attrs) == MAIN_CHAPTER_ENTITY_KEYS
+
+
+async def test_a_one_storyline_site_with_no_default_publishes_as_before(engine, fake_ha):
+    """The starter's day, which has no default and no ends, across a whole day, a manual hold and the next morning: every
+    entity posted has exactly the keys 0.22.0 posts, in its order, and no row carries an end."""
+    _configure(engine, fake_ha)
+    when = at(0, 0)
+    while when <= at(2, 0, day=23):
+        if when == at(9, 30):
+            _freeze(engine, when)
+            engine._begin_hold("The lights were changed by hand")
+        if when == at(11, 0):
+            engine.release_hold()
+        await _tick(engine, when)
+        await _settle()
+        st = engine.last_status
+        assert st.beneath is None and all(r.end is None and not r.end_pending for r in st.timeline), when
+        assert st.chapter is None or set(st.chapter) == CHAPTER_KEYS, when
+        state, attrs = _posted(fake_ha, STATUS_ENTITY)
+        assert tuple(attrs) == MAIN_STATUS_KEYS, when
+        assert all(tuple(r)[: len(MAIN_ROW_KEYS)] == MAIN_ROW_KEYS and set(r) <= {*MAIN_ROW_KEYS, "music_name"} for r in attrs["timeline"])
+        assert attrs["chapter"] is None or tuple(attrs["chapter"]) == ("id", "name", "color", "start", "kind"), when
+        assert attrs["next"] is None or tuple(attrs["next"]) == ("id", "name", "at", "pending"), when
+        assert tuple(attrs["tomorrow"]) == MAIN_TOMORROW_KEYS and all(tuple(r) == MAIN_TOMORROW_ROW_KEYS for r in attrs["tomorrow"]["chapters"])
+        _, chapter = _posted(fake_ha, CHAPTER_ENTITY)
+        assert tuple(chapter) == MAIN_CHAPTER_ENTITY_KEYS, when
+        assert engine._hold_end is None, when
+        when += timedelta(minutes=30)
+    assert engine.hold.until is None or not engine.hold.active
+
+
+async def test_each_storylines_status_entity_names_its_own_default(engine, store, fake_ha, tmp_path):
+    from .test_storylines import _storyline
+
+    _configure(engine, fake_ha)
+    _def(engine, "glow", "Glow", "day_cloudy")
+    _tmpl(engine, _ch("day", clock("08:00"), end=clock("12:00")), default="glow")
+    ext = _storyline(store, fake_ha, tmp_path)  # its day picks no default
+    for eng in (engine, ext):
+        _freeze(eng, at(12, 5))
+        await eng.tick()
+    await _settle()
+    assert _posted(fake_ha, STATUS_ENTITY)[1]["beneath"] == GLOW
+    state, attrs = _posted(fake_ha, CHAPTER_ENTITY)
+    assert state == "Glow" and attrs["beneath"] is True
+    assert "beneath" not in _posted(fake_ha, "sensor.cadence_exterior_status")[1]
+    state, attrs = _posted(fake_ha, "sensor.cadence_exterior_chapter")
+    assert state == "Night" and "beneath" not in attrs
+
+
+async def test_tomorrow_on_the_status_names_its_default_and_ends(engine, fake_ha):
+    _configure(engine, fake_ha)
+    _def(engine, "glow", "Glow", "day_sunny")
+    _tmpl(engine, _ch("morning", clock("07:00")), _ch("day", clock("08:00"), end=clock("12:00")), default="glow", tid="other", name="Other")
+    _plan(engine, TOMORROW, template_id="other")
+    await _tick(engine, at(9, 0))
+    await _settle()
+    t = engine.last_status.tomorrow
+    assert t["beneath"] == GLOW
+    rows = {r["id"]: r for r in t["chapters"]}
+    assert tuple(rows["morning"]) == MAIN_TOMORROW_ROW_KEYS
+    assert (rows["day"]["end"], rows["day"]["end_pending"]) == (at(12, 0, day=23).isoformat(), False)
+    assert _posted(fake_ha, STATUS_ENTITY)[1]["tomorrow"] == t
+    # A tomorrow whose template picks a chapter that is gone has none, and says nothing (today's tick says it, on the day).
+    _tmpl(engine, _ch("morning", clock("07:00")), default="gone", tid="other", name="Other")
+    await _tick(engine, at(9, 15))
+    assert "beneath" not in engine.last_status.tomorrow and not _logged(engine, "cannot be read")
+
+
+async def test_the_planners_days_carry_them(engine, fake_ha):
+    """Each day's view names its own template's default, or the day's own when it has its own chapters, past days and
+    coming ones alike, and its rows carry their ends; the time carried over from the day before ends with that chapter."""
+    from datetime import date
+
+    _configure(engine, fake_ha)
+    _def(engine)
+    _def(engine, "glow", "Glow", "day_sunny")
+    _tmpl(engine, _ch("day", clock("08:00"), end=clock("12:00")), _ch("late", clock("23:30"), "evening_dark", end=clock("02:00")))
+    _tmpl(engine, _ch("morning", clock("07:00")), default="glow", tid="other", name="Other")
+    _tmpl(engine, _ch("morning", clock("07:00")), default="gone", tid="lost", name="Lost")
+    _tmpl(engine, _ch("evening", clock("18:00"), "evening_dark", enabled=False), tid="quiet", name="Quiet")
+    _tmpl(engine, _ch("morning", clock("07:00")), default=None, tid="plain", name="Plain")
+    _plan(engine, YESTERDAY, template_id="plain")
+    _plan(engine, TOMORROW, template_id="other")
+    _plan(engine, DAY3, chapters=[_ch("own", clock("09:00"), end=clock("10:00"))], default_chapter="glow")
+    _plan(engine, DAY4, template_id="lost")
+    _plan(engine, DAY5, template_id="quiet")
+    await _tick(engine, at(9, 0))
+    said = len(engine.events)
+    views = {v.date: v for v in await engine.day_views(date.fromisoformat(YESTERDAY), date.fromisoformat(DAY5))}
+    assert views[YESTERDAY].beneath is None  # its own template's, not today's
+    assert views[D].beneath == NIGHT
+    rows = {r.chapter_id: r for r in views[D].chapters}
+    assert (rows["day"].end, rows["day"].end_pending) == (at(12, 0).isoformat(), False)
+    assert rows["late"].end == at(2, 0, day=23).isoformat()
+    assert views[TOMORROW].beneath == GLOW
+    assert views[TOMORROW].carry_over.chapter_id == "late" and views[TOMORROW].carry_over.until == at(2, 0, day=23).isoformat()
+    assert views[DAY3].detached and views[DAY3].beneath == GLOW  # the day's own
+    assert next(r for r in views[DAY3].chapters if r.chapter_id == "own").end == at(10, 0, day=24).isoformat()
+    assert views[DAY4].beneath is None  # a chapter that is gone is no default; nothing is said
+    assert views[DAY5].beneath == NIGHT and views[DAY5].carry_over is None  # its default runs all day: nothing carried in
+    assert engine.events[said:] == []
+    dumped = views[D].model_dump()
+    assert dumped["beneath"] == NIGHT and "end" in dumped["chapters"][0]
+
+
+async def test_next_names_tomorrows_default_for_a_waiting_end_that_can_only_come_after_midnight(engine, fake_ha):
+    _configure(engine, fake_ha)
+    _def(engine)
+    _def(engine, "glow", "Glow", "day_sunny")
+    fake_ha.set("binary_sensor.door", "on")
+    _tmpl(engine, _ch("morning", clock("07:00"), "evening_dark"), default="glow", tid="other", name="Other")
+    _plan(engine, TOMORROW, template_id="other")
+    after_midnight = DOOR.model_copy(update={"earliest": "01:00"})  # at or before the chapter's start: the next morning
+    _tmpl(engine, _ch("morning", clock("07:00"), "evening_dark"), _ch("late", clock("22:00"), "evening_dark", end=after_midnight))
+    await _tick(engine, at(22, 30))
+    assert engine.last_status.next_chapter == {"id": "default:glow", "name": "Glow", "at": None, "kind": "sensor", "beneath": True}
+    # One that can come before midnight: today's default follows it.
+    _tmpl(engine, _ch("morning", clock("07:00"), "evening_dark"), _ch("late", clock("22:00"), "evening_dark", end=DOOR))
+    await _tick(engine, at(22, 45))
+    assert engine.last_status.next_chapter["id"] == "default:night"
+
+
+async def test_next_names_another_default_that_takes_over_at_midnight(engine, fake_ha):
+    """While the default runs and tomorrow's template picks another, that one takes over at 00:00: it is next, a hold is
+    announced until then, and the sky is quiet before it as before a chapter."""
+    from .test_sky_engine import quick
+
+    _configure(engine, fake_ha)
+    quick(engine)
+    sky = [
+        Variant(key="sunny", label="Sunny", when=VariantCondition(sky=["sunny"]), scene_ids=["day_sunny"]),
+        Variant(key="cloudy", label="Cloudy", scene_ids=["day_cloudy"]),
+    ]
+    _def(engine, variants=sky)
+    _def(engine, "glow", "Glow", "evening_dark")
+    _tmpl(engine, _ch("morning", clock("07:00"), "evening_dark"), _ch("evening", clock("18:00"), "evening_dark", end=clock("23:00")))
+    _tmpl(engine, _ch("morning", clock("07:00"), "evening_dark"), default="glow", tid="other", name="Other")
+    assert SUNNY in await _tick(engine, at(23, 5))
+    assert engine.last_status.next_chapter["id"] == "morning"  # tomorrow picks the same default: one run
+    fake_ha.set("sensor.lux", "100")
+    assert await _tick(engine, at(23, 15)) == [CLOUDY]  # the sky moves the default's look, far from 07:00
+    fake_ha.set("sensor.lux", "5000")
+    assert await _tick(engine, at(23, 20)) == [SUNNY]
+    _plan(engine, TOMORROW, template_id="other")
+    await _tick(engine, at(23, 25))
+    midnight = at(0, 0, day=23).isoformat()
+    assert engine.last_status.next_chapter == {"id": "default:glow", "name": "Glow", "at": midnight, "kind": "clock", "beneath": True}
+    _freeze(engine, at(23, 30))
+    engine._begin_hold("The lights were changed by hand")
+    assert engine.hold.until == midnight
+    engine.release_hold()
+    fake_ha.set("sensor.lux", "100")
+    assert await _tick(engine, at(23, 40)) == []  # twenty minutes before the other default
+    assert engine.last_status.sky["held"] == "chapter_end"
+    assert EVENING in await _tick(engine, at(0, 5, day=23))
+    assert _chapter(engine) == "default:glow"
+
+
+async def test_a_default_over_two_midnights_started_when_it_took_over(engine, fake_ha, store, tmp_path):
+    """The default takes over at 23:00 and runs through two midnights (the days after run it all day): it started at 23:00,
+    not at 00:00 of its first day. A restart forgets when, and it reads 00:00 of that day (known and accepted)."""
+    await _evening_then_night(engine, fake_ha)
+    _tmpl(engine, tid="allnight", name="All night")  # no chapters: the default all day
+    _plan(engine, TOMORROW, template_id="allnight")
+    _plan(engine, DAY3, template_id="allnight")
+    for when in (at(1, 0, day=23), at(12, 0, day=23), at(1, 0, day=24), at(12, 0, day=24)):
+        assert await _tick(engine, when) == [], when
+        assert _chapter(engine) == "default:night" and engine.last_status.chapter["start"] == at(23, 0).isoformat(), when
+    assert engine.applied["date"] == D
+    await engine.stop()
+    again = make_engine(store, fake_ha, tmp_path)
+    assert await _tick(again, at(12, 5, day=24)) == []
+    assert again.last_status.chapter["start"] == at(0, 0).isoformat()

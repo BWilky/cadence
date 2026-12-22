@@ -396,6 +396,32 @@ def test_trimming_order():
     assert len(st.events) == 30 and st.events_dropped == 3  # publishing leaves the status alone
 
 
+def test_the_rows_ends_and_the_default_go_last():
+    """They belong with today's chapters: kept while anything else can go, and dropped only after the last of the events,
+    leaving the rows as cards before ends knew them."""
+    from cadence.engine.publish import MAX_ATTR_BYTES
+    from cadence.models import ResolvedChapter
+
+    def attrs_of(st):
+        return build_entities(st, version="0", auto_mode="windows", auto_windows=[], auto_source="always")[STATUS_ENTITY][1]
+
+    beneath = {"id": "night", "name": "Night", "color": "#223344"}
+    st = _heavy_tomorrow_status(events=30)
+    st.beneath = beneath
+    for r in st.timeline:
+        r.end = "2026-09-22T10:00:00-07:00"
+    attrs = attrs_of(st)
+    assert attrs["tomorrow"] is None and len(json.dumps(attrs)) <= MAX_ATTR_BYTES  # tomorrow went
+    assert attrs["beneath"] == beneath and all((r["end"], r["end_pending"]) == (st.timeline[0].end, False) for r in attrs["timeline"])
+    rows = [
+        ResolvedChapter(chapter_id=f"hall_{i}", name=f"Hall {i}", kind="clock", start=None, nominal="2026-09-22T07:00:00-07:00", end_pending=True)
+        for i in range(250)
+    ]
+    attrs = attrs_of(st.model_copy(update={"timeline": rows}))
+    assert attrs["events"] == [] and "beneath" not in attrs  # everything else went first
+    assert len(attrs["timeline"]) == 250 and not any("end" in r or "end_pending" in r for r in attrs["timeline"])
+
+
 def test_small_status_publishes_everything():
     from cadence.engine.publish import build_entities
 

@@ -470,6 +470,87 @@ async def test_a_hold_begun_after_the_end_lasts_until_the_next_chapter(engine, f
     assert not engine.hold.active
 
 
+async def _hold_under(engine, when, *chapters: Chapter) -> None:
+    """The template `chapters`, a tick at `when`, and a hold begun by hand five minutes later; it says its line."""
+    engine.release_hold()
+    _template(engine, *chapters)
+    await _tick(engine, when)
+    _freeze(engine, when + timedelta(minutes=5))
+    engine._begin_hold("The lights were changed by hand")
+
+
+async def test_a_hold_is_announced_until_the_end_when_that_comes_first(engine, fake_ha):
+    """A hold that is not timed lasts until whichever comes first, the chapter's fixed end or the next chapter's start; with
+    a waiting end that can come first, until the chapter ends. It never names a time already past."""
+    _configure(engine, fake_ha)
+    evening = _ch("evening", clock("18:00"), "evening_dark")
+    # A fixed end before the next start: until the end.
+    await _hold_under(engine, at(9, 0), _ch("day", clock("08:00"), end=clock("12:00")), evening)
+    assert (engine.hold.until, engine.hold.timed) == (at(12, 0).isoformat(), False)
+    assert _logged(engine, "The lights were changed by hand: holding until 12:00")
+    assert _journal(engine, "hold")[-1]["until"] == at(12, 0).isoformat()
+    # The next start before the end: a start beats an end.
+    await _hold_under(engine, at(9, 0), _ch("day", clock("08:00"), end=clock("19:00")), evening)
+    assert engine.hold.until == at(18, 0).isoformat()
+    # A waiting end that can come first: when is not known.
+    fake_ha.set("binary_sensor.door", "on")
+    door = ChapterStart(kind="sensor", entity_id="binary_sensor.door", to_state="off")
+    await _hold_under(engine, at(9, 0), _ch("day", clock("08:00"), end=door), evening)
+    assert engine.hold.until is None
+    assert _logged(engine, "The lights were changed by hand: holding until the chapter ends")
+    # A waiting end that cannot come before the next start: until the next start, as before.
+    late_door = door.model_copy(update={"earliest": "19:00"})
+    await _hold_under(engine, at(9, 0), _ch("day", clock("08:00"), end=late_door), evening)
+    assert engine.hold.until == at(18, 0).isoformat()
+    # The chapter's own hold keeps Wind down (22:00) waiting: its start is past and not known.
+    fake_ha.set("binary_sensor.lounge", "on")
+    lounge = ChapterHold(entity_id="binary_sensor.lounge", latest="01:30")
+    wind = _ch("wind", clock("22:00"), "day_cloudy")
+    await _hold_under(engine, at(22, 30), _ch("late", clock("20:00"), "evening_dark", hold=lounge, end=clock("23:00")), wind)
+    assert engine.last_status.chapter_hold and engine.hold.until == at(23, 0).isoformat()  # the end, not 22:00
+    await _hold_under(engine, at(22, 30), _ch("late", clock("20:00"), "evening_dark", hold=lounge, end=door), wind)
+    assert engine.hold.until is None and _logged(engine, "holding until the chapter ends")
+    # With no end, as before (it names Wind down's start, though it has passed).
+    await _hold_under(engine, at(22, 30), _ch("late", clock("20:00"), "evening_dark", hold=lounge), wind)
+    assert engine.hold.until == at(22, 0).isoformat()
+    # A timed hold keeps its minutes.
+    await _hold_under(engine, at(9, 0), _ch("day", clock("08:00"), end=clock("12:00"), on_hand_change="hold_for", hold_minutes=30), evening)
+    assert (engine.hold.until, engine.hold.timed) == (at(9, 35).isoformat(), True)
+
+
+async def test_a_hold_with_no_end_in_sight_is_announced_as_before(engine, fake_ha):
+    """A day whose chapters have no ends: "until HH:MM" of the next start, and "until the next chapter" when that is not
+    known, exactly as before."""
+    _configure(engine, fake_ha)
+    await _hold_under(engine, at(9, 0), _ch("day", clock("08:00")), _ch("evening", clock("18:00"), "evening_dark"))
+    assert engine.hold.until == at(18, 0).isoformat() and engine._hold_end is None
+    engine.store.put(KIND_PLAN, "2026-09-23", DayPlan(date="2026-09-23", chapters=[]).model_dump())
+    await _hold_under(engine, at(9, 0), _ch("day", clock("08:00")))
+    assert engine.hold.until is None
+    assert _logged(engine, "The lights were changed by hand: holding until the next chapter")
+
+
+async def test_the_carry_over_on_the_tick_a_carried_holder_ends_is_the_next_ticks(engine, fake_ha):
+    """Yesterday's Late holds this morning's first chapter back and ends when the door goes off: on that tick the day is
+    worked out again with the end in place, and the carry-over it shows is the one the next tick works out."""
+    _configure(engine, fake_ha)
+    fake_ha.set("binary_sensor.lounge", "on")
+    fake_ha.set("binary_sensor.door", "on")
+    late = _ch("late", clock("23:00"), "evening_dark", hold=ChapterHold(entity_id="binary_sensor.lounge", latest="09:00"))
+    late.end = ChapterStart(kind="sensor", entity_id="binary_sensor.door", to_state="off")
+    _template(engine, _ch("early", clock("05:00"), "day_cloudy"), _ch("morning", clock("07:00"), "day_sunny"), late)
+    await _tick(engine, at(23, 30))
+    await _tick(engine, at(5, 30, day=23))
+    assert _chapter(engine) == "late" and engine.last_status.chapter_hold  # Early waits on the lounge
+    fake_ha.set("binary_sensor.door", "off")
+    assert CLOUDY in await _tick(engine, at(6, 0, day=23))
+    assert _chapter(engine) == "early"
+    on_the_tick = engine.last_status.carry_over
+    await _tick(engine, at(6, 1, day=23))
+    assert on_the_tick == engine.last_status.carry_over
+    assert on_the_tick.until == at(6, 0, day=23).isoformat()
+
+
 async def test_an_end_ends_the_chapters_own_hold(engine, fake_ha):
     _configure(engine, fake_ha)
     fake_ha.set("binary_sensor.lounge", "on")

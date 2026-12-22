@@ -211,6 +211,19 @@ Most entries are one of a few mistakes. Check a new feature against each.
 - **Guarded by:** `tests/test_chapter_ends.py::test_a_waiting_end_on_a_holder_sends_nothing_of_the_ended_chapter`,
   `::test_a_waiting_end_ends_the_chapters_own_hold_on_the_same_tick`, `::test_an_end_ends_the_chapters_own_hold`.
 
+### A hold begun while the chapter's end comes first
+- **Scenario:** a chapter ends at 23:00 (or when a door goes quiet) and the next one starts at 07:00; someone changes
+  the lights at 21:00. Or the chapter's own hold keeps the next chapter waiting past its start, and it has an end.
+- **Catch:** a hold that is not timed was announced "until" the next chapter's start, read from the status: 07:00,
+  though the end ends it at 23:00; and, while the next chapter is kept waiting, its start, which has passed. For a
+  waiting end the time is not known at all.
+- **Rule now:** with an end, the hold is announced until whichever comes first, the fixed end or the next start, and a
+  next start already past is never named; with a waiting end that can come first, "until the chapter ends" (`until`
+  none). A chapter with no end is announced as before, a past start of a held chapter included (a known quirk of
+  holds, left as it was).
+- **Guarded by:** `tests/test_chapter_ends.py::test_a_hold_is_announced_until_the_end_when_that_comes_first`,
+  `::test_a_hold_with_no_end_in_sight_is_announced_as_before`.
+
 ### A second change while the first is being judged
 - **Scenario:** lights changed; the hold released within two seconds (Resume); lights changed again inside the
   same two seconds.
@@ -695,6 +708,24 @@ Most entries are one of a few mistakes. Check a new feature against each.
   `::test_a_day_with_its_own_chapters_says_for_itself`, `::test_the_away_template_says_on_away_lights`,
   `::test_a_look_forced_for_the_day_is_the_chapters_alone`.
 
+### Another default at midnight
+- **Scenario:** the default runs in the evening, and tomorrow's template picks another default, with no chapter before
+  it; or a chapter's end waits on a sensor and cannot come before the next morning.
+- **Catch:** the status named the next chapter (07:00) as next, and a hold was announced until then, though the other
+  default takes over at 00:00 and releases it; a waiting end that can only come tomorrow named today's default.
+- **Rule now:** tomorrow's default, when it is another, is next at 00:00: a hold is announced until then and the sky is
+  quiet before it, as before a chapter. An end, fixed or waiting, that cannot come before midnight is followed by
+  tomorrow's default.
+- **Guarded by:** `tests/test_default_chapter.py::test_next_names_another_default_that_takes_over_at_midnight`,
+  `::test_next_names_tomorrows_default_for_a_waiting_end_that_can_only_come_after_midnight`.
+
+### The default across several midnights: when it started
+- **Scenario:** the default takes over at 23:00 and the days after run it all day.
+- **Catch:** from the second midnight on, the status's start read 00:00 of the first day.
+- **Rule now:** the engine remembers when the default last took over (in memory), and a run that keeps its date keeps
+  that time. After a restart it reads 00:00 of the first day (below).
+- **Guarded by:** `tests/test_default_chapter.py::test_a_default_over_two_midnights_started_when_it_took_over`.
+
 ## Known and accepted
 
 - A parentless, userless call on a light Cadence is fading, from something that is neither an automation nor a
@@ -719,3 +750,5 @@ Most entries are one of a few mistakes. Check a new feature against each.
   leaves the lamps left alone as they are, until the next change the schedule makes.
 - A lamp added to a lamp group while a look is on, the default's among them, is sent nothing until the next look is
   applied: the look's targets, the default's "every other lamp off" included, are worked out when the look is applied.
+- After a restart, a default that has run across more than one midnight reads as started at 00:00 of the day it took
+  over on: when in that day it took over is not saved.

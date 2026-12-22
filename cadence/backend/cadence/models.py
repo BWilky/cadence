@@ -841,6 +841,9 @@ class DayView(BaseModel):
     sunset: str | None = None
     carry_over: CarryOver | None = None
     away: bool = False  # inside an away period: the Away template runs whenever the building is empty
+    # The default the day's template (or the day itself, with its own chapters) picks, when it can be read: {id (the shared
+    # chapter's), name, color}. It runs whenever the day's template runs and no chapter does.
+    beneath: dict | None = None
 
 
 class ManualHold(BaseModel):
