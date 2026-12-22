@@ -20,6 +20,7 @@ BEFORE_S = 5  # a call this long before the change can be its cause
 AROUND_S = 3  # a light that changed this long before the LED change, or within SETTLE_S after, is part of it
 SETTLE_S = 2  # the engine waits this long before judging
 BLIND_S = 10  # after a start or a reconnect Cadence cannot tell
+FADE_AFTER_S = 5  # a Lutron fade's lights count as under it this long after it ended or was stopped
 
 MAX_KEPT = 5000  # of each kind, however busy Home Assistant is inside KEEP_S
 
@@ -31,6 +32,7 @@ REACH_DOMAINS = frozenset({"light", "scene", "switch", "button", "homeassistant"
 EVERY_LIGHT_SERVICES = frozenset({"turn_on", "turn_off", "toggle"})
 READ_ONLY = frozenset({("lutron_scene_fade", "get_scene")})  # asks, changes nothing (every engine asks on every apply)
 TARGET_KEYS = ("entity_id", "area_id", "device_id", "label_id")
+FADE_STEP_SERVICES = frozenset({"turn_on", "turn_off"})  # how the Lutron Scene Fade integration steps a light
 _UNREAD = (None, "unknown", "unavailable")
 
 Source = Literal["wall", "user", "automation", "script", "home_assistant"]
@@ -112,6 +114,24 @@ class _Change:
     context_id: str | None
 
 
+# The context ids of the calls Cadence made, shared by every watch in the process (each storyline's engine has its own
+# watch, and one storyline's sends are not someone else's to another): context id -> (when, deliberate). Kept, like the
+# rest, for KEEP_S by the clock of the watch that drops old things. A step of a Lutron fade Cadence started is marked so.
+_OWN: dict[str, tuple[float, bool, bool]] = {}  # context id -> (when, deliberate, a fade's step)
+
+
+def forget_own() -> None:
+    """Forget every call noted as Cadence's own (tests start afresh)."""
+    _OWN.clear()
+
+
+def _note_own(context_id: str, at: float, deliberate: bool, step: bool = False) -> None:
+    _OWN.pop(context_id, None)
+    _OWN[context_id] = (at, deliberate, step)
+    while len(_OWN) > MAX_KEPT:
+        del _OWN[next(iter(_OWN))]
+
+
 def _context(event_or_state: dict | None) -> dict:
     ctx = (event_or_state or {}).get("context")
     return ctx if isinstance(ctx, dict) else {}
@@ -126,7 +146,7 @@ class HandWatch:
         self._calls: deque[_Call] = deque(maxlen=MAX_KEPT)
         self._starts: deque[_Start] = deque(maxlen=MAX_KEPT)
         self._changes: deque[_Change] = deque(maxlen=MAX_KEPT)
-        self._own: dict[str, tuple[float, bool]] = {}  # context id of a call Cadence made -> (when, deliberate)
+        self._fading: dict[str, float | None] = {}  # light under a Lutron fade Cadence started -> until (None: running)
         self._switches: frozenset[str] = frozenset()  # the switched loads of the look that is on, noted like lights
 
     # ------------------------------------------------------------------ fed
@@ -137,12 +157,24 @@ class HandWatch:
     def note_own(self, context_id: str | None, deliberate: bool) -> None:
         """A call Cadence made: a look (not deliberate) or someone's press in the app (deliberate)."""
         now = self._drop_old()
-        if not context_id:
-            return
-        self._own.pop(context_id, None)
-        self._own[context_id] = (now, deliberate)
-        while len(self._own) > MAX_KEPT:
-            del self._own[next(iter(self._own))]
+        if context_id:
+            _note_own(context_id, now, deliberate)
+
+    def fading(self, lights: Iterable[str]) -> None:
+        """The lights under the Lutron Scene Fade jobs Cadence started, until told otherwise (each call replaces the
+        last; a light no longer told counts for `FADE_AFTER_S` more). The integration steps each with `light.turn_on` or
+        `turn_off` in a context of the job's own, with no user and no parent: such a call, on these lights only, is
+        Cadence's own (`_fade_step`), and so is every other in that context. A step heard just before is noted now."""
+        now = self._drop_old()
+        new = set(lights)
+        for e, until in list(self._fading.items()):
+            if e not in new and until is None:
+                self._fading[e] = now + FADE_AFTER_S
+        for e in new:
+            self._fading[e] = None
+        for c in self._calls:
+            if c.at >= now - BEFORE_S and self._fade_step(c, now):
+                _note_own(c.id, now, False, step=True)  # type: ignore[arg-type]
 
     def note_call(self, event: dict) -> None:
         """A `call_service` event: `data` is {domain, service, service_data} with the target merged into the data."""
@@ -151,9 +183,27 @@ class HandWatch:
         sdata = data.get("service_data") or {}
         target = {k: sdata[k] for k in TARGET_KEYS if isinstance(sdata, dict) and sdata.get(k)}
         ctx = _context(event)
-        self._calls.append(
-            _Call(now, str(data.get("domain") or ""), str(data.get("service") or ""), target, ctx.get("id"), ctx.get("parent_id"), ctx.get("user_id"))
-        )
+        c = _Call(now, str(data.get("domain") or ""), str(data.get("service") or ""), target, ctx.get("id"), ctx.get("parent_id"), ctx.get("user_id"))
+        self._calls.append(c)
+        if self._fade_step(c, now):
+            _note_own(c.id, now, False, step=True)  # type: ignore[arg-type]
+
+    def _fade_step(self, c: _Call, now: float) -> bool:
+        """Whether `c` is a step of a Lutron fade Cadence started: `light.turn_on` or `turn_off`, by no user, with no
+        parent, not an automation's or a script's, naming only lights under such a fade."""
+        if not c.id or c.user_id or c.parent_id or c.domain != "light" or c.service not in FADE_STEP_SERVICES:
+            return False
+        if set(c.target) != {"entity_id"} or any(s.id == c.id for s in self._starts):
+            return False
+        named = c.target["entity_id"]
+        named = [named] if isinstance(named, str) else named
+        return bool(named) and all(isinstance(e, str) and self._under_fade(e, now) for e in named)
+
+    def _under_fade(self, entity_id: str, now: float) -> bool:
+        if entity_id not in self._fading:
+            return False
+        until = self._fading[entity_id]
+        return until is None or now <= until
 
     def note_started(self, event: dict) -> None:
         """`automation_triggered` or `script_started`: `data` is {name, entity_id}."""
@@ -186,18 +236,32 @@ class HandWatch:
         for kept in (self._calls, self._starts, self._changes):
             while kept and kept[0].at < edge:
                 kept.popleft()
-        while self._own:
-            first = next(iter(self._own))
-            if self._own[first][0] >= edge:
+        while _OWN:
+            first = next(iter(_OWN))
+            if _OWN[first][0] >= edge:
                 break
-            del self._own[first]
+            del _OWN[first]
+        for e, until in list(self._fading.items()):
+            if until is not None and until < now:
+                del self._fading[e]
         return now
+
+    @staticmethod
+    def _own_of(context_id: str | None, parent_id: str | None = None) -> tuple[float, bool, bool] | None:
+        """Whether a call (or a change) in this context was Cadence's own: its own id, or its parent's (a call made in
+        answer to one of Cadence's own)."""
+        return (_OWN.get(context_id) if context_id else None) or (_OWN.get(parent_id) if parent_id else None)
 
     # ------------------------------------------------------------------ asked
     def last_change(self, lights: Iterable[str]) -> float | None:
-        """When any of `lights` last changed, among what is kept."""
+        """When any of `lights` last changed, among what is kept; not counting the steps of a Lutron fade Cadence
+        started, which carry the fade's context."""
         wanted = set(lights)
-        return max((c.at for c in self._changes if c.entity_id in wanted), default=None)
+        return max((c.at for c in self._changes if c.entity_id in wanted and not self._a_fade_step(c)), default=None)
+
+    def _a_fade_step(self, c: _Change) -> bool:
+        own = self._own_of(c.context_id)
+        return own is not None and own[2]
 
     def judge(
         self,
@@ -215,13 +279,14 @@ class HandWatch:
         look = list(lights or [])
         if (self._connected_at is not None and at - self._connected_at < BLIND_S) or (not look and not pressed):
             return unknown
-        # The lights of the change, each from where it was before it first changed to where it is after its last change.
+        # The lights of the change, each from where it was before it first changed to where it is after its last change;
+        # not the steps of a Lutron fade Cadence started.
         mine = set(look)
         first: dict[str, _Change] = {}
         last: dict[str, _Change] = {}
         contexts: set[str] = set()
         for c in self._changes:
-            if c.entity_id in mine and at - AROUND_S <= c.at <= at + SETTLE_S:
+            if c.entity_id in mine and at - AROUND_S <= c.at <= at + SETTLE_S and not self._a_fade_step(c):
                 first.setdefault(c.entity_id, c)
                 last[c.entity_id] = c
                 if c.context_id:
@@ -277,9 +342,9 @@ class HandWatch:
         for c in self._calls:
             if not at - BEFORE_S <= c.at <= at:
                 continue
-            own = self._own.get(c.id) if c.id else None
+            own = self._own_of(c.id, c.parent_id)
             if own is not None and not own[1]:
-                continue
+                continue  # Cadence applying a look, or a step of its own fade
             if self._reaches(c, changed, contexts, lutron, expand):
                 cause = c
         return cause
@@ -303,7 +368,7 @@ class HandWatch:
         return bool(reached & changed) or any(lutron(e) for e in reached)
 
     def _who(self, c: _Call, user_name: Callable[[str], str | None]) -> tuple[Source, str | None]:
-        own = self._own.get(c.id) if c.id else None
+        own = self._own_of(c.id, c.parent_id)
         if own is not None and own[1]:
             return "home_assistant", "Cadence"  # someone's press in the app (Cadence's user is no person's)
         if c.user_id:

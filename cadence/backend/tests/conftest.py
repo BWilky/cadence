@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from cadence.config import Options
-from cadence.engine import lamp_runner
+from cadence.engine import hands, lamp_runner
 from cadence.engine.engine import Engine
 from cadence.ha.client import HAError
 from cadence.seed import load_seed
@@ -231,6 +231,20 @@ class FakeHA:
         self.states[eid] = new
         return old, new
 
+    async def fade_step(self, job_id: int, eid: str, state: str = "on", **attrs) -> None:
+        """One step of a Lutron Scene Fade job, as the integration sends it: `light.turn_on` (or `turn_off`) on one
+        light, in the job's own context (one for the whole job, with no user and no parent), heard on the bus as a
+        `call_service` event; then the light's change, carrying that context."""
+        context = {"id": f"fadejob{job_id}", "user_id": None, "parent_id": None}
+        service = "turn_off" if state == "off" else "turn_on"
+        data = {"domain": "light", "service": service, "service_data": {"entity_id": eid}}
+        event = {"event_type": "call_service", "data": data, "context": context}
+        for cb in getattr(self, "_events", {}).get("call_service", []):
+            res = cb(event)
+            if asyncio.iscoroutine(res):
+                await res
+        await self.fire(eid, state, context=dict(context), **attrs)
+
     async def fire(self, eid, state, context=None, **attrs):
         """A change Home Assistant reports, carrying `context` ({id, user_id, parent_id}): a call's, or with none given
         a fresh one, as for a change no call made (a wall control)."""
@@ -240,6 +254,14 @@ class FakeHA:
             res = cb(eid, old, new)
             if asyncio.iscoroutine(res):
                 await res
+
+
+@pytest.fixture(autouse=True)
+def _cadence_calls_forgotten():
+    """The calls noted as Cadence's own are shared by every engine in the process: each test starts with none."""
+    hands.forget_own()
+    yield
+    hands.forget_own()
 
 
 @pytest.fixture

@@ -197,6 +197,7 @@ class Engine:
         # every call the executor makes, by the context id Home Assistant answers.
         self.hands = HandWatch()
         self.exec.on_call = self.hands.note_own
+        self.exec.on_fades = self._fades_changed
         # Home Assistant's entity and device lists, read at each connection for the hand watch: entity id -> its
         # platform, area, device and labels; device id -> its area. None until read, and when they cannot be.
         self._registry: dict[str, dict] | None = None
@@ -220,7 +221,8 @@ class Engine:
         self._put_back: dict | None = None
         self._put_back_tasks: set[asyncio.Task] = set()
         self._restores: deque[float] = deque()
-        self._chapter_restores: tuple[tuple | None, int] = (None, 0)  # (date, chapter id) of the chapter run, restores in it
+        self._chapter_restores = 0  # restores since the chapter that is on came on (the tick starts it again)
+        self._chapter_on: tuple | None = None  # the day and chapter the tick last found running
         self._last_restore: tuple[set[str], float] | None = None  # the LEDs the last restore expects, and until when
         self._holds_begun = 0  # counts holds begun, so a wait knows that one began meanwhile, even one that has ended
         self._presence_off: str | None = None  # the off scene of the day that runs only when occupied, as the tick found it
@@ -1376,8 +1378,7 @@ class Engine:
         now = self.hands.clock()
         while self._restores and now - self._restores[0] >= RESTORES_WITHIN_S:
             self._restores.popleft()
-        this_chapter = self._chapter_restores[1] if look is not None and self._chapter_restores[0] == look[:2] else 0
-        if len(self._restores) >= RESTORES or this_chapter >= RESTORES_PER_CHAPTER:
+        if len(self._restores) >= RESTORES or self._chapter_restores >= RESTORES_PER_CHAPTER:
             reason = f"{text}: keeps being changed, so Cadence has stopped putting it back"
             self._begin_hold(reason, said=False)
             self._log("warning", "override", f"{reason}: {self._holding_words()}", {**detail, "outcome": "gave_up"})
@@ -1411,26 +1412,30 @@ class Engine:
             task.cancel()
 
     def _wait_ends(self, w: dict) -> bool:
-        """Whether the wait `w` ends without a restore: said when it does. A change made through Home Assistant to the
-        look's lights since the wait's first change (one makes no keypad change while the look's LED is already off, so
-        it was never judged) begins a hold, said as any change through Home Assistant on such a chapter is."""
+        """Whether the wait `w` ends without a restore (`_put_back_stops`): said when it does."""
         why = self._put_back_stops(w["look"], w["holds"], w["first"])
-        if why is None:
-            change = self.hands.through_ha_since(
-                self._look_lights, w["first"], lutron=self._lutron, expand=self._expand_target, user_name=self._user_name
-            )
-            if change is not None:
-                text = self._change_words(change, {})
-                self._begin_hold(text, said=False)
-                self._log("warning", "override", f"{text}: left as set, {self._holding_words()}", {**self._change_detail(change), "outcome": "hold"})
-                self._kept(self.now().isoformat(timespec="seconds"), text, "hold")
-                why = "a hold began"
         if why is None:
             return False
         if self._put_back is w:
             self._put_back = None
         self._not_put_back(w, why)
         return True
+
+    def _through_ha_meanwhile(self, w: dict) -> HandChange | None:
+        """A change made through Home Assistant to the look's lights since the wait `w`'s first change: one makes no
+        keypad change while the look's LED is already off, so it was never judged."""
+        return self.hands.through_ha_since(self._look_lights, w["first"], lutron=self._lutron, expand=self._expand_target, user_name=self._user_name)
+
+    def _hold_for_meanwhile(self, w: dict, change: HandChange) -> None:
+        """The change `change` was made through Home Assistant during the wait `w`: it is left as set, and a hold begins,
+        said as any change through Home Assistant on such a chapter is. The wait ends. Under the tick's lock."""
+        text = self._change_words(change, {})
+        self._begin_hold(text, said=False)
+        self._log("warning", "override", f"{text}: left as set, {self._holding_words()}", {**self._change_detail(change), "outcome": "hold"})
+        self._kept(self.now().isoformat(timespec="seconds"), text, "hold")
+        if self._put_back is w:
+            self._put_back = None
+        self._not_put_back(w, "a hold began")
 
     def _still_for(self, w: dict) -> float:
         """How much longer the wait `w` lasts: until the look's lights and the latest change folded in are `STILL_S`
@@ -1447,9 +1452,12 @@ class Engine:
     async def _put_back_when_still(self, change: HandChange) -> None:
         """The wait of a change made at a wall control (`change`, with whatever is folded into it meanwhile), as long as
         `_still_for` says, and while a newer change is still being judged. Then, if Cadence may (`_wait_ends`), the look
-        is restored (`_restore_look`), under the tick's lock: the checks and the sends cannot interleave with a look being
-        applied or a fade-off starting. A restore whose LED has not lit when its grace time ends was undone or did not
-        land: it is one more wall change, with the same words (not in a dry run, which cannot light it)."""
+        is restored (`_restore_look`). A change through Home Assistant to the look's lights meanwhile ends the wait with a
+        hold instead (`_through_ha_meanwhile`). The hold and the restore happen only under the tick's lock, every check
+        made again once it is held: neither can interleave with a look being applied or a fade-off starting. A restore
+        that pressed its scenes and whose LED has not lit when its grace time ends was undone or did not land: it is one
+        more wall change, with the same words (not in a dry run, which cannot light it). One that restarted the look's
+        slow fade is not checked: during a fade a change by hand is the integration's override (`_on_lutron_released`)."""
         w = self._put_back
         if w is None:
             return
@@ -1457,16 +1465,22 @@ class Engine:
             while True:
                 if self._wait_ends(w):
                     return
-                left = self._still_for(w)
-                if left > 0:
-                    await asyncio.sleep(left)
-                    continue
-                judging = self._judging_now()
-                if judging is not None:
-                    await asyncio.wait({judging})  # its result (a fold, a hold) is taken into account first
-                    continue
+                meanwhile = self._through_ha_meanwhile(w) is not None
+                if not meanwhile:
+                    left = self._still_for(w)
+                    if left > 0:
+                        await asyncio.sleep(left)
+                        continue
+                    judging = self._judging_now()
+                    if judging is not None:
+                        await asyncio.wait({judging})  # its result (a fold, a hold) is taken into account first
+                        continue
                 async with self._lock:
                     if self._wait_ends(w):
+                        return
+                    ha_change = self._through_ha_meanwhile(w)
+                    if ha_change is not None:
+                        self._hold_for_meanwhile(w, ha_change)
                         return
                     if self._still_for(w) > 0 or self._judging_now() is not None:
                         continue  # the lights moved, or another change came, while the tick held the lock
@@ -1475,19 +1489,17 @@ class Engine:
                     detail = self._change_detail(w["change"])
                     sent = await self._restore_look()
                     break
-            if not sent:
+            if sent is None:
                 if self._put_back is w:
                     self._put_back = None
                 self._log("warning", "override", f"{text}: could not be put back", {**detail, "outcome": None})
                 return
             self._restores.append(self.hands.clock())
-            chapter = w["look"][:2]
-            done = self._chapter_restores[1] if self._chapter_restores[0] == chapter else 0
-            self._chapter_restores = (chapter, done + 1)
+            self._chapter_restores += 1
             self._log("info", "override", f"{text}: put back", {**detail, "outcome": "put_back"})
             self._kept(w["when"], text, "put_back")
-            if self._put_back is not w or self._last_restore is None or self.is_dry_run():
-                return  # a newer change has its own wait; a dry run lights no LED, so there is nothing to check
+            if self._put_back is not w or self._last_restore is None or self.is_dry_run() or sent == "faded":
+                return  # a newer change has its own wait; a dry run lights no LED; a fade's change is its override
             w["phase"] = "checking"
             leds, until = self._last_restore
             await asyncio.sleep(max(0.0, until - time.time()))
@@ -1515,30 +1527,32 @@ class Engine:
             return 0.0
         return max(0.0, (until - self.now()).total_seconds()) if until else 0.0
 
-    async def _restore_look(self) -> bool:
+    async def _restore_look(self) -> str | None:
         """Put the look that is on back: its keypad scenes (the Cadence Scenes in `applied`), and nothing else: no extra
         actions, no music, no day journal entry, no lamp's "by hand" mark cleared, and not through `apply`.
 
-        While the look's own slow fade is under way (`transition`, with `MIN_LUTRON_FADE_S` or more left), each link is
-        faded again, from where the lights are now, over the time the fade has left (`Executor.fade_lutron_scene`, which
-        presses the scene when it ends), so the look still arrives when it would have; `transition` stays as it was.
-        Otherwise, or for a link the Lutron Scene Fade integration will not fade, the link is pressed at once
-        (`scene.turn_on` with its own `transition`); a fade still running is stopped first, and with no fade restarted
-        `transition` ends (unless a lamp fade runs). The LEDs are expected as `apply` expects them: by the fade's end plus
-        a minute when a fade was restarted, never sooner than the usual grace. Dry run is honoured by the executor.
-        False when nothing was sent: no link to press, or Home Assistant refused every call."""
+        While the look's own slow fade is under way (`transition`, with `MIN_LUTRON_FADE_S` or more left), each link that
+        had a Lutron Scene Fade job running for it is faded again, from where the lights are now, over the time the fade
+        has left (`Executor.fade_lutron_scene`, which presses the scene when it ends), so the look still arrives when it
+        would have; `transition` stays as it was. Every other link (a look whose fade is only the lamps', a link the
+        integration will not fade) is pressed at once (`scene.turn_on` with its own `transition`), a fade still running
+        stopped first; with no fade restarted `transition` ends (unless a lamp fade runs). The LEDs are expected as
+        `apply` expects them: by the fade's end plus a minute when a fade was restarted, never sooner than the usual
+        grace. Dry run is honoured by the executor. "faded" when a fade was restarted, "pressed" when the scenes were
+        only pressed, None when nothing was sent: no link to press, or Home Assistant refused every call."""
         scenes = self.scenes()
         ids = (self.applied or {}).get("scenes") or []
         links = [ln for sid in ids if isinstance(sid, str) and sid in scenes for ln in scenes[sid].ha_scenes]
         if not links:
-            return False
+            return None
         left = self._fade_left()
+        running = {job.scene for job in self.exec.lutron_fades.values()}  # the links whose fade was under way
         if self.exec.lutron_fades:
             await self.exec.stop_lutron_fades()
         worked: list = []
         faded = False
         for link in links:
-            if left >= MIN_LUTRON_FADE_S and await self.exec.fade_lutron_scene(link.entity_id, left):
+            if left >= MIN_LUTRON_FADE_S and link.entity_id in running and await self.exec.fade_lutron_scene(link.entity_id, left):
                 faded = True
                 worked.append(link)
                 continue
@@ -1549,7 +1563,7 @@ class Engine:
             self.transition = None  # the look is there at once: no fade of it is left
             self._persist_runtime()
         if not worked:
-            return False
+            return None
         leds = {ln.led_entity for ln in worked if ln.led_entity}
         grace = self._restore_grace()
         if faded:
@@ -1557,7 +1571,7 @@ class Engine:
         until = time.time() + grace
         self._expect_leds(leds, until)
         self._last_restore = (leds, until)
-        return True
+        return "faded" if faded else "pressed"
 
     def _holding_words(self) -> str:
         """ "holding until HH:MM", or "holding until the next chapter" when the hold's end is not known."""
@@ -2379,6 +2393,9 @@ class Engine:
             src_day = add_days(day, -1) if carried else day
             chapter_obj = next((c for c in self._chapters_for(src_day, live=True) if c.id == current.chapter_id), None)
         self._hold_chapter = chapter_obj  # a hold begun from now on is this chapter's
+        chapter_on = (src_day, chapter_obj.id) if current and chapter_obj else None
+        if chapter_on != self._chapter_on:
+            self._chapter_on, self._chapter_restores = chapter_on, 0  # a chapter run begins: its restores count from 0
 
         # Run only when occupied: step the building's state before anything is chosen or applied.
         # Set aside during an away period: Away decides what an empty building looks like, and when.
@@ -3666,11 +3683,21 @@ class Engine:
 
     def _on_lutron_released(self, event: dict) -> None:
         data = event.get("data") or {}
+        job = self.exec.lutron_fades.get(str(data.get("job_id")))
         self.exec.lutron_released(data)
         p, eid = self.presence, data.get("entity_id")
         # Not tied to a job Cadence tracks: after a restart it tracks none, and the fade-off is the only fade there is.
         if p and p.state == "fading_off" and data.get("reason") == "override" and eid in p.snapshot:
             self._touched(eid)
+        elif data.get("reason") == "override" and isinstance(eid, str) and hand_mode(self._hold_chapter) == "put_back":
+            # On a chapter that puts its lights back, a light of the look changed during its slow fade: the look's LED is
+            # not lit yet, so this is how the change is seen. Judged as any change by hand (with no scene pressed).
+            if self._running_the_look() and not self.hold.active and (eid in (self._look_lights or ()) or (job and eid in job.entities)):
+                self._hand_changed(eid, "off")
+
+    def _fades_changed(self) -> None:
+        """The Lutron fades Cadence tracks changed: tell the hand watch which lights they step (`HandWatch.fading`)."""
+        self.hands.fading({e for job in self.exec.lutron_fades.values() for e in job.entities})
 
     def _lamp_scene_activated(self, entity_id: str, new: dict | None) -> None:
         """Something other than Cadence activated a lamp scene's Home Assistant scene (Cadence never does): check its

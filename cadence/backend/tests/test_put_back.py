@@ -17,8 +17,8 @@ from cadence.models import AwayRuntime, CadenceScene, HAAction, PresenceRuntime,
 
 from .conftest import make_engine
 from .test_engine import _freeze
-from .test_hand_changes import EVENING_LED, HALL, NINE, PORCH, SUNNY, SUNNY_LED, _look_up, _said, _settle, _switch, _until
-from .test_hands import _hear, call, ctx
+from .test_hand_changes import EVENING_LED, HALL, NAMES, NINE, PORCH, SUNNY, SUNNY_LED, _look_up, _said, _settle, _switch, _until
+from .test_hands import _context_of, _hear, call, ctx
 from .test_hold_for import _chapter
 from .test_presence import _block
 from .test_storylines import _storyline
@@ -88,9 +88,9 @@ async def _ready(engine, fake_ha, **chapter) -> None:
     fake_ha.calls.clear()
 
 
-async def _mid_fade(engine, fake_ha, into: timedelta) -> None:
+async def _mid_fade(engine, fake_ha, into: timedelta, mode: str = "put_back") -> None:
     """Daytime's 20-minute entry fade under way, `into` it: the look's LED has not lit yet."""
-    await _look_up(engine, fake_ha, "put_back")
+    await _look_up(engine, fake_ha, mode)
     assert engine.exec.lutron_fades and engine.transition is not None
     fake_ha.set(SUNNY_LED, "off")  # (as it is until the fade lands)
     engine.active_leds.discard(SUNNY_LED)
@@ -98,6 +98,26 @@ async def _mid_fade(engine, fake_ha, into: timedelta) -> None:
     _freeze(engine, NINE + into)
     await _settle()
     fake_ha.calls.clear()
+
+
+def _job(engine) -> int:
+    """The Lutron Scene Fade job of the look's fade (the one Cadence tracks)."""
+    return int(next(iter(engine.exec.lutron_fades)))
+
+
+async def _step(engine, fake_ha, eid: str = PORCH, brightness: int = 150) -> None:
+    """A step of the look's own fade on one light."""
+    await fake_ha.fade_step(_job(engine), eid, "on", brightness=brightness, friendly_name=NAMES[eid])
+
+
+async def _released(engine, fake_ha, eid: str = HALL) -> None:
+    """The Lutron Scene Fade integration lets go of a light someone changed during its fade."""
+    data = {"job_id": _job(engine), "entity_id": eid, "reason": "override", "scene": SUNNY}
+    await fake_ha.emit_event("lutron_scene_fade_released", data)
+
+
+def _faded(fake_ha) -> list[dict]:
+    return [c[3] for c in fake_ha.calls if c[:2] == ("lutron_scene_fade", "fade_to_scene")]
 
 
 def _restores(fake_ha, scene: str = SUNNY) -> list[tuple]:
@@ -191,8 +211,14 @@ async def test_a_restore_leaves_every_lamps_by_hand_mark(engine, fake_ha):
 async def test_a_restore_during_the_entry_fade_fades_on(engine, fake_ha):
     await _mid_fade(engine, fake_ha, timedelta(minutes=5))
     transition = dict(engine.transition)
+    await _step(engine, fake_ha, PORCH, 140)  # the fade steps the look's lights, before the change and during the wait
     await _wall(fake_ha, pressed=EVENING_LED, led=OFF_LED)  # Evening pressed at a wall keypad, five minutes in
+    await _step(engine, fake_ha, PORCH, 145)
     await _judged()
+    assert not engine.hold.active  # its steps are Cadence's own: the change was made at a wall control
+    for level in (150, 155, 160):
+        await asyncio.sleep(STILL / 3)
+        await _step(engine, fake_ha, PORCH, level)  # and they do not keep the wait from ending
     await _still()
     # The look's fade again, from where the lights are, over the 15 minutes it had left; no press that would jump it.
     assert [c[:2] for c in fake_ha.calls] == [("lutron_scene_fade", "stop"), ("lutron_scene_fade", "fade_to_scene")]
@@ -207,6 +233,88 @@ async def test_a_restore_during_the_entry_fade_fades_on(engine, fake_ha):
     assert engine._hand_task is None
     await _judged()
     assert not engine.hold.active and len(_said(engine)) == 1
+
+
+async def test_a_restore_that_fades_on_is_not_checked_for_landing(engine, fake_ha):
+    await _mid_fade(engine, fake_ha, timedelta(minutes=5))
+    await _wall(fake_ha, pressed=EVENING_LED, led=OFF_LED)
+    await _judged()
+    await _still()
+    assert len(_faded(fake_ha)) == 1
+    # During the fade the look's LED is off, so a later change (here from a dashboard) makes no keypad change; the
+    # integration lets go of that light and the fade does not press the scene at its end. Nothing waits to undo that.
+    assert engine._put_back is None and engine._put_back_task is None
+    fake_ha.calls.clear()
+    engine.expected_leds[SUNNY_LED] = ("on", time.time() - 1)  # the fade's end, plus its minute, has come
+    await asyncio.sleep(STILL)
+    await _settle()
+    assert fake_ha.calls == [] and _said(engine) == [f"{TEXT}: put back"]
+
+
+async def test_a_look_fading_only_its_lamps_presses_its_scenes(engine, fake_ha):
+    await _mid_fade(engine, fake_ha, timedelta(minutes=5))
+    engine.exec.forget_lutron_fades()  # no Lutron fade job runs for the keypad scene; the transition is the lamps'
+    assert engine.transition is not None
+    await _wall(fake_ha, pressed=EVENING_LED, led=OFF_LED)
+    await _judged()
+    await _still()
+    assert _faded(fake_ha) == [] and len(_restores(fake_ha)) == 1
+
+
+# ----------------------------------------------------------------------------- a light let go of during the fade
+async def test_a_light_changed_at_the_wall_during_the_fade_is_put_back(engine, fake_ha):
+    await _mid_fade(engine, fake_ha, timedelta(minutes=5))
+    await _step(engine, fake_ha, PORCH, 140)
+    await _switch(fake_ha, HALL, "off")  # dimmed at the wall: no LED changes (the look's is not lit yet)
+    await _released(engine, fake_ha, HALL)
+    await _step(engine, fake_ha, PORCH, 145)
+    await _judged()
+    assert not engine.hold.active and engine._put_back is not None
+    await _still()
+    assert _faded(fake_ha) == [{"scene": SUNNY, "duration": 900}] and _restores(fake_ha) == []
+    assert _said(engine) == [f"{TEXT}: put back"]
+    assert len(engine._restores) == 1 and engine._chapter_restores == 1  # counted in the limits
+
+
+async def test_a_light_changed_from_home_assistant_during_the_fade_holds(engine, fake_ha):
+    await _mid_fade(engine, fake_ha, timedelta(minutes=5))
+    fake_ha.set("person.sam", "home", user_id="u-sam", friendly_name="Sam")
+    await _hear(fake_ha, call("light", "turn_off", "dash1", user="u-sam", entity_id=HALL))
+    await _switch(fake_ha, HALL, "off", ctx("dash1", user="u-sam"))
+    await _released(engine, fake_ha, HALL)
+    await _judged()
+    text = "Hall Pots switched off by Sam from Home Assistant"
+    assert engine.hold.active and engine.hold.reason == text
+    assert _said(engine) == [f"{text}: left as set, holding until 11:45"]
+    await _still()
+    assert _faded(fake_ha) == [] and _restores(fake_ha) == []
+
+
+async def test_a_light_let_go_of_on_a_chapter_that_holds_changes_nothing(engine, fake_ha):
+    await _mid_fade(engine, fake_ha, timedelta(minutes=5), mode="hold")
+    await _switch(fake_ha, HALL, "off")
+    await _released(engine, fake_ha, HALL)
+    await _judged()
+    await _still()
+    # As before: the integration leaves that light alone, and the fade goes on; nothing is judged, held or sent.
+    assert not engine.hold.active and engine._hand_pending is None and _said(engine) == []
+    assert fake_ha.calls == [] and engine.exec.lutron_fades
+    assert HALL in next(iter(engine.exec.lutron_fades.values())).overridden
+
+
+async def test_the_chapter_count_starts_again_whenever_the_chapter_changes(engine, fake_ha):
+    await _ready(engine, fake_ha)
+    await engine.tick()
+    engine._chapter_restores = 7
+    await engine.tick()
+    assert engine._chapter_restores == 7  # the same chapter runs on
+    _freeze(engine, NINE.replace(hour=11, minute=50))  # Daytime Meal
+    await engine.tick()
+    assert engine._chapter_restores == 0
+    engine._chapter_restores = 4
+    _freeze(engine, NINE)  # and Daytime again, the same day
+    await engine.tick()
+    assert engine._chapter_restores == 0
 
 
 async def test_a_restore_near_the_fades_end_presses_the_scene(engine, fake_ha):
@@ -378,6 +486,21 @@ async def test_a_change_through_home_assistant_during_the_wait_holds(engine, fak
     assert engine.hand_change["text"] == text and engine.hand_change["outcome"] == "hold"
 
 
+async def test_a_hold_for_a_change_during_the_wait_waits_for_the_lock(engine, fake_ha):
+    await _ready(engine, fake_ha)
+    await _wall(fake_ha)
+    await _judged()
+    fake_ha.set("person.sam", "home", user_id="u-sam", friendly_name="Sam")
+    async with engine._lock:  # a tick part-way through applying a look
+        await _hear(fake_ha, call("light", "turn_off", "dash1", user="u-sam", entity_id=PORCH))
+        await _switch(fake_ha, PORCH, "off", ctx("dash1", user="u-sam"))
+        await _still()
+        assert not engine.hold.active and _said(engine) == []
+    await _settle()
+    assert engine.hold.active and engine.hold.reason == "Porch Pendant switched off by Sam from Home Assistant"
+    assert _restores(fake_ha) == []
+
+
 # ----------------------------------------------------------------------------- off buttons
 @pytest.mark.parametrize("seen", [True, False])
 async def test_the_templates_off_scene_stands(engine, fake_ha, seen):
@@ -491,7 +614,7 @@ async def test_a_restore_that_home_assistant_refuses_is_not_counted(engine, fake
     await _judged()
     await _still()
     assert _said(engine) == [f"{TEXT}: could not be put back"]
-    assert len(engine._restores) == 0 and engine._chapter_restores[1] == 0 and not engine.hold.active
+    assert len(engine._restores) == 0 and engine._chapter_restores == 0 and not engine.hold.active
     assert engine.hand_change is None
     del fake_ha.failing[("scene", "turn_on")]
     await _wall(fake_ha, PORCH, pressed=EVENING_LED)  # the next change is judged as usual
@@ -730,6 +853,27 @@ async def test_two_storylines_do_not_share_a_wait(engine, store, fake_ha, tmp_pa
     assert ext.hand_change["outcome"] == "put_back" and ext.hand_change["text"] == "Yard switched off at a wall control"
     for task in list(ext._put_back_tasks):
         task.cancel()
+
+
+async def test_another_storylines_sends_and_fade_steps_are_not_a_cause(engine, store, fake_ha, tmp_path):
+    ext = _storyline(store, fake_ha, tmp_path)
+    await _ready(engine, fake_ha)
+    # The other storyline's keypad scene sets the building's lights too, and it fades to it.
+    fake_ha.lutron_scenes["scene.x_night"] = [HALL, PORCH]
+    assert await ext.exec.fade_lutron_scene("scene.x_night", 600)
+    job = int(next(iter(ext.exec.lutron_fades)))
+    await fake_ha.fade_step(job, PORCH, "on", brightness=120, friendly_name=NAMES[PORCH])
+    sent = ("scene", "turn_on", {"entity_id": "scene.x_night"}, None)
+    await ext.exec.call(*sent[:3])  # and it sends that scene
+    cid = _context_of(fake_ha, sent)
+    await _hear(fake_ha, call("scene", "turn_on", cid, entity_id="scene.x_night"))
+    await _switch(fake_ha, HALL, "off")  # Hall Pots switched off at a wall control, a moment later
+    await fake_ha.fire(SUNNY_LED, "off")
+    await _judged()
+    assert not engine.hold.active and engine._put_back is not None  # a wall control's change: it waits to be put back
+    assert engine._put_back["change"].lights == [(HALL, "off")]
+    await _still()
+    assert len(_restores(fake_ha)) == 1
 
 
 def test_the_constants():

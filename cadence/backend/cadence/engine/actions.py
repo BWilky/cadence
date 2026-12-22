@@ -61,6 +61,8 @@ class Executor:
         self._tasks: set[asyncio.Task] = set()
         # Told of every call Home Assistant took, with its context id, so the hand watch knows Cadence's own calls.
         self.on_call: CallHeard | None = None
+        # Told whenever `lutron_fades` changes, so the hand watch knows which lights Cadence's own fades are stepping.
+        self.on_fades: Callable[[], Any] | None = None
 
     # ------------------------------------------------------------------ plumbing
     @staticmethod
@@ -157,6 +159,7 @@ class Executor:
         if plan.get("job_id") is None or not entities:
             return False  # every light is already at its level: the button press costs nothing and lights the LED
         self.lutron_fades[str(plan["job_id"])] = LutronFade(scene=entity_id, entities=entities, duration=float(data["duration"]), land=land)
+        self._fades_changed()
         self._log(
             "info",
             f"fading {entity_id} over {seconds / 60:g} min ({len(entities)} lights)",
@@ -167,6 +170,8 @@ class Executor:
     async def stop_lutron_fades(self) -> None:
         """Stop the fades Cadence started, before a different look is applied or when someone takes over by hand."""
         jobs, self.lutron_fades = self.lutron_fades, {}
+        if jobs:
+            self._fades_changed()
         entities = sorted({e for job in jobs.values() for e in job.entities})
         if entities:
             await self.call(LUTRON_FADE, "stop", None, {"entity_id": entities})
@@ -178,6 +183,14 @@ class Executor:
     def forget_lutron_fades(self) -> None:
         """Home Assistant restarted: its fades are gone and its job ids start over."""
         self.lutron_fades = {}
+        self._fades_changed()
+
+    def _fades_changed(self) -> None:
+        if self.on_fades is not None:
+            try:
+                self.on_fades()
+            except Exception:  # noqa: BLE001 — the fades are what matter; telling the watch must not undo them
+                log.exception("could not say which lights are fading")
 
     def lutron_released(self, data: dict) -> None:
         job = self.lutron_fades.get(str(data.get("job_id")))
@@ -200,6 +213,7 @@ class Executor:
         if self.lutron_fades.get(job_id) is not job:
             return  # stopped or replaced meanwhile
         del self.lutron_fades[job_id]
+        self._fades_changed()
         if job.overridden:
             n = len(job.overridden)
             self._log(

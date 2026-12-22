@@ -7,8 +7,9 @@ from datetime import datetime
 from itertools import count
 from zoneinfo import ZoneInfo
 
+from cadence.engine import hands
 from cadence.engine.engine import KIND_SCENE
-from cadence.engine.hands import AROUND_S, BEFORE_S, BLIND_S, KEEP_S, HandChange, HandWatch
+from cadence.engine.hands import AROUND_S, BEFORE_S, BLIND_S, FADE_AFTER_S, KEEP_S, HandChange, HandWatch
 from cadence.models import CadenceScene, SceneLink, TimeWindow, WeeklySchedule
 
 TZ = ZoneInfo("America/Vancouver")
@@ -374,12 +375,12 @@ def test_old_entries_are_dropped():
     change(w, clock, clock.t, PORCH, "off", "on")
     assert w.last_change([HALL]) is None
     assert w.last_change([PORCH, HALL]) == clock.t
-    assert len(w._calls) == 1 and len(w._changes) == 1 and not w._starts and not w._own
+    assert len(w._calls) == 1 and len(w._changes) == 1 and not w._starts and not hands._OWN
     # A flood inside the kept time is bounded too.
     for i in range(20000):
         w.note_call(call("media_player", "volume_set", f"f{i}", entity_id="media_player.x"))
         w.note_own(f"fo{i}", False)
-    assert len(w._calls) <= 5000 and len(w._own) <= 5000
+    assert len(w._calls) <= 5000 and len(hands._OWN) <= 5000
 
 
 def test_a_light_change_that_is_not_one():
@@ -435,6 +436,105 @@ def test_a_tablets_scene_press_since():
     clock.t = 1110.0
     change(w, clock, 1110.0, HALL, "on", "off")  # long after the press: a wall change
     assert since(w, [HALL], 1100.0) is None
+
+
+def step(w: HandWatch, clock: Clock, at: float, eid: str, job: str = "job1", old: str = "on", new: str = "on", level: int = 120) -> None:
+    """A step of a Lutron Scene Fade job: `light.turn_on` in the job's own context (no user, no parent), then the light's
+    change carrying it."""
+    clock.t = at
+    w.note_call(call("light", "turn_on" if new == "on" else "turn_off", job, entity_id=eid))
+    clock.t = at + 0.05
+    w.note_state(eid, st(old, brightness=100), st(new, job, brightness=level))
+
+
+def test_a_cadence_fades_steps_are_its_own():
+    w, clock = watch()
+    w.fading([HALL, PORCH])
+    step(w, clock, 1100.0, PORCH)
+    change(w, clock, 1101.0, HALL, "on", "off")  # a wall control, while the fade steps on
+    step(w, clock, 1101.5, PORCH, level=130)
+    got = judge(w, [HALL, PORCH], 1101.2)
+    assert got.source == "wall" and got.lights == [(HALL, "off")]  # the steps are neither a cause nor a change
+    assert since(w, [HALL, PORCH], 1099.0) is None
+    assert w.last_change([PORCH]) is None and w.last_change([HALL, PORCH]) == 1101.0
+
+
+def test_a_step_heard_before_the_fade_was_told_is_its_own():
+    w, clock = watch()
+    step(w, clock, 1100.0, PORCH)  # the integration's first step can come before its answer
+    clock.t = 1100.2
+    w.fading([HALL, PORCH])
+    assert since(w, [HALL, PORCH], 1099.0) is None
+
+
+def test_what_is_not_a_cadence_fades_step():
+    w, clock = watch()
+    w.fading([HALL])
+    # An automation's call with no user and no parent, on a light no Cadence fade is stepping.
+    w.note_call(call("light", "turn_on", "auto1", entity_id=PORCH))
+    change(w, clock, 1100.1, PORCH, "off", "on", "auto1")
+    got = since(w, [HALL, PORCH], 1099.0)
+    assert got is not None and got.through_ha and got.lights == [(PORCH, "on")]
+    # Someone's call on a light the fade is stepping.
+    w2, clock2 = watch()
+    w2.fading([HALL])
+    w2.note_call(call("light", "turn_off", "d1", user="u-sam", entity_id=HALL))
+    change(w2, clock2, 1100.1, HALL, "on", "off", "d1")
+    got = since(w2, [HALL], 1099.0)
+    assert got is not None and got.by == "Sam"
+    # An automation that triggered, and calls with no user and no parent on a light the fade is stepping.
+    w3, clock3 = watch()
+    w3.fading([HALL])
+    w3.note_started(started("automation", "Evening Dim", "a1"))
+    w3.note_call(call("light", "turn_on", "a1", entity_id=HALL))
+    change(w3, clock3, 1100.1, HALL, "on", "on", "a1", brightness=40)
+    got = since(w3, [HALL], 1099.0)
+    assert got is not None and (got.source, got.by) == ("automation", "Evening Dim")
+    # A call that names a light no fade steps, as well as one it does.
+    w4, clock4 = watch()
+    w4.fading([HALL])
+    w4.note_call(call("light", "turn_off", "b1", entity_id=[HALL, DESK]))
+    change(w4, clock4, 1100.1, HALL, "on", "off", "b1")
+    assert since(w4, [HALL], 1099.0) is not None
+
+
+def test_a_fades_lights_count_a_little_after_it_ends():
+    w, clock = watch()
+    w.fading([HALL])
+    clock.t = 1100.0
+    w.fading([])  # stopped, or landed
+    step(w, clock, 1100.0 + FADE_AFTER_S - 1, HALL, job="late")  # a step already on its way
+    assert since(w, [HALL], 1099.0) is None
+    step(w, clock, 1100.0 + FADE_AFTER_S + 1, HALL, job="later")
+    assert since(w, [HALL], 1099.0) is not None
+
+
+def test_a_call_made_in_answer_to_cadences_own_is_its_own():
+    w, clock = watch()
+    w.note_own("look9", False)
+    w.note_call(call("light", "turn_on", "child1", parent="look9", entity_id=HALL))
+    change(w, clock, 1100.1, HALL, "off", "on", "child1")
+    assert since(w, [HALL], 1099.0) is None
+
+
+def test_storylines_share_what_is_cadences_own():
+    a, clock = watch()
+    clock.t = 1000.0
+    b = HandWatch(clock)  # another storyline's watch, on the same bus
+    b.connected()
+    clock.t = 1100.0
+    a.fading([PORCH])  # storyline A's fade steps Porch Pendant, a light of B's look as well
+    for w in (a, b):
+        w.note_call(call("light", "turn_on", "jobA", entity_id=PORCH))
+    for w in (a, b):
+        w.note_state(PORCH, st("on", brightness=100), st("on", "jobA", brightness=120))
+    a.note_own("sendA", False)  # and A sends its look
+    b.note_call(call("scene", "turn_on", "sendA", entity_id=ALL_OFF))
+    change(b, clock, 1100.5, HALL, "on", "off", "sendA")
+    assert since(b, [HALL, PORCH], 1099.0) is None
+    clock.t = 1101.0
+    got = b.judge([HALL, PORCH], 1101.0, pressed=None, lutron=lambda e: e in LUTRON, expand=expand, user_name=USERS.get)
+    assert got.source == "wall"
 
 
 def test_blind_since():
