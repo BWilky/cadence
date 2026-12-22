@@ -1,0 +1,262 @@
+"""Where a change to the lights came from: a wall control, or something done through Home Assistant.
+
+`HandWatch` keeps the last seconds of what Home Assistant did (the service calls it heard on the bus, automations and
+scripts starting, lights changing, and which calls were Cadence's own) and, asked about a change, judges where it came
+from. It knows nothing of Home Assistant, the store or the engine: the engine feeds it, and hands it what it needs to
+look things up (which entities are the Lutron system's, what a call's target holds, a user's name). Time is the clock
+it is given.
+"""
+
+from __future__ import annotations
+
+import time
+from collections import deque
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
+from typing import Literal
+
+KEEP_S = 30  # how long calls, starts and light changes are kept
+BEFORE_S = 5  # a call this long before the change can be its cause
+AROUND_S = 3  # a light that changed this long before the LED change, or within SETTLE_S after, is part of it
+SETTLE_S = 2  # the engine waits this long before judging
+BLIND_S = 10  # after a start or a reconnect Cadence cannot tell
+
+MAX_KEPT = 5000  # of each kind, however busy Home Assistant is inside KEEP_S
+
+HAND_EVENTS = ("call_service", "automation_triggered", "script_started")  # the bus events the watch is fed
+REACH_DOMAINS = frozenset({"light", "scene", "switch", "button", "homeassistant"})  # calls in these can change a light
+TARGET_KEYS = ("entity_id", "area_id", "device_id", "label_id")
+_UNREAD = (None, "unknown", "unavailable")
+
+Source = Literal["wall", "user", "automation", "script", "home_assistant"]
+
+
+@dataclass
+class HandChange:
+    lights: list[tuple[str, str]]  # (entity_id, "off" | "on" | "changed"), in the order they changed
+    scene: str | None  # another scene that was pressed, when that is what happened
+    source: Source
+    by: str | None  # the person's, automation's or script's name
+    known: bool  # False: Cadence could not tell, and source is "home_assistant"
+
+    @property
+    def through_ha(self) -> bool:
+        return self.source != "wall"
+
+    def _from(self, wall: str) -> str:
+        if self.source == "wall":
+            return wall
+        if self.source == "user":
+            return f"by {self.by} from Home Assistant" if self.by else "from Home Assistant"
+        if self.source == "automation":
+            return f"by the automation {self.by}" if self.by else "by an automation"
+        if self.source == "script":
+            return f"by the script {self.by}" if self.by else "by a script"
+        return "from the Cadence app" if self.by == "Cadence" else "from Home Assistant"
+
+    def words(self, name_of: Callable[[str], str]) -> str:
+        """The change in plain words: the lights by their names, how they changed, and where from."""
+        if self.lights:
+            names = [name_of(e) for e, _ in self.lights]
+            kinds = {k for _, k in self.lights}
+            verb = f"switched {kinds.pop()}" if kinds in ({"off"}, {"on"}) else "changed"
+            return f"{_joined(names)} {verb} {self._from('at a wall control')}"
+        if self.scene:
+            return f"The scene {name_of(self.scene)} was pressed {self._from('at a wall keypad')}"
+        return "The lights were changed by hand"
+
+
+def _joined(names: list[str]) -> str:
+    if len(names) > 3:
+        return f"{names[0]}, {names[1]} and {len(names) - 2} more"
+    if len(names) > 1:
+        return f"{', '.join(names[:-1])} and {names[-1]}"
+    return names[0]
+
+
+@dataclass
+class _Call:
+    at: float
+    domain: str
+    service: str
+    target: dict  # only the target keys the call named, as Home Assistant gave them
+    id: str | None
+    parent_id: str | None
+    user_id: str | None
+
+
+@dataclass
+class _Start:
+    at: float
+    kind: Literal["automation", "script"]
+    name: str | None
+    id: str | None
+
+
+@dataclass
+class _Change:
+    at: float
+    entity_id: str
+    old: str
+    new: str
+    context_id: str | None
+
+
+def _context(event_or_state: dict | None) -> dict:
+    ctx = (event_or_state or {}).get("context")
+    return ctx if isinstance(ctx, dict) else {}
+
+
+class HandWatch:
+    """The last KEEP_S seconds of Home Assistant's calls, starts and light changes, and the judge of a change."""
+
+    def __init__(self, clock: Callable[[], float] = time.time) -> None:
+        self.clock = clock
+        self._connected_at: float | None = None
+        self._calls: deque[_Call] = deque(maxlen=MAX_KEPT)
+        self._starts: deque[_Start] = deque(maxlen=MAX_KEPT)
+        self._changes: deque[_Change] = deque(maxlen=MAX_KEPT)
+        self._own: dict[str, tuple[float, bool]] = {}  # context id of a call Cadence made -> (when, deliberate)
+
+    # ------------------------------------------------------------------ fed
+    def connected(self) -> None:
+        """A start or a reconnect: what Home Assistant did just before is not known."""
+        self._connected_at = self.clock()
+
+    def note_own(self, context_id: str | None, deliberate: bool) -> None:
+        """A call Cadence made: a look (not deliberate) or someone's press in the app (deliberate)."""
+        now = self._drop_old()
+        if not context_id:
+            return
+        self._own.pop(context_id, None)
+        self._own[context_id] = (now, deliberate)
+        while len(self._own) > MAX_KEPT:
+            del self._own[next(iter(self._own))]
+
+    def note_call(self, event: dict) -> None:
+        """A `call_service` event: `data` is {domain, service, service_data} with the target merged into the data."""
+        now = self._drop_old()
+        data = event.get("data") or {}
+        sdata = data.get("service_data") or {}
+        target = {k: sdata[k] for k in TARGET_KEYS if isinstance(sdata, dict) and sdata.get(k)}
+        ctx = _context(event)
+        self._calls.append(
+            _Call(now, str(data.get("domain") or ""), str(data.get("service") or ""), target, ctx.get("id"), ctx.get("parent_id"), ctx.get("user_id"))
+        )
+
+    def note_started(self, event: dict) -> None:
+        """`automation_triggered` or `script_started`: `data` is {name, entity_id}."""
+        now = self._drop_old()
+        data = event.get("data") or {}
+        kind: Literal["automation", "script"] = "automation" if event.get("event_type") == "automation_triggered" else "script"
+        self._starts.append(_Start(now, kind, data.get("name") or data.get("entity_id"), _context(event).get("id")))
+
+    def note_state(self, entity_id: str, old: dict | None, new: dict | None) -> None:
+        """A light's state change. Kept when it went on or off, or its level moved while on; not when it went to or came
+        back from being unreachable."""
+        now = self._drop_old()
+        was, is_ = (old or {}).get("state"), (new or {}).get("state")
+        if was in _UNREAD or is_ in _UNREAD:
+            return
+        if was == is_ and not (is_ == "on" and _level(old) != _level(new)):
+            return
+        self._changes.append(_Change(now, entity_id, str(was), str(is_), _context(new).get("id")))
+
+    def _drop_old(self) -> float:
+        now = self.clock()
+        edge = now - KEEP_S
+        for kept in (self._calls, self._starts, self._changes):
+            while kept and kept[0].at < edge:
+                kept.popleft()
+        while self._own:
+            first = next(iter(self._own))
+            if self._own[first][0] >= edge:
+                break
+            del self._own[first]
+        return now
+
+    # ------------------------------------------------------------------ asked
+    def last_change(self, lights: Iterable[str]) -> float | None:
+        """When any of `lights` last changed, among what is kept."""
+        wanted = set(lights)
+        return max((c.at for c in self._changes if c.entity_id in wanted), default=None)
+
+    def judge(
+        self,
+        lights: Iterable[str] | None,
+        at: float,
+        *,
+        pressed: str | None,
+        lutron: Callable[[str], bool],
+        expand: Callable[[dict], set[str]],
+        user_name: Callable[[str], str | None],
+    ) -> HandChange:
+        """Where a change seen at `at` came from. `lights` are the look's lights (None: not known), `pressed` another
+        scene whose keypad lit."""
+        unknown = HandChange(lights=[], scene=None, source="home_assistant", by=None, known=False)
+        look = list(lights or [])
+        if (self._connected_at is not None and at - self._connected_at < BLIND_S) or (not look and not pressed):
+            return unknown
+        # The lights of the change, each from where it was before it first changed to where it is after its last change.
+        mine = set(look)
+        first: dict[str, _Change] = {}
+        last: dict[str, _Change] = {}
+        contexts: set[str] = set()
+        for c in self._changes:
+            if c.entity_id in mine and at - AROUND_S <= c.at <= at + SETTLE_S:
+                first.setdefault(c.entity_id, c)
+                last[c.entity_id] = c
+                if c.context_id:
+                    contexts.add(c.context_id)
+        changed = [(e, _kind(first[e].old, last[e].new)) for e in sorted(first, key=lambda e: first[e].at)]
+        # The latest call that reached the change and was not Cadence applying a look.
+        cause: _Call | None = None
+        for c in self._calls:
+            if not at - BEFORE_S <= c.at <= at:
+                continue
+            own = self._own.get(c.id) if c.id else None
+            if own is not None and not own[1]:
+                continue
+            if self._reaches(c, set(first), contexts, lutron, expand):
+                cause = c
+        if cause is None:
+            if changed or pressed:
+                return HandChange(lights=changed, scene=pressed, source="wall", by=None, known=True)
+            return unknown
+        source, by = self._who(cause, user_name)
+        return HandChange(lights=changed, scene=pressed, source=source, by=by, known=True)
+
+    @staticmethod
+    def _reaches(c: _Call, changed: set[str], contexts: set[str], lutron: Callable[[str], bool], expand: Callable[[dict], set[str]]) -> bool:
+        if c.id and c.id in contexts:
+            return True  # a changed light carries the call's context: the call changed it
+        if c.domain not in REACH_DOMAINS or not c.target:
+            return False
+        reached = expand(c.target)
+        return bool(reached & changed) or any(lutron(e) for e in reached)
+
+    def _who(self, c: _Call, user_name: Callable[[str], str | None]) -> tuple[Source, str | None]:
+        own = self._own.get(c.id) if c.id else None
+        if own is not None and own[1]:
+            return "home_assistant", "Cadence"  # someone's press in the app (Cadence's user is no person's)
+        if c.user_id:
+            name = user_name(c.user_id)
+            if name:
+                return "user", name
+        ids = {i for i in (c.id, c.parent_id) if i}
+        start = next((s for s in reversed(self._starts) if s.id in ids), None)
+        if start:
+            return start.kind, start.name
+        return "home_assistant", None
+
+
+def _level(state: dict | None) -> object:
+    return ((state or {}).get("attributes") or {}).get("brightness")
+
+
+def _kind(old: str, new: str) -> str:
+    if old == "on" and new == "off":
+        return "off"
+    if old == "off" and new == "on":
+        return "on"
+    return "changed"

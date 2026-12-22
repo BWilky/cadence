@@ -27,6 +27,15 @@ class HAError(RuntimeError):
         self.status = status  # the HTTP status of a refused REST call
 
 
+def context_id(result: Any) -> str | None:
+    """The id of the context Home Assistant gave a service call, from `call_service`'s answer. The call's
+    `call_service` event on the bus and the state changes it causes carry the same id: it is how Cadence knows its own
+    calls when it hears them (it cannot go by user: every add-on talks to Home Assistant as the Supervisor)."""
+    ctx = result.get("context") if isinstance(result, dict) else None
+    cid = ctx.get("id") if isinstance(ctx, dict) else None
+    return cid if isinstance(cid, str) and cid else None
+
+
 class HAClient:
     def __init__(self, ws_url: str, token: str, http_url: str = "") -> None:
         self.ws_url = ws_url
@@ -199,6 +208,10 @@ class HAClient:
         await self._ws.send_json({"id": mid, "type": msg_type, **kwargs})
         return await asyncio.wait_for(fut, timeout=60)
 
+    async def command(self, msg_type: str, **kwargs: Any) -> Any:
+        """Send one WebSocket command (`config/entity_registry/list`, say) and return its result."""
+        return await self._send(msg_type, **kwargs)
+
     async def call_service(
         self,
         domain: str,
@@ -208,6 +221,8 @@ class HAClient:
         data: dict | None = None,
         return_response: bool = False,
     ) -> Any:
+        """Call a service. Returns Home Assistant's answer: `{"context": {"id", ...}}`, with `"response"` when
+        `return_response` is asked for. `context_id` reads the call's context id from it."""
         payload: dict[str, Any] = {"domain": domain, "service": service}
         if target:
             payload["target"] = target

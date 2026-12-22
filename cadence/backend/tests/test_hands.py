@@ -1,0 +1,469 @@
+"""Where a change to the lights came from: `HandWatch` alone on a fake clock, then fed by the engine."""
+
+from __future__ import annotations
+
+import asyncio
+from datetime import datetime
+from itertools import count
+from zoneinfo import ZoneInfo
+
+from cadence.engine.engine import KIND_SCENE
+from cadence.engine.hands import AROUND_S, BEFORE_S, BLIND_S, KEEP_S, HandChange, HandWatch
+from cadence.models import CadenceScene, SceneLink, TimeWindow, WeeklySchedule
+
+TZ = ZoneInfo("America/Vancouver")
+
+HALL, PORCH, DESK = "light.hall_pots", "light.porch_pendant", "light.desk_lamp"
+ALL_OFF = "scene.all_off"  # a Lutron keypad scene
+NAMES = {HALL: "Hall Pots", PORCH: "Porch Pendant", DESK: "Desk Lamp", ALL_OFF: "All Off"}
+LUTRON = {HALL, PORCH, ALL_OFF}
+AREAS = {"hall": {HALL, PORCH}}
+USERS = {"u-sam": "Sam"}
+_ids = count(1)
+
+
+class Clock:
+    def __init__(self, t: float = 1000.0) -> None:
+        self.t = t
+
+    def __call__(self) -> float:
+        return self.t
+
+
+def ctx(cid: str | None = None, *, user: str | None = None, parent: str | None = None) -> dict:
+    return {"id": cid or f"fresh{next(_ids)}", "user_id": user, "parent_id": parent}
+
+
+def call(domain: str, service: str, cid: str, *, user: str | None = None, parent: str | None = None, **service_data) -> dict:
+    """A `call_service` event as Home Assistant fires it: the call's target merged into its data."""
+    return {
+        "event_type": "call_service",
+        "data": {"domain": domain, "service": service, "service_data": service_data},
+        "context": ctx(cid, user=user, parent=parent),
+    }
+
+
+def started(kind: str, name: str, cid: str, *, parent: str | None = None) -> dict:
+    etype = "automation_triggered" if kind == "automation" else "script_started"
+    return {"event_type": etype, "data": {"name": name, "entity_id": f"{kind}.{name.lower().replace(' ', '_')}"}, "context": ctx(cid, parent=parent)}
+
+
+def st(state: str, cid: str | None = None, brightness: int | None = None) -> dict:
+    attrs = {"brightness": brightness} if brightness is not None else {}
+    return {"state": state, "attributes": attrs, "context": ctx(cid)}
+
+
+def expand(target: dict) -> set[str]:
+    out: set[str] = set()
+    for key, found in (("entity_id", lambda v: {v}), ("area_id", lambda v: AREAS.get(v, set()))):
+        val = target.get(key) or []
+        for v in [val] if isinstance(val, str) else val:
+            out |= found(v)
+    return out
+
+
+def watch() -> tuple[HandWatch, Clock]:
+    clock = Clock(1000.0)
+    w = HandWatch(clock)
+    w.connected()
+    clock.t = 1100.0  # long past the blind time
+    return w, clock
+
+
+def judge(w: HandWatch, lights, at: float, *, pressed: str | None = None, lutron=LUTRON) -> HandChange:
+    return w.judge(lights, at, pressed=pressed, lutron=lambda e: e in lutron, expand=expand, user_name=USERS.get)
+
+
+def change(w: HandWatch, clock: Clock, at: float, eid: str, old: str, new: str, cid: str | None = None, **kw) -> None:
+    clock.t = at
+    w.note_state(eid, st(old), st(new, cid, **kw))
+
+
+# ---------------------------------------------------------------------------------------------- the watch alone
+def test_a_wall_control():
+    w, clock = watch()
+    change(w, clock, 1100.0, HALL, "on", "off")
+    change(w, clock, 1100.4, PORCH, "on", "off")
+    got = judge(w, [HALL, PORCH, DESK], 1101.0)
+    assert got.source == "wall" and got.known and got.by is None and not got.through_ha
+    assert got.lights == [(HALL, "off"), (PORCH, "off")]
+    assert got.scene is None
+
+
+def test_a_light_switched_from_a_dashboard():
+    w, clock = watch()
+    clock.t = 1100.0
+    w.note_call(call("light", "turn_off", "c1", user="u-sam", entity_id=DESK))  # names another light: the context tells
+    change(w, clock, 1100.2, HALL, "on", "off", "c1")
+    got = judge(w, [HALL, PORCH], 1100.5)
+    assert (got.source, got.by, got.known) == ("user", "Sam", True)
+    assert got.lights == [(HALL, "off")]
+    assert got.through_ha
+    # A user Home Assistant does not name: through Home Assistant all the same.
+    w, clock = watch()
+    w.note_call(call("light", "turn_on", "c2", user="u-unknown", entity_id=HALL))
+    change(w, clock, 1100.3, HALL, "on", "on", "c2", brightness=40)
+    got = judge(w, [HALL], 1100.5)
+    assert (got.source, got.by, got.known) == ("home_assistant", None, True)
+    assert got.lights == [(HALL, "changed")]
+
+
+def test_a_scene_pressed_through_home_assistant():
+    w, clock = watch()
+    w.note_call(call("scene", "turn_on", "c3", user="u-sam", entity_id=ALL_OFF))
+    change(w, clock, 1100.8, HALL, "on", "off")  # changed on the Lutron side: no call's context on the lights
+    change(w, clock, 1100.9, PORCH, "on", "off")
+    got = judge(w, [HALL, PORCH], 1101.0)
+    assert (got.source, got.by) == ("user", "Sam")
+    assert got.lights == [(HALL, "off"), (PORCH, "off")]
+    # The same press of a scene that is not the Lutron system's does not reach these lights: a wall control.
+    w, clock = watch()
+    w.note_call(call("scene", "turn_on", "c4", user="u-sam", entity_id=ALL_OFF))
+    change(w, clock, 1100.8, HALL, "on", "off")
+    assert judge(w, [HALL], 1101.0, lutron=set()).source == "wall"
+    # A call in a domain that does not reach lights (a notification naming a Lutron light) is not a cause.
+    w, clock = watch()
+    w.note_call(call("notify", "send", "c5", user="u-sam", entity_id=HALL))
+    change(w, clock, 1100.8, HALL, "on", "off")
+    assert judge(w, [HALL], 1101.0).source == "wall"
+    # A call with no target at all reaches nothing.
+    w, clock = watch()
+    w.note_call(call("scene", "turn_on", "c6", user="u-sam"))
+    change(w, clock, 1100.8, HALL, "on", "off")
+    assert judge(w, [HALL], 1101.0).source == "wall"
+
+
+def test_an_area_call():
+    w, clock = watch()
+    w.note_call(call("light", "turn_on", "c7", area_id=["hall"]))
+    change(w, clock, 1100.5, PORCH, "off", "on")  # its own context is a fresh one
+    got = judge(w, [PORCH], 1101.0, lutron=set())
+    assert (got.source, got.by, got.known) == ("home_assistant", None, True)
+    assert got.lights == [(PORCH, "on")]
+    # An area that does not hold the light, and nothing of the Lutron system: a wall control.
+    w, clock = watch()
+    w.note_call(call("light", "turn_on", "c8", area_id="kitchen"))
+    change(w, clock, 1100.5, PORCH, "off", "on")
+    assert judge(w, [PORCH], 1101.0, lutron=set()).source == "wall"
+
+
+def test_an_automation_is_named():
+    w, clock = watch()
+    clock.t = 1099.0
+    w.note_started(started("automation", "Evening Routine", "a1"))
+    clock.t = 1100.0
+    w.note_call(call("light", "turn_on", "a1", entity_id=PORCH))
+    change(w, clock, 1100.3, PORCH, "off", "on", "a1")
+    got = judge(w, [PORCH], 1100.5)
+    assert (got.source, got.by) == ("automation", "Evening Routine")
+    # By the parent of the call's context: a script that calls the light.
+    w, clock = watch()
+    clock.t = 1099.0
+    w.note_started(started("script", "Kiosk", "s1"))
+    clock.t = 1100.0
+    w.note_call(call("homeassistant", "turn_off", "s2", parent="s1", entity_id=[PORCH, HALL]))
+    change(w, clock, 1100.3, HALL, "on", "off")
+    got = judge(w, [HALL], 1100.5)
+    assert (got.source, got.by) == ("script", "Kiosk")
+
+
+def test_cadences_own_look_is_not_a_cause():
+    w, clock = watch()
+    w.note_call(call("scene", "turn_on", "k1", entity_id=ALL_OFF))
+    w.note_own("k1", False)
+    change(w, clock, 1100.5, HALL, "on", "off", "k1")
+    got = judge(w, [HALL], 1101.0)
+    assert got.source == "wall" and got.known
+
+
+def test_a_deliberate_cadence_call_is_through_home_assistant():
+    w, clock = watch()
+    w.note_call(call("scene", "turn_on", "k2", user="u-sam", entity_id=ALL_OFF))  # Cadence's user: not a person's
+    w.note_own("k2", True)
+    w.note_own(None, True)  # a call Home Assistant answered without a context: nothing to note
+    change(w, clock, 1100.5, HALL, "on", "off")
+    got = judge(w, [HALL], 1101.0)
+    assert (got.source, got.by, got.known) == ("home_assistant", "Cadence", True)
+    assert got.words(NAMES.__getitem__) == "Hall Pots switched off from the Cadence app"
+
+
+def test_an_old_call_is_not_the_cause():
+    w, clock = watch()
+    clock.t = 1100.0 - BEFORE_S - 1  # 6 seconds before the change
+    w.note_call(call("light", "turn_off", "c9", user="u-sam", entity_id=HALL))
+    change(w, clock, 1100.0, HALL, "on", "off")
+    assert judge(w, [HALL], 1100.0).source == "wall"
+    w, clock = watch()
+    clock.t = 1100.0 - BEFORE_S  # 5 seconds before: still the cause
+    w.note_call(call("light", "turn_off", "c10", user="u-sam", entity_id=HALL))
+    change(w, clock, 1100.0, HALL, "on", "off")
+    assert judge(w, [HALL], 1100.0).source == "user"
+    # A call after the change is not its cause either.
+    w, clock = watch()
+    change(w, clock, 1100.0, HALL, "on", "off")
+    clock.t = 1100.5
+    w.note_call(call("light", "turn_off", "c11", user="u-sam", entity_id=HALL))
+    assert judge(w, [HALL], 1100.2).source == "wall"
+    # A light that changed outside the few seconds around the change is not part of it.
+    w, clock = watch()
+    change(w, clock, 1100.0 - AROUND_S - 1, HALL, "on", "off")
+    change(w, clock, 1100.0, PORCH, "on", "off")
+    assert judge(w, [HALL, PORCH], 1100.0).lights == [(PORCH, "off")]
+
+
+def test_unknown_is_through_home_assistant():
+    unknown = ("home_assistant", False, [], None)
+
+    def said(got: HandChange) -> tuple:
+        return (got.source, got.known, got.lights, got.by)
+
+    # Just connected: Cadence cannot have seen the calls before.
+    clock = Clock(1000.0)
+    w = HandWatch(clock)
+    w.connected()
+    change(w, clock, 1000.0 + BLIND_S - 1, HALL, "on", "off")
+    got = judge(w, [HALL], clock.t)
+    assert said(got) == unknown and got.through_ha
+    assert got.words(NAMES.__getitem__) == "The lights were changed by hand"
+    # The look's lights are not known.
+    w, clock = watch()
+    change(w, clock, 1100.0, HALL, "on", "off")
+    assert said(judge(w, None, 1100.5)) == unknown
+    assert said(judge(w, [], 1100.5)) == unknown
+    # Nothing changed that Cadence can see, and nothing pressed.
+    w, clock = watch()
+    assert said(judge(w, [HALL, PORCH], 1100.5)) == unknown
+    # Another scene pressed, nothing changed: a wall keypad.
+    got = judge(w, [HALL], 1100.5, pressed=ALL_OFF)
+    assert (got.source, got.known, got.scene, got.lights) == ("wall", True, ALL_OFF, [])
+    assert got.words(NAMES.__getitem__) == "The scene All Off was pressed at a wall keypad"
+    # The same pressed through Home Assistant, the look's lights not known.
+    w.note_call(call("scene", "turn_on", "c12", user="u-sam", entity_id=ALL_OFF))
+    got = judge(w, None, 1100.5, pressed=ALL_OFF)
+    assert (got.source, got.by, got.scene) == ("user", "Sam", ALL_OFF)
+    assert got.words(NAMES.__getitem__) == "The scene All Off was pressed by Sam from Home Assistant"
+
+
+def test_several_candidates_the_latest():
+    w, clock = watch()
+    clock.t = 1097.0
+    w.note_call(call("light", "turn_off", "c13", user="u-sam", entity_id=HALL))
+    clock.t = 1098.0
+    w.note_started(started("automation", "Evening Routine", "a2"))
+    clock.t = 1099.0
+    w.note_call(call("light", "turn_off", "a2", entity_id=PORCH))
+    change(w, clock, 1099.5, HALL, "on", "off")
+    change(w, clock, 1099.6, PORCH, "on", "off")
+    got = judge(w, [HALL, PORCH], 1100.0)
+    assert (got.source, got.by) == ("automation", "Evening Routine")
+    # The other way round: the person's call is the later one.
+    w, clock = watch()
+    clock.t = 1097.0
+    w.note_started(started("automation", "Evening Routine", "a3"))
+    w.note_call(call("light", "turn_off", "a3", entity_id=PORCH))
+    clock.t = 1099.0
+    w.note_call(call("light", "turn_off", "c14", user="u-sam", entity_id=HALL))
+    change(w, clock, 1099.5, HALL, "on", "off")
+    assert (judge(w, [HALL, PORCH], 1100.0).source, judge(w, [HALL, PORCH], 1100.0).by) == ("user", "Sam")
+
+
+def test_words():
+    name = NAMES.__getitem__
+    more = {f"light.l{i}": f"Light {i}" for i in range(1, 7)}
+
+    def said(lights, source="wall", by=None, scene=None, known=True, names=name) -> str:
+        return HandChange(lights=lights, scene=scene, source=source, by=by, known=known).words(names)
+
+    two_off = [(HALL, "off"), (PORCH, "off")]
+    assert said(two_off) == "Hall Pots and Porch Pendant switched off at a wall control"
+    assert said([(HALL, "changed")], "user", "Sam") == "Hall Pots changed by Sam from Home Assistant"
+    assert said([(PORCH, "on")], "automation", "Evening Routine") == "Porch Pendant switched on by the automation Evening Routine"
+    assert said([(PORCH, "on")], "script", "Kiosk") == "Porch Pendant switched on by the script Kiosk"
+    assert said(two_off, "home_assistant") == "Hall Pots and Porch Pendant switched off from Home Assistant"
+    assert said(two_off, "home_assistant", "Cadence") == "Hall Pots and Porch Pendant switched off from the Cadence app"
+    assert said([], scene=ALL_OFF) == "The scene All Off was pressed at a wall keypad"
+    assert said([], "user", "Sam", scene=ALL_OFF) == "The scene All Off was pressed by Sam from Home Assistant"
+    assert said([], "automation", "Evening Routine", scene=ALL_OFF) == "The scene All Off was pressed by the automation Evening Routine"
+    assert said([], "home_assistant", scene=ALL_OFF) == "The scene All Off was pressed from Home Assistant"
+    assert said([], "home_assistant", known=False) == "The lights were changed by hand"
+    # Lights win over the scene; mixed changes are "changed".
+    assert said([(HALL, "off"), (DESK, "on")], scene=ALL_OFF) == "Hall Pots and Desk Lamp changed at a wall control"
+    three = [(HALL, "on"), (PORCH, "on"), (DESK, "on")]
+    assert said(three) == "Hall Pots, Porch Pendant and Desk Lamp switched on at a wall control"
+    six = [(e, "off") for e in more]
+    assert said(six, names=more.__getitem__) == "Light 1, Light 2 and 4 more switched off at a wall control"
+    four = [(e, "off") for e in list(more)[:4]]
+    assert said(four, names=more.__getitem__) == "Light 1, Light 2 and 2 more switched off at a wall control"
+    # A name missing: the source still reads.
+    assert said([(HALL, "off")], "automation") == "Hall Pots switched off by an automation"
+    assert said([(HALL, "off")], "script") == "Hall Pots switched off by a script"
+    # Only a wall control is not through Home Assistant.
+    assert not HandChange([], None, "wall", None, True).through_ha
+    assert all(HandChange([], None, s, None, True).through_ha for s in ("user", "automation", "script", "home_assistant"))
+
+
+def test_old_entries_are_dropped():
+    w, clock = watch()
+    for i in range(50):
+        clock.t = 1100.0 + i * 0.01
+        w.note_call(call("light", "turn_off", f"old{i}", user="u-sam", entity_id=HALL))
+        w.note_own(f"own{i}", False)
+        w.note_started(started("script", "Kiosk", f"s-old{i}"))
+        change(w, clock, clock.t, HALL, "on", "off")
+    assert w.last_change([HALL]) is not None
+    clock.t = 1100.0 + KEEP_S + 1
+    w.note_call(call("light", "turn_on", "new", entity_id=PORCH))
+    change(w, clock, clock.t, PORCH, "off", "on")
+    assert w.last_change([HALL]) is None
+    assert w.last_change([PORCH, HALL]) == clock.t
+    assert len(w._calls) == 1 and len(w._changes) == 1 and not w._starts and not w._own
+    # A flood inside the kept time is bounded too.
+    for i in range(20000):
+        w.note_call(call("media_player", "volume_set", f"f{i}", entity_id="media_player.x"))
+        w.note_own(f"fo{i}", False)
+    assert len(w._calls) <= 5000 and len(w._own) <= 5000
+
+
+def test_a_light_change_that_is_not_one():
+    w, clock = watch()
+    clock.t = 1100.0
+    w.note_state(HALL, st("on", brightness=100), st("on", brightness=100))  # an attribute other than the level
+    w.note_state(HALL, st("unavailable"), st("off"))  # back from being unreachable
+    w.note_state(HALL, None, st("on"))  # a new light
+    w.note_state(HALL, st("off", brightness=None), st("off"))
+    assert w.last_change([HALL]) is None
+    assert judge(w, [HALL], 1100.5).known is False
+    # Off, on, off again within the moment: it was on before and is off now.
+    change(w, clock, 1100.1, HALL, "on", "off")
+    change(w, clock, 1100.2, HALL, "off", "on")
+    change(w, clock, 1100.3, HALL, "on", "off")
+    assert judge(w, [HALL], 1100.5).lights == [(HALL, "off")]
+
+
+# ---------------------------------------------------------------------------------------------- fed by the engine
+def _configure(engine) -> None:
+    s = engine.settings()
+    s.sky.lux_entity = "sensor.lux"
+    s.motion_entity = "binary_sensor.motion"
+    s.auto_source = "always"
+    s.auto_schedule = WeeklySchedule(windows={str(d): [TimeWindow(start="00:00", end="00:00")] for d in range(7)})
+    engine.save_settings(s)
+    for sid, scene, led in [
+        ("day_sunny", "scene.day_sunny", "switch.led_day_sunny"),
+        ("day_cloudy", "scene.day_cloudy", "switch.led_day_cloudy"),
+        ("evening_dark", "scene.evening", "switch.led_evening"),
+    ]:
+        sc = CadenceScene(**engine.store.get(KIND_SCENE, sid))
+        sc.ha_scenes = [SceneLink(entity_id=scene, led_entity=led)]
+        engine.store.put(KIND_SCENE, sid, sc.model_dump())
+
+
+async def _hear(fake_ha, event: dict) -> None:
+    """A bus event with its context, as Home Assistant delivers it (emit_event gives none)."""
+    for cb in getattr(fake_ha, "_events", {}).get(event["event_type"], []):
+        res = cb(event)
+        if asyncio.iscoroutine(res):
+            await res
+
+
+def _context_of(fake_ha, wanted: tuple) -> str:
+    return [cid for done, cid in fake_ha.call_contexts if done == wanted][-1]
+
+
+async def test_the_engine_feeds_the_watch(engine, fake_ha):
+    _configure(engine)
+    clock = Clock(1000.0)
+    engine.hands.clock = clock
+    engine.hands.connected()
+    clock.t = 1100.0
+    engine.now = lambda: datetime(2026, 9, 22, 9, 0, tzinfo=TZ)  # type: ignore[method-assign]
+    fake_ha.set(HALL, "on", brightness=200)
+
+    def judged() -> HandChange:
+        return engine.hands.judge(
+            [HALL], clock.t, pressed=None, lutron=engine._lutron, expand=engine._expand_target, user_name=engine._user_name
+        )
+
+    # A look applied: its call is Cadence's own, not a cause.
+    await engine.tick()
+    look = ("scene", "turn_on", {"entity_id": "scene.day_sunny"}, None)
+    assert look in fake_ha.calls
+    cid = _context_of(fake_ha, look)
+    await _hear(fake_ha, call("scene", "turn_on", cid, user="u-cadence", entity_id="scene.day_sunny"))
+    await fake_ha.fire(HALL, "off", context=ctx(cid, user="u-cadence"))
+    got = judged()
+    assert (got.source, got.lights) == ("wall", [(HALL, "off")])
+
+    # The Scenes page's Test: a deliberate call, through Home Assistant from the Cadence app.
+    clock.t = 1200.0
+    await engine.test_scene(CadenceScene(**engine.store.get(KIND_SCENE, "day_cloudy")))
+    pressed = ("scene", "turn_on", {"entity_id": "scene.day_cloudy"}, None)
+    cid = _context_of(fake_ha, pressed)
+    await _hear(fake_ha, call("scene", "turn_on", cid, user="u-cadence", entity_id="scene.day_cloudy"))
+    await fake_ha.fire(HALL, "on", context=ctx(cid, user="u-cadence"), brightness=90)
+    got = judged()
+    assert (got.source, got.by, got.lights) == ("home_assistant", "Cadence", [(HALL, "on")])
+    assert engine.exec.on_call is not None
+
+    # Someone's call heard on the bus, and a light state change, reach the watch.
+    clock.t = 1300.0
+    fake_ha.set("person.sam", "home", user_id="u-sam", friendly_name="Sam")
+    await _hear(fake_ha, call("light", "turn_off", "dash1", user="u-sam", entity_id=HALL))
+    await fake_ha.fire(HALL, "off", context=ctx("dash1", user="u-sam"))
+    assert engine.hands.last_change([HALL]) == 1300.0
+    got = judged()
+    assert (got.source, got.by) == ("user", "Sam")
+    # An automation starting reaches it too.
+    clock.t = 1400.0
+    await _hear(fake_ha, started("automation", "Evening Routine", "auto1"))
+    await _hear(fake_ha, call("light", "turn_on", "auto1", entity_id=HALL))
+    await fake_ha.fire(HALL, "on", context=ctx("auto1"), brightness=50)
+    assert (judged().source, judged().by) == ("automation", "Evening Routine")
+
+
+async def test_the_engine_reads_the_registries(engine, fake_ha):
+    fake_ha.registry_entities = [
+        {"entity_id": HALL, "platform": "lutron", "area_id": None, "device_id": "dev-hall", "labels": []},
+        {"entity_id": PORCH, "platform": "lutron_caseta", "area_id": "porch", "device_id": "dev-porch", "labels": ["outside"]},
+        {"entity_id": ALL_OFF, "platform": "lutron", "area_id": None, "device_id": None, "labels": []},
+        {"entity_id": DESK, "platform": "wiz", "area_id": None, "device_id": "dev-desk", "labels": ["outside"]},
+    ]
+    fake_ha.registry_devices = [{"id": "dev-hall", "area_id": "hall"}, {"id": "dev-porch", "area_id": "hall"}, {"id": "dev-desk", "area_id": None}]
+    fake_ha.set("person.sam", "home", user_id="u-sam", friendly_name="Sam")
+    fake_ha.set("person.nobody", "away", friendly_name="Nobody")
+    engine._on_connection(True)
+    for _ in range(5):
+        await asyncio.sleep(0)
+    assert engine._lutron(HALL) and engine._lutron(PORCH) and engine._lutron(ALL_OFF)
+    assert not engine._lutron(DESK) and not engine._lutron("light.unknown")
+    # An area holds the entities in it, and those of its devices that have no area of their own.
+    assert engine._expand_target({"area_id": "hall"}) == {HALL}
+    assert engine._expand_target({"area_id": ["porch"], "entity_id": "light.other"}) == {PORCH, "light.other"}
+    assert engine._expand_target({"device_id": "dev-desk"}) == {DESK}
+    assert engine._expand_target({"label_id": "outside"}) == {PORCH, DESK}
+    assert engine._expand_target({}) == set()
+    assert engine._user_name("u-sam") == "Sam"
+    assert engine._user_name("u-other") is None
+
+
+async def test_registries_that_cannot_be_read(engine, fake_ha):
+    async def refused(msg_type, **kwargs):
+        raise RuntimeError("unauthorized")
+
+    fake_ha.command = refused
+    for _ in range(2):
+        engine._on_connection(True)
+        for _ in range(5):
+            await asyncio.sleep(0)
+    assert not engine._lutron(HALL)
+    assert engine._expand_target({"entity_id": [HALL], "area_id": "hall"}) == {HALL}
+    said = [e for e in engine.events if e.get("type") == "log" and "lists of devices" in e["entry"]["message"]]
+    assert len(said) == 1
+    # Read again at the next connection, where it works.
+    del fake_ha.command
+    fake_ha.registry_entities = [{"entity_id": HALL, "platform": "lutron", "area_id": "hall", "device_id": None, "labels": []}]
+    engine._on_connection(True)
+    for _ in range(5):
+        await asyncio.sleep(0)
+    assert engine._lutron(HALL)
+    assert engine._expand_target({"area_id": "hall"}) == {HALL}

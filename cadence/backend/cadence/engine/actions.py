@@ -4,14 +4,15 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import contextvars
 import logging
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from functools import partial
 from typing import Any
 
-from ..ha.client import HAClient
+from ..ha.client import HAClient, context_id
 from ..models import CadenceScene, HAAction, MusicAction
 from ..store import Store
 
@@ -27,6 +28,12 @@ LUTRON_FADE_FINISHED = f"{LUTRON_FADE}_finished"
 LUTRON_FADE_RELEASED = f"{LUTRON_FADE}_released"
 MIN_LUTRON_FADE_S = 60.0  # anything shorter is left to the keypad button's own programmed fade
 LAND_MARGIN_S = 3.0
+
+# Hears each call Home Assistant took: (the context id it answered, whether someone's press in the app sent it).
+CallHeard = Callable[["str | None", bool], Any]
+# Set inside `Executor.deliberate()`. A context variable, so a tick running meanwhile in another task is not marked,
+# and tasks started under it (a Lutron fade's landing, say) are.
+_deliberate: contextvars.ContextVar[bool] = contextvars.ContextVar("cadence_deliberate", default=False)
 
 
 @dataclass
@@ -52,8 +59,30 @@ class Executor:
         self.lutron_fades: dict[str, LutronFade] = {}  # integration job id -> fade
         self._no_fade_noted: set[str] = set()
         self._tasks: set[asyncio.Task] = set()
+        # Told of every call Home Assistant took, with its context id, so the hand watch knows Cadence's own calls.
+        self.on_call: CallHeard | None = None
 
     # ------------------------------------------------------------------ plumbing
+    @staticmethod
+    @contextlib.contextmanager
+    def deliberate() -> Iterator[None]:
+        """Calls made inside are someone's press in the app (the Scenes page's Test), not a look Cadence applies."""
+        token = _deliberate.set(True)
+        try:
+            yield
+        finally:
+            _deliberate.reset(token)
+
+    async def _ha_call(self, domain: str, service: str, **kwargs: Any) -> Any:
+        """Call Home Assistant, and tell `on_call` the context id of a call it took."""
+        res = await self.ha.call_service(domain, service, **kwargs)
+        if self.on_call is not None:
+            try:
+                self.on_call(context_id(res), _deliberate.get())
+            except Exception:  # noqa: BLE001 — the call went out; noting it must not turn that into a failure
+                log.exception("could not note a call's context")
+        return res
+
     def _log(self, level: str, message: str, detail: dict | None = None) -> None:
         entry = self.store.log(level, "action", message, detail)
         self.emit({"type": "log", "entry": entry})
@@ -68,7 +97,7 @@ class Executor:
             self._log("info", f"DRY RUN — would call {desc}", {"domain": domain, "service": service, "target": target, "data": data})
             return None
         try:
-            await self.ha.call_service(domain, service, target=target, data=data)
+            await self._ha_call(domain, service, target=target, data=data)
             self._log("info", f"called {desc}", {"domain": domain, "service": service, "target": target, "data": data})
             return None
         except Exception as exc:  # noqa: BLE001
@@ -105,7 +134,7 @@ class Executor:
         it is not a Lutron keypad scene, the integration is not installed, or there is nothing to fade.
         With `land=False` the caller fires the scene itself once the fade time is up."""
         try:
-            res = await self.ha.call_service(LUTRON_FADE, "get_scene", data={"scene": entity_id}, return_response=True)
+            res = await self._ha_call(LUTRON_FADE, "get_scene", data={"scene": entity_id}, return_response=True)
         except Exception as exc:  # noqa: BLE001
             if entity_id not in self._no_fade_noted:
                 self._no_fade_noted.add(entity_id)
@@ -119,7 +148,7 @@ class Executor:
         if self.is_dry_run():
             return await self.call(LUTRON_FADE, "fade_to_scene", None, data)
         try:
-            res = await self.ha.call_service(LUTRON_FADE, "fade_to_scene", data=data, return_response=True)
+            res = await self._ha_call(LUTRON_FADE, "fade_to_scene", data=data, return_response=True)
         except Exception as exc:  # noqa: BLE001
             self._log("error", f"failed {LUTRON_FADE}.fade_to_scene {data}: {exc}; firing the scene directly", {"data": data, "error": str(exc)})
             return False
@@ -189,7 +218,7 @@ class Executor:
     async def lutron_scene_lights(self, entity_id: str) -> list[str]:
         """The lights and switches a Lutron keypad scene sets. Empty when it is not one or the integration is missing."""
         try:
-            res = await self.ha.call_service(LUTRON_FADE, "get_scene", data={"scene": entity_id}, return_response=True)
+            res = await self._ha_call(LUTRON_FADE, "get_scene", data={"scene": entity_id}, return_response=True)
         except Exception:  # noqa: BLE001
             return []
         loads = ((res or {}).get("response") or {}).get("loads") or []
@@ -321,7 +350,7 @@ class Executor:
                     log.debug("DRY RUN fade %s -> %.3f", entity_id, level)
                 else:
                     with contextlib.suppress(Exception):
-                        await self.ha.call_service(
+                        await self._ha_call(
                             "media_player", "volume_set", target={"entity_id": entity_id}, data={"volume_level": round(level, 3)}
                         )
             self._log("info", f"fade complete {entity_id} at {to_vol:.2f}", {"entity_id": entity_id})

@@ -8,7 +8,7 @@ import json
 import pytest
 from aiohttp import web
 
-from cadence.ha.client import HAClient, HAError
+from cadence.ha.client import HAClient, HAError, context_id
 
 
 async def _fake_ha(app_calls: list) -> web.Application:
@@ -232,3 +232,21 @@ async def test_rest_calls_and_their_refusals(rest_server):
     finally:
         await client.stop()
         await bad.stop()
+
+
+async def test_a_call_answers_its_context_and_a_command_is_sent_once(fake_server):
+    """A service call's answer carries the id of the context Home Assistant gave it (how Cadence knows its own calls
+    when it hears them on the bus); `command` sends any other WebSocket command and gives its result."""
+    app, port, _ = fake_server
+    client = HAClient(f"ws://127.0.0.1:{port}/api/websocket", "secret")
+    client.start()
+    try:
+        await asyncio.wait_for(client.connected.wait(), 5)
+        res = await client.call_service("scene", "turn_on", target={"entity_id": "scene.x"})
+        assert context_id(res) == "ctx"
+        assert context_id(None) is None and context_id({}) is None and context_id({"context": "odd"}) is None
+        assert await client.command("get_config") == {"time_zone": "America/Vancouver", "latitude": 49.4, "longitude": -123.4}
+        with pytest.raises(HAError, match="unknown_command"):
+            await client.command("config/entity_registry/list")
+    finally:
+        await client.stop()

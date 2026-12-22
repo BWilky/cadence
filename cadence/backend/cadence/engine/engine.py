@@ -56,6 +56,7 @@ from ..store import Store
 from ..storylines import KIND_STORYLINE, MAIN, StorylineStore, scoped, storyline_ids
 from .actions import LAND_MARGIN_S, LUTRON_FADE, LUTRON_FADE_FINISHED, LUTRON_FADE_RELEASED, MIN_LUTRON_FADE_S, Executor
 from .ha_scenes import HASceneSync, was_activated
+from .hands import HAND_EVENTS, TARGET_KEYS, HandWatch
 from .journal import REPEAT_SECONDS, Journal
 from .lamp_runner import LampRunner
 from .lamps import LampCaps, LampTarget, caps_of, diff, grab, read_level, resolve
@@ -148,6 +149,16 @@ class Engine:
             migrate_settings(store)
             music_notes = migrate_music(store)  # music saved inside looks moves to the chapters; told to Activity below
         self.exec = Executor(ha, store, self.is_dry_run, emit)
+        # The last seconds of what Home Assistant did, to tell a wall control from a change made through it. Told of
+        # every call the executor makes, by the context id Home Assistant answers.
+        self.hands = HandWatch()
+        self.exec.on_call = self.hands.note_own
+        # Home Assistant's entity and device lists, read at each connection for the hand watch: entity id -> its
+        # platform, area, device and labels; device id -> its area. None until read, and when they cannot be.
+        self._registry: dict[str, dict] | None = None
+        self._devices: dict[str, str | None] = {}
+        self._registry_failed = False  # said in Activity, once until a read works
+        self._registry_tasks: set[asyncio.Task] = set()
         # The lamps of the look: bursts, checks and lamps changed by hand. Every change to what it keeps is saved.
         # What it sends is logged as the executor's actions are.
         self.lamps = LampRunner(
@@ -251,6 +262,9 @@ class Engine:
         self.ha.on_event(COMMAND_EVENT, self._on_command)
         self.ha.on_event(LUTRON_FADE_FINISHED, lambda ev: self.exec.lutron_finished(ev.get("data") or {}))
         self.ha.on_event(LUTRON_FADE_RELEASED, self._on_lutron_released)
+        self.ha.on_event(HAND_EVENTS[0], self.hands.note_call)  # call_service
+        for started in HAND_EVENTS[1:]:  # automation_triggered, script_started
+            self.ha.on_event(started, self.hands.note_started)
         for note in music_notes:  # the upgrade that moved music from the looks to the chapters, said once
             self._log("info", "music", note)
 
@@ -724,6 +738,8 @@ class Engine:
         self.publisher.reset()  # state-only entities vanish when Home Assistant restarts: post them again
         self.exec.forget_lutron_fades()
         if up:
+            self.hands.connected()  # what Home Assistant did while Cadence was away is not known
+            self._load_registries_soon()
             try:
                 self.lamps.resume()  # a lamp fade saved before a restart, or under way across a reconnect, carries on
             except Exception:  # noqa: BLE001 — the lamps must never stop the engine from starting
@@ -759,7 +775,75 @@ class Engine:
             self._log("warning", "system", "Lost connection to Home Assistant")
         self.wake()
 
+    # ------------------------------------------------------------------ where a change came from
+    def _load_registries_soon(self) -> None:
+        """Read Home Assistant's entity and device lists in the background (never inside a listener). Returns at once;
+        with no event loop running it does nothing, and the next connection reads them."""
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        task = asyncio.create_task(self._load_registries())
+        self._registry_tasks.add(task)
+        task.add_done_callback(self._registry_tasks.discard)
+
+    async def _load_registries(self) -> None:
+        try:
+            entities = await self.ha.command("config/entity_registry/list")
+            devices = await self.ha.command("config/device_registry/list")
+            registry = {e["entity_id"]: e for e in entities or [] if isinstance(e, dict) and e.get("entity_id")}
+            areas = {d["id"]: d.get("area_id") for d in devices or [] if isinstance(d, dict) and d.get("id")}
+        except Exception as exc:  # noqa: BLE001 — without them a change is judged on the entities a call names
+            log.debug("the registries could not be read", exc_info=True)
+            self._registry, self._devices = None, {}
+            if not self._registry_failed and self.primary:  # the site's lists: said once, by the primary engine
+                why = str(exc) or type(exc).__name__
+                self._log(
+                    "warning",
+                    "system",
+                    f"Home Assistant's lists of devices and areas could not be read ({why}): a change made through Home Assistant "
+                    "to a whole area, or a keypad scene pressed from a tablet, may be taken for one made at a wall control",
+                    {"error": why},
+                )
+            self._registry_failed = True
+            return
+        self._registry, self._devices, self._registry_failed = registry, areas, False
+
+    def _lutron(self, entity_id: str) -> bool:
+        """Whether an entity is the Lutron system's (its integration's name has "lutron" in it)."""
+        entry = (self._registry or {}).get(entity_id)
+        return bool(entry) and "lutron" in str(entry.get("platform") or "").lower()
+
+    def _expand_target(self, target: dict) -> set[str]:
+        """The entities a call's target reaches: those it names, and those of the areas, devices and labels it names. An
+        entity is in an area when it is set there, or when it has no area of its own and its device is there."""
+        named = {key: {v for v in ([val] if isinstance(val, str) else val or []) if isinstance(v, str)} for key, val in target.items()}
+        out = set(named.get("entity_id", set()))
+        areas, devices, labels = (named.get(k, set()) for k in TARGET_KEYS[1:])
+        if not self._registry or not (areas or devices or labels):
+            return out
+        for eid, entry in self._registry.items():
+            device = entry.get("device_id")
+            area = entry.get("area_id") or self._devices.get(device or "")
+            if (area and area in areas) or (device and device in devices) or labels & set(entry.get("labels") or []):
+                out.add(eid)
+        return out
+
+    def _user_name(self, user_id: str) -> str | None:
+        """The name of the person Home Assistant links to a user, if there is one."""
+        for eid, state in self.ha.states.items():
+            if eid.startswith("person."):
+                attrs = state.get("attributes") or {}
+                if attrs.get("user_id") == user_id:
+                    return attrs.get("friendly_name") or eid.split(".", 1)[1]
+        return None
+
     async def _on_state(self, entity_id: str, old: dict | None, new: dict | None) -> None:
+        if entity_id.startswith("light."):
+            try:
+                self.hands.note_state(entity_id, old, new)
+            except Exception:  # noqa: BLE001 — the watch must never stop the rest of a state change
+                log.warning("a light's change could not be noted: %s", entity_id, exc_info=True)
         try:
             if entity_id.startswith("light.") and entity_id in self.lamps.watched():  # the prefix first: this runs on every change
                 if self.lamps.on_state(entity_id, old, new) == "by_hand":
@@ -3381,7 +3465,8 @@ class Engine:
             self.lamps.try_now(self._lamp_targets([scene]))
         except Exception as exc:  # noqa: BLE001 — the lamps must never stop the rest of the test
             self._lamps_broke(exc)
-        leds = await self.exec.apply_scene(scene)
+        with self.exec.deliberate():  # someone's press: a change it makes is theirs, not a look Cadence applied
+            leds = await self.exec.apply_scene(scene)
         until = time.time() + self.settings().override_grace_seconds
         for led in leds:
             if not self.ha.is_on(led):

@@ -40,6 +40,14 @@ class FakeHA:
         self.rest_refused: int | None = None  # the HTTP status every REST call is refused with; None = answered
         self.scene_configs: dict[str, dict] = {}  # REST path -> the scene configuration posted there
         self._job_ids = 0
+        # Every call gets a context of its own, as in Home Assistant: its id is in the answer, and on the states of the
+        # lamps that obey it. call_contexts: (the call as in `calls`, or in `queries`, its context id), in order.
+        self.call_contexts: list[tuple[tuple, str]] = []
+        self._context_ids = 0
+        # Home Assistant's entity and device registries, as `command` answers them (empty: nothing registered).
+        self.registry_entities: list[dict] = []  # {entity_id, platform, area_id, device_id, labels}
+        self.registry_devices: list[dict] = []  # {id, area_id}
+        self.commands: list[str] = []  # the WebSocket commands sent with `command`
         self._listeners = []
         self._conn = []
 
@@ -74,7 +82,26 @@ class FakeHA:
             raise HAError(f"{method} {path}: HTTP 400 Resource not found", status=400)
         return {"result": "ok"}
 
+    def context(self, user_id=None, parent_id=None) -> dict:
+        """A new context, as Home Assistant gives each call and each change no call made."""
+        self._context_ids += 1
+        return {"id": f"ctx{self._context_ids}", "parent_id": parent_id, "user_id": user_id}
+
+    async def command(self, msg_type, **kwargs):
+        """A one-shot WebSocket command: the entity and device registries."""
+        self.commands.append(msg_type)
+        if msg_type == "config/entity_registry/list":
+            return copy.deepcopy(self.registry_entities)
+        if msg_type == "config/device_registry/list":
+            return copy.deepcopy(self.registry_devices)
+        raise HAError(f"unknown_command: {msg_type}")
+
     async def call_service(self, domain, service, *, target=None, data=None, return_response=False):
+        """Answers as Home Assistant does, with the call's context (`{"context": {"id": ...}}`), and keeps the id."""
+        res = await self._call_service(domain, service, target, data, return_response)
+        return {**res, "context": {"id": self.call_contexts[-1][1], "parent_id": None, "user_id": None}}
+
+    async def _call_service(self, domain, service, target, data, return_response):
         refusal = self.failing.get((domain, service))
         if callable(refusal):
             refusal = refusal(target, data)
@@ -82,6 +109,8 @@ class FakeHA:
                 refusal = await refusal
         if refusal:
             raise RuntimeError(refusal)
+        ctx = self.context()
+        self.call_contexts.append(((domain, service, target, data), ctx["id"]))
         if domain == "lutron_scene_fade":
             scene = (data or {}).get("scene")
             if service in ("get_scene", "fade_to_scene") and scene not in self.lutron_scenes:
@@ -100,7 +129,7 @@ class FakeHA:
             return {"response": {}} if return_response else {}
         self.calls.append((domain, service, target, data))
         if domain == "light" and service in ("turn_on", "turn_off"):
-            await self._obey(service, target, data)
+            await self._obey(service, target, data, ctx)
         if return_response:
             if domain == "calendar" and service == "get_events":
                 lo, hi = data["start_date_time"][:10], data["end_date_time"][:10]
@@ -117,7 +146,7 @@ class FakeHA:
         self.lamps[eid] = {"supported_color_modes": list(modes), "min_color_temp_kelvin": 2700, "max_color_temp_kelvin": 5000}
         return self.set(eid, state, **{**self.lamps[eid], **attrs})
 
-    async def _obey(self, service, target, data):
+    async def _obey(self, service, target, data, context=None):
         """Each targeted lamp takes the command after its own `hang` delay; returns once the slowest has."""
         ids = (target or {}).get("entity_id") or []
         ids = [ids] if isinstance(ids, str) else ids
@@ -129,7 +158,7 @@ class FakeHA:
             if eid in self.deaf or self.state(eid) in (None, "unavailable", "unknown"):
                 return
             state, attrs = self._lamp_after(eid, service, data or {})
-            await self.fire(eid, state, **attrs)
+            await self.fire(eid, state, context=context, **attrs)
 
         await asyncio.gather(*(one(e) for e in ids if e in self.lamps))
 
@@ -202,8 +231,11 @@ class FakeHA:
         self.states[eid] = new
         return old, new
 
-    async def fire(self, eid, state, **attrs):
+    async def fire(self, eid, state, context=None, **attrs):
+        """A change Home Assistant reports, carrying `context` ({id, user_id, parent_id}): a call's, or with none given
+        a fresh one, as for a change no call made (a wall control)."""
         old, new = self.set(eid, state, **attrs)
+        new["context"] = context or self.context()
         for cb in self._listeners:
             res = cb(eid, old, new)
             if asyncio.iscoroutine(res):

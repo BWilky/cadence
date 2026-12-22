@@ -409,6 +409,33 @@ Cadence learns that a look has landed, and that someone has pressed a keypad, fr
 
 Lamps have their own version of this: a lamp whose state stops matching what Cadence sent is marked *by hand* and left alone until the next look (section 10).
 
+**Where a change came from** (`engine/hands.py`; nothing acts on it yet). `Engine.hands` is a `HandWatch`: it keeps the last `KEEP_S` (30) seconds of what Home Assistant did, and judges a change. It is pure: no Home Assistant, store or engine, and its time is the clock it is given. The engine feeds it:
+
+- `note_call`: every `call_service` event on the bus (domain, service, the target keys the call named, its context).
+- `note_started`: `automation_triggered` and `script_started` (the name, the context id).
+- `note_state`: every `light.*` change (on, off, or the level while on; not to or from unreachable), with the context on the new state.
+- `note_own`: every call the executor makes that Home Assistant took, with the context id it answered and whether it was *deliberate* (section 9).
+- `connected`: every connect.
+
+Each list is cut to `KEEP_S` whenever something is noted, and to `MAX_KEPT` entries however busy Home Assistant is. All of it runs inside the WebSocket reader, so none of it waits.
+
+`judge(lights, at, pressed=…, lutron=…, expand=…, user_name=…)` answers a `HandChange`: the lights that changed (`"off"`, `"on"` or `"changed"`, in order), the scene `pressed`, the `source` (`wall`, `user`, `automation`, `script`, `home_assistant`), `by` (a name) and `known`. The engine hands it three lookups: `_lutron` (the entity's integration has "lutron" in its name), `_expand_target` (the entities a target names, and those of the areas, devices and labels it names) and `_user_name` (the `person.*` whose `user_id` it is). The first two read the entity and device registries, read in a spawned task at each connection; when they cannot be read, `_lutron` is false and `_expand_target` gives the named entities only, and Activity says so once.
+
+| Rule | |
+|---|---|
+| 1 | Less than `BLIND_S` (10 s) after a connect, or the look's lights not known and nothing pressed: not known, `home_assistant`, no lights. |
+| 2 | The lights of the change: those of `lights` that changed between `at - AROUND_S` (3 s) and `at + SETTLE_S` (2 s), from where each was before its first change to where it is after its last. |
+| 3 | A call is a candidate if it was heard in the `BEFORE_S` (5 s) up to `at`, it is not Cadence applying a look, and it reaches the change: a `light`, `scene`, `switch`, `button` or `homeassistant` call whose target reaches a changed light or anything of the Lutron system, or any call whose context a changed light carries. A call with no target reaches nothing that way. |
+| 4 | With candidates, the latest says who: a deliberate Cadence call is `home_assistant` by "Cadence"; a call with a user Home Assistant names is `user`; one whose context id or parent id an automation or script started with is `automation` or `script`, with its name; anything else is `home_assistant`. |
+| 5 | No candidate, but a light changed or a scene was pressed: `wall`. |
+| 6 | No candidate and nothing seen: as rule 1. |
+
+A Lutron light switched at a wall control changes with a context no call made. A light switched from a dashboard carries the context of that `light` call. A tablet card that presses a Lutron keypad scene through Home Assistant makes the lights change on the Lutron side, with no call's context on them: the scene call a moment before is the only sign, which is why a call to anything of the Lutron system counts. "A wall control" also covers anything else that talks to the Lutron system directly (the Lutron app, the repeater's own timeclock).
+
+Cadence's own calls are known by the context id Home Assistant answers for each (`ha.client.context_id`), not by user: Cadence talks to Home Assistant with the Supervisor's token, as every add-on does, so the user would be shared with every other add-on. The lamp runner calls Home Assistant directly and is not reported; its calls go to lamps, which are not the Lutron system's and are not a look's keypad lights.
+
+`HandChange.words(name_of)` says it plainly: "Hall Pots and Porch Pendant switched off at a wall control", "Hall Pots changed by Sam from Home Assistant", "… by the automation Evening Routine", "… by the script Kiosk", "… from Home Assistant", "… from the Cadence app"; "The scene All Off was pressed at a wall keypad" (or with the same endings); "The lights were changed by hand" when nothing is known. More than three lights read "A, B and 4 more".
+
 ### 8.10 Run only when occupied
 
 Set per template (`Template.presence`) or per detached day. `PresenceConfig` has a sensor, quiet-time bands by time of day, an off scene, a fade-off time and an optional keep-awake sensor. The state is `Engine.presence` (`PresenceRuntime`), advanced by `_presence_step`.
@@ -521,6 +548,8 @@ When the integration fires `lutron_scene_fade_finished`, `Executor._land` waits 
 
 Lutron fades are not saved. After a Home Assistant restart or a reconnect they are forgotten.
 
+Every call the executor makes goes through `_ha_call`, which tells `on_call` (the hand watch's `note_own`, 8.9) the context id Home Assistant answered. Calls made inside `Executor.deliberate()` are reported as deliberate: someone's press in the app, not a look. `Engine.test_scene` (the Scenes page's Test) is the one such press today. The mark is a context variable, so a tick running meanwhile is not marked.
+
 ## 10. Lamps
 
 Lamps are ordinary Home Assistant lights (Wi-Fi bulbs, for instance). Three modules:
@@ -569,7 +598,7 @@ Because the key is the chapter and not the look, a change of look never runs mus
 
 ## 12. Talking to Home Assistant
 
-**The client** (`ha/client.py`, `HAClient`). One WebSocket. On connect it fetches the configuration and every state, subscribes to `state_changed` and to the event types the engine registered, then sets `connected`. It keeps `states`, a live copy of every entity's state, which the rest of the code reads through `state`, `attr`, `is_on` and `numeric`. Service calls go through `call_service`. Two REST helpers exist: `set_state` (for the status entities) and `rest` (for the scene configuration API).
+**The client** (`ha/client.py`, `HAClient`). One WebSocket. On connect it fetches the configuration and every state, subscribes to `state_changed` and to the event types the engine registered, then sets `connected`. It keeps `states`, a live copy of every entity's state, which the rest of the code reads through `state`, `attr`, `is_on` and `numeric`. Service calls go through `call_service`, which answers Home Assistant's result: `{"context": {"id", …}}`, with `"response"` when one is asked for; `context_id` reads the id from it (8.9). `command` sends any other WebSocket command once and answers its result. Two REST helpers exist: `set_state` (for the status entities) and `rest` (for the scene configuration API).
 
 State listeners are awaited inline in the WebSocket reader. A listener that waits for a reply from Home Assistant would wait on the task that delivers it. That is why commands run in their own task.
 
@@ -617,7 +646,9 @@ Called directly (as the API's Away routes do) with no `storyline`, `handle_comma
 
 Only admins may fire events from a browser, so the cards call a Home Assistant script, `script.cadence_command`, that fires the event for them. The script is defined in the card repository's README, not here.
 
-Cadence also listens for `lutron_scene_fade_finished` and `lutron_scene_fade_released`.
+Cadence also listens for `lutron_scene_fade_finished` and `lutron_scene_fade_released`, and, for the hand watch (8.9), `call_service`, `automation_triggered` and `script_started` (`hands.HAND_EVENTS`): registering a listener with `on_event` is what makes the client subscribe. `call_service` carries `{domain, service, service_data}` with the call's target (`entity_id`, `area_id`, `device_id`, `label_id`, a string or a list) merged into `service_data`; the two others carry `{name, entity_id}`; all three carry `context: {id, parent_id, user_id}`.
+
+**The registries.** At each connection every engine reads `config/entity_registry/list` (`entity_id`, `platform`, `area_id`, `device_id`, `labels`) and `config/device_registry/list` (`id`, `area_id`) with `command`, in a spawned task. They are kept in memory only, for `_lutron` and `_expand_target`. If they cannot be read, the primary engine says so once in Activity, until a read works.
 
 **Mirrored lamp scenes.** `_mirror_all`, run from any engine, reconciles every storyline's lamp scenes in one pass, each storyline's scenes against its own lamp groups (`HASceneSync.reconcile` takes `(scenes, groups)` pairs). On connect only the primary engine does it, so the work is not repeated.
 
@@ -770,13 +801,13 @@ ruff check . && pytest -q
 
 `conftest.py` gives:
 
-- **`FakeHA`**, a stand-in for `HAClient`. `set(entity, state, **attrs)` writes a state; `await fire(...)` writes it and calls the engine's listener; `emit_event` delivers a bus event. Every service call is recorded in `calls`; `failing` makes a service refuse. It also fakes the Lutron Scene Fade services, the scene configuration API, calendars and lamps that obey `light.turn_on`.
+- **`FakeHA`**, a stand-in for `HAClient`. `set(entity, state, **attrs)` writes a state; `await fire(...)` writes it, with a `context` (the one given, or a fresh one as for a change no call made), and calls the engine's listener; `emit_event` delivers a bus event (with no context). Each service call gets a context of its own: its id is in the answer and kept in `call_contexts`, and lamps that obey the call carry it. `command` answers the registries from `registry_entities` and `registry_devices`. Every service call is recorded in `calls`; `failing` makes a service refuse. It also fakes the Lutron Scene Fade services, the scene configuration API, calendars and lamps that obey `light.turn_on`.
 - **`make_engine(store, fake_ha, tmp_path, connect=True)`**. Calling it again on the same store is a restart. `connect=False` is the moment before Home Assistant answers.
 - **Fixtures** `store`, `fake_ha`, `engine` (with the starter seed loaded).
 
 Time is not frozen by a library. A test sets `engine.now = lambda: when` and calls `await engine.tick()`. Code that reads `time.time()` directly (LED grace times, the motion memory, lamp fades) is not moved by that.
 
-Tests by area: `test_engine`, `test_schedule`, `test_rules`, `test_presence`, `test_away`, `test_sky*`, `test_lamps_*`, `test_lutron_fade`, `test_journal`, `test_activity`, `test_publish`, `test_template_command*`, `test_ha_client`, `test_ha_scenes`, `test_music_failed`, `test_template_runs` (the engine's record of runs and `GET /template-runs`), `test_chapter_music` (chapter music, music choices and the move out of scenes), `test_chapter_pace` (a chapter's own sky timing), `test_old_documents` (data saved by an earlier version still loads), `test_storyline_store` (one storyline's view of the store, and which `storyline` documents are used), `test_storylines` (two engines side by side: their looks, keypads, lamps, entities, commands and mirrored lamp scenes), `test_site` (building, ticking and stopping the engines), `test_storylines_api` (the `storyline` query parameter and the 409 for another storyline's id), `test_template_outlook` (`occupied_only`, `auto_now` and `auto_at`, and `GET /template-outlook`), `test_template_route` (`POST /plans/{day}/template`: another day, today with each `when`, clearing, refusals, a storyline, `last_command` left alone), `test_days_entity` (`sensor.cadence_days`: its entries against rules, chosen days, own chapters, away periods and `pending`; calendar rules four weeks out; when it is worked out and posted; the size limit; two storylines; a failure that does not stop the tick). "The sensors decide" and the answers of a switch are in `test_template_command*`; a switch that waits (templates sharing chapter ids, the three ways to `quiet`, someone seen afterwards, a restart in between) in `test_template_waits`. API tests build a bare FastAPI app with the routers and no auth gate.
+Tests by area: `test_engine`, `test_schedule`, `test_rules`, `test_presence`, `test_away`, `test_sky*`, `test_lamps_*`, `test_lutron_fade`, `test_journal`, `test_activity`, `test_publish`, `test_template_command*`, `test_ha_client`, `test_ha_scenes`, `test_music_failed`, `test_template_runs` (the engine's record of runs and `GET /template-runs`), `test_chapter_music` (chapter music, music choices and the move out of scenes), `test_chapter_pace` (a chapter's own sky timing), `test_old_documents` (data saved by an earlier version still loads), `test_storyline_store` (one storyline's view of the store, and which `storyline` documents are used), `test_storylines` (two engines side by side: their looks, keypads, lamps, entities, commands and mirrored lamp scenes), `test_site` (building, ticking and stopping the engines), `test_storylines_api` (the `storyline` query parameter and the 409 for another storyline's id), `test_template_outlook` (`occupied_only`, `auto_now` and `auto_at`, and `GET /template-outlook`), `test_template_route` (`POST /plans/{day}/template`: another day, today with each `when`, clearing, refusals, a storyline, `last_command` left alone), `test_hands` (where a change came from: each rule of `HandWatch.judge`, the words, and the engine feeding the watch), `test_days_entity` (`sensor.cadence_days`: its entries against rules, chosen days, own chapters, away periods and `pending`; calendar rules four weeks out; when it is worked out and posted; the size limit; two storylines; a failure that does not stop the tick). "The sensors decide" and the answers of a switch are in `test_template_command*`; a switch that waits (templates sharing chapter ids, the three ways to `quiet`, someone seen afterwards, a restart in between) in `test_template_waits`. API tests build a bare FastAPI app with the routers and no auth gate.
 
 The front end has no tests. `npm run typecheck` and `npm run build` are the checks.
 
@@ -804,7 +835,7 @@ The front end has no tests. `npm run typecheck` and `npm run build` are the chec
 | The Planner's day pane | `DayTemplateList` only draws and reports; `DayPane` decides what a pick does. Save day must keep sending `template_id` as stored. A field that should survive a pick must be added to the draft merge in `DayPane`'s `view` effect. A pop-up opened over the pane should be a `Dialog`: the pane's capture-phase Escape listener stays open while a `.dlg-layer` is on the page. Today's "is it today" test reads the live status's date at the press, not when the pane opened. A day's own chapters are uses of the shared list: an add or a duplicate must add a use (a `ref`), never a whole chapter, every plan sent must go through `withPlaces`, and a chapter with no `ref` must still open and save. Swapping a use's chapter must drop a look forced for it. The pane's unsaved guard covers only leaving the Planner; closing the pane must not ask (it is not a route), and a new way out of the pane that follows a save should call `guard.leave`. |
 | `/api/status`, `/api/days`, `/api/settings`, the Away and engine endpoints | `cadence-card.js` calls them in its admin fallback. |
 | `EngineStatus` | `types.ts`, the pages that read it, and `publish.build_entities` if the cards should see it. |
-| A new thing that sends to the building | Send it from the tick or from `apply`, honour dry run, and make sure a manual hold, an empty building and an away period all stop it. |
+| A new thing that sends to the building | Send it from the tick or from `apply`, honour dry run, and make sure a manual hold, an empty building and an away period all stop it. Send it through the executor, so the hand watch knows the call as Cadence's (8.9); one sent on someone's press in the app goes inside `Executor.deliberate()`. |
 | A new state listener | It runs in the WebSocket reader. Do not await a Home Assistant reply there; spawn a task. |
 | What a chapter's music is or when it runs | `ChapterMusic.actions`, `Engine._start_music` and `_enrich_music` must agree: the timeline shows what `_start_music` would run. Keep `ref` stable, since refused actions are remembered by it. |
 | Something keyed by a chapter | Use `Engine._ck`, so the Away template's chapters keep their own keys. |
