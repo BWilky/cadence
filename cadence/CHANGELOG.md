@@ -1,5 +1,44 @@
 # Changelog
 
+## 0.20.0
+
+- **Chapters are kept once, on a new Chapters page.** Until now each template held its own chapters,
+  so the same Nightlight might be written out in four templates and changed four times. Now there is
+  one list of chapters, and a template **uses** them. A chapter holds its name, colour and note, its
+  looks with their conditions, **Change look while the chapter runs**, its motion sensor and hold
+  time, its own sky timing, its fade and its music. A template decides, for each use, how it starts,
+  its hold, whether it is on, and which chapter it is. The same chapter can be used more than once
+  in a template.
+- **A change to a chapter reaches every template and date that uses it**, today's running day too. A
+  changed look is sent the next time the look is applied, as with any change to a template.
+- **There are no exceptions per template.** To make one template differ, duplicate the chapter and
+  use the copy there.
+- **A chapter that a template uses, or that a date uses from yesterday onward, cannot be deleted.**
+  The Chapters page says what uses it. A Cadence Scene that any chapter's look uses cannot be
+  deleted either, also a chapter that no template uses.
+- **A template's page is a 24-hour slate.** The chapters are blocks on a day. Pick a block to change
+  its start, hold and on/off in the side panel, drag a block's top edge to move a clock start, and
+  add a chapter from the **Add chapter** button or by right-clicking the slate. A hold is drawn as a
+  tail past the next chapter's start, up to its hard end. A start that waits for a condition is drawn
+  with the span in which it may start. The time before the first chapter is greyed, as carried over
+  from the day before. Chapters switched off are listed under the slate. Blocks can be reached with
+  Tab and opened with Enter.
+- **In the Planner, a date's own arrangement is made of chapters from the list.** You choose the
+  chapters and their times for that date. Looks and music cannot be changed for one date any more;
+  forcing a look for a date still can.
+- **The phone's tab bar slides sideways**, as there are now eight pages.
+- **The upgrade happens once, at the first start, and changes nothing the building is doing.** Every
+  chapter in every template moves to the Chapters page. Chapters that are the same in everything a
+  chapter holds become one. Two different chapters with the same name both stay, the later one
+  renamed with its template's name in brackets (or a number). Dates from two days ago onward are
+  moved the same way; older dates keep the copy they have. Look through the Chapters page afterwards:
+  where two chapters are near-duplicates, point the uses at one and delete the other. The Activity
+  page says what was renamed.
+- **The upgrade is one way.** Version 0.19 cannot read templates saved by 0.20, so going back needs a
+  backup taken before the update. Take one first.
+- **Reload any open page after the update.** A page left open from before cannot change a shared
+  chapter through a template save; it is told to reload.
+
 ## 0.19.0
 
 - **Switching today into a template that runs only when occupied no longer lights an empty

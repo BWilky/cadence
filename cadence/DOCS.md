@@ -1,7 +1,8 @@
 # Cadence
 
 Cadence gives a building a daily storyline. The day is split into **chapters** (Coffee Bar,
-Breakfast, Daytime, Daytime Meal, Default Evening, Late Night Crowd, Nightlight…). Each chapter has
+Breakfast, Daytime, Daytime Meal, Default Evening, Late Night Crowd, Nightlight…). Chapters are made
+once, on the **Chapters** page, and **templates** use them, each giving a chapter its start. Each chapter has
 **looks** (variants) picked by what is happening outside — a light level (dark, cloudy and sunny to begin with) from a lux sensor and the
 sun's elevation, motion, whether the building is asleep, whether the day is occupied. A look
 activates one or more **Cadence Scenes**, and each Cadence Scene fires RA2 phantom-button scenes,
@@ -22,7 +23,9 @@ When someone presses a real keypad button, Cadence notices the RA2 LED switches 
 2. Install **Cadence**. Prebuilt images are pulled for aarch64 and amd64.
 3. In the add-on **Configuration** tab leave **Dry run** on for now, then **Start**.
 4. Open **Cadence** from the sidebar (ingress). Go to **Settings → System → Starter configurations** and
-   import a seed, or build scenes, a template and rules by hand.
+   import a seed, or build scenes, chapters, a template and rules by hand. On a phone the eight pages
+   (Now, Planner, Templates, Chapters, Scenes, Lamps, Settings, Activity) are tabs along the bottom
+   that slide sideways.
 5. Watch the **Activity** tab for a day: every chapter change is logged with the exact service
    calls it *would* make. When it reads right, turn **Dry run** off in the add-on configuration
    (and in Cadence's own **Settings → General → Safety**) to go live.
@@ -69,17 +72,18 @@ button, closing the tab), Cadence asks whether to discard them. The scenes are l
 |---|---|
 | Name | The scene's colour and name. |
 | Holds | How many Home Assistant scenes and lamp scenes it has, or "Nothing in it yet". It is left out on a narrow screen. |
-| Used by | The templates that use it, with how many chapters, and *off scene* if it is a template's off scene. A dash means nothing uses it. "Unknown" means Cadence could not load the templates, so it cannot tell; Delete is then left to try, and Cadence refuses it if a template uses the scene. |
+| Used by | The templates that use it, with how many chapters, and *off scene* if it is a template's off scene. A chapter that no template uses but whose look applies the scene shows as "1 chapter, in no template". A dash means nothing uses it. "Unknown" means Cadence could not load the templates, so it cannot tell; Delete is then left to try, and Cadence refuses it if a template uses the scene. |
 
-**What Used by counts.** A scene is used by a template when one of the template's chapters has a look
+**What Used by counts.** A scene is used by a template when one of the chapters the template uses has a look
 that applies it, or when it is the template's off scene. A chapter that is switched off still counts,
-and so does an off scene while presence is not switched on.
+and so does an off scene while presence is not switched on. A chapter on the Chapters page that no
+template uses counts too: **Delete** is refused for a scene any chapter's look uses, and the menu says "Used by the chapter" and its name.
 
 The row menu has **Edit**, **Inspect**, **Test now**, **Duplicate** and **Delete**. **Delete** asks you
-to press it again. It is unavailable for a scene a template uses, and the menu says which, for example
+to press it again. It is unavailable for a scene a template or a chapter uses, and the menu says which, for example
 "Used by the template Weekday." **Test now** also asks you to press it again, so a slip cannot change
 the lights; on the scene's own page it takes one press, and it saves your edits first. On the scene's own page
-**Delete** is greyed out, with the reason beside it, when a template uses the scene.
+**Delete** is greyed out, with the reason beside it, when a template or a chapter uses the scene.
 A test fires the scene immediately (dry run respected). Its lamps are sent their levels too, and are
 then left as the test set them until the next look.
 
@@ -90,7 +94,36 @@ pop-up goes to the scene's page. **Duplicate** makes a copy named after the scen
 
 ### Chapters and variants
 
-A chapter starts:
+A chapter is a part of the day: its looks, its fade and its music. Chapters are made and changed on
+the **Chapters** page (see *The Chapters page* below), once each. A template does not hold chapters of
+its own. It **uses** them from the list, and says for each use how it starts, whether it holds, and
+whether it is on. The same chapter can be used more than once in a template.
+
+**What a chapter holds**, the same wherever it is used:
+
+- its name, colour and note,
+- its looks, with their conditions, and **Change look while the chapter runs**,
+- its own motion sensor and motion hold time, under **Motion & behaviour**,
+- its own sky timing (see *Sky* below),
+- its **Fade (min)**,
+- its music.
+
+**What a template decides for each use**, which is not carried from one template to another:
+
+- how the chapter **starts**,
+- whether it **holds**,
+- whether it is **on in this template**,
+- which chapter it is.
+
+A change to a chapter reaches every template, and every date, that uses it, including today's
+running day. A changed look is sent the next time the look is applied, as with any change to a
+template; nothing is pushed to the lights at the moment you save.
+
+There are no exceptions per template. To make one template differ, **duplicate** the chapter on the
+Chapters page and use the copy in that template. A chapter with no music, used where the others play
+a playlist, is a chapter of its own: "Coffee Bar" and "Coffee Bar, vacant".
+
+A template starts a chapter:
 
 - at a **clock time**,
 - relative to the **sun** (sunrise, sunset, civil dawn/dusk, or a sun elevation such as −5° while
@@ -107,7 +140,7 @@ are, as you choose. Groups are edited there, not in the planner, so the same "Lo
 occupied" group can drive several chapters and be tuned in one place. The Barnabas seed ships three
 examples (coffee bar area, lounge & dining occupied, common floor).
 
-A chapter can also **hold**: while a sensor is on (or off) the chapter stays active and the
+A use can also **hold**: while a sensor is on (or off) the chapter stays active and the
 following chapters wait, until the sensor clears or a hard end time passes. A hard end earlier than
 the chapter's start means the next morning, so *Late Night Crowd, hold while the lounge occupancy
 group is on, hard end 01:30* runs past midnight and the next day's Nightlight waits for it. The
@@ -129,7 +162,7 @@ and what follows from it.
 level, change where it begins and where it is fully reached, add a new one, and set how long the
 reading is judged over and how long a level is kept. The levels belong to the whole building, so
 every chapter sees the same list, and the pop-up saves them at once (the chapter itself is still
-saved with its template or day). A new level changes nothing until a look asks for it. To make one
+saved with the chapter's own **Save chapter** button). A new level changes nothing until a look asks for it. To make one
 for a look in one step, press **+ Condition** on the look and choose **New light level…**: the level
 you add becomes that look's condition. Choosing a named level takes the place of a plain *dark
 outside* or *light outside* on the same look. The sliders icon beside a look's levels opens the same
@@ -147,6 +180,63 @@ while the chapter runs. The music is not touched by such a change: it belongs to
 started when the chapter came on. Near the end of a chapter, and during a slow fade, a change of
 light level waits (see *Sky* below).
 
+### The Chapters page
+
+**Chapters** is in the navigation between Templates and Scenes. The page has one table, listed by
+name. Each row has a **⋮** menu at its end, and clicking a row opens the chapter on a page of its own,
+with a back link to Chapters. The **+** at the top of the table makes a **New chapter** and opens it.
+Changes made on a chapter's page are saved with its own **Save chapter** button (and **Discard**
+drops them). If you have unsaved edits and try to leave, Cadence asks whether to discard them.
+
+| Column | Shows |
+|---|---|
+| Name | The chapter's colour and name. |
+| Looks | How many looks it has. |
+| Fade | Its fade time, or a dash for none. It is left out on a narrow screen. |
+| Music | A note and the name of what it first plays, or a dash for no music. It is left out on a narrow screen. |
+| Used in | The templates that use it, with "×2" when a template uses it twice (for example "Standard day ×2, Quiet day"), or a dash when no template does. "Unknown" means Cadence could not load the templates, so it cannot tell; Delete is then left to try, and Cadence refuses it if something uses the chapter. |
+
+The row menu has **Edit**, **Duplicate** and **Delete**. **Duplicate** makes a copy named after the
+chapter with "(copy)" added, and opens it: a copy of "Coffee Bar" is named "Coffee Bar (copy)". This is how
+one template gets a chapter that differs from the others. **Delete** asks you to press it again.
+
+**A chapter that is used cannot be deleted.** That means a chapter that a template uses, or that
+a date uses from yesterday onward (a date's own arrangement in the Planner). The menu says which,
+for example "Used by the template Standard day." On the chapter's own page **Delete** is greyed out
+with the reason beside it. To delete a chapter, point its uses at another chapter first, or remove
+them.
+
+A chapter's page is the chapter editor (name, colour, fade, note, **Motion & behaviour**, looks, sky
+timing and music, as described under *Chapters and variants*, *Sky* and *Music*), and under it
+**Used in**: each template that uses the chapter, with the starts of its uses. A line above the
+editor says "Changes here reach every template that uses this chapter." while a template uses it.
+
+**Scenes and chapters.** A Cadence Scene that any chapter's look uses cannot be deleted, including a
+chapter that no template uses; the Scenes page then says "Used by the chapter" and the chapter's name.
+
+**Tidy up after the upgrade to 0.20.** The first start of 0.20 moved every chapter of every template
+onto this page (see below), so a building that had written the same chapter in several templates now
+sees each once. Look through the page once: where two chapters are really the same thing with a small
+difference you do not need, open a template, pick the chapter you want to keep for that use, and then
+delete the other one here.
+
+**What the upgrade did.** It ran once, at the first start, and changed nothing the building is doing.
+
+- Every chapter in every template became a chapter in the list.
+- Chapters that were the same in everything a chapter holds (name, colour, note, looks and their
+  conditions, **Change look while the chapter runs**, motion sensor and hold time, sky timing, fade
+  and music) became one chapter, used by each of those templates.
+- Two different chapters with the same name both stay. The later one is renamed with its template's
+  name in brackets, such as "Daytime (Weekend)", or with a number if that is taken too. The
+  **Activity** page says each time this happened.
+- Dates from two days ago onward, and the chapters they had of their own, were moved the same way.
+  Older dates keep the copy they have.
+- Starts, holds and on/off stayed with each template's use, so the chapter that is running is still
+  the chapter that is running.
+
+The upgrade is one way. Version 0.19 cannot read templates saved by 0.20, so to go back to 0.19 you
+need a backup taken before the update.
+
 ### The Templates page
 
 The page has two tables, **Templates** and **Rules**. Each row has a **⋮** menu at its end, and
@@ -161,7 +251,7 @@ button on the page it opens.
 | Column | Shows |
 |---|---|
 | Name | The template's colour and name, and a *default* tag on the default template. |
-| Chapters | How many chapters it has. |
+| Chapters | How many chapters it uses. |
 | Used by | *Default*, *Away mode* and how many rules name it, or a dash. |
 | Last ran | When it last ran (see below): "Today 05:32", "Yesterday 22:10", "3 Dec", "3 Dec 2025" for another year, or "Not yet". Hover for what picked it. |
 
@@ -174,7 +264,7 @@ double-tap does not confirm.
 
 **Inspect** opens a pop-up, read only: when the template last ran and what picked it (the default
 template, a rule and what matched, a choice for the day, or Away mode), its ten most recent runs,
-what uses it, and its chapters with their start times. **Edit template** in the pop-up goes to the
+what uses it, and the chapters it uses with their start times. **Edit template** in the pop-up goes to the
 template's page.
 
 **Rules table.** Rules are listed in the order they are checked: the first that matches takes the
@@ -200,6 +290,44 @@ template that was chosen but replaced before any of its chapters came on. Cadenc
 20 runs of each template, and begins from version 0.15.0: until a template next runs it reads
 "Not yet". Deleting a template deletes its runs.
 
+### A template's page
+
+The page opens with the template's name, description and colour and, under them, **Run only when
+occupied**. Below that is the day as a **slate**, with a panel for the chapter you pick beside it (below
+it on a narrow screen), and the page's own **Save template** and **Discard** buttons.
+
+The slate is a 24-hour day drawn as a column, midnight at the top, with each chapter the template
+uses as a block from its start to the start of the next one. A block shows its chapter's colour and
+name. The template does not hold the chapters' looks, fades or music: those are on the Chapters page.
+
+- **Pick a block** to open it in the side panel. The panel has **Chapter** (which chapter this use
+  is; change it to point the use at another), **Starts**, **Hold** and **On in this template**,
+  with a short summary of the chapter's looks, fade and music, **Edit chapter** (to the Chapters
+  page) and how many templates use the chapter. **Remove from template** takes the use out of this
+  template and leaves the chapter in the list. With nothing picked the panel says "Pick a chapter on
+  the day, or add one."
+- **Drag a block's top edge** to move a start that is a clock time. Other kinds of start (sun,
+  sensor) are set in the panel.
+- **Add a chapter** with the **Add chapter** button under the slate, or by right-clicking the slate at
+  the time you want ("Add a chapter at 07:30"). Both list the chapters by name and
+  **New chapter…**, which asks for a name, makes the chapter on the Chapters page (empty, to be
+  filled in there) and uses it here. A chapter added from the button starts at 12:00; from a right-click
+  it starts where you clicked.
+- **A hold** is drawn as a faint hatched tail in the chapter's colour, from the start of the next
+  chapter down to the hold's hard end, labelled "can hold until 01:30": the chapter may still be going
+  there, and the next chapter waits while it does.
+- **A start that waits for a condition** (a sensor, motion, asleep) is drawn with a hatched span at
+  the top of the block, from its earliest time to its latest, with "Starts between 06:00 and 06:45,
+  when its condition comes" on hover.
+- **The time before the first chapter** is greyed, "Carried over from the day before": whatever the
+  day before was running goes on until the first chapter starts.
+- **Chapters switched off** are not drawn. They are listed under the slate after "Off in this
+  template:", with their start; pick one to turn it on again.
+- **The keyboard.** Each block can be reached with Tab and opened with Enter or Space.
+
+The drawing is the day as the Planner would draw it, so a start at sunset sits where sunset falls.
+It refreshes a moment after each change; "The drawing could not be refreshed." shows if it cannot.
+
 ### The Planner
 
 The Planner shows a week of days side by side, each a column of its chapters from midnight to
@@ -218,7 +346,7 @@ there: *chosen* (picked for this day), *set by a rule* (and which rule), or *by 
 - **Back to automatic** shows when the day's template was chosen by hand. It hands the day back to
   the rules, then the default template.
 - **A day with its own chapters** still shows the list. Choosing a template replaces the day's own
-  chapters, so the row asks you to press it again.
+  arrangement of chapters, so the row asks you to press it again.
 - **Changes you have not saved are kept.** If you have changed auto mode or the notes and then pick a
   template, your changes stay in the pane, waiting for **Save day**. **Save day** never changes the
   template: it keeps the one you picked.
@@ -250,16 +378,31 @@ they were. A template picked for any other day is saved straight away, with no p
 **Refining comes second.** The day's chapters, **Customise** and **Reset**, and the *Run only when
 occupied* switch of a day with its own chapters sit in a fold at the foot of the pane, **Refine this
 day's times and chapters**. It starts closed. It starts open when the day already has its own
-chapters, and when you opened the day from a chapter. **Customise** gives the day its own copy of the
-template's chapters to change; dragging or right-clicking a chapter on the grid does the same in one
+chapters, and when you opened the day from a chapter. **Customise** gives the day its own
+arrangement: a list of the template's chapters, the same chapters from the Chapters page, that this
+date can arrange for itself; dragging or right-clicking a chapter on the grid does the same in one
 step. **Reset** puts the day back on its template. Chapter changes, auto mode and the notes are saved
 with **Save day**; occupied or vacant is saved as you press it. Closing the fold does not lose
 anything you have changed inside it.
 
+**A date's own arrangement is made of chapters from the list.** It is a temporary template for that
+one date. For each chapter on it you can change which chapter it is (**Chapter**), **Starts**,
+**Hold** and **On this day**, and take a chapter away with **Remove chapter**. To add one, press
+**Chapter** under the list, or right-click the day on the grid and choose **Add chapter here**; both
+offer the chapters on the Chapters page by name. **Duplicate here** on the right-click menu of a
+chapter uses it again from the time you clicked. What a date cannot do is change a chapter's looks or
+music: those are the chapter's, changed on the Chapters page for every template and date that uses
+it. To give one date different looks or music, make a copy of the chapter there and pick the copy
+for that date. A look can still be **forced** for one date: a chapter with more than one look shows
+**Force variant** with **Auto** and each look, and the look you pick is used for that date.
+
+A date's own chapters keep their chapter in the list in use: a chapter used by a date from yesterday
+onward cannot be deleted from the Chapters page.
+
 ### Music
 
 Music belongs to the **chapter**, not to its looks. It is set once, under **Music** in the chapter
-editor (Templates, or a day in the Planner), and it starts once, when the chapter comes on. A change
+editor (on the Chapters page), and it starts once, when the chapter comes on. A change
 of look during the chapter, someone walking back into an empty building or a look picked by hand
 leaves it playing. A chapter with no music leaves whatever is playing alone.
 
