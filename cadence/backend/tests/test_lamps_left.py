@@ -10,7 +10,7 @@ from cadence.engine import hands, lamp_runner
 from cadence.engine.engine import KIND_RUNTIME, KIND_SCENE, KIND_TEMPLATE
 from cadence.engine.lamp_runner import LampRunner
 from cadence.engine.lamps import LampTarget
-from cadence.models import LampColour, LampGroup, LampLevel, LampScene
+from cadence.models import CadenceScene, LampColour, LampGroup, LampLevel, LampScene
 
 from .conftest import make_engine
 from .test_engine import TZ, _configure, _freeze
@@ -1182,3 +1182,209 @@ async def test_a_look_applied_by_hand_after_midnight_does_not_end_last_nights_ma
     assert set(engine.lamps.left) == {"light.a"} and engine.lamps.night == "2026-09-22"
     await _tick_at(engine, datetime(2026, 9, 23, 6, 50, tzinfo=TZ))  # the first chapter of D+1 (06:46) starts on the schedule
     assert engine.lamps.left == {} and _lamp_calls(fake_ha, "light.a")
+
+
+# ------------------------------------------------------------------ final review: a change after a Try, a Test or a preview
+def _later(r: LampRunner) -> list[float]:
+    """Give the runner a clock the test moves."""
+    now = [1000.0]
+    r.clock = lambda: now[0]
+    return now
+
+
+async def _tried(fake_ha, press: str) -> tuple[LampRunner, list[float]]:
+    """The look of N lands; then a Try (or a preview) sends light.d1 50%, and is done with it."""
+    r = _runner(fake_ha)
+    now = _later(r)
+    r.running = True
+    r.apply(ON, night=N)
+    await r.settle()
+    if press == "try":
+        r.try_now({"light.d1": LampTarget(50, None)})
+    else:
+        assert r.preview({"light.d1": LampTarget(50, None)}) == {"light.d1"}
+    await r.settle()  # the Try's check has ended
+    assert fake_ha.attr("light.d1", "brightness") == 128
+    assert "light.d1" in r.by_hand and "light.d1" not in r.left
+    return r, now
+
+
+@pytest.mark.parametrize("press", ["try", "preview"])
+async def test_a_change_after_a_try_or_a_preview_leaves_the_door_light_for_the_night(fake_ha, press):
+    r, now = await _tried(fake_ha, press)
+    now[0] += lamp_runner.HANDED_SETTLE_S + 1
+    old, new = fake_ha.set("light.d1", "off")  # a guest, at its own switch
+    assert r.on_state("light.d1", old, new) == "left"
+    assert r.left == {"light.d1": ON["light.d1"]} and "light.d1" in r.by_hand
+    assert _said(r, "light.d1") == ["light.d1 was changed by hand (Cadence sent 50%, it reports off): left alone until the night ends"]
+    fake_ha.calls.clear()
+    r.apply(ON, night=N)  # the next look of the same night
+    await r.settle()
+    assert not _to(fake_ha, "light.d1") and fake_ha.state("light.d1") == "off" and "light.d1" in r.left
+
+
+async def test_a_door_light_left_after_a_try_is_as_any_lamp_left(fake_ha):
+    # Marked by a change after the press, it is let go as any lamp left alone is: put back where Cadence had it.
+    r, now = await _tried(fake_ha, "try")
+    now[0] += lamp_runner.HANDED_SETTLE_S + 1
+    await fake_ha.fire("light.d1", "off")
+    assert r.left == {"light.d1": ON["light.d1"]}
+    await _on(fake_ha, "light.d1")  # back at 100%, where the look has it
+    assert "light.d1" not in r.left and "light.d1" not in r.by_hand and _said(r, "back where")
+
+
+async def test_a_change_after_a_try_while_its_check_still_waits_is_the_checks(fake_ha, slow_checks):
+    r = _runner(fake_ha)
+    now = _later(r)
+    r.apply(ON, night=N)
+    await r.settle()
+    fake_ha.deaf = {"light.d1"}  # misses the Try's send: its check waits on it
+    r.try_now({"light.d1": LampTarget(50, None)})
+    await asyncio.sleep(0.05)
+    now[0] += lamp_runner.HANDED_SETTLE_S + 1
+    await fake_ha.fire("light.d1", "off")
+    assert "light.d1" not in r.left
+    fake_ha.deaf = set()
+    await r.settle()
+
+
+async def test_a_change_after_a_try_in_a_dry_run_is_until_the_next_look_only(fake_ha):
+    r, now = await _tried(fake_ha, "try")
+    r.dry = True
+    now[0] += lamp_runner.HANDED_SETTLE_S + 1
+    await fake_ha.fire("light.d1", "off")
+    assert "light.d1" not in r.left and "light.d1" in r.by_hand
+
+
+async def test_a_previews_own_late_reports_inside_the_settle_time_mark_nothing(fake_ha):
+    r, now = await _tried(fake_ha, "preview")
+    r.preview({"light.d1": LampTarget(80, None)})  # the slider moves on
+    await r.settle()
+    now[0] += lamp_runner.HANDED_SETTLE_S - 1
+    await _on(fake_ha, "light.d1", brightness=128)  # the 50% preview's report, late and out of order
+    await _on(fake_ha, "light.d1", brightness=204)
+    assert "light.d1" not in r.left and not _said(r, "light.d1")
+
+
+async def test_a_report_at_the_level_a_press_sent_marks_nothing_however_late(fake_ha):
+    r, now = await _tried(fake_ha, "preview")
+    fake_ha.set("light.d1", "off")  # (no report)
+    now[0] += 3600
+    await _on(fake_ha, "light.d1", brightness=128)  # 50%: what the preview sent
+    assert "light.d1" not in r.left and not _said(r, "light.d1")
+
+
+async def test_a_door_light_marked_in_a_dry_run_is_left_once_changed_after_it(fake_ha):
+    r = _runner(fake_ha)
+    r.running = True
+    r.dry = True
+    r.apply(ON, night=N)  # nothing is sent: the lamps stay off
+    await r.settle()
+    old, new = fake_ha.set("light.d1", "on", **fake_ha.lamps["light.d1"], brightness=128)
+    assert r.on_state("light.d1", old, new) == "by_hand" and r.left == {}
+    r.dry = False
+    old, new = fake_ha.set("light.d1", "off")
+    assert r.on_state("light.d1", old, new) == "left"
+    assert r.left == {"light.d1": ON["light.d1"]}
+    assert _said(r, "light.d1")[-1] == "light.d1 was changed by hand (Cadence sent 100%, it reports off): left alone until the night ends"
+    fake_ha.calls.clear()
+    r.apply(ON, night=N)
+    await r.settle()
+    assert not _to(fake_ha, "light.d1") and fake_ha.state("light.d1") == "off"
+
+
+async def test_a_report_with_no_change_of_level_after_a_try_marks_nothing(fake_ha):
+    r, now = await _tried(fake_ha, "try")
+    await _on(fake_ha, "light.d1", brightness=204)  # 80%, inside the settle time: taken as the press's own
+    now[0] += lamp_runner.HANDED_SETTLE_S + 1
+    await _on(fake_ha, "light.d1", brightness=206, color_mode="color_temp", color_temp_kelvin=4000)  # its tone only
+    assert "light.d1" not in r.left
+
+
+async def test_a_tried_door_light_back_from_unreachable_is_compared_with_where_it_was_seen(fake_ha):
+    # A report with no level before it (back from unreachable) is compared with where the lamp was last seen: as it
+    # went, nobody changed it; switched since, it is left for the night. (Leaning towards leaving it as someone set it.)
+    r, now = await _tried(fake_ha, "try")
+    await _on(fake_ha, "light.d1", brightness=204)  # 80%, inside the settle time: taken as the press's own
+    now[0] += lamp_runner.HANDED_SETTLE_S + 1
+    await fake_ha.fire("light.d1", "unavailable")
+    await _on(fake_ha, "light.d1", brightness=204)  # back as it went
+    assert "light.d1" not in r.left
+    await fake_ha.fire("light.d1", "unavailable")
+    await fake_ha.fire("light.d1", "off")  # back switched off
+    assert r.left == {"light.d1": ON["light.d1"]}
+
+
+async def test_the_note_of_a_press_goes_with_the_next_look(fake_ha):
+    # Taken back by the next look, a door light later marked by its own report is as any other: put back where Cadence
+    # had it, it is let go.
+    r, now = await _tried(fake_ha, "try")
+    r.apply(ON, night=N)
+    await r.settle()
+    assert "light.d1" not in r.by_hand and fake_ha.attr("light.d1", "brightness") == 255
+    await fake_ha.fire("light.d1", "off")
+    assert "light.d1" in r.left
+    await _on(fake_ha, "light.d1")
+    assert "light.d1" not in r.left and _said(r, "back where")
+
+
+@pytest.mark.parametrize("how", ["restore", "put_back"])
+async def test_the_note_of_a_press_goes_when_the_lamp_is_the_looks_again(fake_ha, how):
+    r, now = await _tried(fake_ha, "try")
+    if how == "restore":
+        r.restore({"light.d1": LampLevel(brightness=100)}, set())
+    else:
+        assert await r.put_back(["light.d1"]) == {"light.d1"}
+    await r.settle()
+    assert "light.d1" not in r.by_hand and fake_ha.attr("light.d1", "brightness") == 255
+    await fake_ha.fire("light.d1", "off")  # marked by its own report, as any lamp is
+    assert r.left == {"light.d1": ON["light.d1"]}
+    await _on(fake_ha, "light.d1")  # and put back where Cadence had it: let go
+    assert "light.d1" not in r.left
+
+
+async def test_the_note_of_a_press_goes_when_the_lamp_stops_being_left_alone(fake_ha):
+    r, now = await _tried(fake_ha, "preview")
+    r.group_list[0].leave_alone = False
+    await fake_ha.fire("light.d1", "off")  # reported while its group is not left alone
+    r.group_list[0].leave_alone = True
+    now[0] += 3600
+    await _on(fake_ha, "light.d1", brightness=128)  # at the level the preview sent, but its note is gone
+    assert "light.d1" in r.left
+
+
+async def test_an_ordinary_lamp_after_a_try_is_as_before(fake_ha):
+    r = _runner(fake_ha)
+    now = _later(r)
+    r.apply(ON, night=N)
+    await r.settle()
+    r.try_now({"light.p": LampTarget(50, None)})
+    await r.settle()
+    now[0] += lamp_runner.HANDED_SETTLE_S + 1
+    old, new = fake_ha.set("light.p", "off")
+    assert r.on_state("light.p", old, new) is None
+    assert r.left == {} and r.by_hand == {"light.p"} and not _said(r, "light.p") and not r._pressed
+    r.apply(ON, night=N)
+    await r.settle()
+    assert fake_ha.state("light.p") == "on" and not r.by_hand
+
+
+async def test_a_change_after_a_scene_test_leaves_the_door_light_for_the_night(engine, fake_ha):
+    _door(engine, fake_ha)
+    await _tick_at(engine, SUNNY_AM)
+    now = _later(engine.lamps)
+    await engine.test_scene(CadenceScene(**engine.store.get(KIND_SCENE, "day_cloudy")))
+    await engine.lamps.settle()  # the Test's check has ended
+    assert "light.a" in engine.lamps.by_hand and "light.a" not in engine.lamps.left
+    now[0] += lamp_runner.HANDED_SETTLE_S + 1
+    await fake_ha.fire("light.a", "off")  # a guest, at its own switch
+    assert set(engine.lamps.left) == {"light.a"}
+    fake_ha.calls.clear()
+    await _tick_at(engine, LATER_SAME_DAY)
+    assert engine.applied["chapter_id"] != "daytime_am"
+    assert not _lamp_calls(fake_ha, "light.a") and fake_ha.state("light.a") == "off" and set(engine.lamps.left) == {"light.a"}
+    assert _lamp_calls(fake_ha, "light.b")  # the path light is the look's again
+    said = [e["message"] for e in engine.store.recent_log()]
+    assert any(m.startswith("light.a was changed by hand") and m.endswith("left alone until the night ends") for m in said)
+    engine.lamps.stop_all()
+    await engine.lamps.settle()
