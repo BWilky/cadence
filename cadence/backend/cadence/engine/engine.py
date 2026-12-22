@@ -75,6 +75,7 @@ from .schedule import (
     add_days,
     at,
     auto_windows_for,
+    covering,
     has_ends,
     hold_end,
     latest_before,
@@ -2608,7 +2609,9 @@ class Engine:
                 if ylast is None or (yend is not None and yend < mid):
                     ydflt = self._default_for(*self._day_pick(add_days(day, -1)))  # it was running at midnight
                 if ydflt is not None and (dflt is None or dflt.id == ydflt.id):
-                    took = yend if yend is not None else midnight(add_days(day, -1), self.tz)
+                    # When it took over: at yesterday's last chapter's end; with none started yesterday that is not known,
+                    # and a run first found today reads 00:00 today (one seen running before keeps its start, below).
+                    took = yend if yend is not None else mid
                     if dflt is not None:
                         take, one_run = (dflt, took, False), True  # the same chapter: one run
                     elif chapters:
@@ -2617,22 +2620,9 @@ class Engine:
                     take = (dflt, mid, False)
             if take is not None:
                 running, took, out.carried = take
-                have = self.applied or {}
-                known = True  # when it took over is known (not only the day)
-                if one_run and have.get("chapter_id") == running.id:
-                    # The same default ran at midnight and is on: one run, however many midnights it has crossed. It keeps
-                    # its date. (Only here: a default that did not run at midnight, after a day that ran nothing or while it
-                    # could not be read, takes over again, a chapter change, whatever was last applied.) It started when it
-                    # took over on that date, as last seen (`_beneath_took`); after a restart, at 00:00 of it.
-                    with contextlib.suppress(TypeError, ValueError):
-                        first = date.fromisoformat(have.get("date"))  # type: ignore[arg-type]
-                        kept = self._beneath_took
-                        if first <= day and kept is not None and kept[:2] == (running.id, first):
-                            took = kept[2]
-                        elif first != took.date() and first <= day:
-                            took, known = midnight(first, self.tz), False
-                if known:
-                    self._beneath_took = (running.id, took.date(), took)
+                if one_run:
+                    took = self._run_began(running, took, day)
+                self._beneath_took = (running.id, took.date(), took)
                 out.running, out.src = running, took.date()
                 out.row = ResolvedChapter(
                     chapter_id=running.id,
@@ -2659,23 +2649,48 @@ class Engine:
             if ends >= midnight(add_days(day, 1), self.tz):
                 after = self._default_ahead(add_days(day, 1))
             if after is not None and self._end_comes_first(current, src, nxt, now):
-                out.next = {**after, "at": current.end, "kind": current.end_kind, "beneath": True}
+                if current.end is not None:
+                    out.next = {**after, "at": current.end, "kind": current.end_kind, "beneath": True}
+                else:  # a waiting end: shown as a waiting start is, from its earliest, pending
+                    out.next = {**after, "at": ends.isoformat(), "kind": current.end_kind, "beneath": True, "pending_condition": True}
         out.watch = {c.motion_entity for c in (dflt, out.running) if c is not None and c.motion_entity}
         if out.running is None and out.info is None and out.next is None and not out.watch:
             return None
         return out
 
+    def _run_began(self, running: Chapter, took: datetime, day: date) -> datetime:
+        """When the run of the default that ran at midnight (`_beneath_step`'s one run) began: it is one run, however many
+        midnights it has crossed, and keeps the date it took over on, so nothing at midnight is a chapter change.
+
+        As the tick itself last found it: when the last tick found this default running (`_chapter_on`), the start it found
+        then (`_beneath_took`), whatever has been applied since (a chapter's look by hand, or `applied` cleared by a template
+        change that could not be applied): a look applied by hand never begins or ends a run, nor a night. After a restart
+        (nothing in memory), from its `applied` record when that is this default's: 00:00 of the date it took over on.
+        Otherwise `took`, as `_beneath_step` worked it out (only here: a default that did not run at midnight, after a day
+        that ran nothing or while it could not be read, takes over again, a chapter change)."""
+        kept = self._beneath_took
+        if kept is not None and kept[0] == running.id and self._chapter_on == (kept[1], running.id) and kept[1] <= day:
+            return kept[2]
+        have = self.applied or {}
+        if have.get("chapter_id") == running.id:
+            with contextlib.suppress(TypeError, ValueError):
+                first = date.fromisoformat(have.get("date"))  # type: ignore[arg-type]
+                if first != took.date() and first <= day:
+                    return midnight(first, self.tz)
+        return took
+
     def _end_first(self, current: ResolvedChapter, src: date, nxt: ResolvedChapter | None, now: datetime) -> dict | None:
         """When a manual hold begun now ends, for a running chapter with an end: {"until": whichever comes first, its fixed
         end or the next chapter's start}; {"until": None} ("until the chapter ends") for a waiting end that can come first.
         A next chapter armed and waiting for its condition counts from its hard start (`latest`), as the sky's quiet time
-        does: it has started by then at the latest. A next start already past otherwise (a chapter kept waiting by a hold)
-        is not known, so it is never named. `by` is a waiting end's hard latest, when it has one: once that has passed,
-        the end has come. None when the end has passed (the chapter is not running)."""
+        does: it has started by then at the latest; unless the running chapter has a chapter hold of its own, which can
+        keep it back past that, so its hard start bounds nothing and the end is named. A next start already past otherwise
+        (a chapter kept waiting by a hold) is not known, so it is never named. `by` is a waiting end's hard latest, when it
+        has one: once that has passed, the end has come. None when the end has passed (the chapter is not running)."""
         nxt_at: str | None = None
         if nxt is not None:
             armed = nxt.start is None and now >= datetime.fromisoformat(nxt.nominal)
-            nxt_at = nxt.latest if armed else nxt.start or nxt.nominal
+            nxt_at = nxt.latest if armed and current.hold is None else nxt.start or nxt.nominal
         if nxt_at is not None and datetime.fromisoformat(nxt_at) <= now:
             nxt_at = None
         if current.end is not None:
@@ -5012,7 +5027,9 @@ class Engine:
                 if chapter_id:
                     target_res = next((r for r in chapters if r.chapter_id == chapter_id), None)
                 else:
-                    target_res = latest_before(chapters, self.now())
+                    # The chapter running: the latest started, unless it has ended (with no default after it nothing is
+                    # current, as before a day's first chapter). With no row that ends, the latest started, as before.
+                    target_res = covering(chapters, self.now())
                 if not target_res:
                     return False
                 ch = next((c for c in self._chapters_for(day, live=True) if c.id == target_res.chapter_id), None)
@@ -5418,12 +5435,14 @@ class Engine:
                 first = min((datetime.fromisoformat(r.start or r.nominal) for r in chapters if r.enabled), default=None)
                 if first is None or first > at(d, "00:00", self.tz):
                     carry = CarryOver(chapter_id=yl.chapter_id, name=yl.name, color=yl.color, until=first.isoformat() if first else None)
-                if carry is not None and yl.end is not None:  # (only a chapter with an end) it is carried until its end
-                    yend = datetime.fromisoformat(yl.end)
+                # (only a chapter with an end) it is carried until its end; a waiting end not come, until its hard latest at the most
+                stop = yl.end if yl.end is not None else yl.end_latest
+                if carry is not None and stop is not None:
+                    yend = datetime.fromisoformat(stop)
                     if yend <= midnight(d, self.tz):
                         carry = None
                     elif carry.until is None or yend < datetime.fromisoformat(carry.until):
-                        carry = carry.model_copy(update={"until": yl.end})
+                        carry = carry.model_copy(update={"until": stop})
             beneath = self._beneath_of(tmpl, plan)  # the day's own template's default, or the day's own
             if beneath is not None and not any(r.enabled for r in chapters):
                 carry = None  # its default runs all day: nothing is carried into it

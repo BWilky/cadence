@@ -4,6 +4,7 @@ over, until the next chapter starts. A template whose chapters have no ends runs
 
 from __future__ import annotations
 
+import asyncio
 import copy
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
@@ -11,7 +12,7 @@ from zoneinfo import ZoneInfo
 from cadence.engine import engine as engine_module
 from cadence.engine import hands
 from cadence.engine.engine import KIND_PLAN, KIND_RUNTIME, KIND_TEMPLATE, Engine
-from cadence.models import Chapter, ChapterHold, ChapterStart, DayPlan, Template, Variant, VariantCondition
+from cadence.models import Chapter, ChapterHold, ChapterMusic, ChapterStart, DayPlan, MusicAction, Template, Variant, VariantCondition
 from cadence.seed import load_seed
 from cadence.store import Store
 
@@ -240,6 +241,48 @@ async def test_the_look_is_not_sent_again_after_the_end(engine, fake_ha):
     assert engine.applied == applied
 
 
+async def test_apply_again_after_an_end_finds_nothing_to_apply(engine, fake_ha):
+    """"Re-apply the current chapter" (the Now page's button; the `apply` command naming no chapter) after Day has ended,
+    with no default: nothing is current, so the answer is the one before a day's first chapter, and nothing of the ended
+    chapter is sent, its music included. The same after a waiting end that came."""
+    _configure(engine, fake_ha)
+    door = ChapterStart(kind="sensor", entity_id="binary_sensor.door", to_state="off")
+    for day, end, after in ((22, clock("12:00"), at(12, 5)), (23, door, at(10, 5, day=23))):
+        fake_ha.set("binary_sensor.door", "on")
+        music = ChapterMusic(plays=[MusicAction(kind="play_playlist", entity_id="media_player.hall", media_content_id="spotify:playlist:A")])
+        _template(engine, _ch("day", clock("08:00"), end=end, music=music), _ch("evening", clock("18:00"), "evening_dark"))
+        assert SUNNY in await _tick(engine, at(9, 0, day=day))
+        await asyncio.sleep(0.05)  # (its music, started in tasks of its own)
+        fake_ha.set("binary_sensor.door", "off")
+        assert await _tick(engine, after) == [] and _chapter(engine) is None
+        applied = copy.deepcopy(engine.applied)
+        n = len(fake_ha.calls)
+        _freeze(engine, after + timedelta(minutes=5))
+        assert not await engine.manual_apply(None, None)
+        assert not await engine.handle_command({"command": "apply"})
+        assert engine.last_command["message"] == "Nothing to apply"
+        await asyncio.sleep(0.05)
+        assert fake_ha.calls[n:] == [] and engine.applied == applied
+        assert await _tick(engine, after + timedelta(minutes=6)) == []
+
+
+async def test_apply_again_with_no_ends_answers_as_before(engine, fake_ha):
+    """With no chapter that ends, the chapter re-applied is the one started last, as before: nothing before the day's first
+    chapter, the running chapter's look after it."""
+    _configure(engine, fake_ha)
+    _template(engine, _ch("day", clock("08:00")), _ch("evening", clock("18:00"), "evening_dark"))
+    engine.store.put(KIND_PLAN, "2026-09-21", DayPlan(date="2026-09-21", chapters=[]).model_dump())  # nothing carried
+    await _tick(engine, at(5, 0))
+    _freeze(engine, at(5, 5))
+    assert not await engine.manual_apply(None, None)
+    await _tick(engine, at(12, 0))
+    n = len(fake_ha.calls)
+    _freeze(engine, at(12, 5))
+    assert await engine.manual_apply(None, None)
+    assert SUNNY in fake_ha.calls[n:] and (engine.applied["chapter_id"], engine.applied["date"]) == ("day", D)
+    assert _journal(engine, "applied")[-1]["name"] == "Day"
+
+
 async def test_a_start_beats_an_end(engine, fake_ha):
     _configure(engine, fake_ha)
     _template(engine, _ch("day", clock("08:00"), end=clock("14:00")), _ch("lunch", clock("12:00"), "day_cloudy"))
@@ -423,6 +466,22 @@ async def test_a_carry_over_that_ended_last_night_is_none(engine, fake_ha):
     assert engine.last_status.chapter is None and engine.last_status.carry_over is None
 
 
+async def test_the_planners_day_after_a_waiting_end_carries_it_no_later_than_its_latest(engine, fake_ha):
+    """The Planner's days: the day after a chapter whose end waits carries that chapter into the morning until the end's
+    hard latest at the most, not on to the day's first start; one whose latest comes before midnight is not carried."""
+    from datetime import date
+
+    _configure(engine, fake_ha)
+    fake_ha.set("binary_sensor.door", "on")
+    door = ChapterStart(kind="sensor", entity_id="binary_sensor.door", to_state="off", earliest="23:00", latest="01:00")
+    for latest, until in (("01:00", at(1, 0, day=23).isoformat()), ("23:30", None)):
+        _template(engine, _ch("morning", clock("07:00")), _ch("late", clock("22:00"), "evening_dark", end=door.model_copy(update={"latest": latest})))
+        await _tick(engine, at(9, 0))
+        views = {v.date: v for v in await engine.day_views(date(2026, 9, 22), date(2026, 9, 23))}
+        carry = views["2026-09-23"].carry_over
+        assert (carry.until if carry else None) == until, latest
+
+
 async def test_yesterdays_waiting_end_is_remembered_under_yesterday(engine, fake_ha, store, tmp_path):
     _configure(engine, fake_ha)
     fake_ha.set("binary_sensor.door", "on")
@@ -593,6 +652,25 @@ async def test_a_hold_ends_by_the_hard_start_of_a_next_chapter_waiting_for_its_c
     await _hold_under(engine, at(10, 25), _ch("day", clock("08:00"), end=clock("12:00")), lunch, _ch("evening", clock("18:00"), "evening_dark"))
     assert engine.hold.until == at(11, 0).isoformat()
     assert _logged(engine, "The lights were changed by hand: holding until 11:00")
+
+
+async def test_a_hold_names_the_end_while_the_chapters_own_hold_can_keep_an_armed_next_back(engine, fake_ha):
+    """The same, but Day's own chapter hold keeps the next chapter waiting while the lounge is on: Lunch's hard start
+    (11:00) does not bound it, for Day's hold can keep Lunch back past it. The hold begun at 10:30 is announced until the
+    end, 12:00, and it is the end that releases it."""
+    _configure(engine, fake_ha)
+    fake_ha.set("binary_sensor.door", "off")
+    fake_ha.set("binary_sensor.lounge", "on")
+    lunch = _ch("lunch", ChapterStart(kind="sensor", entity_id="binary_sensor.door", earliest="10:00", latest="11:00"), "day_cloudy")
+    day = _ch("day", clock("08:00"), end=clock("12:00"), hold=ChapterHold(entity_id="binary_sensor.lounge"))
+    await _hold_under(engine, at(10, 25), day, lunch, _ch("evening", clock("18:00"), "evening_dark"))
+    assert engine.hold.until == at(12, 0).isoformat()
+    assert _logged(engine, "The lights were changed by hand: holding until 12:00")
+    for when in (at(11, 0), at(11, 30)):
+        await _tick(engine, when)
+        assert _chapter(engine) == "day" and engine.last_status.chapter_hold and engine.hold.active, when
+    await _tick(engine, at(12, 1))
+    assert not engine.hold.active
 
 
 async def test_a_hold_with_no_end_in_sight_is_announced_as_before(engine, fake_ha):

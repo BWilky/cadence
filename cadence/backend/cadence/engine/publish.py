@@ -264,7 +264,8 @@ def build_entities(
         ),
         "variant": st.variant,
         "scenes": [sc.get("name") for sc in st.scenes],
-        "next": ({"id": nxt.get("id"), "name": nxt.get("name"), "at": nxt.get("at"), "pending": nxt.get("pending_condition")} if nxt else None),
+        # `pending` is always true or false: the default after a fixed end, or at midnight, carries no `pending_condition`.
+        "next": ({"id": nxt.get("id"), "name": nxt.get("name"), "at": nxt.get("at"), "pending": bool(nxt.get("pending_condition"))} if nxt else None),
         "hold": st.hold.model_dump(),
         "chapter_hold": (
             {"chapter": st.chapter_hold.get("chapter_id"), "label": st.chapter_hold.get("label"), "until": st.chapter_hold.get("until")}

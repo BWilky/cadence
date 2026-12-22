@@ -239,11 +239,17 @@ Most entries are one of a few mistakes. Check a new feature against each.
   waiting end the time is not known at all.
 - **Rule now:** with an end, the hold is announced until whichever comes first, the fixed end or the next start, and a
   next start already past is never named (a next chapter armed and waiting for its condition counts from its hard
-  start); with a waiting end that can come first, "until the chapter ends" (`until` none). A chapter with no end is announced as before, a past start of a held chapter included (a known quirk of
-  holds, left as it was).
+  start); with a waiting end that can come first, "until the chapter ends" (`until` none). A chapter with no end is
+  announced as before, a past start of a held chapter included (a known quirk of holds, left as it was).
+- **Then:** the next chapter's hard start was named even when the running chapter's own chapter hold could keep it back
+  past that: Day (08:00 to 12:00) holds while the lounge is on, Lunch is armed from 10:00 with a hard start of 11:00, and a
+  change at 10:30 was announced "until 11:00", though the hold ended only at 12:00 (or later, at a hold's own end).
+- **Rule now, too:** while the running chapter has a chapter hold of its own, an armed next chapter's hard start bounds
+  nothing: the end is named ("holding until 12:00"), as before hard starts were counted.
 - **Guarded by:** `tests/test_chapter_ends.py::test_a_hold_is_announced_until_the_end_when_that_comes_first`,
   `::test_a_hold_with_no_end_in_sight_is_announced_as_before`,
-  `::test_a_hold_ends_by_the_hard_start_of_a_next_chapter_waiting_for_its_condition`.
+  `::test_a_hold_ends_by_the_hard_start_of_a_next_chapter_waiting_for_its_condition`,
+  `::test_a_hold_names_the_end_while_the_chapters_own_hold_can_keep_an_armed_next_back`.
 
 ### A change by hand just after an end, before the next tick
 - **Scenario:** Day ends at 12:00 and Evening starts at 18:00, with no default. The last tick ran at 11:59:58; the
@@ -670,6 +676,19 @@ Most entries are one of a few mistakes. Check a new feature against each.
 - **Guarded by:** `tests/test_chapter_ends.py::test_a_start_beats_an_end`,
   `::test_a_waiting_end_is_not_armed_once_the_next_chapter_starts`.
 
+### Re-applying the current chapter after an end
+- **Scenario:** Day ends at 12:00, there is no default, and nothing is current until Evening at 18:00. Someone presses the
+  Now page's "apply again" button, or a card sends the `apply` command naming no chapter.
+- **Catch:** a look applied by hand with no chapter named took the latest chapter started today, which knows nothing of
+  ends: the ended chapter's look was sent again, and its music started.
+- **Rule now:** with no chapter named, the chapter applied is the one running (`schedule.covering`: the latest started,
+  unless it has ended; a waiting end that came is on the row). After an end with no default that is none, and the answer
+  is the one before a day's first chapter: "Nothing to apply", nothing sent, no music. With the default running, it is the
+  default, as before. With no row that ends `covering` is the latest started, so a template with no ends answers as
+  before.
+- **Guarded by:** `tests/test_chapter_ends.py::test_apply_again_after_an_end_finds_nothing_to_apply`,
+  `::test_apply_again_with_no_ends_answers_as_before`, `tests/test_schedule.py::test_a_row_with_no_end_resolves_as_before`.
+
 ### An end at or before the start, and a hard end already past
 - **Scenario:** an evening chapter that starts at 23:30 ends at 02:00, or at sunrise; a waiting end's `earliest` is
   21:00 on a chapter that starts at 23:00; a chapter that waits for the building to be asleep starts at 22:30 although
@@ -691,9 +710,13 @@ Most entries are one of a few mistakes. Check a new feature against each.
 - **Rule now:** the carried chapter is judged by yesterday's row, and a waiting end that comes after midnight is
   remembered under yesterday's date. A carry-over that ended before midnight is none, and one that ends today is cut to
   the end. Yesterday's end counts when today has no chapters of its own that could carry it.
+- **Then:** the Planner's days (`GET /days`) carried a chapter whose end waits on into the next day until that day's first
+  start, past the end's hard latest; the tick, which judges the carried chapter by its own end, was right.
+- **Rule now, too:** on the Planner's days a waiting end that has not come stops the carry at its hard latest (none at
+  all when that is before midnight).
 - **Guarded by:** `tests/test_chapter_ends.py::test_yesterdays_chapter_ends_after_midnight`,
   `::test_a_carry_over_that_ended_last_night_is_none`, `::test_yesterdays_waiting_end_is_remembered_under_yesterday`,
-  `::test_yesterdays_end_counts_when_today_has_none`.
+  `::test_yesterdays_end_counts_when_today_has_none`, `::test_the_planners_day_after_a_waiting_end_carries_it_no_later_than_its_latest`.
 
 ### An end that cannot be read
 - **Scenario:** a waiting end names a sensor that is unavailable, or a motion sensor that is not set.
@@ -816,8 +839,20 @@ Most entries are one of a few mistakes. Check a new feature against each.
 - **Rule now:** a look applied by hand neither ends nor begins a night. The tick judges a change against the chapter it
   last found current, so only a change the schedule makes (the default taking over, a chapter starting while the
   default is current) ends the night, once, including the start of a chapter whose look was applied by hand earlier.
+- **Then:** under a default that had run since before yesterday (a template with only a default, or days none of whose
+  chapters started), the tick worked the run's date out again from `applied`. Once a chapter's look had been applied by
+  hand (or `applied` was cleared by a template change that could not be applied), the record was not the default's, so
+  the run was dated from yesterday instead: the tick saw another date, a change, ended the night, and the default's look
+  went to a door light a guest had set. And a default first found on the day after a day on which no chapter started was
+  dated yesterday 00:00, in `applied` and in its start.
+- **Rule now, too:** the run is judged by what the tick itself last found: when the last tick found this default running,
+  its start then (`_beneath_took`) is kept whatever has been applied since; only after a restart is it read from
+  `applied` (00:00 of its date). A run first found with no chapter ended yesterday to say when it took over is dated 00:00
+  of the day it is found.
 - **Guarded by:** `tests/test_default_chapter.py::test_a_look_applied_by_hand_under_the_default_neither_ends_nor_begins_a_night`,
-  `::test_a_chapter_applied_by_hand_under_the_default_still_ends_the_night_when_it_starts`.
+  `::test_a_chapter_applied_by_hand_under_the_default_still_ends_the_night_when_it_starts`,
+  `::test_a_look_applied_by_hand_under_a_long_running_default_ends_no_night` (one midnight and two),
+  `::test_a_default_first_found_after_a_day_that_started_nothing_is_dated_the_day_it_is_found`.
 
 ### A default that cannot be read
 - **Scenario:** a template picks a shared chapter that was deleted, does not read, or belongs to another storyline.
@@ -887,10 +922,15 @@ Most entries are one of a few mistakes. Check a new feature against each.
   another.
 - **Catch:** cards that name "next" read the next chapter's start (07:00) while the default takes over at the end
   (22:00), and nothing said which chapter was beneath.
-- **Rule now:** `next_chapter` names whichever comes first, the default at the end (or none while a waiting end has
-  not come), or the next chapter; `beneath` is on the status only when the day's template picks a default that can be
-  read; each timeline row carries its end; the default is never a row of the timeline.
+- **Rule now:** `next_chapter` names whichever comes first, the default at the end, or the next chapter; `beneath` is on
+  the status only when the day's template picks a default that can be read; each timeline row carries its end; the
+  default is never a row of the timeline.
+- **Then:** after a waiting end the default was next with no time and no `pending` (`{at: None, pending: None}` on the
+  entities), so a card could say neither when nor that it waits.
+- **Rule now, too:** it is shown as a chapter waiting for its start is: `at` is the end's earliest (the chapter's start
+  when it has none) and `pending_condition` is true; on the entities `pending` is always true or false.
 - **Guarded by:** `tests/test_default_chapter.py::test_next_names_the_default_at_the_end`,
+  `::test_next_after_a_waiting_end_is_shown_as_a_waiting_start`,
   `::test_the_status_entity_names_what_is_beneath`, `::test_the_chapter_entity_reads_the_defaults_name`,
   `::test_tomorrow_on_the_status_names_its_default_and_ends`, `::test_the_planners_days_carry_them`,
   `tests/test_chapter_ends.py::test_the_timeline_rows_carry_their_ends`,
@@ -994,15 +1034,9 @@ Most entries are one of a few mistakes. Check a new feature against each.
   over on: when in that day it took over is not saved.
 - A door light marked by hand in a dry run has no press noted: if it is then changed during an outage after the run goes
   live and before the next look, that change is not found, and the light can be switched back on once.
-- A hold begun while a chapter with an end runs, and the next chapter is armed waiting for its condition, is announced
-  until that chapter's hard start. If the running chapter's own chapter hold keeps the next chapter back past it, the hold
-  ends later than announced (it was announced 11:00, and ends at 12:01 when the hold clears).
 - A hold the tick itself begins on the tick the default takes over, in an empty building that runs only when occupied,
   keeps a time already past ("until 12:00") until the next chapter, as a hold begun on any chapter's start does. A hold
   begun between two ticks is released by the takeover on the next tick.
-- The day after a chapter with a waiting end is shown (the Planner's days, `GET /days`) carrying the
-  evening on to the next day's first start, though the end's latest is earlier. The running tick judges the carried
-  chapter by its own end, and is right.
 - The pages work out for themselves that a waiting end's `earliest` at or before the chapter's start is the next
   morning; the status rows carry no `earliest`. The Now track draws a waiting end up to its latest with a mark, not a
   tail.

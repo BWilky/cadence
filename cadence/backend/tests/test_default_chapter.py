@@ -545,7 +545,7 @@ async def test_next_names_the_default_at_the_end(engine, fake_ha):
     fake_ha.set("binary_sensor.door", "on")
     _tmpl(engine, _ch("day", clock("08:00"), end=DOOR), _ch("evening", clock("18:00"), "evening_dark"))
     await _tick(engine, at(9, 45))
-    assert engine.last_status.next_chapter == {**nxt, "at": None, "kind": "sensor"}
+    assert engine.last_status.next_chapter == {**nxt, "at": at(8, 0).isoformat(), "kind": "sensor", "pending_condition": True}
     # An end that cannot come before the next start: the next chapter is next.
     late_door = DOOR.model_copy(update={"earliest": "19:00"})
     for end in (clock("19:00"), late_door):
@@ -712,6 +712,60 @@ async def test_a_chapter_applied_by_hand_under_the_default_still_ends_the_night_
     assert _lamp_calls(fake_ha, "light.a") and fake_ha.attr("light.a", "brightness") == 102 and engine.lamps.left == {}
     await _tick(engine, at(16, 45))
     assert ended == [1]
+
+
+@pytest.mark.parametrize("last", [(9, 23), (9, 24)])
+async def test_a_look_applied_by_hand_under_a_long_running_default_ends_no_night(engine, fake_ha, last):
+    """A template with no chapter switched on runs its default from the 22nd on, across one midnight or two. A door light
+    is changed under it, then Day's look is applied by hand and the tick goes back to the default. The run is judged by what
+    the tick last found running, not by a date worked out again from what was last applied, so the return is the same run:
+    no night ends, and the door light stays left alone and is sent nothing. The same once `applied` is cleared (a template
+    change that could not be applied)."""
+    hour, day = last
+    _door(engine, fake_ha)
+    _def(engine, fade_minutes=0)
+    _tmpl(engine, _ch("day", clock("08:00"), fade_minutes=0, enabled=False))
+    await _tick(engine, at(9, 0))
+    await engine.lamps.settle()
+    assert _chapter(engine) == "default:night"
+    for when in (at(23, 0), at(1, 0, day=23), at(12, 0, day=23), at(1, 0, day=24), at(9, 0, day=24)):
+        if when <= at(hour, 0, day=day):
+            await _tick(engine, when)
+    taken = engine.last_status.chapter["start"]
+    _freeze(engine, at(hour, 30, day=day))
+    await fake_ha.fire("light.a", "on", **fake_ha.lamps["light.a"], brightness=200, **CT)
+    assert set(engine.lamps.left) == {"light.a"}
+    await _tick(engine, at(hour, 31, day=day))
+    ended: list[int] = []
+    real = engine.lamps.end_night
+    engine.lamps.end_night = lambda: (ended.append(1), real())[1]
+    fake_ha.calls.clear()
+    _freeze(engine, at(hour, 35, day=day))
+    assert await engine.manual_apply("day", None)
+    await engine.lamps.settle()
+    assert CLOUDY in await _tick(engine, at(hour, 36, day=day))  # back to the default's look
+    await engine.lamps.settle()
+    assert ended == [] and set(engine.lamps.left) == {"light.a"}
+    assert not _lamp_calls(fake_ha, "light.a") and fake_ha.attr("light.a", "brightness") == 200
+    assert _chapter(engine) == "default:night" and engine.last_status.chapter["start"] == taken
+    engine.applied = None  # a template change that could not be applied forgets what was
+    await _tick(engine, at(hour, 40, day=day))
+    await engine.lamps.settle()
+    assert engine.last_status.chapter["start"] == taken and ended == [] and set(engine.lamps.left) == {"light.a"}
+
+
+async def test_a_default_first_found_after_a_day_that_started_nothing_is_dated_the_day_it_is_found(engine, fake_ha):
+    """Cadence first finds the default on the 22nd at 09:00; no chapter started the day before, so when it took over is not
+    known. Its run is dated 00:00 of the day it is found, not of the day before, in `applied` and in its start; and it is
+    one run across the next midnight, and after a restart too."""
+    _configure(engine, fake_ha)
+    _def(engine)
+    _tmpl(engine, _ch("day", clock("08:00"), enabled=False))
+    assert CLOUDY in await _tick(engine, at(9, 0))
+    assert engine.last_status.chapter["start"] == at(0, 0).isoformat()
+    assert (engine.applied["chapter_id"], engine.applied["date"]) == ("default:night", D)
+    assert await _tick(engine, at(1, 0, day=23)) == []
+    assert engine.last_status.chapter["start"] == at(0, 0).isoformat() and engine.applied["date"] == D
 
 
 # ----------------------------------------------------------------------------------------------- lamps beneath
@@ -1212,7 +1266,7 @@ async def test_the_status_entity_names_what_is_beneath(engine, fake_ha):
     assert (rows["evening"]["end"], rows["evening"]["end_pending"]) == (None, True)
     assert tuple(rows["morning"]) == MAIN_ROW_KEYS  # a row with no end is posted as it was
     assert set(attrs["chapter"]) == {"id", "name", "color", "start", "kind"}
-    assert attrs["next"] == {"id": "default:night", "name": "Night", "at": at(12, 0).isoformat(), "pending": None}
+    assert attrs["next"] == {"id": "default:night", "name": "Night", "at": at(12, 0).isoformat(), "pending": False}
     # The pages' status: the running chapter's end, only for a chapter that has one.
     assert (engine.last_status.chapter["end"], engine.last_status.chapter["end_pending"]) == (at(12, 0).isoformat(), False)
     await _tick(engine, at(12, 5))
@@ -1225,6 +1279,31 @@ async def test_the_status_entity_names_what_is_beneath(engine, fake_ha):
     await _settle()
     _, attrs = _posted(fake_ha, STATUS_ENTITY)
     assert "beneath" not in attrs and engine.last_status.beneath is None
+
+
+async def test_next_after_a_waiting_end_is_shown_as_a_waiting_start(engine, fake_ha):
+    """The default after a waiting end is next as a chapter waiting for its start is: from the end's earliest (the chapter's
+    start when it has none), and pending, on the status and on both entities. After a fixed end it is not pending: the
+    entities' `pending` is always true or false."""
+    _configure(engine, fake_ha)
+    _def(engine)
+    fake_ha.set("binary_sensor.door", "on")
+    evening = _ch("evening", clock("18:00"), "evening_dark")
+    _tmpl(engine, _ch("day", clock("08:00"), end=DOOR.model_copy(update={"earliest": "10:00"})), evening)
+    await _tick(engine, at(9, 0))
+    await _settle()
+    at10 = at(10, 0).isoformat()
+    waiting = {"id": "default:night", "name": "Night", "at": at10, "kind": "sensor", "beneath": True, "pending_condition": True}
+    assert engine.last_status.next_chapter == waiting
+    assert _posted(fake_ha, STATUS_ENTITY)[1]["next"] == {"id": "default:night", "name": "Night", "at": at10, "pending": True}
+    _, chapter = _posted(fake_ha, CHAPTER_ENTITY)
+    assert (chapter["next"], chapter["next_at"]) == ("Night", at10)
+    await _tick(engine, at(10, 30))  # armed, the door still open: as an armed start, its earliest
+    assert engine.last_status.next_chapter["at"] == at10 and engine.last_status.next_chapter["pending_condition"] is True
+    _tmpl(engine, _ch("day", clock("08:00"), end=clock("12:00")), evening)
+    await _tick(engine, at(10, 45))
+    await _settle()
+    assert _posted(fake_ha, STATUS_ENTITY)[1]["next"] == {"id": "default:night", "name": "Night", "at": at(12, 0).isoformat(), "pending": False}
 
 
 async def test_the_chapter_entity_reads_the_defaults_name(engine, fake_ha):
@@ -1360,7 +1439,8 @@ async def test_next_names_tomorrows_default_for_a_waiting_end_that_can_only_come
     after_midnight = DOOR.model_copy(update={"earliest": "01:00"})  # at or before the chapter's start: the next morning
     _tmpl(engine, _ch("morning", clock("07:00"), "evening_dark"), _ch("late", clock("22:00"), "evening_dark", end=after_midnight))
     await _tick(engine, at(22, 30))
-    assert engine.last_status.next_chapter == {"id": "default:glow", "name": "Glow", "at": None, "kind": "sensor", "beneath": True}
+    after = {"id": "default:glow", "name": "Glow", "at": at(1, 0, day=23).isoformat(), "kind": "sensor", "beneath": True, "pending_condition": True}
+    assert engine.last_status.next_chapter == after
     # One that can come before midnight: today's default follows it.
     _tmpl(engine, _ch("morning", clock("07:00"), "evening_dark"), _ch("late", clock("22:00"), "evening_dark", end=DOOR))
     await _tick(engine, at(22, 45))
