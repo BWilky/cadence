@@ -1923,9 +1923,15 @@ class Engine:
         else:
             nxt = self.last_status.next_chapter if self.last_status else None
             until = nxt.get("at") if nxt else None
-            if self._hold_end is not None:  # (only while the running chapter has an end)
-                until = self._hold_end["until"]
-                to_end = until is None
+            ahead = self._hold_end  # (only while the running chapter has an end)
+            if ahead is not None:
+                # As the last tick found it: an end that has passed since (a change by hand just after it, before the next
+                # tick) is not named. The hold is then announced as for a chapter with no end, past starts not named either.
+                last = ahead["until"] or ahead.get("by")
+                if last is None or datetime.fromisoformat(last) > now:
+                    until, to_end = ahead["until"], ahead["until"] is None
+                elif until is not None and datetime.fromisoformat(until) <= now:
+                    until = None
         self.hold = ManualHold(active=True, since=now.isoformat(), until=until, reason=reason, timed=timed)
         self._held_to_end = self.hold.since if to_end else None
         self.exec.cancel_all_fades()
@@ -2636,17 +2642,17 @@ class Engine:
                 # Another default that takes over at 00:00 (tomorrow's template picks it, and no chapter starts first) is next.
                 upto = midnight(add_days(day, 1), self.tz)
                 if nxt is None or datetime.fromisoformat(nxt.start or nxt.nominal) > upto:
-                    after = self._default_for(*self._day_pick(add_days(day, 1)))
-                    if after is not None and after.id != running.id:
-                        out.next = {"id": after.id, "name": after.name, "at": upto.isoformat(), "kind": "clock", "beneath": True}
+                    ahead = self._default_ahead(add_days(day, 1))
+                    if ahead is not None and ahead["id"] != running.id:
+                        out.next = {**ahead, "at": upto.isoformat(), "kind": "clock", "beneath": True}
         elif current is not None and (current.end is not None or current.end_pending):
-            after = dflt
+            after = {"id": dflt.id, "name": dflt.name} if dflt is not None else None
             # An end that comes tomorrow, or a waiting one that cannot come before tomorrow: tomorrow's default follows it.
             ends = datetime.fromisoformat(current.end) if current.end is not None else self._end_earliest(current, src, now)
             if ends >= midnight(add_days(day, 1), self.tz):
-                after = self._default_for(*self._day_pick(add_days(day, 1)))
+                after = self._default_ahead(add_days(day, 1))
             if after is not None and self._end_comes_first(current, src, nxt, now):
-                out.next = {"id": after.id, "name": after.name, "at": current.end, "kind": current.end_kind, "beneath": True}
+                out.next = {**after, "at": current.end, "kind": current.end_kind, "beneath": True}
         out.watch = {c.motion_entity for c in (dflt, out.running) if c is not None and c.motion_entity}
         if out.running is None and out.info is None and out.next is None and not out.watch:
             return None
@@ -2655,9 +2661,14 @@ class Engine:
     def _end_first(self, current: ResolvedChapter, src: date, nxt: ResolvedChapter | None, now: datetime) -> dict | None:
         """When a manual hold begun now ends, for a running chapter with an end: {"until": whichever comes first, its fixed
         end or the next chapter's start}; {"until": None} ("until the chapter ends") for a waiting end that can come first.
-        A next start already past (a chapter kept waiting by a hold, or armed and waiting for its condition) is not known,
-        so it is never named. None when the end has passed (the chapter is not running)."""
-        nxt_at = (nxt.start or nxt.nominal) if nxt is not None else None
+        A next chapter armed and waiting for its condition counts from its hard start (`latest`), as the sky's quiet time
+        does: it has started by then at the latest. A next start already past otherwise (a chapter kept waiting by a hold)
+        is not known, so it is never named. `by` is a waiting end's hard latest, when it has one: once that has passed,
+        the end has come. None when the end has passed (the chapter is not running)."""
+        nxt_at: str | None = None
+        if nxt is not None:
+            armed = nxt.start is None and now >= datetime.fromisoformat(nxt.nominal)
+            nxt_at = nxt.latest if armed else nxt.start or nxt.nominal
         if nxt_at is not None and datetime.fromisoformat(nxt_at) <= now:
             nxt_at = None
         if current.end is not None:
@@ -2667,7 +2678,7 @@ class Engine:
             return {"until": nxt_at if nxt_at is not None and datetime.fromisoformat(nxt_at) < end else current.end}
         if nxt_at is not None and not self._end_comes_first(current, src, nxt, now):
             return {"until": nxt_at}
-        return {"until": None}
+        return {"until": None, **({"by": current.end_latest} if current.end_latest else {})}
 
     def _end_comes_first(self, current: ResolvedChapter, src: date, nxt: ResolvedChapter | None, now: datetime) -> bool:
         """Whether the running chapter's end can come before the next chapter starts. A fixed end: it is before the next
@@ -2719,6 +2730,12 @@ class Engine:
         with contextlib.suppress(ValidationError, TypeError):
             return ChapterDef(**raw) if isinstance(raw, dict) else None
         return None
+
+    def _default_ahead(self, day: date) -> dict | None:
+        """{id (`default:<chapter id>`), name} of the default `day` picks, as the building runs it now, for a status that
+        looks ahead to it. Read quietly: that it cannot be read is said when that day's own tick finds it."""
+        info = self._beneath_of(*self._day_pick(day))
+        return {"id": f"{DEFAULT_PREFIX}{info['id']}", "name": info["name"]} if info is not None else None
 
     def _beneath_of(self, tmpl: Template | None, plan: DayPlan | None) -> dict | None:
         """{id, name, color} of the default a template (or a day with its own chapters) picks, read as the tick reads it,
@@ -3085,6 +3102,11 @@ class Engine:
             chapter_obj = next((c for c in self._chapters_for(src_day, live=True) if c.id == current.chapter_id), None)
         self._beneath_now = (chapter_obj, current) if beneath is not None and beneath.running is not None and current else None
         self._hold_chapter = chapter_obj  # a hold begun from now on is this chapter's
+        # How long a hold begun from now on lasts, while the running chapter can end (None: until the next chapter). Set
+        # before anything in this tick can begin a hold, so that one begun as an end passes never reads the last tick's.
+        self._hold_end = None
+        if current is not None and (current.end is not None or current.end_pending):
+            self._hold_end = self._end_first(current, src_day, nxt, now)
         chapter_on = (src_day, chapter_obj.id) if current and chapter_obj else None
         if chapter_on != self._chapter_on:
             self._chapter_on, self._chapter_restores = chapter_on, 0  # a chapter run begins: its restores count from 0
@@ -3338,10 +3360,6 @@ class Engine:
         )
         if beneath is not None:
             self._beneath_status(beneath)
-        # How long a hold begun from now on lasts, while the running chapter can end (None: until the next chapter).
-        self._hold_end = None
-        if current is not None and (current.end is not None or current.end_pending):
-            self._hold_end = self._end_first(current, src_day, nxt, now)
         self.last_status.occupied_reason = occupied_reason  # type: ignore[assignment]
         self.last_status.sky["held"] = held
         # The running chapter's own minimum stay, for the tracker's next reading (the tracker runs before the tick

@@ -398,7 +398,7 @@ def test_trimming_order():
 
 def test_the_rows_ends_and_the_default_go_last():
     """They belong with today's chapters: kept while anything else can go, and dropped only after the last of the events,
-    leaving the rows as cards before ends knew them."""
+    leaving the rows as cards before ends knew them, and the status under the limit."""
     from cadence.engine.publish import MAX_ATTR_BYTES
     from cadence.models import ResolvedChapter
 
@@ -415,11 +415,12 @@ def test_the_rows_ends_and_the_default_go_last():
     assert attrs["beneath"] == beneath and all((r["end"], r["end_pending"]) == (st.timeline[0].end, False) for r in attrs["timeline"])
     rows = [
         ResolvedChapter(chapter_id=f"hall_{i}", name=f"Hall {i}", kind="clock", start=None, nominal="2026-09-22T07:00:00-07:00", end_pending=True)
-        for i in range(250)
+        for i in range(50)  # over the limit with their ends and the music, under it without
     ]
     attrs = attrs_of(st.model_copy(update={"timeline": rows}))
     assert attrs["events"] == [] and "beneath" not in attrs  # everything else went first
-    assert len(attrs["timeline"]) == 250 and not any("end" in r or "end_pending" in r for r in attrs["timeline"])
+    assert len(attrs["timeline"]) == 50 and not any("end" in r or "end_pending" in r for r in attrs["timeline"])
+    assert len(json.dumps(attrs)) <= MAX_ATTR_BYTES  # and it is under the limit once they have gone
 
 
 def test_small_status_publishes_everything():

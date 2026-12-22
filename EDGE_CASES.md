@@ -218,11 +218,28 @@ Most entries are one of a few mistakes. Check a new feature against each.
   though the end ends it at 23:00; and, while the next chapter is kept waiting, its start, which has passed. For a
   waiting end the time is not known at all.
 - **Rule now:** with an end, the hold is announced until whichever comes first, the fixed end or the next start, and a
-  next start already past is never named; with a waiting end that can come first, "until the chapter ends" (`until`
-  none). A chapter with no end is announced as before, a past start of a held chapter included (a known quirk of
+  next start already past is never named (a next chapter armed and waiting for its condition counts from its hard
+  start); with a waiting end that can come first, "until the chapter ends" (`until` none). A chapter with no end is announced as before, a past start of a held chapter included (a known quirk of
   holds, left as it was).
 - **Guarded by:** `tests/test_chapter_ends.py::test_a_hold_is_announced_until_the_end_when_that_comes_first`,
-  `::test_a_hold_with_no_end_in_sight_is_announced_as_before`.
+  `::test_a_hold_with_no_end_in_sight_is_announced_as_before`,
+  `::test_a_hold_ends_by_the_hard_start_of_a_next_chapter_waiting_for_its_condition`.
+
+### A change by hand just after an end, before the next tick
+- **Scenario:** Day ends at 12:00 and Evening starts at 18:00, with no default. The last tick ran at 11:59:58; the
+  lights are changed by hand at 12:00:03. Or, run only when occupied, a light is switched on in the empty building and
+  the tick that finds it is the first after the end.
+- **Catch:** in the first build, the hold's end was the last tick's: "holding until 12:00", a time already past. The next
+  tick did not release it (it began after the end, and nothing was current, so there was no chapter change): the cards
+  showed "until 12:00" until Evening, six hours on. The hold the tick itself begins read the last tick's value too.
+- **Rule now:** a hold's end as the last tick found it is used only while it is still ahead (a waiting end only while
+  its hard latest is). Otherwise the hold is announced as for a chapter with no end, until the next chapter, and that is
+  when it ends; a next start already past is not named either (with the default after the end, "until the next
+  chapter", and the default's takeover on the next tick ends it). The tick works out the hold's end before anything in
+  it can begin a hold.
+- **Guarded by:** `tests/test_chapter_ends.py::test_a_hold_begun_just_after_an_end_is_not_announced_until_a_time_already_past`,
+  `::test_a_hold_the_tick_begins_as_an_end_passes_is_announced_as_after_it`,
+  `tests/test_default_chapter.py::test_a_hold_begun_just_after_an_end_with_the_default_after_it_names_no_past_time`.
 
 ### A second change while the first is being judged
 - **Scenario:** lights changed; the hold released within two seconds (Resume); lights changed again inside the
@@ -716,8 +733,10 @@ Most entries are one of a few mistakes. Check a new feature against each.
 - **Rule now:** tomorrow's default, when it is another, is next at 00:00: a hold is announced until then and the sky is
   quiet before it, as before a chapter. An end, fixed or waiting, that cannot come before midnight is followed by
   tomorrow's default.
+  Looking ahead to tomorrow's default says nothing: that it cannot be read is said by tomorrow's own tick.
 - **Guarded by:** `tests/test_default_chapter.py::test_next_names_another_default_that_takes_over_at_midnight`,
-  `::test_next_names_tomorrows_default_for_a_waiting_end_that_can_only_come_after_midnight`.
+  `::test_next_names_tomorrows_default_for_a_waiting_end_that_can_only_come_after_midnight`,
+  `::test_a_look_ahead_to_tomorrows_default_says_nothing`.
 
 ### The default across several midnights: when it started
 - **Scenario:** the default takes over at 23:00 and the days after run it all day.

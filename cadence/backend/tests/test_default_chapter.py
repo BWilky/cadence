@@ -1317,6 +1317,37 @@ async def test_next_names_tomorrows_default_for_a_waiting_end_that_can_only_come
     assert engine.last_status.next_chapter["id"] == "default:night"
 
 
+async def test_a_hold_begun_just_after_an_end_with_the_default_after_it_names_no_past_time(engine, fake_ha):
+    """The last tick named the default (12:00) as next; a change by hand comes at 12:00:03, before the next tick. No time
+    already past is named: the hold is "until the next chapter", and the default's takeover on the next tick ends it."""
+    _configure(engine, fake_ha)
+    _def(engine)
+    _tmpl(engine, _ch("day", clock("08:00"), end=clock("12:00")), _ch("evening", clock("18:00"), "evening_dark"))
+    await _tick(engine, at(11, 59) + timedelta(seconds=58))
+    assert engine.last_status.next_chapter["at"] == at(12, 0).isoformat()
+    _freeze(engine, at(12, 0) + timedelta(seconds=3))
+    engine._begin_hold("The lights were changed by hand")
+    assert engine.hold.active and engine.hold.until is None
+    assert _logged(engine, "The lights were changed by hand: holding until the next chapter")
+    await _tick(engine, at(12, 0) + timedelta(seconds=10))
+    assert _chapter(engine) == "default:night" and not engine.hold.active
+
+
+async def test_a_look_ahead_to_tomorrows_default_says_nothing(engine, fake_ha):
+    """The default runs this evening before a chapter tomorrow; tomorrow's template names a default that cannot be read.
+    Looking ahead to it says nothing: it is said once, when tomorrow's own tick finds it."""
+    _configure(engine, fake_ha)
+    _def(engine)
+    _tmpl(engine, _ch("day", clock("08:00"), end=clock("12:00")))
+    _tmpl(engine, _ch("day", clock("08:00")), tid="other", name="Other", default="lost")
+    _plan(engine, "2026-09-23", template_id="other")
+    for when in (at(12, 5), at(20, 0), at(23, 50)):
+        await _tick(engine, when)
+    assert _chapter(engine) == "default:night" and not _logged(engine, "cannot be read")
+    await _tick(engine, at(0, 5, day=23))
+    assert len(_logged(engine, "The default chapter of 'Other' cannot be read")) == 1
+
+
 async def test_next_names_another_default_that_takes_over_at_midnight(engine, fake_ha):
     """While the default runs and tomorrow's template picks another, that one takes over at 00:00: it is next, a hold is
     announced until then, and the sky is quiet before it as before a chapter."""
