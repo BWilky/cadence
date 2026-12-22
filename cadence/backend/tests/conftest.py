@@ -34,6 +34,7 @@ class FakeHA:
         self.failing: dict[tuple[str, str], object] = {}
         # Lamps added with lamp() obey light.turn_on / light.turn_off; any other light only records the call.
         self.lamps: dict[str, dict] = {}  # lamp -> what it can do (supported_color_modes, kelvin range)
+        self.switches: set[str] = set()  # switches added with switch() obey switch.turn_on / switch.turn_off
         self.deaf: set[str] = set()  # lamps that ignore commands (the call still succeeds)
         self.hang: dict[str, float] = {}  # lamp -> seconds before it changes; a call returns after its slowest lamp
         self.rest_calls: list[tuple] = []  # REST calls: (method, path, json)
@@ -131,8 +132,8 @@ class FakeHA:
                 return {"response": {"scene": scene, "commands": 10 * len(outputs), "outputs": outputs, "job_id": self._job_ids}}
             return {"response": {}} if return_response else {}
         self.calls.append((domain, service, target, data))
-        if domain == "light" and service in ("turn_on", "turn_off"):
-            await self._obey(service, target, data, ctx)
+        if domain in ("light", "switch") and service in ("turn_on", "turn_off"):
+            await self._obey(domain, service, target, data, ctx)
         if return_response:
             if domain == "calendar" and service == "get_events":
                 lo, hi = data["start_date_time"][:10], data["end_date_time"][:10]
@@ -149,8 +150,13 @@ class FakeHA:
         self.lamps[eid] = {"supported_color_modes": list(modes), "min_color_temp_kelvin": 2700, "max_color_temp_kelvin": 5000}
         return self.set(eid, state, **{**self.lamps[eid], **attrs})
 
-    async def _obey(self, service, target, data, context=None):
-        """Each targeted lamp takes the command after its own `hang` delay; returns once the slowest has."""
+    def switch(self, eid, state="off"):
+        """A switch that obeys switch commands: on or off, with nothing else to report."""
+        self.switches.add(eid)
+        return self.set(eid, state, friendly_name=eid)
+
+    async def _obey(self, domain, service, target, data, context=None):
+        """Each targeted lamp of that domain takes the command after its own `hang` delay; returns once the slowest has."""
         ids = (target or {}).get("entity_id") or []
         ids = [ids] if isinstance(ids, str) else ids
 
@@ -160,10 +166,14 @@ class FakeHA:
                 await asyncio.sleep(delay)
             if eid in self.deaf or self.state(eid) in (None, "unavailable", "unknown"):
                 return
+            if eid in self.switches:
+                await self.fire(eid, "on" if service == "turn_on" else "off", context=context, friendly_name=eid)
+                return
             state, attrs = self._lamp_after(eid, service, data or {})
             await self.fire(eid, state, context=context, **attrs)
 
-        await asyncio.gather(*(one(e) for e in ids if e in self.lamps))
+        own = self.switches if domain == "switch" else self.lamps.keys()
+        await asyncio.gather(*(one(e) for e in ids if e in own))
 
     def _lamp_after(self, eid, service, data):
         """A lamp's state and attributes once it has obeyed `light.<service>` with `data`."""

@@ -1,6 +1,7 @@
 """Lamp level maths: what a lamp can do, what a scene asks of it, and how far along a fade it is.
 
-Pure functions, no I/O. A lamp is any `light.` entity; levels are percentages, colours are either
+Pure functions, no I/O. A lamp is a `light.` or a `switch.` entity (a switch is on or off,
+nothing between); levels are percentages, colours are either
 a kelvin or a hue and saturation.
 """
 
@@ -51,6 +52,20 @@ def caps_of(attrs: dict) -> LampCaps:
         max_kelvin=attrs.get("max_color_temp_kelvin"),
         kelvin_as_hs=colour and "color_temp" not in modes,
     )
+
+
+# A switch can only be on or off: no dimming, no tone, no colour. Its command is turn_on at any level above 0, else turn_off.
+SWITCH_CAPS = LampCaps(dim=False, tone=False, colour=False, min_kelvin=None, max_kelvin=None)
+
+
+def domain_of(entity_id: str) -> str:
+    """The Home Assistant domain a lamp is called through: `switch` for a switch, else `light`."""
+    return "switch" if entity_id.startswith("switch.") else "light"
+
+
+def caps_for(entity_id: str, attrs: dict) -> LampCaps:
+    """What a lamp can do: a switch only on and off, a light by its `supported_color_modes`."""
+    return SWITCH_CAPS if domain_of(entity_id) == "switch" else caps_of(attrs)
 
 
 def read_level(state: dict | None) -> LampLevel | None:

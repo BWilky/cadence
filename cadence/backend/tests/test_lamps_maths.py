@@ -1,11 +1,13 @@
 """Lamp level maths: capabilities, targets, commands, "is it there" and the fade line."""
 
 from cadence.engine.lamps import (
+    SWITCH_CAPS,
     LampCaps,
     LampTarget,
     along,
     caps_of,
     command,
+    domain_of,
     is_there,
     min_percent_of,
     read_level,
@@ -129,3 +131,16 @@ def test_along_colour_kinds():
     assert along(start, LampTarget(50, None), 0.3, 1).colour is None            # nothing asked: leave it
     mid = along(LampLevel(brightness=50, colour=LampColour(hs=(10, 20))), LampTarget(50, LampColour(hs=(350, 60))), 0.5, 1).colour
     assert mid.hs[1] == 40 and mid.hs[0] in (0, 360)
+
+
+def test_a_switch_is_on_at_any_level_above_nothing_and_off_at_nothing():
+    assert domain_of("switch.s") == "switch" and domain_of("light.a") == "light"
+    on, off = LampLevel(brightness=100, colour=None), LampLevel(brightness=0)
+    assert read_level({"state": "on", "attributes": {}}) == on and read_level({"state": "off", "attributes": {}}) == off
+    assert is_there(on, LampTarget(30, LampColour(kelvin=2700)), SWITCH_CAPS)  # any level above 0 is on
+    assert not is_there(off, LampTarget(30, None), SWITCH_CAPS) and not is_there(on, LampTarget(0, None), SWITCH_CAPS)
+    assert is_there(off, LampTarget(0, None), SWITCH_CAPS)
+    # a fade up switches on at its first step, one down switches off only when it lands
+    assert command(along(off, LampTarget(100, None), 0.01, 1), SWITCH_CAPS) == ("turn_on", {})
+    assert command(along(on, LampTarget(0, None), 0.99, 1), SWITCH_CAPS) == ("turn_on", {})
+    assert command(along(on, LampTarget(0, None), 1.0, 1), SWITCH_CAPS) == ("turn_off", {})

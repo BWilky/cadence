@@ -35,8 +35,8 @@ def test_colour_is_one_or_the_other():
             LampColour(**bad)
 
 
-def test_group_takes_only_lights_once():
-    for bad in (["switch.x"], ["light.a", "light.a"]):
+def test_group_takes_only_lights_and_switches_once():
+    for bad in (["fan.x"], ["light.a", "light.a"]):
         with pytest.raises(ValueError):
             LampGroup(id="g", name="G", entities=bad)
 

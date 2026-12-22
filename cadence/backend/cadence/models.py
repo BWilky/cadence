@@ -6,7 +6,7 @@ Vocabulary
   (RA2 phantom-button scenes, native HA scenes for WiZ bulbs, ...). It carries no music.
   Each linked HA scene may name the RA2 keypad LED switch that lights when that scene is active,
   which is how Cadence tracks fades and detects manual changes.
-* **Lamp** — any Home Assistant `light.` entity that is not a Lutron zone.
+* **Lamp** — any Home Assistant `light.` or `switch.` entity that is not a Lutron zone.
 * **Lamp group** — a named set of lamps with one shared floor: the lowest brightness (percent) at which
   the lamps in it still work. A lamp belongs to at most one group.
 * **Lamp scene** — a named look for lamps: a brightness (and optionally a colour) per lamp, plus an
@@ -126,7 +126,7 @@ class LampScene(BaseModel):
     description: str = ""
     color: str | None = None
     tone: LampColour | None = None
-    levels: dict[str, LampLevel] = Field(default_factory=dict)  # light entity id -> level
+    levels: dict[str, LampLevel] = Field(default_factory=dict)  # lamp (light or switch) entity id -> level
 
 
 class LampGroup(BaseModel):
@@ -138,8 +138,8 @@ class LampGroup(BaseModel):
     @field_validator("entities")
     @classmethod
     def _v_entities(cls, v: list[str]) -> list[str]:
-        if any(not e.startswith("light.") for e in v):
-            raise ValueError("a lamp group holds light entities only")
+        if any(not e.startswith(("light.", "switch.")) for e in v):
+            raise ValueError("a lamp group holds lights and switches only")
         if len(v) != len(set(v)):
             raise ValueError("a lamp is listed twice")
         return v

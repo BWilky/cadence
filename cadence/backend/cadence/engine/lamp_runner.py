@@ -20,7 +20,7 @@ from typing import Any
 from ..ha.client import context_id
 from ..models import LampColour, LampGroup, LampLevel
 from .actions import MIN_LUTRON_FADE_S, deliberate_now
-from .lamps import LampTarget, _hue_gap, along, caps_of, command, is_there, min_percent_of, read_level
+from .lamps import LampTarget, _hue_gap, along, caps_for, command, domain_of, is_there, min_percent_of, read_level
 
 log = logging.getLogger(__name__)
 
@@ -121,18 +121,20 @@ def _moved(last: tuple[str, dict], now: tuple[str, dict]) -> bool:
     return False
 
 
-def _batches(commands: Commands) -> list[tuple[str, list[str], dict]]:
-    """One (service, lamps, data) per distinct payload, so lamps asked the same thing share a call."""
-    by_payload: dict[str, tuple[str, list[str], dict]] = {}
+def _batches(commands: Commands) -> list[tuple[str, str, list[str], dict]]:
+    """One (domain, service, lamps, data) per distinct domain and payload, so lamps asked the same thing share a call
+    (a light and a switch never do: each is called with its own service)."""
+    by_payload: dict[str, tuple[str, str, list[str], dict]] = {}
     for entity, (service, data) in commands.items():
-        key = json.dumps([service, data], sort_keys=True)
-        by_payload.setdefault(key, (service, [], data))[1].append(entity)
-    return [(service, sorted(ids), data) for service, ids, data in by_payload.values()]
+        domain = domain_of(entity)
+        key = json.dumps([domain, service, data], sort_keys=True)
+        by_payload.setdefault(key, (domain, service, [], data))[2].append(entity)
+    return [(domain, service, sorted(ids), data) for domain, service, ids, data in by_payload.values()]
 
 
 def _described(commands: Commands) -> list[dict]:
     """The calls `commands` make, for the Activity log: one per distinct payload."""
-    return [{"service": f"light.{service}", "entity_id": ids, "data": data} for service, ids, data in _batches(commands)]
+    return [{"service": f"{domain}.{service}", "entity_id": ids, "data": data} for domain, service, ids, data in _batches(commands)]
 
 
 class LampRunner:
@@ -334,7 +336,7 @@ class LampRunner:
                 owed.add(entity)
                 if target.brightness > 0:
                     starts[entity] = LampLevel(brightness=0)
-            elif not is_there(live, target, caps_of(state.get("attributes") or {})):
+            elif not is_there(live, target, caps_for(entity, state.get("attributes") or {})):
                 starts[entity] = live
                 moving.append(entity)
         if not moving:
@@ -436,7 +438,7 @@ class LampRunner:
             state = self.ha.states.get(entity)
             if read_level(state) is None:
                 continue  # unreachable: it is sent the line when it comes back
-            caps = caps_of(state.get("attributes") or {})
+            caps = caps_for(entity, state.get("attributes") or {})
             point = along(start, self.targets[entity], fraction, floors.get(entity, 1))
             cmd = command(point, caps)
             sent = self._sent.get(entity)
@@ -527,7 +529,7 @@ class LampRunner:
                 if read_level(state) is None:
                     continue  # unreachable: it is sent the line when it comes back
                 point = along(fade.starts[entity], self.targets[entity], max(0.0, (now - fade.started) / fade.seconds), floors.get(entity, 1))
-                cmd = command(point, caps_of(state.get("attributes") or {}))
+                cmd = command(point, caps_for(entity, state.get("attributes") or {}))
                 self._remember(entity, now, point, cmd)
                 steps[entity] = cmd
         rest = {e: self.targets[e] for e in back - joining}
@@ -560,7 +562,7 @@ class LampRunner:
         live = read_level(state)
         if target is None or live is None or state is None:
             return
-        self._say_by_hand(entity_id, command(target, caps_of(state.get("attributes") or {})), live)
+        self._say_by_hand(entity_id, command(target, caps_for(entity_id, state.get("attributes") or {})), live)
 
     def try_now(self, targets: dict[str, LampTarget]) -> None:
         """Send these levels now, as a burst with its check (a scene's Test button). The lamps then count as changed
@@ -664,7 +666,7 @@ class LampRunner:
                 if owe:
                     self.owed.add(entity)
                 continue
-            commands[entity] = command(target, caps_of(state.get("attributes") or {}))
+            commands[entity] = command(target, caps_for(entity, state.get("attributes") or {}))
         return commands
 
     # ------------------------------------------------------------------ what the lamps report
@@ -687,7 +689,7 @@ class LampRunner:
                 check.waiting.discard(entity_id)
         if live is None:
             return None  # gone unreachable: nothing to compare until it comes back
-        caps = caps_of((new or {}).get("attributes") or {})
+        caps = caps_for(entity_id, (new or {}).get("attributes") or {})
         if came_back:
             if target.brightness > 0:
                 if self.running:  # Cadence is running the look: its level, as a burst of one
@@ -716,7 +718,7 @@ class LampRunner:
         assert fade is not None
         if live is None:
             return None  # gone unreachable: skipped until it comes back
-        caps = caps_of((new or {}).get("attributes") or {})
+        caps = caps_for(entity_id, (new or {}).get("attributes") or {})
         if came_back:
             if not self.is_dry_run():  # whatever `running` says: the fade's next pass would send it anyway
                 now = self.clock()
@@ -745,7 +747,7 @@ class LampRunner:
         (Lamps a Test, a Try, a preview or an activated scene set are not said here: that was someone's own doing.)"""
         service, data = sent
         said = f"{entity_id} was changed by hand (Cadence sent {_command_said(sent)}, it reports {_live_said(live)})"
-        detail = {"entity_id": entity_id, "sent": {"service": f"light.{service}", "data": data}, "reported": live.model_dump()}
+        detail = {"entity_id": entity_id, "sent": {"service": f"{domain_of(entity_id)}.{service}", "data": data}, "reported": live.model_dump()}
         self._log("info", f"{said}: left as it is until the next look", detail)
 
     def _just_resumed(self) -> bool:
@@ -753,17 +755,17 @@ class LampRunner:
 
     async def _send(self, commands: Commands, errors: dict[str, str]) -> None:
         """Send every command at once, one call per distinct payload."""
-        await asyncio.gather(*(self._call(service, ids, data, errors) for service, ids, data in _batches(commands)))
+        await asyncio.gather(*(self._call(domain, service, ids, data, errors) for domain, service, ids, data in _batches(commands)))
 
-    async def _call(self, service: str, ids: list[str], data: dict, errors: dict[str, str]) -> None:
-        """One light call; a call Home Assistant took is told to `on_call`, as the executor tells its own: a look's, a
+    async def _call(self, domain: str, service: str, ids: list[str], data: dict, errors: dict[str, str]) -> None:
+        """One light or switch call; a call Home Assistant took is told to `on_call`, as the executor tells its own: a look's, a
         fade's or a put-back's send is Cadence's own, one made inside `Executor.deliberate()` (the Lamps page) is
         someone's press."""
         try:
-            res = await self.ha.call_service("light", service, target={"entity_id": ids}, data=data or None)
+            res = await self.ha.call_service(domain, service, target={"entity_id": ids}, data=data or None)
         except Exception as exc:  # noqa: BLE001 — a failed call touches only its own lamps; the check names them
             why = str(exc) or type(exc).__name__
-            log.debug("light.%s %s failed: %s", service, ids, why)
+            log.debug("%s.%s %s failed: %s", domain, service, ids, why)
             for entity in ids:
                 errors[entity] = why
             return
@@ -791,7 +793,7 @@ class LampRunner:
                     self.owed.add(entity)
                     dropped = True
                 continue
-            caps = caps_of(state.get("attributes") or {})
+            caps = caps_for(entity, state.get("attributes") or {})
             if is_there(live, targets[entity], caps):
                 waiting.discard(entity)
             else:
