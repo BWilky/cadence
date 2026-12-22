@@ -121,12 +121,14 @@ Most entries are one of a few mistakes. Check a new feature against each.
   night's lights would stop going out and nobody would know why. A chapter's own page cannot do this: an end belongs
   to the place, not to the shared chapter.
 - **Rule now:** a key not sent (read from `model_fields_set`) keeps what is stored: the default and the lamps choice on
-  the document, and each place's end by place id, whole chapters written out in full included. A key sent as `null`
+  the document, and each place's end by place id, whole chapters written out in full included, and the chapters a day
+  adds to its template (`extra_chapters`) as well as a day's own. A key sent as `null`
   removes it, and a place new to the document has nothing to keep. A default naming no shared chapter is refused (400
   `unknown chapter: <id>`), unless it is the one already stored. A chapter that is a template's or a day's default
   cannot be deleted (409).
 - **Guarded by:** `tests/test_shared_chapters_api.py::test_a_page_from_before_keeps_the_default_the_lamps_choice_and_the_ends`,
-  `::test_a_day_keeps_its_own_default_from_an_old_page`, `::test_null_removes_them`, `::test_an_unknown_default_is_refused`,
+  `::test_a_day_keeps_its_own_default_from_an_old_page`, `::test_a_days_added_chapters_keep_their_ends_from_an_old_page`,
+  `::test_null_removes_them`, `::test_an_unknown_default_is_refused`,
   `::test_a_chapter_that_is_a_default_cannot_be_deleted`, `tests/test_old_documents.py::test_a_template_a_plan_and_a_place_from_before_load`.
 
 ### Going back a version
@@ -764,8 +766,13 @@ Most entries are one of a few mistakes. Check a new feature against each.
 - **Rule now:** every new branch of `Engine.tick` is behind "a row has an end" or "the template picked a default": for
   such a day `_chapter_ends` is not entered, `_night_at_change` returns when neither chapter is a default, and nothing
   new is posted (`beneath` and a row's `end` are left out of the entities, not nulls).
-- **Guarded by:** `tests/test_chapter_ends.py::test_a_template_with_no_ends_runs_a_whole_day_as_before`,
-  `tests/test_default_chapter.py::test_a_template_with_no_default_is_as_before`,
+- **Also:** until this release's final review the two whole-day tests below compared the day with the new step forced
+  off, not with 0.22.0 itself, and were named as if they did. A day recorded from 0.22.0 is now kept and compared.
+- **Guarded by:** `tests/test_as_before.py::test_a_day_with_no_default_and_no_ends_runs_as_on_0_22` (three whole days
+  recorded from 0.22.0, compared step by step: the calls, the Activity lines, `applied`, the journal, the saved record,
+  the hold and the posted entities),
+  `tests/test_chapter_ends.py::test_with_no_ends_the_ends_step_is_never_entered_and_nothing_ended_is_saved`,
+  `tests/test_default_chapter.py::test_with_no_default_the_default_takes_over_nowhere_and_ends_no_night`,
   `::test_a_template_with_no_default_sends_its_lamps_as_before`,
   `::test_a_one_storyline_site_with_no_default_publishes_as_before`.
 
@@ -1006,6 +1013,36 @@ Most entries are one of a few mistakes. Check a new feature against each.
   that time. After a restart it reads 00:00 of the day it took over on (see "Known and accepted").
 - **Guarded by:** `tests/test_default_chapter.py::test_a_default_over_two_midnights_started_when_it_took_over`.
 
+### A default set to None, then picked again
+- **Scenario:** a template's default is set to None on the template page, with "Take the default's level" chosen for
+  the lamps a look does not name; later a default is picked again.
+- **Catch:** the choice stayed in the stored document while there was no default, unseen (the page shows it only with a
+  default), and came back with the next default picked: lamps no look names would take that default's level though the
+  page never showed the choice being made.
+- **Rule now:** setting the default to None sets the lamps choice back to "Leave them as they are", so a default picked
+  later starts from leaving lamps alone.
+- **Guarded by:** the front end's type check and build only (the front end has no test runner); the server side of a
+  null default is `tests/test_shared_chapters_api.py::test_null_removes_them`.
+
+### A day's own default when the day goes back to a template
+- **Scenario:** a day with chapters of its own (and a default of its own) is sent a template with `replace_own`, or is
+  put back on its template.
+- **Rule now:** the day's default and its lamps choice go with its chapters; the day then follows the template's.
+- **Guarded by:** `tests/test_template_command.py::test_replace_own_drops_the_days_own_default_with_its_chapters`,
+  `tests/test_shared_chapters.py::test_a_day_given_its_own_chapters_takes_the_templates_default`.
+
+### Away lights tomorrow
+- **Scenario:** tomorrow is inside an away period and has chapters and a default of its own.
+- **Rule now:** on away lights the Away template runs, so tomorrow on the status shows the Away template's default.
+- **Guarded by:** `tests/test_default_chapter.py::test_tomorrow_on_away_lights_shows_the_away_templates_default`.
+
+### The default's first look after an outage
+- **Scenario:** a chapter ends while Home Assistant is away; the default takes over (the night ends) and sends nothing.
+  A door light is set by hand meanwhile, and the reconnect finds it changed and leaves it alone.
+- **Rule now:** the default's look carries no night, so its first look after the reconnect begins none: the door light
+  stays as it was set and is sent nothing.
+- **Guarded by:** `tests/test_default_chapter.py::test_the_defaults_first_look_after_an_outage_leaves_a_lamp_marked_since_the_takeover`.
+
 ## Known and accepted
 
 - A parentless, userless call on a light Cadence is fading, from something that is neither an automation nor a
@@ -1040,8 +1077,6 @@ Most entries are one of a few mistakes. Check a new feature against each.
 - The pages work out for themselves that a waiting end's `earliest` at or before the chapter's start is the next
   morning; the status rows carry no `earliest`. The Now track draws a waiting end up to its latest with a mark, not a
   tail.
-- A template whose default is cleared keeps `unnamed_lamps: "default"` in the stored document. It does nothing without a
-  default, and takes effect again if a default is picked (the page shows the choice only then).
 - A day with no chapters of its own that is sent a `default_chapter` stores it and ignores it.
 - A manual hold announced "until the chapter ends" reads "until the next chapter" after a restart (the words only: the hold
   ends at the same moment).

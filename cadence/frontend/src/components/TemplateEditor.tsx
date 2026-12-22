@@ -252,7 +252,8 @@ export function TemplateEditor(props: { template: Template; templates: Template[
 /**
  * The template's default: a shared chapter that runs whenever the template runs and no chapter does, drawn beneath the
  * day on the slate. A chapter may be both used on the day and the default. With a default picked, what the lamps a look
- * does not name do. `chapters` is null until the list loads; a default whose chapter is gone shows "(missing chapter)".
+ * does not name do; set back to "leave" when the default is set to None, so a default picked later starts from it.
+ * `chapters` is null until the list loads; a default whose chapter is gone shows "(missing chapter)".
  */
 function BeneathEditor(props: { template: Template; chapters: ChapterDef[] | null; onChange: (patch: Partial<Template>) => void }) {
   const picked = props.template.default_chapter ?? null;
@@ -262,7 +263,11 @@ function BeneathEditor(props: { template: Template; chapters: ChapterDef[] | nul
     <Section>
       <Field label="Default beneath the day" help="Runs whenever this template runs and no chapter does. Its music is not used.">
         {props.chapters ? (
-          <select className="select sm w-full" value={picked ?? ""} onChange={(e) => props.onChange({ default_chapter: e.target.value || null })}>
+          <select
+            className="select sm w-full"
+            value={picked ?? ""}
+            onChange={(e) => props.onChange(e.target.value ? { default_chapter: e.target.value } : { default_chapter: null, unnamed_lamps: "leave" })}
+          >
             <option value="">None</option>
             {picked !== null && !found ? <option value={picked}>(missing chapter)</option> : null}
             {choices.map((d) => (

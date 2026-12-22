@@ -638,3 +638,17 @@ async def test_a_day_keeps_its_own_default_from_an_old_page(store, fake_ha, tmp_
     stored = store.get("plan", day)
     assert stored["default_chapter"] is None and stored["unnamed_lamps"] is None
     assert c.put(f"/api/plans/{day}", json={"date": day, "default_chapter": "nope"}).status_code == 400
+
+
+async def test_a_days_added_chapters_keep_their_ends_from_an_old_page(store, fake_ha, tmp_path):
+    """A day that follows its template with chapters added (`extra_chapters`): a page from before the ends sends them with
+    no `end` key, and each keeps the end it has; a place new to the day has nothing to keep."""
+    _, c = _site_client(store, fake_ha, tmp_path)
+    _stored_default(store)
+    day = (date.today() + timedelta(days=1)).isoformat()
+    store.put("plan", day, {"date": day, "template_id": "t1", "extra_chapters": [_with_end(_place("x1", "c1", "15:00"))]})
+    old = {"date": day, "template_id": "t1", "extra_chapters": [_place("x1", "c1", "16:00"), _place("x2", "c1", "17:00")]}
+    assert c.put(f"/api/plans/{day}", json=old).status_code == 200
+    extra = store.get("plan", day)["extra_chapters"]
+    assert extra[0]["end"]["time"] == "22:00" and extra[0]["start"]["time"] == "16:00"
+    assert extra[1].get("end") is None

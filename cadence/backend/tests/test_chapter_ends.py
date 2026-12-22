@@ -169,12 +169,11 @@ async def _whole_day(tmp_path, name: str, *, late: bool) -> list[dict]:
     return out
 
 
-async def test_a_template_with_no_ends_runs_a_whole_day_as_before(tmp_path, monkeypatch):
-    """What this proves: for a template whose chapters have no ends, the gate in front of the tick's new step stays
-    closed all day (the step is never entered), and the day runs the same with the step forced off, tick by tick, in
-    everything it sends, says, records and saves. The lines both arms share (the replay of `ended` in `_resolve`, the end
-    branch of `_hold_release`, the watched end sensors, the saved record) are inert there: they are guarded by the
-    existing chapter-hold and conditional-start tests, and by the upgrade comparison against the installed release."""
+async def test_with_no_ends_the_ends_step_is_never_entered_and_nothing_ended_is_saved(tmp_path, monkeypatch):
+    """What this proves: for a template whose chapters have no ends, the gate in front of the tick's ends step stays
+    closed all day (the step is never entered), forcing the gate shut changes nothing the day sends, says, records or
+    saves, and no `ended` is ever saved. It does not compare with 0.22.0: `tests/test_as_before.py` does, against a day
+    recorded from it."""
     entered = []
     step = Engine._chapter_ends
 

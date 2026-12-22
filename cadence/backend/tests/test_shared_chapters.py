@@ -547,5 +547,10 @@ def test_a_day_given_its_own_chapters_takes_the_templates_default(engine, fake_h
     third = date(2026, 9, 24)
     out = engine.copy_day(first, [third])
     assert (out[0].default_chapter, out[0].unnamed_lamps) == ("dusk", "leave")
+    own = engine.plan(first)
+    own.notes = "a wedding"  # (a day with notes is kept by the reset, so what the reset clears can be seen)
+    engine.store.put("plan", first.isoformat(), own.model_dump())
     engine.reset_day(first)  # back on the template: the day's own copies go
-    assert engine.plan(first) is None or (engine.plan(first).default_chapter, engine.plan(first).unnamed_lamps) == (None, None)
+    kept = engine.plan(first)
+    assert kept is not None and kept.notes == "a wedding"
+    assert (kept.default_chapter, kept.unnamed_lamps) == (None, None)

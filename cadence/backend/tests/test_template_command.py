@@ -144,6 +144,20 @@ async def test_detached_day_is_refused_without_replace_own(engine, fake_ha):
     assert fake_ha.calls == [OCC]
 
 
+async def test_replace_own_drops_the_days_own_default_with_its_chapters(engine, fake_ha):
+    """A day with chapters of its own can have a default of its own and its own choice for lamps no look names. Sending a
+    template with `replace_own` drops them with the chapters: the day follows the template, whose default is its own."""
+    await _running(engine, fake_ha)
+    plan = engine.detach_day(NINE.date())
+    plan.default_chapter, plan.unnamed_lamps, plan.notes = "night", "default", "wedding"
+    engine.store.put(KIND_PLAN, plan.date, plan.model_dump())
+    assert await engine.handle_command(_swap(replace_own="true", fade_minutes=0))
+    p = _plan(engine)
+    assert p.chapters is None and p.template_id == "occupied" and p.notes == "wedding"
+    assert (p.default_chapter, p.unnamed_lamps) == (None, None)
+    assert engine.store.get(KIND_PLAN, p.date)["default_chapter"] is None
+
+
 async def test_default_clears_the_choice(engine, fake_ha):
     await _running(engine, fake_ha)
     assert await engine.handle_command(_swap(fade_minutes=0))

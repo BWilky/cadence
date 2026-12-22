@@ -107,12 +107,11 @@ def _ends_day(engine) -> None:
     )
 
 
-async def test_a_template_with_no_default_is_as_before(tmp_path, monkeypatch):
-    """What this proves: for a template whose chapters have ends and that picks no default, the step is entered (it has
-    ends) and the default's part of it finds nothing on every tick, and the day runs the same, tick by tick, with that part
-    forced off, in everything it sends, says, records and saves (the ends' own comparison, `test_chapter_ends`, with
-    ends in the template). The lines a template with neither runs are guarded by the ends' comparison, which still finds
-    the step never entered."""
+async def test_with_no_default_the_default_takes_over_nowhere_and_ends_no_night(tmp_path, monkeypatch):
+    """What this proves: for a template whose chapters have ends and that picks no default, the ends step is entered (it
+    has ends), the default's part of it finds nothing on every tick and ends no lamp night, and forcing that part off
+    changes nothing the day sends, says, records or saves. It does not compare with 0.22.0 (this template has ends, which
+    0.22.0 did not know); `tests/test_as_before.py` compares a template with neither against a day recorded from it."""
     monkeypatch.setattr(ends, "_late_day", _ends_day)
     read = Engine._default_for
     step = Engine._beneath_step
@@ -366,6 +365,22 @@ async def test_the_away_templates_default_runs_on_away_lights(engine, fake_ha):
     assert AWAY_NIGHT in calls and CLOUDY not in calls and AWAY_DAY not in calls
     assert _chapter(engine) == "default:away_glow"
     assert engine.last_status.beneath == {"id": "away_glow", "name": "Away glow", "color": "#223344"}
+
+
+async def test_tomorrow_on_away_lights_shows_the_away_templates_default(engine, fake_ha):
+    """Tomorrow is inside the away period and has chapters of its own with a default of its own (Night). On away lights
+    the Away template runs, so tomorrow on the status shows Away's default (Away glow), not the day's."""
+    _away_setup(engine, fake_ha)
+    away = engine.store.get(KIND_TEMPLATE, "away")
+    away["default_chapter"] = "away_glow"
+    engine.store.put(KIND_TEMPLATE, "away", away)
+    _def(engine, "away_glow", "Away glow", "away_night")
+    _def(engine)
+    _plan(engine, "2026-09-23", chapters=[_ch("own", clock("08:00"))], default_chapter="night")
+    await engine.tick()
+    tomorrow = engine.last_status.tomorrow
+    assert tomorrow["away"] and tomorrow["template_id"] == "away"
+    assert tomorrow["beneath"] == {"id": "away_glow", "name": "Away glow", "color": "#223344"}
 
 
 # ----------------------------------------------------------------------------------------------- an ordinary chapter to the rest
@@ -752,6 +767,33 @@ async def test_a_look_applied_by_hand_under_a_long_running_default_ends_no_night
     await _tick(engine, at(hour, 40, day=day))
     await engine.lamps.settle()
     assert engine.last_status.chapter["start"] == taken and ended == [] and set(engine.lamps.left) == {"light.a"}
+
+
+async def test_the_defaults_first_look_after_an_outage_leaves_a_lamp_marked_since_the_takeover(engine, fake_ha):
+    """Evening (the 22nd's night) ends at 07:00 while Home Assistant is away: the default takes over then, the night ends,
+    and nothing is sent. Meanwhile the door light is set by hand, and the reconnect finds it changed: left alone. The
+    default's first look, sent once Home Assistant is back, begins no night of its own (it carries none): the door light
+    is left as it was set and sent nothing."""
+    _door(engine, fake_ha)
+    _def(engine, fade_minutes=0)
+    _tmpl(engine, _ch("morning", clock("09:00"), fade_minutes=0), _ch("evening", clock("18:00"), "evening_dark", fade_minutes=0, end=clock("07:00")))
+    await _tick(engine, at(19, 0))
+    await engine.lamps.settle()
+    assert _chapter(engine) == "evening" and engine.lamps.night == D and fake_ha.attr("light.a", "brightness") == 102
+    fake_ha.connected.clear()
+    engine._on_connection(False)
+    assert _scene_calls(await _tick(engine, at(7, 5, day=23))) == []
+    assert _chapter(engine) == "default:night"
+    fake_ha.set("light.a", "on", **fake_ha.lamps["light.a"], brightness=200, **CT)  # set by hand while Cadence could not hear
+    fake_ha.connected.set()
+    engine._on_connection(True)
+    await engine.lamps.settle()
+    assert set(engine.lamps.left) == {"light.a"}
+    fake_ha.calls.clear()
+    assert CLOUDY in await _tick(engine, at(7, 10, day=23))
+    await engine.lamps.settle()
+    assert set(engine.lamps.left) == {"light.a"} and not _lamp_calls(fake_ha, "light.a")
+    assert fake_ha.attr("light.a", "brightness") == 200 and _lamp_calls(fake_ha, "light.b")
 
 
 async def test_a_default_first_found_after_a_day_that_started_nothing_is_dated_the_day_it_is_found(engine, fake_ha):
