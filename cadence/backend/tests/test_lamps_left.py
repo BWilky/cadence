@@ -1,7 +1,7 @@
 """Lamp groups that are left alone: a lamp in one, once changed by hand, is sent nothing until the night ends."""
 
 import asyncio
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import pytest
 
@@ -1146,3 +1146,39 @@ async def test_a_left_lamp_that_is_on_does_not_keep_the_building_from_being_dark
     assert engine._is_dark(OFF_LED) is False
     engine.lamps.stop_all()
     await engine.lamps.settle()
+
+
+@pytest.mark.parametrize("bad", ["later", ""])
+async def test_a_stored_look_date_that_is_not_a_date_seeds_no_night(engine, fake_ha, store, tmp_path, bad):
+    await _door_changed(engine, fake_ha)
+    rt = store.get(KIND_RUNTIME, "state")
+    rt["applied"]["date"] = bad
+    rt["lamps"] = {**{k: v for k, v in rt["lamps"].items() if k not in ("left", "night")}, "by_hand": []}  # as saved with no mark
+    store.put(KIND_RUNTIME, "state", rt)
+    second = make_engine(store, fake_ha, tmp_path)
+    assert second.lamps.night is None
+    await fake_ha.fire("light.a", "off")
+    assert set(second.lamps.left) == {"light.a"}
+    await _tick_at(second, LATER_SAME_DAY)  # the first look with a night keeps the marks and gives the runner its night
+    assert set(second.lamps.left) == {"light.a"} and second.lamps.night == "2026-09-22"
+    fake_ha.calls.clear()
+    await _tick_at(second, NEXT_DAY_FIRST)
+    assert _lamp_calls(fake_ha, "light.a") and second.lamps.left == {}  # a look of a later night still ends the marks
+    second.lamps.stop_all()
+    await second.lamps.settle()
+    engine.lamps.stop_all()
+
+
+async def test_a_look_applied_by_hand_after_midnight_does_not_end_last_nights_marks(engine, fake_ha):
+    await _door_changed(engine, fake_ha)
+    await _tick_at(engine, datetime(2026, 9, 22, 23, 50, tzinfo=TZ))
+    await fake_ha.fire("light.a", "off")  # marked on day D, switched off
+    fake_ha.calls.clear()
+    _freeze(engine, datetime(2026, 9, 23, 6, 0, tzinfo=TZ) - timedelta(hours=5))  # 01:00 on D+1
+    assert await engine.manual_apply("breakfast", None)  # a chapter of D+1 that starts at 07:30
+    await engine.lamps.settle()
+    assert engine.applied["date"] == "2026-09-23"
+    assert not _lamp_calls(fake_ha, "light.a")
+    assert set(engine.lamps.left) == {"light.a"} and engine.lamps.night == "2026-09-22"
+    await _tick_at(engine, datetime(2026, 9, 23, 6, 50, tzinfo=TZ))  # the first chapter of D+1 (06:46) starts on the schedule
+    assert engine.lamps.left == {} and _lamp_calls(fake_ha, "light.a")

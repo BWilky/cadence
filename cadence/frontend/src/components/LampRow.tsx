@@ -41,14 +41,15 @@ export function colourText(c: LampColour | null | undefined): string {
 }
 
 /** "40% · 2700 K", "off". */
-export function levelText(l: LampLevel): string {
+export function levelText(l: LampLevel, isSwitch = false): string {
+  if (isSwitch) return l.brightness > 0 ? "on" : "off"; // a switch has no percentage
   return l.brightness > 0 ? `${l.brightness}%${colourText(l.colour)}` : "off";
 }
 
 /** What the lamp is doing now: "now 55% · 2700 K", "now off", "unreachable". */
 export function nowText(lamp: LampLive): string {
   if (!lamp.reachable || !lamp.level) return "unreachable";
-  return "now " + levelText(lamp.level);
+  return "now " + levelText(lamp.level, lamp.entity_id.startsWith("switch."));
 }
 
 /** Whether a lamp gets a brightness slider. A lamp with no state at all says it can do nothing; it is given the slider

@@ -67,7 +67,7 @@ export function LampSceneInspect(props: { scene: LampScene; groups: LampGroup[];
             {lamps.map((e) => (
               <div key={e} className="chap">
                 <span className="nm">{nameOf(e)}</span>
-                <span className="fs">{levelText(s.levels[e])}</span>
+                <span className="fs">{levelText(s.levels[e], e.startsWith("switch."))}</span>
               </div>
             ))}
           </section>
@@ -78,7 +78,7 @@ export function LampSceneInspect(props: { scene: LampScene; groups: LampGroup[];
             {strays.map((e) => (
               <div key={e} className="chap">
                 <span className="nm">{e}</span>
-                <span className="fs">{levelText(s.levels[e])}</span>
+                <span className="fs">{levelText(s.levels[e], e.startsWith("switch."))}</span>
               </div>
             ))}
           </section>

@@ -62,7 +62,7 @@ from .actions import LAND_MARGIN_S, LUTRON_FADE, LUTRON_FADE_FINISHED, LUTRON_FA
 from .ha_scenes import HASceneSync, was_activated
 from .hands import HAND_EVENTS, TARGET_KEYS, HandChange, HandWatch, look_changed
 from .journal import REPEAT_SECONDS, Journal
-from .lamp_runner import LampRunner
+from .lamp_runner import LampRunner, _night_of
 from .lamps import LampCaps, LampTarget, caps_for, diff, grab, read_level, resolve
 from .presence import timeout_minutes
 from .publish import COMMAND_EVENT, Publisher, build_days, build_entities
@@ -297,8 +297,8 @@ class Engine:
         # it is cancelled or its end has passed; nothing in it ticks.
         self.transition: dict | None = rt.get("transition")
         self.lamps.load(rt.get("lamps"))
-        if self.lamps.night is None and isinstance((self.applied or {}).get("date"), str):
-            self.lamps.night = self.applied["date"]  # the runner saves its night only while a lamp is marked; it only moves forwards
+        if self.lamps.night is None:
+            self.lamps.night = _night_of((self.applied or {}).get("date"))  # a real date only
         self.sky.load(rt.get("sky"))
         self._sky_saved = self.sky.dump()
         self._sky_down = self.sky.sun_leads  # "offline" was said before the restart: not said again, and no false "back"
@@ -3157,7 +3157,7 @@ class Engine:
         applied_on = resolved.start[:10] if resolved.start else self.now().date().isoformat()
         lamp_fading = False
         try:
-            lamp_fading = self.lamps.apply(self._lamp_targets(chosen), fade_seconds, night=applied_on)  # at once: the lamps leave with the keypads
+            lamp_fading = self.lamps.apply(self._lamp_targets(chosen), fade_seconds, night=None if manual else applied_on)  # (by hand: no night)
         except Exception as exc:  # noqa: BLE001 — the lamps must never stop the rest of the look
             self._lamps_broke(exc)
         for sc in chosen:

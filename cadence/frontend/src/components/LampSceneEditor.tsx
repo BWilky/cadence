@@ -314,7 +314,7 @@ export function LampSceneEditor(props: {
           {strays.map((e) => (
             <div key={e} className="flex flex-wrap items-center gap-3">
               <span className="mono min-w-40 flex-1 truncate">{e}</span>
-              <span className="val">{levelText(d.levels[e])}</span>
+              <span className="val">{levelText(d.levels[e], e.startsWith("switch."))}</span>
               <IconBtn icon={mdiClose} size="sm" danger label="Remove" onClick={() => setLevel(e, undefined)} />
             </div>
           ))}
