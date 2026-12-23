@@ -111,6 +111,7 @@ AWAY_EXIT_GRACE_S = 300.0  # "go to away lights now": the least time the sensors
 RUNS_KEPT = 20  # runs remembered for each template, newest first
 MAX_MUSIC_ERROR = 200  # characters of a refused music action's error kept for the status entity
 DAYS_AHEAD = 28  # the coming days on sensor.cadence_days, from tomorrow
+RETRY_UNREAD_S = 60  # a calendar not read, that a condition reads, is asked for again at most this often (per engine)
 DAYS_EVERY = timedelta(minutes=1)  # how often the coming days are worked out again when nothing has asked for it sooner
 MIRROR_WAIT_S = 5.0  # how long a lamp route waits for Home Assistant's scenes to be written before it answers
 
@@ -452,7 +453,8 @@ class Engine:
         self.last_status: EngineStatus | None = None
         # The calendars as last read, by day (YYYY-MM-DD): (when, {calendar: its events that day, or None when it was not read}).
         self.calendar_cache: dict[str, tuple[float, dict[str, list[dict] | None]]] = {}
-        self._calendar_asked = False  # a calendar condition was judged on a day a calendar was not read for: ask on the next tick
+        self._calendar_asked = False  # a condition that reads a calendar was judged on a day that calendar was not read for
+        self._calendar_tried_at: datetime | None = None  # when the tick last asked for the calendars (`self.now()`)
         self._calendar_outage = False  # a failed call was said once (a storyline with a calendar condition): say when it is back
         self._music_reads_calendar = False  # a music choice with a calendar condition was judged by this engine
         self.publisher = Publisher(ha)
@@ -2296,19 +2298,27 @@ class Engine:
 
     async def _refresh_calendar(self, day: date) -> None:
         """Keep calendar events fresh from yesterday to the last of the coming days, so occupancy works without the
-        planner open and calendar rules can decide sensor.cadence_days. One fetch for the lot when any day is stale, or,
-        once a calendar condition was judged on a day some calendar was not read for, on the next tick (one call a tick),
-        so that "cannot tell" ends as soon as the calendar answers. A site that judges no calendar condition is asked
-        for exactly as before."""
+        planner open and calendar rules can decide sensor.cadence_days. One fetch for the lot when any day is stale (at
+        once, every time: a day never read or past its 15 minutes, a new date, a failed call). Also, while a condition
+        that reads a calendar was judged on a day of the stretch that calendar was not read for, again once a minute on
+        this engine's clock (`RETRY_UNREAD_S` after its last call), so "cannot tell" ends within a minute of the calendar
+        answering and a calendar gone for good costs a call a minute. A site that judges no such condition is asked for
+        exactly as before."""
         s = self.settings()
         if not s.calendars or not self.ha.connected.is_set():
             return
         days = [add_days(day, n) for n in range(-1, DAYS_AHEAD + 1)]
-        asked, self._calendar_asked = self._calendar_asked, False
+        now = self.now()
         cached = [self._cached_events(d) for d in days]
         if all(c is not None for c in cached):
-            if not asked or self._place is None or not any(self._unread(c, s) for c in cached if c is not None):
+            if not self._calendar_asked or self._place is None or not any(self._unread(c, s) for c in cached if c is not None):
+                self._calendar_asked = False
                 return
+            last = self._calendar_tried_at
+            if last is not None and 0 <= (now - last).total_seconds() < RETRY_UNREAD_S:
+                return  # asked for under a minute ago: the wish is kept for a later tick
+        self._calendar_asked = False
+        self._calendar_tried_at = now
         await self.fetch_events(days[0], days[-1])
 
     def _cached_events(self, day: date) -> dict[str, list[dict] | None] | None:
@@ -2335,14 +2345,15 @@ class Engine:
         """The day's calendars as the rules take them (`rules.Events`). None: the day was not read at all (as before).
         Every calendar set up was read: the one list of the day's events, in the order Home Assistant gave them, exactly as
         before. Otherwise, per calendar, its events or None when it was not read; a calendar a condition names that is no
-        longer set up reads as no event, as before. A calendar condition judged on such a day asks for the calendars on the
-        next tick (`_refresh_calendar`)."""
+        longer set up reads as no event, as before. A calendar condition that reads a calendar not read (one it lists, or
+        any when it lists none) asks for the calendars again (`_refresh_calendar`)."""
         if per is None:
             return None
-        if not self._unread(per, s):
+        unread = {cal for cal in s.calendars if per.get(cal) is None}
+        if not unread:
             return [ev for evs in per.values() if evs for ev in evs]
         reads = [c for c in conds if c.kind == "calendar"]
-        if reads:
+        if any(not c.calendars or unread.intersection(c.calendars) for c in reads):
             self._calendar_asked = True
         out = {cal: evs for cal, evs in per.items() if evs is not None or cal in s.calendars}
         for cal in s.calendars:
@@ -2391,9 +2402,6 @@ class Engine:
                 self._calendar_outage = True
                 self._log("warning", "calendar", f"The calendars could not be read: {exc}")
             return unread
-        if self._calendar_outage:
-            self._calendar_outage = False
-            self._log("info", "calendar", "The calendars are being read again")
         got: dict[str, dict[str, list[dict]]] = {k: {} for k in days}
         resp = (res or {}).get("response") or {}
         for cal_id, body in resp.items():
@@ -2429,6 +2437,9 @@ class Engine:
         # Not read: a calendar Home Assistant left out of its answer (it leaves out one that is unavailable or missing),
         # and one whose state is unavailable or unknown, whatever it answered.
         silent = {cal for cal in s.calendars if cal not in resp or self.ha.state(cal) in ("unavailable", "unknown")}
+        if self._calendar_outage and len(silent) < len(set(s.calendars)):  # back only once a calendar set up was read
+            self._calendar_outage = False
+            self._log("info", "calendar", "The calendars are being read again")
         out: dict[str, dict[str, list[dict] | None]] = {}
         for k, read in got.items():
             per: dict[str, list[dict] | None] = {cal: (None if cal in silent else evs) for cal, evs in read.items()}

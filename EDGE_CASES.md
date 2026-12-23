@@ -1775,20 +1775,31 @@ Most entries are one of a few mistakes. Check a new feature against each.
   vacant, and a music choice "not on the calendar" was chosen.
 - **Rule now:** the cache keeps, per day, each calendar's events or that it was not read. A calendar left out, or whose state
   is `unavailable` or `unknown` (whatever it answered), is not read; a condition that reads it cannot tell (a rule goes
-  pending; a music choice is passed over), and holds as soon as a calendar that was read has a match.
+  pending; a music choice is passed over). A condition that reads several calendars holds as soon as one that was read
+  has a match, and does not hold only when every one it reads was read with no match. Negated ("no matching event"), it is
+  the other way round: it does not hold as soon as a calendar that was read has a match, and holds only when every one it
+  reads was read with none; with no match yet and a calendar not read, it cannot tell.
 - **Guarded by:** `tests/test_calendar_read.py::test_a_calendar_left_out_of_the_answer_is_not_read`,
   `::test_a_calendar_unavailable_or_unknown_is_not_read`,
   `::test_a_rule_that_cannot_tell_does_not_take_the_day_until_the_calendar_answers`,
   `::test_a_music_choice_that_cannot_be_told_is_passed_over`.
 
-### "Cannot tell" that lasts
-- **Scenario:** a calendar comes back a minute after it was left out.
-- **Catch:** a day read with a calendar missing lived its 15 minutes, so a rule waited up to 15 minutes for nothing.
-- **Rule now:** once a calendar condition is judged on a day some calendar was not read for, the next tick connected to Home
-  Assistant asks again (one call a tick) until every calendar answers; a day where all answered lives its 15 minutes. A site
-  that judges no calendar condition is never asked for again early. Accepted: a calendar gone for good, on a site that judges
-  a calendar condition, is asked for on every tick, as a failing call is.
-- **Guarded by:** `tests/test_calendar_read.py::test_a_day_with_a_calendar_not_read_is_asked_again_on_each_tick_until_it_answers`,
+### "Cannot tell" that lasts, and a calendar gone for good
+- **Scenario:** a calendar comes back a minute after it was left out; or it is gone for good and a rule reads it.
+- **Catch:** a day read with a calendar missing lived its 15 minutes, so a rule waited up to 15 minutes for nothing. Asking
+  again on every tick instead (the first build) made a calendar gone for good cost 17,280 calls a day per storyline, not 96.
+- **Rule now:** while a condition that reads a calendar (one it lists, or any when it lists none) has been judged on a day of
+  the stretch (yesterday to the 28th day) that calendar was not read for, the tick asks again at most once a minute, on the
+  engine's own clock (`RETRY_UNREAD_S`, counted from that engine's last call), each storyline's engine for itself. A calendar
+  gone for good costs a call a minute; one that comes back is judged within the minute. A calendar not read that no judged
+  condition reads, or one not read on a day outside the stretch, asks for nothing. The limit slows nothing else: a day never
+  read or past its 15 minutes, a new date, a failing call and the first tick after a reconnect are asked for at once, and
+  the Planner's and the preview's own calls are made as before. A site that judges no calendar condition is never asked for
+  again early.
+- **Guarded by:** `tests/test_calendar_read.py::test_a_calendar_not_read_is_asked_for_again_once_a_minute_until_it_answers`,
+  `::test_a_calendar_not_read_that_no_condition_reads_is_not_asked_for_again`, `::test_once_a_minute_slows_nothing_else`,
+  `::test_each_storyline_keeps_its_own_minute`, `::test_a_day_beyond_the_coming_days_is_not_a_reason_to_ask`,
+  `::test_nothing_is_asked_early_before_the_building_is_placed`,
   `::test_a_site_with_no_calendar_condition_calls_and_says_as_before`.
 
 ### Home Assistant not connected
@@ -1796,6 +1807,9 @@ Most entries are one of a few mistakes. Check a new feature against each.
 - **Catch:** every day asked for was cached as empty for 15 minutes, so rules read "no event" until it expired.
 - **Rule now:** no call, nothing cached: every calendar is not read in the answer, and a day read before the connection was
   lost keeps what it read until its 15 minutes are up. A day never read is "calendar not loaded", as before.
+  Accepted, the one difference for a site with no rule: before, the Planner's month view opened while Home Assistant was away
+  cached its days as empty, so the first call after it came back could wait up to 15 minutes; now that call is made on the
+  first tick back. The number of calls, what is posted and Activity are the same.
 - **Guarded by:** `tests/test_calendar_read.py::test_while_not_connected_nothing_is_asked_nor_kept_as_empty`,
   `::test_a_day_read_before_home_assistant_went_away_is_kept`.
 
@@ -1804,9 +1818,14 @@ Most entries are one of a few mistakes. Check a new feature against each.
 - **Catch:** the call is tried on every tick, and the warning was written on every tick.
 - **Rule now:** still tried on every tick; for a storyline that judges a calendar condition (an enabled rule's, or a music
   choice's) the warning `The calendars could not be read: <reason>` is said once per outage, by each storyline's engine, and
-  `The calendars are being read again` once when a call answers. A storyline that judges none says the old line each time.
+  `The calendars are being read again` once a call answers with at least one calendar set up read (not when every one came
+  back unavailable or unknown). A storyline that judges none (a paused rule does not count) says the old line each time.
+  Known: a music choice counts from the first time this engine judges it until the add-on restarts, even if it is removed
+  meanwhile (reading every chapter's music afresh would read the store on every tick of an outage); such a storyline then
+  says the new lines, once per outage, instead of the old one each time.
 - **Guarded by:** `tests/test_calendar_read.py::test_a_failing_call_is_tried_each_tick_and_said_once_per_outage`,
-  `::test_two_storylines_each_read_and_say_their_own`, `::test_a_site_with_no_calendar_condition_calls_and_says_as_before`.
+  `::test_two_storylines_each_read_and_say_their_own`, `::test_a_site_with_no_calendar_condition_calls_and_says_as_before`,
+  `::test_a_disabled_rule_is_no_calendar_condition`, `::test_back_is_said_only_once_a_calendar_is_read`.
 
 ### Calendars set up or removed since a day was read
 - **Scenario:** a calendar is added in Settings within the 15 minutes; or a rule names a calendar no longer set up.
@@ -1820,7 +1839,8 @@ Most entries are one of a few mistakes. Check a new feature against each.
 - **Rule now:** the rules are given the day's one list, in Home Assistant's order, exactly as before (not the per-calendar
   form, which would name the first match in the condition's order of calendars). Same calls, decisions and reasons.
 - **Guarded by:** `tests/test_calendar_read.py::test_calendars_that_always_answer_are_read_as_before` (recorded at the commit
-  before the change and run there too).
+  before the change and run there too), `::test_the_rules_are_given_the_events_in_home_assistants_order` (the site lists its
+  calendars in one order, Home Assistant answers in another).
 
 ## Known and accepted
 

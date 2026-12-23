@@ -6,6 +6,7 @@ The engine keeps, for each day, each calendar's events or the fact that it was n
 from __future__ import annotations
 
 import json
+import time
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -362,22 +363,89 @@ async def test_a_rule_that_cannot_tell_does_not_take_the_day_until_the_calendar_
     assert _activity(eng, "rule") == [("info", "rule", "'Nothing booked' takes 2026-09-22: Vacant (no matching event)")]
 
 
-async def test_a_day_with_a_calendar_not_read_is_asked_again_on_each_tick_until_it_answers(eng, fake_ha):
+async def _tick_every(eng, fake_ha, start: datetime, seconds: int, step: int = 5, *engines) -> list[int]:
+    """Tick every `step` seconds from `start` for `seconds` (the end not included); the offsets of the ticks that called."""
+    called = []
+    for t in range(0, seconds, step):
+        before = len(_fetches(fake_ha))
+        for e in (eng, *engines):
+            _freeze(e, start + timedelta(seconds=t))
+            await e.tick()
+        if len(_fetches(fake_ha)) > before:
+            called.append(t)
+    return called
+
+
+async def test_a_calendar_not_read_is_asked_for_again_once_a_minute_until_it_answers(eng, fake_ha):
+    """A calendar gone for good, read by a rule: ten minutes of ticks every five seconds make ten calls, a minute apart
+    (not 120). Once it answers, the rule is judged within the minute, and the days live their 15 minutes again."""
+    choir = TemplateRule(id="choir", name="Choir", template_id="vacant", conditions=[_cal("choir", calendars=(BETA,))])
+    _site(eng, choir)
+    fake_ha.unanswered_calendars.add(BETA)
+    called = await _tick_every(eng, fake_ha, _at(DAY, 0, 5), 600)
+    assert called == list(range(0, 600, 60))  # the first read (a day not read), then once a minute
+    _all_day(fake_ha, BETA, DAY, "Choir")
+    fake_ha.unanswered_calendars.clear()
+    assert eng.plan(DAY) is None
+    called = await _tick_every(eng, fake_ha, _at(DAY, 0, 15), 180)
+    assert called == [0]  # the minute since the last call was up: asked at once, then not again
+    assert eng.plan(DAY).decision.rule_id == "choir"
+    assert _activity(eng, "calendar") == []
+
+
+async def test_a_calendar_not_read_that_no_condition_reads_is_not_asked_for_again(eng, fake_ha):
+    _site(eng, RETREAT)  # reads alpha only; beta is gone
+    fake_ha.unanswered_calendars.add(BETA)
+    assert await _tick_every(eng, fake_ha, _at(DAY, 0, 5), 600) == [0]
+
+
+async def test_once_a_minute_slows_nothing_else(eng, fake_ha):
+    """The limit is on asking again for a calendar not read, only: a day past its 15 minutes, a failing call, the first
+    tick after Home Assistant is back, a new date, and the Planner's and the preview's own calls are as before."""
     _site(eng, CHOIR)
     fake_ha.unanswered_calendars.add(BETA)
-    counts = []
-    for minute in range(5, 9):
-        _freeze(eng, _at(DAY, 0, minute))
-        await eng.tick()
-        counts.append(len(_fetches(fake_ha)))
-    assert counts == [1, 2, 3, 4]  # one call a tick, never more
-    fake_ha.unanswered_calendars.clear()
-    for minute in range(9, 12):
-        _freeze(eng, _at(DAY, 0, minute))
-        await eng.tick()
-        counts.append(len(_fetches(fake_ha)))
-    assert counts[4:] == [5, 5, 5]  # answered: the day lives its 15 minutes again
-    assert _activity(eng, "calendar") == []
+    start = _at(DAY, 23, 59)
+    assert await _tick_every(eng, fake_ha, start, 10) == [0]
+    _age(eng, 901)
+    assert await _tick_every(eng, fake_ha, start + timedelta(seconds=10), 5) == [0]  # stale: asked at once
+    await eng.day_views(DAY, DAY)
+    await eng.preview_rule(CHOIR, DAY, DAY)
+    assert len(_fetches(fake_ha)) == 4  # the Planner and the preview ask as before
+    tried = []
+    fake_ha.failing[("calendar", "get_events")] = lambda target, data: tried.append(data) or "boom"
+    _age(eng, 901)
+    await _tick_every(eng, fake_ha, start + timedelta(seconds=15), 15)
+    assert len(tried) == 3  # a failing call is tried on every tick
+    del fake_ha.failing[("calendar", "get_events")]
+    await _tick_every(eng, fake_ha, start + timedelta(seconds=30), 5)
+    fake_ha.connected.clear()
+    eng._on_connection(False)
+    _age(eng, 901)
+    fake_ha.connected.set()
+    eng._on_connection(True)
+    assert await _tick_every(eng, fake_ha, start + timedelta(seconds=35), 5) == [0]  # the first tick back
+    assert await _tick_every(eng, fake_ha, _at(DAY + timedelta(days=1), 0, 0), 5) == [0]  # 25 s later, a new date: a new day
+
+
+async def test_each_storyline_keeps_its_own_minute(eng, fake_ha, store, tmp_path):
+    from .test_storylines import _storyline
+
+    _site(eng, CHOIR)
+    ext = _storyline(store, fake_ha, tmp_path)
+    s = ext.settings()
+    s.rules = [CHOIR]
+    ext.save_settings(s)
+    fake_ha.unanswered_calendars.add(BETA)
+    by: dict[str, list[int]] = {"main": [], "ext": []}
+    start = _at(DAY, 0, 5)
+    for t in range(0, 150, 5):
+        for name, e in (("main", eng), ("ext", ext)):
+            before = len(_fetches(fake_ha))
+            _freeze(e, start + timedelta(seconds=t + (30 if name == "ext" else 0)))
+            await e.tick()
+            if len(_fetches(fake_ha)) > before:
+                by[name].append(t)
+    assert by == {"main": [0, 60, 120], "ext": [0, 60, 120]}  # each its own calls, a minute apart on its own clock
 
 
 async def test_while_not_connected_nothing_is_asked_nor_kept_as_empty(eng, fake_ha, monkeypatch):
@@ -558,9 +626,61 @@ async def test_nothing_is_asked_early_before_the_building_is_placed(store, fake_
     await eng.tick()
     assert len(_fetches(fake_ha)) == 1 and eng._place is None
     eng._match_rules(DAY, eng.settings(), live=False)  # a calendar condition judged on a day BETA was not read for
+    _freeze(eng, _at(DAY, 0, 6))
     await eng.tick()
     assert len(_fetches(fake_ha)) == 1
     eng._on_connection(True)
     eng._match_rules(DAY, eng.settings(), live=False)
+    _freeze(eng, _at(DAY, 0, 7))
     await eng.tick()
     assert len(_fetches(fake_ha)) == 2
+
+
+async def test_the_rules_are_given_the_events_in_home_assistants_order(eng, fake_ha, monkeypatch):
+    """The site lists beta first; Home Assistant answers alpha first: the one list keeps Home Assistant's order, as before."""
+    both = TemplateRule(id="both", name="Both", template_id="vacant", conditions=[_cal("retreat")])
+    _site(eng, both, calendars=(BETA, ALPHA))
+    _all_day(fake_ha, ALPHA, DAY, "Alpha retreat")
+    _all_day(fake_ha, BETA, DAY, "Beta retreat")
+    _freeze(eng, _at(DAY, 0, 5))
+    seen = _rules_seen(monkeypatch)
+    await eng.tick()
+    assert [e["summary"] for e in seen[0][2]] == ["Alpha retreat", "Beta retreat"]
+    assert eng.plan(DAY).decision.why == "calendar: Alpha retreat"
+    views = await eng.day_views(DAY, DAY)
+    assert [e["summary"] for e in views[0].events] == ["Alpha retreat", "Beta retreat"]
+
+
+async def test_a_disabled_rule_is_no_calendar_condition(eng, fake_ha):
+    """A storyline whose only calendar rule is paused says a failing call as before, each time."""
+    paused = TemplateRule(id="paused", name="Paused", template_id="vacant", conditions=[_cal(calendars=(BETA,))], enabled=False)
+    _site(eng, paused)
+    fake_ha.failing[("calendar", "get_events")] = "boom"
+    await _tick_every(eng, fake_ha, _at(DAY, 0, 5), 15)
+    assert _activity(eng, "calendar") == [("warning", "calendar", "calendar.get_events failed: boom")] * 3
+
+
+async def test_a_day_beyond_the_coming_days_is_not_a_reason_to_ask(eng, fake_ha):
+    """A calendar not read on a day the tick does not keep (a far day the Planner asked for) does not make the tick ask."""
+    _site(eng, CHOIR)
+    await _tick_every(eng, fake_ha, _at(DAY, 0, 5), 5)
+    far = DAY + timedelta(days=40)
+    eng.calendar_cache[far.isoformat()] = (time.time(), {ALPHA: [], BETA: None})
+    _, pending = eng._match_rules(far, eng.settings(), live=False)
+    assert _ids(pending) == ["choir"]
+    assert await _tick_every(eng, fake_ha, _at(DAY, 0, 7), 60) == []
+
+
+async def test_back_is_said_only_once_a_calendar_is_read(eng, fake_ha):
+    _site(eng, CHOIR)
+    fake_ha.failing[("calendar", "get_events")] = "boom"
+    await _tick_every(eng, fake_ha, _at(DAY, 0, 5), 5)
+    del fake_ha.failing[("calendar", "get_events")]
+    fake_ha.set(ALPHA, "unknown")
+    fake_ha.set(BETA, "unknown")
+    await _tick_every(eng, fake_ha, _at(DAY, 0, 6), 5)  # answered, but neither calendar can be taken
+    assert len(_fetches(fake_ha)) == 1
+    assert _activity(eng, "calendar") == [("warning", "calendar", "The calendars could not be read: boom")]
+    fake_ha.set(ALPHA, "off")
+    await _tick_every(eng, fake_ha, _at(DAY, 0, 7), 5)
+    assert _activity(eng, "calendar")[1:] == [("info", "calendar", "The calendars are being read again")]

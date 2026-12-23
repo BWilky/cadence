@@ -141,13 +141,15 @@ class FakeHA:
                 # that is unavailable or in `unanswered_calendars`, which is left out; with none left, the call fails.
                 asked = (target or {}).get("entity_id") or []
                 asked = [asked] if isinstance(asked, str) else list(asked)
+                # Unlike Home Assistant, a calendar the fake has no state for is answered (with its events, or none): tests
+                # set up calendars without giving them a state. Home Assistant leaves out a calendar it does not know.
                 silent = {c for c in asked if c in self.unanswered_calendars or self.state(c) == "unavailable"}
                 if asked and silent == set(asked):
                     raise RuntimeError("Service call requested response data but did not match any entities")
                 lo, hi = data["start_date_time"][:10], data["end_date_time"][:10]
                 resp: dict = {}
                 for ev in self.calendar_events:
-                    if ev["calendar"] not in silent and ev["start"][:10] < hi and ev["end"][:10] >= lo:
+                    if ev["calendar"] in asked and ev["calendar"] not in silent and ev["start"][:10] < hi and ev["end"][:10] >= lo:
                         resp.setdefault(ev["calendar"], {"events": []})["events"].append(ev)
                 for c in asked:
                     if c not in silent:
