@@ -195,7 +195,7 @@ export function Planner({ live }: { live: ReturnType<typeof useLive> }) {
   );
 
   const setChapterStart = (d: DayView, c: ResolvedChapter, at: string) =>
-    editOwn(d, (p) => ({ ...p, chapters: (p.chapters ?? []).map((x) => (x.id === c.chapter_id ? { ...x, start: { ...defaultStart("clock"), time: at } } : x)) }), `${c.name} starts ${at}`);
+    editOwn(d, (p) => ({ ...p, chapters: (p.chapters ?? []).map((x) => (x.id === c.chapter_id ? { ...x, start: { ...(x.start.kind === "clock" ? x.start : defaultStart("clock")), time: at } } : x)) }), `${c.name} starts ${at}`);
   // Only on a day with its own chapters (ends are not changed for one day of a template), and only a clock end it has.
   const setChapterEnd = (d: DayView, c: ResolvedChapter, at: string) =>
     editOwn(d, (p) => ({ ...p, chapters: (p.chapters ?? []).map((x) => (x.id === c.chapter_id && x.end?.kind === "clock" ? { ...x, end: { ...x.end, time: at } } : x)) }), `${c.name} ends ${at}`);
@@ -244,7 +244,7 @@ export function Planner({ live }: { live: ReturnType<typeof useLive> }) {
             ...c.variants.map((v) => ({ label: v.label, disabled: ov?.variant_key === v.key, onClick: () => editOwn(d, (p) => setVariant(p, c.chapter_id, v.key), `${c.name} → ${v.label}`) })),
           ],
         });
-      items.push({ label: `Move start to ${at}`, hint: at, onClick: () => setChapterStart(d, c, at) });
+      if (c.kind === "clock") items.push({ label: `Move start to ${at}`, hint: at, onClick: () => setChapterStart(d, c, at) });
       // A chapter kept from before chapters were shared has none to use again: it gets one when the day is next saved.
       if (c.ref) items.push({ label: "Duplicate here", hint: at, onClick: () => editOwn(d, (p) => ({ ...p, chapters: [...(p.chapters ?? []), dupPlace(p, c, at)] }), `Copied ${c.name} to ${at}`) });
       items.push(addHere);
@@ -590,8 +590,12 @@ function emptyPlan(date: string): DayPlan {
 }
 
 function setVariant(p: DayPlan, cid: string, key: string | null): DayPlan {
+  // Only the look is changed: a stored override's start and on/off stay, and one left with nothing in it goes.
+  const had = p.chapter_overrides.find((o) => o.chapter_id === cid);
   const rest = p.chapter_overrides.filter((o) => o.chapter_id !== cid);
-  return { ...p, chapter_overrides: key ? [...rest, { chapter_id: cid, variant_key: key }] : rest };
+  if (key) return { ...p, chapter_overrides: [...rest, { ...had, chapter_id: cid, variant_key: key }] };
+  if (!had || (had.start == null && had.enabled == null)) return { ...p, chapter_overrides: rest };
+  return { ...p, chapter_overrides: p.chapter_overrides.map((o) => (o.chapter_id === cid ? { ...o, variant_key: null } : o)) };
 }
 
 /** A look forced for the day's chapter `cid` taken off the plan; a moved start or on/off in the same entry stays. Used
@@ -616,7 +620,8 @@ function useAt(def: ChapterDef, current: Chapter[], at: string): Chapter {
 function dupPlace(p: DayPlan, c: ResolvedChapter, at: string): Chapter {
   const own = p.chapters ?? [];
   const src = own.find((x) => x.id === c.chapter_id);
-  return { ...src, id: freshId(own, Date.now(), "own_"), ref: c.ref, enabled: src?.enabled ?? true, start: { ...defaultStart("clock"), time: at }, hold: src?.hold ?? null } as Chapter;
+  const start = { ...(src?.start?.kind === "clock" ? src.start : defaultStart("clock")), time: at };
+  return { ...src, id: freshId(own, Date.now(), "own_"), ref: c.ref, enabled: src?.enabled ?? true, start, hold: src?.hold ?? null } as Chapter;
 }
 
 /** Music and fade details for one resolved chapter, shown only in the pane (the grid stays clean). */

@@ -305,6 +305,8 @@ class ChapterStart(BaseModel):
     # motion / asleep / sensor: armed no earlier than `earliest`; if the condition never comes, the hard start is `latest`
     earliest: str | None = None
     latest: str | None = None
+    # the start falls on the calendar day after the chapter's own day, and still belongs to that day's night; meaningless on an end
+    after_midnight: bool = False
 
     _v_time = field_validator("time", "earliest", "latest")(classmethod(lambda cls, v: _check_hhmm(v)))
 
@@ -806,6 +808,8 @@ class ResolvedChapter(BaseModel):
     hold: dict | None = None  # {entity_id, while_state, latest} when the chapter can hold the following ones
     held_by: str | None = None  # name of the chapter currently holding this one back (today only)
     start_entity: str | None = None  # sensor kind: the entity being watched
+    day: str | None = None  # the row's own day (ISO): the date of the template it is on
+    tail: bool = False  # the row's start is marked after midnight: it starts on the day after its own
 
 
 class CarryOver(BaseModel):

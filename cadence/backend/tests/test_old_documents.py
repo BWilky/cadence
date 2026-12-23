@@ -82,3 +82,14 @@ def test_a_template_a_plan_and_a_place_from_before_load():
     plan = DayPlan(**{"date": "2026-09-22", "chapters": [{"id": "a", "name": "A"}]})
     assert (plan.default_chapter, plan.unnamed_lamps, plan.chapters[0].end) == (None, None, None)
     assert Chapter(id="a", name="A").end is None
+
+
+def test_a_start_from_before_loads_unmarked():
+    from cadence.models import Chapter, ChapterOverride, ChapterStart, ResolvedChapter
+
+    for old in ({"kind": "clock", "time": "08:00"}, {"kind": "sun", "sun_event": "sunrise"}, {"kind": "asleep", "earliest": "21:00"}):
+        assert ChapterStart(**old).after_midnight is False
+    assert Chapter(**{"id": "a", "name": "A", "start": {"kind": "clock", "time": "01:00"}}).start.after_midnight is False
+    assert ChapterOverride(**{"chapter_id": "a", "start": {"kind": "clock", "time": "01:00"}}).start.after_midnight is False
+    row = ResolvedChapter(**{"chapter_id": "a", "name": "A", "kind": "clock", "start": None, "nominal": "2026-09-22T08:00:00+00:00"})
+    assert (row.day, row.tail) == (None, False)

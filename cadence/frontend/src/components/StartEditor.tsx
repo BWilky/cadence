@@ -5,10 +5,10 @@ import { SensorRef } from "./SensorRef";
 import { Btn, IconBtn, NumberInput } from "./ui";
 
 export function defaultStart(kind: StartKind): ChapterStart {
-  if (kind === "clock") return { kind, time: "08:00", direction: "setting", offset_minutes: 0 };
-  if (kind === "sun") return { kind, sun_event: "sunset", elevation: -5, direction: "setting", offset_minutes: 0, latest: "21:30" };
-  if (kind === "sensor") return { kind, entity_id: null, to_state: "on", direction: "setting", offset_minutes: 0, earliest: "06:00", latest: "06:45" };
-  return { kind, direction: "setting", offset_minutes: 0, earliest: "21:00", latest: "01:00" };
+  if (kind === "clock") return { kind, time: "08:00", direction: "setting", offset_minutes: 0, after_midnight: false };
+  if (kind === "sun") return { kind, sun_event: "sunset", elevation: -5, direction: "setting", offset_minutes: 0, latest: "21:30", after_midnight: false };
+  if (kind === "sensor") return { kind, entity_id: null, to_state: "on", direction: "setting", offset_minutes: 0, earliest: "06:00", latest: "06:45", after_midnight: false };
+  return { kind, direction: "setting", offset_minutes: 0, earliest: "21:00", latest: "01:00", after_midnight: false };
 }
 
 /** A new end of the kind picked: as a new start, but a clock end comes at 22:00. */
