@@ -149,6 +149,8 @@ def _named(
         return switched, "switched on by hand" if switched else "switched off by hand"
     if found.by_hand and not found.conditions:
         return False, "not switched on"
+    if not found.conditions:
+        return None, "the condition has nothing to judge"  # only from a hand-edited store; all-of-nothing must not hold
     cannot: str | None = None
     whys: list[str] = []
     for inner in found.conditions:
@@ -163,7 +165,7 @@ def _named(
         whys.append(why)
     if cannot is not None:
         return None, cannot
-    return True, "; ".join(whys) if whys else "every day"
+    return True, "; ".join(whys)
 
 
 def eval_condition(
@@ -220,6 +222,7 @@ def _eval(
         st = sensor_state(cond.entity_id)
         if st is None:
             return None, f"{cond.entity_id} {'is not answering' if strict else 'unavailable'}"
+        # Inside a named condition "unavailable" is cannot-tell, so a condition asking for the state "unavailable" is too.
         if strict and st in ("unavailable", "unknown"):
             return None, f"{cond.entity_id} is not answering"
         ok = st == cond.state

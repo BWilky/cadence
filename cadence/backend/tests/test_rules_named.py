@@ -36,6 +36,11 @@ NAMED = {
     "tells": _nc("tells", "Camp", [CAMP]),
     "both": _nc("both", "Sunday camp", [SUN, CAMP]),
     "mixed": _nc("mixed", "Monday camp", [MON, CAMP]),
+    "camp_monday": _nc("camp_monday", "Camp on Monday", [CAMP, MON]),
+    "ntf": _nc("ntf", "N, T, F", [CAMP, SUN, MON]),
+    "hand_with": _nc("hand_with", "Hand with conditions", [SUN], by_hand=True),
+    "hand_with_fails": _nc("hand_with_fails", "Hand with failing conditions", [MON], by_hand=True),
+    "deep": _nc("deep", "Deep", [_ref("nested")]),
     "hand": _nc("hand", "Group in", by_hand=True),
     "empty": _nc("empty", "Anything"),
     "nested": _nc("nested", "Nested", [_ref("holds")]),
@@ -65,7 +70,14 @@ TABLE = [
     ("both", None, None),
     ("mixed", None, False),  # a False beats a None
     ("mixed", [_ev("camp")], False),
-    ("empty", [], True),
+    ("camp_monday", None, False),  # cannot tell first, does not hold second: False wins
+    ("camp_monday", [_ev("camp")], False),
+    ("ntf", None, False),  # cannot tell, holds, does not hold
+    ("ntf", [_ev("camp")], False),
+    ("hand_with", [], True),  # by hand set but not switched, with conditions: its conditions decide
+    ("hand_with_fails", [], False),
+    ("deep", [], None),  # nesting two deep
+    ("empty", [], None),  # nothing to judge, never a vacuous True
     ("hand", [], False),  # by hand only, not switched on
     ("nested", [], None),  # a named condition cannot use another
     ("nowhere", [], None),  # removed
@@ -85,6 +97,12 @@ def test_reasons_for_the_named_kind():
     assert judge(_ref("nowhere"), []) == (None, "the condition was removed")
     assert judge(_ref("hand"), []) == (False, "not switched on")
     assert judge(_ref("nested"), []) == (None, "a condition cannot use another")
+    assert judge(_ref("deep"), []) == (None, "a condition cannot use another")
+    assert judge(_ref("empty"), []) == (None, "the condition has nothing to judge")
+    assert judge(_ref("camp_monday"), None) == (False, "Sunday")
+    assert judge(_ref("camp_monday", negate=True), None)[0] is True
+    assert judge(_ref("ntf"), None) == (False, "Sunday")
+    assert judge(_ref("hand_with"), []) == (True, "Sunday")
     assert judge(_ref("both"), None) == (None, "calendar not loaded")  # the first cannot-tell reason
     # Monday camp: the weekday is the false one even though the calendar could not be read (a weekday's reason is the day's name)
     assert judge(_ref("mixed"), None) == (False, "Sunday")
@@ -173,7 +191,7 @@ def test_calendar_mapping_truth_table():
     assert _mapped(_cal(), {"calendar.a": a_hit, "calendar.b": None}) == (True, "calendar: Summer camp")
     # one read without a match, another not read: cannot tell
     assert _mapped(_cal(), {"calendar.a": [], "calendar.b": None}) == (None, 'the calendar "calendar.b" could not be read')
-    assert _mapped(_cal(), {"calendar.a": b_hit_free(), "calendar.b": None})[0] is None
+    assert _mapped(_cal(), {"calendar.a": [_ev("Yoga")], "calendar.b": None})[0] is None
     # all read, none matching: does not hold
     assert _mapped(_cal(), {"calendar.a": [], "calendar.b": b_miss}) == (False, "no matching event")
     # all read, a match in the second
@@ -190,10 +208,6 @@ def test_calendar_mapping_truth_table():
     assert _mapped(_cal(), {}) == (False, "no matching event")
     # the key says which calendar an event belongs to
     assert _mapped(only_a, {"calendar.a": [{"summary": "Camp", "all_day": True}]})[0] is True
-
-
-def b_hit_free():
-    return [_ev("Yoga")]
 
 
 def test_calendar_mapping_negated_keeps_cannot_tell():
