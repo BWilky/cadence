@@ -1465,12 +1465,32 @@ Most entries are one of a few mistakes. Check a new feature against each.
 - **Catch:** after a restart or a dropout the smoothed value is a median of one reading, and the sky's own "usable" does not wait
   after a restart; a dead sensor that last said 0 would start Dusk the moment the window opens.
 - **Rule now:** a chapter starts by light only on a tick where the reading is `steady` (live on every reading for a whole
-  smoothing time since the tracker was created, loaded, held or last read nothing live) and `fresh` (the sensor's last report no
-  older than the stale time, whatever the sun's height), Home Assistant is connected and the place is known. Otherwise the sun
-  time is the start, as before.
+  smoothing time since the tracker was created, loaded, held or last read nothing live) and `fresh` (the sensor reported within
+  the smoothing time, or within the stale time when smoothing is off, and never longer ago than the stale time, whatever the
+  sun's height), Home Assistant is connected and the place is known. Otherwise the sun time is the start, as before.
 - **Guarded by:** `tests/test_start_by_light.py::test_a_restart_before_it_fired_waits_for_a_steady_reading`,
   `::test_nothing_starts_by_light_while_home_assistant_is_away`, `::test_a_dead_sensor_that_last_said_zero_starts_nothing`,
   `::test_no_sensor_starts_at_the_sun_time`, `::test_a_short_dip_is_not_enough`.
+
+### A sensor that has gone silent, its last value sampled again and again
+- **Scenario:** a storm: the light sensor says 20 lx every minute until 16:15, then nothing. Dusk's window opens at 16:43.
+  Or the sensor goes silent inside the window while a hold keeps Dusk waiting; or it only reports every 20 minutes.
+- **Catch:** at the window's opening the last report was 29 minutes old, inside the stale time (30 minutes), so the sky still
+  read it live and steady, and its 15-minute median was 20 lx: the tracker samples the same old value on every tick. Dusk
+  started by light three hours before its sun time on a sensor that had said nothing for half an hour. "Fresh" was the stale
+  time, twice the smoothing time.
+- **Rule now (the controller's ruling):** for a start by light the sensor must have reported within the smoothing time
+  (`SkyReading.fresh`: the last report's age at most `min(stale, smooth or stale)` minutes; the stale time when smoothing is
+  off). The smoothed value then rests on reports made inside the time it smooths over. Nothing else the sky decides changes:
+  the level, `live`, `usable` and `steady` are as they were. A sensor that reports every 20 minutes can start a chapter by
+  light only in the 15 minutes after a report.
+- **Known remaining strip:** a sensor silent for less than the smoothing time is still trusted. Silent from 16:34, its last
+  report is 10 minutes old at the window's first tick (16:44), and Dusk starts by light there.
+- **Guarded by:** `tests/test_start_by_light.py::test_a_sensor_silent_since_before_the_window_starts_nothing_by_light`,
+  `::test_a_sensor_silent_for_less_than_the_smoothing_time_can_still_start_it` (the strip, pinned),
+  `::test_a_sensor_that_goes_silent_in_the_window_is_trusted_only_for_the_smoothing_time`,
+  `::test_a_slow_sensor_starts_it_only_within_the_smoothing_time_after_a_report`, `::test_with_smoothing_off_the_stale_time_is_the_limit`,
+  `tests/test_sky.py::test_fresh_is_a_report_within_the_smoothing_time`, `::test_fresh_has_no_allowance_for_a_low_sun`.
 
 ### The first tick before the building's place is known
 - **Scenario:** a first start; connected, but Home Assistant has not yet said where the building is, so the clock reads UTC and

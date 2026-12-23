@@ -1,6 +1,6 @@
 """A chapter that starts by the sun can start up to three hours sooner when the light sensor says it is dark (or light) enough:
 the sun time stays the latest it starts. The light must be trusted (steady on every reading for a whole smoothing time, and a
-report no older than the stale time), Home Assistant connected and the building's place known. Once started it is remembered
+report within the smoothing time), Home Assistant connected and the building's place known. Once started it is remembered
 as a waiting start is (`triggered`, under its day), so a restart keeps it started. A template with no start by light never
 runs a line of the new step past its first test.
 
@@ -1705,3 +1705,90 @@ async def test_asking_a_motion_end_does_not_change_a_later_end(tmp_path, monkeyp
     none = await _motion_evening(tmp_path, monkeypatch, "b", None)
     assert [x for x in by_light if x[0] >= at(20, 0)] == [x for x in none if x[0] >= at(20, 0)]
     assert {x[3] for x in by_light if x[0] >= at(20, 0)} == {"dusk"} and by_light[-1][2] == {}
+
+
+# ----------------------------------------------------------------------------------------------- a report within the smoothing time
+
+
+async def _reporting(engine, fake_ha, reports, start: datetime, end: datetime) -> list[tuple[datetime, str | None, list]]:
+    """Tick every minute from `start` to `end`. The sensor says 20 lx (dark for Dusk's 40) at each time in `reports` and nothing
+    in between, so each tick reads its last report at that report's age. Each tick's time, the chapter after it and the scenes
+    it sent."""
+    out = []
+    for when in _minutes(start, end):
+        last = max(r for r in reports if r <= when)
+        _lux(fake_ha, 20, age_s=(when - last).total_seconds())
+        calls = await _tick(engine, when)
+        out.append((when, _chapter(engine), _scenes(calls)))
+    return out
+
+
+async def test_a_sensor_silent_since_before_the_window_starts_nothing_by_light(engine, fake_ha):
+    """The simulation's storm: 20 lx every minute, then nothing from 16:15, half an hour before the window opens (16:43). At the
+    window's first tick the last report is 29 minutes old: inside the stale time, so the sky still reads it live and steady and
+    its median is 20 lx, but it was not made within the smoothing time (15 minutes), so nothing starts by light. Dusk starts at
+    its sun time, as with no light level."""
+    _dusk_day(engine, fake_ha)
+    walked = await _reporting(engine, fake_ha, list(_minutes(at(15, 30), at(16, 15))), at(16, 0), at(16, 44))
+    reading = engine.sky_reading
+    assert reading.sensor == "live" and reading.steady and reading.smoothed == 20 and not reading.fresh
+    walked += await _reporting(engine, fake_ha, [at(16, 15)], at(16, 45), at(19, 45))
+    assert _started_at(walked, "dusk") == at(19, 44)
+    assert engine.triggered == {} and _by_light(engine) == []
+
+
+async def test_a_sensor_silent_for_less_than_the_smoothing_time_can_still_start_it(engine, fake_ha):
+    """The strip that is left: 20 lx every minute, then nothing from 16:34. At the window's first tick (16:44) the last report
+    is 10 minutes old, within the smoothing time, so Dusk starts by light there, on a sensor that has said nothing for 10
+    minutes. Past the smoothing time it could not have."""
+    _dusk_day(engine, fake_ha)
+    walked = await _reporting(engine, fake_ha, list(_minutes(at(15, 30), at(16, 34))), at(16, 0), at(16, 46))
+    assert _started_at(walked, "dusk") == at(16, 44)
+    assert engine.triggered == {f"{D}|dusk": at(16, 44).isoformat()} and len(_by_light(engine)) == 1
+
+
+@pytest.mark.parametrize(
+    ("silent_from", "starts"),
+    [((17, 20), (17, 30)), ((17, 10), (19, 44))],
+    ids=["10 minutes silent when the hold lets go", "20 minutes silent when the hold lets go"],
+)
+async def test_a_sensor_that_goes_silent_in_the_window_is_trusted_only_for_the_smoothing_time(engine, fake_ha, silent_from, starts):
+    """Inside the window, dark and steady, Dusk is kept waiting by Daytime's hold while the meeting is on; the sensor goes
+    silent, and the meeting ends at 17:30. With the last report 10 minutes old then, Dusk starts by light at 17:30; with it
+    20 minutes old, nothing starts by light (though the sky still reads it live), and Dusk starts at its sun time."""
+    _dusk_day(engine, fake_ha)
+    await _meeting_holds_daytime(engine, fake_ha)
+    reports = list(_minutes(at(15, 30), at(*silent_from)))
+    walked = await _reporting(engine, fake_ha, reports, at(16, 0), at(17, 29))
+    assert {c for _, c, _ in walked} == {"daytime"}
+    fake_ha.set("binary_sensor.meeting", "off")
+    walked += await _reporting(engine, fake_ha, reports, at(17, 30), at(19, 45))
+    assert _started_at(walked, "dusk") == at(*starts)
+    assert len(_by_light(engine)) == (1 if starts == (17, 30) else 0)
+
+
+async def test_a_slow_sensor_starts_it_only_within_the_smoothing_time_after_a_report(engine, fake_ha):
+    """A sensor that reports every 20 minutes (always inside the stale time, so live and steady), dark each time: at 16:45,
+    25, 05 past the hour. At the window's first tick (16:44) its last report is 19 minutes old, so nothing starts; the report
+    at 16:45 starts Dusk by light, on that tick."""
+    _dusk_day(engine, fake_ha)
+    reports = list(_minutes(at(15, 45), at(19, 45), step=20))
+    walked = await _reporting(engine, fake_ha, reports, at(16, 0), at(16, 44))
+    assert engine.sky_reading.steady and not engine.sky_reading.fresh and _chapter(engine) == "daytime"
+    walked += await _reporting(engine, fake_ha, reports, at(16, 45), at(16, 46))
+    assert _started_at(walked, "dusk") == at(16, 45)
+    assert engine.triggered == {f"{D}|dusk": at(16, 45).isoformat()}
+
+
+@pytest.mark.parametrize(("silent_from", "starts"), [((16, 20), (16, 44)), ((16, 10), (19, 44))], ids=["24 minutes", "34 minutes"])
+async def test_with_smoothing_off_the_stale_time_is_the_limit(engine, fake_ha, silent_from, starts):
+    """Smoothing off (0 minutes): a report within the stale time (30 minutes) is trusted. Silent from 16:20, the last report is
+    24 minutes old at the window's first tick and Dusk starts by light there; silent from 16:10 it is 34 minutes old, and Dusk
+    starts at its sun time."""
+    _dusk_day(engine, fake_ha)
+    s = engine.settings()
+    s.sky.smooth_minutes = 0
+    engine.save_settings(s)
+    walked = await _reporting(engine, fake_ha, list(_minutes(at(15, 30), at(*silent_from))), at(16, 0), at(19, 45))
+    assert _started_at(walked, "dusk") == at(*starts)
+    assert len(_by_light(engine)) == (1 if starts == (16, 44) else 0)

@@ -453,12 +453,27 @@ def test_fresh_has_no_allowance_for_a_low_sun():
     r = k.update(t(0), 0, 3 * 3600, -5, None)
     assert r.sensor == "live" and r.lux == 0  # the sky takes a reading of any age with the sun this low
     assert r.fresh is False
-    assert k.update(t(1), 0, 30 * 60, -5, None).fresh is True  # exactly the stale time
-    assert k.update(t(2), 0, 30 * 60 + 1, -5, None).fresh is False
+    assert k.update(t(1), 0, 15 * 60, -5, None).fresh is True  # exactly the smoothing time
+    assert k.update(t(2), 0, 15 * 60 + 1, -5, None).fresh is False
     assert k.update(t(3), 500, 10, 40, None).fresh is True
     assert k.update(t(4), 500, 3 * 3600, 40, None).fresh is False  # high sun: stale and not live either
     assert k.update(t(5), None, None, 40, None).fresh is False  # no reading
     assert k.update(t(6), 500, None, 40, None).fresh is False  # a reading with no age is not known to be fresh
+
+
+def test_fresh_is_a_report_within_the_smoothing_time():
+    """A start by light trusts only a sensor that reported within the time it smooths over: the smoothing time, the stale time
+    when smoothing is off, and never longer than the stale time. Nothing else the tracker decides changes."""
+    k = mk()  # smoothing 15 minutes, stale after 30
+    r = k.update(t(0), 20, 20 * 60, 40, None)
+    assert r.sensor == "live" and r.lux == 20 and r.fresh is False  # live (inside the stale time), but not fresh
+    assert k.update(t(1), 20, 15 * 60, 40, None).fresh is True
+    off = mk(smooth_minutes=0)  # smoothing off: the stale time
+    assert off.update(t(0), 20, 30 * 60, 40, None).fresh is True
+    assert off.update(t(1), 20, 30 * 60 + 1, -5, None).fresh is False
+    long = mk(smooth_minutes=45)  # smoothing longer than the stale time: the stale time
+    assert long.update(t(0), 20, 30 * 60, 40, None).fresh is True
+    assert long.update(t(1), 20, 30 * 60 + 1, -5, None).fresh is False
 
 
 def test_held_is_neither_usable_nor_fresh():

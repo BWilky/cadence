@@ -2531,7 +2531,8 @@ class Engine:
 
         It fires on a tick where Home Assistant is connected, the building's place is known (the clock is not UTC), the light
         reading is trusted (`steady`: live on every reading for a whole smoothing time since the tracker started, loaded, was
-        held or last read nothing live; `fresh`: the sensor's last report no older than the stale time, however low the sun),
+        held or last read nothing live; `fresh`: the sensor reported within the smoothing time, or the stale time when smoothing is off,
+        and never longer ago than the stale time, however low the sun),
         `now` is inside the window, the row is switched on, and the smoothed light is past the level the way the start looks
         (`light_says`, read from the start as the day's overrides leave it). And only as the NEXT chapter, on a tick where
         nothing else moves: no other switched-on row is still to come before its sun time (a start at or after `now`; a row

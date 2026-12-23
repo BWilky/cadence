@@ -35,8 +35,10 @@ class SkyReading:
     sensor: Literal["live", "waiting", "offline", "none", "unknown"]
     changed_at: datetime | None = None
     # What `update` judged about the reading, read-only for the start by light (nothing here moves the level):
-    # usable: the reading `update` moves the level by (live, and steady since the sensor was last offline); fresh: the sensor's
-    # last report is no older than the stale time, with no allowance for a low sun. Both False when nothing was read (held)
+    # usable: the reading `update` moves the level by (live, and steady since the sensor was last offline); fresh: the sensor
+    # reported within the smoothing time (the stale time when smoothing is off, and never longer than the stale time), with no
+    # allowance for a low sun, so the smoothed value rests on reports made inside the time it smooths over, not on one old
+    # report sampled again and again. Both False when nothing was read (held)
     # steady: live on every reading for a whole smoothing time, counted from the tracker's creation, a load, a held() spell or the
     # last reading that was not live (a derived fact: nothing `update` decides uses it)
     usable: bool = False
@@ -185,7 +187,9 @@ class SkyTracker:
             changed_at=self.changed_at,
             usable=usable,
             steady=streak,
-            fresh=lux is not None and lux_age_s is not None and lux_age_s <= cfg.stale_minutes * 60,
+            fresh=lux is not None
+            and lux_age_s is not None
+            and lux_age_s <= min(cfg.stale_minutes, cfg.smooth_minutes if cfg.smooth_minutes > 0 else cfg.stale_minutes) * 60,
         )
 
     def held(self, reason: str) -> SkyReading | None:
