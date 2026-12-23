@@ -422,3 +422,37 @@ def test_next_of_the_night():
     assert next_of_the_night(rows, _at(NEXT, 1, 30), _at(NEXT, 4, 0)).chapter_id == "t3"
     assert next_of_the_night(rows, _at(NEXT, 1, 30), _at(NEXT, 3, 0)) is None
     assert next_of_the_night(resolve_day(DAY, tmpl(), None, Settings(), TZ, SUN), _at(NEXT, 0, 10), None) is None
+
+
+def test_a_marked_clock_start_at_midnight_and_just_before_noon_is_the_next_days():
+    for hhmm in ("00:00", "11:59"):
+        r = _row(_one(_marked(kind="clock", time=hhmm), None))
+        assert r.start == f"2026-09-23T{hhmm}:00-07:00" and r.nominal == r.start
+        assert (r.day, r.tail) == ("2026-09-22", True)
+
+
+def test_a_marked_start_on_a_daylight_saving_change_day_reads_that_days_clock():
+    """The day after is a change day in New York (Vancouver's clock no longer falls back): 8 March 2026 springs forward
+    (02:00 is 03:00), 1 November 2026 falls back (02:00 is 01:00 again). A marked 01:30 start and its 06:00 end are read on
+    that day, each with its own offset; a marked sunrise is that day's sunrise; a hold counts from the start's own date."""
+    ny = ZoneInfo("America/New_York")
+    sun = Sun(40.7128, -74.0060, "America/New_York")
+    t = _one(_marked(kind="clock", time="01:30"), ChapterStart(kind="clock", time="06:00"))
+    spring, fall = date(2026, 3, 7), date(2026, 10, 31)
+    r = next(iter(resolve_day(spring, t, None, Settings(), ny, sun)))
+    assert (r.start, r.end, r.day) == ("2026-03-08T01:30:00-05:00", "2026-03-08T06:00:00-04:00", "2026-03-07")
+    assert hold_end(spring, datetime.fromisoformat(r.start), "05:00", ny, tail=True) == datetime(2026, 3, 8, 5, 0, tzinfo=ny)
+    r = next(iter(resolve_day(fall, t, None, Settings(), ny, sun)))
+    assert (r.start, r.end, r.day) == ("2026-11-01T01:30:00-04:00", "2026-11-01T06:00:00-05:00", "2026-10-31")
+    for d in (spring, fall):
+        r = next(iter(resolve_day(d, _one(_marked(kind="sun", sun_event="sunrise"), None), None, Settings(), ny, sun)))
+        assert datetime.fromisoformat(r.start) == sun.resolve(d + timedelta(days=1), "sunrise", None, "setting", 0)
+        assert r.start.startswith((d + timedelta(days=1)).isoformat()) and r.tail
+
+
+def test_a_marked_rising_sun_angle_is_the_next_mornings():
+    start = _marked(kind="sun", sun_event="elevation", elevation=-6, direction="rising", offset_minutes=10)
+    r = _row(_one(start, None))
+    assert datetime.fromisoformat(r.start) == SUN.resolve(NEXT, "elevation", -6, "rising", 10)
+    assert r.start.startswith("2026-09-23T0") and (r.day, r.tail) == ("2026-09-22", True)
+    assert datetime.fromisoformat(r.start) < SUN.event(NEXT, "sunrise")  # (on the way up, before the sun is)

@@ -483,3 +483,45 @@ async def test_an_empty_default_switches_off_only_its_own_storylines_lamps(engin
     assert fake_ha.state("light.porch") == "off" and fake_ha.state("light.path") == "off"
     assert fake_ha.attr("light.hall", "brightness") == 200
     assert not [c for c in fake_ha.calls if c[0] == "light" and "light.hall" in c[2]["entity_id"]]
+
+
+async def test_each_storyline_keeps_its_own_night(engine, store, fake_ha, tmp_path):
+    """Main's Late starts at 01:00, marked after midnight; the exterior's chapter of the same id waits for the building to be
+    asleep from 00:30, marked too. Each runs in its own storyline's night, is remembered and dated there, and neither
+    starts, holds or dates the other's."""
+    from .test_after_midnight import LATE, _night
+    from .test_chapter_ends import D, at
+
+    _night(engine, fake_ha)
+    ext = _storyline(store, fake_ha, tmp_path)
+    x_day = ext.store.get("template", "x_day")
+    late = {"id": "late", "name": "Porch late", "variants": [{"key": "on", "label": "On", "scene_ids": ["x_late"]}]}
+    x_day["chapters"] = [
+        {**x_day["chapters"][0], "id": "dusk", "start": {"kind": "clock", "time": "19:00"}},
+        {**late, "start": {"kind": "asleep", "earliest": "00:30", "latest": "04:00", "after_midnight": True}},
+    ]
+    ext.store.put("template", "x_day", x_day)
+    s = ext.settings()
+    s.asleep_entity = "binary_sensor.asleep"
+    ext.save_settings(s)
+    fake_ha.set("binary_sensor.asleep", "off")
+    x_late = ("scene", "turn_on", {"entity_id": "scene.x_late"}, None)
+
+    async def both(when) -> list:
+        n = len(fake_ha.calls)
+        for eng in (engine, ext):
+            _freeze(eng, when)
+            await eng.tick()
+        return fake_ha.calls[n:]
+
+    await both(at(23, 35))
+    sent = await both(at(1, 0, day=23))
+    assert LATE in sent and x_late not in sent
+    assert engine.last_status.chapter["id"] == "late" and ext.last_status.chapter["id"] == "dusk"
+    fake_ha.set("binary_sensor.asleep", "on")
+    sent = await both(at(2, 0, day=23))
+    assert sent == [x_late]
+    assert ext.triggered == {f"{D}|late": at(2, 0, day=23).isoformat()} and engine.triggered == {}
+    assert ext.last_status.chapter["id"] == "late" and engine.last_status.chapter["id"] == "late"
+    assert (store.get("runtime", "state")["applied"]["date"], store.get("runtime:exterior", "state")["applied"]["date"]) == (D, D)
+    assert await both(at(3, 0, day=23)) == []
