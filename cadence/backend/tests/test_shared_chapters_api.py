@@ -1159,3 +1159,71 @@ def test_the_preview_and_the_days_carry_each_rows_day_and_its_ends_earliest(stor
     got = c.post("/api/templates/preview", json={"template": plain, "day": "2026-09-22"}).json()["chapters"]
     assert all(r["tail"] is False and r["day"] == "2026-09-22" for r in got)
     assert [sorted(set(r) - ROW_KEYS_0_23) for r in got] == [["day", "tail"], ["day", "end_earliest", "tail"], ["day", "tail"]]
+
+
+# ----------------------------------------------------------------------------- what a start by light shows
+
+def test_the_preview_and_the_days_carry_light_from(store, fake_ha, tmp_path):
+    """A start by the sun with a light level says when its window opens, in the preview and on the Planner's days: three hours
+    before its sun time, or its "not before" when that is later (as the schedule works it out). Its `start` stays the sun time.
+    Every other row, and a sun start with no level, has no `light_from` key, and no row has `by` (only the live status does)."""
+    site, c = _site_client(store, fake_ha, tmp_path)
+    c.put("/api/chapters/c1", json=_def())
+    c.put("/api/chapters/c2", json=_def("c2", "Evening"))
+    sun = {"kind": "sun", "sun_event": "dusk"}
+    plain = _lit_place("plain", "c1", start=sun)
+    lit = _lit_place("lit", "c1", start={**sun, "light_lux": 40})
+    late = _lit_place("late", "c2", start={**sun, "light_lux": 40, "light_not_before": "19:00"})
+    clock = _place("clock", "c1", "08:00")
+    draft = _template("t1", "Lit", clock, plain, lit, late)
+
+    def check(rows: list[dict], day: str) -> None:
+        by_id = {r["chapter_id"]: r for r in rows}
+        assert [i for i, r in by_id.items() if "light_from" in r] == ["lit", "late"] and not any("by" in r for r in rows)
+        sun_at = datetime.fromisoformat(by_id["lit"]["start"])
+        assert by_id["lit"]["nominal"] == by_id["lit"]["start"] == by_id["plain"]["start"]
+        assert datetime.fromisoformat(by_id["lit"]["light_from"]) == sun_at - timedelta(hours=3)
+        assert by_id["late"]["light_from"].startswith(f"{day}T19:00:00") and by_id["late"]["start"] == by_id["lit"]["start"]
+        assert by_id["lit"]["light_from"] < by_id["late"]["light_from"] < by_id["late"]["start"]
+
+    check(c.post("/api/templates/preview", json={"template": draft, "day": "2026-09-22"}).json()["chapters"], "2026-09-22")
+    assert c.put("/api/templates/t1", json=draft).status_code == 200
+    store.put("plan", "2026-09-23", {"date": "2026-09-23", "template_id": "t1"})
+    days = {d["date"]: d for d in c.get("/api/days", params={"start": "2026-09-23", "end": "2026-09-23"}).json()}
+    check(days["2026-09-23"]["chapters"], "2026-09-23")
+    # a template with no light level: no new key anywhere
+    got = c.post("/api/templates/preview", json={"template": _template("t2", "Plain", clock, plain), "day": "2026-09-22"}).json()["chapters"]
+    assert not any(k in r for r in got for k in ("light_from", "by"))
+
+
+def test_the_editor_can_read_the_light_now(store, fake_ha, tmp_path):
+    """`GET /api/sky/reading`: for the storyline asked for, whether a light sensor is set, the sky's word for it, the smoothed
+    reading, and whether a start by light would trust it. Before any tick it answers from the settings alone; it never ticks and
+    never names the sensor. A storyline that has not read says so; an unknown one is a 404."""
+    import asyncio
+
+    site, c = _site_client(store, fake_ha, tmp_path)
+    keys = ("configured", "sensor", "smoothed", "steady", "fresh")
+    got = c.get("/api/sky/reading").json()
+    assert tuple(got) == keys and got == {"configured": False, "sensor": "none", "smoothed": None, "steady": False, "fresh": False}
+    _configure(site.main, fake_ha)  # (a light sensor is set)
+    assert c.get("/api/sky/reading").json() == {"configured": True, "sensor": "unknown", "smoothed": None, "steady": False, "fresh": False}
+    assert site.main.last_status is None  # (asking never ticked it)
+    fake_ha.set("sensor.lux", "1240", device_class="illuminance")
+    _freeze(site.main, datetime(2026, 9, 22, 9, 0, tzinfo=TZ))
+    asyncio.run(site.main.tick())
+    got = c.get("/api/sky/reading").json()
+    assert got == {"configured": True, "sensor": "live", "smoothed": 1240.0, "steady": False, "fresh": True}  # (not steady: one reading)
+    for later in range(1, 17):
+        _freeze(site.main, datetime(2026, 9, 22, 9, later, tzinfo=TZ))
+        asyncio.run(site.main.tick())
+    assert c.get("/api/sky/reading").json() == {"configured": True, "sensor": "live", "smoothed": 1240.0, "steady": True, "fresh": True}
+    assert "sensor.lux" not in str(got)
+    # each storyline has its own: the exterior's tracker has read nothing
+    assert c.get("/api/sky/reading", params={"storyline": "exterior"}).json()["smoothed"] is None
+    assert c.get("/api/sky/reading", params={"storyline": "nope"}).status_code == 404
+    # a sensor that stopped reporting: its word is the sky's, and the reading is not fresh
+    fake_ha.set("sensor.lux", "1240", device_class="illuminance", _age_s=3 * 3600)
+    _freeze(site.main, datetime(2026, 9, 22, 9, 17, tzinfo=TZ))
+    asyncio.run(site.main.tick())
+    assert c.get("/api/sky/reading").json()["fresh"] is False

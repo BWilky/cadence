@@ -1524,6 +1524,29 @@ Most entries are one of a few mistakes. Check a new feature against each.
 - **Rule now:** each engine has its own sky tracker, `triggered` and Activity.
 - **Guarded by:** `tests/test_storylines.py::test_each_storyline_starts_by_light_on_its_own`.
 
+### What a start by light posts
+- **Scenario:** a chapter by light is on today's rows, a row after midnight and tomorrow's; the cards installed in buildings read
+  the posted rows and know nothing of it.
+- **Catch:** a key on every row, or one that changes with the light, would change what every building posts; a card that read
+  `light_from` as "starts from" would draw a started chapter as still waiting; trimming it by popping keys in place would
+  also change the engine's own `tomorrow`.
+- **Rule now:** `light_from` is posted only on a row that has one (after `latest`), and stays there once the chapter has started:
+  `start` is the sun time until it starts and the time it started after, so a reader tells them apart by the clock. `by` is not
+  posted (the journal's event says it); the status the pages read says `by: "light"` on a row it started. Nothing here moves
+  with a reading. It is the first thing the size trim takes (no card reads it, and `start` is true without it), from today's rows,
+  the rows after midnight and tomorrow's, and the trim copies tomorrow before it changes it.
+- **Guarded by:** `tests/test_start_by_light.py::test_a_template_with_no_light_start_publishes_as_before`,
+  `::test_a_light_start_publishes_when_its_window_opens`, `::test_the_row_shows_the_time_it_started_by_light`,
+  `::test_a_start_at_the_sun_time_shows_the_sun_time_and_no_by`, `::test_a_light_start_after_midnight_publishes_apart_with_its_window`,
+  `tests/test_publish.py::test_light_from_goes_with_the_other_optional_keys_in_the_trim`.
+
+### The editor asks for the light before anything has been read
+- **Scenario:** the start editor opens on a building just started, with no sensor set, or on a storyline whose tracker has not read.
+- **Catch:** a route that ticked the engine to answer, or answered from another storyline's reading, or named the sensor.
+- **Rule now:** `GET /api/sky/reading` reads the engine's last reading and never ticks; with none it answers from the settings alone
+  (`configured`, and `sensor` "unknown" or "none", the rest null or false); it never names the entity.
+- **Guarded by:** `tests/test_shared_chapters_api.py::test_the_editor_can_read_the_light_now`.
+
 ## Known and accepted
 
 - A parentless, userless call on a light Cadence is fading, from something that is neither an automation nor a

@@ -818,12 +818,13 @@ class ResolvedChapter(BaseModel):
     tail: bool = False  # the row's start is marked after midnight: it starts on the day after its own
     end_earliest: str | None = None  # ISO datetime a waiting end can first come, set only where `end_latest` is
     light_from: str | None = None  # a start by light: ISO datetime its window opens (it may start from then until `start`)
+    by: Literal["light"] | None = None  # said only for a start by light, on the status's rows: `start` is then when it started
 
     @model_serializer(mode="wrap")
     def _without_an_unset_new_key(self, handler):
-        """A row that does not use them is dumped as it always was: `end_earliest` and `light_from` are keys only where they say something."""
+        """A row that does not use them is dumped as it always was: `end_earliest`, `light_from` and `by` are keys only where they say something."""
         out = handler(self)
-        for key in ("end_earliest", "light_from"):
+        for key in ("end_earliest", "light_from", "by"):
             if out.get(key) is None:
                 out.pop(key, None)
         return out

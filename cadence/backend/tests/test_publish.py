@@ -681,3 +681,71 @@ def test_the_tails_go_last_in_the_trim():
     assert "after_midnight" not in gone and len(json.dumps(gone)) <= MAX_ATTR_BYTES
     assert [r["id"] for r in gone["timeline"]] == ["lobby", "hall"] and "beneath" not in gone
     assert len(st.after_midnight) == first_dropped  # (publishing leaves the status alone)
+
+
+# ---------------------------------------------------------------- a start by light
+
+def test_light_from_goes_with_the_other_optional_keys_in_the_trim():
+    """`light_from` (when a start by light may begin) is on today's rows, the rows after midnight and tomorrow's, and is the
+    first thing the trim takes: no card in a building reads it. A status that is over the limit only because of it loses it and
+    nothing else (tomorrow, the music's cover art, the events, the ends all stay); one that is over by more loses it too, and the rest
+    in the usual order; one under the limit keeps it."""
+    from cadence.engine.publish import MAX_ATTR_BYTES, build_entities
+    from cadence.models import ResolvedChapter
+
+    def attrs_of(st):
+        return build_entities(st, version="0", auto_mode="windows", auto_windows=[], auto_source="always")[STATUS_ENTITY][1]
+
+    window = "2026-09-22T16:43:26-07:00"
+
+    def status(n: int, light: bool = True):
+        """The heavy status with `n` of tomorrow's rows, today's two rows and a row after midnight, each by light when `light`."""
+        st = _heavy_tomorrow_status(events=12)
+        st.tomorrow["chapters"] = [{**c, **({"light_from": window} if light else {})} for c in st.tomorrow["chapters"][:n]]
+        for r in st.timeline:
+            r.light_from = window if light else None
+        st.after_midnight = [
+            ResolvedChapter(
+                chapter_id="late", name="Late", kind="sun", start=None, nominal="2026-09-23T06:29:00-07:00", tail=True, day="2026-09-22",
+                light_from=window if light else None,
+            )
+        ]
+        return st
+
+    def size(st) -> int:
+        return len(json.dumps(_untrimmed(st)))
+
+    # How many of tomorrow's rows tip it over only with `light_from`: it fits without the key, and does not with it.
+    n = next(n for n in range(1, 121) if size(status(n, light=False)) <= MAX_ATTR_BYTES < size(status(n)))
+    st = status(n)
+    attrs = attrs_of(st)
+    assert len(json.dumps(attrs)) <= MAX_ATTR_BYTES
+    rows = [*attrs["timeline"], *attrs["after_midnight"], *attrs["tomorrow"]["chapters"]]
+    assert len(rows) == 2 + 1 + n and not any("light_from" in r for r in rows)  # (the key went from all three places)
+    assert attrs["events"] == st.events and attrs["events_dropped"] == 3
+    assert all(r["music"] and r["music"][0]["image"] == "https://example.com/a.png" for r in attrs["timeline"])
+    assert st.tomorrow["chapters"][0]["light_from"] == window and st.timeline[0].light_from == window  # (publishing leaves the status alone)
+
+    # Over by more: it goes too, then the usual order (tomorrow before the events).
+    attrs = attrs_of(status(120))
+    assert attrs["tomorrow"] is None and not any("light_from" in r for r in [*attrs["timeline"], *attrs["after_midnight"]])
+
+    # Under the limit: kept, in the place `_row` puts it (after `latest`, before `enabled`), on each of the three kinds of row.
+    small = status(3)
+    small.events = small.events[:3]
+    attrs = attrs_of(small)
+    assert [r["light_from"] for r in attrs["timeline"]] == [window] * 2 and attrs["after_midnight"][0]["light_from"] == window
+    assert [c["light_from"] for c in attrs["tomorrow"]["chapters"]] == [window] * 3
+    assert all(list(r)[list(r).index("latest") + 1] == "light_from" for r in [*attrs["timeline"], *attrs["after_midnight"]])
+
+
+def _untrimmed(st) -> dict:
+    """The attributes `build_entities` would post if no trim ran."""
+    from cadence.engine import publish
+
+    saved = publish._TRIMS
+    publish._TRIMS = ()
+    try:
+        return publish.build_entities(st, version="0", auto_mode="windows", auto_windows=[], auto_source="always")[STATUS_ENTITY][1]
+    finally:
+        publish._TRIMS = saved

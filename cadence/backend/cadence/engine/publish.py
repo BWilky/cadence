@@ -16,7 +16,7 @@ row in the recorder, and the engine ticks every few seconds.
 Each timeline row carries `music`: what the chapter starts and how the zones fade, cut down to
 what a phone can show. Today's events, a fade under way and tomorrow's chapters are published too,
 for the card's activity timeline. The recorder stores no attributes at all once they pass 16 kB, so
-when a day gets close things go in an order (see _TRIMS): music details first, then older events,
+when a day gets close things go in an order (see _TRIMS): when a start by light may begin (`light_from`) first, then music details, then older events,
 tomorrow, the music itself and the rest of the events, then the rows' ends and the default, and last the chapters that start
 after midnight. Today's chapters are never trimmed.
 
@@ -131,16 +131,27 @@ def _drop_ends(attrs: dict) -> None:
         row.pop("end_pending", None)
 
 
+def _drop_light_from(attrs: dict) -> None:
+    for row in _rows(attrs):
+        row.pop("light_from", None)  # as on versions before a chapter could start by light
+    tomorrow = attrs.get("tomorrow")
+    if tomorrow:  # (the status's own dict: copied, not changed)
+        attrs["tomorrow"] = {**tomorrow, "chapters": [{k: v for k, v in c.items() if k != "light_from"} for c in tomorrow.get("chapters", [])]}
+
+
 def _drop_after_midnight(attrs: dict) -> None:
     attrs.pop("after_midnight", None)  # as on versions before a chapter could start after midnight
 
 
-# What goes, in order, while the status is over MAX_ATTR_BYTES. Why a music action failed goes before the
+# What goes, in order, while the status is over MAX_ATTR_BYTES. When a start by light may begin (`light_from`, on today's rows,
+# the rows after midnight and tomorrow's) goes first of all: no card in a building reads it, and what they draw from `start` is
+# true without it (the sun time, the latest it starts). Why a music action failed goes before the
 # cover art (that it failed stays), then the older events, tomorrow, the music, and the last of the events.
 # The rows' ends and the default beneath go last of all: they belong with today's chapters, but a card can still draw
 # the day without them, as cards before them do. The chapters that start after midnight (`after_midnight`, which no card in a building
 # reads) go after those, and are trimmed like the rows until then. Today's chapters and the running transition are never trimmed.
 _TRIMS: tuple[Callable[[dict], None], ...] = (
+    _drop_light_from,
     _drop_music_key("error"),
     _drop_music_key("image"),
     _keep_newest_events(20),
@@ -220,6 +231,9 @@ def _row(r: Any) -> dict[str, Any]:
         # Only for a chapter with an end: when it ends (None while an end that waits has not come). A row with no end is
         # posted as it always was.
         **({"end": r.end, "end_pending": r.end_pending} if r.end is not None or r.end_pending else {}),
+        # Only for a start by light: when its window opens. `start` stays the sun time, the latest it starts, until it starts
+        # (then the time it started, which a card told apart from `light_from` by the clock).
+        **({"light_from": r.light_from} if r.light_from else {}),
         "enabled": r.enabled,
         "fade": r.fade_minutes,
         "held_by": r.held_by,

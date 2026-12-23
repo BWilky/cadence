@@ -2435,6 +2435,7 @@ class Engine:
                 r.pending_condition = False
             if r.light_from and r.start and key in self.triggered and datetime.fromisoformat(self.triggered[key]) < datetime.fromisoformat(r.start):
                 r.start = self.triggered[key]  # a start by light that came before its sun time (one at or after it: the sun's stands)
+                r.by = "light"
             if r.end_pending and key in self.ended:
                 r.end = self.ended[key]
                 r.end_pending = False
@@ -2552,6 +2553,7 @@ class Engine:
         for r, sun_at in due:
             self.triggered[self._ck(day, r.chapter_id)] = now.isoformat()
             r.start = now.isoformat()
+            r.by = "light"
             said = f"{round(reading.smoothed or 0)} lx (the sun time was {sun_at.astimezone(self.tz).strftime('%H:%M')})"
             self._log("info", "chapter", f"'{r.name}' started by light: {said}")
             self._started_by[r.chapter_id] = "light"
@@ -3850,6 +3852,8 @@ class Engine:
                     "fade": _minutes(r.fade_minutes),
                     # Only for a chapter with an end, as on today's rows.
                     **({"end": r.end, "end_pending": r.end_pending} if r.end is not None or r.end_pending else {}),
+                    # Only for a start by light: `nominal` is its sun time, the latest it starts; the window opens at `light_from`.
+                    **({"light_from": r.light_from} if r.light_from else {}),
                 }
                 for r in chapters
                 if r.enabled and not r.tail  # (a row marked after midnight is the day after's, as on today's timeline)

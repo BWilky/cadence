@@ -27,6 +27,7 @@ from .test_after_midnight import LATE, _night, marked
 from .test_chapter_ends import CLOUDY, SUNNY, D, _ch, _chapter, _fresh, _journal, _logged, _template, _tick, clock, first_start, utc
 from .test_default_chapter import _plan
 from .test_engine import _configure, _freeze
+from .test_publish import CHAPTER_ENTITY, CHAPTER_KEYS_0_23, STATUS_ENTITY, STATUS_KEYS_0_23, TIMELINE_ROW_KEYS, _last, _settle, _with_ends
 
 ZONE = "Etc/GMT+7"  # the building's time zone in these tests: UTC-7 all year, in every time-zone database
 FIXED = timezone(timedelta(hours=-7))
@@ -656,3 +657,128 @@ async def test_a_marked_chapter_by_light_waits_for_the_nights_chapter_before_it(
     assert [(w, c, s) for w, c, s in walked if s] == [(at(4, 0, day=23), "owl", [OWL]), (at(4, 1, day=23), "late", [LATE])]
     assert {c for w, c, _ in walked if w < at(4, 0, day=23)} == {"overnight"}
     assert engine.triggered == {f"{D}|late": at(4, 1, day=23).isoformat()}
+
+
+# ----------------------------------------------------------------------------------------------- what is reported
+
+
+async def _posted(engine, fake_ha) -> tuple[dict, dict]:
+    """The status and the chapter entity's attributes as last posted to Home Assistant."""
+    await _settle()
+    return _last(fake_ha, STATUS_ENTITY)[2], _last(fake_ha, CHAPTER_ENTITY)[2]
+
+
+def _row(rows: list[dict], cid: str, key: str = "id") -> dict:
+    return next(r for r in rows if r[key] == cid)
+
+
+TOMORROW_ROW_KEYS = ("id", "name", "color", "kind", "nominal", "latest", "fade")
+
+
+def _with_light(keys: tuple, after: str) -> tuple:
+    i = keys.index(after) + 1
+    return (*keys[:i], "light_from", *keys[i:])
+
+
+async def test_a_template_with_no_light_start_publishes_as_before(engine, fake_ha):
+    """Dusk by the sun with no light level: through the day (and with the sensor saying it is dark) the status
+    entity has exactly the keys 0.23.0 posted (in its order), its rows, tomorrow's rows and the chapter entity too; the status
+    as the pages receive it (rows, tomorrow, the current chapter) has neither `light_from` nor `by`."""
+    _dusk_day(engine, fake_ha, dusk(None))
+    for when in (at(9, 0), at(17, 30), at(19, 44), at(22, 30)):
+        _lux(fake_ha, 30)
+        await _tick(engine, when)
+        attrs, chapter = await _posted(engine, fake_ha)
+        assert tuple(attrs) == tuple(STATUS_KEYS_0_23) and tuple(chapter) == CHAPTER_KEYS_0_23
+        assert all(tuple(r) == _with_ends(TIMELINE_ROW_KEYS, r) for r in attrs["timeline"])
+        assert all(tuple(r) == _with_ends(TOMORROW_ROW_KEYS, r, "fade") for r in attrs["tomorrow"]["chapters"])
+        dump = engine.last_status.model_dump()
+        assert not any(k in r for r in [*dump["timeline"], *dump["tomorrow"]["chapters"]] for k in ("light_from", "by"))
+        assert "by" not in (dump["chapter"] or {})
+
+
+async def test_a_light_start_publishes_when_its_window_opens(engine, fake_ha):
+    """Dusk with a light level (window from the sun time less three hours, 16:43): its row, today's and tomorrow's, says when
+    the window opens, as the schedule works it out, after `latest` and beside no other new key; the other rows, and the chapter
+    entity, are as before. Its `start` stays the sun time. The key is the same all day, so a change of light posts nothing."""
+    _dusk_day(engine, fake_ha)
+    _lux(fake_ha, 900)
+    await _tick(engine, at(16, 0))
+    attrs, chapter = await _posted(engine, fake_ha)
+    assert tuple(attrs) == tuple(STATUS_KEYS_0_23) and tuple(chapter) == CHAPTER_KEYS_0_23
+    row = _row(attrs["timeline"], "dusk")
+    sun = datetime.fromisoformat(row["start"])
+    assert row["start"] == row["nominal"] and row["start"].startswith(SUN_TIME)
+    assert tuple(row) == _with_light(TIMELINE_ROW_KEYS, "latest") and datetime.fromisoformat(row["light_from"]) == sun - timedelta(hours=3)
+    assert row["light_from"].startswith("2026-09-22T16:43:26") and row["pending"] is False
+    assert [tuple(r) for r in attrs["timeline"] if r["id"] != "dusk"] == [TIMELINE_ROW_KEYS] * 2
+    tomorrow = _row(attrs["tomorrow"]["chapters"], "dusk")
+    assert tuple(tomorrow) == _with_light(TOMORROW_ROW_KEYS, "fade") and tomorrow["nominal"].startswith("2026-09-23T")
+    assert datetime.fromisoformat(tomorrow["light_from"]) == datetime.fromisoformat(tomorrow["nominal"]) - timedelta(hours=3)
+    assert [tuple(r) for r in attrs["tomorrow"]["chapters"] if r["id"] != "dusk"] == [TOMORROW_ROW_KEYS] * 2
+    dump = engine.last_status.model_dump()
+    assert _row(dump["timeline"], "dusk", "chapter_id")["light_from"] == row["light_from"]
+    assert "by" not in _row(dump["timeline"], "dusk", "chapter_id") and "light_from" not in _row(dump["timeline"], "daytime", "chapter_id")
+    assert _row(dump["tomorrow"]["chapters"], "dusk")["light_from"] == tomorrow["light_from"]
+    posts = len(fake_ha.posted)
+    for when, lux in ((at(16, 1), 800), (at(16, 30), 700), (at(16, 50), 600)):  # (the window opens: nothing to say yet)
+        _lux(fake_ha, lux)
+        await _tick(engine, when)
+    await _settle()
+    assert len(fake_ha.posted) == posts
+
+
+async def test_the_row_shows_the_time_it_started_by_light(engine, fake_ha, store, tmp_path):
+    """Started by light at 17:45: the in-process row's `start` is then 17:45 (its `nominal` the sun time) with `by: "light"`
+    beside it; the posted row has `start` 17:45 and `light_from` still, no `by` (the journal's event says it), and the
+    chapter entity says Dusk since 17:45; `next` is Night. A restart keeps all of it; a Dusk that waited for the sun time has
+    its sun time and no `by`."""
+    _dusk_day(engine, fake_ha)
+    _lux(fake_ha, 30)
+    await _walk(engine, at(17, 30), at(17, 45))
+    attrs, chapter = await _posted(engine, fake_ha)
+    row = _row(attrs["timeline"], "dusk")
+    assert (row["start"], row["nominal"][:19], row["pending"]) == (at(17, 45).isoformat(), SUN_TIME, False)
+    assert tuple(row) == _with_light(TIMELINE_ROW_KEYS, "latest") and row["light_from"].startswith("2026-09-22T16:43:26")
+    assert attrs["chapter"]["start"] == at(17, 45).isoformat() and (chapter["chapter_id"], chapter["since"]) == ("dusk", at(17, 45).isoformat())
+    assert (attrs["next"]["id"], tuple(chapter)) == ("night", CHAPTER_KEYS_0_23)
+    assert not any("by" in r for r in attrs["timeline"]) and "by" not in attrs["chapter"]
+    mine = _row(engine.last_status.model_dump()["timeline"], "dusk", "chapter_id")
+    assert (mine["start"], mine["by"], mine["nominal"][:19]) == (at(17, 45).isoformat(), "light", SUN_TIME)
+    assert not any("by" in r for r in engine.last_status.model_dump()["timeline"] if r["chapter_id"] != "dusk")
+    await engine.stop()
+    again = make_engine(store, fake_ha, tmp_path)
+    _lux(fake_ha, 900)
+    for when in (at(18, 0), at(19, 50)):  # (through its sun time)
+        await _tick(again, when)
+        back = _row(again.last_status.model_dump()["timeline"], "dusk", "chapter_id")
+        assert (back["start"], back["by"]) == (at(17, 45).isoformat(), "light")
+    attrs, _ = await _posted(again, fake_ha)
+    assert _row(attrs["timeline"], "dusk")["start"] == at(17, 45).isoformat()
+    await again.stop()
+
+
+async def test_a_start_at_the_sun_time_shows_the_sun_time_and_no_by(engine, fake_ha):
+    """Light 900 lx all afternoon: Dusk starts at its sun time; its row says that time, still the window's start, and no `by`."""
+    _dusk_day(engine, fake_ha)
+    _lux(fake_ha, 900)
+    await _walk(engine, at(19, 30), at(19, 50))
+    attrs, _ = await _posted(engine, fake_ha)
+    row = _row(attrs["timeline"], "dusk")
+    assert _chapter(engine) == "dusk" and row["start"].startswith(SUN_TIME) and "light_from" in row
+    assert "by" not in _row(engine.last_status.model_dump()["timeline"], "dusk", "chapter_id")
+
+
+async def test_a_light_start_after_midnight_publishes_apart_with_its_window(engine, fake_ha):
+    """A dawn chapter marked after midnight with a light level: its row is under `after_midnight` (not `timeline`) and carries
+    `light_from`, read on the next day; tomorrow's rows, which leave out a marked row, gain nothing."""
+    _night(engine, fake_ha, marked(kind="sun", sun_event="dawn", direction="rising", light_lux=200))
+    fake_ha.set("sun.sun", "below_horizon", elevation=-12.0)
+    _lux(fake_ha, 20)
+    await _tick(engine, at(23, 35))
+    attrs, _ = await _posted(engine, fake_ha)
+    row = _row(attrs["after_midnight"], "late")
+    dawn = datetime.fromisoformat(row["start"])
+    assert dawn.date() == date(2026, 9, 23) and datetime.fromisoformat(row["light_from"]) == dawn - timedelta(hours=3)
+    assert row["day"] == D and not any("light_from" in r for r in attrs["timeline"])
+    assert not any("light_from" in r for r in attrs["tomorrow"]["chapters"])

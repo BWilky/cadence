@@ -419,6 +419,17 @@ def build_router(host: Engine | Site) -> APIRouter:
             await engine.tick()
         return engine.last_status.model_dump() if engine.last_status else {}
 
+    @r.get("/sky/reading")
+    async def sky_reading(engine: Engine = Depends(pick)) -> dict:
+        """The light now, for the start editor ("Outside now: 1,240 lx"): whether a light sensor is set, the sky's word for it
+        (live, waiting, offline, none, unknown), the smoothed reading, and whether a start by light would trust it (steady and
+        fresh). Read-only, and it never ticks: before the first tick it knows only whether a sensor is set."""
+        configured = bool(engine.settings().sky.lux_entity)
+        reading = engine.sky_reading
+        if reading is None:
+            return {"configured": configured, "sensor": "unknown" if configured else "none", "smoothed": None, "steady": False, "fresh": False}
+        return {"configured": configured, "sensor": reading.sensor, "smoothed": reading.smoothed, "steady": reading.steady, "fresh": reading.fresh}
+
     # ---------------------------------------------------------------- settings
     @r.get("/settings")
     async def get_settings(engine: Engine = Depends(pick)) -> Settings:
