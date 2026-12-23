@@ -423,3 +423,79 @@ def test_a_sensor_back_and_settling_is_live():
         k.update(t(m), 5, 0, 12, True)
     assert k.update(t(20), None, None, 12, True).sensor == "waiting"
     assert k.update(t(21), 5, 0, 12, True).sensor == "live"
+
+
+# ---- what the reading says about itself (for a start by light) --------------------------------------------------------
+
+
+def test_usable_is_what_update_computes():
+    k = mk()  # smoothing 15 minutes
+    r = k.update(t(0), 600, 0, 40, None)
+    assert r.usable is True  # live from the start, and never seen offline
+    assert k.update(t(1), None, None, 40, None).usable is False  # not live
+    for m in range(2, 17):  # back: live again, but not for a whole window (15 min since t(2))
+        assert k.update(t(m), 600, 0, 40, None).usable is False
+    assert k.update(t(17), 600, 0, 40, None).usable is True  # a whole window live since
+    # a tracker loaded from a save that had seen the sensor offline is not usable until a whole window of its own readings
+    b = mk()
+    b.load({**k.dump(), "seen_offline": True})
+    assert b.update(t(30), 600, 0, 40, None).usable is False
+    assert b.update(t(44), 600, 0, 40, None).usable is False
+    assert b.update(t(45), 600, 0, 40, None).usable is True
+    # one with smoothing off is usable at once, even after an outage
+    q = mk(**quick)
+    q.update(t(0), None, None, 40, None)
+    assert q.update(t(1), 600, 0, 40, None).usable is True
+
+
+def test_fresh_has_no_allowance_for_a_low_sun():
+    k = mk()  # stale after 30 minutes
+    r = k.update(t(0), 0, 3 * 3600, -5, None)
+    assert r.sensor == "live" and r.lux == 0  # the sky takes a reading of any age with the sun this low
+    assert r.fresh is False
+    assert k.update(t(1), 0, 30 * 60, -5, None).fresh is True  # exactly the stale time
+    assert k.update(t(2), 0, 30 * 60 + 1, -5, None).fresh is False
+    assert k.update(t(3), 500, 10, 40, None).fresh is True
+    assert k.update(t(4), 500, 3 * 3600, 40, None).fresh is False  # high sun: stale and not live either
+    assert k.update(t(5), None, None, 40, None).fresh is False  # no reading
+    assert k.update(t(6), 500, None, 40, None).fresh is False  # a reading with no age is not known to be fresh
+
+
+def test_held_is_neither_usable_nor_fresh():
+    k = mk()
+    r = k.update(t(0), 600, 0, 40, None)
+    assert r.usable and r.fresh
+    h = k.held("waiting for Home Assistant")
+    assert h is not None and h.usable is False and h.fresh is False
+
+
+_OLD_FIELDS = ("state", "level", "name", "lux", "smoothed", "lux_age_s", "elevation", "reason", "mode", "sensor", "changed_at")
+
+
+@pytest.mark.parametrize(
+    "inputs",
+    [
+        (600, 0, 40, None),
+        (0, 3 * 3600, -5, None),
+        (0, 3 * 3600, 5, False),
+        (100, 40 * 60, 40, None),
+        (None, None, 40, None),
+        (200, 0, 8, True),
+        (50, 0, None, None),
+        (300, 0, 1, False),
+    ],
+)
+def test_the_other_fields_are_as_before(inputs):
+    """What `update` gives for the fields that were there is what the tracker's own state says it should be, and is the same
+    however the new fields are read: nothing the sky decides depends on them."""
+    k = mk(min_stay_minutes=0)
+    k2 = mk(min_stay_minutes=0)
+    first = k.update(t(0), *inputs)
+    twin = k2.update(t(0), *inputs)
+    assert [getattr(first, f) for f in _OLD_FIELDS] == [getattr(twin, f) for f in _OLD_FIELDS]
+    lux, age, el, rising = inputs
+    assert first.lux_age_s == age and first.elevation == el
+    assert first.state == k.state and first.level == k.level and first.changed_at == k.changed_at
+    assert first.lux == (lux if first.sensor == "live" else None)
+    assert k.dump() == k2.dump()  # nothing new is saved
+    assert set(k.dump()) == {"level", "changed_at", "last_move", "armed", "seen_offline", "mode", "sun_leads"}

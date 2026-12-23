@@ -34,6 +34,11 @@ class SkyReading:
     # and the sun followed; none: no lux entity is set; unknown: not read (see held)
     sensor: Literal["live", "waiting", "offline", "none", "unknown"]
     changed_at: datetime | None = None
+    # What `update` judged about the reading, read-only for the start by light (nothing here moves the level):
+    # usable: the reading `update` moves the level by (live, and steady since the sensor was last offline); fresh: the sensor's
+    # last report is no older than the stale time, with no allowance for a low sun. Both False when nothing was read (held)
+    usable: bool = False
+    fresh: bool = False
 
 
 class SkyTracker:
@@ -175,6 +180,8 @@ class SkyTracker:
             mode=mode,
             sensor=sensor,
             changed_at=self.changed_at,
+            usable=usable,
+            fresh=lux is not None and lux_age_s is not None and lux_age_s <= cfg.stale_minutes * 60,
         )
 
     def held(self, reason: str) -> SkyReading | None:

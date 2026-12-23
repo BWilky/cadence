@@ -1,5 +1,5 @@
 import json
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from importlib import resources
 from zoneinfo import ZoneInfo
 
@@ -10,6 +10,9 @@ from cadence.engine.schedule import (
     has_tails,
     hold_end,
     latest_before,
+    light_falls,
+    light_says,
+    light_window,
     next_after,
     next_change,
     next_of_the_night,
@@ -18,6 +21,7 @@ from cadence.engine.schedule import (
     resolve_end,
     resolve_end_earliest,
     resolve_start,
+    rises,
     window_active,
 )
 from cadence.engine.suntimes import Sun
@@ -473,3 +477,138 @@ def test_a_waiting_ends_earliest_is_resolved_as_its_latest_is():
     assert resolve_end_earliest(ChapterStart(**door, earliest="21:00"), DAY, floor, TZ) is None  # no hard latest
     assert resolve_end_earliest(ChapterStart(**door, latest="23:00"), DAY, floor, TZ) is None
     assert resolve_end_earliest(ChapterStart(kind="clock", time="22:00"), DAY, floor, TZ) is None
+
+
+# ---- a start by light ------------------------------------------------------------------------------------------------
+
+WINTER = date(2026, 12, 23)
+
+
+def _dusk(**kw):
+    return ChapterStart(kind="sun", sun_event="dusk", light_lux=40, **kw)
+
+
+def _on(day, h, m, tz=TZ):
+    return datetime(day.year, day.month, day.day, h, m, tzinfo=tz)
+
+
+def test_the_window_is_three_hours_to_the_sun_time():
+    sun_at = _on(WINTER, 16, 48)
+    assert light_window(_dusk(), WINTER, sun_at, TZ) == (_on(WINTER, 13, 48), sun_at)
+
+
+def test_the_three_hours_are_elapsed_time_across_a_clock_change():
+    ny = ZoneInfo("America/New_York")
+    day = date(2026, 3, 8)  # clocks go forward at 02:00: three elapsed hours before 05:30 is 01:30 (by the wall clock it would be 02:30)
+    sun_at = _on(day, 5, 30, ny)
+    opens, closes = light_window(ChapterStart(kind="sun", sun_event="sunrise", light_lux=40), day, sun_at, ny)
+    assert closes == sun_at
+    assert (sun_at.astimezone(UTC) - opens.astimezone(UTC)).total_seconds() == 3 * 3600
+    assert opens.isoformat() == "2026-03-08T01:30:00-05:00"
+
+
+def test_not_before_narrows_it_and_can_close_it():
+    sun_at = _on(WINTER, 16, 48)
+    assert light_window(_dusk(light_not_before="15:00"), WINTER, sun_at, TZ) == (_on(WINTER, 15, 0), sun_at)
+    assert light_window(_dusk(light_not_before="12:00"), WINTER, sun_at, TZ) == (_on(WINTER, 13, 48), sun_at)  # before the mark: no change
+    assert light_window(_dusk(light_not_before="16:48"), WINTER, sun_at, TZ) is None
+    assert light_window(_dusk(light_not_before="17:00"), WINTER, sun_at, TZ) is None
+    assert light_window(_dusk(light_not_before="16:47"), WINTER, sun_at, TZ) == (_on(WINTER, 16, 47), sun_at)
+
+
+def test_not_before_is_read_on_the_sun_time_s_own_date():
+    sun_at = _on(date(2026, 12, 24), 7, 55)  # a dawn on the day after the row's own day
+    start = ChapterStart(kind="sun", sun_event="dawn", light_lux=200, light_not_before="06:00")
+    assert light_window(start, WINTER, sun_at, TZ) == (_on(date(2026, 12, 24), 6, 0), sun_at)
+
+
+def test_a_not_before_that_is_not_a_time_is_ignored():
+    sun_at = _on(WINTER, 16, 48)
+    assert light_window(_dusk(light_not_before="soon"), WINTER, sun_at, TZ) == (_on(WINTER, 13, 48), sun_at)
+
+
+def test_no_light_level_no_window():
+    sun_at = _on(WINTER, 16, 48)
+    assert light_window(ChapterStart(kind="sun", sun_event="dusk"), WINTER, sun_at, TZ) is None
+    assert light_window(ChapterStart(kind="sun", sun_event="dusk", light_not_before="15:00"), WINTER, sun_at, TZ) is None
+    assert light_window(ChapterStart(kind="clock", time="16:48", light_lux=40), WINTER, sun_at, TZ) is None
+
+
+def test_falling_and_rising():
+    falling = [
+        ChapterStart(kind="sun", sun_event="sunset"),
+        ChapterStart(kind="sun", sun_event="dusk"),
+        ChapterStart(kind="sun", sun_event="elevation", elevation=-5, direction="setting"),
+        ChapterStart(kind="sun", sun_event="elevation", elevation=-5),  # setting is the default direction
+    ]
+    rising = [
+        ChapterStart(kind="sun", sun_event="sunrise"),
+        ChapterStart(kind="sun", sun_event="dawn"),
+        ChapterStart(kind="sun", sun_event="elevation", elevation=3, direction="rising"),
+    ]
+    assert all(light_falls(s) and not rises(s) for s in falling)
+    assert all(not light_falls(s) and rises(s) for s in rising)
+
+
+def test_light_says():
+    falling = _dusk()
+    assert light_says(falling, 39.9) is True
+    assert light_says(falling, 40) is False
+    assert light_says(falling, 40.1) is False
+    assert light_says(falling, None) is False
+    rising = ChapterStart(kind="sun", sun_event="sunrise", light_lux=40)
+    assert light_says(rising, 40.1) is True
+    assert light_says(rising, 40) is False
+    assert light_says(rising, 39.9) is False
+    assert light_says(rising, None) is False
+    assert light_says(ChapterStart(kind="sun", sun_event="dusk"), 0) is False  # no light level
+
+
+def _light_row(chapters, cid, day=WINTER):
+    template = Template(id="t", name="t", chapters=chapters)
+    return next(r for r in resolve_day(day, template, None, Settings(), TZ, SUN) if r.chapter_id == cid)
+
+
+def test_a_light_start_resolves_as_its_sun_start_with_its_window():
+    plain = _light_row([Chapter(id="d", name="D", start=ChapterStart(kind="sun", sun_event="dusk", offset_minutes=10))], "d")
+    light = _light_row([Chapter(id="d", name="D", start=ChapterStart(kind="sun", sun_event="dusk", offset_minutes=10, light_lux=40))], "d")
+    assert light.pending_condition is False
+    assert light.light_from == (datetime.fromisoformat(plain.start) - timedelta(hours=3)).isoformat()
+    assert light.model_dump() == {**plain.model_dump(), "light_from": light.light_from}
+    narrowed = _light_row(
+        [Chapter(id="d", name="D", start=ChapterStart(kind="sun", sun_event="dusk", offset_minutes=10, light_lux=40, light_not_before="16:00"))], "d"
+    )
+    assert narrowed.light_from == _on(WINTER, 16, 0).isoformat()  # this dusk is after 18:00: three hours before it is earlier
+    assert narrowed.start == plain.start
+
+
+def test_rows_without_a_light_level_resolve_as_before():
+    old_keys = {
+        "chapter_id", "ref", "name", "kind", "start", "nominal", "end", "end_pending", "end_latest", "end_kind", "pending_condition",
+        "latest", "fade_minutes", "color", "variants", "forced_variant", "enabled", "note", "source", "music", "music_name", "hold",
+        "held_by", "start_entity", "day", "tail",
+    }  # what a row without a waiting end dumped before the light keys (end_earliest drops when unset)
+    for template in _seed_templates():
+        rows = resolve_day(WINTER, template, None, Settings(), TZ, SUN)
+        assert rows
+        for r in rows:
+            assert r.light_from is None
+            assert set(r.model_dump()) <= old_keys | {"end_earliest"}
+            assert "light_from" not in r.model_dump()
+            assert "light_from" not in r.model_dump_json()
+
+
+def test_a_light_level_on_a_start_that_is_not_by_the_sun_gives_no_window():
+    row = _light_row([Chapter(id="c", name="C", start=ChapterStart(kind="clock", time="17:00", light_lux=40))], "c")
+    assert row.light_from is None and "light_from" not in row.model_dump()
+
+
+def test_a_marked_light_start_has_its_window_on_the_next_day():
+    start = ChapterStart(kind="sun", sun_event="dawn", after_midnight=True, light_lux=200)
+    plain = ChapterStart(kind="sun", sun_event="dawn", after_midnight=True)
+    row = _light_row([Chapter(id="w", name="W", start=start)], "w")
+    ref = _light_row([Chapter(id="w", name="W", start=plain)], "w")
+    assert row.start == ref.start and row.start.startswith("2026-12-24T")  # the dawn of the next day
+    assert row.light_from == (datetime.fromisoformat(row.start) - timedelta(hours=3)).isoformat()
+    assert row.light_from.startswith("2026-12-24T")
+    assert row.model_dump() == {**ref.model_dump(), "light_from": row.light_from}

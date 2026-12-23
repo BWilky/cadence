@@ -12,6 +12,7 @@ from pydantic import BaseModel, ValidationError
 
 from ..chapters import KIND_CHAPTER, SHARED_FIELDS, default_users, promote, users
 from ..engine.engine import KIND_LAMP_SCENE, KIND_PLAN, KIND_SCENE, KIND_TEMPLATE, Engine
+from ..engine.schedule import rises
 from ..engine.site import Site, UnknownStoryline
 from ..migrate import SHARE_DAYS_BACK, migrate_chapters
 from ..models import (
@@ -220,8 +221,7 @@ def _why_not_after_midnight(start: ChapterStart) -> str | None:
     if start.kind == "clock":
         return None if _is_before_noon(start.time) else "only a time before noon can"
     if start.kind == "sun":
-        rising = start.sun_event in ("sunrise", "dawn") or (start.sun_event == "elevation" and start.direction == "rising")
-        return None if rising else "only a sunrise, a dawn or a rising sun angle can"
+        return None if rises(start) else "only a sunrise, a dawn or a rising sun angle can"
     if not (_is_before_noon(start.earliest) and _is_before_noon(start.latest)):
         return "its earliest and latest must both be before noon"
     return None if start.latest > start.earliest else "its latest must come after its earliest"

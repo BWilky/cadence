@@ -817,13 +817,15 @@ class ResolvedChapter(BaseModel):
     day: str | None = None  # the row's own day (ISO): the date of the template it is on
     tail: bool = False  # the row's start is marked after midnight: it starts on the day after its own
     end_earliest: str | None = None  # ISO datetime a waiting end can first come, set only where `end_latest` is
+    light_from: str | None = None  # a start by light: ISO datetime its window opens (it may start from then until `start`)
 
     @model_serializer(mode="wrap")
-    def _without_an_unset_earliest(self, handler):
-        """A row with no waiting end is dumped as it always was: `end_earliest` is a key only where it says something."""
+    def _without_an_unset_new_key(self, handler):
+        """A row that does not use them is dumped as it always was: `end_earliest` and `light_from` are keys only where they say something."""
         out = handler(self)
-        if out.get("end_earliest") is None:
-            out.pop("end_earliest", None)
+        for key in ("end_earliest", "light_from"):
+            if out.get(key) is None:
+                out.pop(key, None)
         return out
 
 

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 from ..models import (
@@ -96,6 +96,45 @@ def resolve_end_earliest(end: ChapterStart, day: date, floor: datetime, tz: Zone
     return _day_after(at(day, end.earliest, tz), floor)
 
 
+LIGHT_WINDOW = timedelta(hours=3)  # how much sooner than its sun time a start by light may come: fixed, not a setting
+
+
+def rises(start: ChapterStart) -> bool:
+    """A start by the sun on the sun's way up: a sunrise, a dawn, or an elevation crossed rising."""
+    return start.kind == "sun" and (start.sun_event in ("sunrise", "dawn") or (start.sun_event == "elevation" and start.direction == "rising"))
+
+
+def light_falls(start: ChapterStart) -> bool:
+    """A start by light looks for the outside light falling (sunset, dusk, a sun angle on the way down), not rising."""
+    return not rises(start)
+
+
+def light_says(start: ChapterStart, smoothed: float | None) -> bool:
+    """Whether the smoothed light is past the start's number, the way the start looks: below it falling, above it rising."""
+    if smoothed is None or start.light_lux is None:
+        return False
+    return smoothed < start.light_lux if light_falls(start) else smoothed > start.light_lux
+
+
+def light_window(start: ChapterStart, day: date, sun_at: datetime, tz: ZoneInfo) -> tuple[datetime, datetime] | None:
+    """When a start by light may start: from the later of three hours (elapsed) before `sun_at` and `light_not_before` (read on
+    `sun_at`'s own date in `tz`), to `sun_at`. None for a start with no light level or not by the sun, and when "not before" is at
+    or after the sun time. A "not before" that is not a time is ignored. `day` is the row's own day, which `sun_at` already follows."""
+    if start.kind != "sun" or start.light_lux is None:
+        return None
+    opens = (sun_at.astimezone(UTC) - LIGHT_WINDOW).astimezone(tz)  # elapsed time, so a clock change in between counts
+    if start.light_not_before:
+        try:
+            floor = at(sun_at.astimezone(tz).date(), start.light_not_before, tz)
+        except ValueError:
+            floor = None
+        if floor is not None:
+            if floor >= sun_at:
+                return None
+            opens = max(opens, floor)
+    return opens, sun_at
+
+
 def resolve_day(
     day: date,
     template: Template | None,
@@ -130,6 +169,7 @@ def resolve_day(
             end_at, end_latest = resolve_end(ch.end, sday, start or nominal, tz, sun)  # counted from the start's own date
             earliest = resolve_end_earliest(ch.end, sday, start or nominal, tz)
             end_earliest = earliest.isoformat() if earliest else None
+        window = light_window(ch.start, sday, start, tz) if start is not None else None
         out.append(
             ResolvedChapter(
                 chapter_id=ch.id,
@@ -156,6 +196,7 @@ def resolve_day(
                 start_entity=ch.start.entity_id if ch.start.kind == "sensor" else None,
                 day=day.isoformat(),
                 tail=tail,
+                light_from=window[0].isoformat() if window else None,
             )
         )
     out.sort(key=lambda r: r.nominal)
