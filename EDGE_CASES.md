@@ -781,7 +781,8 @@ Most entries are one of a few mistakes. Check a new feature against each.
 - **Catch:** the "quiet before the chapter ends" rule counted only the next start, so the look moved ten minutes before
   the default took over.
 - **Rule now:** the quiet time counts from whichever comes first, the fixed end or the next start; another default
-  taking over at midnight counts too. A start after the end does not count. A waiting end is not known until it
+  taking over at midnight counts too. An end that comes after the next start does not count (the start ends the
+  chapter first, and the end is never used). A waiting end is not known until it
   comes, so it does not quiet the sky (see "Known and accepted").
 - **Guarded by:** `tests/test_sky_quiet.py::test_the_quiet_time_counts_from_the_end`,
   `::test_the_quiet_time_does_not_count_from_an_end_a_start_comes_before`, `::test_a_waiting_end_does_not_quiet_the_sky`.
@@ -1080,6 +1081,9 @@ Most entries are one of a few mistakes. Check a new feature against each.
 - A day with no chapters of its own that is sent a `default_chapter` stores it and ignores it.
 - A manual hold announced "until the chapter ends" reads "until the next chapter" after a restart (the words only: the hold
   ends at the same moment).
+- A hold begun while the running chapter has a chapter hold of its own, with the next chapter armed and waiting for its
+  condition, is announced until the chapter's end even when that hold's sensor stays clear: the next chapter then starts
+  by its hard start, which ends the hold earlier than announced (the words only; nothing more is sent).
 - A waiting end with a hard latest does not quiet the sky, as a fixed end or a next chapter armed with a hard start
   does: its time is not known until it comes, so a look may change in the minutes before it.
 - After an end with no default, a keypad change still begins a hold until the next chapter, as before a day's first
