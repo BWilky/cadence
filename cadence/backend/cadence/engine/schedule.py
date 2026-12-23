@@ -109,15 +109,17 @@ def resolve_day(
     pairs = apply_overrides(base + extras, plan.chapter_overrides if plan else [])
     out: list[ResolvedChapter] = []
     for ch, forced in pairs:
-        start, nominal = resolve_start(ch.start, day, tz, sun)
+        tail = ch.start.after_midnight
+        sday = day + timedelta(days=1) if tail else day  # the date the start falls on: a tail's is the day after its own
+        start, nominal = resolve_start(ch.start, sday, tz, sun)
         latest = None
         if start is None and ch.start.latest:
-            latest = at(day, ch.start.latest, tz)
-            if latest <= nominal:
+            latest = at(sday, ch.start.latest, tz)
+            if latest <= nominal and not tail:
                 latest += timedelta(days=1)  # "latest 01:00" after "earliest 21:00" means the next morning
         end_at, end_latest = None, None
         if ch.end is not None:
-            end_at, end_latest = resolve_end(ch.end, day, start or nominal, tz, sun)
+            end_at, end_latest = resolve_end(ch.end, sday, start or nominal, tz, sun)  # counted from the start's own date
         out.append(
             ResolvedChapter(
                 chapter_id=ch.id,
@@ -141,17 +143,21 @@ def resolve_day(
                 source="own" if detached else ("day" if ch.id in extra_ids else "template"),
                 hold=ch.hold.model_dump() if ch.hold else None,
                 start_entity=ch.start.entity_id if ch.start.kind == "sensor" else None,
+                day=day.isoformat(),
+                tail=tail,
             )
         )
     out.sort(key=lambda r: r.nominal)
     return out
 
 
-def hold_end(day: date, chapter_start: datetime, latest: str | None, tz: ZoneInfo) -> datetime | None:
-    """Hard end of a hold; a time earlier than the chapter's start means the next morning."""
+def hold_end(day: date, chapter_start: datetime, latest: str | None, tz: ZoneInfo, *, tail: bool = False) -> datetime | None:
+    """Hard end of a hold; a time earlier than the chapter's start means the next morning.
+
+    A tail's start is already on the day after its own `day`, so its hold counts from the start's own date."""
     if not latest:
         return None
-    end = at(day, latest, tz)
+    end = at(chapter_start.date() if tail else day, latest, tz)
     if end <= chapter_start:
         end += timedelta(days=1)
     return end
@@ -212,6 +218,41 @@ def covering(chapters: list[ResolvedChapter], now: datetime) -> ResolvedChapter 
     if cur is not None and cur.end is not None and datetime.fromisoformat(cur.end) <= now:
         return None
     return cur
+
+
+def has_tails(chapters: list[ResolvedChapter]) -> bool:
+    return any(r.tail for r in chapters)
+
+
+def of_the_night(yrows: list[ResolvedChapter], now: datetime, bound: datetime | None) -> ResolvedChapter | None:
+    """The row of yesterday's list running at `now`, which is after that day's midnight; `bound` is today's first own start (None = unknown).
+
+    With no tail in the list it is the last enabled row that has a start, whatever `now` is: the ends of a carried row are judged elsewhere.
+    A tail counts once its start has come and only before `bound`; the last such row wins, and once it has ended nothing is running (an ended
+    row never hands back to an earlier one)."""
+    cur = None
+    for r in yrows:
+        if not r.enabled or not r.start:
+            continue
+        if r.tail:
+            start = datetime.fromisoformat(r.start)
+            if start > now or (bound is not None and start >= bound):
+                continue
+        cur = r
+    if cur is not None and cur.tail and cur.end is not None and datetime.fromisoformat(cur.end) <= now:
+        return None
+    return cur
+
+
+def next_of_the_night(yrows: list[ResolvedChapter], now: datetime, bound: datetime | None) -> ResolvedChapter | None:
+    """Yesterday's next tail still to come (its start after `now`) before `bound`."""
+    for r in yrows:
+        if not r.tail or not r.enabled:
+            continue
+        ref = datetime.fromisoformat(r.start or r.nominal)
+        if ref > now and (bound is None or ref < bound):
+            return r
+    return None
 
 
 def has_ends(chapters: list[ResolvedChapter]) -> bool:

@@ -1,14 +1,22 @@
-from datetime import date, datetime
+import json
+from datetime import date, datetime, timedelta
+from importlib import resources
 from zoneinfo import ZoneInfo
 
 from cadence.engine.schedule import (
     auto_windows_for,
     covering,
     has_ends,
+    has_tails,
+    hold_end,
     latest_before,
     next_after,
     next_change,
+    next_of_the_night,
+    of_the_night,
     resolve_day,
+    resolve_end,
+    resolve_start,
     window_active,
 )
 from cadence.engine.suntimes import Sun
@@ -221,3 +229,196 @@ def test_next_change_names_the_end_only_when_it_comes_first():
     )
     later = resolve_day(DAY, t, None, Settings(), TZ, SUN)
     assert next_change(later, datetime(2026, 9, 22, 13, 0, tzinfo=TZ)) is None  # c starts first
+
+
+# ---- a start marked after midnight (a tail)
+
+NEXT = date(2026, 9, 23)
+AFTER = date(2026, 9, 24)
+
+
+def _marked(**kw) -> ChapterStart:
+    return ChapterStart(after_midnight=True, **kw)
+
+
+def _tails_template() -> Template:
+    return Template(
+        id="t",
+        name="t",
+        chapters=[
+            Chapter(id="a", name="A", start=ChapterStart(kind="clock", time="06:45")),
+            Chapter(id="n", name="N", start=ChapterStart(kind="clock", time="23:30")),
+            Chapter(id="t1", name="T1", start=_marked(kind="clock", time="01:00"), end=ChapterStart(kind="clock", time="02:30")),
+            Chapter(id="t3", name="T3", start=_marked(kind="clock", time="03:00")),
+        ],
+    )
+
+
+def test_a_marked_clock_start_is_the_next_days():
+    t = Template(
+        id="t",
+        name="t",
+        chapters=[
+            Chapter(id="late", name="L", start=ChapterStart(kind="clock", time="23:30")),
+            Chapter(id="m", name="M", start=_marked(kind="clock", time="01:00")),
+        ],
+    )
+    res = resolve_day(DAY, t, None, Settings(), TZ, SUN)
+    assert [r.chapter_id for r in res] == ["late", "m"]
+    m = res[1]
+    assert m.start == "2026-09-23T01:00:00-07:00" and m.nominal == m.start
+    assert (m.day, m.tail) == ("2026-09-22", True)
+    assert (res[0].day, res[0].tail) == ("2026-09-22", False)
+    assert has_tails(res) and not has_tails(res[:1])
+
+
+def test_a_marked_sunrise_is_tomorrows_sunrise():
+    r = _row(_one(_marked(kind="sun", sun_event="sunrise"), None))
+    assert datetime.fromisoformat(r.start) == SUN.resolve(NEXT, "sunrise", None, "setting", 0)
+    assert r.start.startswith("2026-09-23T") and r.tail
+
+
+def test_a_marked_sun_start_with_no_crossing_falls_back_on_the_next_day():
+    class NoSun:
+        def resolve(self, *a):
+            return None
+
+    t = _one(_marked(kind="sun", sun_event="sunrise", latest="02:15"), None)
+    r = next(iter(resolve_day(DAY, t, None, Settings(), TZ, NoSun())))
+    assert r.start == "2026-09-23T02:15:00-07:00"
+
+
+def test_a_marked_waiting_start_reads_both_times_on_the_next_day():
+    r = _row(_one(_marked(kind="asleep", earliest="00:30", latest="05:00"), None))
+    assert r.start is None and r.pending_condition and r.tail
+    assert r.nominal == "2026-09-23T00:30:00-07:00"
+    assert r.latest == "2026-09-23T05:00:00-07:00"
+
+
+def test_a_tails_end_counts_from_its_own_start():
+    start = _marked(kind="clock", time="01:00")
+    assert _row(_one(start, ChapterStart(kind="clock", time="00:30"))).end == "2026-09-24T00:30:00-07:00"
+    assert _row(_one(start, ChapterStart(kind="clock", time="01:00"))).end == "2026-09-24T01:00:00-07:00"
+    assert _row(_one(start, ChapterStart(kind="clock", time="06:00"))).end == "2026-09-23T06:00:00-07:00"
+    sunrise = _row(_one(start, ChapterStart(kind="sun", sun_event="sunrise")))
+    assert datetime.fromisoformat(sunrise.end) == SUN.resolve(NEXT, "sunrise", None, "setting", 0)
+    waiting = _row(_one(start, ChapterStart(kind="asleep", earliest="00:30", latest="07:00")))
+    assert waiting.end_pending and waiting.end_latest == "2026-09-24T07:00:00-07:00"
+
+
+def test_a_tails_hold_counts_from_its_own_start():
+    start = datetime(2026, 9, 23, 1, 0, tzinfo=TZ)
+    assert hold_end(DAY, start, "06:00", TZ, tail=True) == datetime(2026, 9, 23, 6, 0, tzinfo=TZ)
+    assert hold_end(DAY, start, "00:30", TZ, tail=True) == datetime(2026, 9, 24, 0, 30, tzinfo=TZ)
+    assert hold_end(DAY, start, "01:00", TZ, tail=True) == datetime(2026, 9, 24, 1, 0, tzinfo=TZ)
+    assert hold_end(DAY, start, None, TZ, tail=True) is None
+    # an unmarked row is read on the list's day, as before
+    evening = datetime(2026, 9, 22, 23, 0, tzinfo=TZ)
+    assert hold_end(DAY, evening, "06:00", TZ) == datetime(2026, 9, 23, 6, 0, tzinfo=TZ)
+    assert hold_end(DAY, evening, "23:30", TZ) == datetime(2026, 9, 22, 23, 30, tzinfo=TZ)
+
+
+def _seed_templates() -> list[Template]:
+    out = []
+    for ref in resources.files("cadence").joinpath("seed_data").iterdir():
+        if ref.name.endswith(".json"):
+            out += [Template(**t) for t in json.loads(ref.read_text()).get("templates", [])]
+    return out
+
+
+def test_unmarked_rows_resolve_as_before():
+    seeds = _seed_templates()
+    assert seeds
+    for template in seeds:
+        for offset in (0, 30, 90, 200):
+            day = DAY + timedelta(days=offset)
+            res = resolve_day(day, template, None, Settings(), TZ, SUN)
+            assert res and not has_tails(res)
+            by_id = {c.id: c for c in template.chapters}
+            for r in res:
+                ch = by_id[r.chapter_id]
+                start, nominal = resolve_start(ch.start, day, TZ, SUN)
+                assert (r.day, r.tail) == (day.isoformat(), False)
+                assert r.start == (start.isoformat() if start else None) and r.nominal == nominal.isoformat()
+                if ch.end is not None:
+                    end, latest = resolve_end(ch.end, day, start or nominal, TZ, SUN)
+                    assert r.end == (end.isoformat() if end else None)
+                    assert r.end_latest == (latest.isoformat() if latest else None)
+                else:
+                    assert r.end is None
+
+
+def _list_with_tails() -> list:
+    return resolve_day(DAY, _tails_template(), None, Settings(), TZ, SUN)
+
+
+def _at(day: date, hh: int, mm: int = 0) -> datetime:
+    return datetime(day.year, day.month, day.day, hh, mm, tzinfo=TZ)
+
+
+def test_of_the_night_is_yesterdays_last_started_row_when_there_are_no_tails():
+    for template in _seed_templates() + [tmpl(), _ending_template()]:
+        rows = resolve_day(DAY, template, None, Settings(), TZ, SUN)
+        expected = [r for r in rows if r.enabled and r.start]
+        expected = expected[-1] if expected else None
+        for bound in (None, _at(NEXT, 6, 45), _at(NEXT, 0, 5)):
+            for minutes in range(0, 24 * 60, 30):
+                now = _at(NEXT, 0) + timedelta(minutes=minutes)
+                assert of_the_night(rows, now, bound) is expected
+
+
+def _ending_template() -> Template:
+    return Template(
+        id="t",
+        name="t",
+        chapters=[
+            Chapter(id="a", name="A", start=ChapterStart(kind="clock", time="08:00")),
+            Chapter(id="b", name="B", start=ChapterStart(kind="clock", time="12:00"), end=ChapterStart(kind="clock", time="14:00")),
+        ],
+    )
+
+
+def test_of_the_night_walks_the_tails_in_order():
+    rows = _list_with_tails()
+    ids = [r.chapter_id for r in rows]
+    assert ids == ["a", "n", "t1", "t3"]
+    walk = lambda now: of_the_night(rows, now, None)  # noqa: E731
+    assert walk(_at(NEXT, 0, 30)).chapter_id == "n"
+    assert walk(_at(NEXT, 0, 59)).chapter_id == "n"
+    assert walk(_at(NEXT, 1, 0)).chapter_id == "t1"
+    assert walk(_at(NEXT, 2, 29)).chapter_id == "t1"
+    assert walk(_at(NEXT, 2, 30)) is None  # t1 has ended, and "n" does not come back
+    assert walk(_at(NEXT, 2, 59)) is None
+    assert walk(_at(NEXT, 3, 0)).chapter_id == "t3"
+    assert walk(_at(NEXT, 5, 0)).chapter_id == "t3"  # t3 has no end
+
+
+def test_of_the_night_stops_at_the_bound():
+    rows = _list_with_tails()
+    bound = _at(NEXT, 2, 0)
+    assert of_the_night(rows, _at(NEXT, 3, 30), bound) is None  # t3 never; t1 has ended and "n" does not come back
+    assert of_the_night(rows, _at(NEXT, 1, 30), bound).chapter_id == "t1"
+    exact = _at(NEXT, 1, 0)  # a tail starting exactly at the bound loses
+    assert of_the_night(rows, _at(NEXT, 1, 30), exact).chapter_id == "n"
+    assert of_the_night(rows, _at(NEXT, 0, 30), exact).chapter_id == "n"
+
+
+def test_of_the_night_skips_a_disabled_or_waiting_tail():
+    t = _tails_template()
+    t.chapters[2].enabled = False
+    rows = resolve_day(DAY, t, None, Settings(), TZ, SUN)
+    assert of_the_night(rows, _at(NEXT, 1, 30), None).chapter_id == "n"
+    t = _one(_marked(kind="asleep", earliest="00:30", latest="05:00"), None)
+    assert of_the_night(resolve_day(DAY, t, None, Settings(), TZ, SUN), _at(NEXT, 1, 0), None) is None
+
+
+def test_next_of_the_night():
+    rows = _list_with_tails()
+    assert next_of_the_night(rows, _at(NEXT, 0, 10), None).chapter_id == "t1"
+    assert next_of_the_night(rows, _at(NEXT, 1, 0), None).chapter_id == "t3"  # a start at `now` has come
+    assert next_of_the_night(rows, _at(NEXT, 1, 30), None).chapter_id == "t3"
+    assert next_of_the_night(rows, _at(NEXT, 3, 0), None) is None
+    assert next_of_the_night(rows, _at(NEXT, 0, 10), _at(NEXT, 1, 0)) is None  # t1 starts at the bound
+    assert next_of_the_night(rows, _at(NEXT, 1, 30), _at(NEXT, 4, 0)).chapter_id == "t3"
+    assert next_of_the_night(rows, _at(NEXT, 1, 30), _at(NEXT, 3, 0)) is None
+    assert next_of_the_night(resolve_day(DAY, tmpl(), None, Settings(), TZ, SUN), _at(NEXT, 0, 10), None) is None
