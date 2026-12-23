@@ -73,6 +73,7 @@ from .publish import COMMAND_EVENT, Publisher, build_days, build_entities
 from .rules import eval_condition, match_rule
 from .schedule import (
     add_days,
+    apply_overrides,
     at,
     auto_windows_for,
     covering,
@@ -80,6 +81,7 @@ from .schedule import (
     has_tails,
     hold_end,
     latest_before,
+    light_says,
     midnight,
     next_after,
     next_of_the_night,
@@ -2425,12 +2427,14 @@ class Engine:
         if with_music:
             # _chapters_for: a day with its own chapters (detached) has music too
             self._enrich_music(chapters, {c.id: c for c in self._chapters_for(day, live=live)}, day, s)
-        # Apply previously triggered conditional starts, and waiting ends that came.
+        # Apply previously triggered conditional starts, starts by light, and waiting ends that came.
         for r in chapters:
             key = self._ck(day, r.chapter_id, away=look is not None)
             if r.pending_condition and key in self.triggered:
                 r.start = self.triggered[key]
                 r.pending_condition = False
+            if r.light_from and r.start and key in self.triggered and datetime.fromisoformat(self.triggered[key]) < datetime.fromisoformat(r.start):
+                r.start = self.triggered[key]  # a start by light that came before its sun time (one at or after it: the sun's stands)
             if r.end_pending and key in self.ended:
                 r.end = self.ended[key]
                 r.end_pending = False
@@ -2492,6 +2496,48 @@ class Engine:
                 what = ch.start.kind if ch.start.kind != "sensor" else f"{self._sensor_label(ch.start.entity_id, s)} → {ch.start.to_state}"
                 self._log("info", "chapter", f"'{r.name}' triggered by {what}" + ("" if cond else " (hard start reached)"))
                 self._started_by[r.chapter_id] = self._start_cause(ch, s) if cond else "hard start"
+        if fired:
+            self._prune_runtime(today or day)
+            self._persist_runtime()
+        return fired
+
+    def _arm_light(self, day: date, rows: list[ResolvedChapter], reading: SkyReading | None, now: datetime, *, today: date | None = None) -> bool:
+        """Start sooner, by light, a chapter whose start by the sun carries a light level: a row with `light_from` (its window
+        opens then and closes at its sun time, the row's `start` until it fires). Returns at once unless some row is one, so a
+        template with none runs nothing below its first test.
+
+        It fires on a tick where Home Assistant is connected, the building's place is known (the clock is not UTC), the light
+        reading is trusted (`steady`: live on every reading for a whole smoothing time since the tracker started, loaded, was
+        held or last read nothing live; `fresh`: the sensor's last report no older than the stale time, however low the sun),
+        `now` is inside the window, the row is switched on, and the smoothed light is past the level the way the start looks
+        (`light_says`, read from the start as the day's overrides leave it). It is remembered as a waiting start is
+        (`triggered`, under `day`'s key, which `_resolve` replays), said in Activity and given `by: "light"` in the journal.
+        `day` is the rows' own day; `today` the tick's date when that is another (last night's rows marked after midnight)."""
+        if not any(r.light_from for r in rows):
+            return False
+        if reading is None or not (reading.steady and reading.fresh) or self._place is None or not self.ha.connected.is_set():
+            return False
+        fired = False
+        starts: dict[str, ChapterStart] | None = None
+        for r in rows:
+            if not (r.light_from and r.start and r.enabled):
+                continue
+            sun_at = datetime.fromisoformat(r.start)
+            if not datetime.fromisoformat(r.light_from) <= now < sun_at:
+                continue  # (not open yet, or past: the sun time is the start, or it has started)
+            if starts is None:
+                plan = None if self._away_look() is not None else self.plan(day)
+                pairs = apply_overrides(self._chapters_for(day, live=True), plan.chapter_overrides if plan else [])
+                starts = {ch.id: ch.start for ch, _ in pairs}
+            start = starts.get(r.chapter_id)
+            if start is None or not light_says(start, reading.smoothed):
+                continue
+            self.triggered[self._ck(day, r.chapter_id)] = now.isoformat()
+            r.start = now.isoformat()
+            fired = True
+            said = f"{round(reading.smoothed or 0)} lx (the sun time was {sun_at.astimezone(self.tz).strftime('%H:%M')})"
+            self._log("info", "chapter", f"'{r.name}' started by light: {said}")
+            self._started_by[r.chapter_id] = "light"
         if fired:
             self._prune_runtime(today or day)
             self._persist_runtime()
@@ -3253,6 +3299,7 @@ class Engine:
         upto = now if runs else bound  # (once the bound has passed: the night as it stood then)
         if runs:  # last night's waiting tails (none before the building's clock is known: `night` holds no tail then)
             self._arm_conditional(yday, [r for r in yrows if r.tail], None, s, now, asleep, today=day)
+            self._arm_light(yday, [r for r in yrows if r.tail], self.sky_reading, now, today=day)  # and those by light
         # Last night's holds, of the rows that may run (so no tail's before the place is known: its release is not judged,
         # remembered or logged by the UTC clock, and is still there for its real night). When the night holds a tail, a row
         # its hold keeps waiting starts when the hold lets go, however long after midnight, as long as that is before the
@@ -3381,6 +3428,8 @@ class Engine:
 
         # Conditional chapters may start right now
         self._arm_conditional(day, chapters, tmpl, s, now, asleep)
+        # A start by the sun may come sooner by light (nothing below the step's first test for a day with no such start)
+        self._arm_light(day, chapters, self.sky_reading, now)
 
         # Yesterday's last chapter (it may still be running, or holding this morning back)
         yday = add_days(day, -1)

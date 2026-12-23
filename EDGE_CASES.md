@@ -1429,6 +1429,84 @@ Most entries are one of a few mistakes. Check a new feature against each.
   `::test_the_planners_carry_over_for_days_that_mark_nothing_is_what_it_was` and
   `::test_the_planners_carry_over_for_the_seed_template_for_a_week`.
 
+## A start by light
+
+### A template with no start by light
+- **Scenario:** every building today: no start carries a light level.
+- **Catch:** the new step runs on every tick, and from the night's step; any line of it past its first test could change what
+  such a building sends, saves or says.
+- **Rule now:** `Engine._arm_light` returns at once unless a row it is given has `light_from`; the replay in `_resolve` reads
+  only rows with `light_from`. The recorded day replays unchanged.
+- **Guarded by:** `tests/test_start_by_light.py::test_a_template_with_no_light_start_never_arms_one` (the seed template through a
+  day with a restart, a day carried into the morning, and the night template with a restart: no line past the first test runs),
+  `tests/test_as_before.py`.
+
+### A reading that is not to be trusted
+- **Scenario:** the engine restarts in the window with the light already low; Home Assistant drops and comes back; the sensor
+  died three hours ago after saying 0 lx and the sun is below +3 degrees, so the sky counts the old reading as live.
+- **Catch:** after a restart or a dropout the smoothed value is a median of one reading, and the sky's own "usable" does not wait
+  after a restart; a dead sensor that last said 0 would start Dusk the moment the window opens.
+- **Rule now:** a chapter starts by light only on a tick where the reading is `steady` (live on every reading for a whole
+  smoothing time since the tracker was created, loaded, held or last read nothing live) and `fresh` (the sensor's last report no
+  older than the stale time, whatever the sun's height), Home Assistant is connected and the place is known. Otherwise the sun
+  time is the start, as before.
+- **Guarded by:** `tests/test_start_by_light.py::test_a_restart_before_it_fired_waits_for_a_steady_reading`,
+  `::test_nothing_starts_by_light_while_home_assistant_is_away`, `::test_a_dead_sensor_that_last_said_zero_starts_nothing`,
+  `::test_no_sensor_starts_at_the_sun_time`, `::test_a_short_dip_is_not_enough`.
+
+### The first tick before the building's place is known
+- **Scenario:** a first start; connected, but Home Assistant has not yet said where the building is, so the clock reads UTC and
+  there is no sun: a start by the sun falls back to 12:00 by that clock, and its window can hold `now`.
+- **Catch:** it would start, be recorded and be saved by a clock that is not the building's.
+- **Rule now:** nothing is judged, recorded or started by light while `_place` is None.
+- **Guarded by:** `tests/test_start_by_light.py::test_nothing_starts_by_light_on_the_utc_tick`.
+
+### Remembered as a waiting start is
+- **Scenario:** a restart after Dusk started by light, with the light back up; a chapter that waited for a condition, started at
+  21:00, and was then changed to a start by the sun with a light level on the same day.
+- **Catch:** without a record the row would read as not started (its start is the sun time) and the restart would send the
+  previous chapter's look; a record of a waiting start after the sun time would move a sun start later.
+- **Rule now:** the start is kept in `triggered` under the row's own day's key, saved, and pruned as a waiting start's is.
+  `_resolve` replays it onto a row with `light_from` only when it is before the sun time; one at or after it is ignored and the
+  sun time stands.
+- **Guarded by:** `tests/test_start_by_light.py::test_a_restart_after_it_fired_keeps_it_started`,
+  `::test_a_record_at_or_after_the_sun_time_is_not_a_start_by_light`.
+
+### What looks ahead before and after it starts
+- **Scenario:** a manual hold begun under Daytime, announced until Dusk's sun time; the status's next chapter; a waiting end on
+  Dusk; Dusk in a dry run.
+- **Catch:** a start by light is unannounced: until it fires everything ahead must still see the sun time, and on the tick it
+  fires nothing may still say Dusk starts at its sun time, nor keep a hold that was until then.
+- **Rule now:** until it fires the row is a plain sun start (not pending, `start` the sun time). The step runs before the current
+  chapter is chosen, so on the tick it fires Dusk is the current chapter, the hold is released at the chapter change, the next
+  chapter is the one after Dusk, and Dusk's waiting end with no earliest counts from the time it started. Activity says
+  `'Dusk' started by light: N lx (the sun time was HH:MM)` before the usual line; the journal's chapter event has `by: "light"`.
+  In a dry run it is recorded and said as for real and its look is only logged.
+- **Guarded by:** `tests/test_start_by_light.py::test_dusk_starts_sooner_when_it_is_dark_enough`,
+  `::test_a_chapter_started_by_light_can_be_held_and_ended`, `::test_a_dry_run_records_the_start_by_light_and_sends_nothing`.
+
+### A day's override of a start by light
+- **Scenario:** Dusk switched off for the day; its look forced for the day; its start replaced for the day by one with another
+  light level.
+- **Catch:** the template's own start is not what the day runs: its level would be the wrong one.
+- **Rule now:** a row switched off never starts; the level and its way (falling or rising) are read from the start as the day's
+  overrides leave it (`apply_overrides`, as `resolve_day` reads it).
+- **Guarded by:** `tests/test_start_by_light.py::test_a_disabled_or_overridden_light_start`.
+
+### A chapter of the night that starts by light
+- **Scenario:** a dawn chapter marked after midnight with a light level; or the new date's own first chapter (the bound) comes
+  before the light does.
+- **Catch:** it must be armed after midnight, under its own day's key, and not once the night is over.
+- **Rule now:** the night's step arms last night's marked rows by light beside its waiting ones, only while the night runs
+  (`now` before the bound), under yesterday's key with today's prune.
+- **Guarded by:** `tests/test_start_by_light.py::test_a_marked_dawn_chapter_starts_by_light_in_the_night`.
+
+### Two storylines on one light sensor
+- **Scenario:** main and the exterior each have a start by light, with different levels, on the site's one sensor.
+- **Catch:** a start, a record or a trusted reading shared between engines would start one storyline by the other's light.
+- **Rule now:** each engine has its own sky tracker, `triggered` and Activity.
+- **Guarded by:** `tests/test_storylines.py::test_each_storyline_starts_by_light_on_its_own`.
+
 ## Known and accepted
 
 - A parentless, userless call on a light Cadence is fading, from something that is neither an automation nor a

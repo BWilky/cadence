@@ -525,3 +525,49 @@ async def test_each_storyline_keeps_its_own_night(engine, store, fake_ha, tmp_pa
     assert ext.last_status.chapter["id"] == "late" and engine.last_status.chapter["id"] == "late"
     assert (store.get("runtime", "state")["applied"]["date"], store.get("runtime:exterior", "state")["applied"]["date"]) == (D, D)
     assert await both(at(3, 0, day=23)) == []
+
+
+async def test_each_storyline_starts_by_light_on_its_own(engine, store, fake_ha, tmp_path):
+    """Main's Dusk starts by light below 40 lx, the exterior's below 10 lx, on the site's one light sensor. Each engine has its
+    own sky and its own record: at 30 lx from 17:00 main's Dusk starts at 17:15 (trusted after a whole smoothing time) and the
+    exterior's does not; the exterior, ticking from 17:30 at 5 lx, starts its own at 17:45, by its own reading. Neither starts,
+    records or says the other's."""
+    from .test_chapter_ends import D, at
+    from .test_start_by_light import DUSK_FADE, _by_light, _dusk_day, _lux
+
+    _dusk_day(engine, fake_ha)
+    ext = _storyline(store, fake_ha, tmp_path)
+    x_day = ext.store.get("template", "x_day")
+    night = x_day["chapters"][0]
+    x_day["chapters"] = [
+        {**night, "id": "day", "name": "Day", "start": {"kind": "clock", "time": "08:00"}},
+        {
+            "id": "dusk",
+            "name": "Porch dusk",
+            "start": {"kind": "sun", "sun_event": "dusk", "light_lux": 10},
+            "variants": [{"key": "on", "label": "On", "scene_ids": ["x_late"]}],
+        },
+    ]
+    ext.store.put("template", "x_day", x_day)
+    s = ext.settings()
+    s.sky.lux_entity = "sensor.lux"
+    ext.save_settings(s)
+    x_late = ("scene", "turn_on", {"entity_id": "scene.x_late"}, None)
+    _lux(fake_ha, 30)
+    for minute in range(0, 30):
+        _freeze(engine, at(17, minute))
+        await engine.tick()
+    assert engine.triggered == {f"{D}|dusk": at(17, 15).isoformat()} and DUSK_FADE in fake_ha.calls
+    _lux(fake_ha, 5)
+    seen = []
+    for minute in range(30, 50):
+        for eng in (engine, ext):
+            _freeze(eng, at(17, minute))
+            await eng.tick()
+        seen.append((minute, ext.last_status.chapter["id"]))
+    assert [m for m, cid in seen if cid == "dusk"][0] == 45 and x_late in fake_ha.calls
+    assert ext.triggered == {f"{D}|dusk": at(17, 45).isoformat()} and engine.triggered == {f"{D}|dusk": at(17, 15).isoformat()}
+    assert store.get("runtime:exterior", "state")["triggered"] == ext.triggered
+    assert store.get("runtime", "state")["triggered"] == engine.triggered
+    assert _by_light(engine) == ["'Dusk' started by light: 30 lx (the sun time was 19:43)"]
+    assert _by_light(ext) == ["'Porch dusk' started by light: 5 lx (the sun time was 19:43)"]
