@@ -12,7 +12,7 @@ from fastapi.routing import APIRoute
 from pydantic import BaseModel, ValidationError
 
 from ..chapters import KIND_CHAPTER, SHARED_FIELDS, default_users, promote, users
-from ..engine.engine import KIND_LAMP_SCENE, KIND_PLAN, KIND_SCENE, KIND_TEMPLATE, Engine
+from ..engine.engine import KIND_LAMP_SCENE, KIND_PLAN, KIND_SCENE, KIND_TEMPLATE, Engine, without_line
 from ..engine.schedule import rises
 from ..engine.site import Site, UnknownStoryline
 from ..migrate import SHARE_DAYS_BACK, migrate_chapters
@@ -31,6 +31,7 @@ from ..models import (
     SkyConfig,
     Storyline,
     Template,
+    TemplateDecision,
     TemplateRule,
     TemplateRun,
     Variant,
@@ -458,6 +459,28 @@ def _keep_default(body: Template | DayPlan, stored: dict) -> None:
             pass
 
 
+def _keep_decision(plan: DayPlan, stored: dict) -> None:
+    """A day's decision is the server's: rules make it, judge it again and replace it (a reset and a template change have
+    routes of their own), so whatever a page sends, the stored one is kept. A page that holds another decision than the
+    stored one was loaded before it changed: of the fields a rule sets beside the template, one the page sends as its own
+    decision left it (what that decision's `set` put there, else the default) was not touched by the person and keeps the
+    stored value; one they changed is theirs. The old decision's note line goes, the stored decision's stays."""
+    raw = stored.get("decision")
+    kept = TemplateDecision(**raw) if raw else None
+    sent, plan.decision = plan.decision, kept
+    if (sent and (sent.rule_id, sent.template_id, sent.at)) == (kept and (kept.rule_id, kept.template_id, kept.at)):
+        return  # the page holds the decision the server holds: everything it sends is the person's, as before
+    left = sent.set if sent else {}
+    for field, default in (("occupied", None), ("auto", "default")):
+        if getattr(plan, field) == left.get(field, default):
+            setattr(plan, field, stored.get(field, default))
+    if left.get("note"):
+        plan.notes = without_line(plan.notes, left["note"])
+    note = kept.set.get("note") if kept else None
+    if note and without_line(stored.get("notes") or "", note) != (stored.get("notes") or "") and without_line(plan.notes, note) == plan.notes:
+        plan.notes = (plan.notes + "\n" if plan.notes else "") + note
+
+
 def _check_default(engine: Engine, body: Template | DayPlan, stored: dict) -> None:
     """The default a template or day names is one of this storyline's shared chapters. A day may keep a default that
     is gone (it is stored as it was), as `_check_uses` lets a stored place."""
@@ -854,6 +877,7 @@ def build_router(host: Engine | Site) -> APIRouter:
         _keep_chapters_conditions(plan.chapters, stored.get("chapters"))
         _keep_chapters_conditions(plan.extra_chapters, stored.get("extra_chapters"))
         _keep_default(plan, stored)
+        _keep_decision(plan, stored)
         _check_default(engine, plan, stored)
         _check_uses(engine, (plan.chapters or []) + plan.extra_chapters, _listed(stored.get("chapters")) + _listed(stored.get("extra_chapters")))
         known = {n.id for n in engine.settings().named_conditions}

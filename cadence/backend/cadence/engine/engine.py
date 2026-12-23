@@ -234,6 +234,19 @@ def _strings(value: Any) -> set[str]:
     return set()
 
 
+def without_line(notes: str, line: str) -> str:
+    """A day's notes without `line`, where it stands as a line of its own (as a rule's note is added); else as they are."""
+    if notes == line:
+        return ""
+    if notes.endswith("\n" + line):
+        return notes[: -len(line) - 1]
+    if notes.startswith(line + "\n"):
+        return notes[len(line) + 1 :]
+    if f"\n{line}\n" in notes:
+        return notes.replace(f"\n{line}\n", "\n", 1)
+    return notes
+
+
 def _named_storyline(data: dict) -> str:
     """The storyline a `cadence_command` is for: its `storyline` field, `main` when that is missing or empty."""
     return str(data.get("storyline") or "").strip() or MAIN
@@ -2323,16 +2336,8 @@ class Engine:
             plan.occupied = None
         if "auto" in done and plan.auto == done["auto"]:
             plan.auto = "default"
-        note = done.get("note")
-        if note:
-            if plan.notes == note:
-                plan.notes = ""
-            elif plan.notes.endswith("\n" + note):
-                plan.notes = plan.notes[: -len(note) - 1]
-            elif plan.notes.startswith(note + "\n"):
-                plan.notes = plan.notes[len(note) + 1 :]
-            elif f"\n{note}\n" in plan.notes:
-                plan.notes = plan.notes.replace(f"\n{note}\n", "\n", 1)
+        if done.get("note"):
+            plan.notes = without_line(plan.notes, done["note"])
 
     async def preview_rule(self, rule: TemplateRule, start: date, end: date) -> list[dict]:
         """Days in [start, end] the rule would take on its calendar and date conditions alone (live sensor

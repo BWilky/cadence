@@ -1884,6 +1884,23 @@ Most entries are one of a few mistakes. Check a new feature against each.
   `::test_a_named_condition_that_cannot_be_told_holds_the_day`, `::test_a_sensor_waiting_above_does_not_hold_the_day`,
   `::test_cannot_tell_is_a_calendar_not_read_or_a_named_condition_not_told_never_a_plain_sensor`.
 
+### A Planner page opened before a replacement saves the day
+- **Scenario:** the page was loaded at 09:00 with the day decided "Weekdays"; at 10:00 a booking replaces it with
+  "Booked"; at 10:05 the page saves a note. The page sends the whole plan, its old decision and extras included.
+- **Catch:** the old decision, occupancy and note overwrote the replacement: the template flipped back on the spot (the
+  look sent at once, with no wait for the next chapter), and the next read replaced it again with a second Activity line.
+  Harmless before 0.26.0, when a decision never changed once made.
+- **Rule now:** a day's decision is the server's: `PUT /plans/{day}` keeps the stored one whatever the page sends (null
+  included; a reset and a template change have routes of their own). A page whose decision is not the stored one (told by
+  rule, template and time, so a page from before this release, which sends no `ahead` or `set`, holding the same decision is
+  not stale) was loaded before it changed: of occupancy and auto mode, a value still what the page's own decision left (its
+  `set`, else the default) was not touched there and keeps the stored value; a value the person changed is theirs and
+  wins. The page's old rule note is dropped and the stored decision's note line kept. A page holding the stored decision
+  saves everything as sent, as before.
+- **Guarded by:** `tests/test_rejudge.py::test_a_planner_page_opened_before_a_replacement_cannot_put_the_old_decision_back`,
+  `::test_on_a_page_opened_earlier_a_person_s_own_change_wins`, `::test_a_page_that_is_not_stale_saves_as_before`,
+  `::test_a_day_planned_by_hand_or_with_no_decision_saves_as_before`, `::test_a_page_from_before_this_release_saves_as_before`.
+
 ### A decision that read a sensor, and one stored by 0.25.0
 - **Scenario:** the rule that won, or an enabled rule above it, reads a sensor, directly or through a named condition; or the
   decision was stored before this release.

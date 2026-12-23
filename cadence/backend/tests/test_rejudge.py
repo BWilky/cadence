@@ -898,3 +898,93 @@ async def test_a_person_s_change_on_the_tick_that_replaces_keeps_what_they_asked
     ok, _ = await eng.swap_template({"template_id": "default", "when": "now"}, source="the app")
     assert ok and _decision(eng)[:2] == ["booked", "standard_day"]
     assert eng.applied["chapter_id"] == "daytime_am" and not eng.applied.get("deferred")
+
+
+# ---------------------------------------------------------------------------------------------------- a page opened earlier
+
+
+def _client(eng):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from cadence.api import routes
+
+    app = FastAPI()
+    app.include_router(routes.build_router(eng))
+    return TestClient(app)
+
+
+async def test_a_planner_page_opened_before_a_replacement_cannot_put_the_old_decision_back(eng, fake_ha):
+    """The page holds the day as decided at 00:05 ("Weekdays"); at 10:00 a booking replaces it ("Booked"); at 10:05 the
+    page saves a note. The replacement stays, with what it set; nothing is sent at 10:05; the next read says nothing."""
+    _site(eng, BOOKED, WEEKDAYS)
+    await _tick(eng, DAY, 0, 5)
+    c = _client(eng)
+    page = c.get(f"/api/plans/{DAY.isoformat()}").json()
+    _booking(fake_ha, DAY, "Group visit")
+    _stale(eng)
+    await _tick(eng, DAY, 10, 0)
+    assert _decision(eng)[:2] == ["booked", "standard_day"]
+    n = len(fake_ha.calls)
+    page["notes"] = page["notes"] + "\nBring the keys"
+    assert c.put(f"/api/plans/{DAY.isoformat()}", json=page).status_code == 200
+    await _tick(eng, DAY, 10, 5)
+    assert _decision(eng) == ["booked", "standard_day", True, {"occupied": True, "note": "Group in"}]
+    assert _extras(eng) == [True, "default", "Bring the keys\nGroup in"]  # Weekdays' line (taken back) is not put back
+    assert _sent(fake_ha, n) == [] and eng.applied["deferred"]
+    _stale(eng)
+    await _tick(eng, DAY, 10, 16)
+    assert len(_said(eng)) == 2 and _decision(eng)[:2] == ["booked", "standard_day"]
+
+
+async def test_on_a_page_opened_earlier_a_person_s_own_change_wins(eng, fake_ha):
+    _site(eng, BOOKED, WEEKDAYS)
+    await _tick(eng, DAY, 0, 5)
+    c = _client(eng)
+    page = c.get(f"/api/plans/{DAY.isoformat()}").json()
+    _booking(fake_ha, DAY, "Group visit")
+    _stale(eng)
+    await _tick(eng, DAY, 10, 0)
+    page["occupied"] = None  # the person set occupancy back to automatic (Weekdays had set it vacant)
+    page["auto"] = "off"
+    assert c.put(f"/api/plans/{DAY.isoformat()}", json=page).status_code == 200
+    assert _decision(eng)[:2] == ["booked", "standard_day"]
+    assert _extras(eng) == [None, "off", "Group in"]
+
+
+async def test_a_page_that_is_not_stale_saves_as_before(eng, fake_ha):
+    _site(eng, BOOKED, WEEKDAYS)
+    await _tick(eng, DAY, 0, 5)
+    c = _client(eng)
+    page = c.get(f"/api/plans/{DAY.isoformat()}").json()
+    assert c.put(f"/api/plans/{DAY.isoformat()}", json={**page, "decision": None}).status_code == 200
+    assert _decision(eng) == ["weekdays", "vacant", True, {"occupied": False, "note": "Quiet day"}]  # never removed by a page
+    assert _extras(eng) == [False, "default", "Quiet day"]
+    page.update(occupied=True, auto="on", notes="Changed")
+    assert c.put(f"/api/plans/{DAY.isoformat()}", json=page).status_code == 200
+    assert _extras(eng) == [True, "on", "Changed"]  # the same decision: everything as sent
+    assert _decision(eng)[:2] == ["weekdays", "vacant"]
+
+
+async def test_a_day_planned_by_hand_or_with_no_decision_saves_as_before(eng, fake_ha):
+    _site(eng, BOOKED, WEEKDAYS)
+    c = _client(eng)
+    later = (DAY + timedelta(days=2)).isoformat()
+    body = {"date": later, "template_id": "standard_day", "occupied": True, "notes": "x", "auto": "off"}
+    assert c.put(f"/api/plans/{later}", json=body).status_code == 200
+    got = c.get(f"/api/plans/{later}").json()
+    assert [got["template_id"], got["occupied"], got["notes"], got["auto"], got["decision"]] == ["standard_day", True, "x", "off", None]
+
+
+async def test_a_page_from_before_this_release_saves_as_before(eng, fake_ha):
+    """A page loaded before the update sends the decision without `ahead` and `set`: the same decision, so not stale."""
+    _site(eng, BOOKED, WEEKDAYS)
+    await _tick(eng, DAY, 0, 5)
+    c = _client(eng)
+    page = c.get(f"/api/plans/{DAY.isoformat()}").json()
+    for key in ("ahead", "set"):
+        del page["decision"][key]
+    page.update(occupied=None, notes="Quiet day\nBring the keys")
+    assert c.put(f"/api/plans/{DAY.isoformat()}", json=page).status_code == 200
+    assert _decision(eng) == ["weekdays", "vacant", True, {"occupied": False, "note": "Quiet day"}]
+    assert _extras(eng) == [None, "default", "Quiet day\nBring the keys"]
