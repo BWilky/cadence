@@ -142,14 +142,25 @@ def _keep_start_keys(chapters, stored: list[dict] | None) -> None:
     (today's page always sends it, `false` included). Such a start keeps the mark the stored place with its id has, so an
     old page left open cannot move a night chapter to the top of its day. This covers a place that uses a shared chapter
     as well. A place new to the document has nothing to keep. `chapters` are places, or a day's overrides, which are
-    matched by `chapter_id`; an end is not looked at."""
+    matched by `chapter_id`; an end is not looked at.
+
+    A refusal is only ever for a mark the page sent. A start the page changed keeps the mark only when the rules allow
+    that start to carry it (`_why_not_after_midnight`); otherwise it is saved unmarked, without an error. A start sent
+    unchanged keeps its mark as it is, so a stored start that breaks the rule still saves unchanged."""
     have = {(c.get("id") or c.get("chapter_id")): c for c in stored or [] if isinstance(c, dict)}
     for ch in chapters or []:
         start = ch.start
         if start is None or "after_midnight" in start.model_fields_set:
             continue
-        kept = ((have.get(getattr(ch, "id", None) or getattr(ch, "chapter_id", None)) or {}).get("start") or {}).get("after_midnight")
-        if kept is True:
+        kept = ((have.get(getattr(ch, "id", None) or getattr(ch, "chapter_id", None)) or {}).get("start") or {})
+        if kept.get("after_midnight") is not True:
+            continue
+        marked = start.model_copy(update={"after_midnight": True})
+        try:
+            same = ChapterStart(**kept).model_dump() == marked.model_dump()
+        except (ValidationError, TypeError):
+            same = False
+        if same or _why_not_after_midnight(marked) is None:
             start.after_midnight = True
 
 

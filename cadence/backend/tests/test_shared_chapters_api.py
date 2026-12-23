@@ -806,3 +806,97 @@ def test_a_stored_start_that_breaks_the_rule_still_saves_unchanged(store, fake_h
     # as is a stored one on a new place
     new = _template("t1", "Quiet day", _marked_place(start=bad), _marked_place("p3", start=bad))
     assert c.put("/api/templates/t1", json=new).status_code == 400
+
+
+# ----------------------------------------------------------------------------- a mark the page did not send
+
+
+UNSENT_CHANGES = [
+    ("a sunset start", {"kind": "sun", "sun_event": "sunset"}, None),
+    ("13:00", {"kind": "clock", "time": "13:00"}, None),
+    ("an asleep start 21:00 to 01:00", {"kind": "asleep", "earliest": "21:00", "latest": "01:00"}, None),
+    ("02:00", {"kind": "clock", "time": "02:00"}, True),
+]
+
+
+@pytest.mark.parametrize("what, start, marked", UNSENT_CHANGES, ids=[u[0] for u in UNSENT_CHANGES])
+def test_a_changed_start_with_no_key_is_kept_marked_only_if_it_may_be(what, start, marked, store, fake_ha, tmp_path):
+    _, c = _site_client(store, fake_ha, tmp_path)
+    c.put("/api/chapters/c1", json=_def())
+    store.put("template", "t1", _template("t1", "Quiet day", _marked_place()))
+    r = c.put("/api/templates/t1", json=_template("t1", "Quiet day", _marked_place(start=start)))
+    assert r.status_code == 200, r.text
+    assert store.get("template", "t1")["chapters"][0]["start"]["after_midnight"] is bool(marked)
+
+
+@pytest.mark.parametrize("what, start, marked", UNSENT_CHANGES, ids=[u[0] for u in UNSENT_CHANGES])
+def test_a_days_own_chapters_do_the_same(what, start, marked, store, fake_ha, tmp_path):
+    _, c = _site_client(store, fake_ha, tmp_path)
+    c.put("/api/chapters/c1", json=_def())
+    day = (date.today() + timedelta(days=1)).isoformat()
+    store.put("plan", day, {"date": day, "chapters": [_marked_place("own_1")], "extra_chapters": [_marked_place("x1")]})
+    body = {"date": day, "chapters": [_marked_place("own_1", start=start)], "extra_chapters": [_marked_place("x1", start=start)]}
+    assert c.put(f"/api/plans/{day}", json=body).status_code == 200
+    got = store.get("plan", day)
+    assert [p["start"]["after_midnight"] for p in got["chapters"] + got["extra_chapters"]] == [bool(marked)] * 2
+
+
+def test_a_mark_sent_true_with_13_is_still_refused(store, fake_ha, tmp_path):
+    _, c = _site_client(store, fake_ha, tmp_path)
+    c.put("/api/chapters/c1", json=_def())
+    store.put("template", "t1", _template("t1", "Quiet day", _marked_place()))
+    bad = _marked_place(start={"kind": "clock", "time": "13:00", "after_midnight": True})
+    assert c.put("/api/templates/t1", json=_template("t1", "Quiet day", bad)).status_code == 400
+
+
+def test_a_document_with_no_mark_saves_untouched(store, fake_ha, tmp_path):
+    _, c = _site_client(store, fake_ha, tmp_path)
+    c.put("/api/chapters/c1", json=_def())
+    places = [
+        _marked_place("p1", start={"kind": "clock", "time": "13:00"}),
+        _marked_place("p2", start={"kind": "sun", "sun_event": "sunset"}),
+        _marked_place("p3", start={"kind": "asleep", "earliest": "21:00", "latest": "01:00"}),
+    ]
+    assert c.put("/api/templates/t1", json=_template("t1", "Quiet day", *places)).status_code == 200
+    got = store.get("template", "t1")["chapters"]
+    assert [p["start"]["after_midnight"] for p in got] == [False, False, False]
+    assert got[0]["start"]["time"] == "13:00" and got[2]["start"]["latest"] == "01:00"
+
+
+def test_a_mark_on_an_end_neither_refuses_nor_is_kept(store, fake_ha, tmp_path):
+    _, c = _site_client(store, fake_ha, tmp_path)
+    c.put("/api/chapters/c1", json=_def())
+    end = {"kind": "clock", "time": "22:00", "after_midnight": True}  # hand-written: the pages never send it
+    assert c.put("/api/templates/t1", json=_template("t1", "Quiet day", _place("p1", "c1", "08:00") | {"end": end})).status_code == 200
+    assert store.get("template", "t1")["chapters"][0]["end"]["after_midnight"] is True  # stored as sent, not judged
+    # an end sent with no key keeps nothing: the end is not a start
+    store.put("template", "t2", _template("t2", "Quiet day", _place("p1", "c1", "08:00") | {"end": end}))
+    old = _place("p1", "c1", "08:00") | {"end": {"kind": "clock", "time": "23:00"}}
+    assert c.put("/api/templates/t2", json=_template("t2", "Quiet day", old)).status_code == 200
+    assert store.get("template", "t2")["chapters"][0]["end"]["after_midnight"] is False
+
+
+def test_the_same_place_with_another_ref_keeps_the_mark(store, fake_ha, tmp_path):
+    _, c = _site_client(store, fake_ha, tmp_path)
+    c.put("/api/chapters/c1", json=_def())
+    c.put("/api/chapters/c2", json=_def("c2", "Evening"))
+    store.put("template", "t1", _template("t1", "Quiet day", _marked_place("p1", "c1")))
+    body = _template("t1", "Quiet day", _marked_place("p1", "c2", start={"kind": "clock", "time": "01:30"}))
+    assert c.put("/api/templates/t1", json=body).status_code == 200
+    start = store.get("template", "t1")["chapters"][0]["start"]
+    assert (start["after_midnight"], start["time"]) == (True, "01:30")
+
+
+def test_a_new_override_for_a_chapter_not_on_the_template(store, fake_ha, tmp_path):
+    _, c = _site_client(store, fake_ha, tmp_path)
+    c.put("/api/chapters/c1", json=_def())
+    store.put("template", "t1", _template("t1", "Quiet day", _place("p1", "c1")))
+    day = (date.today() + timedelta(days=1)).isoformat()
+    body = {"date": day, "template_id": "t1", "chapter_overrides": [{"chapter_id": "gone", "start": {"kind": "clock", "time": "01:00"}}]}
+    assert c.put(f"/api/plans/{day}", json=body).status_code == 200  # nothing sent, nothing kept
+    assert store.get("plan", day)["chapter_overrides"][0]["start"]["after_midnight"] is False
+    body["chapter_overrides"][0]["start"]["after_midnight"] = True
+    assert c.put(f"/api/plans/{day}", json=body).status_code == 200
+    body["chapter_overrides"][0]["start"] = {"kind": "clock", "time": "13:00", "after_midnight": True}
+    r = c.put(f"/api/plans/{day}", json=body)
+    assert r.status_code == 400 and r.json()["detail"] == '"gone" cannot start after midnight: only a time before noon can'
