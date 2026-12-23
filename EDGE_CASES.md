@@ -1483,7 +1483,8 @@ Most entries are one of a few mistakes. Check a new feature against each.
   `'Dusk' started by light: N lx (the sun time was HH:MM)` before the usual line; the journal's chapter event has `by: "light"`.
   In a dry run it is recorded and said as for real and its look is only logged.
 - **Guarded by:** `tests/test_start_by_light.py::test_dusk_starts_sooner_when_it_is_dark_enough`,
-  `::test_a_chapter_started_by_light_can_be_held_and_ended`, `::test_a_dry_run_records_the_start_by_light_and_sends_nothing`.
+  `::test_a_chapter_started_by_light_can_be_held_and_ended_by_a_waiting_end_with_no_earliest`,
+  `::test_a_dry_run_records_the_start_by_light_and_sends_nothing`.
 
 ### A chapter placed between the window and the sun time
 - **Scenario:** Daytime 08:00, Afternoon 18:00, Dusk by light (sun time 19:43), dark from 17:45; or Afternoon waits for a
@@ -1502,6 +1503,62 @@ Most entries are one of a few mistakes. Check a new feature against each.
   `::test_a_marked_chapter_by_light_waits_for_the_nights_chapter_before_it`,
   `::test_a_marked_dawn_chapter_starts_by_light_in_the_night` (the bound).
 
+### Last night's chapter still to come
+- **Scenario:** last night's Late is marked after midnight at 05:00; today's first chapter, Morning, starts by sunrise once the
+  light is above 200 lx, and it is from 03:50 (a porch lamp near the sensor). Or Late waits for the building to be asleep.
+- **Catch:** the next-chapter rule looked only at today's list: Morning started by light at 04:05, became the night's bound,
+  and Late never ran, while the status had named Late next.
+- **Rule now (the controller's ruling):** for today's list, "only when it is next" also counts last night's switched-on rows
+  marked after midnight that the night will still run: before today's first own start as the rows stand without the early
+  start, while that is ahead. A waiting one counts until it starts or its latest passes. Once Late has started, Morning may
+  start by light on a later trusted tick. A row switched off for the night, or one at or after an own chapter that has already
+  bounded the night, is not waited for.
+- **Guarded by:** `tests/test_start_by_light.py::test_a_chapter_by_light_waits_for_last_nights_chapter_still_to_come`,
+  `::test_last_nights_chapter_switched_off_is_not_waited_for`, `::test_last_nights_waiting_chapter_is_waited_for_until_it_starts`,
+  `::test_last_nights_chapter_the_day_has_taken_over_from_is_not_waited_for`,
+  `::test_last_nights_waiting_chapter_the_day_has_taken_over_from_is_not_waited_for`.
+
+### A chapter hold before it
+- **Scenario:** Daytime keeps the next chapter waiting while a meeting is on; it is dark and trusted from 17:45, the meeting
+  ends at 18:30 (or at 20:00, after the sun time). Or yesterday's Evening is holding into this morning; or last night's Overnight
+  holds while a marked dawn chapter's window is open.
+- **Catch:** the step runs before the holds are applied, so Dusk was recorded and said "started by light" at 17:45 and then held
+  back: a start that did not happen, and the hold's release at 18:30 or 20:00 told as a start by light.
+- **Rule now (the controller's ruling):** a chapter does not start by light while an earlier chapter's hold would keep it
+  waiting: nothing is recorded or said. It is judged on this tick, reading only, by the rules `_hold_release` applies (the
+  holder, today's or last night's, has started and not ended, its hold has not let go, its hard end is ahead and its sensor is
+  in the holding state), so whenever it starts by light the holds applied after it on the same tick let it start. Once the hold
+  lets go it may start by light on a later trusted tick in its window; a hold past the sun time follows the usual hold rules.
+- **Guarded by:** `tests/test_start_by_light.py::test_a_chapter_hold_before_it_keeps_a_start_by_light_from_coming`,
+  `::test_a_chapter_hold_that_lasts_past_the_sun_time_follows_the_hold`,
+  `::test_a_hold_that_has_let_go_does_not_keep_a_start_by_light_waiting`,
+  `::test_a_hold_released_earlier_in_the_day_does_not_keep_a_start_by_light_waiting`,
+  `::test_a_hold_of_a_chapter_after_it_does_not_keep_a_start_by_light_waiting`,
+  `::test_yesterdays_chapter_holding_into_the_morning_keeps_a_start_by_light_waiting`,
+  `::test_last_nights_hold_keeps_a_marked_start_by_light_waiting`.
+
+### An end between a start by light and the sun time
+- **Scenario:** Dusk (sun time 19:43) ends at 19:00, or at 21:00, or waits for the building to be asleep from 19:00 or from
+  21:00; it starts by light at 17:45 one day and at its sun time another.
+- **Catch:** read against the time it started, an end at 19:00 would end Dusk at 19:00 on a dark day and run on to the next
+  day's 19:00 on a clear one: the same template meaning two things.
+- **Rule now (the controller's ruling, as built):** an end is read against the chapter's sun time, whatever moment it started by
+  light: a time at or before the sun time is the next day's, one after it the same day's; a waiting end's earliest likewise.
+  (A waiting end with no earliest counts from the time the chapter started.)
+- **Guarded by:** `tests/test_start_by_light.py::test_an_end_is_read_against_the_sun_time`.
+
+### Auto mode off when it fires
+- **Scenario:** auto mode is off until 18:00 and Dusk's light comes at 17:45.
+- **Catch:** a start recorded with nothing sent could be told twice, or its look sent twice when Cadence drives again.
+- **Rule now:** as a waiting start is: recorded, saved and said at 17:45 with nothing sent; at 18:00 Dusk's look comes up once.
+- **Guarded by:** `tests/test_start_by_light.py::test_a_start_by_light_with_auto_mode_off_is_recorded_as_a_waiting_start_is`.
+
+### A start by light on the Away template
+- **Scenario:** away lights are on and the Away template's evening chapter starts by the sun with a light level.
+- **Catch:** a record under the day's own key would start the day template's chapter of the same id.
+- **Rule now:** it starts by light as any chapter does, recorded under the Away template's own key (`away:<id>`).
+- **Guarded by:** `tests/test_start_by_light.py::test_a_start_by_light_on_the_away_template`.
+
 ### A day's override of a start by light
 - **Scenario:** Dusk switched off for the day; its look forced for the day; its start replaced for the day by one with another
   light level.
@@ -1515,8 +1572,9 @@ Most entries are one of a few mistakes. Check a new feature against each.
   before the light does.
 - **Catch:** it must be armed after midnight, under its own day's key, and not once the night is over.
 - **Rule now:** the night's step arms last night's marked rows by light beside its waiting ones, only while the night runs
-  (`now` before the bound), under yesterday's key with today's prune.
-- **Guarded by:** `tests/test_start_by_light.py::test_a_marked_dawn_chapter_starts_by_light_in_the_night`.
+  (`now` before the bound), under yesterday's key with today's prune (so today's records are kept).
+- **Guarded by:** `tests/test_start_by_light.py::test_a_marked_dawn_chapter_starts_by_light_in_the_night`,
+  `::test_a_marked_start_by_light_keeps_todays_records`.
 
 ### Two storylines on one light sensor
 - **Scenario:** main and the exterior each have a start by light, with different levels, on the site's one sensor.

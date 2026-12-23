@@ -135,7 +135,8 @@ async def test_the_day_is_as_the_tests_say(engine, fake_ha):
 def _gate(fn) -> set[int]:
     """The lines of `fn`'s first test: the line that asks whether any row is a light start, and its `return`."""
     lines, first = inspect.getsourcelines(fn)
-    i = next(i for i, line in enumerate(lines) if "if not any(" in line)
+    i = next((i for i, line in enumerate(lines) if "if not any(" in line), None)
+    assert i is not None, f"the first test of {fn.__qualname__} (`if not any(...)`) is not where the spy looks for it: update `_gate`"
     return {first + i, first + i + 1}
 
 
@@ -177,6 +178,7 @@ async def _a_night_with_a_restart(tmp_path) -> None:
     await eng.stop()
 
 
+@pytest.mark.skipif(sys.version_info < (3, 12), reason="the spy needs sys.monitoring, which Python has from 3.12")
 async def test_a_template_with_no_light_start_never_arms_one(engine, fake_ha, tmp_path):
     """What this proves: on the seed template through a whole day (a sensor start, a manual hold, a restart, a chapter hold,
     midnight), on a template carried over from yesterday, and on the night template of the previous release (a row marked after
@@ -466,10 +468,11 @@ async def test_a_marked_dawn_chapter_starts_by_light_in_the_night(engine, fake_h
     await again.stop()
 
 
-async def test_a_chapter_started_by_light_can_be_held_and_ended(engine, fake_ha):
+async def test_a_chapter_started_by_light_can_be_held_and_ended_by_a_waiting_end_with_no_earliest(engine, fake_ha):
     """A manual hold begun under Daytime lasts until the next chapter, Dusk at its sun time; Dusk starting sooner by light
-    releases it as any chapter change does. Dusk then ends when the building is asleep (a waiting end with no earliest, so it
-    counts from the time Dusk started): at 18:10, before its sun time. A hold begun under Dusk is released by that end."""
+    releases it as any chapter change does. Dusk has a waiting end with no earliest, which may come from the moment the chapter
+    started: the building is asleep at 18:10, before the sun time, and Dusk ends then. A hold begun under Dusk is released by
+    that end. (An end with a time is read against the sun time instead: `test_an_end_is_read_against_the_sun_time`.)"""
     _dusk_day(engine, fake_ha, end=ChapterStart(kind="asleep"))
     s = engine.settings()
     s.asleep_entity = "binary_sensor.asleep"
@@ -782,3 +785,335 @@ async def test_a_light_start_after_midnight_publishes_apart_with_its_window(engi
     assert dawn.date() == date(2026, 9, 23) and datetime.fromisoformat(row["light_from"]) == dawn - timedelta(hours=3)
     assert row["day"] == D and not any("light_from" in r for r in attrs["timeline"])
     assert not any("light_from" in r for r in attrs["tomorrow"]["chapters"])
+
+
+# ----------------------------------------------------------------------------------------------- behind last night's chapters
+
+TOMORROW = "2026-09-23"
+
+
+def _light_morning(engine, fake_ha, late: ChapterStart, *extra) -> None:
+    """The night template (Morning, Dusk 17:00, Overnight 23:30, Late marked after midnight, and `extra`) with Late's start
+    `late`, and Morning by sunrise (07:02 on the 23rd) once the light rises above 200 lx."""
+    _night(engine, fake_ha, late, *extra)
+    t = engine.store.get("template", "standard_day")
+    for ch in t["chapters"]:
+        if ch["id"] == "morning":
+            ch["start"] = ChapterStart(kind="sun", sun_event="sunrise", direction="rising", light_lux=200).model_dump()
+    engine.store.put("template", "standard_day", t)
+    fake_ha.set("sun.sun", "below_horizon", elevation=-12.0)
+    _lux(fake_ha, 250)
+
+
+def _opens(engine, cid: str) -> datetime:
+    """The first whole minute of a row's window, from the status (`light_from`)."""
+    row = next(r for r in engine.last_status.timeline if r.chapter_id == cid)
+    t = datetime.fromisoformat(row.light_from)
+    return t if t.second == 0 and t.microsecond == 0 else t.replace(second=0, microsecond=0) + timedelta(minutes=1)
+
+
+async def test_a_chapter_by_light_waits_for_last_nights_chapter_still_to_come(engine, fake_ha):
+    """Last night's Late is marked after midnight at 05:00; today's Morning starts by sunrise once the light is above 200 lx, and
+    it is from 03:50, trusted. Morning's window opens at 04:02, but Late comes first: nothing starts by light before 05:00, Late
+    starts at 05:00 and Morning by light on the next tick. The status's next chapter is true at every tick."""
+    _light_morning(engine, fake_ha, marked(kind="clock", time="05:00"))
+    await _tick(engine, at(23, 35))
+    sent = []
+    for when in _minutes(at(3, 50, day=23), at(4, 59, day=23)):
+        sent += _scenes(await _tick(engine, when))
+        assert _chapter(engine) == "overnight" and _next(engine) == ("late", at(5, 0, day=23).isoformat())
+    assert engine.sky_reading.steady and _opens(engine, "morning") < at(4, 59, day=23)
+    assert engine.triggered == {} and _by_light(engine) == []
+    sent += _scenes(await _tick(engine, at(5, 0, day=23)))
+    assert _chapter(engine) == "late" and _next(engine)[0] == "morning"
+    assert datetime.fromisoformat(_next(engine)[1]) > at(7, 0, day=23)  # (Morning at its sun time, until it starts)
+    sent += _scenes(await _tick(engine, at(5, 1, day=23)))
+    assert _chapter(engine) == "morning" and _next(engine) == ("dusk", at(17, 0, day=23).isoformat())
+    assert engine.triggered == {f"{TOMORROW}|morning": at(5, 1, day=23).isoformat()}
+    assert sent == [LATE, SUNNY]
+
+
+async def test_last_nights_chapter_the_day_has_taken_over_from_is_not_waited_for(engine, fake_ha):
+    """An own chapter at 04:30 (Early) bounds the night: Late, marked at 05:00, comes after it and does not run. Morning waits
+    for Early, not for Late: it starts by light on the tick after Early starts."""
+    _light_morning(engine, fake_ha, marked(kind="clock", time="05:00"), _ch("early", clock("04:30"), "owl_glow"))
+    await _tick(engine, at(23, 35))
+    walked = await _chapters(engine, at(3, 50, day=23), at(5, 10, day=23))
+    assert _started_at(walked, "early") == at(4, 30, day=23) and _started_at(walked, "morning") == at(4, 31, day=23)
+    assert LATE not in [c for _, _, s in walked for c in s]
+
+
+async def test_last_nights_chapter_switched_off_is_not_waited_for(engine, fake_ha):
+    _light_morning(engine, fake_ha, marked(kind="clock", time="05:00"))
+    _plan(engine, D, chapter_overrides=[ChapterOverride(chapter_id="late", enabled=False)])
+    await _tick(engine, at(23, 35))
+    walked = await _chapters(engine, at(3, 50, day=23), at(4, 30, day=23))
+    assert _started_at(walked, "morning") == _opens(engine, "morning") and LATE not in [c for _, _, s in walked for c in s]
+
+
+async def test_last_nights_waiting_chapter_is_waited_for_until_it_starts(engine, fake_ha):
+    """Late waits for the building to be asleep from 04:30, at 05:30 at the latest: armed and not started, Morning waits for it;
+    the building falls asleep at 05:10, Late starts then and Morning by light on the next tick."""
+    fake_ha.set("binary_sensor.asleep", "off")
+    _light_morning(engine, fake_ha, marked(kind="asleep", earliest="04:30", latest="05:30"))
+    s = engine.settings()
+    s.asleep_entity = "binary_sensor.asleep"
+    engine.save_settings(s)
+    await _tick(engine, at(23, 35))
+    walked = await _chapters(engine, at(3, 50, day=23), at(5, 9, day=23))
+    assert {c for _, c, _ in walked} == {"overnight"} and engine.triggered == {}
+    fake_ha.set("binary_sensor.asleep", "on")
+    walked = await _chapters(engine, at(5, 10, day=23), at(5, 12, day=23))
+    assert [(c, s) for _, c, s in walked] == [("late", [LATE]), ("morning", [SUNNY]), ("morning", [])]
+    assert engine.triggered == {f"{D}|late": at(5, 10, day=23).isoformat(), f"{TOMORROW}|morning": at(5, 11, day=23).isoformat()}
+
+
+async def test_a_marked_start_by_light_keeps_todays_records(engine, fake_ha):
+    """Late, marked at dawn by light, starts at 03:30 from the night's step: the records are pruned as of today, so a key of
+    today (a hold released) is kept."""
+    _night(engine, fake_ha, marked(kind="sun", sun_event="dawn", direction="rising", light_lux=200))
+    fake_ha.set("sun.sun", "below_horizon", elevation=-12.0)
+    _lux(fake_ha, 250)
+    await _tick(engine, at(23, 35))
+    await _tick(engine, at(3, 0, day=23))
+    engine.released[f"{TOMORROW}|morning"] = at(3, 0, day=23).isoformat()
+    await _walk(engine, at(3, 1, day=23), at(3, 30, day=23))
+    assert engine.triggered == {f"{D}|late": at(3, 30, day=23).isoformat()}
+    assert f"{TOMORROW}|morning" in engine.released and f"{TOMORROW}|morning" in engine.store.get(KIND_RUNTIME, "state")["released"]
+
+
+# ----------------------------------------------------------------------------------------------- behind a chapter hold
+
+
+def _hold_on(engine, cid: str, latest: str | None = None, **fields) -> None:
+    """Chapter `cid` keeps the next one waiting while `binary_sensor.meeting` is on (until `latest`, if given); `fields`
+    replace more of its placing (an end, say)."""
+    from cadence.models import ChapterHold
+
+    t = engine.store.get("template", "standard_day")
+    ch = next(c for c in t["chapters"] if c["id"] == cid)
+    ch["hold"] = ChapterHold(entity_id="binary_sensor.meeting", while_state="on", latest=latest).model_dump()
+    ch.update({k: v.model_dump() for k, v in fields.items()})
+    engine.store.put("template", "standard_day", t)
+
+
+async def _meeting_holds_daytime(engine, fake_ha, latest: str | None = None, **fields) -> None:
+    """Daytime keeps the next chapter waiting while the meeting is on. No meeting in the morning (so yesterday's Daytime holds
+    nothing into today), then one from 17:00."""
+    _hold_on(engine, "daytime", latest, **fields)
+    fake_ha.set("binary_sensor.meeting", "off")
+    _lux(fake_ha, 900)
+    await _tick(engine, at(9, 0))
+    assert _chapter(engine) == "daytime" and engine.last_status.chapter_hold is None
+    fake_ha.set("binary_sensor.meeting", "on")
+
+
+async def test_a_chapter_hold_before_it_keeps_a_start_by_light_from_coming(engine, fake_ha):
+    """Daytime keeps the next chapter waiting while the meeting is on. Dark and trusted from 17:45: nothing starts by light,
+    nothing is said or recorded while the meeting is on, and nothing is held back (Dusk is not due until its sun time). The
+    meeting ends at 18:30: on that tick Dusk starts by light, said as such, `by: "light"`."""
+    _dusk_day(engine, fake_ha)
+    await _meeting_holds_daytime(engine, fake_ha)
+    _lux(fake_ha, 30)
+    walked = await _chapters(engine, at(17, 30), at(18, 29))
+    assert {c for _, c, _ in walked} == {"daytime"} and engine.last_status.chapter_hold is None
+    assert engine.sky_reading.steady and engine.triggered == {} and _by_light(engine) == []
+    fake_ha.set("binary_sensor.meeting", "off")
+    calls = await _tick(engine, at(18, 30))
+    assert _chapter(engine) == "dusk" and _scenes(calls) == [DUSK_FADE]
+    assert engine.triggered == {f"{D}|dusk": at(18, 30).isoformat()}
+    assert _by_light(engine) == ["'Dusk' started by light: 30 lx (the sun time was 19:43)"]
+    assert _journal(engine, "chapter")[-1]["id"] == "dusk" and _journal(engine, "chapter")[-1]["by"] == "light"
+
+
+async def test_a_chapter_hold_that_lasts_past_the_sun_time_follows_the_hold(engine, fake_ha):
+    """The meeting runs until 20:00: Dusk never starts by light; at its sun time Daytime's hold keeps it waiting, as it would
+    with no light level, and it starts when the meeting ends. Nothing anywhere says by light."""
+    _dusk_day(engine, fake_ha)
+    await _meeting_holds_daytime(engine, fake_ha)
+    _lux(fake_ha, 30)
+    walked = await _chapters(engine, at(17, 30), at(19, 59))
+    assert {c for _, c, _ in walked} == {"daytime"} and engine.last_status.chapter_hold["chapter_id"] == "daytime"
+    fake_ha.set("binary_sensor.meeting", "off")
+    assert _scenes(await _tick(engine, at(20, 0))) == [DUSK_FADE] and _chapter(engine) == "dusk"
+    assert engine.triggered == {} and _by_light(engine) == []
+    assert [e.get("by") for e in _journal(engine, "chapter") if e["id"] == "dusk"] == [None]
+
+
+# ----------------------------------------------------------------------------------------------- an end and the sun time
+
+
+def _times(*spans) -> list[datetime]:
+    return sorted({t for a, b, step in spans for t in _minutes(a, b, step)})
+
+
+@pytest.mark.parametrize("dark", [True, False], ids=["started by light", "started at the sun time"])
+@pytest.mark.parametrize(
+    ("end", "ends"),
+    [
+        (clock("19:00"), None),
+        (clock("21:00"), (21, 0)),
+        (ChapterStart(kind="asleep", earliest="19:00", latest="23:30"), None),
+        (ChapterStart(kind="asleep", earliest="21:00", latest="23:30"), (21, 0)),
+    ],
+    ids=["fixed before the sun time", "fixed after it", "waiting from before it", "waiting from after it"],
+)
+async def test_an_end_is_read_against_the_sun_time(engine, fake_ha, dark, end, ends):
+    """An end with a time is read against the chapter's sun time, whenever it started: one at or before the sun time (19:43) is
+    the next day's, so Dusk started by light at 17:45 runs on to Night as Dusk started at its sun time does; one after it is the
+    same day's. The same for a waiting end's earliest (the building asleep from 19:10). A template means the same on a dark day
+    as on a clear one."""
+    _dusk_day(engine, fake_ha, end=end)
+    s = engine.settings()
+    s.asleep_entity = "binary_sensor.asleep"
+    engine.save_settings(s)
+    fake_ha.set("binary_sensor.asleep", "off")
+    _lux(fake_ha, 30 if dark else 900)
+    seen = {}
+    for when in _times((at(17, 30), at(17, 50), 1), (at(17, 55), at(22, 0), 5), (at(19, 44), at(19, 44), 1)):
+        if when == at(19, 10):
+            fake_ha.set("binary_sensor.asleep", "on")
+        await _tick(engine, when)
+        seen[when] = _chapter(engine)
+    assert seen[at(17, 45)] == ("dusk" if dark else "daytime") and seen[at(19, 44)] == "dusk"
+    row = next(r for r in engine.last_status.timeline if r.chapter_id == "dusk")
+    if end.kind == "clock":
+        assert row.end == (at(*ends) if ends else at(int(end.time[:2]), 0, day=23)).isoformat()
+    if ends:
+        assert seen[at(20, 55)] == "dusk" and seen[at(21, 0)] is None
+    else:
+        assert seen[at(21, 55)] == "dusk" and engine.ended == {}
+    assert seen[at(22, 0)] == "night"
+
+
+# ----------------------------------------------------------------------------------------------- auto mode off, away lights
+
+
+async def test_a_start_by_light_with_auto_mode_off_is_recorded_as_a_waiting_start_is(engine, fake_ha):
+    """Auto mode is off until 18:00. Dusk starts by light at 17:45 as a waiting start would start then: recorded, saved and said,
+    with nothing sent; at 18:00, when Cadence drives again, Dusk's look comes up once, and nothing is said by light again."""
+    from cadence.models import TimeWindow, WeeklySchedule
+
+    _dusk_day(engine, fake_ha)
+    s = engine.settings()
+    s.auto_source = "schedule"
+    s.auto_schedule = WeeklySchedule(windows={str(d): [TimeWindow(start="18:00", end="23:00")] for d in range(7)})
+    engine.save_settings(s)
+    _lux(fake_ha, 30)
+    walked = await _chapters(engine, at(17, 30), at(17, 59))
+    assert _started_at(walked, "dusk") == at(17, 45) and fake_ha.calls == [] and not engine.last_status.auto_active
+    assert engine.store.get(KIND_RUNTIME, "state")["triggered"] == {f"{D}|dusk": at(17, 45).isoformat()}
+    assert _by_light(engine) == ["'Dusk' started by light: 30 lx (the sun time was 19:43)"]
+    walked = await _chapters(engine, at(18, 0), at(18, 5))
+    assert [c for _, _, s in walked for c in s] == [DUSK_FADE] and len(_by_light(engine)) == 1
+
+
+async def test_a_start_by_light_on_the_away_template(engine, fake_ha):
+    """On away lights the Away template runs; its Away night starts by light (dusk, 40 lx) as any chapter does, remembered under
+    the Away template's own key, so the day's template's chapter of the same day is not started with it."""
+    from .test_away import AWAY_NIGHT
+    from .test_away import _setup as _away_setup
+
+    _away_setup(engine, fake_ha, at(17, 0))
+    away = engine.store.get("template", "away")
+    away["chapters"][1]["start"] = dusk().model_dump()
+    engine.store.put("template", "away", away)
+    _lux(fake_ha, 30)
+    walked = await _chapters(engine, at(17, 30), at(17, 50))
+    assert _started_at(walked, "away_night") == at(17, 45) and AWAY_NIGHT in [c for _, _, s in walked for c in s]
+    assert engine.triggered == {f"{D}|away:away_night": at(17, 45).isoformat()}
+    assert _by_light(engine) == ["'Away night' started by light: 30 lx (the sun time was 19:43)"]
+
+
+@pytest.mark.parametrize(
+    ("what", "fields"),
+    [("its hard end has passed", {"latest": "17:30"}), ("it has ended", {"end": clock("17:00")})],
+)
+async def test_a_hold_that_has_let_go_does_not_keep_a_start_by_light_waiting(engine, fake_ha, what, fields):
+    """Daytime holds while the meeting is on, and it still is at 17:45, when it is dark (and has been since a reading at
+    09:00: trusted at once); but Daytime's hold no longer keeps anything waiting (`what`): Dusk starts by light then."""
+    _dusk_day(engine, fake_ha)
+    await _meeting_holds_daytime(engine, fake_ha, **fields)
+    _lux(fake_ha, 30)
+    walked = await _chapters(engine, at(17, 45), at(17, 50))
+    assert _started_at(walked, "dusk") == at(17, 45) and len(_by_light(engine)) == 1
+
+
+async def test_a_hold_released_earlier_in_the_day_does_not_keep_a_start_by_light_waiting(engine, fake_ha):
+    """Daytime's hold let Afternoon start at 15:00 (the meeting was over): that hold has let go for the day. The meeting is on
+    again from 17:00, and Dusk still starts by light at 17:45 (Afternoon holds nothing)."""
+    _afternoon_day(engine, fake_ha, clock("15:00"))
+    await _meeting_holds_daytime(engine, fake_ha)
+    fake_ha.set("binary_sensor.meeting", "off")
+    await _walk(engine, at(14, 55), at(15, 5), step=5)
+    assert _chapter(engine) == "afternoon" and f"{D}|daytime" in engine.released
+    fake_ha.set("binary_sensor.meeting", "on")
+    _lux(fake_ha, 30)
+    walked = await _chapters(engine, at(17, 45), at(17, 50))
+    assert _started_at(walked, "dusk") == at(17, 45)
+
+
+async def test_a_hold_of_a_chapter_after_it_does_not_keep_a_start_by_light_waiting(engine, fake_ha):
+    """Night holds while the meeting is on (not last night: its hold let Daytime start), and it is from 17:00: Night has not
+    started, so its hold keeps nothing waiting, and Dusk starts by light at 17:45."""
+    _dusk_day(engine, fake_ha)
+    _hold_on(engine, "night")
+    fake_ha.set("binary_sensor.meeting", "off")
+    _lux(fake_ha, 900)
+    await _tick(engine, at(9, 0))
+    fake_ha.set("binary_sensor.meeting", "on")
+    _lux(fake_ha, 30)
+    walked = await _chapters(engine, at(17, 45), at(17, 50))
+    assert _started_at(walked, "dusk") == at(17, 45)
+
+
+async def test_yesterdays_chapter_holding_into_the_morning_keeps_a_start_by_light_waiting(engine, fake_ha):
+    """Morning by sunrise (07:00) above 200 lx is the day's first chapter; yesterday's Evening (18:00) holds while the meeting
+    is on, and it is until 05:30: Morning does not start by light while it holds, and does on the tick the meeting ends."""
+    _configure(engine, fake_ha)
+    _template(
+        engine,
+        _ch("morning", ChapterStart(kind="sun", sun_event="sunrise", direction="rising", light_lux=200)),
+        _ch("evening", clock("18:00"), "day_cloudy"),
+    )
+    _hold_on(engine, "evening")
+    fake_ha.set("binary_sensor.meeting", "on")
+    fake_ha.set("sun.sun", "below_horizon", elevation=-8.0)
+    _lux(fake_ha, 5)
+    await _tick(engine, at(20, 0, day=21))
+    _lux(fake_ha, 250)
+    walked = await _chapters(engine, at(4, 30), at(5, 29))
+    assert {c for _, c, _ in walked} == {"evening"} and engine.triggered == {} and _by_light(engine) == []
+    fake_ha.set("binary_sensor.meeting", "off")
+    walked = await _chapters(engine, at(5, 30), at(5, 31))
+    assert _started_at(walked, "morning") == at(5, 30) and engine.triggered == {f"{D}|morning": at(5, 30).isoformat()}
+
+
+async def test_last_nights_hold_keeps_a_marked_start_by_light_waiting(engine, fake_ha):
+    """Late is marked at dawn (06:29) by light above 200 lx, its window open from 03:29; Overnight holds while the meeting is
+    on, until 04:00. Late does not start by light while Overnight holds, and does on the tick the meeting ends."""
+    _night(engine, fake_ha, marked(kind="sun", sun_event="dawn", direction="rising", light_lux=200))
+    _hold_on(engine, "overnight")
+    fake_ha.set("binary_sensor.meeting", "on")
+    fake_ha.set("sun.sun", "below_horizon", elevation=-12.0)
+    _lux(fake_ha, 250)
+    await _tick(engine, at(23, 35))
+    walked = await _chapters(engine, at(3, 0, day=23), at(3, 59, day=23))
+    assert {c for _, c, _ in walked} == {"overnight"} and engine.triggered == {} and _by_light(engine) == []
+    fake_ha.set("binary_sensor.meeting", "off")
+    walked = await _chapters(engine, at(4, 0, day=23), at(4, 1, day=23))
+    assert _started_at(walked, "late") == at(4, 0, day=23) and engine.triggered == {f"{D}|late": at(4, 0, day=23).isoformat()}
+
+
+async def test_last_nights_waiting_chapter_the_day_has_taken_over_from_is_not_waited_for(engine, fake_ha):
+    """Late waits for the building to be asleep from 04:00 (at 05:30 at the latest), and it never is; Early, an own chapter at
+    04:30, bounds the night: from then Late will not run, and Morning starts by light on the next tick."""
+    fake_ha.set("binary_sensor.asleep", "off")
+    _light_morning(engine, fake_ha, marked(kind="asleep", earliest="04:00", latest="05:30"), _ch("early", clock("04:30"), "owl_glow"))
+    s = engine.settings()
+    s.asleep_entity = "binary_sensor.asleep"
+    engine.save_settings(s)
+    await _tick(engine, at(23, 35))
+    walked = await _chapters(engine, at(3, 50, day=23), at(5, 40, day=23))
+    assert _started_at(walked, "early") == at(4, 30, day=23) and _started_at(walked, "morning") == at(4, 31, day=23)
+    assert LATE not in [c for _, _, s in walked for c in s]
