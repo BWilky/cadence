@@ -305,7 +305,8 @@ class ChapterStart(BaseModel):
     # motion / asleep / sensor: armed no earlier than `earliest`; if the condition never comes, the hard start is `latest`
     earliest: str | None = None
     latest: str | None = None
-    # the start falls on the calendar day after the chapter's own day, and still belongs to that day's night; meaningless on an end
+    # the start falls on the calendar day after the chapter's own day, and still belongs to that day's night. An end may carry
+    # it too (the pages send `false` on ends): there it means nothing and is ignored
     after_midnight: bool = False
 
     _v_time = field_validator("time", "earliest", "latest")(classmethod(lambda cls, v: _check_hhmm(v)))

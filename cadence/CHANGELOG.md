@@ -25,12 +25,20 @@
   On a start's panel, a switch, **After midnight, as the end of this day's night**, appears where it can
   be used. The chapter runs until the next day's first chapter of its own starts. If both start at
   00:00, the new day's wins. A chapter marked to start at or after that first chapter would never run,
-  and the template's page and the Planner's day say so. A start that waits (asleep, motion or a sensor)
-  and is not marked is not reached after midnight, as before.
+  and the template's page and the Planner's day say so under **Starts**: "This starts after the next
+  day's first chapter (`<name>`, `<time>`), so it would never run." The marked chapter's clock time, or
+  the **or earlier, from** time of its start that waits, is compared with the next day's first chapter
+  of its own; a start by the sun is not compared, as the page cannot know the sun's time. On a
+  template's page the next day is the template itself, its own chapters taken the same way; in the
+  Planner's day it is the next day at the times the Planner shows for it, and nothing is said while that
+  day is not loaded. A marked chapter with no end on a day whose next
+  day has no chapter of its own is warned of too ("This has no end, and the day has no chapter of its
+  own to stop it, so it would not be carried into the night."), and drawn dimmed. A start that waits
+  (asleep, motion or a sensor) and is not marked is not reached after midnight, as before.
 - **Which starts can be marked.** A clock time from 00:00 to 11:59; a start by the sun that rises
   (sunrise, dawn, or a sun angle on the way up); and a start that waits (asleep, motion or a sensor)
-  whose "no sooner than" and "at the latest" times are both set, both before noon, the latest after the
-  earliest. Anything else is refused when you save, with the reason. Moving a marked start past noon on
+  whose **Hard start at** and **or earlier, from** times are both set, both before noon, the hard start
+  after the earlier time. Anything else is refused when you save, with the reason. Moving a marked start past noon on
   the pages takes the mark off.
 - **The night.** A day's night begins at that day's first chapter of its own. From then, while a chapter
   marked after midnight is still to come, a gap that the default fills does not end the night (the
@@ -54,8 +62,10 @@
   day recorded from 0.22.0 is still kept with the tests and compared step by step. The update converts
   nothing: no template or day is changed. A template or a day saved from the new pages carries the mark
   on each start (switched off unless you switch it on), which 0.23.0 ignores. A page left open from
-  before the update cannot take a mark off by saving: a save that does not mention the mark keeps what
-  is stored.
+  before the update does not mention the mark when it saves: such a save keeps a stored mark when the
+  start, as saved, can still carry one, and drops it without an error when the page moved the chapter
+  to where a mark cannot apply (past noon, say). A save is never refused for a mark the page did not
+  send.
 - **What the pages show.** A chapter after midnight is drawn below a **Midnight** line at the foot of
   its own day, with "+1" after its time (24-hour, as the pages write times: "01:00 +1"), on the template's
   slate and in the Planner, whose columns all grow to the same height. The slate and the Planner no
@@ -70,15 +80,21 @@
   hour after midnight is drawn with the after-midnight chapter's name although the default (or the
   evening's last chapter) ran then. The line "runs until" is true. The carry-over now also carries
   `since`, the time it began, which the card release will read. The tile's chapter name is right
-  throughout. The app's own status and Planner answers carry each chapter's day, and `end_earliest` on a
-  chapter whose end waits for a condition (also for a template that marks nothing); what is posted to
-  Home Assistant gains nothing for such a template.
+  throughout. The app's own status and Planner answers carry each chapter's `day` and `tail` (whether
+  its start is marked after midnight), and `end_earliest` on a chapter whose end waits for a condition
+  and has both a "no sooner than" and an "at the latest" time (also for a template that marks nothing);
+  what is posted to Home Assistant gains nothing for such a template.
 - **Removed.** The example configuration of one particular site is no longer shipped with the add-on. A
   system that has imported it is not affected: what it imported is stored in its own database and stays,
   and nothing picks that file by name at start-up.
 - **Going back to 0.23.0 keeps running.** 0.23.0 ignores the mark, so a chapter marked after midnight
-  would start in its own date's small hours instead of the next day's. Stored starts carry the new
-  key, which 0.23.0 ignores. Resume only ends the hold again. Take a backup before updating.
+  runs at the same clock time, but as a chapter of the new date (in its own date's small hours, not the
+  next day's): where every day has the same template the same chapter comes on at the same time, and
+  where they differ it is the new date's. Its start then ends the night for lamps that are left alone,
+  as any chapter's start does in 0.23.0. Going back while such a chapter is running sends its look once
+  more and releases a manual hold. A template or a day saved while on 0.23.0 loses its marks. Stored
+  starts carry the new key, which 0.23.0 ignores. Resume only ends the hold again. Take a backup before
+  updating.
 
 ## 0.23.0
 

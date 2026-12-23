@@ -167,7 +167,7 @@ export interface ChapterStart {
   offset_minutes: number;
   earliest?: string | null;
   latest?: string | null;
-  after_midnight?: boolean; // the start falls on the calendar day after the chapter's own day (never sent on an end)
+  after_midnight?: boolean; // the start falls on the calendar day after the chapter's own day (an end carries it too, as false: there it means nothing and is ignored)
 }
 
 export interface ChapterHold {

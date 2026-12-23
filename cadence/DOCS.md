@@ -207,21 +207,30 @@ every template. Now a use can **end**, and a template can name a chapter that ru
 **Chapters after midnight.** A chapter that belongs to an evening but should come on in the small hours
 (a Nightlight at 01:00, say) can be marked **After midnight, as the end of this day's night**. The switch
 is on the chapter's **Starts** panel, in a template or on a date, and shows only where it can be used.
+Its help says: "The chapter starts on the next calendar day and still belongs to this day: it runs until
+the next day's first chapter starts."
 
 - **What the mark does.** The chapter starts on the next calendar day and still belongs to the day it is
   on, so it keeps that day's overrides and is recorded under that day. It runs until the next day's first
   chapter of its own starts. If it and that chapter both start at 00:00, the new day's wins. A chapter
   marked to start at or after the next day's first chapter would never run: Cadence sends nothing for it,
-  and the template's page and the Planner's day warn you under **Starts**. When the next day runs no
+  and the template's page and the Planner's day warn you under **Starts**: "This starts after the next
+  day's first chapter (`<name>`, `<time>`), so it would never run." The page compares the marked chapter's
+  clock time, or the **or earlier, from** time of a start that waits, with the next day's first chapter
+  of its own. A start by the sun is not compared: the page cannot know the sun's time. On a template's
+  page the next day is the template itself; in the Planner's day it is the next day at the times the
+  Planner shows for it, and while that day is not loaded nothing is said. When the next day runs no
   template, or only a default, a marked chapter with an **end** runs to its end, and one with no end is
-  not carried into that day (the page warns of that too). During an away period the Away template wins
+  not carried into that day; the page warns of that too ("This has no end, and the day has no chapter
+  of its own to stop it, so it would not be carried into the night."), and the slate and the Planner
+  draw it dimmed. During an away period the Away template wins
   from midnight, as it does for any chapter carried over. A template changed by hand while a marked
   chapter is still to come takes over at the day's first chapter of its own, as it does during any
   carry-over.
 - **Which starts can be marked.** A clock time from 00:00 to 11:59. A start by the sun that rises: a
   sunrise, a dawn, or a sun angle on the way up. A start that waits (the building asleep, motion or a
-  sensor) when its **no sooner than** and **at the latest** times are both set, both before 12:00, the
-  latest after the earliest: both are then read on the next day. Anything else is refused when you save,
+  sensor) when its **Hard start at** and **or earlier, from** times are both set, both before 12:00, the
+  hard start after the earlier time: both are then read on the next day. Anything else is refused when you save,
   with the reason. A start that waits and is **not** marked is not reached after midnight, as before.
   Moving a marked start past noon (dragging it, or **Move start to**) takes the mark off.
 - **The night.** A day's night begins at that day's first chapter of its own. From then, while a chapter
