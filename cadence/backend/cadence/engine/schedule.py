@@ -88,6 +88,14 @@ def resolve_end(
     return None, latest
 
 
+def resolve_end_earliest(end: ChapterStart, day: date, floor: datetime, tz: ZoneInfo) -> datetime | None:
+    """The earliest a waiting end can come, resolved as `resolve_end` resolves its hard latest: an earliest at or before `floor`
+    is the next day's. Only where there is a hard latest to go with it (None for a fixed end, or a waiting one with no latest)."""
+    if end.kind in ("clock", "sun") or not end.earliest or not end.latest:
+        return None
+    return _day_after(at(day, end.earliest, tz), floor)
+
+
 def resolve_day(
     day: date,
     template: Template | None,
@@ -117,9 +125,11 @@ def resolve_day(
             latest = at(sday, ch.start.latest, tz)
             if latest <= nominal and not tail:
                 latest += timedelta(days=1)  # "latest 01:00" after "earliest 21:00" means the next morning
-        end_at, end_latest = None, None
+        end_at, end_latest, end_earliest = None, None, None
         if ch.end is not None:
             end_at, end_latest = resolve_end(ch.end, sday, start or nominal, tz, sun)  # counted from the start's own date
+            earliest = resolve_end_earliest(ch.end, sday, start or nominal, tz)
+            end_earliest = earliest.isoformat() if earliest else None
         out.append(
             ResolvedChapter(
                 chapter_id=ch.id,
@@ -131,6 +141,7 @@ def resolve_day(
                 end=end_at.isoformat() if end_at else None,
                 end_pending=ch.end is not None and ch.end.kind not in ("clock", "sun"),
                 end_latest=end_latest.isoformat() if end_latest else None,
+                end_earliest=end_earliest,
                 end_kind=ch.end.kind if ch.end is not None else None,
                 pending_condition=start is None,
                 latest=latest.isoformat() if latest else None,

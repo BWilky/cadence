@@ -17,8 +17,8 @@ Each timeline row carries `music`: what the chapter starts and how the zones fad
 what a phone can show. Today's events, a fade under way and tomorrow's chapters are published too,
 for the card's activity timeline. The recorder stores no attributes at all once they pass 16 kB, so
 when a day gets close things go in an order (see _TRIMS): music details first, then older events,
-tomorrow, the music itself and the rest of the events, and last the rows' ends and the default. Today's chapters are
-never trimmed.
+tomorrow, the music itself and the rest of the events, then the rows' ends and the default, and last the chapters that start
+after midnight. Today's chapters are never trimmed.
 
 The default beneath the day (`beneath` on the status, `beneath: true` on the chapter while it runs) and a row's end
 (`end`, `end_pending`) are posted only when there is one: a day with no default and no ends posts exactly what it did
@@ -91,9 +91,14 @@ def _size(attrs: dict) -> int:
     return len(json.dumps(attrs, default=str).encode())
 
 
+def _rows(attrs: dict) -> list[dict]:
+    """The chapter rows a trim works on: today's, and the ones that start after midnight when there are any."""
+    return [*attrs["timeline"], *attrs.get("after_midnight", [])]
+
+
 def _drop_music_key(key: str) -> Callable[[dict], None]:
     def trim(attrs: dict) -> None:
-        for row in attrs["timeline"]:
+        for row in _rows(attrs):
             row["music"] = [{k: v for k, v in m.items() if k != key} for m in row["music"]]
 
     return trim
@@ -114,22 +119,27 @@ def _drop_tomorrow(attrs: dict) -> None:
 
 
 def _drop_music(attrs: dict) -> None:
-    for row in attrs["timeline"]:
+    for row in _rows(attrs):
         del row["music"]  # as on versions before music was published
         row.pop("music_name", None)
 
 
 def _drop_ends(attrs: dict) -> None:
     attrs.pop("beneath", None)
-    for row in attrs["timeline"]:
+    for row in _rows(attrs):
         row.pop("end", None)  # as on versions before chapters could end
         row.pop("end_pending", None)
+
+
+def _drop_after_midnight(attrs: dict) -> None:
+    attrs.pop("after_midnight", None)  # as on versions before a chapter could start after midnight
 
 
 # What goes, in order, while the status is over MAX_ATTR_BYTES. Why a music action failed goes before the
 # cover art (that it failed stays), then the older events, tomorrow, the music, and the last of the events.
 # The rows' ends and the default beneath go last of all: they belong with today's chapters, but a card can still draw
-# the day without them, as cards before them do. Today's chapters and the running transition are never trimmed.
+# the day without them, as cards before them do. The chapters that start after midnight (`after_midnight`, which no card in a building
+# reads) go after those, and are trimmed like the rows until then. Today's chapters and the running transition are never trimmed.
 _TRIMS: tuple[Callable[[dict], None], ...] = (
     _drop_music_key("error"),
     _drop_music_key("image"),
@@ -138,6 +148,7 @@ _TRIMS: tuple[Callable[[dict], None], ...] = (
     _drop_music,
     _keep_newest_events(0),
     _drop_ends,
+    _drop_after_midnight,
 )
 
 # The status entities that were still over MAX_ATTR_BYTES after every trim when last built: warned already.
@@ -195,6 +206,31 @@ def build_days(days: list[dict], *, storyline: str = MAIN, storyline_name: str |
     return {days_entity_id(storyline): (state, attrs)}
 
 
+def _row(r: Any) -> dict[str, Any]:
+    """A chapter's row on the status entity (`timeline`, and `after_midnight` with its own day added)."""
+    return {
+        "id": r.chapter_id,
+        "name": r.name,
+        "color": r.color,
+        "kind": r.kind,
+        "start": r.start,
+        "nominal": r.nominal,
+        "pending": r.pending_condition,
+        "latest": r.latest,
+        # Only for a chapter with an end: when it ends (None while an end that waits has not come). A row with no end is
+        # posted as it always was.
+        **({"end": r.end, "end_pending": r.end_pending} if r.end is not None or r.end_pending else {}),
+        "enabled": r.enabled,
+        "fade": r.fade_minutes,
+        "held_by": r.held_by,
+        "forced": r.forced_variant,
+        "variants": [{"key": v.get("key"), "label": v.get("label")} for v in r.variants],
+        "music": music_summary(r.music),
+        # Only when a music condition applies on the day ("Christmas"): the chapter's own music has no name.
+        **({"music_name": r.music_name} if r.music_name else {}),
+    }
+
+
 def build_entities(
     st: EngineStatus,
     *,
@@ -216,30 +252,10 @@ def build_entities(
     suffix = "" if storyline == MAIN else f" ({storyline_name or storyline})"
     ch = st.chapter or None
     nxt = st.next_chapter or None
-    timeline = [
-        {
-            "id": r.chapter_id,
-            "name": r.name,
-            "color": r.color,
-            "kind": r.kind,
-            "start": r.start,
-            "nominal": r.nominal,
-            "pending": r.pending_condition,
-            "latest": r.latest,
-            # Only for a chapter with an end: when it ends (None while an end that waits has not come). A row with no end is
-            # posted as it always was.
-            **({"end": r.end, "end_pending": r.end_pending} if r.end is not None or r.end_pending else {}),
-            "enabled": r.enabled,
-            "fade": r.fade_minutes,
-            "held_by": r.held_by,
-            "forced": r.forced_variant,
-            "variants": [{"key": v.get("key"), "label": v.get("label")} for v in r.variants],
-            "music": music_summary(r.music),
-            # Only when a music condition applies on the day ("Christmas"): the chapter's own music has no name.
-            **({"music_name": r.music_name} if r.music_name else {}),
-        }
-        for r in st.timeline
-    ]
+    timeline = [_row(r) for r in st.timeline]
+    # Today's rows that start after midnight: the cards in buildings draw `timeline` as one day, so they are kept apart, with
+    # the day each belongs to. Posted only when there are any.
+    after_midnight = [{**_row(r), "day": r.day} for r in st.after_midnight]
     state = status_state(st)
     attrs: dict[str, Any] = {
         "friendly_name": f"Cadence{suffix}",
@@ -291,6 +307,8 @@ def build_entities(
         "sunrise": (st.sun or {}).get("sunrise"),
         "sunset": (st.sun or {}).get("sunset"),
         "timeline": timeline,
+        # Only when today has a chapter that starts after midnight (tomorrow), apart from `timeline`: see above.
+        **({"after_midnight": after_midnight} if after_midnight else {}),
         "show": show,
         # For choosing today's template from a phone (the `template` command) and showing how it went.
         "template_id": None if day_detached else st.template_id,

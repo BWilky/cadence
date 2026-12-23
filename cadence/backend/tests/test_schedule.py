@@ -16,6 +16,7 @@ from cadence.engine.schedule import (
     of_the_night,
     resolve_day,
     resolve_end,
+    resolve_end_earliest,
     resolve_start,
     window_active,
 )
@@ -456,3 +457,19 @@ def test_a_marked_rising_sun_angle_is_the_next_mornings():
     assert datetime.fromisoformat(r.start) == SUN.resolve(NEXT, "elevation", -6, "rising", 10)
     assert r.start.startswith("2026-09-23T0") and (r.day, r.tail) == ("2026-09-22", True)
     assert datetime.fromisoformat(r.start) < SUN.event(NEXT, "sunrise")  # (on the way up, before the sun is)
+
+
+def test_a_waiting_ends_earliest_is_resolved_as_its_latest_is():
+    """The earliest comes with a hard latest only; one at or before the floor (the chapter's start) is the next day's; a fixed end
+    has none."""
+    door = {"kind": "sensor", "entity_id": "binary_sensor.door"}
+    floor = datetime(2026, 9, 22, 20, 0, tzinfo=TZ)
+    wait = ChapterStart(**door, earliest="21:00", latest="23:00")
+    assert resolve_end_earliest(wait, DAY, floor, TZ) == datetime(2026, 9, 22, 21, 0, tzinfo=TZ)
+    assert resolve_end(wait, DAY, floor, TZ, SUN)[1] == datetime(2026, 9, 22, 23, 0, tzinfo=TZ)
+    morning = ChapterStart(**door, earliest="19:00", latest="22:00")  # at or before the start: the next day's, as the latest is
+    assert resolve_end_earliest(morning, DAY, floor, TZ) == datetime(2026, 9, 23, 19, 0, tzinfo=TZ)
+    assert resolve_end(morning, DAY, floor, TZ, SUN)[1] == datetime(2026, 9, 23, 22, 0, tzinfo=TZ)
+    assert resolve_end_earliest(ChapterStart(**door, earliest="21:00"), DAY, floor, TZ) is None  # no hard latest
+    assert resolve_end_earliest(ChapterStart(**door, latest="23:00"), DAY, floor, TZ) is None
+    assert resolve_end_earliest(ChapterStart(kind="clock", time="22:00"), DAY, floor, TZ) is None

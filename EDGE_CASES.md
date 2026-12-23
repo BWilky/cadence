@@ -1185,6 +1185,59 @@ Most entries are one of a few mistakes. Check a new feature against each.
   `::test_the_same_default_on_both_days_still_ends_the_night_after_its_last_chapter` and
   `::test_a_door_light_stays_left_through_the_tail`.
 
+### The status and the entities on a night with a chapter after midnight
+- **Scenario:** Dusk ends at 23:00, Late is marked after midnight at 01:00 (ends 03:00), and the day's default (Night) fills the
+  gap; the new date picks another default (Glow). The cards in buildings read `timeline`, `tomorrow`, `carry_over`, `next` and
+  `chapter`, and know nothing of a chapter that starts after midnight.
+- **Catch:** a row dated tomorrow in `timeline` or `tomorrow.chapters` is drawn at the left of the day, sorted first and tagged
+  "Done" (so none is put there). At 00:30 the status said no carry-over (the gap's default is Night, from yesterday) and
+  `beneath` named Glow, the default that runs only after Late; once Late started, the carry-over named Late for the whole of
+  00:00 to 07:00 on the cards.
+- **Rule now:** today's rows marked after midnight are the status's `after_midnight` (rows as `timeline`'s, each with its own
+  `day`), a key present only when there are any, and the last thing trimmed for size, after the rows' ends and the default (and
+  trimmed like the rows until then). In a gap the default of the day the night belongs to is the carry-over (until the night's
+  next row or today's first chapter) and the `beneath`; during a chapter after midnight the carry-over names it, with `since`,
+  the time it began (a key only a row that began after 00:00 has). What the cards in buildings draw is what they draw for any
+  carry-over: one column from 00:00 to today's first chapter named for it, and "<name> from yesterday runs until <time>" while
+  that time is ahead; they cannot be told `since`, so that column is under Late's name from 00:00 once Late has started,
+  though before 01:00 it was the default's (at 00:30 the entity says Night). A day and a day before that mark nothing post
+  exactly the keys they always did (`carry_over` has no `since`, a row no `end_earliest`, the status no `after_midnight`).
+- **Guarded by:** `tests/test_publish.py::test_a_one_storyline_site_with_no_mark_publishes_as_before`,
+  `::test_tails_are_published_apart_from_the_timeline`, `::test_the_tails_go_last_in_the_trim`;
+  `tests/test_after_midnight.py::test_tails_are_published_apart_from_the_timeline`,
+  `::test_the_gap_says_the_nights_default_runs_and_what_is_beneath_it`,
+  `::test_a_default_that_began_after_midnight_is_carried_from_then`,
+  `::test_the_nights_day_with_no_default_leaves_nothing_beneath_its_gap`,
+  `::test_what_is_next_is_the_same_on_the_entities` and `::test_a_day_with_no_tail_publishes_no_after_midnight`.
+
+### A template change names a chapter after midnight only when it runs
+- **Scenario:** at 23:45 the day is switched, from the next chapter, to a template whose only later row is marked after midnight
+  (Owl, 01:00); tomorrow's own first chapter is at 00:30. Or at 00:30, during the carry-over, today is switched to a template
+  with a marked row only. And "Apply again" is pressed at 23:45, 00:30 and 01:30.
+- **Catch:** the answer said "it takes over at its next chapter, Owl, at 01:00" though tomorrow's 00:30 chapter comes first and
+  Owl never runs.
+- **Rule now:** the answer names a row marked after midnight only when tomorrow lets it run (the status's own rule); else it says
+  "from the next chapter". Apply again applies the chapter running at 23:45 and answers "Nothing to apply" at 00:30 (the carry-over)
+  and at 01:30 (Late), as for a chapter carried with no mark (a known limit, rule 14); the default that fills a gap is the
+  chapter running, so applying it again is true, dated by the night's day.
+- **Guarded by:** `tests/test_after_midnight.py::test_a_template_change_names_a_chapter_after_midnight_only_when_it_runs`,
+  `::test_a_template_change_after_midnight_names_no_tail_of_the_new_template`,
+  `::test_apply_again_answers_for_the_night_as_for_a_carried_chapter` and
+  `::test_apply_again_in_a_gap_the_default_fills_applies_the_default`.
+
+### The Planner's carry-over on a night with a chapter after midnight
+- **Scenario:** Overnight (23:30) runs past midnight and Late is marked at 01:00; or Overnight ends at 00:30; or Late is marked at
+  00:00 and ends at 03:00 into a day that runs only a default.
+- **Catch:** the Planner read the day before's last row, which is Late: carried from 00:00 though it starts at 01:00, until the
+  day's first chapter.
+- **Rule now:** a day's carry-over is the row of the day before that covers 00:00 (`of_the_night`), until the first of its end,
+  the night's next row after midnight and the day's first chapter of its own; a day with no chapter of its own carries only such
+  a row that has an end. A day and a day before that mark nothing read it as they always did (`day_views`'s own branch).
+- **Guarded by:** `tests/test_after_midnight.py::test_the_planners_carry_over_follows_the_night`,
+  `::test_the_planners_carry_over_is_cut_where_the_night_has_its_rows_end`, and for days that mark nothing
+  `::test_the_planners_carry_over_for_days_that_mark_nothing_is_what_it_was` and
+  `::test_the_planners_carry_over_for_the_seed_template_for_a_week`.
+
 ## Known and accepted
 
 - A parentless, userless call on a light Cadence is fading, from something that is neither an automation nor a

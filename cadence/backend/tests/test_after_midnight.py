@@ -13,6 +13,7 @@ import pytest
 from cadence.chapters import KIND_CHAPTER
 from cadence.engine import lamp_runner
 from cadence.engine.engine import KIND_RUNTIME, KIND_SCENE, KIND_TEMPLATE, Engine
+from cadence.engine.publish import CHAPTER_ENTITY, STATUS_ENTITY
 from cadence.models import CadenceScene, ChapterDef, ChapterHold, ChapterStart, SceneLink
 
 from . import test_chapter_ends as ends
@@ -40,6 +41,7 @@ from .test_chapter_ends import (
 from .test_default_chapter import OFF, TOMORROW, _def, _ends_day, _grounds, _lamps, _plan, _tmpl, _to
 from .test_engine import _configure, _freeze
 from .test_lamps_engine import CT
+from .test_publish import _last, _settle
 
 LATE = ("scene", "turn_on", {"entity_id": "scene.late"}, None)
 OWL = ("scene", "turn_on", {"entity_id": "scene.owl"}, None)
@@ -1013,3 +1015,326 @@ async def test_a_manual_hold_during_a_tails_end(engine, fake_ha):
     assert CLOUDY in await _tick(engine, at(3, 5, day=23))
     assert not engine.hold.active and _logged(engine, "Manual hold released at chapter change")
     assert _chapter(engine) == "default:night"
+
+
+# ----------------------------------------------------------------------------- what the status and the entities say
+
+
+async def _posted(engine, when) -> tuple[dict, dict]:
+    """One tick at `when`, then the two entities' attributes as last posted to Home Assistant."""
+    await _tick(engine, when)
+    await _settle()
+    return _last(engine.ha, STATUS_ENTITY)[2], _last(engine.ha, CHAPTER_ENTITY)[2]
+
+
+def _carry(attrs: dict) -> dict | None:
+    return attrs["carry_over"]
+
+
+async def test_the_gap_says_the_nights_default_runs_and_what_is_beneath_it(engine, fake_ha):
+    """Dusk ends at 23:00 and Late is marked at 01:00 (ends 03:00); the day's default is Night, the new date's Glow. At 00:30 the
+    day before's default is what runs: the carry-over names it, until Late starts, and `beneath` is Night, not Glow. From 01:00
+    Late is carried, from its own start (`since`, which the cards in buildings do not read: they draw the carry-over from 00:00,
+    a column named Late, and the line 'Late from yesterday runs until 03:00'); beneath is then Glow, what follows Late."""
+    _gap_night(
+        engine,
+        fake_ha,
+        _ch("dusk", clock("17:00"), "evening_dark", end=clock("23:00")),
+        _ch("late", marked(kind="clock", time="01:00"), "late_glow", end=clock("03:00")),
+    )
+    night = {"id": "night", "name": "Night", "color": "#223344"}
+    glow = {"id": "glow", "name": "Glow", "color": "#223344"}
+    attrs, _ = await _posted(engine, at(23, 5))
+    assert attrs["beneath"] == night
+    attrs, _ = await _posted(engine, at(0, 30, day=23))
+    assert (engine.last_status.chapter["id"], attrs["chapter"]["id"]) == ("default:night", "default:night")
+    assert _carry(attrs) == {"chapter_id": "default:night", "name": "Night", "color": "#223344", "until": at(1, 0, day=23).isoformat()}
+    assert attrs["beneath"] == night and engine.last_status.beneath == night
+    attrs, _ = await _posted(engine, at(1, 0, day=23))
+    assert attrs["chapter"]["id"] == "late"
+    assert _carry(attrs) == {
+        "chapter_id": "late",
+        "name": "Late",
+        "color": None,
+        "until": at(3, 0, day=23).isoformat(),
+        "since": at(1, 0, day=23).isoformat(),
+    }
+    assert attrs["beneath"] == glow
+    attrs, _ = await _posted(engine, at(3, 5, day=23))  # the night's last chapter has ended: the new date's default, Glow
+    assert attrs["chapter"]["id"] == "default:glow" and attrs["beneath"] == glow
+
+
+async def test_a_default_that_began_after_midnight_is_carried_from_then(engine, fake_ha):
+    """Overnight ends at 00:30 and the night's default fills the gap before Late (01:00): the carry-over names it with the time it
+    began, after midnight, so a page that can draw it does not draw it over the hour Overnight ran."""
+    overnight = _ch("overnight", clock("23:30"), "evening_dark", end=clock("00:30"))
+    _gap_night(engine, fake_ha, overnight, _ch("late", marked(kind="clock", time="01:00"), "late_glow"))
+    attrs, _ = await _posted(engine, at(0, 15, day=23))
+    assert _carry(attrs) == {"chapter_id": "overnight", "name": "Overnight", "color": None, "until": at(0, 30, day=23).isoformat()}
+    attrs, _ = await _posted(engine, at(0, 45, day=23))
+    assert attrs["chapter"]["id"] == "default:night"
+    assert _carry(attrs) == {
+        "chapter_id": "default:night",
+        "name": "Night",
+        "color": "#223344",
+        "until": at(1, 0, day=23).isoformat(),
+        "since": at(0, 30, day=23).isoformat(),
+    }
+    assert attrs["beneath"] == {"id": "night", "name": "Night", "color": "#223344"}
+
+
+async def test_the_nights_day_with_no_default_leaves_nothing_beneath_its_gap(engine, fake_ha):
+    """The night's own day picks no default while the new date does (Glow): in the gap nothing runs, and nothing is beneath the
+    night; once the night's last chapter has ended Glow is."""
+    _gap_night(
+        engine,
+        fake_ha,
+        _ch("dusk", clock("17:00"), "evening_dark", end=clock("23:00")),
+        _ch("late", marked(kind="clock", time="01:00"), "late_glow", end=clock("03:00")),
+    )
+    t = engine.store.get(KIND_TEMPLATE, "standard_day")
+    t["default_chapter"] = None
+    engine.store.put(KIND_TEMPLATE, "standard_day", t)
+    attrs, _ = await _posted(engine, at(0, 30, day=23))
+    assert attrs["chapter"] is None and "beneath" not in attrs and _carry(attrs) is None
+    assert attrs["next"]["id"] == "late"
+    attrs, _ = await _posted(engine, at(1, 0, day=23))
+    assert attrs["beneath"] == {"id": "glow", "name": "Glow", "color": "#223344"}
+
+
+async def test_what_is_next_is_the_same_on_the_entities(engine, fake_ha):
+    """Next, as the status says it and as both entities post it: the tail in a gap, the new date's default during the night's
+    last tail, and the new date's first own chapter after it; `sensor.cadence_chapter`'s `next` and `next_at` follow."""
+    _gap_night(
+        engine,
+        fake_ha,
+        _ch("dusk", clock("17:00"), "evening_dark", end=clock("23:00")),
+        _ch("late", marked(kind="clock", time="01:00"), "late_glow", end=clock("03:00")),
+    )
+    seen = []
+    for when in (at(23, 45), at(0, 30, day=23), at(1, 30, day=23), at(3, 5, day=23)):
+        attrs, chapter = await _posted(engine, when)
+        st = engine.last_status.next_chapter
+        assert attrs["next"] == {"id": st["id"], "name": st["name"], "at": st["at"], "pending": False}
+        assert (chapter["next"], chapter["next_at"]) == (st["name"], st["at"])
+        seen.append((f"{when:%H:%M}", st["id"], st["at"][11:16], st["at"][8:10]))
+    assert seen == [
+        ("23:45", "late", "01:00", "23"),
+        ("00:30", "late", "01:00", "23"),
+        ("01:30", "default:glow", "03:00", "23"),
+        ("03:05", "morning", "08:00", "23"),
+    ]
+
+
+async def test_tails_are_published_apart_from_the_timeline(engine, fake_ha):
+    """Today's chapters that start after midnight are on the status entity as `after_midnight`, each with its own day, and on
+    neither the timeline nor tomorrow's chapters; the key follows the timeline; with Late running the entity names tonight's
+    Late (of the 23rd) the same way."""
+    _night(engine, fake_ha)
+    attrs, _ = await _posted(engine, at(23, 45))
+    assert [r["id"] for r in attrs["timeline"]] == ["morning", "dusk", "overnight"]
+    assert [r["id"] for r in attrs["tomorrow"]["chapters"]] == ["morning", "dusk", "overnight"]
+    (late,) = attrs["after_midnight"]
+    assert late == {
+        "id": "late",
+        "name": "Late",
+        "color": None,
+        "kind": "clock",
+        "start": at(1, 0, day=23).isoformat(),
+        "nominal": at(1, 0, day=23).isoformat(),
+        "pending": False,
+        "latest": None,
+        "enabled": True,
+        "fade": 10,
+        "held_by": None,
+        "forced": None,
+        "variants": [{"key": "on", "label": "On"}],
+        "music": [],
+        "day": D,
+    }
+    keys = list(attrs)
+    assert keys[keys.index("timeline") + 1] == "after_midnight"
+    assert [r.chapter_id for r in engine.last_status.after_midnight] == ["late"] and engine.last_status.after_midnight[0].day == D
+    attrs, _ = await _posted(engine, at(2, 0, day=23))  # Late running: today is the 23rd, whose own Late starts on the 24th
+    assert attrs["chapter"]["id"] == "late" and attrs["chapter"]["start"] == at(1, 0, day=23).isoformat()
+    assert [r["id"] for r in attrs["timeline"]] == ["morning", "dusk", "overnight"]
+    assert [(r["id"], r["day"], r["start"]) for r in attrs["after_midnight"]] == [("late", "2026-09-23", at(1, 0, day=24).isoformat())]
+    assert "after_midnight" in engine.last_status.model_dump()
+
+
+async def test_a_day_with_no_tail_publishes_no_after_midnight(engine, fake_ha):
+    _configure(engine, fake_ha)
+    attrs, _ = await _posted(engine, at(9, 0))
+    assert "after_midnight" not in attrs and "after_midnight" not in engine.last_status.model_dump()
+    assert "since" not in (engine.last_status.carry_over.model_dump() if engine.last_status.carry_over else {})
+
+
+async def test_apply_again_answers_for_the_night_as_for_a_carried_chapter(engine, fake_ha):
+    """Rule 14. Before midnight "Apply again" applies the chapter running (Overnight); from midnight, through the carry-over and
+    through Late (marked, 01:00), it answers "Nothing to apply" and sends nothing, as it does for a carried chapter with no
+    mark. Tonight's Late, not yet started, is never "the chapter running"."""
+    _night(engine, fake_ha)
+    await _tick(engine, at(23, 45))
+    n = len(fake_ha.calls)
+    assert await engine.manual_apply(None, None)
+    assert _sent(fake_ha.calls[n:]) == [CLOUDY] and engine.applied["chapter_id"] == "overnight"
+    for when in (at(0, 30, day=23), at(1, 30, day=23)):
+        await _tick(engine, when)
+        n = len(fake_ha.calls)
+        assert not await engine.manual_apply(None, None)
+        assert fake_ha.calls[n:] == []
+    assert engine.applied["chapter_id"] == "late"
+
+
+async def test_apply_again_in_a_gap_the_default_fills_applies_the_default(engine, fake_ha):
+    """The default that fills a gap of the night is the chapter running, so applying it again is true and is dated by the night's
+    own day (the look is not a new night's)."""
+    _gap_night(
+        engine,
+        fake_ha,
+        _ch("dusk", clock("17:00"), "evening_dark", end=clock("23:00")),
+        _ch("late", marked(kind="clock", time="01:00"), "late_glow", end=clock("03:00")),
+    )
+    await _tick(engine, at(23, 5))
+    await _tick(engine, at(0, 30, day=23))
+    n = len(fake_ha.calls)
+    assert await engine.manual_apply(None, None)
+    assert _sent(fake_ha.calls[n:]) == [CLOUDY]
+    assert (engine.applied["chapter_id"], engine.applied["date"]) == ("default:night", D)
+
+
+@pytest.mark.parametrize(
+    ("tomorrow_first", "answer"),
+    [
+        (None, "Today switched to Other; it takes over at its next chapter, Owl, at 01:00"),
+        ("00:30", "Today switched to Other from the next chapter"),
+    ],
+)
+async def test_a_template_change_names_a_chapter_after_midnight_only_when_it_runs(engine, fake_ha, tomorrow_first, answer):
+    """At 23:45 the day is switched, from the next chapter, to Other (Morning 07:00 and Owl, marked at 01:00): the answer names
+    Owl, at 01:00, when tomorrow lets it run, and says no more than "from the next chapter" when tomorrow's own first chapter
+    (00:30) comes first and Owl never runs."""
+    _night(engine, fake_ha)
+    _tmpl(engine, _ch("morning", clock("07:00")), _ch("owl", marked(kind="clock", time="01:00"), "owl_glow"), tid="other", name="Other", default=None)
+    if tomorrow_first:
+        _tmpl(engine, _ch("early", clock(tomorrow_first)), tid="soon", name="Soon", default=None)
+        _plan(engine, TOMORROW, template_id="soon")
+    await _tick(engine, at(23, 45))
+    ok, message = await engine.swap_template({"template_id": "other", "when": "next_chapter"}, source="the app")
+    assert ok and message == answer
+
+
+async def test_a_template_change_after_midnight_names_no_tail_of_the_new_template(engine, fake_ha):
+    """At 00:30, during the carry-over, today is switched to Other, which has only a chapter marked after midnight: that one
+    starts tomorrow and Overnight is not carried into a day with no chapter of its own, so the answer says that nothing runs
+    (and does not name Owl as if it were next); nothing is sent."""
+    _night(engine, fake_ha)
+    _tmpl(engine, _ch("owl", marked(kind="clock", time="01:00"), "owl_glow"), tid="other", name="Other", default=None)
+    await _tick(engine, at(23, 45))
+    await _tick(engine, at(0, 30, day=23))
+    n = len(fake_ha.calls)
+    ok, message = await engine.swap_template({"template_id": "other"}, source="the app")
+    assert ok and message == "Today switched to Other; nothing runs right now"
+    assert fake_ha.calls[n:] == [] and engine.last_status.chapter is None
+
+
+async def _days(engine, first=date(2026, 9, 22), last=date(2026, 9, 24)) -> dict:
+    return {v.date: v for v in await engine.day_views(first, last)}
+
+
+async def test_the_planners_carry_over_follows_the_night(engine, fake_ha):
+    """Overnight (23:30) runs into the 23rd, and Late is marked at 01:00. The 23rd's carry-over is Overnight, until Late starts (not
+    until the 23rd's Morning, and not Late, which starts at 01:00); each day's own rows come first and its tails after them, each
+    with its own day, today's included."""
+    _night(engine, fake_ha)
+    await _tick(engine, at(9, 0))
+    views = await _days(engine)
+    assert [(r.chapter_id, r.tail, r.day) for r in views["2026-09-22"].chapters] == [
+        ("morning", False, D),
+        ("dusk", False, D),
+        ("overnight", False, D),
+        ("late", True, D),
+    ]
+    assert [(r.chapter_id, r.tail, r.day) for r in views["2026-09-23"].chapters][-1] == ("late", True, "2026-09-23")
+    carry = views["2026-09-23"].carry_over
+    assert (carry.chapter_id, carry.until) == ("overnight", "2026-09-23T01:00:00-07:00")
+    assert views["2026-09-24"].carry_over.until == "2026-09-24T01:00:00-07:00"
+    # with Late running (the engine's own day): the same, from the status
+    await _tick(engine, at(2, 0, day=23))
+    today = (await _days(engine, date(2026, 9, 23), date(2026, 9, 23)))["2026-09-23"]
+    assert [(r.chapter_id, r.tail) for r in today.chapters] == [("morning", False), ("dusk", False), ("overnight", False), ("late", True)]
+    assert today.carry_over.chapter_id == "overnight"
+
+
+async def test_the_planners_carry_over_is_cut_where_the_night_has_its_rows_end(engine, fake_ha):
+    """Overnight ends at 00:30: the next day carries it only until then. A tail marked at 00:00 that ends at 03:00 is the row
+    covering midnight, carried until its end, also into a day that runs only a default; a day that runs only a default carries
+    no chapter that is not such a tail."""
+    _gap_night(
+        engine,
+        fake_ha,
+        _ch("overnight", clock("23:30"), "evening_dark", end=clock("00:30")),
+        _ch("late", marked(kind="clock", time="01:00"), "late_glow"),
+    )
+    await _tick(engine, at(9, 0))
+    carry = (await _days(engine))["2026-09-23"].carry_over
+    assert (carry.chapter_id, carry.until) == ("overnight", "2026-09-23T00:30:00-07:00")
+    # Late at 00:00, ending at 03:00, and the 23rd (Other) runs Morning 08:00 with the default Glow
+    t = engine.store.get(KIND_TEMPLATE, "standard_day")
+    t["chapters"] = [c for c in t["chapters"] if c["id"] != "overnight"]
+    next(c for c in t["chapters"] if c["id"] == "late")["start"] = marked(kind="clock", time="00:00").model_dump()
+    next(c for c in t["chapters"] if c["id"] == "late")["end"] = clock("03:00").model_dump()
+    engine.store.put(KIND_TEMPLATE, "standard_day", t)
+    carry = (await _days(engine))["2026-09-23"].carry_over
+    assert (carry.chapter_id, carry.until) == ("late", "2026-09-23T03:00:00-07:00")
+    _tmpl(engine, tid="only_default", name="Only default", default="glow")
+    _plan(engine, TOMORROW, template_id="only_default")
+    carry = (await _days(engine))["2026-09-23"].carry_over
+    assert (carry.chapter_id, carry.until) == ("late", "2026-09-23T03:00:00-07:00")  # a tail with an end runs to it
+    t["chapters"] = [c for c in t["chapters"] if c["id"] != "late"]
+    engine.store.put(KIND_TEMPLATE, "standard_day", t)
+    assert (await _days(engine))["2026-09-23"].carry_over is None  # a default-only day carries no chapter
+
+
+# What the Planner's days gave for this week of days that mark nothing, as recorded before the Planner read a night: a template whose
+# last chapter ends at 02:00, a day with a chapter at 00:00, one with a chapter late in the day and a default, one that runs
+# only a default, and the day after it.
+UNMARKED_WEEK = {
+    "2026-09-22": ("overnight", "2026-09-22T02:00:00-07:00"),
+    "2026-09-23": ("overnight", "2026-09-23T02:00:00-07:00"),
+    "2026-09-24": ("overnight", "2026-09-24T02:00:00-07:00"),
+    "2026-09-25": None,
+    "2026-09-26": ("noon", "2026-09-26T22:00:00-07:00"),
+    "2026-09-27": None,
+    "2026-09-28": None,
+}
+
+
+async def test_the_planners_carry_over_for_days_that_mark_nothing_is_what_it_was(engine, fake_ha):
+    _configure(engine, fake_ha)
+    _def(engine)
+    _tmpl(engine, _ch("morning", clock("07:00")), _ch("overnight", clock("23:30"), "day_cloudy", end=clock("02:00")), default=None)
+    _tmpl(engine, _ch("zero", clock("00:00")), _ch("noon", clock("12:00")), tid="zero", name="Zero", default=None)
+    _tmpl(engine, _ch("late", clock("22:00"), "day_cloudy"), tid="lateonly", name="Lateonly", default="night")
+    _tmpl(engine, tid="deflt", name="Deflt", default="night")
+    _plan(engine, "2026-09-25", template_id="zero")
+    _plan(engine, "2026-09-26", template_id="lateonly")
+    _plan(engine, "2026-09-27", template_id="deflt")
+    await _tick(engine, at(9, 0))
+    views = await engine.day_views(date(2026, 9, 22), date(2026, 9, 28))
+    got = {v.date: (v.carry_over.chapter_id, v.carry_over.until) if v.carry_over else None for v in views}
+    assert got == UNMARKED_WEEK
+    assert all(
+        "since" not in v.carry_over.model_dump() and not any(r.tail or "end_earliest" in r.model_dump() for r in v.chapters)
+        for v in views
+        if v.carry_over
+    )
+
+
+async def test_the_planners_carry_over_for_the_seed_template_for_a_week(engine, fake_ha):
+    """The seed template has a chapter at 00:00 on every day: no day carries anything into it, as always."""
+    _configure(engine, fake_ha)
+    await _tick(engine, at(9, 0))
+    views = await engine.day_views(date(2026, 9, 22), date(2026, 9, 28))
+    assert len(views) == 7 and all(v.carry_over is None for v in views)
+    assert all(v.chapters[0].start.endswith("T00:00:00-07:00") and not any(r.tail for r in v.chapters) for v in views)

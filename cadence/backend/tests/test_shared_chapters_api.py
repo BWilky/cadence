@@ -900,3 +900,55 @@ def test_a_new_override_for_a_chapter_not_on_the_template(store, fake_ha, tmp_pa
     body["chapter_overrides"][0]["start"] = {"kind": "clock", "time": "13:00", "after_midnight": True}
     r = c.put(f"/api/plans/{day}", json=body)
     assert r.status_code == 400 and r.json()["detail"] == '"gone" cannot start after midnight: only a time before noon can'
+
+
+# ----------------------------------------------------------------------------- the rows' day, tail and the earliest of a waiting end
+
+ROW_KEYS_0_23 = set(
+    "chapter_id ref name kind start nominal end end_pending end_latest end_kind pending_condition latest fade_minutes color variants forced_variant "
+    "enabled note source music music_name hold held_by start_entity".split()
+)
+DOOR = {"kind": "sensor", "entity_id": "binary_sensor.door", "to_state": "off"}
+
+
+def test_the_preview_and_the_days_carry_each_rows_day_and_its_ends_earliest(store, fake_ha, tmp_path):
+    """Every row says its own `day` and whether it is a `tail`, a day's tails come after its own rows, and a waiting end that has a
+    hard latest says its earliest, resolved as the latest is (a tail's from the date it starts on); a row with no waiting end
+    gains no `end_earliest` key. An unmarked template gains only `day` and `tail`, and `end_earliest` where an end waits."""
+    site, c = _site_client(store, fake_ha, tmp_path)
+    c.put("/api/chapters/c1", json=_def())
+    a = {**_place("a", "c1", "08:00"), "end": {"kind": "clock", "time": "12:00"}}
+    b = _marked_place("b", "c1", {"kind": "clock", "time": "01:00", "after_midnight": True}, end={**DOOR, "earliest": "02:00", "latest": "05:00"})
+    waits = {**_place("w", "c1", "18:00"), "end": {**DOOR, "earliest": "21:00", "latest": "23:00"}}
+    open_end = {**_place("o", "c1", "19:00"), "end": {**DOOR, "earliest": "20:00"}}  # no hard latest: nothing to say
+    draft = _template("t1", "Marked", b, a, waits, open_end)  # (the tail first in the list: still last in the answer)
+
+    got = c.post("/api/templates/preview", json={"template": draft, "day": "2026-09-22"}).json()["chapters"]
+    assert [(r["chapter_id"], r["day"], r["tail"]) for r in got] == [
+        ("a", "2026-09-22", False),
+        ("w", "2026-09-22", False),
+        ("o", "2026-09-22", False),
+        ("b", "2026-09-22", True),
+    ]
+    rows = {r["chapter_id"]: r for r in got}
+    assert rows["b"]["start"].startswith("2026-09-23T01:00") and rows["b"]["end_latest"].startswith("2026-09-23T05:00")
+    assert rows["b"]["end_earliest"].startswith("2026-09-23T02:00")
+    assert rows["w"]["end_earliest"].startswith("2026-09-22T21:00") and rows["w"]["end_latest"].startswith("2026-09-22T23:00")
+    assert "end_earliest" not in rows["a"] and "end_earliest" not in rows["o"]
+    assert set(rows["a"]) - ROW_KEYS_0_23 == {"day", "tail"}  # a row with no waiting end gains these two only
+    assert set(rows["w"]) - ROW_KEYS_0_23 == {"day", "tail", "end_earliest"}
+    assert rows["b"]["end_earliest"] < rows["b"]["end_latest"]
+
+    # The same rows on the Planner's days (the 22nd runs the template; today's own come from the live status)
+    assert c.put("/api/templates/t1", json=draft).status_code == 200
+    store.put("plan", "2026-09-23", {"date": "2026-09-23", "template_id": "t1"})
+    days = {d["date"]: d for d in c.get("/api/days", params={"start": "2026-09-23", "end": "2026-09-23"}).json()}
+    day = days["2026-09-23"]["chapters"]
+    assert [(r["chapter_id"], r["day"], r["tail"]) for r in day] == [(x, "2026-09-23", x == "b") for x in ("a", "w", "o", "b")]
+    assert day[-1]["end_earliest"].startswith("2026-09-24T02:00") and "end_earliest" not in day[0]
+
+    # an unmarked template: the rows gain `day` and `tail` (and `end_earliest` on a waiting end with a latest) and no more
+    plain = _template("t2", "Plain", a, waits, open_end)
+    got = c.post("/api/templates/preview", json={"template": plain, "day": "2026-09-22"}).json()["chapters"]
+    assert all(r["tail"] is False and r["day"] == "2026-09-22" for r in got)
+    assert [sorted(set(r) - ROW_KEYS_0_23) for r in got] == [["day", "tail"], ["day", "end_earliest", "tail"], ["day", "tail"]]

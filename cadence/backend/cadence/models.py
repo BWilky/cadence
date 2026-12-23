@@ -30,7 +30,7 @@ import math
 import re
 from typing import Literal
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, field_validator, model_serializer, model_validator
 
 HHMM = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 # A lamp scene's or lamp group's id: a slug, so a lamp scene's Home Assistant scene (`scene.cadence_lamps_<id>`) can be
@@ -810,6 +810,15 @@ class ResolvedChapter(BaseModel):
     start_entity: str | None = None  # sensor kind: the entity being watched
     day: str | None = None  # the row's own day (ISO): the date of the template it is on
     tail: bool = False  # the row's start is marked after midnight: it starts on the day after its own
+    end_earliest: str | None = None  # ISO datetime a waiting end can first come, set only where `end_latest` is
+
+    @model_serializer(mode="wrap")
+    def _without_an_unset_earliest(self, handler):
+        """A row with no waiting end is dumped as it always was: `end_earliest` is a key only where it says something."""
+        out = handler(self)
+        if out.get("end_earliest") is None:
+            out.pop("end_earliest", None)
+        return out
 
 
 class CarryOver(BaseModel):
@@ -819,6 +828,16 @@ class CarryOver(BaseModel):
     name: str
     color: str | None = None
     until: str | None = None  # ISO datetime when this day's first chapter starts (None = still unknown)
+    # ISO datetime the carried row began, set only when that was after the day's midnight (a chapter after midnight, or the
+    # default that filled a gap of the night): the cards in buildings do not read it, they draw the carry-over from 00:00
+    since: str | None = None
+
+    @model_serializer(mode="wrap")
+    def _without_an_unset_since(self, handler):
+        out = handler(self)
+        if out.get("since") is None:
+            out.pop("since", None)
+        return out
 
 
 class DayView(BaseModel):
@@ -897,3 +916,13 @@ class EngineStatus(BaseModel):
     hand_change: dict | None = None
     # The chapter the day's template picked as its default, when it can be read: {id (the shared chapter's), name, color}.
     beneath: dict | None = None
+    # Today's rows marked after midnight (they start tomorrow, still of today's night), kept out of `timeline`. Dumped only
+    # when there are any: a day that marks nothing has the status it always had.
+    after_midnight: list[ResolvedChapter] = Field(default_factory=list)
+
+    @model_serializer(mode="wrap")
+    def _without_an_empty_night(self, handler):
+        out = handler(self)
+        if not out.get("after_midnight"):
+            out.pop("after_midnight", None)
+        return out

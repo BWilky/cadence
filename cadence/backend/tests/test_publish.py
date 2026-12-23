@@ -526,3 +526,158 @@ def test_the_size_warning_names_its_own_entity(caplog, monkeypatch):
         publish._warn_if_over("sensor.cadence_exterior_status", over)
         publish._warn_if_over(STATUS_ENTITY, over)
         assert len([r for r in caplog.records if r.levelno == logging.WARNING]) == 3
+
+
+# ---------------------------------------------------------------- chapters that start after midnight
+
+TIMELINE_ROW_KEYS = (
+    ("id", "name", "color", "kind", "start", "nominal", "pending", "latest") + ("enabled", "fade", "held_by", "forced", "variants", "music")
+)
+STATUS_KEYS_0_23 = (
+    "friendly_name icon version date timezone dry_run ha_connected auto_active auto_reason auto_override auto_mode auto_source auto_entity "
+    "auto_windows template template_kind template_reason chapter variant scenes next hold chapter_hold carry_over sky sky_mode sky_sensor weather "
+    "motion presence away occupied occupied_reason asleep sunrise sunset timeline show template_id templates day_detached last_command events "
+    "events_dropped transition tomorrow"
+).split()
+CHAPTER_KEYS_0_23 = ("friendly_name", "icon", "chapter_id", "color", "since", "variant", "next", "next_at", "auto_active", "template", "template_id")
+
+
+def _with_ends(keys: tuple, row: dict, after: str = "latest") -> tuple:
+    """A row's keys: those of every row, and `end` and `end_pending` after `after` on one that has an end."""
+    i = keys.index(after) + 1
+    return (*keys[:i], "end", "end_pending", *keys[i:]) if "end" in row else keys
+
+
+async def test_a_one_storyline_site_with_no_mark_publishes_as_before(engine, fake_ha):
+    """With nothing marked after midnight, through a day, the carry-over at midnight (a chapter of yesterday's that ends at
+    02:00) and the morning, the status entity and the chapter entity carry exactly the keys 0.23.0 posted, in its order, and
+    the status as the pages receive it has no key of the new kind: nothing is added to a row, the carry-over, tomorrow or the status."""
+    from cadence.models import ChapterStart
+
+    from .test_chapter_ends import _ch
+    from .test_default_chapter import _tmpl
+
+    _configure(engine, fake_ha)
+    _tmpl(
+        engine,
+        _ch("morning", ChapterStart(kind="clock", time="07:00")),
+        _ch("overnight", ChapterStart(kind="clock", time="23:30"), "day_cloudy", end=ChapterStart(kind="clock", time="02:00")),
+        default=None,
+    )
+    carried = False
+    for when in (datetime(2026, 9, 22, 9, 0, tzinfo=TZ), datetime(2026, 9, 23, 0, 30, tzinfo=TZ), datetime(2026, 9, 23, 8, 0, tzinfo=TZ)):
+        _freeze(engine, when)
+        await engine.tick()
+        await _settle()
+        attrs = _last(fake_ha, STATUS_ENTITY)[2]
+        assert tuple(attrs) == tuple(STATUS_KEYS_0_23)
+        assert all(tuple(r) == _with_ends(TIMELINE_ROW_KEYS, r) for r in attrs["timeline"])
+        assert tuple(attrs["tomorrow"]) == ("date", "template", "template_id", "template_kind", "pending", "away", "chapters")
+        tomorrow_keys = ("id", "name", "color", "kind", "nominal", "latest", "fade")
+        assert all(tuple(r) == _with_ends(tomorrow_keys, r, "fade") for r in attrs["tomorrow"]["chapters"])
+        assert tuple(_last(fake_ha, CHAPTER_ENTITY)[2]) == CHAPTER_KEYS_0_23
+        if attrs["carry_over"]:
+            carried = True
+            assert tuple(attrs["carry_over"]) == ("chapter_id", "name", "color", "until")
+        dump = engine.last_status.model_dump()
+        assert "after_midnight" not in dump and all("end_earliest" not in r for r in dump["timeline"] + dump["tomorrow"]["chapters"])
+    assert carried
+
+
+async def test_tails_are_published_apart_from_the_timeline(engine, fake_ha):
+    """Today's rows marked after midnight go under `after_midnight`, each as `timeline`'s rows with its own day, and are on
+    neither `timeline` nor tomorrow's chapters; the other keys are those of a day with none. The carry-over of a chapter that
+    began after midnight says when (`since`); the installed cards ignore it."""
+    from cadence.models import ChapterStart
+
+    from .test_chapter_ends import _ch
+    from .test_default_chapter import _tmpl
+
+    _configure(engine, fake_ha)
+    _tmpl(
+        engine,
+        _ch("morning", ChapterStart(kind="clock", time="07:00")),
+        _ch("overnight", ChapterStart(kind="clock", time="23:30"), "day_cloudy"),
+        _ch("late", ChapterStart(kind="clock", time="01:00", after_midnight=True), "day_cloudy", fade_minutes=10),
+        default=None,
+    )
+    _freeze(engine, datetime(2026, 9, 22, 23, 45, tzinfo=TZ))
+    await engine.tick()
+    await _settle()
+    attrs = _last(fake_ha, STATUS_ENTITY)[2]
+    assert [r["id"] for r in attrs["timeline"]] == ["morning", "overnight"]
+    assert [r["id"] for r in attrs["tomorrow"]["chapters"]] == ["morning", "overnight"]
+    i = STATUS_KEYS_0_23.index("timeline") + 1
+    assert tuple(attrs) == (*STATUS_KEYS_0_23[:i], "after_midnight", *STATUS_KEYS_0_23[i:])
+    (late,) = attrs["after_midnight"]
+    assert tuple(late) == (*TIMELINE_ROW_KEYS, "day") and all(tuple(r) == TIMELINE_ROW_KEYS for r in attrs["timeline"])
+    assert (late["id"], late["day"], late["start"], late["nominal"], late["fade"]) == (
+        "late",
+        "2026-09-22",
+        "2026-09-23T01:00:00-07:00",
+        "2026-09-23T01:00:00-07:00",
+        10,
+    )
+    assert tuple(_last(fake_ha, CHAPTER_ENTITY)[2]) == CHAPTER_KEYS_0_23
+    _freeze(engine, datetime(2026, 9, 23, 2, 0, tzinfo=TZ))
+    await engine.tick()
+    await _settle()
+    attrs = _last(fake_ha, STATUS_ENTITY)[2]
+    assert attrs["chapter"]["id"] == "late"
+    assert attrs["carry_over"] == {
+        "chapter_id": "late",
+        "name": "Late",
+        "color": None,
+        "until": "2026-09-23T07:00:00-07:00",
+        "since": "2026-09-23T01:00:00-07:00",
+    }
+    assert [(r["id"], r["day"]) for r in attrs["after_midnight"]] == [("late", "2026-09-23")]
+
+
+def _tails_status(tails: int, ends: bool = True):
+    """The heavy status of the trim tests with a beneath, ends on today's rows and `tails` rows of today that start after midnight."""
+    from cadence.models import ResolvedChapter
+
+    st = _heavy_tomorrow_status(events=30)
+    st.beneath = {"id": "night", "name": "Night", "color": "#223344"}
+    for r in st.timeline:
+        r.end = "2026-09-22T10:00:00-07:00"
+    st.after_midnight = [
+        ResolvedChapter(
+            chapter_id=f"late_{i}",
+            name=f"Late {i} " + "x" * 120,
+            kind="clock",
+            start="2026-09-23T01:00:00-07:00",
+            nominal="2026-09-23T01:00:00-07:00",
+            end="2026-09-23T03:00:00-07:00" if ends else None,
+            day="2026-09-22",
+            tail=True,
+        )
+        for i in range(tails)
+    ]
+    return st
+
+
+def test_the_tails_go_last_in_the_trim():
+    """Everything else goes first, the rows' ends and the default beneath included; only then are the rows that start after
+    midnight dropped. At the limit: one row fewer and they stay (with no ends, no default and no events, under the limit);
+    one more and they go, leaving today's rows whole. The status is left alone."""
+    from cadence.engine.publish import _TRIMS, MAX_ATTR_BYTES, _drop_after_midnight, _drop_ends
+
+    def attrs_of(st):
+        return build_entities(st, version="0", auto_mode="windows", auto_windows=[], auto_source="always")[STATUS_ENTITY][1]
+
+    assert _TRIMS[-2:] == (_drop_ends, _drop_after_midnight)  # after the ends, and the last
+    small = attrs_of(_tails_status(2))
+    assert len(json.dumps(small)) <= MAX_ATTR_BYTES and len(small["after_midnight"]) == 2
+    assert small["events"] == _heavy_tomorrow_status(30).events[-20:] and small["tomorrow"] is None  # (the early steps ran)
+    assert small["beneath"]["id"] == "night" and all("end" in r for r in [*small["timeline"], *small["after_midnight"]])  # (the ends stayed)
+    first_dropped = next(n for n in range(2, 400) if "after_midnight" not in attrs_of(_tails_status(n)))
+    kept = attrs_of(_tails_status(first_dropped - 1))
+    assert len(kept["after_midnight"]) == first_dropped - 1 and len(json.dumps(kept)) <= MAX_ATTR_BYTES
+    assert kept["events"] == [] and "beneath" not in kept and not any("end" in r for r in [*kept["timeline"], *kept["after_midnight"]])
+    st = _tails_status(first_dropped)
+    gone = attrs_of(st)
+    assert "after_midnight" not in gone and len(json.dumps(gone)) <= MAX_ATTR_BYTES
+    assert [r["id"] for r in gone["timeline"]] == ["lobby", "hall"] and "beneath" not in gone
+    assert len(st.after_midnight) == first_dropped  # (publishing leaves the status alone)
