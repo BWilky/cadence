@@ -6,14 +6,16 @@ from datetime import datetime, timedelta
 
 import pytest
 
+from cadence.chapters import KIND_CHAPTER
 from cadence.engine import engine as engine_module
 from cadence.engine import hands, lamp_runner
 from cadence.engine.engine import KIND_LAMP_GROUP, KIND_RUNTIME, KIND_SCENE, KIND_TEMPLATE
 from cadence.engine.lamp_runner import LampRunner
 from cadence.engine.lamps import LampTarget
-from cadence.models import CadenceScene, LampColour, LampGroup, LampLevel, LampScene
+from cadence.models import CadenceScene, Chapter, ChapterDef, ChapterStart, LampColour, LampGroup, LampLevel, LampScene
 
 from .conftest import make_engine
+from .test_chapter_ends import _ch, at, clock
 from .test_engine import TZ, _configure, _freeze
 from .test_lamps_engine import CT, NINE, _give
 from .test_lamps_presence import FADE_S as PRESENCE_FADE_S
@@ -1195,6 +1197,98 @@ async def test_a_look_applied_by_hand_after_midnight_does_not_end_last_nights_ma
     assert set(engine.lamps.left) == {"light.a"} and engine.lamps.night == "2026-09-22"
     await _tick_at(engine, datetime(2026, 9, 23, 6, 50, tzinfo=TZ))  # the first chapter of D+1 (06:46) starts on the schedule
     assert engine.lamps.left == {} and _lamp_calls(fake_ha, "light.a")
+
+
+# ------------------------------------------------------------------ chapters marked after midnight: the night runs on
+def _late(hhmm: str, scene: str = "nightlight_quiet", **fields) -> Chapter:
+    """Late, marked after midnight: it starts at `hhmm` on the day after its template's date, and is that night's."""
+    return _ch("late", ChapterStart(kind="clock", time=hhmm, after_midnight=True), scene, **fields)
+
+
+def _night_door(engine, fake_ha, *rows: Chapter, default: str | None = None) -> None:
+    """The door light of `_door` (light.a, left alone once changed; light.b not; every look has both at 40 %). The day's
+    template: Morning at 08:00 (after sunrise on the 23rd, 07:02) and `rows`; `default` names an empty default."""
+    from .test_default_chapter import _tmpl  # noqa: PLC0415  (that module imports this one)
+
+    _door(engine, fake_ha)
+    if default:
+        engine.store.put(KIND_CHAPTER, default, ChapterDef(id=default, name=default.capitalize(), variants=[]).model_dump())
+    _tmpl(engine, _ch("morning", clock("08:00")), *rows, default=default)
+
+
+async def _guest_at(engine, fake_ha, when: datetime) -> None:
+    """At `when` a guest sets the door light to 200 of 255 at its own switch: it is left alone until the night ends."""
+    _freeze(engine, when)
+    await fake_ha.fire("light.a", "on", **fake_ha.lamps["light.a"], brightness=200, **CT)
+    assert set(engine.lamps.left) == {"light.a"}
+
+
+async def test_a_door_light_stays_left_through_the_tail(engine, fake_ha):
+    """A guest changes the door light at 20:30. Overnight (23:30) and Late, marked after midnight at 01:00, are the same
+    night: neither sends it anything (Late's look names it, and is dated by its own day). The new date's Morning takes it."""
+    _night_door(engine, fake_ha, _ch("dusk", clock("17:00"), "evening_dark"), _ch("overnight", clock("23:30"), "day_cloudy"), _late("01:00"))
+    await _tick_at(engine, at(20, 0))
+    await _guest_at(engine, fake_ha, at(20, 30))
+    fake_ha.calls.clear()
+    for when in (at(23, 35), at(0, 30, day=23), at(1, 0, day=23), at(1, 30, day=23), at(7, 59, day=23)):
+        await _tick_at(engine, when)
+        assert not _lamp_calls(fake_ha, "light.a")
+    assert (engine.applied["chapter_id"], engine.applied["date"]) == ("late", N) and engine.lamps.night == N
+    assert "light.a" in engine.lamps.targets and fake_ha.attr("light.a", "brightness") == 200  # named, and left
+    await _tick_at(engine, at(8, 0, day=23))
+    assert engine.applied["chapter_id"] == "morning" and engine.lamps.left == {}
+    assert _lamp_calls(fake_ha, "light.a") and fake_ha.attr("light.a", "brightness") == 102
+
+
+async def test_a_door_light_stays_left_through_a_gap_the_default_fills(engine, fake_ha):
+    """Dusk ends at 23:00; the empty default fills the gap until Late, marked after midnight at 01:00, which ends at sunrise.
+    A guest changed the door light at 20:30: the default taking over at 23:00 sends the path light off and the door light
+    nothing, and so do the default past midnight and Late; the default after sunrise, after the night's last chapter, ends
+    the night and switches the door light off too."""
+    sunrise = ChapterStart(kind="sun", sun_event="sunrise")
+    _night_door(engine, fake_ha, _ch("dusk", clock("17:00"), "evening_dark", end=clock("23:00")), _late("01:00", end=sunrise), default="dark")
+    await _tick_at(engine, at(20, 0))
+    await _guest_at(engine, fake_ha, at(20, 30))
+    fake_ha.calls.clear()
+    await _tick_at(engine, at(23, 5))
+    assert engine.last_status.chapter["id"] == "default:dark"
+    assert fake_ha.state("light.b") == "off" and set(engine.lamps.left) == {"light.a"}
+    for when in (at(23, 5), at(0, 30, day=23), at(1, 0, day=23), at(1, 30, day=23), at(7, 0, day=23)):
+        await _tick_at(engine, when)
+        assert not _lamp_calls(fake_ha, "light.a")
+    assert engine.applied["chapter_id"] == "late" and fake_ha.attr("light.b", "brightness") == 102  # Late's look, but not to the door
+    await _tick_at(engine, at(7, 5, day=23))
+    assert engine.last_status.chapter["id"] == "default:dark" and engine.lamps.left == {}
+    assert _lamp_calls(fake_ha, "light.a") and fake_ha.state("light.a") == "off"
+
+
+async def test_the_default_after_the_nights_last_chapter_ends_the_night(engine, fake_ha):
+    """Overnight (23:30), then Late (marked, 01:00 to 03:00) and Owl (marked, 04:00 to 05:00), with the empty default
+    between and after them. A guest changes the door light at 23:45: the default between Late and Owl (a chapter of the
+    night still to come) and Owl send it nothing; the default after Owl, the night's last chapter, ends the night and
+    switches it off. A change made after that belongs to the next night: the new date's Morning takes it."""
+    _night_door(
+        engine,
+        fake_ha,
+        _ch("overnight", clock("23:30"), "day_cloudy"),
+        _late("01:00", end=clock("03:00")),
+        _ch("owl", ChapterStart(kind="clock", time="04:00", after_midnight=True), "evening_dark", end=clock("05:00")),
+        default="dark",
+    )
+    await _tick_at(engine, at(23, 35))
+    await _guest_at(engine, fake_ha, at(23, 45))
+    fake_ha.calls.clear()
+    for when, chapter in ((at(1, 0, day=23), "late"), (at(3, 5, day=23), "default:dark"), (at(4, 0, day=23), "owl")):
+        await _tick_at(engine, when)
+        assert engine.last_status.chapter["id"] == chapter and not _lamp_calls(fake_ha, "light.a")
+    assert set(engine.lamps.left) == {"light.a"} and fake_ha.attr("light.a", "brightness") == 200
+    await _tick_at(engine, at(5, 5, day=23))
+    assert engine.last_status.chapter["id"] == "default:dark" and engine.lamps.left == {}
+    assert _lamp_calls(fake_ha, "light.a") and fake_ha.state("light.a") == "off"
+    await _guest_at(engine, fake_ha, at(6, 0, day=23))
+    await _tick_at(engine, at(8, 0, day=23))
+    assert engine.applied["chapter_id"] == "morning" and engine.lamps.left == {}
+    assert fake_ha.attr("light.a", "brightness") == 102
 
 
 # ------------------------------------------------------------------ final review: a change after a Try, a Test or a preview

@@ -1066,6 +1066,69 @@ Most entries are one of a few mistakes. Check a new feature against each.
   midnight runs before the place is known. So no hold of one is judged, remembered, saved or logged by the UTC clock.
 - **Guarded by:** `tests/test_after_midnight.py::test_no_tails_hold_is_judged_on_the_utc_tick`.
 
+### A chapter after midnight held back by a hold of the night
+- **Scenario:** Overnight (23:30) holds the next chapter back while the lounge is on; Late is marked after midnight at
+  01:00. The lounge goes off at 01:30. The same with Late holding Owl (00:50, marked) until 02:00.
+- **Catch:** a hold of last night's rows was judged by the day's rule (a release on another date than the holder's day
+  lets go), so after midnight it no longer held: at 01:00 the status said no chapter held, while Late waited; and the
+  end step's pass judged the holder against the new date's first start (07:00), not against Late.
+- **Rule now:** in a night with a chapter marked after midnight, last night's holds defer a row only until the bound (the
+  new date's first chapter of its own); a release at or after it lets go. The end step re-runs the night's step after
+  an end, so last night's holds are judged first. Late starts at 01:30 (Owl at 02:00), from the release.
+- **Guarded by:** `tests/test_after_midnight.py::test_a_tail_held_back_starts_when_the_hold_lets_go_after_midnight`,
+  `::test_a_tail_held_back_by_a_tail_starts_when_the_hold_lets_go` and `::test_a_tail_held_back_until_the_bound_never_runs`.
+
+### A hold of a chapter after midnight keeps the morning waiting
+- **Scenario:** Late (marked, 01:00) holds the next chapter back while the lounge is on, until 09:00 at the latest; the
+  new date's Morning is at 07:00. The lounge goes off at 07:30.
+- **Catch:** the carry-over ran only until the bound (07:00), so from 07:00 Late was neither running nor carried, and the
+  status lost both the hold and the chapter.
+- **Rule now:** the carry-over runs until the new date's first start the holds leave, as a carried holder's does with no
+  mark (the same `until` as the same night unmarked). The status says Late holds and Morning waits; Morning starts at
+  07:30, and the carry-over on that tick is the next tick's.
+- **Guarded by:** `tests/test_after_midnight.py::test_a_tails_hold_keeps_the_mornings_first_chapter_waiting`.
+
+### An end that ends a held chapter after midnight starts the next on the same tick
+- **Scenario:** Late (marked, 00:30) holds the next chapter back while the lounge is on and ends when the door goes off;
+  Owl (marked, 00:50) waits. The door goes off at 01:30 with the lounge still on.
+- **Catch:** Late's hold was not shown after midnight (judged by the day's rule), and the end step's pass recomputed
+  today's rows only, so it did not see Owl as the row the end lets run.
+- **Rule now:** a chapter's end ends its hold; the end step re-runs the night's step, so Owl starts on that tick, from
+  the end. The end is remembered under Late's own day.
+- **Guarded by:** `tests/test_after_midnight.py::test_a_tail_with_a_hold_and_a_waiting_end`.
+
+### A waiting end's earliest on a chapter after midnight
+- **Scenario:** Late starts at 01:00 (marked); its end waits for the door to go off from 00:45. The door goes off at 01:30.
+- **Catch:** the earliest was read on Late's own day (the evening before), so it had long passed and the end came at
+  01:30, though the earliest is before the start.
+- **Rule now:** a waiting end's earliest on a row marked after midnight is read on the date it starts, as the schedule
+  reads it: an earliest at or before the start is the next night's, and nothing ends Late tonight.
+- **Guarded by:** `tests/test_after_midnight.py::test_a_tails_waiting_end_counts_its_earliest_from_its_own_start`;
+  remembered across a restart: `::test_a_waiting_end_on_a_tail_is_remembered_across_a_restart`.
+
+### The default in a gap of the night, and after its last chapter
+- **Scenario:** Dusk ends at 23:00 and Late (marked, 01:00) ends at 03:00 (or at sunrise); the new date's template picks
+  another default (Glow). Or Overnight ends at 00:30 before Late.
+- **Catch:** at 00:00 the new date's default (Glow) took over in the gap, a chapter change in the middle of the night;
+  after Late's end Glow ran until Morning, and its look was dated by the new date, so the night's lamps saw a new night.
+- **Rule now:** until the new date's first chapter of its own, the night is its own day's: the default beneath it after
+  midnight is that day's (one run with the one at midnight, or from an end after midnight), carried and dated by that
+  day. "Another default at 00:00" is not said while it runs into such a night. When the new date runs no chapter of
+  its own, the new date's default applies, as before.
+- **Guarded by:** `tests/test_after_midnight.py::test_a_gap_in_the_night_is_filled_by_the_default`,
+  `::test_an_end_after_midnight_before_a_tail_is_followed_by_the_nights_default` and
+  `::test_a_tail_ends_at_sunrise_and_the_default_takes_over`.
+
+### The default in a gap of the night leaves the lamps' night alone
+- **Scenario:** a guest changes the door light at 20:30 (a group left alone once changed). Dusk ends at 23:00, the
+  default fills the gap, Late (marked, 01:00) ends at sunrise.
+- **Catch:** a change to or from the default ends the night, so at 23:00 the door light was taken back.
+- **Rule now:** a change to the default ends no night when the next chapter is one marked after midnight of the same day
+  as the chapter before; a change to or from a chapter marked after midnight never does. The default after the night's
+  last chapter does (its next is the new date's own): the door light is switched off there, with the rest.
+- **Guarded by:** `tests/test_lamps_left.py::test_a_door_light_stays_left_through_a_gap_the_default_fills`,
+  `::test_the_default_after_the_nights_last_chapter_ends_the_night` and `::test_a_door_light_stays_left_through_the_tail`.
+
 ## Known and accepted
 
 - A parentless, userless call on a light Cadence is fading, from something that is neither an automation nor a
