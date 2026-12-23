@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable
 from datetime import date, timedelta
 
@@ -14,6 +15,7 @@ from ..engine.engine import KIND_LAMP_SCENE, KIND_PLAN, KIND_SCENE, KIND_TEMPLAT
 from ..engine.site import Site, UnknownStoryline
 from ..migrate import SHARE_DAYS_BACK, migrate_chapters
 from ..models import (
+    HHMM,
     CadenceScene,
     Chapter,
     ChapterDef,
@@ -138,30 +140,74 @@ def _keep_ends(chapters, stored: list[dict] | None) -> None:
 
 
 def _keep_start_keys(chapters, stored: list[dict] | None) -> None:
-    """A page loaded before a start could be marked "after midnight" sends starts with no `after_midnight` key at all
-    (today's page always sends it, `false` included). Such a start keeps the mark the stored place with its id has, so an
-    old page left open cannot move a night chapter to the top of its day. This covers a place that uses a shared chapter
-    as well. A place new to the document has nothing to keep. `chapters` are places, or a day's overrides, which are
-    matched by `chapter_id`; an end is not looked at.
+    """A page loaded before a start could be marked "after midnight", or carry a light level, sends starts with none of
+    those keys (today's page always sends them, `false` and `null` included). Such a start keeps what the stored place
+    with its id has, so an old page left open cannot move a night chapter to the top of its day or drop a light level.
+    This covers a place that uses a shared chapter as well. A place new to the document has nothing to keep. `chapters`
+    are places, or a day's overrides, which are matched by `chapter_id`; an end is not looked at.
 
-    A refusal is only ever for a mark the page sent. A start the page changed keeps the mark only when the rules allow
-    that start to carry it (`_why_not_after_midnight`); otherwise it is saved unmarked, without an error. A start sent
-    unchanged keeps its mark as it is, so a stored start that breaks the rule still saves unchanged."""
+    A refusal is only ever for a value the page sent. A start the page changed keeps the mark only when the rules allow
+    that start to carry it (`_why_not_after_midnight`), and the light keys (`light_lux`, `light_not_before`, kept or
+    dropped together: neither sent) only while it is still by the sun; otherwise it is saved without them, and no error.
+    A start sent otherwise unchanged keeps them as they are, so a stored start that breaks a rule still saves unchanged."""
     have = {(c.get("id") or c.get("chapter_id")): c for c in stored or [] if isinstance(c, dict)}
     for ch in chapters or []:
         start = ch.start
-        if start is None or "after_midnight" in start.model_fields_set:
+        if start is None:
             continue
+        sent = start.model_fields_set
         kept = ((have.get(getattr(ch, "id", None) or getattr(ch, "chapter_id", None)) or {}).get("start") or {})
-        if kept.get("after_midnight") is not True:
+        mark = "after_midnight" not in sent and kept.get("after_midnight") is True
+        light = "light_lux" not in sent and "light_not_before" not in sent and (
+            kept.get("light_lux") is not None or kept.get("light_not_before") is not None
+        )
+        if not (mark or light):
             continue
-        marked = start.model_copy(update={"after_midnight": True})
+        carried = {**({"after_midnight": True} if mark else {}), **({k: kept.get(k) for k in LIGHT_KEYS} if light else {})}
         try:
-            same = ChapterStart(**kept).model_dump() == marked.model_dump()
+            same = ChapterStart(**kept).model_dump() == start.model_copy(update=carried).model_dump()
         except (ValidationError, TypeError):
             same = False
-        if same or _why_not_after_midnight(marked) is None:
+        if mark and (same or _why_not_after_midnight(start.model_copy(update={"after_midnight": True})) is None):
             start.after_midnight = True
+        if light and (same or start.kind == "sun"):
+            for k in LIGHT_KEYS:
+                setattr(start, k, kept.get(k))
+
+
+LIGHT_KEYS = ("light_lux", "light_not_before")
+
+
+def _why_not_by_light(start: ChapterStart) -> str | None:
+    """Why a start cannot carry a light level, or None when it can: it is by the sun, the level is a finite number of 0 or
+    more, and a "not before" time, when there is one, is HH:MM. A "not before" with no light level is not looked at."""
+    if start.light_lux is None:
+        return None
+    if start.kind != "sun":
+        return "only a start by the sun can"
+    if not math.isfinite(start.light_lux) or start.light_lux < 0:
+        return "the light level must be 0 or more"
+    if start.light_not_before is not None and not HHMM.match(start.light_not_before):
+        return '"not before" must be a time'
+    return None
+
+
+def _check_light(entries: list[tuple[str, str, ChapterStart | None]], stored: list[dict]) -> None:
+    """Before a template or a day is saved: a start with a light level is one that can carry it (`_why_not_by_light`).
+    `entries` are as for `_check_marks`. A stored start that already breaks a rule still saves unchanged: only a start that
+    is new or changed is refused."""
+    have = {(c.get("id") or c.get("chapter_id")): c.get("start") for c in stored if isinstance(c, dict)}
+    for name, key, start in entries:
+        why = _why_not_by_light(start) if start is not None else None
+        if why is None:
+            continue
+        kept = have.get(key)
+        try:
+            if isinstance(kept, dict) and ChapterStart(**kept).model_dump() == start.model_dump():
+                continue
+        except (ValidationError, TypeError):
+            pass
+        raise HTTPException(400, f'"{name}" cannot start by light: {why}')
 
 
 def _is_before_noon(value: str | None) -> bool:
@@ -463,7 +509,9 @@ def build_router(host: Engine | Site) -> APIRouter:
         _keep_default(t, stored)
         _check_default(engine, t, stored)
         _check_uses(engine, t.chapters, _listed(stored.get("chapters")))
-        _check_marks(_mark_entries(engine, t.chapters)[0], _listed(stored.get("chapters")))
+        places = _mark_entries(engine, t.chapters)[0]
+        _check_marks(places, _listed(stored.get("chapters")))
+        _check_light(places, _listed(stored.get("chapters")))
         doc = t.model_dump()
         _share(engine, doc, t.name or template_id)
         engine.store.put(KIND_TEMPLATE, template_id, doc)
@@ -602,6 +650,8 @@ def build_router(host: Engine | Site) -> APIRouter:
         places, overrides = _mark_entries(engine, (plan.chapters or []) + plan.extra_chapters, plan.chapter_overrides, plan.template_id)
         _check_marks(places, _listed(stored.get("chapters")) + _listed(stored.get("extra_chapters")))
         _check_marks(overrides, _listed(stored.get("chapter_overrides")))
+        _check_light(places, _listed(stored.get("chapters")) + _listed(stored.get("extra_chapters")))
+        _check_light(overrides, _listed(stored.get("chapter_overrides")))
         doc = plan.model_dump()
         if day >= (engine.now().date() - timedelta(days=SHARE_DAYS_BACK)).isoformat():
             _share(engine, doc, day)  # an older day keeps the copy it has, as the upgrade left it

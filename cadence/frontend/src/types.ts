@@ -168,6 +168,8 @@ export interface ChapterStart {
   earliest?: string | null;
   latest?: string | null;
   after_midnight?: boolean; // the start falls on the calendar day after the chapter's own day (an end carries it too, as false: there it means nothing and is ignored)
+  light_lux?: number | null; // a start by the sun may come up to three hours sooner when the outside light sensor reads this low (or high) a level; on an end it means nothing
+  light_not_before?: string | null; // HH:MM: no sooner than this clock time; means nothing without light_lux
 }
 
 export interface ChapterHold {

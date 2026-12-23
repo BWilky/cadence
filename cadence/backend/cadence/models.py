@@ -308,6 +308,11 @@ class ChapterStart(BaseModel):
     # the start falls on the calendar day after the chapter's own day, and still belongs to that day's night. An end may carry
     # it too (the pages send `false` on ends): there it means nothing and is ignored
     after_midnight: bool = False
+    # a start by the sun may come up to three hours sooner when the outside light sensor reads this dark (or light) enough
+    # (`light_lux`), and no sooner than `light_not_before` (HH:MM). Not judged here: the API refuses what the rules do not allow
+    # (`_check_light`), so a stored document always loads. On an end they mean nothing and are ignored
+    light_lux: float | None = None
+    light_not_before: str | None = None
 
     _v_time = field_validator("time", "earliest", "latest")(classmethod(lambda cls, v: _check_hhmm(v)))
 

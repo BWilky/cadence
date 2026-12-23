@@ -84,6 +84,19 @@ def test_a_template_a_plan_and_a_place_from_before_load():
     assert Chapter(id="a", name="A").end is None
 
 
+def test_a_start_from_before_has_no_light_level():
+    from cadence.models import Chapter, ChapterOverride, ChapterStart
+
+    for old in ({"kind": "clock", "time": "08:00"}, {"kind": "sun", "sun_event": "sunset"}, {"kind": "asleep", "earliest": "21:00"}):
+        start = ChapterStart(**old)
+        assert (start.light_lux, start.light_not_before) == (None, None)
+        assert not {"light_lux", "light_not_before"} & start.model_fields_set
+    place = Chapter(**{"id": "a", "name": "A", "start": {"kind": "sun", "sun_event": "dusk"}, "end": {"kind": "clock", "time": "22:00"}})
+    assert (place.start.light_lux, place.start.light_not_before, place.end.light_lux) == (None, None, None)
+    over = ChapterOverride(**{"chapter_id": "a", "start": {"kind": "sun", "sun_event": "dusk"}})
+    assert (over.start.light_lux, over.start.light_not_before) == (None, None)
+
+
 def test_a_start_from_before_loads_unmarked():
     from cadence.models import Chapter, ChapterOverride, ChapterStart, ResolvedChapter
 

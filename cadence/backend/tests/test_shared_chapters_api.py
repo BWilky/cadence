@@ -902,6 +902,213 @@ def test_a_new_override_for_a_chapter_not_on_the_template(store, fake_ha, tmp_pa
     assert r.status_code == 400 and r.json()["detail"] == '"gone" cannot start after midnight: only a time before noon can'
 
 
+# ----------------------------------------------------------------------------- a start by the sun with a light level
+
+LIT = {"kind": "sun", "sun_event": "dusk", "light_lux": 40, "light_not_before": "15:00"}
+
+
+def _lit_place(id_: str = "p1", ref: str = "c1", start: dict | None = None, **kw) -> dict:
+    return {**_place(id_, ref), "start": start or LIT, **kw}
+
+
+def _no_light(start: dict) -> dict:
+    return {k: v for k, v in start.items() if k not in ("light_lux", "light_not_before")}
+
+
+def _light_of(start: dict) -> tuple:
+    return (start["light_lux"], start["light_not_before"])
+
+
+def test_a_light_start_is_stored_and_read_back(store, fake_ha, tmp_path):
+    _, c = _site_client(store, fake_ha, tmp_path)
+    c.put("/api/chapters/c1", json=_def())
+    r = c.put("/api/templates/t1", json=_template("t1", "Lit", _lit_place()))
+    assert r.status_code == 200
+    assert _light_of(r.json()["chapters"][0]["start"]) == (40, "15:00")
+    assert _light_of(store.get("template", "t1")["chapters"][0]["start"]) == (40, "15:00")
+    got = next(t for t in c.get("/api/templates").json() if t["id"] == "t1")
+    assert _light_of(got["chapters"][0]["start"]) == (40, "15:00") and got["chapters"][0]["start"]["sun_event"] == "dusk"
+    # a start with neither key reads back with both null
+    c.put("/api/templates/t2", json=_template("t2", "Plain", _place("p1", "c1")))
+    assert _light_of(store.get("template", "t2")["chapters"][0]["start"]) == (None, None)
+
+
+def test_a_page_from_before_keeps_the_light_keys(store, fake_ha, tmp_path):
+    _, c = _site_client(store, fake_ha, tmp_path)
+    c.put("/api/chapters/c1", json=_def())
+    c.put("/api/templates/t1", json=_template("t1", "Lit", _lit_place()))
+    old = _template("t1", "Lit", _lit_place(start={"kind": "sun", "sun_event": "dusk", "offset_minutes": -20}))  # neither key
+    assert c.put("/api/templates/t1", json=old).status_code == 200
+    start = store.get("template", "t1")["chapters"][0]["start"]
+    assert _light_of(start) == (40, "15:00") and start["offset_minutes"] == -20
+    # a place new to the document keeps nothing
+    new = _template("t1", "Lit", _lit_place(start={"kind": "sun", "sun_event": "dusk"}), _place("p2", "c1"))
+    new["chapters"][1]["start"] = {"kind": "sun", "sun_event": "dusk"}
+    assert c.put("/api/templates/t1", json=new).status_code == 200
+    assert _light_of(store.get("template", "t1")["chapters"][1]["start"]) == (None, None)
+    # a whole chapter written out in full keeps them the same way
+    whole = {**_inline("w1", "Whole"), "start": LIT}
+    store.put("template", "t2", _template("t2", "Whole", whole))
+    sent = {**_inline("w1", "Whole"), "start": {"kind": "sun", "sun_event": "dusk", "offset_minutes": 5}}
+    assert c.put("/api/templates/t2", json=_template("t2", "Whole", sent)).status_code == 200
+    assert _light_of(store.get("template", "t2")["chapters"][0]["start"]) == (40, "15:00")
+
+
+def test_a_page_from_before_that_changes_the_kind_drops_them(store, fake_ha, tmp_path):
+    _, c = _site_client(store, fake_ha, tmp_path)
+    c.put("/api/chapters/c1", json=_def())
+    c.put("/api/templates/t1", json=_template("t1", "Lit", _lit_place()))
+    old = _template("t1", "Lit", _lit_place(start={"kind": "clock", "time": "17:00"}))
+    r = c.put("/api/templates/t1", json=old)
+    assert r.status_code == 200, r.text
+    start = store.get("template", "t1")["chapters"][0]["start"]
+    assert (start["kind"], _light_of(start)) == ("clock", (None, None))
+
+
+def test_null_clears_the_light_level(store, fake_ha, tmp_path):
+    _, c = _site_client(store, fake_ha, tmp_path)
+    c.put("/api/chapters/c1", json=_def())
+    c.put("/api/templates/t1", json=_template("t1", "Lit", _lit_place()))
+    cleared = _lit_place(start={**LIT, "light_lux": None, "light_not_before": None})
+    assert c.put("/api/templates/t1", json=_template("t1", "Lit", cleared)).status_code == 200
+    assert _light_of(store.get("template", "t1")["chapters"][0]["start"]) == (None, None)
+    # one key sent keeps nothing of the other that is not sent: both are told apart by what is sent
+    c.put("/api/templates/t1", json=_template("t1", "Lit", _lit_place()))
+    only_lux = _lit_place(start={"kind": "sun", "sun_event": "dusk", "light_lux": 10})
+    assert c.put("/api/templates/t1", json=_template("t1", "Lit", only_lux)).status_code == 200
+    assert _light_of(store.get("template", "t1")["chapters"][0]["start"]) == (10, None)
+
+
+def test_a_days_own_chapters_and_an_override_keep_them(store, fake_ha, tmp_path):
+    _, c = _site_client(store, fake_ha, tmp_path)
+    c.put("/api/chapters/c1", json=_def())
+    day = (date.today() + timedelta(days=1)).isoformat()
+    store.put(
+        "plan",
+        day,
+        {
+            "date": day,
+            "chapters": [_lit_place("own_1")],
+            "extra_chapters": [_lit_place("x1")],
+            "chapter_overrides": [{"chapter_id": "o1", "start": LIT, "variant_key": "v", "enabled": False}],
+        },
+    )
+    sun = {"kind": "sun", "sun_event": "dusk", "offset_minutes": 10}
+    old = {
+        "date": day,
+        "chapters": [_lit_place("own_1", start=sun)],
+        "extra_chapters": [_lit_place("x1", start=sun), _lit_place("x2", start=sun)],
+        "chapter_overrides": [{"chapter_id": "o1", "start": sun}],
+    }
+    assert c.put(f"/api/plans/{day}", json=old).status_code == 200
+    got = store.get("plan", day)
+    assert [_light_of(p["start"]) for p in got["chapters"] + got["extra_chapters"][:1]] == [(40, "15:00")] * 2
+    assert _light_of(got["extra_chapters"][1]["start"]) == (None, None)  # new to the day
+    assert _light_of(got["chapter_overrides"][0]["start"]) == (40, "15:00") and got["chapter_overrides"][0]["start"]["offset_minutes"] == 10
+    # and a day's override that the page changes to a clock time drops them with no error
+    old["chapter_overrides"][0]["start"] = {"kind": "clock", "time": "17:00"}
+    assert c.put(f"/api/plans/{day}", json=old).status_code == 200
+    assert _light_of(store.get("plan", day)["chapter_overrides"][0]["start"]) == (None, None)
+
+
+LIGHT_REFUSED = [
+    ({"kind": "clock", "time": "17:00", "light_lux": 40}, "only a start by the sun can"),
+    ({"kind": "asleep", "earliest": "21:00", "latest": "23:00", "light_lux": 40}, "only a start by the sun can"),
+    ({"kind": "sun", "sun_event": "dusk", "light_lux": -1}, "the light level must be 0 or more"),
+    ({"kind": "sun", "sun_event": "dusk", "light_lux": 40, "light_not_before": "3pm"}, '"not before" must be a time'),
+]
+
+
+@pytest.mark.parametrize("start, why", LIGHT_REFUSED)
+def test_a_light_start_the_rules_do_not_allow_is_refused(start, why, store, fake_ha, tmp_path):
+    _, c = _site_client(store, fake_ha, tmp_path)
+    c.put("/api/chapters/c1", json=_def("c1", "Evening"))
+    r = c.put("/api/templates/t1", json=_template("t1", "Lit", _lit_place(start=start)))
+    assert r.status_code == 400 and r.json()["detail"] == f'"Evening" cannot start by light: {why}'
+    assert store.get("template", "t1") is None
+    # a day's own chapter, a day's added one and an override are judged the same
+    day = (date.today() + timedelta(days=1)).isoformat()
+    for body in (
+        {"date": day, "chapters": [_lit_place("a", start=start)]},
+        {"date": day, "extra_chapters": [_lit_place("a", start=start)]},
+        {"date": day, "chapter_overrides": [{"chapter_id": "a", "start": start}]},
+    ):
+        r = c.put(f"/api/plans/{day}", json=body)
+        assert r.status_code == 400 and r.json()["detail"].endswith(f"cannot start by light: {why}")
+
+
+def test_a_light_level_that_is_not_a_finite_number_is_refused(store, fake_ha, tmp_path):
+    _, c = _site_client(store, fake_ha, tmp_path)
+    c.put("/api/chapters/c1", json=_def("c1", "Evening"))
+    for text in ("NaN", "Infinity", "-Infinity"):  # the JSON parser lets these through
+        raw = '{"id":"t1","name":"Lit","chapters":[{"id":"p1","ref":"c1","start":{"kind":"sun","sun_event":"dusk","light_lux":' + text + "}}]}"
+        r = c.put("/api/templates/t1", content=raw, headers={"content-type": "application/json"})
+        assert r.status_code == 400 and r.json()["detail"].endswith("the light level must be 0 or more"), (text, r.status_code, r.text)
+    assert store.get("template", "t1") is None
+
+
+def test_zero_and_a_not_before_alone_are_stored(store, fake_ha, tmp_path):
+    _, c = _site_client(store, fake_ha, tmp_path)
+    c.put("/api/chapters/c1", json=_def())
+    places = [
+        _lit_place("p1", start={"kind": "sun", "sun_event": "dusk", "light_lux": 0}),
+        _lit_place("p2", start={"kind": "sun", "sun_event": "dusk", "light_not_before": "15:00"}),
+        _lit_place("p3", start={"kind": "clock", "time": "17:00", "light_not_before": "15:00"}),  # means nothing: not an error
+    ]
+    assert c.put("/api/templates/t1", json=_template("t1", "Lit", *places)).status_code == 200
+    assert [_light_of(p["start"]) for p in store.get("template", "t1")["chapters"]] == [(0, None), (None, "15:00"), (None, "15:00")]
+
+
+def test_an_end_with_a_light_level_neither_refuses_nor_is_kept(store, fake_ha, tmp_path):
+    _, c = _site_client(store, fake_ha, tmp_path)
+    c.put("/api/chapters/c1", json=_def())
+    end = {"kind": "clock", "time": "22:00", "light_lux": 40, "light_not_before": "21:00"}  # hand-written: the pages send nulls
+    assert c.put("/api/templates/t1", json=_template("t1", "Lit", _place("p1", "c1") | {"end": end})).status_code == 200
+    assert _light_of(store.get("template", "t1")["chapters"][0]["end"]) == (40, "21:00")  # stored as sent, not judged
+    # an end sent with no keys keeps nothing: the end is not a start
+    store.put("template", "t2", _template("t2", "Lit", _place("p1", "c1") | {"end": {"kind": "sun", "sun_event": "dusk", **end}}))
+    old = _place("p1", "c1") | {"end": {"kind": "sun", "sun_event": "dusk"}}
+    assert c.put("/api/templates/t2", json=_template("t2", "Lit", old)).status_code == 200
+    assert _light_of(store.get("template", "t2")["chapters"][0]["end"]) == (None, None)
+
+
+def test_a_stored_light_start_that_breaks_the_rule_still_saves_unchanged(store, fake_ha, tmp_path):
+    _, c = _site_client(store, fake_ha, tmp_path)
+    c.put("/api/chapters/c1", json=_def())
+    bad = {"kind": "clock", "time": "17:00", "light_lux": 40, "light_not_before": "3pm"}
+    store.put("template", "t1", _template("t1", "Lit", _lit_place(start=bad)))
+    same = _template("t1", "Lit", _lit_place(start=bad), _place("p2", "c1", "09:00"))
+    assert c.put("/api/templates/t1", json=same).status_code == 200
+    assert _light_of(store.get("template", "t1")["chapters"][0]["start"]) == (40, "3pm")
+    # a page from before, which leaves the stored values alone, is not refused for them either
+    old = _template("t1", "Lit", _lit_place(start=_no_light(bad)), _place("p2", "c1", "09:00"))
+    assert c.put("/api/templates/t1", json=old).status_code == 200
+    assert _light_of(store.get("template", "t1")["chapters"][0]["start"]) == (40, "3pm")
+    # a change to it that sends the keys is refused, as is a stored one on a new place
+    moved = _template("t1", "Lit", _lit_place(start={**bad, "time": "18:00"}))
+    assert c.put("/api/templates/t1", json=moved).status_code == 400
+    new = _template("t1", "Lit", _lit_place(start=bad), _lit_place("p3", start=bad))
+    assert c.put("/api/templates/t1", json=new).status_code == 400
+
+
+def test_the_mark_and_the_light_keys_are_kept_together(store, fake_ha, tmp_path):
+    _, c = _site_client(store, fake_ha, tmp_path)
+    c.put("/api/chapters/c1", json=_def())
+    both = {"kind": "sun", "sun_event": "dawn", "after_midnight": True, "light_lux": 5000, "light_not_before": "04:00"}
+    store.put("template", "t1", _template("t1", "Lit", _lit_place(start=both)))
+    old = _template("t1", "Lit", _lit_place(start={"kind": "sun", "sun_event": "dawn", "offset_minutes": -10}))
+    assert c.put("/api/templates/t1", json=old).status_code == 200
+    start = store.get("template", "t1")["chapters"][0]["start"]
+    assert (start["after_midnight"], _light_of(start)) == (True, (5000, "04:00"))
+    # sent unchanged, a start keeps both however it breaks the rules
+    bad = {"kind": "clock", "time": "13:00", "after_midnight": True, "light_lux": 5, "light_not_before": "04:00"}
+    store.put("template", "t2", _template("t2", "Lit", _lit_place(start=bad)))
+    same = _template("t2", "Lit", _lit_place(start={"kind": "clock", "time": "13:00"}))
+    assert c.put("/api/templates/t2", json=same).status_code == 200
+    start = store.get("template", "t2")["chapters"][0]["start"]
+    assert (start["after_midnight"], _light_of(start)) == (True, (5, "04:00"))
+
+
 # ----------------------------------------------------------------------------- the rows' day, tail and the earliest of a waiting end
 
 ROW_KEYS_0_23 = set(
