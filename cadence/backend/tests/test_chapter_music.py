@@ -384,7 +384,7 @@ def test_an_odd_stored_action_does_not_stop_the_start(engine, store, fake_ha, tm
     assert _chapter(store, "daytime_am").music is None
 
 
-def test_the_packaged_seeds_hold_their_music_on_the_chapters(store):
+def test_music_written_on_a_chapter_is_read_back_and_needs_no_migration(store):
     # Set-up only: the packaged example of a particular site is no longer shipped, so a starter chapter is given the
     # music such an example held (one playlist, four zones unmuted and faded), written the way chapters hold it.
     load_seed(store, "starter", replace=True)

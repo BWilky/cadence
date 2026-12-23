@@ -277,6 +277,35 @@ def _cadence_calls_forgotten():
     hands.forget_own()
 
 
+def _holds_a_mark(store) -> bool:
+    """Whether a stored template or day plan of any storyline holds a start marked "after midnight"."""
+    base = getattr(store, "base", store)
+    row = base._conn.execute(
+        "SELECT 1 FROM docs WHERE (kind IN ('template', 'plan') OR kind LIKE 'template:%' OR kind LIKE 'plan:%')"
+        " AND body LIKE '%\"after_midnight\": true%' LIMIT 1"
+    ).fetchone()
+    return row is not None
+
+
+@pytest.fixture(autouse=True)
+def _the_night_only_with_a_mark(monkeypatch):
+    """The tick's step for the night (`Engine._the_night`) is entered only when a stored template or day plan marks a start
+    "after midnight": the promise that a template with no mark runs as 0.23.0 did, checked on every test. Entering it
+    otherwise fails the test (at its teardown). It reads the store only when the step is entered, and changes nothing."""
+    unmarked: list = []
+    step = Engine._the_night
+
+    def guarded(self, *args, **kwargs):
+        if not _holds_a_mark(self.store):
+            unmarked.append(args[0] if args else None)
+        return step(self, *args, **kwargs)
+
+    monkeypatch.setattr(Engine, "_the_night", guarded)
+    yield
+    if unmarked:
+        pytest.fail(f"the night's step was entered with no start marked after midnight in the store (days {unmarked})")
+
+
 @pytest.fixture
 def slow_checks(monkeypatch):
     """Wider gaps, for a test that must act between two moments of a check whatever the machine's speed."""
