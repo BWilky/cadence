@@ -2,7 +2,7 @@ import { mdiContentCopy, mdiPlus, mdiStarOutline, mdiTrashCanOutline } from "@md
 import { useEffect, useRef, useState } from "react";
 import { api, hhmm, hhmmAt } from "../api";
 import { blankChapter, byName, chapterUses, freshId, useOf, withPlaces } from "../chapterUse";
-import type { CadenceScene, Chapter, ChapterDef, Settings, Template } from "../types";
+import type { CadenceScene, Chapter, ChapterDef, ResolvedChapter, Settings, Template } from "../types";
 import { ContextMenu, type MenuItem, type MenuState } from "./ContextMenu";
 import { PlaceEditor } from "./PlaceEditor";
 import { PresenceEditor, presenceProblem } from "./Presence";
@@ -41,6 +41,9 @@ export function TemplateEditor(props: { template: Template; templates: Template[
   }, []);
 
   // A use removed, or gone with a Discard, is no longer picked.
+  // The latest drawing of the template, and the chapters it was drawn from: a row speaks for a use only while that use's
+  // start is still what it was drawn from (the drawing follows a typed change a moment later).
+  const [drawn, setDrawn] = useState<{ rows: ResolvedChapter[]; from: Chapter[] } | null>(null);
   const place = picked ? (t.chapters.find((c) => c.id === picked) ?? null) : null;
   useEffect(() => {
     if (picked && !place) setPicked(null);
@@ -102,6 +105,7 @@ export function TemplateEditor(props: { template: Template; templates: Template[
     setPicked(null);
   };
   // Pick a use; on a narrow screen the panel is below the slate, so bring it into view.
+  const rowOf = (p: Chapter) => (drawn?.from.find((c) => c.id === p.id) && JSON.stringify(drawn.from.find((c) => c.id === p.id)!.start) === JSON.stringify(p.start) ? (drawn.rows.find((r) => r.chapter_id === p.id) ?? null) : null);
   const show = (id: string) => {
     setPicked(id);
     if (window.matchMedia(NARROW).matches) requestAnimationFrame(() => panelRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }));
@@ -199,7 +203,7 @@ export function TemplateEditor(props: { template: Template; templates: Template[
 
       <div className="slate-cols">
         <div className="flex min-w-0 flex-col gap-2">
-          <TemplateSlate template={t} picked={place?.id ?? null} groups={props.settings.sensor_groups} onPick={show} onMove={moveStart} onMoveEnd={moveEnd} onContext={openMenu} />
+          <TemplateSlate template={t} picked={place?.id ?? null} groups={props.settings.sensor_groups} onPick={show} onMove={moveStart} onMoveEnd={moveEnd} onContext={openMenu} onDrawn={(rows, from) => setDrawn({ rows, from })} />
           <DropMenu items={addItems} width={260}>
             {({ toggle }) => (
               <button type="button" className="add-tile w-full" onClick={toggle} disabled={!chapters}>
@@ -219,7 +223,7 @@ export function TemplateEditor(props: { template: Template; templates: Template[
                 </span>
               }
             >
-              {chapters ? <PlaceEditor key={place.id} chapter={place} chapters={chapters} places={t.chapters} onChange={(p) => setChapter(place.id, p)} aside={usedIn(place)} /> : <Loading />}
+              {chapters ? <PlaceEditor key={place.id} row={rowOf(place)} chapter={place} chapters={chapters} places={t.chapters} onChange={(p) => setChapter(place.id, p)} aside={usedIn(place)} /> : <Loading />}
               <div className="flex justify-end">
                 <Confirm text="Remove it from this template?" icon={mdiTrashCanOutline} sm onYes={() => removePlace(place.id)}>
                   Remove from template

@@ -1,6 +1,7 @@
 import { mdiClose, mdiPlus } from "@mdi/js";
-import { SNAP_MINUTES, hhmm, snapHHMM } from "../api";
-import type { ChapterStart, StartKind, TimeWindow } from "../types";
+import { useEffect, useRef, useState } from "react";
+import { SNAP_MINUTES, api, hhmm, snapHHMM } from "../api";
+import type { ChapterStart, ResolvedChapter, StartKind, TimeWindow } from "../types";
 import { SensorRef } from "./SensorRef";
 import { Btn, IconBtn, NumberInput, Toggle } from "./ui";
 
@@ -61,9 +62,94 @@ export function endsNextMorning(end: ChapterStart, start: ChapterStart): string[
 
 const TIME = "input sm w-[7.5rem]";
 
+/** What `GET api/sky/reading` answers: whether a light sensor is set and what it reads now (smoothed; null: not reporting). */
+interface SkyReading {
+  configured: boolean;
+  smoothed: number | null;
+}
+
+/** Whether a sun start rises (a sunrise, a civil dawn, a sun angle while rising) rather than sets: which way "the outside light" has to go. */
+const rises = (s: ChapterStart) => s.sun_event === "sunrise" || s.sun_event === "dawn" || (s.sun_event === "elevation" && s.direction === "rising");
+
+/**
+ * "Or sooner by light", for a start by the sun: a switch, then the level the outside light has to pass (a setting start
+ * waits for it to fall below, a rising one for it to rise above) and an optional "not before" time. Both keys are always
+ * sent together: the level a number (null while the field is empty or the switch is off), the time null when empty. Turned
+ * off, only the level is cleared: the time stays in the draft, as typed. The light sensor is read when this opens and
+ * again when the switch is turned on, not on a timer; a request that fails shows nothing. `row` is the server's drawing of
+ * this chapter from the draft, when it has one that is current: a "not before" time that leaves no window shows there as
+ * a row with no `light_from`.
+ */
+function LightStart({ value, set, row }: { value: ChapterStart; set: (patch: Partial<ChapterStart>) => void; row?: ResolvedChapter | null }) {
+  const [on, setOn] = useState(value.light_lux != null);
+  const [reading, setReading] = useState<SkyReading | null>(null);
+  const asked = useRef(0);
+  const read = () => {
+    const n = ++asked.current;
+    api.get<SkyReading>("api/sky/reading").then(
+      (r) => n === asked.current && setReading(r),
+      () => n === asked.current && setReading(null),
+    );
+  };
+  useEffect(() => {
+    read();
+    return () => {
+      asked.current++; // an answer after this is closed is dropped
+    };
+  }, []);
+  // A level that arrives from outside (the draft was changed elsewhere) shows the switch on.
+  useEffect(() => {
+    if (value.light_lux != null) setOn(true);
+  }, [value.light_lux]);
+  const keys = { light_lux: value.light_lux ?? null, light_not_before: value.light_not_before ?? null };
+  const sensor =
+    reading === null ? null : !reading.configured ? (
+      <p className="help">No light sensor is set (Settings, Light levels): this will start at the sun time.</p>
+    ) : reading.smoothed === null ? (
+      <p className="help">The light sensor is not reporting now.</p>
+    ) : null;
+  const now = reading?.configured && reading.smoothed !== null ? `Outside now: ${Math.round(reading.smoothed).toLocaleString("en-GB")} lx` : null;
+  const closed = on && value.light_lux != null && !!value.light_not_before && row && !row.light_from;
+  return (
+    <>
+      <Toggle
+        checked={on}
+        onChange={(v) => {
+          setOn(v);
+          if (v) read();
+          else set({ ...keys, light_lux: null });
+        }}
+        label="Or sooner by light"
+        help="The chapter still starts at the sun time at the latest. It can start up to three hours sooner when the light sensor says so. With no light sensor, or one that has stopped reporting, it starts at the sun time."
+      />
+      {on ? (
+        <>
+          <div className="inline-text">
+            <span>{rises(value) ? "when the outside light rises above" : "when the outside light falls below"}</span>
+            <NumberInput value={value.light_lux} onChange={(v) => set({ ...keys, light_lux: v })} step={10} min={0} width={90} />
+            <span>lux</span>
+            {now ? <span className="help">{now}</span> : null}
+            {value.light_lux == null ? <span className="help">Give a light level, or switch this off.</span> : null}
+          </div>
+          <div className="inline-text">
+            <span>not before</span>
+            <input type="time" className={TIME} value={value.light_not_before ?? ""} onChange={(e) => set({ ...keys, light_not_before: e.target.value || null })} title="It does not start by light before this time; empty: up to three hours before the sun time" />
+          </div>
+          {sensor}
+          {closed ? (
+            <p className="help" style={{ color: "var(--warn)" }}>
+              With this "not before" time it would never start by light.
+            </p>
+          ) : null}
+        </>
+      ) : null}
+    </>
+  );
+}
+
 const WAITS = { motion: "motion", asleep: "asleep sensor", sensor: "sensor" } as const;
 
-type StartProps = { value: ChapterStart; onChange: (s: ChapterStart) => void; end?: undefined };
+type StartProps = { value: ChapterStart; onChange: (s: ChapterStart) => void; end?: undefined; row?: ResolvedChapter | null };
 /** An end: the same choices with an end's words, and a first choice of none ("When the next chapter starts"). */
 type EndProps = { value: ChapterStart | null; onChange: (s: ChapterStart | null) => void; end: true };
 
@@ -159,6 +245,7 @@ export function StartEditor(props: StartProps | EndProps) {
           <span>if the {WAITS[value.kind]} triggers.</span>
         </div>
       ) : null}
+      {!isEnd && value.kind === "sun" ? <LightStart value={value} set={set} row={(props as StartProps).row} /> : null}
       {!isEnd && (mayAfterMidnight(value) || (!!value.after_midnight && settled(value) === value)) ? ( // while a field is being typed in, the mark stays on show
         <Toggle
           checked={!!value.after_midnight}

@@ -28,7 +28,7 @@ import { useState } from "react";
 import { api, awayApi, fmtTime, hhmmAt, minutesOfDay, type useLive } from "../api";
 import { AWAY_ICON, awayText } from "../components/Away";
 import { presenceText } from "../components/Presence";
-import { Track } from "../components/Track";
+import { Track, lightFrom, orSooner } from "../components/Track";
 import { useSkyLevels } from "../components/SensorRef";
 import { Act, Btn, Chip, Confirm, Icon, IconBtn, Loading, Page, Row, Section, toast } from "../components/ui";
 import type { AwayResult, ResolvedChapter } from "../types";
@@ -54,6 +54,11 @@ export function Now({ live }: { live: Live }) {
       </Page>
     );
 
+  // A chapter that may still start by light, before its sun time: its time reads "or sooner".
+  const mayBeSooner = (id: string) => {
+    const r = st.timeline.find((x) => x.chapter_id === id);
+    return !!r && lightFrom(r, st.date, minutesOfDay(r.start ?? r.nominal), minutesOfDay(st.now)) !== null;
+  };
   // The latest change by hand, from today, that did not start a hold. While a hold is in force only the hold card shows:
   // an earlier change's line (put back, say) would read as what is happening now.
   const hc = st.hand_change;
@@ -156,7 +161,7 @@ export function Now({ live }: { live: Live }) {
                       ? st.next_chapter.pending_condition
                         ? `waiting for ${st.next_chapter.kind}`
                         : st.next_chapter.at
-                          ? fmtTime(st.next_chapter.at)
+                          ? orSooner(fmtTime(st.next_chapter.at), mayBeSooner(st.next_chapter.id))
                           : "when this one ends"
                       : "—"}
                   </span>
@@ -214,7 +219,7 @@ export function Now({ live }: { live: Live }) {
                 <div className="row">
                   <span className="row-text">
                     <span className="row-title">
-                      {pick.name} <span className="muted tnum" style={{ fontWeight: 400, fontSize: 13 }}>{pick.start ? fmtTime(pick.start) : "waiting"}</span>
+                      {pick.name} <span className="muted tnum" style={{ fontWeight: 400, fontSize: 13 }}>{pick.start ? orSooner(fmtTime(pick.start), lightFrom(pick, st.date, minutesOfDay(pick.start), minutesOfDay(st.now)) !== null) : "waiting"}</span>
                     </span>
                     {pick.note ? <span className="row-sub">{pick.note}</span> : null}
                   </span>

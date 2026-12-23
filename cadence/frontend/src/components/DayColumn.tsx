@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { COLUMN_MAX, fmtTime, hhmm, hhmmAt, minutesOfDay, SNAP_MINUTES, snapMinute } from "../api";
 import type { DayView, ResolvedChapter } from "../types";
 import { chapterVars, doubleTapHandlers } from "./ui";
-import { firstGap, minuteOn, reachOf, stretchAround, waitingEndText, type TrackContext } from "./Track";
+import { firstGap, lightFrom, minuteOn, orSooner, reachOf, stretchAround, waitingEndText, type TrackContext } from "./Track";
 
 // How long a second click or tap may follow the first to count as a double; the same as in `doubleTapHandlers`.
 const DOUBLE_TAP_MS = 350;
@@ -344,96 +344,101 @@ export function DayColumn(props: {
         const size = room >= 48 ? "tall" : room >= 26 ? "mid" : "tiny";
         const current = c.chapter_id === props.currentId && !(props.live && c.tail);
         const cls = ["block", size, lay.over ? "over" : "", current ? "current" : "", c.pending_condition ? "cond" : "", held ? "held" : "", past ? "dim" : ""].join(" ");
-        const startText = held ? `waiting — held by ${c.held_by}` : c.start ? hhmmAt(s) : c.start_entity ? `waiting for ${c.start_entity} (hard start ${hhmmAt(s)})` : "waiting (" + hhmmAt(s) + ")";
+        // A start by light: the sun time is where the block is drawn; the stretch before it is when it may begin sooner.
+        const lf = lightFrom(c, d.date, s, nowMin, limit);
+        const lightText = lf !== null ? ` or sooner (may start from ${hhmmAt(lf)} by light)` : c.by === "light" ? ` (started by light; the sun time was ${fmtTime(c.nominal)})` : "";
+        const startText = held ? `waiting — held by ${c.held_by}` : c.start ? hhmmAt(s) + lightText : c.start_entity ? `waiting for ${c.start_entity} (hard start ${hhmmAt(s)})` : "waiting (" + hhmmAt(s) + ")";
         const holdText = c.hold ? `\nHolds while ${c.hold.label ?? c.hold.entity_id} is ${c.hold.while_state}${c.hold.latest ? ` (until ${c.hold.latest})` : ""}` : "";
         const waitText = c.end_pending ? waitingEndText(c, c.end_latest ? fmtTime(c.end_latest) : null) : "";
         const endText = r.end !== null ? `\nEnds ${r.end < 1440 ? hhmm(r.end) : c.tail ? fmtTime(c.end) + " +1" : fmtTime(c.end) + " the next day"}` : waitText ? "\nE" + waitText.slice(1) : "";
         const hasMusic = (c.music ?? []).length > 0;
         // A clock end that comes before the next start (and on this day) is dragged by the bottom edge.
         const endGrip = !!props.onMoveEnd && ((drag?.end && drag.id === c.chapter_id) || (c.end_kind === "clock" && !c.end_pending && r.end !== null && r.endsFirst && r.end < 1440));
-        const startText0 = drag?.id === c.chapter_id && !drag.end ? hhmmAt(drag.minute) : c.pending_condition ? "~" + hhmmAt(s) : hhmmAt(s);
+        const startText0 = drag?.id === c.chapter_id && !drag.end ? hhmmAt(drag.minute) : c.pending_condition ? "~" + hhmmAt(s) : orSooner(hhmmAt(s), lf !== null);
         const timeText = r.end !== null && r.endsFirst && (r.end < 1440 || c.tail) ? `${startText0}–${hhmm(r.end)}` : startText0;
         // A chapter that waits for its condition may start anywhere from its earliest time to its latest: a hatched band
         // across that stretch, inside the top of the block (to the foot of the day when the latest is the next morning).
         const spanEnd = c.pending_condition && c.latest ? minuteOn(c.latest, d.date, limit) : null;
         return (
-          <div
-            key={c.chapter_id + i}
-            className={cls}
-            style={{ top: `calc(${pct(s)}% + 1px)`, height: lay.h, paddingTop: lay.cover ? `calc(var(--pad-y) + ${lay.cover}px)` : undefined, ...chapterVars(c.color) }}
-            title={`${c.name} — ${startText}${endText}${holdText}${c.note ? "\n" + c.note : ""}`}
-            onClick={() => !justToggled() && props.onChapter?.(c)}
-            onContextMenu={(ev) => ctxFromEvent(ev, c)}
-            {...(props.keyboard
-              ? {
-                  role: "button",
-                  tabIndex: 0,
-                  "aria-label": `${c.name}, ${timeText}`,
-                  onKeyDown: (ev: React.KeyboardEvent) => {
-                    if (ev.target !== ev.currentTarget || (ev.key !== "Enter" && ev.key !== " ")) return;
-                    ev.preventDefault(); // Space would scroll the page
-                    props.onChapter?.(c);
-                  },
-                }
-              : {})}
-          >
-            {spanEnd !== null && spanEnd > s ? <div className="span" style={{ height: (spanEnd - s) * ppm }} title={`Starts between ${hhmmAt(s)} and ${fmtTime(c.latest)}${c.tail ? " +1" : ""}, when its condition comes`} /> : null}
-            {props.onMoveStart && c.kind === "clock" ? (
-              <div
-                className={"grip" + (dragId === c.chapter_id && !drag?.end ? " active" : "")}
-                title="Drag to change the start time"
-                onPointerDown={(ev) => {
-                  ev.preventDefault();
-                  ev.stopPropagation();
-                  setDrag({ id: c.chapter_id, minute: s });
-                }}
-                onClick={(ev) => ev.stopPropagation()}
-              >
-                <span className="pill" />
+          <Fragment key={c.chapter_id + i}>
+          {lf !== null ? <div className="lightspan" style={{ top: `calc(${pct(lf)}% + 1px)`, height: (s - lf) * ppm, ...chapterVars(c.color) }} /> : null}
+            <div
+              className={cls}
+              style={{ top: `calc(${pct(s)}% + 1px)`, height: lay.h, paddingTop: lay.cover ? `calc(var(--pad-y) + ${lay.cover}px)` : undefined, ...chapterVars(c.color) }}
+              title={`${c.name} — ${startText}${endText}${holdText}${c.note ? "\n" + c.note : ""}`}
+              onClick={() => !justToggled() && props.onChapter?.(c)}
+              onContextMenu={(ev) => ctxFromEvent(ev, c)}
+              {...(props.keyboard
+                ? {
+                    role: "button",
+                    tabIndex: 0,
+                    "aria-label": `${c.name}, ${timeText}`,
+                    onKeyDown: (ev: React.KeyboardEvent) => {
+                      if (ev.target !== ev.currentTarget || (ev.key !== "Enter" && ev.key !== " ")) return;
+                      ev.preventDefault(); // Space would scroll the page
+                      props.onChapter?.(c);
+                    },
+                  }
+                : {})}
+            >
+              {spanEnd !== null && spanEnd > s ? <div className="span" style={{ height: (spanEnd - s) * ppm }} title={`Starts between ${hhmmAt(s)} and ${fmtTime(c.latest)}${c.tail ? " +1" : ""}, when its condition comes`} /> : null}
+              {props.onMoveStart && c.kind === "clock" ? (
+                <div
+                  className={"grip" + (dragId === c.chapter_id && !drag?.end ? " active" : "")}
+                  title="Drag to change the start time"
+                  onPointerDown={(ev) => {
+                    ev.preventDefault();
+                    ev.stopPropagation();
+                    setDrag({ id: c.chapter_id, minute: s });
+                  }}
+                  onClick={(ev) => ev.stopPropagation()}
+                >
+                  <span className="pill" />
+                </div>
+              ) : null}
+              <div className="n">
+                <span className="name">{c.name}</span>
+                {held ? <span className="mk" title={`held by ${c.held_by}`}>⏸</span> : null}
+                {hasMusic ? <span className="mk" title="Music on this chapter">♫</span> : null}
+                {size !== "tall" ? <span className="t inline">{timeText}</span> : null}
               </div>
-            ) : null}
-            <div className="n">
-              <span className="name">{c.name}</span>
-              {held ? <span className="mk" title={`held by ${c.held_by}`}>⏸</span> : null}
-              {hasMusic ? <span className="mk" title="Music on this chapter">♫</span> : null}
-              {size !== "tall" ? <span className="t inline">{timeText}</span> : null}
+              {size === "tall" ? (
+                <div className="t">
+                  {timeText}
+                  {v ? <span className="v"> · {v}</span> : null}
+                </div>
+              ) : null}
+              {endGrip ? (
+                <div
+                  className={"grip bottom" + (dragId === c.chapter_id && drag?.end ? " active" : "")}
+                  title={`Drag to change when ${c.name} ends`}
+                  onPointerDown={(ev) => {
+                    ev.preventDefault();
+                    ev.stopPropagation();
+                    const hi = nextIdx >= 0 ? starts[nextIdx] : 1440;
+                    endDrag.current = { lo: Math.min(hi, s + SNAP_MINUTES), hi, orig: r.end ?? e };
+                    setDrag({ id: c.chapter_id, minute: r.end ?? e, end: true });
+                  }}
+                  onClick={(ev) => ev.stopPropagation()}
+                >
+                  <span className="pill" />
+                </div>
+              ) : props.onMoveStart && next && next.kind === "clock" && !r.endsFirst ? (
+                <div
+                  className={"grip bottom" + (dragId === next.chapter_id && !drag?.end ? " active" : "")}
+                  title={`Drag to change when ${next.name} starts`}
+                  onPointerDown={(ev) => {
+                    ev.preventDefault();
+                    ev.stopPropagation();
+                    setDrag({ id: next.chapter_id, minute: starts[nextIdx] });
+                  }}
+                  onClick={(ev) => ev.stopPropagation()}
+                >
+                  <span className="pill" />
+                </div>
+              ) : null}
             </div>
-            {size === "tall" ? (
-              <div className="t">
-                {timeText}
-                {v ? <span className="v"> · {v}</span> : null}
-              </div>
-            ) : null}
-            {endGrip ? (
-              <div
-                className={"grip bottom" + (dragId === c.chapter_id && drag?.end ? " active" : "")}
-                title={`Drag to change when ${c.name} ends`}
-                onPointerDown={(ev) => {
-                  ev.preventDefault();
-                  ev.stopPropagation();
-                  const hi = nextIdx >= 0 ? starts[nextIdx] : 1440;
-                  endDrag.current = { lo: Math.min(hi, s + SNAP_MINUTES), hi, orig: r.end ?? e };
-                  setDrag({ id: c.chapter_id, minute: r.end ?? e, end: true });
-                }}
-                onClick={(ev) => ev.stopPropagation()}
-              >
-                <span className="pill" />
-              </div>
-            ) : props.onMoveStart && next && next.kind === "clock" && !r.endsFirst ? (
-              <div
-                className={"grip bottom" + (dragId === next.chapter_id && !drag?.end ? " active" : "")}
-                title={`Drag to change when ${next.name} starts`}
-                onPointerDown={(ev) => {
-                  ev.preventDefault();
-                  ev.stopPropagation();
-                  setDrag({ id: next.chapter_id, minute: starts[nextIdx] });
-                }}
-                onClick={(ev) => ev.stopPropagation()}
-              >
-                <span className="pill" />
-              </div>
-            ) : null}
-          </div>
+          </Fragment>
         );
       })}
       {chapters.map((c, i) => {

@@ -525,6 +525,8 @@ export interface ResolvedChapter {
   day?: string | null; // the row's own day (ISO date): the date of the template it is on
   tail?: boolean; // its start is marked after midnight: it starts on the day after `day` and still belongs to its night
   end_earliest?: string | null; // ISO: the earliest a waiting end can come, present only where `end_latest` is
+  light_from?: string | null; // ISO: a start by light may begin from then until `start` (the sun time); present only on such a row
+  by?: "light" | null; // the status's rows only: it started by light, so `start` is when it started and `nominal` the sun time
 }
 
 export interface CarryOver {

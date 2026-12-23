@@ -1,6 +1,6 @@
 import { mdiPencilOutline, mdiPower } from "@mdi/js";
 import { byName, fmtFade, useOf } from "../chapterUse";
-import type { Chapter, ChapterDef } from "../types";
+import type { Chapter, ChapterDef, ResolvedChapter } from "../types";
 import { SensorRef } from "./SensorRef";
 import { StartEditor, endsNextMorning } from "./StartEditor";
 import { Field, Icon, Toggle } from "./ui";
@@ -65,9 +65,11 @@ function nightWarnings(c: Chapter, places: Chapter[], next?: NextDay | null): st
  * the on/off switch's words: a template's (the default) or a day's in the Planner. `places` is every chapter of the same
  * template (or day), this one included: a chapter marked "after midnight" that would not run is warned of under "Starts".
  * `nextDay` is for a day's use (the Planner): the day after, which such a chapter is judged against; null while it is not
- * loaded. A template's use leaves it out: the template is the day after too, and `places` stand for it.
+ * loaded. A template's use leaves it out: the template is the day after too, and `places` stand for it. `row` is the
+ * server's drawing of this chapter from what is in the editor now (null or left out while there is none that is current):
+ * a start by light whose "not before" time leaves no window is warned of under "Starts".
  */
-export function PlaceEditor({ chapter: c, chapters, onChange, aside, where = "template", places, nextDay }: { chapter: Chapter; chapters: ChapterDef[]; onChange: (p: Partial<Chapter>) => void; aside?: React.ReactNode; where?: "template" | "day"; places?: Chapter[]; nextDay?: NextDay | null }) {
+export function PlaceEditor({ chapter: c, chapters, onChange, aside, where = "template", places, nextDay, row }: { row?: ResolvedChapter | null; chapter: Chapter; chapters: ChapterDef[]; onChange: (p: Partial<Chapter>) => void; aside?: React.ReactNode; where?: "template" | "day"; places?: Chapter[]; nextDay?: NextDay | null }) {
   const choices = byName(chapters);
   const found = c.ref && choices.some((d) => d.id === c.ref) ? c.ref : null; // the shared chapter used, while it exists
   const pick = (id: string) => {
@@ -91,7 +93,7 @@ export function PlaceEditor({ chapter: c, chapters, onChange, aside, where = "te
         </Field>
       ) : null}
       <Field label="Starts">
-        <StartEditor value={c.start} onChange={(s) => onChange({ start: s })} />
+        <StartEditor value={c.start} row={row} onChange={(s) => onChange({ start: s })} />
         {nightWarnings(c, places ?? [c], nextDay).map((w) => (
           <p key={w} className="help" style={{ color: "var(--warn)" }}>
             {w}

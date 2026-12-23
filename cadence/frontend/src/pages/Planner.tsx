@@ -9,7 +9,7 @@ import { musicSummary } from "../components/MusicRow";
 import { PlaceEditor, type NextDay } from "../components/PlaceEditor";
 import { useSensorGroups } from "../components/SensorRef";
 import { WindowsEditor, defaultStart, movedStart } from "../components/StartEditor";
-import { waitingEndText, type TrackContext } from "../components/Track";
+import { lightFrom, orSooner, waitingEndText, type TrackContext } from "../components/Track";
 import { Btn, Chip, Confirm, Disclosure, doubleTapHandlers, DropMenu, Field, Fold, HourLabel, Icon, IconBtn, Loading, Page, Row, Section, Segmented, Toggle, toast } from "../components/ui";
 import { useUnsavedGuard } from "../components/unsaved";
 import type { DropItem } from "../components/ui";
@@ -497,6 +497,7 @@ export function Planner({ live }: { live: ReturnType<typeof useLive> }) {
           defaultId={defaultId}
           chapters={chapters}
           statusDate={st?.date}
+          statusNow={st?.now}
           nextDay={cache[addDays(openView.date, 1)] ? { first: firstOwnChapter(cache[addDays(openView.date, 1)].chapters) } : null}
           occupiedOnlyToday={!!st?.presence}
           focusChapter={focusChapter}
@@ -673,7 +674,7 @@ function ChapterDetail({ res, fade }: { res: ResolvedChapter | undefined; fade: 
 }
 
 /** Slide-over pane for one day. */
-function DayPane(props: { view: DayView; templates: Template[]; defaultId: string | null; chapters: ChapterDef[] | null; statusDate: string | undefined; nextDay: NextDay | null; occupiedOnlyToday: boolean; focusChapter: string | null; onClose: () => void; onSaved: () => Promise<unknown>; onCopy: () => void }) {
+function DayPane(props: { view: DayView; templates: Template[]; defaultId: string | null; chapters: ChapterDef[] | null; statusDate: string | undefined; statusNow: string | undefined; nextDay: NextDay | null; occupiedOnlyToday: boolean; focusChapter: string | null; onClose: () => void; onSaved: () => Promise<unknown>; onCopy: () => void }) {
   const { view } = props;
   const groups = useSensorGroups();
   const [plan, setPlan] = useState<DayPlan>(view.plan ?? emptyPlan(view.date));
@@ -787,7 +788,7 @@ function DayPane(props: { view: DayView; templates: Template[]; defaultId: strin
       <span className="swatch" style={{ background: c.color ?? "#556" }} />
       <span className={"ft" + (c.enabled ? "" : " opacity-50")}>{c.name}</span>
       <span className="fs">
-        {res?.start ? fmtTime(res.start) : describeStart(c.start, groups)}
+        {res?.start ? orSooner(fmtTime(res.start), lightFrom(res, view.date, minutesOfDay(res.start), props.statusNow && view.date === props.statusDate ? minutesOfDay(props.statusNow) : null) !== null) : describeStart(c.start, groups)}
         {res?.end ? `–${fmtTime(res.end)}` : res?.end_pending ? ` · ${waitingEndText(res, res.end_latest ? fmtTime(res.end_latest) : null)}` : ""}
       </span>
     </>
@@ -967,6 +968,8 @@ function DayPane(props: { view: DayView; templates: Template[]; defaultId: strin
                       {props.chapters ? (
                         <PlaceEditor
                           where="day"
+                          // The day as the server drew it speaks for this use only while its start is what was saved.
+                          row={JSON.stringify(view.plan?.chapters?.find((x) => x.id === c.id)?.start) === JSON.stringify(c.start) ? (res ?? null) : null}
                           places={own}
                           nextDay={props.nextDay}
                           chapter={c}

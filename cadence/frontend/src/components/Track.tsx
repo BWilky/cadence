@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { fmtTime, hhmm, minutesOfDay, snapMinute } from "../api";
 import type { Beneath, CalendarEvent, CarryOver, MusicAction, ResolvedChapter, TimeWindow } from "../types";
 import { chapterVars } from "./ui";
@@ -19,6 +19,21 @@ export function minuteOn(iso: string, date: string, total = 1440): number {
   const apart = Math.round((Date.parse(d + "T00:00:00Z") - Date.parse(date + "T00:00:00Z")) / 86400000);
   return apart === 1 ? Math.min(total, 1440 + minutesOfDay(iso)) : total;
 }
+
+/**
+ * When a start by light may begin, in minutes on the day `date` (as `minuteOn`), while it still may: the row carries
+ * `light_from`, it has not started by light (`by`), and the sun time (`s`, where its block is drawn) has not come yet
+ * (`nowMin`: the minute of the day now, null for a day that is not today). Else null, and `light_from` is not drawn.
+ */
+export function lightFrom(c: ResolvedChapter, date: string, s: number, nowMin: number | null, total = 1440): number | null {
+  if (!c.light_from || c.by === "light") return null;
+  if (nowMin !== null && nowMin >= s) return null;
+  const from = minuteOn(c.light_from, date, total);
+  return from < s ? from : null;
+}
+
+/** A start's time as the pages read it: the sun time and "or sooner" while it may still start by light. */
+export const orSooner = (time: string, sooner: boolean): string => (sooner ? `${time} or sooner` : time);
 
 /**
  * Where a chapter's block stops on the day `date`, in minutes from 00:00 (`total` for anything later: 1440, or more on a
@@ -397,39 +412,43 @@ export function Track(props: {
         const held = !!c.held_by;
         const cls = ["block", c.chapter_id === props.currentId ? "current" : "", c.pending_condition ? "cond" : "", held ? "held" : "", past ? "dim" : "", c.source === "day" ? "dayonly" : "", c.hold ? "holder" : ""].join(" ");
         const fadeW = c.fade_minutes > 0 ? Math.min(100, (c.fade_minutes / Math.max(1, e - s)) * 100) : 0;
-        const startText = held ? `waiting — held by ${c.held_by}` : c.start ? hhmm(s) : c.start_entity ? `waiting for ${c.start_entity} (hard start ${hhmm(s)})` : "waiting (" + hhmm(s) + ")";
+        const lf = lightFrom(c, props.date, s, nowMin);
+        const lightText = lf !== null ? ` or sooner (may start from ${hhmm(lf)} by light)` : c.by === "light" ? ` (started by light; the sun time was ${fmtTime(c.nominal)})` : "";
+        const startText = held ? `waiting — held by ${c.held_by}` : c.start ? hhmm(s) + lightText : c.start_entity ? `waiting for ${c.start_entity} (hard start ${hhmm(s)})` : "waiting (" + hhmm(s) + ")";
         const holdText = c.hold ? `\nHolds while ${c.hold.label ?? c.hold.entity_id} is ${c.hold.while_state}${c.hold.latest ? ` (until ${c.hold.latest})` : ""}` : "";
         const wait = c.end_pending ? waitingEndText(c, c.end_latest ? fmtTime(c.end_latest) : null) : "";
         const endText = c.end ? `\nEnds ${fmtTime(c.end)}` : wait ? "\nE" + wait.slice(1) : "";
         return (
-          <div
-            key={c.chapter_id + i}
-            className={cls}
-            style={{ left: pct(s) + "%", width: Math.max(0.6, pct(e - s)) + "%", ...chapterVars(c.color) }}
-            title={`${c.name} — ${startText}${endText}${holdText}${c.source === "day" ? "\n(this day only)" : ""}${c.note ? "\n" + c.note : ""}`}
-            onClick={() => props.onChapter?.(c)}
-            onContextMenu={(e) => ctxFromEvent(e, c)}
-          >
-            {props.onMoveStart && c.kind === "clock" ? (
-              <div
-                className="grip"
-                title="Drag to change the start time"
-                onPointerDown={(e) => {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  setDrag({ id: c.chapter_id, minute: s });
-                }}
-                onClick={(e) => e.stopPropagation()}
-              />
-            ) : null}
-            {fadeW > 0 ? <div className="fade" style={{ width: fadeW + "%" }} /> : null}
-            {c.hold ? <div className="holdmark" /> : null}
-            {waits ? <div className="endmark" /> : null}
-            {c.source === "day" ? <span className="mr-1 opacity-70">◆</span> : null}
-            {held ? <span className="mr-1 opacity-70">⏸</span> : null}
-            {c.name}
-            {drag?.id === c.chapter_id ? <span className="v">{hhmm(drag.minute)}</span> : v ? <span className="v">{v}</span> : null}
-          </div>
+          <Fragment key={c.chapter_id + i}>
+          {lf !== null ? <div className="lightspan" style={{ left: pct(lf) + "%", width: pct(s - lf) + "%", ...chapterVars(c.color) }} /> : null}
+            <div
+              className={cls}
+              style={{ left: pct(s) + "%", width: Math.max(0.6, pct(e - s)) + "%", ...chapterVars(c.color) }}
+              title={`${c.name} — ${startText}${endText}${holdText}${c.source === "day" ? "\n(this day only)" : ""}${c.note ? "\n" + c.note : ""}`}
+              onClick={() => props.onChapter?.(c)}
+              onContextMenu={(e) => ctxFromEvent(e, c)}
+            >
+              {props.onMoveStart && c.kind === "clock" ? (
+                <div
+                  className="grip"
+                  title="Drag to change the start time"
+                  onPointerDown={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setDrag({ id: c.chapter_id, minute: s });
+                  }}
+                  onClick={(e) => e.stopPropagation()}
+                />
+              ) : null}
+              {fadeW > 0 ? <div className="fade" style={{ width: fadeW + "%" }} /> : null}
+              {c.hold ? <div className="holdmark" /> : null}
+              {waits ? <div className="endmark" /> : null}
+              {c.source === "day" ? <span className="mr-1 opacity-70">◆</span> : null}
+              {held ? <span className="mr-1 opacity-70">⏸</span> : null}
+              {c.name}
+              {drag?.id === c.chapter_id ? <span className="v">{hhmm(drag.minute)}</span> : v ? <span className="v">{v}</span> : null}
+            </div>
+          </Fragment>
         );
       })}
       {env ? (

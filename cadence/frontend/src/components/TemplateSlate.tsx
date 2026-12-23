@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, describeStart, fmtTime, minutesOfDay, todayISO } from "../api";
 import { withPlaces } from "../chapterUse";
-import type { Beneath, DayView, ResolvedChapter, SensorGroup, Template } from "../types";
+import type { Beneath, Chapter, DayView, ResolvedChapter, SensorGroup, Template } from "../types";
 import { DayColumn, firstOwnStart, nightExtra, nightStopsAt, startMinute } from "./DayColumn";
-import type { TrackContext } from "./Track";
+import { orSooner, type TrackContext } from "./Track";
 import { Chip, HourLabel, Loading, Section } from "./ui";
 
 const HOUR_H = 40; // px per hour: the whole day is 960 px and scrolls with the page
@@ -24,8 +24,10 @@ interface Preview {
  * chapters switched off in it listed underneath, and a quiet line while the drawing cannot be refreshed. It only draws
  * and reports: a press on a chapter (`onPick`, with the use's id), a dragged start (`onMove`, minutes of the day), a
  * dragged clock end (`onMoveEnd`) and a right-click (`onContext`). The template's default is drawn beneath the day.
+ * Each drawing that arrives is reported (`onDrawn`) with the chapters it was drawn from, so the editor can tell which of
+ * its rows still answer what is being edited.
  */
-export function TemplateSlate(props: { template: Template; picked: string | null; groups: SensorGroup[]; onPick: (id: string) => void; onMove: (id: string, minute: number) => void; onMoveEnd: (id: string, minute: number) => void; onContext: (ctx: TrackContext) => void }) {
+export function TemplateSlate(props: { template: Template; picked: string | null; groups: SensorGroup[]; onPick: (id: string) => void; onMove: (id: string, minute: number) => void; onMoveEnd: (id: string, minute: number) => void; onContext: (ctx: TrackContext) => void; onDrawn?: (rows: ResolvedChapter[], from: Chapter[]) => void }) {
   const t = props.template;
   const [preview, setPreview] = useState<Preview | null>(null);
   const [failed, setFailed] = useState(false);
@@ -41,6 +43,7 @@ export function TemplateSlate(props: { template: Template; picked: string | null
           if (n !== asked.current) return;
           setPreview(p);
           setFailed(false);
+          props.onDrawn?.(p.chapters, t.chapters);
         },
         (e) => {
           if (n !== asked.current) return;
@@ -74,7 +77,7 @@ export function TemplateSlate(props: { template: Template; picked: string | null
     const c = t.chapters.find((x) => x.id === id)!;
     if (c.start.kind === "clock") return c.start.time ?? "";
     const r = preview?.chapters.find((x) => x.chapter_id === id);
-    return r ? (r.pending_condition ? "~" : "") + fmtTime(r.start ?? r.nominal) : describeStart(c.start, props.groups);
+    return r ? (r.pending_condition ? "~" : "") + orSooner(fmtTime(r.start ?? r.nominal), !!r.light_from) : describeStart(c.start, props.groups);
   };
 
   return (
