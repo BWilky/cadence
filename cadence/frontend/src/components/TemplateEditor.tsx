@@ -1,12 +1,12 @@
 import { mdiContentCopy, mdiPlus, mdiStarOutline, mdiTrashCanOutline } from "@mdi/js";
 import { useEffect, useRef, useState } from "react";
-import { api, hhmm } from "../api";
+import { api, hhmm, hhmmAt } from "../api";
 import { blankChapter, byName, chapterUses, freshId, useOf, withPlaces } from "../chapterUse";
 import type { CadenceScene, Chapter, ChapterDef, Settings, Template } from "../types";
 import { ContextMenu, type MenuItem, type MenuState } from "./ContextMenu";
 import { PlaceEditor } from "./PlaceEditor";
 import { PresenceEditor, presenceProblem } from "./Presence";
-import { defaultStart } from "./StartEditor";
+import { defaultStart, movedStart } from "./StartEditor";
 import { TemplateSlate } from "./TemplateSlate";
 import type { TrackContext } from "./Track";
 import { useUnsavedGuard } from "./unsaved";
@@ -14,7 +14,7 @@ import { Btn, Chip, COLORS, ColorPicker, Confirm, Dialog, DropMenu, Field, Icon,
 import type { DropItem } from "./ui";
 
 const NARROW = "(max-width: 900px)"; // the panel sits below the slate, out of sight
-const ADD_AT = "12:00"; // the start a chapter added from the button gets
+const ADD_AT = 12 * 60; // the start (minutes of the day) a chapter added from the button gets
 
 /**
  * A template's page: its name, description and colour, "Run only when occupied", then the day as a slate with the
@@ -25,7 +25,7 @@ export function TemplateEditor(props: { template: Template; templates: Template[
   const [t, setT] = useState<Template>(props.template);
   const [picked, setPicked] = useState<string | null>(null); // a use's id
   const [menu, setMenu] = useState<MenuState | null>(null); // the right-click menu
-  const [naming, setNaming] = useState<string | null>(null); // "New chapter…" is asking for a name; the start it gets
+  const [naming, setNaming] = useState<number | null>(null); // "New chapter…" is asking for a name; the start (minutes) it gets
   const panelRef = useRef<HTMLDivElement>(null);
   const dirty = JSON.stringify(t) !== JSON.stringify(props.template);
   const [saving, setSaving] = useState(false);
@@ -91,8 +91,9 @@ export function TemplateEditor(props: { template: Template; templates: Template[
   // Every change to the chapters goes through the latest draft: "New chapter…" adds its use after a request.
   const setChapter = (id: string, patch: Partial<Chapter>) => setT((cur) => ({ ...cur, chapters: cur.chapters.map((c) => (c.id === id ? { ...c, ...patch } : c)) }));
   // Only a clock start is dragged; the drawing can be a moment behind the draft, so the draft's start is checked again.
+  // A drag keeps a start's mark after midnight and changes only the time; taken to noon or later it clears the mark.
   const moveStart = (id: string, minute: number) =>
-    setT((cur) => ({ ...cur, chapters: cur.chapters.map((c) => (c.id === id && c.start.kind === "clock" ? { ...c, start: { ...c.start, time: hhmm(minute) } } : c)) }));
+    setT((cur) => ({ ...cur, chapters: cur.chapters.map((c) => (c.id === id && c.start.kind === "clock" ? { ...c, start: movedStart(c.start, minute) } : c)) }));
   // Only a clock end is dragged, and only one there is: a drag never gives a chapter an end it does not have.
   const moveEnd = (id: string, minute: number) =>
     setT((cur) => ({ ...cur, chapters: cur.chapters.map((c) => (c.id === id && c.end?.kind === "clock" ? { ...c, end: { ...c.end, time: hhmm(minute) } } : c)) }));
@@ -110,12 +111,12 @@ export function TemplateEditor(props: { template: Template; templates: Template[
   // The id is chosen against the chapters as they are when the update applies ("New chapter…" adds after a request);
   // `from` makes it the same however often React runs the update. The effect below picks it once it is drawn.
   const added = useRef<string | null>(null);
-  const addPlace = (def: ChapterDef, at: string) => {
+  const addPlace = (def: ChapterDef, at: number) => {
     const from = Date.now();
     setT((cur) => {
       const id = freshId(cur.chapters, from);
       added.current = id;
-      return { ...cur, chapters: [...cur.chapters, { ...useOf(def), id, enabled: true, start: { ...defaultStart("clock"), time: at } }] };
+      return { ...cur, chapters: [...cur.chapters, { ...useOf(def), id, enabled: true, start: movedStart(defaultStart("clock"), at) }] };
     });
   };
   useEffect(() => {
@@ -126,7 +127,7 @@ export function TemplateEditor(props: { template: Template; templates: Template[
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [t.chapters]);
   // "New chapter…": a shared chapter made and saved at once (as on the Chapters page), then used here.
-  const createChapter = async (name: string, at: string) => {
+  const createChapter = async (name: string, at: number) => {
     // The list here may be stale and a PUT overwrites: choose the id against what is stored now.
     const current = await api.get<ChapterDef[]>("api/chapters");
     const id = freshId(current);
@@ -141,9 +142,9 @@ export function TemplateEditor(props: { template: Template; templates: Template[
     { label: "New chapter…", icon: mdiPlus, onClick: () => setNaming(ADD_AT) },
   ];
   const openMenu = (ctx: TrackContext) => {
-    const at = hhmm(ctx.minute);
+    const at = ctx.minute; // minute 1440 and later is after midnight: the chapter added there is marked
     const items: MenuItem[] = [
-      { label: `Add a chapter at ${at}`, title: true },
+      { label: `Add a chapter at ${hhmmAt(at)}`, title: true },
       ...byName(chapters ?? []).map((d) => ({ label: d.name, onClick: () => addPlace(d, at) })),
       ...(chapters?.length ? [{ divider: true, label: "" }] : []),
       { label: "New chapter…", onClick: () => setNaming(at) },
@@ -218,7 +219,7 @@ export function TemplateEditor(props: { template: Template; templates: Template[
                 </span>
               }
             >
-              {chapters ? <PlaceEditor key={place.id} chapter={place} chapters={chapters} onChange={(p) => setChapter(place.id, p)} aside={usedIn(place)} /> : <Loading />}
+              {chapters ? <PlaceEditor key={place.id} chapter={place} chapters={chapters} places={t.chapters} onChange={(p) => setChapter(place.id, p)} aside={usedIn(place)} /> : <Loading />}
               <div className="flex justify-end">
                 <Confirm text="Remove it from this template?" icon={mdiTrashCanOutline} sm onYes={() => removePlace(place.id)}>
                   Remove from template
@@ -233,7 +234,7 @@ export function TemplateEditor(props: { template: Template; templates: Template[
         </div>
       </div>
       <ContextMenu menu={menu} onClose={() => setMenu(null)} />
-      {naming !== null ? <NewChapterDialog at={naming} onClose={() => setNaming(null)} onCreate={(name) => createChapter(name, naming)} /> : null}
+      {naming !== null ? <NewChapterDialog at={hhmmAt(naming)} onClose={() => setNaming(null)} onCreate={(name) => createChapter(name, naming)} /> : null}
 
       <div className="savebar">
         <Btn variant="primary" disabled={!dirty || saving} onClick={save}>

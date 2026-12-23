@@ -19,6 +19,28 @@ function endHelp(c: Chapter): string {
   return `${help} ${late.join(" and ")} ${late.length > 1 ? "are" : "is"} at or before the start: the next morning.`;
 }
 
+/** When a start is a time of day the page can read: a clock time, or a waiting start's earliest; a sun start's is not known here. */
+function startTime(c: Chapter): string | null {
+  const s = c.start;
+  return (s.kind === "clock" ? s.time : s.kind === "sun" ? null : s.earliest) || null;
+}
+
+/**
+ * What is wrong with a chapter marked "after midnight" among the places of its template (or day): it starts at or after the
+ * earliest own start (one that is on and not after midnight) of the same list, so it would never run; or the list has no
+ * own chapter at all, and a chapter with no end would not be carried into the night.
+ */
+function nightWarnings(c: Chapter, places: Chapter[]): string[] {
+  if (!c.start.after_midnight || !c.enabled) return [];
+  const own = places.filter((p) => p.enabled && !p.start.after_midnight && p.id !== c.id);
+  const out: string[] = [];
+  const mine = startTime(c);
+  const first = own.flatMap((p) => (startTime(p) ? [{ name: p.name, at: startTime(p)! }] : [])).sort((a, b) => a.at.localeCompare(b.at))[0];
+  if (mine && first && mine >= first.at) out.push(`This starts after the next day's first chapter (${first.name}, ${first.at}), so it would never run.`);
+  if (!own.length && !c.end) out.push("This has no end, and the day has no chapter of its own to stop it, so it would not be carried into the night.");
+  return out;
+}
+
 /**
  * What a template's use of a chapter holds of its own: which chapter, how it starts and ends, its hold and whether it is on.
  * The chapter's looks, fade and music are the shared chapter's and are changed on its own page ("Edit chapter").
@@ -26,9 +48,10 @@ function endHelp(c: Chapter): string {
  * chapter is gone shows "(missing chapter)" in the choice, so another can be picked, and no link.
  * `chapters` must be the loaded list: before it loads every chapter would read as missing. `aside` follows the link
  * on its line (the template editor says there how many templates use the chapter). `where` says whose use it is, for
- * the on/off switch's words: a template's (the default) or a day's in the Planner.
+ * the on/off switch's words: a template's (the default) or a day's in the Planner. `places` is every chapter of the same
+ * template (or day), this one included: a chapter marked "after midnight" that would not run is warned of under "Starts".
  */
-export function PlaceEditor({ chapter: c, chapters, onChange, aside, where = "template" }: { chapter: Chapter; chapters: ChapterDef[]; onChange: (p: Partial<Chapter>) => void; aside?: React.ReactNode; where?: "template" | "day" }) {
+export function PlaceEditor({ chapter: c, chapters, onChange, aside, where = "template", places }: { chapter: Chapter; chapters: ChapterDef[]; onChange: (p: Partial<Chapter>) => void; aside?: React.ReactNode; where?: "template" | "day"; places?: Chapter[] }) {
   const choices = byName(chapters);
   const found = c.ref && choices.some((d) => d.id === c.ref) ? c.ref : null; // the shared chapter used, while it exists
   const pick = (id: string) => {
@@ -53,6 +76,11 @@ export function PlaceEditor({ chapter: c, chapters, onChange, aside, where = "te
       ) : null}
       <Field label="Starts">
         <StartEditor value={c.start} onChange={(s) => onChange({ start: s })} />
+        {nightWarnings(c, places ?? [c]).map((w) => (
+          <p key={w} className="help" style={{ color: "var(--warn)" }}>
+            {w}
+          </p>
+        ))}
       </Field>
       <Field label="Ends" help={endHelp(c)}>
         <StartEditor end value={c.end ?? null} onChange={(e) => onChange({ end: e })} />

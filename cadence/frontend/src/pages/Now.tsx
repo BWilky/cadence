@@ -25,7 +25,7 @@ import {
   mdiWhiteBalanceSunny,
 } from "@mdi/js";
 import { useState } from "react";
-import { api, awayApi, fmtTime, type useLive } from "../api";
+import { api, awayApi, fmtTime, hhmmAt, minutesOfDay, type useLive } from "../api";
 import { AWAY_ICON, awayText } from "../components/Away";
 import { presenceText } from "../components/Presence";
 import { Track } from "../components/Track";
@@ -205,6 +205,10 @@ export function Now({ live }: { live: Live }) {
 
           <Section icon={mdiCalendarToday} title="Today" count={st.date} actions={<span className="count">Click a chapter to jump to it</span>}>
             <Track chapters={st.timeline} date={st.date} now={st.now} sunrise={st.sun.sunrise} sunset={st.sun.sunset} currentId={st.chapter?.id} variantOf={variantOf} onChapter={setPick} carryOver={st.carry_over} beneath={st.beneath} />
+            {st.after_midnight?.length ? (
+              // Today's own chapters that start after midnight are not on the track before midnight has come: one quiet line says so.
+              <p className="help">After midnight: {st.after_midnight.map((c) => `${c.name} · ${hhmmAt(1440 + minutesOfDay(c.start ?? c.nominal))}`).join(", ")}</p>
+            ) : null}
             {pick ? (
               <div className="sub">
                 <div className="row">

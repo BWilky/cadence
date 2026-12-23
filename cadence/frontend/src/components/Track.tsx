@@ -10,17 +10,28 @@ export interface TrackContext {
   y: number;
 }
 
+/** `iso` as minutes from the start of the day `date`: the next calendar day counts on from 1440, but never past `total`
+ * (a day with nothing after midnight has a `total` of 1440, so anything later is its foot); an earlier day is 0. */
+export function minuteOn(iso: string, date: string, total = 1440): number {
+  const d = iso.slice(0, 10);
+  if (d === date) return minutesOfDay(iso);
+  if (d < date) return 0;
+  const apart = Math.round((Date.parse(d + "T00:00:00Z") - Date.parse(date + "T00:00:00Z")) / 86400000);
+  return apart === 1 ? Math.min(total, 1440 + minutesOfDay(iso)) : total;
+}
+
 /**
- * Where a chapter's block stops on the day `date`, in minutes from 00:00 (1440 for anything later), when it starts at
- * `s` and the next chapter drawn starts at `next` (1440 when none does). The times come from the server's row; nothing
- * here works out a sun time or which day an end falls on.
+ * Where a chapter's block stops on the day `date`, in minutes from 00:00 (`total` for anything later: 1440, or more on a
+ * day with a night after midnight), when it starts at `s` and the next chapter drawn starts at `next` (`total` when none
+ * does). The times come from the server's row; nothing here works out a sun time or which day an end falls on.
  * - No end: the block runs to the next start, as always.
  * - A fixed end, or a waiting end that has come (`end`): the block stops at whichever comes first.
- * - A waiting end not come yet (`end_pending`): the block runs to its earliest (`earliest`, "HH:MM" as the chapter has it;
- *   from its start when empty; the next morning when not after the start, so beyond this day: the one rule worked out
- *   here, because the row carries no earliest), and `tail` is the stretch
- *   it may still be going, to its latest or the next start. With `earliest` unknown (undefined) there is no tail: the
- *   block runs to its latest or the next start and `waits` says it may stop sooner.
+ * - A waiting end not come yet (`end_pending`): with `earliest` given (what the caller knows of the chapter's own earliest:
+ *   "HH:MM", or null for none, so from its start; undefined: not known here) the block runs to the end's earliest, which
+ *   the row carries as `end_earliest` (the server has already put one at or before the start on the next morning), and
+ *   `tail` is the stretch it may still be going, to its latest or the next start. Where the row has no `end_earliest` (the
+ *   end has no hard latest) the chapter's own earliest is used as a time on the chapter's own date. With `earliest`
+ *   undefined there is no tail: the block runs to its latest or the next start and `waits` says it may stop sooner.
  * `endsFirst`: the block stops before the next start (the end comes first), so its bottom is not the next start's.
  */
 export interface Reach {
@@ -29,41 +40,41 @@ export interface Reach {
   end: number | null; // a fixed end (or one that has come), when there is one
   endsFirst: boolean;
   waits: boolean;
-  stop: number; // by when the end has come at the latest, so no hold keeps the chapter past it (1440: not this day)
+  stop: number; // by when the end has come at the latest, so no hold keeps the chapter past it (`total`: not this day)
 }
-export function reachOf(c: ResolvedChapter, date: string, s: number, next: number, earliest?: string | null): Reach {
-  const on = (iso: string) => (iso.slice(0, 10) === date ? minutesOfDay(iso) : iso.slice(0, 10) > date ? 1440 : 0);
+export function reachOf(c: ResolvedChapter, date: string, s: number, next: number, earliest?: string | null, total = 1440): Reach {
+  const on = (iso: string) => minuteOn(iso, date, total);
   if (c.end) {
     const end = on(c.end);
     return { bottom: Math.min(next, end), tail: null, end, endsFirst: end < next, waits: false, stop: end };
   }
-  if (!c.end_pending) return { bottom: next, tail: null, end: null, endsFirst: false, waits: false, stop: 1440 };
-  const stop = c.end_latest ? on(c.end_latest) : 1440;
+  if (!c.end_pending) return { bottom: next, tail: null, end: null, endsFirst: false, waits: false, stop: total };
+  const stop = c.end_latest ? on(c.end_latest) : total;
   const latest = Math.min(next, stop);
   if (earliest === undefined) return { bottom: latest, tail: null, end: null, endsFirst: latest < next, waits: true, stop };
   const m = earliest ? /^(\d{1,2}):(\d{2})/.exec(earliest) : null;
-  const at = m ? Number(m[1]) * 60 + Number(m[2]) : s;
-  // Not after the chapter's nominal start: the next morning, as the server reads it; never before the real start.
-  const from = !m ? s : at <= on(c.nominal) ? 1440 : Math.max(at, s);
+  const own = (m ? Number(m[1]) * 60 + Number(m[2]) : 0) + (s >= 1440 ? 1440 : 0); // the chapter's own earliest, on its own date
+  const from = c.end_earliest ? Math.max(on(c.end_earliest), s) : !m ? s : Math.max(own, s);
   if (from >= next) return { bottom: next, tail: null, end: null, endsFirst: false, waits: true, stop };
   return { bottom: from, tail: latest > from ? { from, to: latest } : null, end: null, endsFirst: true, waits: true, stop };
 }
 
-/** The first stretch from `from` to 24:00 that none of `covered` (minutes, [start, end]) covers and is at least `min`
- * minutes long, or null: where the default beneath the day is named, once. */
-export function firstGap(covered: [number, number][], min: number, from = 0): { from: number; to: number } | null {
+/** The first stretch from `from` to `to` (24:00 unless a night after midnight goes on below it) that none of `covered`
+ * (minutes, [start, end]) covers and is at least `min` minutes long, or null: where the default beneath the day is named, once. */
+export function firstGap(covered: [number, number][], min: number, from = 0, to = 1440): { from: number; to: number } | null {
   let at = from;
   for (const [a, b] of [...covered].sort((x, y) => x[0] - y[0])) {
     if (a - at >= min) return { from: at, to: a };
     at = Math.max(at, b);
   }
-  return 1440 - at >= min ? { from: at, to: 1440 } : null;
+  return to - at >= min ? { from: at, to } : null;
 }
 
-/** The stretch around `at` that none of `covered` covers, from `from` at the earliest: where the default runs now. */
-export function stretchAround(covered: [number, number][], at: number, from = 0): { from: number; to: number } {
+/** The stretch around `at` that none of `covered` covers, from `from` at the earliest and to `to` at the latest: where
+ * the default runs now. */
+export function stretchAround(covered: [number, number][], at: number, from = 0, to = 1440): { from: number; to: number } {
   let a = from;
-  let b = 1440;
+  let b = to;
   for (const [s, e] of covered) {
     if (e <= at) a = Math.max(a, e);
     if (s > at) b = Math.min(b, s);
@@ -361,13 +372,15 @@ export function Track(props: {
         );
       })()}
       {(() => {
-        // Yesterday's last chapter runs on until this day's first chapter starts.
+        // Yesterday's last chapter runs on until this day's first chapter starts: from 00:00, or from `since` when it began
+        // after midnight (a chapter of last night that starts after midnight, or the default that took over then).
         const co = props.carryOver;
         if (!co || carryEnd === null) return null;
         const end = carryEnd;
-        if (end <= 0) return null;
+        const from = co.since && co.since.slice(0, 10) === props.date ? minutesOfDay(co.since) : 0;
+        if (end <= from) return null;
         return (
-          <div className={"block ghost " + (co.chapter_id === props.currentId ? "current" : "")} style={{ left: 0, width: pct(end) + "%", ...chapterVars(co.color) }} title={`${co.name} — carried over from the previous day`}>
+          <div className={"block ghost " + (co.chapter_id === props.currentId ? "current" : "")} style={{ left: pct(from) + "%", width: pct(end - from) + "%", ...chapterVars(co.color) }} title={`${co.name} — carried over from the previous day`}>
             ← {co.name}
           </div>
         );

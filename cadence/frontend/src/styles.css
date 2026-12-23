@@ -2326,6 +2326,27 @@ label.row.toggle-row {
 .daycol .hline.q {
   border-top-color: rgba(var(--rgb-text), 0.022); /* quarter hours */
 }
+/* the rule at 24:00 of a day with a night after midnight; the chapters that start after midnight are drawn below it */
+.daycol .midnight {
+  position: absolute;
+  left: 0;
+  right: 0;
+  border-top: 1px dashed rgba(var(--rgb-text), 0.3);
+  pointer-events: none;
+  z-index: 3; /* over the blocks that cross it, so the word is never hidden */
+}
+.daycol .midnight span {
+  position: absolute;
+  right: 6px;
+  top: 2px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--text-2);
+  background: var(--bg);
+  padding: 0 4px;
+  border-radius: 4px;
+}
 .daycol .night {
   position: absolute;
   left: 0;
@@ -2736,6 +2757,11 @@ label.row.toggle-row {
   color: var(--text-2);
   opacity: 0.8;
   font-variant-numeric: tabular-nums;
+}
+.hour-label .plus1 {
+  margin-left: 2px;
+  font-size: 8px;
+  vertical-align: 1px;
 }
 .legend {
   display: flex;

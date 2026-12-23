@@ -1,8 +1,8 @@
 import { mdiClose, mdiPlus } from "@mdi/js";
-import { SNAP_MINUTES, snapHHMM } from "../api";
+import { SNAP_MINUTES, hhmm, snapHHMM } from "../api";
 import type { ChapterStart, StartKind, TimeWindow } from "../types";
 import { SensorRef } from "./SensorRef";
-import { Btn, IconBtn, NumberInput } from "./ui";
+import { Btn, IconBtn, NumberInput, Toggle } from "./ui";
 
 export function defaultStart(kind: StartKind): ChapterStart {
   if (kind === "clock") return { kind, time: "08:00", direction: "setting", offset_minutes: 0, after_midnight: false };
@@ -14,6 +14,34 @@ export function defaultStart(kind: StartKind): ChapterStart {
 /** A new end of the kind picked: as a new start, but a clock end comes at 22:00. */
 export function defaultEnd(kind: StartKind): ChapterStart {
   return kind === "clock" ? { ...defaultStart(kind), time: "22:00" } : defaultStart(kind);
+}
+
+const before = (t: string | null | undefined, to: string) => !!t && t < to;
+
+/** Whether a start may be marked "after midnight" (the server refuses a mark on any other): a clock time from 00:00 to
+ * 11:59; a sun start that rises (a sunrise, a civil dawn, a sun angle while rising); a start that waits (motion, asleep, a
+ * sensor) whose earliest and latest are both set, both before 12:00, the latest after the earliest. */
+export function mayAfterMidnight(s: ChapterStart): boolean {
+  if (s.kind === "clock") return before(s.time, "12:00");
+  if (s.kind === "sun") return s.sun_event === "sunrise" || s.sun_event === "dawn" || (s.sun_event === "elevation" && s.direction === "rising");
+  return before(s.earliest, "12:00") && before(s.latest, "12:00") && !!s.earliest && !!s.latest && s.latest > s.earliest;
+}
+
+/** A start with the mark cleared when it may not carry one (a kind or time was changed): what is saved never asks the
+ * server for a mark it refuses. A start that is not marked is returned as it is. */
+export function settled(s: ChapterStart): ChapterStart {
+  // A clock time being typed in (empty for the moment) keeps its mark until there is a time to judge.
+  if (s.kind === "clock" && !s.time) return s;
+  return s.after_midnight && !mayAfterMidnight(s) ? { ...s, after_midnight: false } : s;
+}
+
+/** A clock start moved to `minute` of its day's column (24:00 and later are the next calendar day, as a chapter after
+ * midnight is drawn). A start dropped below midnight, or already marked and kept before noon, is after midnight; a marked
+ * one taken to noon or later is not (the mark is cleared in the same change). Only the time and the mark change. */
+export function movedStart(start: ChapterStart, minute: number): ChapterStart {
+  const time = hhmm(minute);
+  const night = minute >= 1440 || !!start.after_midnight;
+  return { ...start, time, after_midnight: night && time < "12:00" };
 }
 
 /** The times of an end that are at or before its chapter's start and so fall the next morning, as the server reads
@@ -66,7 +94,8 @@ export function StartEditor(props: StartProps | EndProps) {
     </select>
   );
   if (!value) return <div className="inline-text">{kinds}</div>;
-  const set = (patch: Partial<ChapterStart>) => emit({ ...value, ...patch });
+  // A start that no longer allows the mark (its kind, time or sun event was changed) loses it in the same change.
+  const set = (patch: Partial<ChapterStart>) => emit(isEnd ? { ...value, ...patch } : settled({ ...value, ...patch }));
   return (
     <div className="flex flex-col gap-2">
       <div className="inline-text">
@@ -124,6 +153,14 @@ export function StartEditor(props: StartProps | EndProps) {
           <input type="time" className={TIME} value={value.earliest ?? ""} onChange={(e) => set({ earliest: e.target.value || null })} title="The sensor can only start it after this time" />
           <span>if the {WAITS[value.kind]} triggers.</span>
         </div>
+      ) : null}
+      {!isEnd && mayAfterMidnight(value) ? (
+        <Toggle
+          checked={!!value.after_midnight}
+          onChange={(v) => set({ after_midnight: v })}
+          label="After midnight, as the end of this day's night"
+          help="The chapter starts on the next calendar day and still belongs to this day: it runs until the next day's first chapter starts."
+        />
       ) : null}
     </div>
   );

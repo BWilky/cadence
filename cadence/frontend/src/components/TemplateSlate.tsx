@@ -2,9 +2,9 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { api, describeStart, fmtTime, minutesOfDay, todayISO } from "../api";
 import { withPlaces } from "../chapterUse";
 import type { Beneath, DayView, ResolvedChapter, SensorGroup, Template } from "../types";
-import { DayColumn } from "./DayColumn";
+import { DayColumn, firstOwnStart, nightExtra, nightStopsAt, startMinute } from "./DayColumn";
 import type { TrackContext } from "./Track";
-import { Chip, Loading, Section } from "./ui";
+import { Chip, HourLabel, Loading, Section } from "./ui";
 
 const HOUR_H = 40; // px per hour: the whole day is 960 px and scrolls with the page
 const GUTTER = 48; // px, hour labels, as in the Planner
@@ -63,6 +63,10 @@ export function TemplateSlate(props: { template: Template; picked: string | null
   const shown = preview ?? (failed ? blank : null);
   // One view per answer: DayColumn holds a dropped chapter where it was let go until a new view arrives.
   const view = useMemo<DayView | null>(() => (shown ? dayOf(shown) : null), [shown]);
+  // The template runs every day, so the day after has the template's own first chapter too: where the night stops. The
+  // slate is as tall as the night needs (a template with nothing after midnight: the day, as before).
+  const nextFirst = view ? firstOwnStart(view.chapters) : null;
+  const total = 1440 + (view ? nightExtra(view.chapters, view.date, nextFirst) : 0);
 
   const off = t.chapters.filter((c) => !c.enabled);
   // A use switched off is still laid out by the server: its time there; a clock start as typed, before that arrives.
@@ -78,12 +82,10 @@ export function TemplateSlate(props: { template: Template; picked: string | null
       {!view ? (
         <Loading />
       ) : (
-        <div className="slate" style={{ gridTemplateColumns: `${GUTTER}px minmax(0, 1fr)`, height: HOUR_H * 24 }}>
+        <div className="slate" style={{ gridTemplateColumns: `${GUTTER}px minmax(0, 1fr)`, height: (HOUR_H * total) / 60 }}>
           <div className="gutter">
-            {Array.from({ length: 25 }, (_, h) => (
-              <div key={h} className="hour-label" style={{ top: h * HOUR_H }}>
-                {String(h).padStart(2, "0")}:00
-              </div>
+            {Array.from({ length: total / 60 + 1 }, (_, h) => (
+              <HourLabel key={h} hour={h} top={h * HOUR_H} />
             ))}
           </div>
           <DayColumn
@@ -96,6 +98,8 @@ export function TemplateSlate(props: { template: Template; picked: string | null
             endEarliest={(c) => t.chapters.find((x) => x.id === c.chapter_id)?.end?.earliest ?? null}
             emptyText={preview ? "No chapters yet" : undefined}
             hourH={HOUR_H}
+            nextFirst={nextFirst}
+            nightUntil={nightStopsAt(view.chapters, view.date, view.chapters)}
             keyboard
           />
         </div>
@@ -116,9 +120,11 @@ export function TemplateSlate(props: { template: Template; picked: string | null
 }
 
 /** The preview as a day the column draws: no auto mode, no events, no plan; before the first chapter, what carries
- * over from the day before (this template's last chapter, as if it ran yesterday too); the default beneath. */
+ * over from the day before (this template's last chapter, as if it ran yesterday too); the default beneath. A chapter
+ * after midnight is never drawn as carried over: it is drawn below midnight, at the end of its own day. */
 function dayOf(p: Preview): DayView {
-  const on = p.chapters.find((c) => c.enabled); // they arrive in order of start
+  const own = p.chapters.filter((c) => c.enabled && !c.tail); // they arrive in order of start
+  const on = own[0];
   const firstAt = on ? (on.start ?? on.nominal) : null;
   const carried = firstAt && minutesOfDay(firstAt) > 0 ? carriedUntil(p, firstAt) : null;
   return {
@@ -147,13 +153,16 @@ function dayOf(p: Preview): DayView {
   };
 }
 
-/** How long the day before carries over into the morning when its last chapter has an end, from the server's times: not at
- * all when the end is on the same date (the chapter ended that evening); else until that end, or a waiting end's latest,
- * when it comes before `firstAt`. A last chapter with no end (or a waiting end with no latest) carries on to `firstAt`. */
+/** How long the day before carries over into the morning when its last chapter of its own has an end, from the server's
+ * times: not at all when the end is on the same date (the chapter ended that evening); else until that end, or a waiting
+ * end's latest, when it comes before `firstAt` (or before the template's first chapter after midnight, which takes the
+ * night over from it). A last chapter with no end (or a waiting end with no latest) carries on to then. */
 function carriedUntil(p: Preview, firstAt: string): string | null {
-  const last = [...p.chapters].reverse().find((c) => c.enabled);
+  const last = [...p.chapters].reverse().find((c) => c.enabled && !c.tail);
+  const night = p.chapters.filter((c) => c.enabled && c.tail).sort((a, b) => startMinute(a) - startMinute(b))[0];
+  const stopAt = night && minutesOfDay(night.start ?? night.nominal) < minutesOfDay(firstAt) ? (night.start ?? night.nominal) : firstAt;
   const end = last?.end ?? (last?.end_pending ? last.end_latest : null);
-  if (!last || !end) return firstAt;
+  if (!last || !end) return stopAt;
   if (end.slice(0, 10) <= p.date) return null;
-  return minutesOfDay(end) < minutesOfDay(firstAt) ? end : firstAt;
+  return minutesOfDay(end) < minutesOfDay(stopAt) ? end : stopAt;
 }

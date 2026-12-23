@@ -319,6 +319,14 @@ export function hhmm(minutes: number): string {
   return String(Math.floor(m / 60)).padStart(2, "0") + ":" + String(m % 60).padStart(2, "0");
 }
 
+/** The longest a day's column is drawn: 36 hours, 24 and the small hours that belong to the day's night. */
+export const COLUMN_MAX = 2160;
+
+/** "HH:MM" for a minute counted from the day's own midnight; one on the next calendar day reads "01:00 +1". */
+export function hhmmAt(minutes: number): string {
+  return hhmm(minutes) + (minutes >= 1440 ? " +1" : "");
+}
+
 export function todayISO(): string {
   const w = siteParts(new Date());
   return w.y + "-" + String(w.mo).padStart(2, "0") + "-" + String(w.d).padStart(2, "0");

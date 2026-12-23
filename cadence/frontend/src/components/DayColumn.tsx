@@ -1,13 +1,63 @@
 import { useEffect, useRef, useState } from "react";
-import { fmtTime, hhmm, minutesOfDay, SNAP_MINUTES, snapMinute } from "../api";
+import { COLUMN_MAX, fmtTime, hhmm, hhmmAt, minutesOfDay, SNAP_MINUTES, snapMinute } from "../api";
 import type { DayView, ResolvedChapter } from "../types";
 import { chapterVars, doubleTapHandlers } from "./ui";
-import { firstGap, reachOf, stretchAround, waitingEndText, type TrackContext } from "./Track";
+import { firstGap, minuteOn, reachOf, stretchAround, waitingEndText, type TrackContext } from "./Track";
 
 // How long a second click or tap may follow the first to count as a double; the same as in `doubleTapHandlers`.
 const DOUBLE_TAP_MS = 350;
 
-/** One day as a vertical column: 00:00 at the top, 24:00 at the bottom. */
+/** A chapter's start in minutes from its day's 00:00: one that starts after midnight counts on from 1440. */
+export function startMinute(c: ResolvedChapter): number {
+  return (c.tail ? 1440 : 0) + minutesOfDay(c.start ?? c.nominal);
+}
+
+/** Where a day's first chapter of its own (one that does not start after midnight) starts, in minutes, or null when it has none. */
+export function firstOwnStart(chapters: ResolvedChapter[]): number | null {
+  const m = chapters.filter((c) => c.enabled && !c.tail).map(startMinute);
+  return m.length ? Math.min(...m) : null;
+}
+
+/** Where a chapter after midnight stops, in minutes from its own day's 00:00: its end, else the day after's first own
+ * start (`nextFirst`, minutes of that day), else not known (Infinity). */
+function tailStop(t: ResolvedChapter, date: string, nextFirst: number | null): number {
+  const end = t.end ? minuteOn(t.end, date, COLUMN_MAX) : t.end_pending && t.end_latest ? minuteOn(t.end_latest, date, COLUMN_MAX) : Infinity;
+  return Math.min(end, nextFirst == null ? Infinity : 1440 + nextFirst);
+}
+
+/** How many minutes (whole hours) below 24:00 a day's column must reach to draw its chapters after midnight: to the latest
+ * one's end or the next day's first chapter, never past 36 hours in all. 0 for a day with none. `nextFirst` is the
+ * next day's first own start in minutes of that day (null: it has none, or is not known). */
+export function nightExtra(chapters: ResolvedChapter[], date: string, nextFirst: number | null): number {
+  const tails = chapters.filter((c) => c.enabled && c.tail);
+  if (!tails.length) return 0;
+  let to = 0;
+  for (const t of tails) {
+    const s = startMinute(t);
+    const stop = tailStop(t, date, nextFirst);
+    to = Math.max(to, Number.isFinite(stop) ? Math.max(stop, s + SNAP_MINUTES) : s + 60);
+  }
+  return Math.ceil((Math.min(COLUMN_MAX, to) - 1440) / 60) * 60;
+}
+
+/** The minute of a day until which the night of the day before still runs in it: the last of that night's chapters
+ * after midnight (`prev`, the day before's rows) to stop, at its end or when this day's first chapter of its own starts.
+ * 0 when the day before had none, or none that is carried into this day. */
+export function nightStopsAt(prev: ResolvedChapter[] | undefined, prevDate: string, chapters: ResolvedChapter[]): number {
+  if (!prev) return 0;
+  const first = firstOwnStart(chapters);
+  const tails = prev.filter((c) => c.enabled && c.tail).sort((a, b) => startMinute(a) - startMinute(b));
+  let until = 0;
+  tails.forEach((t, i) => {
+    const next = i + 1 < tails.length ? startMinute(tails[i + 1]) : Infinity;
+    const stop = Math.min(tailStop(t, prevDate, null), next, first == null ? Infinity : 1440 + first);
+    if (Number.isFinite(stop)) until = Math.max(until, Math.min(1440, stop - 1440));
+  });
+  return until;
+}
+
+/** One day as a vertical column: 00:00 at the top, 24:00 below it, and under 24:00 (a rule marked "Midnight") the day's
+ * chapters that start after midnight, as far as its night runs. */
 export function DayColumn(props: {
   view: DayView;
   now?: string | null;
@@ -26,6 +76,14 @@ export function DayColumn(props: {
   className?: string;
   playhead?: boolean; // false = the parent draws one line across every column
   hourH?: number; // px per hour the parent sizes the column with (default 44)
+  // Minutes drawn below 24:00 for the chapters that start after midnight, when the parent sizes the column beyond what
+  // this day needs (the Planner's columns all grow by the same amount); the parent sizes the column with the same.
+  // Default: what this day needs (`nightExtra`).
+  extra?: number;
+  // The next day's first own start (minutes of that day): where this day's night stops. Null/undefined: none, or not known.
+  nextFirst?: number | null;
+  // The minute until which the day before's night still runs in this day: the default beneath starts after it.
+  nightUntil?: number;
   // Each block drawn is a button for the keyboard too: a tab stop, its name and start read out, Enter or Space opens it
   // (`onChapter`). The template slate sets it; the Planner does not, so its week keeps the tab order it has.
   keyboard?: boolean;
@@ -36,7 +94,10 @@ export function DayColumn(props: {
 }) {
   const d = props.view;
   const chapters = d.chapters;
-  const pct = (m: number) => (Math.max(0, Math.min(1440, m)) / 1440) * 100;
+  const own = nightExtra(chapters, d.date, props.nextFirst ?? null); // the night this day draws below 24:00
+  const total = 1440 + Math.max(own, props.extra ?? 0); // the column's length in minutes
+  const limit = 1440 + own; // where this day's own content stops
+  const pct = (m: number) => (Math.max(0, Math.min(total, m)) / total) * 100;
   const hostRef = useRef<HTMLDivElement>(null);
   // The edge being dragged sits exactly under the pointer, snapped to the quarter hour. After the drop the
   // block stays where it was released (`dropped`) until the refreshed day arrives, so it never
@@ -44,7 +105,7 @@ export function DayColumn(props: {
   // `end`: the bottom edge of a block with a clock end is being dragged (its end, kept between `lo` and `hi`, from `orig`).
   const [drag, setDrag] = useState<{ id: string; minute: number; dropped?: boolean; end?: boolean } | null>(null);
   const endDrag = useRef({ lo: 0, hi: 1440, orig: 0 });
-  const baseStarts = chapters.map((c) => (c.start ? minutesOfDay(c.start) : minutesOfDay(c.nominal)));
+  const baseStarts = chapters.map(startMinute);
   const starts = baseStarts.map((m, i) => (drag && !drag.end && chapters[i].chapter_id === drag.id ? drag.minute : m));
 
   // The drop minute is read from the pointer-up event itself (React state can lag one move
@@ -56,7 +117,9 @@ export function DayColumn(props: {
     const minuteAt = (clientY: number) => {
       const rect = hostRef.current?.getBoundingClientRect();
       if (!rect) return null;
-      const m = snapMinute(((clientY - rect.top) / rect.height) * 1440, draggingEnd ? 1440 : undefined);
+      // A start that falls after midnight can be dragged anywhere in the night below 24:00; the others stay within the day.
+      const tail = !!chapters.find((x) => x.chapter_id === dragId)?.tail;
+      const m = snapMinute(((clientY - rect.top) / rect.height) * total, draggingEnd ? 1440 : tail ? limit - SNAP_MINUTES : undefined);
       return draggingEnd ? Math.max(endDrag.current.lo, Math.min(endDrag.current.hi, m)) : m;
     };
     const move = (e: PointerEvent) => {
@@ -124,7 +187,7 @@ export function DayColumn(props: {
     e.preventDefault();
     e.stopPropagation();
     const rect = (hostRef.current ?? e.currentTarget).getBoundingClientRect();
-    const minute = snapMinute(((e.clientY - rect.top) / rect.height) * 1440);
+    const minute = snapMinute(((e.clientY - rect.top) / rect.height) * total, limit - SNAP_MINUTES);
     props.onContext({ minute, chapter, x: e.clientX, y: e.clientY });
   };
 
@@ -134,19 +197,22 @@ export function DayColumn(props: {
     return -1;
   };
 
+  // The last chapter runs to the foot of the day; when the day has a night after midnight, to where the next day's first
+  // chapter starts (the foot of the night when that is not known).
+  const nextCap = props.nextFirst == null ? limit : Math.min(limit, 1440 + props.nextFirst);
   // Where each block stops: at its end when that comes before the next start (`reachOf`); a dragged end where it is.
   const reach = chapters.map((c, i) => {
     if (!c.enabled) return null;
     const j = nextOn(i);
-    const next = j >= 0 ? starts[j] : 1440;
-    const r = reachOf(c, d.date, starts[i], next, props.endEarliest?.(c));
+    const next = j >= 0 ? starts[j] : nextCap;
+    const r = reachOf(c, d.date, starts[i], next, props.endEarliest?.(c), limit);
     return drag?.end && drag.id === c.chapter_id ? { ...r, bottom: Math.min(next, drag.minute), end: drag.minute, endsFirst: drag.minute < next } : r;
   });
   const hasEnd = (c: ResolvedChapter) => !!c.end || !!c.end_pending;
 
   const tone = d.occupied === false ? "vacant" : d.detached ? "own" : "following";
   const todayCls = isToday ? "today" : "";
-  const enabledStarts = chapters.map((c, i) => (c.enabled && c.start ? starts[i] : null)).filter((m): m is number => m !== null);
+  const enabledStarts = chapters.map((c, i) => (c.enabled && c.start && !c.tail ? starts[i] : null)).filter((m): m is number => m !== null);
   const firstStart = enabledStarts.length ? Math.min(...enabledStarts) : 1440;
 
   // A chapter shorter than one readable line is drawn MIN_PX tall anyway, over the start of the
@@ -158,7 +224,7 @@ export function DayColumn(props: {
   let prevBottom = -Infinity; // px below 00:00 where the block drawn above this one ends
   const order = chapters.map((_, i) => i).filter((i) => chapters[i].enabled).sort((a, b) => starts[a] - starts[b]);
   order.forEach((i, k) => {
-    const e0 = k + 1 < order.length ? starts[order[k + 1]] : 1440;
+    const e0 = k + 1 < order.length ? starts[order[k + 1]] : nextCap;
     const e = hasEnd(chapters[i]) ? Math.min(e0, reach[i]!.bottom) : e0;
     const top = starts[i] * ppm + 1;
     const real = (e - starts[i]) * ppm - 3;
@@ -171,9 +237,14 @@ export function DayColumn(props: {
 
   return (
     <div ref={hostRef} className={["daycol", tone, todayCls, dragId ? "dragging" : "", props.className ?? ""].join(" ")} onContextMenu={(e) => ctxFromEvent(e, null)}>
-      {Array.from({ length: 96 }, (_, q) => (
+      {Array.from({ length: total / 15 }, (_, q) => (
         <div key={q} className={"hline" + (q % 4 ? " q" : "")} style={{ top: pct(q * 15) + "%" }} />
       ))}
+      {total > 1440 ? (
+        <div className="midnight" style={{ top: pct(1440) + "%" }}>
+          {own > 0 ? <span>Midnight</span> : null}
+        </div>
+      ) : null}
       {sr != null && ss != null ? (
         <>
           <div className="night" style={{ top: 0, height: pct(sr) + "%" }} />
@@ -209,14 +280,14 @@ export function DayColumn(props: {
         if (!b) return null;
         const co = d.carry_over;
         const coEnd = co ? (co.until ? minutesOfDay(co.until) : firstStart) : 0;
-        const top = Math.max(0, coEnd);
+        const top = Math.max(0, coEnd, props.nightUntil ?? 0);
         const covered = chapters.flatMap((c, i): [number, number][] => (c.enabled && reach[i] ? [[starts[i], Math.max(reach[i]!.bottom, starts[i] + MIN_PX / ppm)]] : []));
-        const gap = firstGap(covered, 22 / ppm, top);
-        const span = Math.max(1, 1440 - top);
+        const gap = firstGap(covered, 22 / ppm, top, limit);
+        const span = Math.max(1, limit - top);
         // While it runs, the stretch it runs in now is outlined, as a current block is.
-        const now = props.currentId === "default:" + b.id && nowMin != null ? stretchAround(covered, nowMin, top) : null;
+        const now = props.currentId === "default:" + b.id && nowMin != null ? stretchAround(covered, nowMin, top, limit) : null;
         return (
-          <div className="beneath" style={{ top: pct(top) + "%", bottom: 0 }} title={`${b.name}: the default beneath the day, whenever no chapter runs`}>
+          <div className="beneath" style={{ top: pct(top) + "%", height: pct(limit) - pct(top) + "%" }} title={`${b.name}: the default beneath the day, whenever no chapter runs`}>
             {now ? <div className="now" style={{ top: ((now.from - top) / span) * 100 + "%", height: ((now.to - now.from) / span) * 100 + "%" }} /> : null}
             {gap ? (
               <div className="lbl" style={{ top: `calc(${((gap.from - top) / span) * 100}% + 4px)` }}>
@@ -232,9 +303,10 @@ export function DayColumn(props: {
         const co = d.carry_over;
         if (!co) return null;
         const end = co.until ? minutesOfDay(co.until) : firstStart;
-        if (end <= 0) return null;
+        const from = co.since && co.since.slice(0, 10) === d.date ? minutesOfDay(co.since) : 0; // began after 00:00
+        if (end <= from) return null;
         return (
-          <div className={"block ghost " + (co.chapter_id === props.currentId ? "current" : "")} style={{ top: 0, height: `calc(${pct(end)}% - 3px)`, ...chapterVars(co.color) }} title={co.chapter_id ? `${co.name} — carried over from the previous day` : co.name}>
+          <div className={"block ghost " + (co.chapter_id === props.currentId ? "current" : "")} style={{ top: pct(from) + "%", height: `calc(${pct(end - from)}% - 3px)`, ...chapterVars(co.color) }} title={co.chapter_id ? `${co.name} — carried over from the previous day` : co.name}>
             <div className="n">↑ {co.name}</div>
           </div>
         );
@@ -247,24 +319,25 @@ export function DayColumn(props: {
         const e = r.bottom; // the next start, or the end when that comes first
         const next = nextIdx >= 0 ? chapters[nextIdx] : null;
         const v = props.variantOf?.(c);
-        const past = nowMin != null && (r.tail?.to ?? e) < nowMin;
+        // Dim: over for today, or (after midnight) starting when the next day's first chapter has already started: it never runs.
+        const past = (nowMin != null && (r.tail?.to ?? e) < nowMin) || (!!c.tail && props.nextFirst != null && s >= 1440 + props.nextFirst);
         const held = !!c.held_by;
         const lay = layout[i];
         const room = lay.h - lay.cover; // px left for text once the block above is cleared
         const size = room >= 48 ? "tall" : room >= 26 ? "mid" : "tiny";
         const cls = ["block", size, lay.over ? "over" : "", c.chapter_id === props.currentId ? "current" : "", c.pending_condition ? "cond" : "", held ? "held" : "", past ? "dim" : ""].join(" ");
-        const startText = held ? `waiting — held by ${c.held_by}` : c.start ? hhmm(s) : c.start_entity ? `waiting for ${c.start_entity} (hard start ${hhmm(s)})` : "waiting (" + hhmm(s) + ")";
+        const startText = held ? `waiting — held by ${c.held_by}` : c.start ? hhmmAt(s) : c.start_entity ? `waiting for ${c.start_entity} (hard start ${hhmmAt(s)})` : "waiting (" + hhmmAt(s) + ")";
         const holdText = c.hold ? `\nHolds while ${c.hold.label ?? c.hold.entity_id} is ${c.hold.while_state}${c.hold.latest ? ` (until ${c.hold.latest})` : ""}` : "";
         const waitText = c.end_pending ? waitingEndText(c, c.end_latest ? fmtTime(c.end_latest) : null) : "";
-        const endText = r.end !== null ? `\nEnds ${r.end < 1440 ? hhmm(r.end) : fmtTime(c.end) + " the next day"}` : waitText ? "\nE" + waitText.slice(1) : "";
+        const endText = r.end !== null ? `\nEnds ${r.end < 1440 ? hhmm(r.end) : c.tail ? fmtTime(c.end) + " +1" : fmtTime(c.end) + " the next day"}` : waitText ? "\nE" + waitText.slice(1) : "";
         const hasMusic = (c.music ?? []).length > 0;
         // A clock end that comes before the next start (and on this day) is dragged by the bottom edge.
         const endGrip = !!props.onMoveEnd && ((drag?.end && drag.id === c.chapter_id) || (c.end_kind === "clock" && !c.end_pending && r.end !== null && r.endsFirst && r.end < 1440));
-        const startText0 = drag?.id === c.chapter_id && !drag.end ? hhmm(drag.minute) : c.pending_condition ? "~" + hhmm(s) : hhmm(s);
-        const timeText = r.end !== null && r.endsFirst && r.end < 1440 ? `${startText0}–${hhmm(r.end)}` : startText0;
+        const startText0 = drag?.id === c.chapter_id && !drag.end ? hhmmAt(drag.minute) : c.pending_condition ? "~" + hhmmAt(s) : hhmmAt(s);
+        const timeText = r.end !== null && r.endsFirst && (r.end < 1440 || c.tail) ? `${startText0}–${hhmm(r.end)}` : startText0;
         // A chapter that waits for its condition may start anywhere from its earliest time to its latest: a hatched band
         // across that stretch, inside the top of the block (to the foot of the day when the latest is the next morning).
-        const spanEnd = c.pending_condition && c.latest ? (c.latest.slice(0, 10) === d.date ? minutesOfDay(c.latest) : 1440) : null;
+        const spanEnd = c.pending_condition && c.latest ? minuteOn(c.latest, d.date, limit) : null;
         return (
           <div
             key={c.chapter_id + i}
@@ -286,7 +359,7 @@ export function DayColumn(props: {
                 }
               : {})}
           >
-            {spanEnd !== null && spanEnd > s ? <div className="span" style={{ height: (spanEnd - s) * ppm }} title={`Starts between ${hhmm(s)} and ${fmtTime(c.latest)}, when its condition comes`} /> : null}
+            {spanEnd !== null && spanEnd > s ? <div className="span" style={{ height: (spanEnd - s) * ppm }} title={`Starts between ${hhmmAt(s)} and ${fmtTime(c.latest)}${c.tail ? " +1" : ""}, when its condition comes`} /> : null}
             {props.onMoveStart && c.kind === "clock" ? (
               <div
                 className={"grip" + (dragId === c.chapter_id && !drag?.end ? " active" : "")}
@@ -354,7 +427,7 @@ export function DayColumn(props: {
         const j = nextOn(i);
         if (j < 0) return null;
         const from = starts[j];
-        const end = Math.min(holdEnd(c.hold.latest, starts[i]), reach[i]!.stop);
+        const end = Math.min(holdEnd(c.hold.latest, starts[i], limit), reach[i]!.stop);
         if (end <= from) return null;
         const h = (end - from) * ppm - 3;
         return (
@@ -389,11 +462,11 @@ export function DayColumn(props: {
   );
 }
 
-/** Where a hold ends, in minutes of the day: its hard end ("HH:MM"), or the end of the day when that is the next
- * morning (not after the chapter's start, as the engine reads it) or when the hold has none. */
-function holdEnd(latest: string | null | undefined, start: number): number {
+/** Where a hold ends, in minutes of the day: its hard end ("HH:MM", on the chapter's own date), or the foot of the column
+ * (`foot`) when that is the next morning (not after the chapter's start, as the engine reads it) or when the hold has none. */
+function holdEnd(latest: string | null | undefined, start: number, foot: number): number {
   const m = latest ? /^(\d{1,2}):(\d{2})/.exec(latest) : null;
-  if (!m) return 1440;
-  const at = Number(m[1]) * 60 + Number(m[2]);
-  return at <= start ? 1440 : at;
+  if (!m) return foot;
+  const at = Number(m[1]) * 60 + Number(m[2]) + (start >= 1440 ? 1440 : 0);
+  return at <= start ? foot : Math.min(at, foot);
 }

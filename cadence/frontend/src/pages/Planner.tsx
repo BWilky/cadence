@@ -1,16 +1,16 @@
 import { mdiAccountGroupOutline, mdiCalendar, mdiCalendarMonthOutline, mdiChevronLeft, mdiChevronRight, mdiClose, mdiLoading, mdiPlus } from "@mdi/js";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { addDays, api, describeStart, fmtTime, hhmm, minutesOfDay, navigate, planApi, todayISO, type useLive } from "../api";
+import { addDays, api, describeStart, fmtTime, hhmm, hhmmAt, minutesOfDay, navigate, planApi, todayISO, type useLive } from "../api";
 import { byName, fmtFade, freshId, useOf, withPlaces } from "../chapterUse";
 import { ContextMenu, type MenuItem, type MenuState } from "../components/ContextMenu";
-import { DayColumn } from "../components/DayColumn";
+import { DayColumn, firstOwnStart, nightExtra, nightStopsAt } from "../components/DayColumn";
 import { AUTOMATIC, DayTemplateList, SwitchTodayDialog } from "../components/DayTemplate";
 import { musicSummary } from "../components/MusicRow";
 import { PlaceEditor } from "../components/PlaceEditor";
 import { useSensorGroups } from "../components/SensorRef";
-import { WindowsEditor, defaultStart } from "../components/StartEditor";
+import { WindowsEditor, defaultStart, movedStart } from "../components/StartEditor";
 import { waitingEndText, type TrackContext } from "../components/Track";
-import { Btn, Chip, Confirm, Disclosure, doubleTapHandlers, DropMenu, Field, Fold, Icon, IconBtn, Loading, Page, Row, Section, Segmented, Toggle, toast } from "../components/ui";
+import { Btn, Chip, Confirm, Disclosure, doubleTapHandlers, DropMenu, Field, Fold, HourLabel, Icon, IconBtn, Loading, Page, Row, Section, Segmented, Toggle, toast } from "../components/ui";
 import { useUnsavedGuard } from "../components/unsaved";
 import type { DropItem } from "../components/ui";
 import type { Chapter, ChapterDef, DayPlan, DayView, ResolvedChapter, Settings, Template, TemplateOutlook } from "../types";
@@ -194,8 +194,10 @@ export function Planner({ live }: { live: ReturnType<typeof useLive> }) {
     [clipboard, refreshDays],
   );
 
-  const setChapterStart = (d: DayView, c: ResolvedChapter, at: string) =>
-    editOwn(d, (p) => ({ ...p, chapters: (p.chapters ?? []).map((x) => (x.id === c.chapter_id ? { ...x, start: { ...(x.start.kind === "clock" ? x.start : defaultStart("clock")), time: at } } : x)) }), `${c.name} starts ${at}`);
+  // A start moved to `minute` of the day's column (24:00 and later: after midnight). It keeps its mark and changes only the
+  // time; taken to noon or later the mark is cleared in the same change, so the save is not refused for it.
+  const setChapterStart = (d: DayView, c: ResolvedChapter, minute: number) =>
+    editOwn(d, (p) => ({ ...p, chapters: (p.chapters ?? []).map((x) => (x.id === c.chapter_id ? { ...x, start: movedStart(x.start.kind === "clock" ? x.start : defaultStart("clock"), minute) } : x)) }), `${c.name} starts ${startAt(c.tail, minute)}`);
   // Only on a day with its own chapters (ends are not changed for one day of a template), and only a clock end it has.
   const setChapterEnd = (d: DayView, c: ResolvedChapter, at: string) =>
     editOwn(d, (p) => ({ ...p, chapters: (p.chapters ?? []).map((x) => (x.id === c.chapter_id && x.end?.kind === "clock" ? { ...x, end: { ...x.end, time: at } } : x)) }), `${c.name} ends ${at}`);
@@ -209,7 +211,7 @@ export function Planner({ live }: { live: ReturnType<typeof useLive> }) {
   };
 
   const openMenu = (d: DayView, ctx: TrackContext) => {
-    const at = hhmm(ctx.minute);
+    const at = hhmmAt(ctx.minute);
     const isToday = d.date === today;
     const c = ctx.chapter;
     const items: MenuItem[] = [];
@@ -220,7 +222,7 @@ export function Planner({ live }: { live: ReturnType<typeof useLive> }) {
       : {
           label: "Add chapter here",
           children: chapters.length
-            ? byName(chapters).map((def) => ({ label: def.name, onClick: () => editOwn(d, (p) => ({ ...p, chapters: [...(p.chapters ?? []), useAt(def, p.chapters ?? [], at)] }), `Added ${def.name} at ${at}`) }))
+            ? byName(chapters).map((def) => ({ label: def.name, onClick: () => editOwn(d, (p) => ({ ...p, chapters: [...(p.chapters ?? []), useAt(def, p.chapters ?? [], ctx.minute)] }), `Added ${def.name} at ${at}`) }))
             : [
                 { label: "No chapters yet", disabled: true },
                 { label: "Chapters…", onClick: () => navigate("chapters") },
@@ -244,9 +246,9 @@ export function Planner({ live }: { live: ReturnType<typeof useLive> }) {
             ...c.variants.map((v) => ({ label: v.label, disabled: ov?.variant_key === v.key, onClick: () => editOwn(d, (p) => setVariant(p, c.chapter_id, v.key), `${c.name} → ${v.label}`) })),
           ],
         });
-      if (c.kind === "clock") items.push({ label: `Move start to ${at}`, hint: at, onClick: () => setChapterStart(d, c, at) });
+      if (c.kind === "clock") items.push({ label: `Move start to ${startAt(c.tail, ctx.minute)}`, hint: startAt(c.tail, ctx.minute), onClick: () => setChapterStart(d, c, ctx.minute) });
       // A chapter kept from before chapters were shared has none to use again: it gets one when the day is next saved.
-      if (c.ref) items.push({ label: "Duplicate here", hint: at, onClick: () => editOwn(d, (p) => ({ ...p, chapters: [...(p.chapters ?? []), dupPlace(p, c, at)] }), `Copied ${c.name} to ${at}`) });
+      if (c.ref) items.push({ label: "Duplicate here", hint: at, onClick: () => editOwn(d, (p) => ({ ...p, chapters: [...(p.chapters ?? []), dupPlace(p, c, ctx.minute)] }), `Copied ${c.name} to ${startAt(c.tail, ctx.minute)}`) });
       items.push(addHere);
       if (isToday) items.push({ label: "Apply now", onClick: () => api.post("api/engine/apply", { chapter_id: c.chapter_id }).then(() => toast(`Applied ${c.name}`), (e) => toast(e.message, true)) });
       items.push({ divider: true, label: "" });
@@ -300,6 +302,10 @@ export function Planner({ live }: { live: ReturnType<typeof useLive> }) {
   })();
   const openView = open ? cache[open] ?? null : null;
   const nowLine = st?.now ? (minutesOfDay(st.now) / 60) * HOUR_H : null;
+  // Each day draws its chapters after midnight below 24:00, as far as its night runs (to the end of the last, or when the
+  // next day's first chapter of its own starts); every column grows by the most any day needs, so the days stay aligned.
+  const firstOf = (date: string) => firstOwnStart(cache[date]?.chapters ?? []);
+  const extra = Math.max(0, ...weekDays.map((date) => nightExtra(cache[date]?.chapters ?? [], date, firstOf(addDays(date, 1)))));
 
   const actions = (
     <>
@@ -409,13 +415,9 @@ export function Planner({ live }: { live: ReturnType<typeof useLive> }) {
 
       {/* week grid */}
       <div ref={gridRef} className="relative min-h-0 flex-1 overflow-auto">
-        <div className="grid week-grid" style={{ gridTemplateColumns: `${GUTTER}px repeat(7, minmax(0, 1fr))`, height: HOUR_H * 24 }}>
+        <div className="grid week-grid" style={{ gridTemplateColumns: `${GUTTER}px repeat(7, minmax(0, 1fr))`, height: (HOUR_H * (1440 + extra)) / 60 }}>
           <div className="relative">
-            {Array.from({ length: 24 }, (_, h) => (
-              <div key={h} className="hour-label" style={{ top: h * HOUR_H }}>
-                {h === 0 ? "" : `${String(h).padStart(2, "0")}:00`}
-              </div>
-            ))}
+            {Array.from({ length: 24 + extra / 60 }, (_, h) => (h === 0 ? null : <HourLabel key={h} hour={h} top={h * HOUR_H} />))}
           </div>
           {nowLine != null && weekDays.includes(today) ? (
             <div className="now-line" style={{ top: nowLine }}>
@@ -438,13 +440,16 @@ export function Planner({ live }: { live: ReturnType<typeof useLive> }) {
                   setOpen(date);
                 }}
                 onContext={(ctx) => openMenu(d, ctx)}
-                onMoveStart={(c, minute) => setChapterStart(d, c, hhmm(minute))}
+                onMoveStart={(c, minute) => setChapterStart(d, c, minute)}
                 onMoveEnd={d.detached ? (c, minute) => setChapterEnd(d, c, hhmm(minute)) : undefined}
                 endEarliest={endEarliest(d)}
                 emptyText={d.template_kind === "none" || (d.template_kind === "rule" && !d.template_id) ? "nothing runs" : undefined}
                 className={picked.has(date) ? "picked" : ""}
                 playhead={false}
                 hourH={HOUR_H}
+                extra={extra}
+                nextFirst={firstOf(addDays(date, 1))}
+                nightUntil={nightStopsAt(cache[addDays(date, -1)]?.chapters, addDays(date, -1), d.chapters)}
                 sheet={!d.detached && d.chapters.length > 0 && !revealed.has(date) ? { label: d.template_name ?? "Template", onToggle: () => toggleReveal(date), onOpen: () => setOpen(date) } : null}
               />
             );
@@ -607,20 +612,27 @@ function withoutForcedLook(p: DayPlan, cid: string): DayPlan {
   };
 }
 
-const ADD_AT = "12:00"; // the start a chapter added from the pane's button gets
+const ADD_AT = 12 * 60; // the start (minutes of the day) a chapter added from the pane's button gets
 
 /** A use of the shared chapter `def` on a day, on, from the clock time `at`, with an id none of `current` has. The
  * chapter's own fields come along so the pane shows it before the save; only the place is sent (`withPlaces`). */
-function useAt(def: ChapterDef, current: Chapter[], at: string): Chapter {
-  return { ...useOf(def), id: freshId(current, Date.now(), "own_"), enabled: true, start: { ...defaultStart("clock"), time: at } };
+function useAt(def: ChapterDef, current: Chapter[], minute: number): Chapter {
+  return { ...useOf(def), id: freshId(current, Date.now(), "own_"), enabled: true, start: movedStart(defaultStart("clock"), minute) };
+}
+
+/** A start moved to `minute` of the day's column in words: "07:00", or "01:00 +1" when it falls after midnight (it was
+ * after midnight and stays before noon, or it is dropped below 24:00). */
+function startAt(marked: boolean | undefined, minute: number): string {
+  const s = movedStart({ ...defaultStart("clock"), after_midnight: !!marked }, minute);
+  return hhmm(minute) + (s.after_midnight ? " +1" : "");
 }
 
 /** "Duplicate here": another use of the chapter the day's `c` uses, from `at`, holding what that use holds (on/off and
  * hold) under a new id. Only for a chapter that uses a shared one (`c.ref`); the result is sent as its place only. */
-function dupPlace(p: DayPlan, c: ResolvedChapter, at: string): Chapter {
+function dupPlace(p: DayPlan, c: ResolvedChapter, minute: number): Chapter {
   const own = p.chapters ?? [];
   const src = own.find((x) => x.id === c.chapter_id);
-  const start = { ...(src?.start?.kind === "clock" ? src.start : defaultStart("clock")), time: at };
+  const start = movedStart(src?.start?.kind === "clock" ? src.start : defaultStart("clock"), minute);
   return { ...src, id: freshId(own, Date.now(), "own_"), ref: c.ref, enabled: src?.enabled ?? true, start, hold: src?.hold ?? null } as Chapter;
 }
 
@@ -944,6 +956,7 @@ function DayPane(props: { view: DayView; templates: Template[]; defaultId: strin
                       {props.chapters ? (
                         <PlaceEditor
                           where="day"
+                          places={own}
                           chapter={c}
                           chapters={props.chapters}
                           // Another chapter picked: a look forced for this one has a key the new chapter's looks do not.

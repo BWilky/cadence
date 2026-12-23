@@ -520,6 +520,9 @@ export interface ResolvedChapter {
   hold?: ChapterHold | null;
   held_by?: string | null;
   start_entity?: string | null;
+  day?: string | null; // the row's own day (ISO date): the date of the template it is on
+  tail?: boolean; // its start is marked after midnight: it starts on the day after `day` and still belongs to its night
+  end_earliest?: string | null; // ISO: the earliest a waiting end can come, present only where `end_latest` is
 }
 
 export interface CarryOver {
@@ -527,6 +530,7 @@ export interface CarryOver {
   name: string;
   color?: string | null;
   until: string | null;
+  since?: string | null; // ISO: when the carried chapter began, present only when that was after 00:00
 }
 
 export interface SpotifyItem {
@@ -637,6 +641,7 @@ export interface EngineStatus {
   sun: { sunrise: string | null; sunset: string | null; elevation: number | null };
   fading: { led: string; want: string; until: string }[];
   timeline: ResolvedChapter[];
+  after_midnight?: ResolvedChapter[]; // today's chapters that start after midnight, present only when there are any
   carry_over?: CarryOver | null;
   chapter_hold?: { chapter: string; chapter_id: string; entity_id: string; label?: string | null; while_state: string; until: string | null } | null;
   last_apply: { date: string; chapter_id: string; variant_key: string | null; at: string; scenes: string[] } | null;

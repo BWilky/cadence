@@ -261,6 +261,17 @@ export function Switch(props: { checked: boolean; onChange: (v: boolean) => void
   );
 }
 
+/** One hour's label in a gutter of day columns: "07:00", "24:00", and below midnight "01:00 +1" (the next calendar day). */
+export function HourLabel({ hour, top }: { hour: number; top: number }) {
+  const h = hour % 24;
+  return (
+    <div className="hour-label" style={{ top }}>
+      {String(hour === 24 ? 24 : h).padStart(2, "0")}:00
+      {hour > 24 ? <span className="plus1">+1</span> : null}
+    </div>
+  );
+}
+
 /** Labelled switch row: title + help on the left, switch on the right. */
 export function Toggle(props: { checked: boolean; onChange: (v: boolean) => void; label: React.ReactNode; help?: React.ReactNode; tuck?: boolean; color?: "warn" | "ok"; disabled?: boolean; icon?: string; tone?: "on" | "ok" | "warn" | "bad" }) {
   const [show, setShow] = useState(false);
