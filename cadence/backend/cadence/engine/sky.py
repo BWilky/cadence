@@ -37,8 +37,11 @@ class SkyReading:
     # What `update` judged about the reading, read-only for the start by light (nothing here moves the level):
     # usable: the reading `update` moves the level by (live, and steady since the sensor was last offline); fresh: the sensor's
     # last report is no older than the stale time, with no allowance for a low sun. Both False when nothing was read (held)
+    # steady: live on every reading for a whole smoothing time, counted from the tracker's creation, a load, a held() spell or the
+    # last reading that was not live (a derived fact: nothing `update` decides uses it)
     usable: bool = False
     fresh: bool = False
+    steady: bool = False
 
 
 class SkyTracker:
@@ -181,6 +184,7 @@ class SkyTracker:
             sensor=sensor,
             changed_at=self.changed_at,
             usable=usable,
+            steady=streak,
             fresh=lux is not None and lux_age_s is not None and lux_age_s <= cfg.stale_minutes * 60,
         )
 

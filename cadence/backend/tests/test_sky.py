@@ -499,3 +499,46 @@ def test_the_other_fields_are_as_before(inputs):
     assert first.lux == (lux if first.sensor == "live" else None)
     assert k.dump() == k2.dump()  # nothing new is saved
     assert set(k.dump()) == {"level", "changed_at", "last_move", "armed", "seen_offline", "mode", "sun_leads"}
+
+
+def test_steady_is_a_whole_smoothing_time_of_live_readings():
+    k = mk()  # smoothing 15 minutes
+    assert k.update(t(0), 600, 0, 40, None).steady is False  # a single live reading is never steady
+    assert k.update(t(14), 600, 0, 40, None).steady is False
+    assert k.update(t(15), 600, 0, 40, None).steady is True
+    assert k.update(t(16), None, None, 40, None).steady is False  # one reading that is not live resets it
+    assert k.update(t(17), 600, 0, 40, None).steady is False
+    assert k.update(t(31), 600, 0, 40, None).steady is False  # 14 minutes since t(17)
+    assert k.update(t(32), 600, 0, 40, None).steady is True
+
+
+def test_steady_waits_again_after_a_stale_reading_and_after_held():
+    k = mk()
+    for m in range(0, 20):
+        r = k.update(t(m), 600, 0, 40, None)
+    assert r.steady is True
+    assert k.update(t(20), 600, 40 * 60, 40, None).steady is False  # stale in daylight: not live
+    k.update(t(21), 600, 0, 40, None)
+    assert k.held("waiting for Home Assistant").steady is False
+    assert k.update(t(22), 600, 0, 40, None).steady is False  # back after held: one reading
+    assert k.update(t(36), 600, 0, 40, None).steady is False
+    assert k.update(t(37), 600, 0, 40, None).steady is True
+
+
+def test_steady_is_false_after_a_load_until_a_whole_window():
+    a = mk()
+    for m in range(0, 20):
+        r = a.update(t(m), 600, 0, 40, None)
+    assert r.steady is True
+    b = mk()
+    b.load(a.dump())
+    assert b.update(t(30), 600, 0, 40, None).steady is False
+    assert b.update(t(44), 600, 0, 40, None).steady is False
+    assert b.update(t(45), 600, 0, 40, None).steady is True
+
+
+def test_steady_with_no_smoothing_is_true_on_the_first_live_reading():
+    k = mk(**quick)  # a window of no length: the first live reading fills it
+    assert k.update(t(0), 600, 0, 40, None).steady is True
+    assert k.update(t(1), None, None, 40, None).steady is False
+    assert k.update(t(2), 600, 0, 40, None).steady is True
