@@ -9,10 +9,15 @@ the way. This test runs the same days on this release and compares them step by 
 lines written, `applied`, the journal, the saved runtime record, the manual hold and the entities posted to Home
 Assistant.
 
-What is normalised, the only things that differ between two runs of the same code: none. The record is written as
-JSON, so tuples read as lists and times as ISO text; a journal and a saved record are written only on the steps they
-change on (`null` otherwise), and an entity posted with the same state and attributes as its last post is written as
-`"same"`. Nothing is dropped.
+What is normalised: one thing, the status entity's `version` attribute, written as `"<version>"` in what is recorded
+and in what is compared. It is the installed package's version (`cadence.__version__`, read from the package metadata),
+which says which release ran, not what it did: it differs between the release recorded and the one tested, and with how
+the package was installed (an editable install keeps the version it was installed at). Nothing else differs between two
+runs of the same code, or between 0.22.0 and this release. The record is compact JSON, so tuples read as lists and times
+as ISO text. To keep it small, `applied`, the manual hold, the journal, the saved record and each entity's attributes
+are written as what changed since the step before (`_change`): `"same"`, `{"is": value}`, or for a dict `{"set": the
+keys added or changed, "gone": the keys removed}`. Nothing is dropped: each step can be rebuilt from the steps before
+it, and both sides of the comparison are written the same way.
 
 To record it again (only from a release that is to be the new "before"): check that release out in a worktree outside
 this repository, copy this file and the data folder into its `cadence/backend/tests`, and run there
@@ -29,6 +34,7 @@ from pathlib import Path
 import cadence
 from cadence.engine import hands
 from cadence.engine.engine import KIND_RUNTIME, KIND_TEMPLATE
+from cadence.engine.publish import STATUS_ENTITY
 from cadence.models import Chapter, ChapterHold, ChapterStart, PresenceConfig, Template, Variant, VariantCondition
 from cadence.seed import load_seed
 from cadence.store import Store
@@ -38,6 +44,7 @@ from .test_engine import TZ, _configure, _freeze
 
 GOLDEN = Path(__file__).parent / "data" / "as_before_0_22.json"
 DAYS = {"seed": (False, False), "late": (True, False), "late_occupied": (True, True)}
+VERSION = "<version>"  # the status entity's `version`: which release ran, normalised
 
 
 def at(h: int, m: int = 0, day: int = 22) -> datetime:
@@ -98,13 +105,27 @@ def _json(value):
     return json.loads(json.dumps(value, default=str))
 
 
+def _change(before, now):
+    """`now` as what changed since `before`: "same"; for two dicts, the keys added or changed and the keys removed;
+    otherwise the whole value."""
+    if now == before:
+        return "same"
+    if isinstance(before, dict) and isinstance(now, dict):
+        out: dict = {"set": {k: v for k, v in now.items() if k not in before or before[k] != v}}
+        gone = sorted(k for k in before if k not in now)
+        if gone:
+            out["gone"] = gone
+        return out
+    return {"is": now}
+
+
 async def _whole_day(tmp_path: Path, name: str, *, late: bool, occupied: bool) -> list[dict]:
     hands.forget_own()
     eng, ha, store = _fresh(tmp_path, name)
     if late:
         _late_day(eng, occupied)
     steps: list[dict] = []
-    journal = saved = None
+    last: dict[str, object] = {}  # each field as the step before left it
     last_post: dict[str, list] = {}
     when = at(0, 0)
     while when <= at(3, 0, day=23):
@@ -140,15 +161,21 @@ async def _whole_day(tmp_path: Path, name: str, *, late: bool, occupied: bool) -
         step["calls"] = ha.calls[ncalls:]
         logs = [e["entry"] for e in eng.events[said:] if e.get("type") == "log"]
         step["activity"] = [(e["level"], e["kind"], e["message"], e["detail"]) for e in logs]
-        step["applied"] = copy.deepcopy(eng.applied)
-        step["hold"] = eng.hold.model_dump()
-        now_journal, now_saved = _json(eng.journal.dump()), _json(store.get(KIND_RUNTIME, "state"))
-        step["journal"] = now_journal if now_journal != journal else None
-        step["saved"] = now_saved if now_saved != saved else None
-        journal, saved = now_journal, now_saved
+        fields = {
+            "applied": copy.deepcopy(eng.applied),
+            "hold": eng.hold.model_dump(),
+            "journal": eng.journal.dump(),
+            "saved": store.get(KIND_RUNTIME, "state"),
+        }
+        for key, value in _json(fields).items():
+            step[key] = _change(last.get(key), value)
+            last[key] = value
         posted = []
         for eid, state, attrs in _json(getattr(ha, "posted", [])[nposted:]):
-            posted.append([eid, "same"] if last_post.get(eid) == [state, attrs] else [eid, state, attrs])
+            if eid == STATUS_ENTITY and isinstance(attrs, dict) and "version" in attrs:
+                attrs["version"] = VERSION
+            was = last_post.get(eid)
+            posted.append([eid, "same"] if was == [state, attrs] else [eid, state, _change(was[1] if was else None, attrs)])
             last_post[eid] = [state, attrs]
         step["posted"] = posted
         steps.append(_json(step))
@@ -165,7 +192,7 @@ async def test_a_day_with_no_default_and_no_ends_runs_as_on_0_22(tmp_path):
     days = await _days(tmp_path)
     if os.environ.get("CADENCE_RECORD_AS_BEFORE"):
         print(f"recorded from {cadence.__file__}")
-        GOLDEN.write_text(json.dumps(days, indent=1, sort_keys=True) + "\n")
+        GOLDEN.write_text(json.dumps(days, sort_keys=True, separators=(",", ":")) + "\n")
         return
     before = json.loads(GOLDEN.read_text())
     assert before.keys() == days.keys()
