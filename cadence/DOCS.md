@@ -131,7 +131,8 @@ A template starts a chapter:
 
 - at a **clock time**,
 - relative to the **sun** (sunrise, sunset, civil dawn/dusk, or a sun elevation such as −5° while
-  setting) with an offset and a fallback time,
+  setting) with an offset and a fallback time, optionally **sooner by light** (see *Starting sooner, by
+  light* below),
 - when a **sensor** changes — any `binary_sensor`, group or `input_boolean` reaching on or off —
   with a *hard start* time it will not wait past and an *earliest* time before which the sensor is
   ignored ("06:45, or from 06:00 if the coffee bar shows motion"),
@@ -257,6 +258,103 @@ the next day's first chapter starts."
   The carry-over also says `since`, when it began.
 - **A template that marks nothing** behaves exactly as it did in 0.23.0, in everything but **Resume**
   (below). Updating changes nothing that is stored.
+
+**Starting sooner, by light.** A chapter that starts by the sun can also start earlier when the sky is
+dark. On the chapter's **Starts** panel, for a start by the sun (never a clock time, a start that waits,
+or an end), switch on **Or sooner by light**. Its help says: "The chapter still starts at the sun time at
+the latest. It can start up to three hours sooner when the light sensor says so. With no light sensor, or
+one that has stopped reporting, it starts at the sun time." Then fill in:
+
+- **when the outside light falls below** *a number* **lux**, for a start that sets (sunset, dusk, or a
+  sun angle on the way down), or **when the outside light rises above** *a number* **lux**, for one that
+  rises (sunrise, dawn, a sun angle on the way up). The words follow the start; change the sun event and
+  they change with it, and the number stays. With the switch on and no number, the panel says "Give a light
+  level, or switch this off." and the start is saved as off.
+- **not before**, and an optional time. The chapter does not start by light before this time. Left empty,
+  the earliest is three hours before the sun time. If the time is at or after the sun time, there is no
+  stretch left and the panel warns: "With this "not before" time it would never start by light." The
+  warning shows once both a level and a time are set and the drawing of the day shows no stretch.
+
+The rules, in the order you would meet them:
+
+- **When it can start.** From the later of three hours before the sun time (fixed, not a setting) and
+  the **not before** time, up to the sun time. The sun time is the latest the chapter starts, exactly
+  as before, and a chapter with no light level is untouched. Only a start by the sun can have one; an end
+  never does. For a start by the sun that is marked **After midnight** (a dawn chapter of the night), the
+  stretch and the **not before** time are read on the next day.
+- **When the light sensor is believed.** The light sensor is the one set under **Settings → Light
+  levels**, which every storyline reads. A chapter starts by light only when Cadence believes it, which
+  takes both of these: the sensor has been live on every reading for a whole **Judge the reading over**
+  time (15 minutes to begin with) since Cadence started, Home Assistant came back, or the sensor last
+  dropped out; and it has reported within that same time (within **Stale after**, when judging is set
+  to 0 minutes, and never longer ago than **Stale after**). The chapter then reads the smoothed light, the
+  middle value of that time, so a passing cloud is not enough. With no light sensor set, a sensor that has
+  stopped reporting, Home Assistant not connected, or the building's place not yet known, nothing starts
+  by light and the chapter starts at its sun time, as it always did. After a restart a chapter waits a whole
+  judging time before it can start by light.
+- **Only when it is next.** A chapter does not start by light while another chapter is still to come
+  before its sun time: one of today's, or one of last night's that runs after midnight. A start by light
+  never jumps over a chapter placed before it. Nor does it on the tick another chapter starts or is released
+  from a hold, while an earlier chapter's hold keeps it waiting, or while its own end is already due. It
+  then starts by light on a later tick if the light still says so, or at its sun time.
+- **What Activity and the day say.** Activity says `'Evening' started by light: 35 lx (the sun time was
+  17:29)`, then the usual "Entering 'Evening' · On". The number is the smoothed light. The day's journal
+  marks the chapter event `by: "light"`. It is remembered as a start that waits is: a restart keeps the
+  chapter started and sends nothing again. With auto mode off it is recorded and said with nothing sent,
+  and the look comes up once when auto mode returns.
+- **Ends.** An end is read against the chapter's sun time, whatever moment it started by light, so a
+  template means the same on a dark day as on a clear one. A chapter whose end is set to 19:00 and whose
+  sun time is 19:43 ends at 19:00 the next day on both. An end that waits for a condition with no "no
+  sooner than" time counts from when the chapter started.
+- **What shows.** Until it starts, the Now page, the status, the cards, the Planner and tomorrow show
+  the sun time; in the app it reads, for example, "17:29 or sooner", and a hatched stretch is drawn from
+  when it may begin up to the sun time, as for a start that waits. When the chapter has started by light,
+  today shows the time it started, and the app says "started by light; the sun time was 17:29". The
+  posted entities carry `light_from` (when the stretch opens) on a chapter that has a light level; see
+  *Dashboard card* below.
+
+*A worked example.* Evening starts at sunset (17:29 today), **Or sooner by light** is on with
+**falls below 40 lux** and no **not before** time, so the stretch runs from 14:29. The afternoon is
+heavily overcast; the sensor reports every minute, and the light drops below 40 lx at 15:30. The
+smoothed light (the middle of the last 15 minutes) is below 40 once more than half of those readings
+are, at about 15:37. If the sensor has been steady since before 14:29 and has reported in the last
+15 minutes, Evening starts then, and Activity says:
+
+```
+'Evening' started by light: 35 lx (the sun time was 17:29)
+Entering 'Evening' · On
+```
+
+The Now page shows Evening's start as 15:37, and the sun time at 17:29 does nothing more. On a clear
+day the smoothed light is above 40 at 17:29, and Evening starts at 17:29 as it always has. On other
+days: a storm at 13:00, before the stretch opens, changes nothing; a five-minute dip at 16:30 does not
+move the smoothed light far enough; a sensor that has stopped reporting means Evening starts at 17:29;
+and a restart of Cadence at 15:30 on the overcast day delays the start to about 15:45, a whole judging
+time later.
+
+*What to expect of different sensors.*
+
+- **A sensor that reports every minute** (or more often than the judging time) is what this is built
+  for. The chapter starts a few minutes after the light crosses the number, and a dip shorter than
+  about half the judging time does nothing.
+- **A sensor that reports only when the light changes, or every 20 minutes.** Cadence believes a
+  sensor only for the judging time after a report, so with a report every 20 minutes the chapter can start by
+  light only in the first 15 minutes after each report; a sensor that stays quiet in steady light is not
+  believed in between. With such a sensor expect the sun time more often. (**Judge the reading over**
+  also sets how the sky smooths its own reading, so it is not a setting to change for this alone.)
+- **Known and accepted.** A sensor that went silent less than a judging time before the stretch opens,
+  having last said it was dark, can still start the chapter the moment the stretch opens. A start that
+  sets, with a level of 0, can never start by light, since the light is never below 0. With judging set to
+  0 minutes, one reading is enough.
+
+*"Outside now".* On the panel, beside the number, **Outside now: 1,240 lx** is the smoothed light, the
+number a start by light would compare with, read when the panel opens or the switch is turned on, not
+live. It does not say whether Cadence would believe it at that moment. If no light sensor is set, a line says
+"No light sensor is set (Settings, Light levels): this will start at the sun time." If the sensor is set
+but silent, it says "The light sensor is not reporting now."
+
+*A template with no start by light* behaves exactly as in 0.24.0 (apart from the one fix in the
+changelog), and the update changes nothing that is stored.
 
 Cadence only changes what a chapter explicitly says. If Coffee Bar starts a playlist and Breakfast
 has no music, Breakfast changes the lights and leaves the music exactly as it is.
@@ -444,6 +542,9 @@ A block shows its chapter's colour and name. The template does not hold the chap
 - **A start that waits for a condition** (a sensor, motion, asleep) is drawn with a hatched span at
   the top of the block, from its earliest time to its latest, with "Starts between 06:00 and 06:45,
   when its condition comes" on hover.
+- **A start by the sun with a light level** (see *Starting sooner, by light*) keeps its block at the sun
+  time, reads "17:29 or sooner", and has a hatched stretch just above the block, from when it may start by
+  light up to the sun time.
 - **The time before the first chapter** is greyed, "Carried over from the day before": whatever the
   day before was running goes on until the first chapter starts.
 - **Chapters after midnight** (marked **After midnight**) are drawn below a **Midnight** line under the
@@ -453,7 +554,8 @@ A block shows its chapter's colour and name. The template does not hold the chap
   template:", with their start; pick one to turn it on again.
 - **The keyboard.** Each block can be reached with Tab and opened with Enter or Space.
 
-The drawing is the day as the Planner would draw it, so a start at sunset sits where sunset falls.
+The drawing is the day as the Planner would draw it, so a start at sunset sits where sunset falls (with
+a light level, its block is at the sunset and the stretch before it is the time it may start sooner).
 It refreshes a moment after each change; "The drawing could not be refreshed." shows if it cannot.
 
 ### The Planner
@@ -716,6 +818,12 @@ again until its readings cover **Judge the reading over**. A sensor that goes of
 is waited for that long before the sun is followed; one that was already offline, with the sun
 followed, stays so, with no new wait and no second Activity line. A restart changes nothing by
 itself.
+
+**Starts by light** read the same sensor and the same **Judge the reading over** time, but decide only
+whether a chapter may start sooner (see *Starting sooner, by light* above). They change none of the
+rules here: the level, its bands and the sun's lead are as they were. A sensor that is offline, or that
+has not yet been live for a whole judging time (after a restart or after Home Assistant came back), starts
+nothing by light.
 
 **Removing a level.** A light level that a chapter's variant still uses cannot be removed in
 Settings: the save is refused and names the chapters. Change those variants first.
@@ -1318,7 +1426,8 @@ that does not wait for the button: they are saved as you add or remove them.
   periods (see *Away mode*). A sensor group made on the Sensors tab can be chosen here once it has
   been saved.
 - **Light levels.** The **Lux sensor**, **Without a sensor use**, the light levels and the live
-  reading (see *Sky*). Under **Fine tuning** are the three sun angles and the four times the section
+  reading (see *Sky*); the same sensor and **Judge the reading over** time decide a start by light (see
+  *Starting sooner, by light*). Under **Fine tuning** are the three sun angles and the four times the section
   on the sky describes: **Dark below sun °**, **Light by sun °**, **Dawn and dusk end at sun °**,
   **Judge the reading over**, **Stay at least**, **No change in the last minutes of a chapter** and
   **Stale after**.
@@ -1393,6 +1502,12 @@ tick, so they are on the Now page and not in the entity):
 A `timeline` row whose chapter waits on a condition (asleep, motion, a sensor) has `pending: true` and, when
 the chapter has a latest start, `latest`: the time it starts whatever the condition says (it can be
 after midnight). `latest` is `null` on every other row.
+
+A row whose chapter starts by the sun with a light level (from 0.25.0) also has `light_from`: when it may
+start by light. Until the chapter starts, its `start` is the sun time, the latest it starts; after it has
+started by light, `start` is the time it started and `light_from` stays on the row, so a card tells the two
+apart by the clock. The key is on no other row; the chapters of `tomorrow` and the rows of `after_midnight` carry it too
+where they have one. It never changes with the light, only with the day.
 
 Each row of `timeline` is one of today's chapters, and its `music` lists the music actions that
 chapter runs: zones, fades and inputs first, then what plays (an empty list when it runs none), so a
@@ -1474,7 +1589,7 @@ The events:
 | `type` | Fields | Recorded when |
 | --- | --- | --- |
 | `state` | none | The band changed with no other event to carry it. The day's first event, and the first after Cadence starts and has connected to Home Assistant, is a `state` event when nothing else happened at that moment, so the day always opens with its band. A restart adds one, unless it records something else, such as a chapter that started while Cadence was stopped. |
-| `chapter` | `id`, `name`, `color`, `by` | The running chapter changed, or its name or colour did (a template change to a copy that keeps the chapter ids, or the chapter renamed). A chapter that started while Cadence was stopped is recorded when it starts again. `by` says what started a chapter that waits on a condition: a sensor's name, `motion`, `asleep`, or `hard start` when its latest start came first. It is left out for a chapter that starts at its time. |
+| `chapter` | `id`, `name`, `color`, `by` | The running chapter changed, or its name or colour did (a template change to a copy that keeps the chapter ids, or the chapter renamed). A chapter that started while Cadence was stopped is recorded when it starts again. `by` says what started a chapter that waits on a condition: a sensor's name, `motion`, `asleep`, or `hard start` when its latest start came first; and `light` for a chapter that started sooner by light (from 0.25.0). It is left out for a chapter that starts at its time. |
 | `lights_on` | `cause` or `by_hand: true` | *Run only when occupied*: the building came into use, seen by the sensor named in `cause`, or a light was switched on or changed by hand. |
 | `fading_off` | `quiet`, `fade` | It was quiet for `quiet` minutes and the fade to off began, over `fade` minutes. |
 | `empty` | `quiet` or `by_hand: true`, both optional | The building is empty and its lights are off: `quiet` when the timeout fired the off scene directly, `by_hand` when everything was switched off by hand, neither when a fade-off ended. |
@@ -1527,11 +1642,13 @@ through a restart or a reconnect, and its `transition` stays with it.
 period, when the chapters are the Away template's: what an empty building runs; `template_kind` is
 then `away` and `pending` false); and `chapters`, the enabled ones, with `id`, `name`, `color`,
 `kind`, `nominal` (when it starts; its earliest time, for a chapter that waits on a condition),
-`latest` (as on `timeline`) and `fade` (minutes).
+`latest` (as on `timeline`), `light_from` (as on `timeline`, only on a chapter with a light level) and
+`fade` (minutes).
 
 Home Assistant's recorder stores no attributes at all for a state whose attributes pass 16,384
 bytes, so Cadence keeps those of `sensor.cadence_status` under 14,000. On a day that carries more,
-things go in this order until they fit: the `error` of music actions that failed (`failed` stays),
+things go in this order until they fit: `light_from` (no card reads it, and `start` is true without it),
+the `error` of music actions that failed (`failed` stays),
 cover art (`image`), all but the newest 20 events, `tomorrow` (it becomes `null`), `music` on every
 `timeline` row, and the rest of the events. Events cut this way are counted in `events_dropped`.
 Today's chapters and `transition` are never cut. Should the attributes still be over after all of

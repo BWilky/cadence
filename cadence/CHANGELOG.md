@@ -1,5 +1,75 @@
 # Changelog
 
+## 0.25.0
+
+- **A start by the sun can begin sooner, by light.** On a chapter that starts by the sun (sunset, dusk,
+  sunrise, dawn or a sun angle), the start's panel has a new switch, **Or sooner by light**. Switch it
+  on and give a number of lux: a start that sets (sunset, dusk, an angle on the way down) begins sooner
+  when the outside light **falls below** the number, and one that rises (sunrise, dawn, an angle on the
+  way up) when it **rises above** it. An overcast afternoon then brings the evening chapter on when the
+  room needs it, and a clear one leaves it at the sun time, as always. The sun time is still the latest
+  the chapter starts. It never starts more than three hours before the sun time (fixed, not a
+  setting), and an optional **not before** time on the same panel keeps it later still: the chapter can
+  start by light from the later of the two until the sun time. A **not before** time at or after the
+  sun time leaves it no time at all, and the panel warns: "With this "not before" time it would never
+  start by light." Only a start by the sun can have a light level: never a clock time, a start that
+  waits, or an end.
+- **When the light sensor is believed.** A start by light reads the light sensor chosen under
+  **Settings → Light levels**, the one every storyline reads, and the smoothed light (the middle value
+  over **Judge the reading over**, 15 minutes to begin with), so a passing cloud is not enough. It
+  trusts the sensor only when both are true: the sensor has been live on every reading for a whole
+  smoothing time (since Cadence started, since Home Assistant came back, or since the sensor last
+  dropped out), and it has reported within the last smoothing time (within **Stale after** when
+  smoothing is switched off, and never longer ago than that). With no light sensor set, a sensor that has
+  stopped reporting, Home Assistant not connected, or the building's place not yet known, nothing
+  starts by light and the chapter starts at its sun time, as before. After a restart a chapter waits
+  a whole smoothing time before it can start by light. Known and accepted: a sensor that went silent
+  less than a smoothing time before the window opens, having last said it was dark, can still start the
+  chapter the moment the window opens; a sensor that reports less often than the smoothing time (only
+  on a change, or every 20 minutes) can start a chapter by light only within a smoothing time after
+  each report; a start that sets with a level of 0 can never start by light, since the light is never
+  below 0; and with smoothing set to 0 a single reading is enough.
+- **Only when it is next.** A chapter does not start by light while another chapter is still to come
+  before its sun time, today's or last night's that will still run after midnight, so a start by light
+  never jumps over a chapter you placed before it. Nor does it on the tick that another chapter starts
+  or is released from a hold, nor while an earlier chapter's hold keeps it waiting, nor while its own
+  end is already due. It then starts by light on a later tick if the light still says so, or at its sun
+  time.
+- **Remembered and said.** A chapter that started by light is remembered as a start that waits is: a
+  restart keeps it started and sends nothing again. Activity says `'<chapter>' started by light: 35 lx
+  (the sun time was 17:29)`, before the usual "Entering …" line; the number is the smoothed light. The
+  day's journal gives the chapter event `by: "light"`. With auto mode off it is recorded and said, with
+  nothing sent, as a start that waits is, and the look comes up once when auto mode returns.
+- **Ends.** An end is read against the chapter's sun time, whatever moment it started by light, so a
+  template means the same on a dark day as on a clear one: an end at 19:00 on a chapter whose sun time
+  is 19:43 is the next day's on both.
+- **What the pages and cards show.** Until it starts, the Now page, the status, the cards, the Planner
+  and tomorrow show the sun time, with "or sooner" beside it in the app, and the app draws the stretch
+  from when it may begin up to the sun time, hatched, as it does for a start that waits. Once the
+  chapter has started by light, today shows the time it started (and, in the app, "started by light; the
+  sun time was 17:29"). On the start's panel, **Outside now: 1,240 lx** shows the smoothed light, and a
+  line says when there is no light sensor set (**Settings, Light levels**) or it is not reporting. The
+  posted entities gain a key, `light_from` (when the window opens), only on a chapter that has a light
+  level; it is the first thing left out when the attributes are too large. Nothing else is posted. The
+  app has a new answer, `GET /api/sky/reading`, for the panel.
+- **A template with no start by light sees nothing new.** It sends the same to Home Assistant, keeps
+  the same record, shows the same on the pages and cards and posts the same, byte for byte, through a
+  whole day, midnight, a restart and a manual hold, apart from the one fix below. The update converts
+  nothing: no template or day is changed. A template or a day saved from the new pages carries the two
+  settings on each start by the sun (empty unless you set them). A page left open from before the
+  update does not mention them when it saves: such a save keeps the stored light level while the start is
+  still a start by the sun and is never refused for it.
+- **Fixed (a fault of 0.24.0).** On a template that has both a start marked **after midnight** and a
+  chapter that holds on a sensor, a chapter of last night that the hold kept waiting past midnight, and
+  that was released after midnight, was entered again on every tick: its look was sent again and again,
+  and a manual hold begun under it was dropped each time. It is now entered once, dated by the night it
+  belongs to, and a restart does not enter it again. A template that has not both cannot meet this.
+- **Going back to 0.24.0 keeps running.** 0.24.0 ignores the light level, so the chapter starts at its
+  sun time. Stored starts carry the two settings (the light level and **not before**), which 0.24.0
+  ignores; a template or a day saved while on 0.24.0 loses them. The fault above comes back. Going back
+  while a chapter that started by light is running makes 0.24.0 read it as not yet started: the chapter
+  before it comes back, its look sent once, until the sun time. Take a backup before updating.
+
 ## 0.24.0
 
 - **Resume puts the look back.** When someone presses **Resume automation now** on the Now page, or

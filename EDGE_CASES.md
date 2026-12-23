@@ -158,11 +158,42 @@ Most entries are one of a few mistakes. Check a new feature against each.
   `::test_a_mark_on_an_end_neither_refuses_nor_is_kept`, `::test_the_same_place_with_another_ref_keeps_the_mark`,
   `::test_a_new_override_for_a_chapter_not_on_the_template`; `tests/test_old_documents.py::test_a_start_from_before_loads_unmarked`.
 
+### A page left open from before a start could carry a light level
+- **Scenario:** a Templates page or a Planner pane loaded before 0.25.0 stays open across the update and saves a template or a
+  day whose starts include one by the sun with a light level (set by a current page earlier). Its starts carry neither
+  `light_lux` nor `light_not_before`. Or a page that sends only one of the two. Or an old page that changes a sunset into a
+  clock time.
+- **Catch:** a start is stored whole, so the save would have written every start with no light level, and the chapter would
+  have started only at its sun time from then on, with nobody told. Or the save would have been refused for a level the
+  page never sent.
+- **Rule now:** a save that sends neither key keeps the stored pair (`routes._keep_start_keys`, by place id, and for a day's
+  `chapter_overrides[].start` by chapter id; from `model_fields_set`), kept or dropped together, and only when neither is sent:
+  kept when the sent start is otherwise the same as the stored one, or is still `kind == "sun"`; otherwise dropped with no
+  error (an old page that moves the chapter to a clock time means it). A page that sends one key only is taken at its word. A
+  place new to the document keeps nothing. `null` clears. A refusal (400, `"<chapter>" cannot start by light: <why>`) is only
+  ever for a level the page itself sent, and only for a start that is new or changed, so a stored start that breaks the rule
+  still saves unchanged. NaN and infinity are refused (the route does it, not the model, so stored documents still load). An end
+  with a level is neither refused nor kept. The current pages send both keys on every start (null for none, never `""`), so they
+  never rely on this rule. A stored start from 0.24.0 loads with no level.
+- **Guarded by:** `tests/test_shared_chapters_api.py::test_a_light_start_is_stored_and_read_back`,
+  `::test_a_page_from_before_keeps_the_light_keys`, `::test_a_page_from_before_that_changes_the_kind_drops_them`,
+  `::test_null_clears_the_light_level`, `::test_a_days_own_chapters_and_an_override_keep_them`,
+  `::test_a_light_start_the_rules_do_not_allow_is_refused`, `::test_a_light_level_that_is_not_a_finite_number_is_refused`,
+  `::test_zero_and_a_not_before_alone_are_stored`, `::test_an_end_with_a_light_level_neither_refuses_nor_is_kept`,
+  `::test_a_stored_light_start_that_breaks_the_rule_still_saves_unchanged`,
+  `::test_the_mark_and_the_light_keys_are_kept_together`; `tests/test_old_documents.py::test_a_start_from_before_has_no_light_level`.
+
 ### Going back a version
 - **Scenario:** 0.19 cannot read templates saved by 0.20.
 - **Rule now:** none in code. The changelog says so, and an update is installed with a backup.
 - **0.24.0 to 0.23.0:** 0.23.0 loads everything and ignores `after_midnight`, so a chapter marked after midnight starts on its
   own date's small hours instead of the next day's; Resume only ends the hold again. Nothing is lost on the way back.
+- **0.25.0 to 0.24.0:** 0.24.0 loads everything and ignores `light_lux` and `light_not_before`, so a chapter with a light level
+  starts at its sun time; a template or a day saved while on 0.24.0 loses the two keys; and the fault of "A row of last night
+  that its night's hold kept waiting past midnight" comes back (on a template with both a start marked after midnight and a
+  chapter hold). A chapter running that started by light is not replayed by 0.24.0 (it replays `triggered` onto rows that wait,
+  and this one does not), so 0.24.0 reads it as not started until its sun time: the chapter before it comes back, with its look sent
+  once, until then (read from the code, not tried).
 
 ## Saving from the app
 
@@ -1788,3 +1819,32 @@ Most entries are one of a few mistakes. Check a new feature against each.
   moment of the change, and that is kept in memory only: after a restart in that gap the default beneath is as for a
   night with nothing marked (the same default runs on as one run, or the new date's from 00:00). Guarded by
   `tests/test_lamps_left.py::test_a_tail_switched_off_in_the_gap_ends_the_night_then`.
+- A sensor that went silent less than the smoothing time before the window of a start by light opens, having last said it
+  was dark, is still believed (`fresh` is a report within the smoothing time): the chapter can start by light the moment
+  the window opens, on a report up to that old. Pinned by `tests/test_start_by_light.py::test_a_sensor_silent_for_less_than_the_smoothing_time_can_still_start_it`.
+- A sensor that reports less often than the smoothing time (only on a change, or every 20 minutes) is believed only within
+  the smoothing time after each report, so it can start a chapter by light only then; a sensor that says nothing in steady
+  light is not believed in between. Guarded by `tests/test_start_by_light.py::test_a_slow_sensor_starts_it_only_within_the_smoothing_time_after_a_report`.
+- A start that sets, with a light level of 0, can never start by light: the smoothed light is never below 0. (A rising start with
+  0 starts on any light above 0.) With the smoothing time set to 0, one reading is enough: `steady` is true on the first live
+  reading. Guarded by `tests/test_sky.py::test_steady_with_no_smoothing_is_true_on_the_first_live_reading` and
+  `tests/test_start_by_light.py::test_with_smoothing_off_the_stale_time_is_the_limit`.
+- A start by light is unannounced: until it fires the row is a plain sun start, so the status's next chapter, a manual hold's
+  announced end and the sky's quiet time before a chapter all count from the sun time. A hold begun in the window is announced
+  "until" the sun time and released by the start by light when it comes. Guarded by
+  `tests/test_start_by_light.py::test_a_chapter_started_by_light_can_be_held_and_ended_by_a_waiting_end_with_no_earliest`.
+- After a restart (or Home Assistant coming back) nothing starts by light for a whole smoothing time; a chapter already started
+  by light stays started. Guarded by `tests/test_start_by_light.py::test_a_restart_before_it_fired_waits_for_a_steady_reading`
+  and `::test_a_restart_after_it_fired_keeps_it_started`.
+- When a start's sun event does not happen that day (the noon fallback), a start by light still gets a window, from the fallback
+  time.
+- The start editor's "Outside now" is the smoothed light read when the panel opens or the switch is turned on, not live, and it does not
+  say whether Cadence would believe the reading at that moment. Saving with the switch on and the number empty stores the start with no
+  level (the panel says to give one or switch it off).
+- A day shown in the Planner that is already past can draw "or sooner" and the hatched stretch for a start that has already
+  come, where the server sends `light_from` for it (the page cannot tell without a clock for that day).
+- A row of last night released after midnight by its own night's hold has no `carry_over.since` (it is set only for marked
+  rows), and `manual_apply` with no chapter answers False under that row (it reads today's rows only). Older than 0.25.0.
+- `light_lux` takes `true` and `"40"` by pydantic's lax numbers, as the other numbers do, and `-0.0` is stored as `-0.0`.
+- The first-tick branch of "the chapter running started on this tick" in `_arm_light` (no previous tick) is covered by no test: a
+  first tick never has a steady reading, so it never decides anything.
