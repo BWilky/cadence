@@ -2512,12 +2512,26 @@ class Engine:
         `now` is inside the window, the row is switched on, and the smoothed light is past the level the way the start looks
         (`light_says`, read from the start as the day's overrides leave it). It is remembered as a waiting start is
         (`triggered`, under `day`'s key, which `_resolve` replays), said in Activity and given `by: "light"` in the journal.
+        It starts only as the NEXT chapter: not while another switched-on row of `rows` is still to come before its sun time (a
+        start at or after `now`; or one that waits for its condition, with its earliest before the sun time, and has not started),
+        as the rows stood when the step began, so two starts by light in a row never start on the same tick and none jumps
+        over a chapter placed before it. Once that chapter has started, it may start on a later tick inside its window.
         `day` is the rows' own day; `today` the tick's date when that is another (last night's rows marked after midnight)."""
         if not any(r.light_from for r in rows):
             return False
         if reading is None or not (reading.steady and reading.fresh) or self._place is None or not self.ha.connected.is_set():
             return False
-        fired = False
+
+        def to_come(x: ResolvedChapter, before: datetime) -> bool:
+            """Whether row `x` is still to come before `before`: it starts now or later (one that starts on this very tick has not
+            run yet), or it waits for its condition from before then."""
+            if not x.enabled:
+                return False
+            if x.start is None:
+                return x.pending_condition and datetime.fromisoformat(x.nominal) < before
+            return now <= datetime.fromisoformat(x.start) < before
+
+        due: list[tuple[ResolvedChapter, datetime]] = []  # (decided on the rows as they stood: nothing below changes a row first)
         starts: dict[str, ChapterStart] | None = None
         for r in rows:
             if not (r.light_from and r.start and r.enabled):
@@ -2525,6 +2539,8 @@ class Engine:
             sun_at = datetime.fromisoformat(r.start)
             if not datetime.fromisoformat(r.light_from) <= now < sun_at:
                 continue  # (not open yet, or past: the sun time is the start, or it has started)
+            if any(to_come(x, sun_at) for x in rows if x is not r):
+                continue  # not the next chapter: one placed before it has still to start
             if starts is None:
                 plan = None if self._away_look() is not None else self.plan(day)
                 pairs = apply_overrides(self._chapters_for(day, live=True), plan.chapter_overrides if plan else [])
@@ -2532,12 +2548,14 @@ class Engine:
             start = starts.get(r.chapter_id)
             if start is None or not light_says(start, reading.smoothed):
                 continue
+            due.append((r, sun_at))
+        for r, sun_at in due:
             self.triggered[self._ck(day, r.chapter_id)] = now.isoformat()
             r.start = now.isoformat()
-            fired = True
             said = f"{round(reading.smoothed or 0)} lx (the sun time was {sun_at.astimezone(self.tz).strftime('%H:%M')})"
             self._log("info", "chapter", f"'{r.name}' started by light: {said}")
             self._started_by[r.chapter_id] = "light"
+        fired = bool(due)
         if fired:
             self._prune_runtime(today or day)
             self._persist_runtime()

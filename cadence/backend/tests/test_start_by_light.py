@@ -4,8 +4,9 @@ report no older than the stale time), Home Assistant connected and the building'
 as a waiting start is (`triggered`, under its day), so a restart keeps it started. A template with no start by light never
 runs a line of the new step past its first test.
 
-The day is 2026-09-22 in the test building, whose dusk is at 19:43 (the window opens at 16:43) and sunrise at 07:00. The
-next morning's dawn is at 06:29."""
+The building's clock here is a fixed offset, UTC-7 (`Etc/GMT+7`), so no time below depends on a machine's time-zone data: on
+2026-09-22 its dusk is at 19:43 (the window opens at 16:43) and sunrise at 07:00; the next morning's dawn is at 06:29 (worked out
+by the sun alone, and asserted from the schedule in `test_the_day_is_as_the_tests_say`)."""
 
 from __future__ import annotations
 
@@ -13,7 +14,7 @@ import contextlib
 import copy
 import inspect
 import sys
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
@@ -23,14 +24,34 @@ from cadence.models import ChapterOverride, ChapterStart, Variant
 from . import test_chapter_ends as ends
 from .conftest import make_engine
 from .test_after_midnight import LATE, _night, marked
-from .test_chapter_ends import CLOUDY, SUNNY, D, _ch, _chapter, _fresh, _journal, _logged, _template, _tick, at, clock, first_start, utc
+from .test_chapter_ends import CLOUDY, SUNNY, D, _ch, _chapter, _fresh, _journal, _logged, _template, _tick, clock, first_start, utc
 from .test_default_chapter import _plan
 from .test_engine import _configure, _freeze
 
+ZONE = "Etc/GMT+7"  # the building's time zone in these tests: UTC-7 all year, in every time-zone database
+FIXED = timezone(timedelta(hours=-7))
 SUN_TIME = "2026-09-22T19:43:26"  # Dusk's sun time, to the second, in the building (see `test_the_day_is_as_the_tests_say`)
 DUSK_FADE = ("lutron_scene_fade", "fade_to_scene", None, {"scene": "scene.evening", "duration": 600})
 DUSK_ALT = ("lutron_scene_fade", "fade_to_scene", None, {"scene": "scene.day_cloudy", "duration": 600})
 NIGHT = CLOUDY  # Night, 22:00
+
+
+def at(h, m=0, day=22) -> datetime:
+    """A time on the building's clock (UTC-7)."""
+    return datetime(2026, 9, day, h, m, tzinfo=FIXED)
+
+
+@pytest.fixture
+def fake_ha(fake_ha):
+    """The shared stand-in for Home Assistant, with the building on a fixed UTC-7 clock."""
+    fake_ha.config["time_zone"] = ZONE
+    return fake_ha
+
+
+def _fixed_clock(engine, ha) -> None:
+    """An engine made with another stand-in (`_fresh`): put its building on the fixed UTC-7 clock."""
+    ha.config["time_zone"] = ZONE
+    engine._on_connection(True)
 
 
 def dusk(light_lux: float | None = 40, not_before: str | None = None) -> ChapterStart:
@@ -99,9 +120,12 @@ async def test_the_day_is_as_the_tests_say(engine, fake_ha):
     _dusk_day(engine, fake_ha)
     rows = {r.chapter_id: r for r in engine._resolve(date(2026, 9, 22), engine.settings())[2]}
     sun = datetime.fromisoformat(rows["dusk"].start)
-    assert sun.strftime("%H:%M:%S") == "19:43:26" and sun.utcoffset() == timedelta(hours=-7)
+    assert engine.tz.key == ZONE and sun.isoformat().startswith(SUN_TIME) and sun.utcoffset() == timedelta(hours=-7)
     assert datetime.fromisoformat(rows["dusk"].light_from) == sun - timedelta(hours=3)
     assert not rows["dusk"].pending_condition
+    sun = engine.sun
+    assert sun.resolve(date(2026, 9, 22), "sunrise", None, "rising", 0).strftime("%H:%M") == "07:00"
+    assert sun.resolve(date(2026, 9, 23), "dawn", None, "rising", 0).strftime("%H:%M") == "06:29"
 
 
 # ----------------------------------------------------------------------------------------------- the promise
@@ -140,6 +164,7 @@ async def _a_night_with_a_restart(tmp_path) -> None:
     """The previous release's night template (Overnight 23:30, Late marked after midnight at 01:00, Morning 07:00), from the
     evening through a restart at 00:45 to the next morning."""
     eng, ha, store = _fresh(tmp_path, "night")
+    _fixed_clock(eng, ha)
     _night(eng, ha)
     for when in (at(18, 0), at(23, 35), at(0, 30, day=23)):
         await _tick(eng, when)
@@ -205,6 +230,7 @@ async def _afternoon(tmp_path, name: str, light_lux: float | None, lux_at) -> li
     """An engine of its own, Dusk with `light_lux`, ticked every 5 minutes from 16:00 to 20:00 (and at 19:43 and 19:44) with the
     light sensor at `lux_at(when)`: what each tick sent, said, applied, recorded and saved."""
     eng, ha, store = _fresh(tmp_path, name)
+    _fixed_clock(eng, ha)
     _dusk_day(eng, ha, dusk(light_lux))
     out = []
     times = sorted({*_minutes(at(16, 0), at(20, 0), 5), at(19, 43), at(19, 44)})
@@ -525,3 +551,108 @@ async def test_a_record_at_or_after_the_sun_time_is_not_a_start_by_light(engine,
     assert _scenes(await _tick(engine, at(21, 30))) == []
     assert _chapter(engine) == "dusk" and engine.last_status.chapter["start"].startswith(SUN_TIME)
     assert _by_light(engine) == []
+
+
+# ----------------------------------------------------------------------------------------------- only as the next chapter
+
+
+def _afternoon_day(engine, fake_ha, between: ChapterStart, **fields) -> None:
+    """Daytime 08:00 (scene.day_sunny), a chapter between, Afternoon (scene.day_cloudy, no fade), Dusk by light (40 lx, sun
+    time 19:43), Night 22:00."""
+    _dusk_day(engine, fake_ha)
+    t = engine.store.get("template", "standard_day")
+    t["chapters"].insert(1, _ch("afternoon", between, "day_cloudy", **fields).model_dump())
+    engine.store.put("template", "standard_day", t)
+
+
+def _next(engine) -> tuple[str, str]:
+    st = engine.last_status.next_chapter
+    return st["id"], st["at"]
+
+
+async def test_a_chapter_by_light_waits_to_be_the_next_one(engine, fake_ha):
+    """Daytime 08:00, Afternoon 18:00, Dusk by light (sun time 19:43). Dark enough and trusted from 17:45: nothing starts then,
+    since Afternoon comes first; Afternoon starts at 18:00 and Dusk by light on the next tick. Each look goes out once, the
+    status's next chapter is true at every tick, and a manual hold begun at 17:50 lasts until 18:00 and is released then."""
+    _afternoon_day(engine, fake_ha, clock("18:00"))
+    _lux(fake_ha, 30)
+    sent = []
+    for when in _minutes(at(17, 30), at(17, 59)):
+        sent += _scenes(await _tick(engine, when))
+        assert _chapter(engine) == "daytime" and _next(engine) == ("afternoon", at(18, 0).isoformat())
+        if when == at(17, 50):
+            engine._begin_hold("The lights were changed by hand")
+            assert engine.hold.until == at(18, 0).isoformat()
+    assert engine.sky_reading.steady and engine.triggered == {} and _by_light(engine) == []
+    sent += _scenes(await _tick(engine, at(18, 0)))
+    assert _chapter(engine) == "afternoon" and not engine.hold.active and _logged(engine, "released at chapter change")
+    assert _next(engine)[0] == "dusk" and _next(engine)[1].startswith(SUN_TIME)
+    sent += _scenes(await _tick(engine, at(18, 1)))
+    assert _chapter(engine) == "dusk" and _next(engine) == ("night", at(22, 0).isoformat())
+    assert engine.triggered == {f"{D}|dusk": at(18, 1).isoformat()}
+    for when in _minutes(at(18, 2), at(19, 50), 4):
+        sent += _scenes(await _tick(engine, when))
+    assert sent == [SUNNY, CLOUDY, DUSK_FADE]
+
+
+async def test_a_chapter_between_switched_off_for_the_day_is_not_waited_for(engine, fake_ha):
+    _afternoon_day(engine, fake_ha, clock("18:00"))
+    _plan(engine, D, chapter_overrides=[ChapterOverride(chapter_id="afternoon", enabled=False)])
+    _lux(fake_ha, 30)
+    walked = await _chapters(engine, at(17, 30), at(18, 5))
+    assert _started_at(walked, "dusk") == at(17, 45) and [c for _, _, s in walked for c in s] == [SUNNY, DUSK_FADE]
+
+
+@pytest.mark.parametrize("door", [(18, 10), None], ids=["it starts", "its latest"])
+async def test_a_chapter_between_that_waits_is_waited_for(engine, fake_ha, door):
+    """Afternoon waits for the door from 17:00, at 18:30 at the latest: armed, not started. Dusk by light waits for it: when
+    the door opens at 18:10, Afternoon starts and Dusk follows on the next tick; with the door shut, Afternoon starts at its
+    latest, 18:30, and Dusk follows."""
+    fake_ha.set("binary_sensor.door", "off")
+    _afternoon_day(engine, fake_ha, ChapterStart(kind="sensor", entity_id="binary_sensor.door", earliest="17:00", latest="18:30"))
+    _lux(fake_ha, 30)
+    walked = await _chapters(engine, at(17, 30), door and at(*door) - timedelta(minutes=1) or at(18, 29))
+    assert {c for _, c, _ in walked} == {"daytime"} and engine.triggered == {}
+    if door:
+        fake_ha.set("binary_sensor.door", "on")
+    starts = at(*door) if door else at(18, 30)
+    walked = await _chapters(engine, starts, starts + timedelta(minutes=2))
+    assert [(c, s) for _, c, s in walked] == [("afternoon", [CLOUDY]), ("dusk", [DUSK_FADE]), ("dusk", [])]
+    assert engine.triggered == {f"{D}|afternoon": starts.isoformat(), f"{D}|dusk": (starts + timedelta(minutes=1)).isoformat()}
+
+
+async def test_two_chapters_by_light_in_a_row_start_one_after_the_other(engine, fake_ha):
+    """Glow by light at sunset (19:11) and Dusk by light at dusk (19:43), both below 40 lx: when the light is trusted at 17:45
+    both windows are open, but Dusk is not the next chapter until Glow has started. Glow starts at 17:45, Dusk at 17:46."""
+    _afternoon_day(engine, fake_ha, ChapterStart(kind="sun", sun_event="sunset", light_lux=40))
+    _lux(fake_ha, 30)
+    walked = await _chapters(engine, at(17, 30), at(17, 50))
+    assert [(w, c, s) for w, c, s in walked if s] == [
+        (at(17, 30), "daytime", [SUNNY]),
+        (at(17, 45), "afternoon", [CLOUDY]),
+        (at(17, 46), "dusk", [DUSK_FADE]),
+    ]
+    assert engine.triggered == {f"{D}|afternoon": at(17, 45).isoformat(), f"{D}|dusk": at(17, 46).isoformat()}
+    assert [m.split(":")[0] for m in _by_light(engine)] == ["'Afternoon' started by light", "'Dusk' started by light"]
+
+
+async def test_a_marked_chapter_by_light_waits_for_the_nights_chapter_before_it(engine, fake_ha):
+    """The night's rows: Overnight 23:30, Owl marked after midnight at 04:00, and Late marked at dawn (06:29) by light above 200
+    lx. Light enough from 03:00 and Late's window open from 03:29, but Owl comes first: Owl starts at 04:00 and Late by light
+    on the next tick, under its own day's key."""
+    from .test_after_midnight import OWL
+
+    _night(
+        engine,
+        fake_ha,
+        marked(kind="sun", sun_event="dawn", direction="rising", light_lux=200),
+        _ch("owl", marked(kind="clock", time="04:00"), "owl_glow"),
+    )
+    fake_ha.set("sun.sun", "below_horizon", elevation=-12.0)
+    _lux(fake_ha, 500)
+    await _tick(engine, at(23, 35))
+    _lux(fake_ha, 250)
+    walked = await _chapters(engine, at(3, 0, day=23), at(4, 5, day=23))
+    assert [(w, c, s) for w, c, s in walked if s] == [(at(4, 0, day=23), "owl", [OWL]), (at(4, 1, day=23), "late", [LATE])]
+    assert {c for w, c, _ in walked if w < at(4, 0, day=23)} == {"overnight"}
+    assert engine.triggered == {f"{D}|late": at(4, 1, day=23).isoformat()}

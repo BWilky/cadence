@@ -1485,6 +1485,23 @@ Most entries are one of a few mistakes. Check a new feature against each.
 - **Guarded by:** `tests/test_start_by_light.py::test_dusk_starts_sooner_when_it_is_dark_enough`,
   `::test_a_chapter_started_by_light_can_be_held_and_ended`, `::test_a_dry_run_records_the_start_by_light_and_sends_nothing`.
 
+### A chapter placed between the window and the sun time
+- **Scenario:** Daytime 08:00, Afternoon 18:00, Dusk by light (sun time 19:43), dark from 17:45; or Afternoon waits for a
+  sensor from 17:00 (at 18:30 at the latest); or Afternoon is itself by light at sunset; or, in the night, Owl marked at 04:00
+  before Late marked at dawn by light.
+- **Catch:** rows keep their order by the sun time, so Dusk started at 17:45 stayed current past 18:00 and Afternoon never ran,
+  while the status still named Afternoon at 18:00 next and a hold begun at 17:50 was announced "until 18:00" and not released then.
+- **Rule now (the controller's ruling):** a chapter starts by light only as the next chapter: not while another switched-on row of
+  its list is still to come before its sun time (a start at or after now, so one starting on this very tick counts; or a row that
+  waits for its condition from before that time and has not started), judged on the rows as they stood when the step began. Once
+  that chapter has started, the light start may start on a later tick in its window. A row switched off for the day is not waited
+  for. In the night's step the list is last night's rows marked after midnight; the bound is kept as before.
+- **Guarded by:** `tests/test_start_by_light.py::test_a_chapter_by_light_waits_to_be_the_next_one`,
+  `::test_a_chapter_between_switched_off_for_the_day_is_not_waited_for`, `::test_a_chapter_between_that_waits_is_waited_for`,
+  `::test_two_chapters_by_light_in_a_row_start_one_after_the_other`,
+  `::test_a_marked_chapter_by_light_waits_for_the_nights_chapter_before_it`,
+  `::test_a_marked_dawn_chapter_starts_by_light_in_the_night` (the bound).
+
 ### A day's override of a start by light
 - **Scenario:** Dusk switched off for the day; its look forced for the day; its start replaced for the day by one with another
   light level.

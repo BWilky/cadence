@@ -531,10 +531,11 @@ async def test_each_storyline_starts_by_light_on_its_own(engine, store, fake_ha,
     """Main's Dusk starts by light below 40 lx, the exterior's below 10 lx, on the site's one light sensor. Each engine has its
     own sky and its own record: at 30 lx from 17:00 main's Dusk starts at 17:15 (trusted after a whole smoothing time) and the
     exterior's does not; the exterior, ticking from 17:30 at 5 lx, starts its own at 17:45, by its own reading. Neither starts,
-    records or says the other's."""
-    from .test_chapter_ends import D, at
-    from .test_start_by_light import DUSK_FADE, _by_light, _dusk_day, _lux
+    records or says the other's. (On the fixed UTC-7 clock of the start-by-light tests: no time depends on time-zone data.)"""
+    from .test_chapter_ends import D
+    from .test_start_by_light import DUSK_FADE, _by_light, _dusk_day, _fixed_clock, _lux, at
 
+    _fixed_clock(engine, fake_ha)
     _dusk_day(engine, fake_ha)
     ext = _storyline(store, fake_ha, tmp_path)
     x_day = ext.store.get("template", "x_day")
