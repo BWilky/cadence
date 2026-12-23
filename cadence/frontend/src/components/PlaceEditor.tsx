@@ -25,19 +25,33 @@ function startTime(c: Chapter): string | null {
   return (s.kind === "clock" ? s.time : s.kind === "sun" ? null : s.earliest) || null;
 }
 
+/** The day after a day in the Planner, as its own chapters are laid out by the server: the first of them to start (its name
+ * and "HH:MM"), or null when it has none. */
+export type NextDay = { first: { name: string; at: string } | null };
+
 /**
- * What is wrong with a chapter marked "after midnight" among the places of its template (or day): it starts at or after the
- * earliest own start (one that is on and not after midnight) of the same list, so it would never run; or the list has no
- * own chapter at all, and a chapter with no end would not be carried into the night.
+ * What is wrong with a chapter marked "after midnight": it starts at or after the next day's first own start (one that is
+ * on and not after midnight), so it would never run; or the next day has no own chapter at all, and a chapter with no end
+ * would not be carried into the night. On a template the next day is the template itself, so its own places stand for it
+ * (a start by the sun is not compared: the page cannot know the sun's time). In the Planner's day it is the day after as
+ * the server lays it out (`next`); while that is not loaded (null) nothing is said rather than something wrong.
  */
-function nightWarnings(c: Chapter, places: Chapter[]): string[] {
-  if (!c.start.after_midnight || !c.enabled) return [];
-  const own = places.filter((p) => p.enabled && !p.start.after_midnight && p.id !== c.id);
+function nightWarnings(c: Chapter, places: Chapter[], next?: NextDay | null): string[] {
+  if (!c.start.after_midnight || !c.enabled || next === null) return [];
+  let first: { name: string; at: string } | undefined;
+  let none: boolean;
+  if (next) {
+    first = next.first ?? undefined;
+    none = !next.first;
+  } else {
+    const own = places.filter((p) => p.enabled && !p.start.after_midnight && p.id !== c.id);
+    first = own.flatMap((p) => (startTime(p) ? [{ name: p.name, at: startTime(p)! }] : [])).sort((a, b) => a.at.localeCompare(b.at))[0];
+    none = !own.length;
+  }
   const out: string[] = [];
   const mine = startTime(c);
-  const first = own.flatMap((p) => (startTime(p) ? [{ name: p.name, at: startTime(p)! }] : [])).sort((a, b) => a.at.localeCompare(b.at))[0];
   if (mine && first && mine >= first.at) out.push(`This starts after the next day's first chapter (${first.name}, ${first.at}), so it would never run.`);
-  if (!own.length && !c.end) out.push("This has no end, and the day has no chapter of its own to stop it, so it would not be carried into the night.");
+  if (none && !c.end) out.push("This has no end, and the day has no chapter of its own to stop it, so it would not be carried into the night.");
   return out;
 }
 
@@ -50,8 +64,10 @@ function nightWarnings(c: Chapter, places: Chapter[]): string[] {
  * on its line (the template editor says there how many templates use the chapter). `where` says whose use it is, for
  * the on/off switch's words: a template's (the default) or a day's in the Planner. `places` is every chapter of the same
  * template (or day), this one included: a chapter marked "after midnight" that would not run is warned of under "Starts".
+ * `nextDay` is for a day's use (the Planner): the day after, which such a chapter is judged against; null while it is not
+ * loaded. A template's use leaves it out: the template is the day after too, and `places` stand for it.
  */
-export function PlaceEditor({ chapter: c, chapters, onChange, aside, where = "template", places }: { chapter: Chapter; chapters: ChapterDef[]; onChange: (p: Partial<Chapter>) => void; aside?: React.ReactNode; where?: "template" | "day"; places?: Chapter[] }) {
+export function PlaceEditor({ chapter: c, chapters, onChange, aside, where = "template", places, nextDay }: { chapter: Chapter; chapters: ChapterDef[]; onChange: (p: Partial<Chapter>) => void; aside?: React.ReactNode; where?: "template" | "day"; places?: Chapter[]; nextDay?: NextDay | null }) {
   const choices = byName(chapters);
   const found = c.ref && choices.some((d) => d.id === c.ref) ? c.ref : null; // the shared chapter used, while it exists
   const pick = (id: string) => {
@@ -76,7 +92,7 @@ export function PlaceEditor({ chapter: c, chapters, onChange, aside, where = "te
       ) : null}
       <Field label="Starts">
         <StartEditor value={c.start} onChange={(s) => onChange({ start: s })} />
-        {nightWarnings(c, places ?? [c]).map((w) => (
+        {nightWarnings(c, places ?? [c], nextDay).map((w) => (
           <p key={w} className="help" style={{ color: "var(--warn)" }}>
             {w}
           </p>

@@ -99,6 +99,7 @@ export function TemplateSlate(props: { template: Template; picked: string | null
             emptyText={preview ? "No chapters yet" : undefined}
             hourH={HOUR_H}
             nextFirst={nextFirst}
+            nextNone={nextFirst == null}
             nightUntil={nightStopsAt(view.chapters, view.date, view.chapters)}
             keyboard
           />

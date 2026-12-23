@@ -2758,6 +2758,17 @@ label.row.toggle-row {
   opacity: 0.8;
   font-variant-numeric: tabular-nums;
 }
+/* the Planner's word for the Midnight rule, once, in the hour gutter under the 24:00 label */
+.midnight-word {
+  position: absolute;
+  right: 6px;
+  margin-top: 8px;
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--text-2);
+  pointer-events: none;
+}
 .hour-label .plus1 {
   margin-left: 2px;
   font-size: 8px;

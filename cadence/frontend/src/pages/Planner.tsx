@@ -3,10 +3,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { addDays, api, describeStart, fmtTime, hhmm, hhmmAt, minutesOfDay, navigate, planApi, todayISO, type useLive } from "../api";
 import { byName, fmtFade, freshId, useOf, withPlaces } from "../chapterUse";
 import { ContextMenu, type MenuItem, type MenuState } from "../components/ContextMenu";
-import { DayColumn, firstOwnStart, nightExtra, nightStopsAt } from "../components/DayColumn";
+import { DayColumn, firstOwnChapter, firstOwnStart, nightExtra, nightStopsAt } from "../components/DayColumn";
 import { AUTOMATIC, DayTemplateList, SwitchTodayDialog } from "../components/DayTemplate";
 import { musicSummary } from "../components/MusicRow";
-import { PlaceEditor } from "../components/PlaceEditor";
+import { PlaceEditor, type NextDay } from "../components/PlaceEditor";
 import { useSensorGroups } from "../components/SensorRef";
 import { WindowsEditor, defaultStart, movedStart } from "../components/StartEditor";
 import { waitingEndText, type TrackContext } from "../components/Track";
@@ -418,6 +418,13 @@ export function Planner({ live }: { live: ReturnType<typeof useLive> }) {
         <div className="grid week-grid" style={{ gridTemplateColumns: `${GUTTER}px repeat(7, minmax(0, 1fr))`, height: (HOUR_H * (1440 + extra)) / 60 }}>
           <div className="relative">
             {Array.from({ length: 24 + extra / 60 }, (_, h) => (h === 0 ? null : <HourLabel key={h} hour={h} top={h * HOUR_H} />))}
+            {/* The Midnight rule runs through every column; its word is said once, here, under 24:00 (a column is too narrow
+                for it on a phone). */}
+            {extra > 0 ? (
+              <div className="midnight-word" style={{ top: 24 * HOUR_H }}>
+                Midnight
+              </div>
+            ) : null}
           </div>
           {nowLine != null && weekDays.includes(today) ? (
             <div className="now-line" style={{ top: nowLine }}>
@@ -449,6 +456,9 @@ export function Planner({ live }: { live: ReturnType<typeof useLive> }) {
                 hourH={HOUR_H}
                 extra={extra}
                 nextFirst={firstOf(addDays(date, 1))}
+                nextNone={!!cache[addDays(date, 1)] && firstOf(addDays(date, 1)) == null}
+                live
+                midnightWord={false}
                 nightUntil={nightStopsAt(cache[addDays(date, -1)]?.chapters, addDays(date, -1), d.chapters)}
                 sheet={!d.detached && d.chapters.length > 0 && !revealed.has(date) ? { label: d.template_name ?? "Template", onToggle: () => toggleReveal(date), onOpen: () => setOpen(date) } : null}
               />
@@ -487,6 +497,7 @@ export function Planner({ live }: { live: ReturnType<typeof useLive> }) {
           defaultId={defaultId}
           chapters={chapters}
           statusDate={st?.date}
+          nextDay={cache[addDays(openView.date, 1)] ? { first: firstOwnChapter(cache[addDays(openView.date, 1)].chapters) } : null}
           occupiedOnlyToday={!!st?.presence}
           focusChapter={focusChapter}
           onClose={() => {
@@ -662,7 +673,7 @@ function ChapterDetail({ res, fade }: { res: ResolvedChapter | undefined; fade: 
 }
 
 /** Slide-over pane for one day. */
-function DayPane(props: { view: DayView; templates: Template[]; defaultId: string | null; chapters: ChapterDef[] | null; statusDate: string | undefined; occupiedOnlyToday: boolean; focusChapter: string | null; onClose: () => void; onSaved: () => Promise<unknown>; onCopy: () => void }) {
+function DayPane(props: { view: DayView; templates: Template[]; defaultId: string | null; chapters: ChapterDef[] | null; statusDate: string | undefined; nextDay: NextDay | null; occupiedOnlyToday: boolean; focusChapter: string | null; onClose: () => void; onSaved: () => Promise<unknown>; onCopy: () => void }) {
   const { view } = props;
   const groups = useSensorGroups();
   const [plan, setPlan] = useState<DayPlan>(view.plan ?? emptyPlan(view.date));
@@ -957,6 +968,7 @@ function DayPane(props: { view: DayView; templates: Template[]; defaultId: strin
                         <PlaceEditor
                           where="day"
                           places={own}
+                          nextDay={props.nextDay}
                           chapter={c}
                           chapters={props.chapters}
                           // Another chapter picked: a look forced for this one has a key the new chapter's looks do not.

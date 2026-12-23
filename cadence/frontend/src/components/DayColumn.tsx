@@ -18,6 +18,12 @@ export function firstOwnStart(chapters: ResolvedChapter[]): number | null {
   return m.length ? Math.min(...m) : null;
 }
 
+/** A day's first chapter of its own to start, as its name and "HH:MM", or null when it has none. */
+export function firstOwnChapter(chapters: ResolvedChapter[]): { name: string; at: string } | null {
+  const first = chapters.filter((c) => c.enabled && !c.tail).sort((a, b) => startMinute(a) - startMinute(b))[0];
+  return first ? { name: first.name, at: hhmm(startMinute(first)) } : null;
+}
+
 /** Where a chapter after midnight stops, in minutes from its own day's 00:00: its end, else the day after's first own
  * start (`nextFirst`, minutes of that day), else not known (Infinity). */
 function tailStop(t: ResolvedChapter, date: string, nextFirst: number | null): number {
@@ -82,6 +88,14 @@ export function DayColumn(props: {
   extra?: number;
   // The next day's first own start (minutes of that day): where this day's night stops. Null/undefined: none, or not known.
   nextFirst?: number | null;
+  // The next day is known to have no chapter of its own: a chapter after midnight with no end is not carried into it, so
+  // it never runs (drawn dimmed, as one starting after the next day's first chapter is).
+  nextNone?: boolean;
+  // `currentId` is the chapter running now (the Planner's today), not one picked: this day's chapters after midnight start
+  // tomorrow, so none of them is the one running (last night's is, drawn as the carry-over), and none is outlined.
+  live?: boolean;
+  // The word "Midnight" on the rule (default true). The Planner draws it once, in its hour gutter, instead.
+  midnightWord?: boolean;
   // The minute until which the day before's night still runs in this day: the default beneath starts after it.
   nightUntil?: number;
   // Each block drawn is a button for the keyboard too: a tab stop, its name and start read out, Enter or Space opens it
@@ -243,7 +257,7 @@ export function DayColumn(props: {
       ))}
       {total > 1440 ? (
         <div className="midnight" style={{ top: pct(1440) + "%" }}>
-          {own > 0 ? <span>Midnight</span> : null}
+          {own > 0 && props.midnightWord !== false ? <span>Midnight</span> : null}
         </div>
       ) : null}
       {sr != null && ss != null ? (
@@ -320,13 +334,16 @@ export function DayColumn(props: {
         const e = r.bottom; // the next start, or the end when that comes first
         const next = nextIdx >= 0 ? chapters[nextIdx] : null;
         const v = props.variantOf?.(c);
-        // Dim: over for today, or (after midnight) starting when the next day's first chapter has already started: it never runs.
-        const past = (nowMin != null && (r.tail?.to ?? e) < nowMin) || (!!c.tail && props.nextFirst != null && s >= 1440 + props.nextFirst);
+        // Dim: over for today, or (after midnight) never running: it starts when the next day's first chapter has already
+        // started, or it has no end and the next day has no chapter of its own to carry it into.
+        const never = !!c.tail && ((props.nextFirst != null && s >= 1440 + props.nextFirst) || (!!props.nextNone && !hasEnd(c)));
+        const past = (nowMin != null && (r.tail?.to ?? e) < nowMin) || never;
         const held = !!c.held_by;
         const lay = layout[i];
         const room = lay.h - lay.cover; // px left for text once the block above is cleared
         const size = room >= 48 ? "tall" : room >= 26 ? "mid" : "tiny";
-        const cls = ["block", size, lay.over ? "over" : "", c.chapter_id === props.currentId ? "current" : "", c.pending_condition ? "cond" : "", held ? "held" : "", past ? "dim" : ""].join(" ");
+        const current = c.chapter_id === props.currentId && !(props.live && c.tail);
+        const cls = ["block", size, lay.over ? "over" : "", current ? "current" : "", c.pending_condition ? "cond" : "", held ? "held" : "", past ? "dim" : ""].join(" ");
         const startText = held ? `waiting — held by ${c.held_by}` : c.start ? hhmmAt(s) : c.start_entity ? `waiting for ${c.start_entity} (hard start ${hhmmAt(s)})` : "waiting (" + hhmmAt(s) + ")";
         const holdText = c.hold ? `\nHolds while ${c.hold.label ?? c.hold.entity_id} is ${c.hold.while_state}${c.hold.latest ? ` (until ${c.hold.latest})` : ""}` : "";
         const waitText = c.end_pending ? waitingEndText(c, c.end_latest ? fmtTime(c.end_latest) : null) : "";
