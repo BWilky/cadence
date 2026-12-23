@@ -48,6 +48,7 @@ from ..models import (
     PresenceConfig,
     PresenceRuntime,
     ResolvedChapter,
+    RuleCondition,
     RuleMatch,
     SceneLink,
     Settings,
@@ -70,7 +71,7 @@ from .lamp_runner import LampRunner, _night_of
 from .lamps import LampCaps, LampTarget, caps_for, diff, grab, read_level, resolve
 from .presence import timeout_minutes
 from .publish import COMMAND_EVENT, Publisher, build_days, build_entities
-from .rules import eval_condition, match_rule
+from .rules import Events, eval_condition, match_rule
 from .schedule import (
     add_days,
     apply_overrides,
@@ -449,7 +450,11 @@ class Engine:
         # connected to Home Assistant on which its LEDs are known, unless something sends them first (`_watch_the_look_on`).
         self._look_unwatched = True
         self.last_status: EngineStatus | None = None
-        self.calendar_cache: dict[str, tuple[float, list[dict]]] = {}
+        # The calendars as last read, by day (YYYY-MM-DD): (when, {calendar: its events that day, or None when it was not read}).
+        self.calendar_cache: dict[str, tuple[float, dict[str, list[dict] | None]]] = {}
+        self._calendar_asked = False  # a calendar condition was judged on a day a calendar was not read for: ask on the next tick
+        self._calendar_outage = False  # a failed call was said once (a storyline with a calendar condition): say when it is back
+        self._music_reads_calendar = False  # a music choice with a calendar condition was judged by this engine
         self.publisher = Publisher(ha)
         self._swap: dict | None = None  # a template change waiting for the tick that carries it out
         # A person's Resume released a hold: the next tick connected to Home Assistant puts the chapter's look back at once
@@ -1235,7 +1240,10 @@ class Engine:
         condition on a sensor cannot be judged, and a choice that needs one is passed over."""
         if not ch or not ch.music or not ch.music.choices:
             return None
-        events = self._cached_events(day) if s.calendars else []
+        conds = [c for choice in ch.music.choices for c in choice.when]
+        if any(c.kind == "calendar" for c in conds):
+            self._music_reads_calendar = True
+        events = self._calendar_answers(day, s, conds)  # a choice whose calendar was not read cannot be told: passed over
         sensor = (lambda ref: self._sensor_state(ref, s)) if live else None
         numeric = self.ha.numeric if live else None
         for choice in ch.music.choices:
@@ -2032,10 +2040,10 @@ class Engine:
 
     # ------------------------------------------------------------------ helpers
     def _match_rules(self, day: date, s: Settings, *, live: bool) -> tuple[list[RuleMatch], list[RuleMatch]]:
-        """(matches, pending): enabled rules whose conditions hold on `day`, in priority order, and — when not
-        judging live — rules that pass their calendar/date conditions but also read sensors, so can only be
-        settled on the day itself."""
-        events = self._cached_events(day) if s.calendars else []
+        """(matches, pending): enabled rules whose conditions hold on `day`, in priority order, and rules none of whose
+        conditions is false but one cannot be told: when not judging live, one that reads sensors, so can only be settled
+        on the day itself; or one that reads a calendar that was not read for `day`."""
+        events = self._calendar_answers(day, s, [c for r in s.rules if r.enabled for c in r.conditions])
         templates = self.templates()
         sensor = (lambda ref: self._sensor_state(ref, s)) if live else None
         numeric = self.ha.numeric if live else None
@@ -2164,12 +2172,14 @@ class Engine:
 
     async def preview_rule(self, rule: TemplateRule, start: date, end: date) -> list[dict]:
         """Days in [start, end] the rule would take on its calendar and date conditions alone (live sensor
-        conditions are reported as 'day-of'). Other rules are ignored: this previews the rule by itself."""
-        events = await self.fetch_events(start, end)
+        conditions are reported as 'day-of', and so is a day whose calendar could not be read). Other rules are ignored:
+        this previews the rule by itself."""
+        s = self.settings()
+        per_day = await self.fetch_events(start, end)
         out: list[dict] = []
         d = start
         while d <= end:
-            ok, why = match_rule(rule, d, events.get(d.isoformat(), []))
+            ok, why = match_rule(rule, d, self._answers(per_day[d.isoformat()], s, rule.conditions))
             if ok is not False:
                 out.append({"date": d.isoformat(), "why": why, "day_of": ok is None})
             d = add_days(d, 1)
@@ -2286,32 +2296,84 @@ class Engine:
 
     async def _refresh_calendar(self, day: date) -> None:
         """Keep calendar events fresh from yesterday to the last of the coming days, so occupancy works without the
-        planner open and calendar rules can decide sensor.cadence_days. One fetch for the lot when any day is stale."""
+        planner open and calendar rules can decide sensor.cadence_days. One fetch for the lot when any day is stale, or,
+        once a calendar condition was judged on a day some calendar was not read for, on the next tick (one call a tick),
+        so that "cannot tell" ends as soon as the calendar answers. A site that judges no calendar condition is asked
+        for exactly as before."""
         s = self.settings()
         if not s.calendars or not self.ha.connected.is_set():
             return
-        if all(self._cached_events(add_days(day, n)) is not None for n in range(-1, DAYS_AHEAD + 1)):
-            return
-        await self.fetch_events(add_days(day, -1), add_days(day, DAYS_AHEAD))
+        days = [add_days(day, n) for n in range(-1, DAYS_AHEAD + 1)]
+        asked, self._calendar_asked = self._calendar_asked, False
+        cached = [self._cached_events(d) for d in days]
+        if all(c is not None for c in cached):
+            if not asked or self._place is None or not any(self._unread(c, s) for c in cached if c is not None):
+                return
+        await self.fetch_events(days[0], days[-1])
 
-    def _cached_events(self, day: date) -> list[dict] | None:
+    def _cached_events(self, day: date) -> dict[str, list[dict] | None] | None:
+        """The day's calendars as last read (each one's events, or None when it was not read), or None when the day was
+        not read in the last 15 minutes."""
         c = self.calendar_cache.get(day.isoformat())
         if c and time.time() - c[0] < 900:
             return c[1]
         return None
 
-    async def fetch_events(self, start: date, end: date) -> dict[str, list[dict]]:
-        """Pull events for [start, end] from every configured HA calendar; cache per day."""
+    @staticmethod
+    def _unread(per: dict[str, list[dict] | None], s: Settings) -> bool:
+        """Whether a calendar set up now was not read for the day (also one set up since it was read)."""
+        return any(per.get(cal) is None for cal in s.calendars)
+
+    def _calendar_answers(self, day: date, s: Settings, conds: list[RuleCondition]) -> Events:
+        """What the calendar conditions in `conds` are given for `day` from the cache (see `_answers`): with no calendar set
+        up, an empty list, as before."""
+        if not s.calendars:
+            return []
+        return self._answers(self._cached_events(day), s, conds)
+
+    def _answers(self, per: dict[str, list[dict] | None] | None, s: Settings, conds: list[RuleCondition]) -> Events:
+        """The day's calendars as the rules take them (`rules.Events`). None: the day was not read at all (as before).
+        Every calendar set up was read: the one list of the day's events, in the order Home Assistant gave them, exactly as
+        before. Otherwise, per calendar, its events or None when it was not read; a calendar a condition names that is no
+        longer set up reads as no event, as before. A calendar condition judged on such a day asks for the calendars on the
+        next tick (`_refresh_calendar`)."""
+        if per is None:
+            return None
+        if not self._unread(per, s):
+            return [ev for evs in per.values() if evs for ev in evs]
+        reads = [c for c in conds if c.kind == "calendar"]
+        if reads:
+            self._calendar_asked = True
+        out = {cal: evs for cal, evs in per.items() if evs is not None or cal in s.calendars}
+        for cal in s.calendars:
+            out.setdefault(cal, None)
+        for c in reads:
+            for cal in c.calendars:
+                out.setdefault(cal, [])
+        return out
+
+    def _reads_calendars(self, s: Settings) -> bool:
+        """Whether this storyline judges a calendar condition: in an enabled rule, or in a music choice it has judged."""
+        return self._music_reads_calendar or any(c.kind == "calendar" for r in s.rules if r.enabled for c in r.conditions)
+
+    async def fetch_events(self, start: date, end: date) -> dict[str, dict[str, list[dict] | None]]:
+        """Pull events for [start, end] from every configured HA calendar: for each day, each calendar's events, or None
+        for one that was not read (Home Assistant not connected, the call failed, the calendar left out of the answer, or
+        its state unavailable or unknown). Each day is cached as read; nothing is cached while Home Assistant is not
+        connected, nor when the call fails."""
         s = self.settings()
-        out: dict[str, list[dict]] = {}
+        days: list[str] = []
         d = start
         while d <= end:
-            out[d.isoformat()] = []
+            days.append(d.isoformat())
             d = add_days(d, 1)
-        if not s.calendars or not self.ha.connected.is_set():
-            for k in out:
-                self.calendar_cache[k] = (time.time(), [])
-            return out
+        if not s.calendars:
+            for k in days:
+                self.calendar_cache[k] = (time.time(), {})
+            return {k: {} for k in days}
+        unread: dict[str, dict[str, list[dict] | None]] = {k: dict.fromkeys(s.calendars) for k in days}
+        if not self.ha.connected.is_set():
+            return unread
         start_dt = at(start, "00:00", self.tz)
         end_dt = at(add_days(end, 1), "00:00", self.tz)
         try:
@@ -2323,10 +2385,20 @@ class Engine:
                 return_response=True,
             )
         except Exception as exc:  # noqa: BLE001
-            self._log("warning", "calendar", f"calendar.get_events failed: {exc}")
-            return out
+            if not self._reads_calendars(s):
+                self._log("warning", "calendar", f"calendar.get_events failed: {exc}")  # each time, as before
+            elif not self._calendar_outage:
+                self._calendar_outage = True
+                self._log("warning", "calendar", f"The calendars could not be read: {exc}")
+            return unread
+        if self._calendar_outage:
+            self._calendar_outage = False
+            self._log("info", "calendar", "The calendars are being read again")
+        got: dict[str, dict[str, list[dict]]] = {k: {} for k in days}
         resp = (res or {}).get("response") or {}
         for cal_id, body in resp.items():
+            for read in got.values():
+                read[cal_id] = []
             for ev in body.get("events") or []:
                 st = ev.get("start") or ""
                 en = ev.get("end") or ""
@@ -2341,8 +2413,8 @@ class Engine:
                 d = sd
                 while d <= ed:
                     k = d.isoformat()
-                    if k in out:
-                        out[k].append(
+                    if k in got:
+                        got[k][cal_id].append(
                             {
                                 "calendar": cal_id,
                                 "summary": ev.get("summary"),
@@ -2354,8 +2426,16 @@ class Engine:
                             }
                         )
                     d = add_days(d, 1)
-        for k, v in out.items():
-            self.calendar_cache[k] = (time.time(), v)
+        # Not read: a calendar Home Assistant left out of its answer (it leaves out one that is unavailable or missing),
+        # and one whose state is unavailable or unknown, whatever it answered.
+        silent = {cal for cal in s.calendars if cal not in resp or self.ha.state(cal) in ("unavailable", "unknown")}
+        out: dict[str, dict[str, list[dict] | None]] = {}
+        for k, read in got.items():
+            per: dict[str, list[dict] | None] = {cal: (None if cal in silent else evs) for cal, evs in read.items()}
+            for cal in s.calendars:
+                per.setdefault(cal, None)
+            out[k] = per
+            self.calendar_cache[k] = (time.time(), per)
         return out
 
     # ------------------------------------------------------------------ variant selection
@@ -5982,7 +6062,7 @@ class Engine:
 
     async def day_views(self, start: date, end: date) -> list[DayView]:
         s = self.settings()
-        events = await self.fetch_events(start, end)
+        per_day = await self.fetch_events(start, end)  # each calendar's events by day; a calendar not read shows none
         out: list[DayView] = []
         d = start
         today = self.now().date()
@@ -6041,7 +6121,7 @@ class Engine:
                     predicted=bool(dec.get("predicted")),
                     conflicts=dec.get("conflicts", []),
                     pending_rules=dec.get("pending", []),
-                    events=events.get(d.isoformat(), []),
+                    events=[ev for evs in per_day.get(d.isoformat(), {}).values() if evs for ev in evs],
                     sunrise=sr.isoformat() if sr else None,
                     sunset=ss.isoformat() if ss else None,
                     carry_over=carry,

@@ -1,0 +1,566 @@
+"""Calendars that cannot be read: a calendar Home Assistant did not answer for is "cannot tell", never "no event".
+
+The engine keeps, for each day, each calendar's events or the fact that it was not read, and gives the rules exactly that
+(`rules.Events`); a site whose calendars all answer is read exactly as before."""
+
+from __future__ import annotations
+
+import json
+from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
+
+import pytest
+
+from cadence.engine import engine as engine_module
+from cadence.models import Chapter, ChapterMusic, ChapterStart, MusicChoice, RuleCondition, TemplateRule
+from cadence.seed import load_seed
+
+from .conftest import make_engine
+from .test_engine import _configure, _freeze, _security_template
+
+TZ = ZoneInfo("Etc/GMT+7")
+ALPHA = "calendar.alpha_bookings"
+BETA = "calendar.beta_events"
+DAY = date(2026, 9, 22)  # a Tuesday
+
+
+@pytest.fixture
+def eng(store, fake_ha, tmp_path):
+    load_seed(store, "starter")
+    fake_ha.config["time_zone"] = "Etc/GMT+7"
+    return make_engine(store, fake_ha, tmp_path)
+
+
+def _at(d: date, hh: int, mm: int) -> datetime:
+    return datetime(d.year, d.month, d.day, hh, mm, tzinfo=TZ)
+
+
+def _cal(*terms: str, calendars: tuple[str, ...] = (), negate: bool = False, all_day: bool | None = None) -> RuleCondition:
+    return RuleCondition(kind="calendar", terms=list(terms), calendars=list(calendars), negate=negate, all_day=all_day)
+
+
+def _site(eng, *rules: TemplateRule, calendars: tuple[str, ...] = (ALPHA, BETA), default: str | None = "standard_day") -> None:
+    _configure(eng, eng.ha)
+    _security_template(eng)
+    s = eng.settings()
+    s.calendars = list(calendars)
+    s.rules = list(rules)
+    s.default_template_id = default
+    eng.save_settings(s)
+
+
+def _all_day(fake_ha, calendar: str, day: date, summary: str, days: int = 1) -> None:
+    end = (day + timedelta(days=days)).isoformat()
+    fake_ha.calendar_events.append({"calendar": calendar, "summary": summary, "start": day.isoformat(), "end": end})
+
+
+def _fetches(fake_ha) -> list[tuple]:
+    return [c for c in fake_ha.calls if c[:2] == ("calendar", "get_events")]
+
+
+def _activity(eng, *kinds: str) -> list[tuple[str, str, str]]:
+    return [
+        (e["entry"]["level"], e["entry"]["kind"], e["entry"]["message"]) for e in eng.events if e.get("type") == "log" and e["entry"]["kind"] in kinds
+    ]
+
+
+def _age(eng, seconds: float) -> None:
+    """Every cached day read `seconds` earlier than it was."""
+    for k, (t, v) in list(eng.calendar_cache.items()):
+        eng.calendar_cache[k] = (t - seconds, v)
+
+
+def _ids(matches) -> list[str]:
+    return [m.rule_id for m in matches]
+
+
+# ---------------------------------------------------------------------------------------------------- as before
+
+
+async def test_calendars_that_always_answer_are_read_as_before(eng, fake_ha):
+    """Cross-check, written to run at the commit before this change too: a site with calendar rules whose calendars always
+    answer makes the same calls, at the same moments, and reaches the same decisions, reasons, previews, music choices and
+    Activity lines. (Two calendars both match on one day, for a rule that lists them in the other order.)"""
+    fridays = TemplateRule(
+        id="fridays",
+        name="Fridays",
+        template_id="vacant",
+        conditions=[_cal("retreat", calendars=(BETA, ALPHA)), RuleCondition(kind="weekday", weekdays=[4])],
+    )
+    retreat = TemplateRule(
+        id="retreat", name="Retreat", template_id="standard_day", conditions=[_cal("retreat", calendars=(ALPHA,))], set_occupied=True, note="Retreat"
+    )
+    choir = TemplateRule(id="choir", name="Choir", template_id="standard_day", conditions=[_cal(calendars=(BETA,), all_day=True)])
+    quiet = TemplateRule(
+        id="quiet", name="Quiet Sunday", template_id="vacant", conditions=[_cal(negate=True), RuleCondition(kind="weekday", weekdays=[6])]
+    )
+    guests = TemplateRule(
+        id="guests", name="Guests", template_id="standard_day", conditions=[RuleCondition(kind="entity", entity_id="input_boolean.guests")]
+    )
+    _site(eng, fridays, retreat, choir, quiet, guests)
+    fake_ha.set("input_boolean.guests", "off", 3600)
+    _all_day(fake_ha, ALPHA, DAY, "Spring retreat")
+    _all_day(fake_ha, BETA, DAY + timedelta(days=1), "Choir")
+    fake_ha.calendar_events.append(
+        {"calendar": BETA, "summary": "Retreat planning", "start": "2026-09-25T10:00:00-07:00", "end": "2026-09-25T11:00:00-07:00"}
+    )
+    _all_day(fake_ha, ALPHA, DAY + timedelta(days=3), "Retreat weekend", days=3)
+    music = Chapter(
+        id="m",
+        name="M",
+        start=ChapterStart(kind="clock", time="09:00"),
+        music=ChapterMusic(
+            choices=[
+                MusicChoice(id="choir", name="Choir", when=[_cal("choir", calendars=(BETA,))]),
+                MusicChoice(id="none", name="Nothing on", when=[_cal(negate=True)]),
+            ]
+        ),
+    )
+    trace: list = []
+
+    def step(name: str) -> None:
+        trace.append([name, len(_fetches(fake_ha))])
+
+    def decision(d: date) -> list | None:
+        p = eng.plan(d)
+        dec = p.decision if p else None
+        return [dec.rule_id, dec.template_id, dec.why, dec.matched, p.occupied, p.notes] if dec else None
+
+    _freeze(eng, _at(DAY, 0, 5))
+    await eng.tick()
+    step("first tick")
+    trace.append(decision(DAY))
+    _freeze(eng, _at(DAY, 0, 6))
+    await eng.tick()
+    step("fresh")
+    _age(eng, 901)
+    _freeze(eng, _at(DAY, 0, 21))
+    await eng.tick()
+    step("stale")
+    for v in await eng.day_views(DAY, DAY + timedelta(days=12)):
+        trace.append(
+            [
+                v.date,
+                v.template_kind,
+                v.template_id,
+                v.template_reason,
+                _ids(v.pending_rules),
+                [(c.rule_id, c.why) for c in v.conflicts],
+                v.predicted,
+                v.decided,
+                [e["summary"] for e in v.events],
+                v.occupied,
+            ]
+        )
+    step("day views")
+    for r in (fridays, retreat, choir, quiet):
+        trace.append([r.id, await eng.preview_rule(r, DAY - timedelta(days=1), DAY + timedelta(days=13))])
+    step("previews")
+    s = eng.settings()
+    trace.append(
+        [(d.isoformat(), (c.id if (c := eng._music_choice(music, d, s, live=False)) else None)) for d in (DAY + timedelta(days=n) for n in range(13))]
+    )
+    for n in range(-1, 14):
+        m, p = eng._match_rules(DAY + timedelta(days=n), s, live=False)
+        trace.append([n, [(x.rule_id, x.why) for x in m], [(x.rule_id, x.why) for x in p]])
+    _all_day(fake_ha, BETA, DAY + timedelta(days=2), "Choir extra")
+    _freeze(eng, _at(DAY + timedelta(days=1), 0, 5))
+    await eng.tick()
+    step("next day")
+    trace.append(decision(DAY + timedelta(days=1)))
+    trace.append([[c[2], c[3]] for c in _fetches(fake_ha)])
+    trace.append([list(x) for x in _activity(eng, "rule", "calendar")])
+    trace = json.loads(json.dumps(trace))
+    assert trace == AS_BEFORE
+
+
+# Recorded at the commit before this change (3d7710a) by the test above, and checked there again after it (see the report).
+AS_BEFORE = [
+    ["first tick", 1],
+    ["retreat", "standard_day", "calendar: Spring retreat", ["retreat"], True, "Retreat"],
+    ["fresh", 1],
+    ["stale", 2],
+    ["2026-09-22", "rule", "standard_day", "Retreat · calendar: Spring retreat", [], [], False, True, ["Spring retreat"], True],
+    ["2026-09-23", "rule", "standard_day", "Choir · calendar: Choir", [], [], True, False, ["Choir"], True],
+    ["2026-09-24", "default", "standard_day", "default", ["guests"], [], True, False, [], True],
+    [
+        "2026-09-25",
+        "rule",
+        "vacant",
+        "Fridays · calendar: Retreat weekend; Friday",
+        [],
+        [["retreat", "calendar: Retreat weekend"]],
+        True,
+        False,
+        ["Retreat weekend", "Retreat planning"],
+        True,
+    ],
+    ["2026-09-26", "rule", "standard_day", "Retreat · calendar: Retreat weekend", [], [], True, False, ["Retreat weekend"], True],
+    ["2026-09-27", "rule", "standard_day", "Retreat · calendar: Retreat weekend", [], [], True, False, ["Retreat weekend"], True],
+    ["2026-09-28", "default", "standard_day", "default", ["guests"], [], True, False, [], True],
+    ["2026-09-29", "default", "standard_day", "default", ["guests"], [], True, False, [], True],
+    ["2026-09-30", "default", "standard_day", "default", ["guests"], [], True, False, [], True],
+    ["2026-10-01", "default", "standard_day", "default", ["guests"], [], True, False, [], True],
+    ["2026-10-02", "default", "standard_day", "default", ["guests"], [], True, False, [], True],
+    ["2026-10-03", "default", "standard_day", "default", ["guests"], [], True, False, [], True],
+    ["2026-10-04", "rule", "vacant", "Quiet Sunday · no matching event; Sunday", [], [], True, False, [], True],
+    ["day views", 3],
+    ["fridays", [{"date": "2026-09-25", "day_of": False, "why": "calendar: Retreat weekend; Friday"}]],
+    [
+        "retreat",
+        [
+            {"date": "2026-09-22", "day_of": False, "why": "calendar: Spring retreat"},
+            {"date": "2026-09-25", "day_of": False, "why": "calendar: Retreat weekend"},
+            {"date": "2026-09-26", "day_of": False, "why": "calendar: Retreat weekend"},
+            {"date": "2026-09-27", "day_of": False, "why": "calendar: Retreat weekend"},
+        ],
+    ],
+    ["choir", [{"date": "2026-09-23", "day_of": False, "why": "calendar: Choir"}]],
+    ["quiet", [{"date": "2026-10-04", "day_of": False, "why": "no matching event; Sunday"}]],
+    ["previews", 7],
+    [
+        ["2026-09-22", None],
+        ["2026-09-23", "choir"],
+        ["2026-09-24", "none"],
+        ["2026-09-25", None],
+        ["2026-09-26", None],
+        ["2026-09-27", None],
+        ["2026-09-28", "none"],
+        ["2026-09-29", "none"],
+        ["2026-09-30", "none"],
+        ["2026-10-01", "none"],
+        ["2026-10-02", "none"],
+        ["2026-10-03", "none"],
+        ["2026-10-04", "none"],
+    ],
+    [-1, [], [["guests", "input_boolean.guests is on"]]],
+    [0, [["retreat", "calendar: Spring retreat"]], [["guests", "input_boolean.guests is on"]]],
+    [1, [["choir", "calendar: Choir"]], [["guests", "input_boolean.guests is on"]]],
+    [2, [], [["guests", "input_boolean.guests is on"]]],
+    [3, [["fridays", "calendar: Retreat weekend; Friday"], ["retreat", "calendar: Retreat weekend"]], [["guests", "input_boolean.guests is on"]]],
+    [4, [["retreat", "calendar: Retreat weekend"]], [["guests", "input_boolean.guests is on"]]],
+    [5, [["retreat", "calendar: Retreat weekend"]], [["guests", "input_boolean.guests is on"]]],
+    [6, [], [["guests", "input_boolean.guests is on"]]],
+    [7, [], [["guests", "input_boolean.guests is on"]]],
+    [8, [], [["guests", "input_boolean.guests is on"]]],
+    [9, [], [["guests", "input_boolean.guests is on"]]],
+    [10, [], [["guests", "input_boolean.guests is on"]]],
+    [11, [], [["guests", "input_boolean.guests is on"]]],
+    [12, [["quiet", "no matching event; Sunday"]], [["guests", "input_boolean.guests is on"]]],
+    [13, [], [["guests", "input_boolean.guests is on"]]],
+    ["next day", 8],
+    ["choir", "standard_day", "calendar: Choir", ["choir"], None, ""],
+    [
+        [
+            {"entity_id": ["calendar.alpha_bookings", "calendar.beta_events"]},
+            {"end_date_time": "2026-10-21T00:00:00-07:00", "start_date_time": "2026-09-21T00:00:00-07:00"},
+        ],
+        [
+            {"entity_id": ["calendar.alpha_bookings", "calendar.beta_events"]},
+            {"end_date_time": "2026-10-21T00:00:00-07:00", "start_date_time": "2026-09-21T00:00:00-07:00"},
+        ],
+        [
+            {"entity_id": ["calendar.alpha_bookings", "calendar.beta_events"]},
+            {"end_date_time": "2026-10-05T00:00:00-07:00", "start_date_time": "2026-09-22T00:00:00-07:00"},
+        ],
+        [
+            {"entity_id": ["calendar.alpha_bookings", "calendar.beta_events"]},
+            {"end_date_time": "2026-10-06T00:00:00-07:00", "start_date_time": "2026-09-21T00:00:00-07:00"},
+        ],
+        [
+            {"entity_id": ["calendar.alpha_bookings", "calendar.beta_events"]},
+            {"end_date_time": "2026-10-06T00:00:00-07:00", "start_date_time": "2026-09-21T00:00:00-07:00"},
+        ],
+        [
+            {"entity_id": ["calendar.alpha_bookings", "calendar.beta_events"]},
+            {"end_date_time": "2026-10-06T00:00:00-07:00", "start_date_time": "2026-09-21T00:00:00-07:00"},
+        ],
+        [
+            {"entity_id": ["calendar.alpha_bookings", "calendar.beta_events"]},
+            {"end_date_time": "2026-10-06T00:00:00-07:00", "start_date_time": "2026-09-21T00:00:00-07:00"},
+        ],
+        [
+            {"entity_id": ["calendar.alpha_bookings", "calendar.beta_events"]},
+            {"end_date_time": "2026-10-22T00:00:00-07:00", "start_date_time": "2026-09-22T00:00:00-07:00"},
+        ],
+    ],
+    [
+        ["info", "rule", "'Retreat' takes 2026-09-22: Standard day (calendar: Spring retreat)"],
+        ["info", "rule", "'Choir' takes 2026-09-23: Standard day (calendar: Choir)"],
+    ],
+]
+
+
+# ---------------------------------------------------------------------------------------------------- not read
+
+
+def _rules_seen(monkeypatch) -> list[tuple[str, date, object]]:
+    """What the engine gives the rules: (rule id, day, the events argument), for every rule it judges."""
+    seen: list[tuple[str, date, object]] = []
+    real = engine_module.match_rule
+
+    def spy(rule, day, events, *args, **kwargs):
+        seen.append((rule.id, day, events))
+        return real(rule, day, events, *args, **kwargs)
+
+    monkeypatch.setattr(engine_module, "match_rule", spy)
+    return seen
+
+
+RETREAT = TemplateRule(id="retreat", name="Retreat", template_id="vacant", conditions=[_cal("retreat", calendars=(ALPHA,))])
+CHOIR = TemplateRule(id="choir", name="Choir", template_id="vacant", conditions=[_cal(calendars=(BETA,))])
+QUIET = TemplateRule(id="quiet", name="Nothing booked", template_id="vacant", conditions=[_cal(negate=True)])
+BETA_UNREAD = f'the calendar "{BETA}" could not be read'
+
+
+async def test_a_calendar_left_out_of_the_answer_is_not_read(eng, fake_ha, monkeypatch):
+    _site(eng, RETREAT, CHOIR)
+    _all_day(fake_ha, ALPHA, DAY, "Spring retreat")
+    fake_ha.unanswered_calendars.add(BETA)
+    _freeze(eng, _at(DAY, 0, 5))
+    await eng.tick()
+    assert len(_fetches(fake_ha)) == 1
+    when, per = eng.calendar_cache[DAY.isoformat()]
+    assert per == {ALPHA: [{**per[ALPHA][0], "summary": "Spring retreat"}], BETA: None}
+    seen = _rules_seen(monkeypatch)
+    matches, pending = eng._match_rules(DAY + timedelta(days=1), eng.settings(), live=False)
+    assert matches == [] and [(p.rule_id, p.why) for p in pending] == [("choir", BETA_UNREAD)]  # cannot tell, not "does not hold"
+    assert seen == [("retreat", DAY + timedelta(days=1), {ALPHA: [], BETA: None}), ("choir", DAY + timedelta(days=1), {ALPHA: [], BETA: None})]
+    matches, pending = eng._match_rules(DAY, eng.settings(), live=False)
+    assert _ids(matches) == ["retreat"] and _ids(pending) == ["choir"]  # the calendar that answered is read as ever
+
+
+@pytest.mark.parametrize("state", ["unavailable", "unknown"])
+async def test_a_calendar_unavailable_or_unknown_is_not_read(eng, fake_ha, state):
+    """Home Assistant leaves an unavailable calendar out of its answer; one whose state is unknown is answered for, but
+    what it says is not taken."""
+    _site(eng, RETREAT, CHOIR)
+    fake_ha.set(BETA, state)
+    _all_day(fake_ha, BETA, DAY, "Choir")
+    _freeze(eng, _at(DAY, 0, 5))
+    await eng.tick()
+    assert eng.calendar_cache[DAY.isoformat()][1] == {ALPHA: [], BETA: None}
+    _, pending = eng._match_rules(DAY + timedelta(days=1), eng.settings(), live=False)
+    assert [(p.rule_id, p.why) for p in pending] == [("choir", BETA_UNREAD)]
+    assert eng.plan(DAY) is None  # the choir rule did not take the day
+
+
+async def test_a_rule_that_cannot_tell_does_not_take_the_day_until_the_calendar_answers(eng, fake_ha):
+    """ "Nothing booked" on a day one calendar could not be read: before, it read as no event and the rule took the day."""
+    _site(eng, QUIET)
+    fake_ha.unanswered_calendars.add(BETA)
+    _freeze(eng, _at(DAY, 0, 5))
+    await eng.tick()
+    assert eng.plan(DAY) is None and eng.last_status.template_kind == "default"
+    assert _activity(eng, "rule") == []
+    views = await eng.day_views(DAY, DAY)
+    assert _ids(views[0].pending_rules) == ["quiet"] and views[0].pending_rules[0].why == BETA_UNREAD
+    fake_ha.unanswered_calendars.clear()
+    _freeze(eng, _at(DAY, 0, 6))
+    await eng.tick()  # read again at once, not in 15 minutes
+    assert eng.plan(DAY).decision.rule_id == "quiet"
+    assert _activity(eng, "rule") == [("info", "rule", "'Nothing booked' takes 2026-09-22: Vacant (no matching event)")]
+
+
+async def test_a_day_with_a_calendar_not_read_is_asked_again_on_each_tick_until_it_answers(eng, fake_ha):
+    _site(eng, CHOIR)
+    fake_ha.unanswered_calendars.add(BETA)
+    counts = []
+    for minute in range(5, 9):
+        _freeze(eng, _at(DAY, 0, minute))
+        await eng.tick()
+        counts.append(len(_fetches(fake_ha)))
+    assert counts == [1, 2, 3, 4]  # one call a tick, never more
+    fake_ha.unanswered_calendars.clear()
+    for minute in range(9, 12):
+        _freeze(eng, _at(DAY, 0, minute))
+        await eng.tick()
+        counts.append(len(_fetches(fake_ha)))
+    assert counts[4:] == [5, 5, 5]  # answered: the day lives its 15 minutes again
+    assert _activity(eng, "calendar") == []
+
+
+async def test_while_not_connected_nothing_is_asked_nor_kept_as_empty(eng, fake_ha, monkeypatch):
+    _site(eng, CHOIR)
+    _freeze(eng, _at(DAY, 0, 5))
+    fake_ha.connected.clear()
+    await eng.tick()
+    views = await eng.day_views(DAY, DAY + timedelta(days=2))
+    assert _fetches(fake_ha) == [] and eng.calendar_cache == {}
+    assert [v.events for v in views] == [[], [], []] and _ids(views[1].pending_rules) == ["choir"]
+    seen = _rules_seen(monkeypatch)
+    _, pending = eng._match_rules(DAY + timedelta(days=1), eng.settings(), live=False)
+    assert seen == [("choir", DAY + timedelta(days=1), None)] and pending[0].why == "calendar not loaded"  # not read yet
+    preview = await eng.preview_rule(CHOIR, DAY, DAY + timedelta(days=1))
+    assert preview == [{"date": d, "why": BETA_UNREAD, "day_of": True} for d in ("2026-09-22", "2026-09-23")]
+
+
+async def test_a_day_read_before_home_assistant_went_away_is_kept(eng, fake_ha):
+    _site(eng, CHOIR)
+    _all_day(fake_ha, BETA, DAY + timedelta(days=1), "Choir")
+    _freeze(eng, _at(DAY, 0, 5))
+    await eng.tick()
+    fake_ha.connected.clear()
+    views = await eng.day_views(DAY, DAY + timedelta(days=1))
+    assert views[1].events == []  # the Planner is told nothing was read
+    assert eng.calendar_cache[(DAY + timedelta(days=1)).isoformat()][1][BETA][0]["summary"] == "Choir"  # nor is it forgotten
+    matches, _ = eng._match_rules(DAY + timedelta(days=1), eng.settings(), live=False)
+    assert _ids(matches) == ["choir"]
+
+
+async def test_a_failing_call_is_tried_each_tick_and_said_once_per_outage(eng, fake_ha):
+    _site(eng, CHOIR)
+    tried = []
+    fake_ha.failing[("calendar", "get_events")] = lambda target, data: tried.append(data) or "boom"
+    for minute in range(5, 8):
+        _freeze(eng, _at(DAY, 0, minute))
+        await eng.tick()
+    assert len(tried) == 3  # tried again on each tick, as before
+    assert _activity(eng, "calendar") == [("warning", "calendar", "The calendars could not be read: boom")]
+    _, pending = eng._match_rules(DAY, eng.settings(), live=False)
+    assert [(p.rule_id, p.why) for p in pending] == [("choir", "calendar not loaded")]
+    views = await eng.day_views(DAY, DAY)
+    assert views[0].events == [] and len(tried) == 4 and len(_activity(eng, "calendar")) == 1
+    del fake_ha.failing[("calendar", "get_events")]
+    for minute in range(8, 10):
+        _freeze(eng, _at(DAY, 0, minute))
+        await eng.tick()
+    assert len(_fetches(fake_ha)) == 1
+    assert _activity(eng, "calendar")[1:] == [("info", "calendar", "The calendars are being read again")]
+    _, pending = eng._match_rules(DAY, eng.settings(), live=False)
+    assert pending == []  # read: no event, so the rule does not hold
+    fake_ha.failing[("calendar", "get_events")] = "down again"
+    _age(eng, 901)
+    _freeze(eng, _at(DAY, 0, 30))
+    await eng.tick()
+    assert _activity(eng, "calendar")[2:] == [("warning", "calendar", "The calendars could not be read: down again")]
+
+
+async def test_a_site_with_no_calendar_condition_calls_and_says_as_before(eng, fake_ha):
+    """Calendars set up and no rule or music choice reads one: the same calls and the same lines as before."""
+    weekday = TemplateRule(id="tue", name="Tuesdays", template_id="vacant", conditions=[RuleCondition(kind="weekday", weekdays=[1])])
+    _site(eng, weekday)
+    fake_ha.unanswered_calendars.add(BETA)
+    for minute in range(5, 8):
+        _freeze(eng, _at(DAY, 0, minute))
+        await eng.tick()
+    assert len(_fetches(fake_ha)) == 1  # a calendar left out is not asked for again before its 15 minutes
+    assert eng.plan(DAY).decision.rule_id == "tue"
+    fake_ha.failing[("calendar", "get_events")] = "boom"
+    _age(eng, 901)
+    for minute in range(20, 23):
+        _freeze(eng, _at(DAY, 0, minute))
+        await eng.tick()
+    del fake_ha.failing[("calendar", "get_events")]
+    _freeze(eng, _at(DAY, 0, 23))
+    await eng.tick()
+    assert len(_fetches(fake_ha)) == 2
+    assert _activity(eng, "calendar") == [("warning", "calendar", "calendar.get_events failed: boom")] * 3  # each time, as before
+
+
+async def test_the_cache_keeps_its_days_and_its_fifteen_minutes(eng, fake_ha):
+    _site(eng, RETREAT, CHOIR)
+    _freeze(eng, _at(DAY, 0, 5))
+    await eng.tick()
+    assert sorted(eng.calendar_cache) == [(DAY + timedelta(days=n)).isoformat() for n in range(-1, 29)]
+    assert all(isinstance(t, float) and per == {ALPHA: [], BETA: []} for t, per in eng.calendar_cache.values())
+    _age(eng, 899)
+    await eng.tick()
+    assert len(_fetches(fake_ha)) == 1
+    _age(eng, 2)
+    await eng.tick()
+    assert len(_fetches(fake_ha)) == 2
+
+
+async def test_a_music_choice_that_cannot_be_told_is_passed_over(eng, fake_ha):
+    _site(eng)
+    _all_day(fake_ha, BETA, DAY, "Choir")
+    fake_ha.unanswered_calendars.add(BETA)
+    ch = Chapter(
+        id="m",
+        name="M",
+        start=ChapterStart(kind="clock", time="09:00"),
+        music=ChapterMusic(
+            choices=[
+                MusicChoice(id="choir", name="Choir", when=[_cal("choir", calendars=(BETA,))]),
+                MusicChoice(id="none", name="Nothing on", when=[_cal(negate=True)]),
+            ]
+        ),
+    )
+    _freeze(eng, _at(DAY, 0, 5))
+    await eng.tick()
+    assert eng._music_choice(ch, DAY, eng.settings(), live=False) is None  # neither can be told: the chapter's own music
+    fake_ha.unanswered_calendars.clear()
+    _freeze(eng, _at(DAY, 0, 6))
+    await eng.tick()  # the music choice asked: read again on this tick
+    assert len(_fetches(fake_ha)) == 2
+    assert eng._music_choice(ch, DAY, eng.settings(), live=False).id == "choir"
+
+
+async def test_a_calendar_no_longer_set_up_reads_as_before_and_one_newly_set_up_is_not_read_yet(eng, fake_ha):
+    gone = TemplateRule(id="gone", name="Old calendar", template_id="vacant", conditions=[_cal(calendars=("calendar.gamma_old",), negate=True)])
+    _site(eng, gone, CHOIR)
+    fake_ha.unanswered_calendars.add(BETA)
+    _freeze(eng, _at(DAY, 0, 5))
+    await eng.tick()
+    matches, pending = eng._match_rules(DAY + timedelta(days=1), eng.settings(), live=False)
+    assert _ids(matches) == ["gone"] and _ids(pending) == ["choir"]  # no event on a calendar no longer set up, as before
+    fake_ha.unanswered_calendars.clear()
+    for minute in (6, 7):
+        _freeze(eng, _at(DAY, 0, minute))
+        await eng.tick()
+    assert len(_fetches(fake_ha)) == 2  # BETA answered on the first: nothing more to ask
+    s = eng.settings()
+    s.calendars = [ALPHA, BETA, "calendar.delta_new"]
+    s.rules = [TemplateRule(id="delta", name="Delta", template_id="vacant", conditions=[_cal(calendars=("calendar.delta_new",))])]
+    eng.save_settings(s)
+    _, pending = eng._match_rules(DAY + timedelta(days=1), eng.settings(), live=False)
+    assert [(p.rule_id, p.why) for p in pending] == [("delta", 'the calendar "calendar.delta_new" could not be read')]
+    _freeze(eng, _at(DAY, 0, 8))
+    await eng.tick()  # the days read before it was set up are asked for again
+    _, pending = eng._match_rules(DAY + timedelta(days=1), eng.settings(), live=False)
+    assert pending == [] and len(_fetches(fake_ha)) == 3
+
+
+async def test_two_storylines_each_read_and_say_their_own(eng, fake_ha, store, tmp_path):
+    from .test_storylines import _storyline
+
+    _site(eng, CHOIR)
+    ext = _storyline(store, fake_ha, tmp_path)
+    s = ext.settings()
+    s.rules = [QUIET]
+    ext.save_settings(s)
+    assert ext.settings().calendars == [ALPHA, BETA]  # the site's list
+    fake_ha.failing[("calendar", "get_events")] = "boom"
+    for minute in range(5, 7):
+        _freeze(eng, _at(DAY, 0, minute))
+        _freeze(ext, _at(DAY, 0, minute))
+        await eng.tick()
+        await ext.tick()
+    said = [("warning", "calendar", "The calendars could not be read: boom")]
+    assert _activity(eng, "calendar") == said and _activity(ext, "calendar") == said
+    del fake_ha.failing[("calendar", "get_events")]
+    _freeze(eng, _at(DAY, 0, 7))
+    await eng.tick()
+    assert eng.calendar_cache and not ext.calendar_cache  # each its own cache
+    assert _activity(eng, "calendar")[1:] == [("info", "calendar", "The calendars are being read again")] and _activity(ext, "calendar") == said
+
+
+async def test_nothing_is_asked_early_before_the_building_is_placed(store, fake_ha, tmp_path):
+    """Before Home Assistant has said where the building is, the calendars are asked for only as before (when a day is
+    stale), never again early for a calendar that was not read."""
+    load_seed(store, "starter")
+    fake_ha.config["time_zone"] = "Etc/GMT+7"
+    eng = make_engine(store, fake_ha, tmp_path, connect=False)
+    _site(eng, CHOIR)
+    fake_ha.unanswered_calendars.add(BETA)
+    _freeze(eng, _at(DAY, 0, 5))
+    await eng.tick()
+    assert len(_fetches(fake_ha)) == 1 and eng._place is None
+    eng._match_rules(DAY, eng.settings(), live=False)  # a calendar condition judged on a day BETA was not read for
+    await eng.tick()
+    assert len(_fetches(fake_ha)) == 1
+    eng._on_connection(True)
+    eng._match_rules(DAY, eng.settings(), live=False)
+    await eng.tick()
+    assert len(_fetches(fake_ha)) == 2

@@ -25,6 +25,7 @@ class FakeHA:
         self.connected.set()
         self.calls: list[tuple] = []
         self.calendar_events: list[dict] = []  # served by calendar.get_events: {calendar, summary, start, end}
+        self.unanswered_calendars: set[str] = set()  # calendars calendar.get_events leaves out of its answer
         # Lutron Scene Fade stand-in: keypad scene -> the lights it programs. Empty = integration not installed.
         self.lutron_scenes: dict[str, list[str]] = {}
         self.lutron_at_level: set[str] = set()  # scenes whose lights are already there: nothing to fade
@@ -136,11 +137,21 @@ class FakeHA:
             await self._obey(domain, service, target, data, ctx)
         if return_response:
             if domain == "calendar" and service == "get_events":
+                # As Home Assistant answers: every calendar asked for, with its events (none: an empty list), except one
+                # that is unavailable or in `unanswered_calendars`, which is left out; with none left, the call fails.
+                asked = (target or {}).get("entity_id") or []
+                asked = [asked] if isinstance(asked, str) else list(asked)
+                silent = {c for c in asked if c in self.unanswered_calendars or self.state(c) == "unavailable"}
+                if asked and silent == set(asked):
+                    raise RuntimeError("Service call requested response data but did not match any entities")
                 lo, hi = data["start_date_time"][:10], data["end_date_time"][:10]
                 resp: dict = {}
                 for ev in self.calendar_events:
-                    if ev["start"][:10] < hi and ev["end"][:10] >= lo:
+                    if ev["calendar"] not in silent and ev["start"][:10] < hi and ev["end"][:10] >= lo:
                         resp.setdefault(ev["calendar"], {"events": []})["events"].append(ev)
+                for c in asked:
+                    if c not in silent:
+                        resp.setdefault(c, {"events": []})
                 return {"response": resp}
             return {"response": {}}
         return {}
