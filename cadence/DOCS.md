@@ -1347,18 +1347,18 @@ template:
           {{ is_state('input_boolean.propertyoccupied', 'on') }}
 
       # Building asleep: no motion in the common areas for 30 minutes, evenings only.
-      - name: "Station Asleep"
-        unique_id: station_asleep
+      - name: "Building Asleep"
+        unique_id: building_asleep
         delay_on:
           minutes: 30
         state: >
-          {% set quiet = is_state('binary_sensor.station_motion_common_floor', 'off') %}
+          {% set quiet = is_state('binary_sensor.building_motion', 'off') %}
           {% set late = now().hour >= 21 or now().hour < 5 %}
           {{ quiet and late }}
 ```
 
 Point **Settings → Auto mode → External auto entity** at `binary_sensor.cadence_auto` and
-**Settings → Sensors → Building senses → Building asleep** at `binary_sensor.station_asleep`.
+**Settings → Sensors → Building senses → Building asleep** at `binary_sensor.building_asleep`.
 
 ## Dashboard card
 

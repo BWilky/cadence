@@ -64,11 +64,11 @@ def test_settings_are_one_flat_view_per_storyline(store):
     seen = Settings(**ext.get("settings", "main"))
     assert seen.site_name == "Barn"  # the site's
     assert seen.default_template_id is None and seen.hold_timeout_minutes == 60  # its own: defaults, not main's
-    seen.default_template_id, seen.site_name = "x1", "The Station"
+    seen.default_template_id, seen.site_name = "x1", "Example Hall"
     ext.put("settings", "main", seen.model_dump())
     back = Settings(**main.get("settings", "main"))
     assert back.default_template_id == "t1" and back.hold_timeout_minutes == 45  # main's kept
-    assert back.site_name == "The Station"  # a site field written from either view
+    assert back.site_name == "Example Hall"  # a site field written from either view
     assert Settings(**ext.get("settings", "main")).default_template_id == "x1"
     assert set(store.get("storyline", "exterior")["settings"]) <= set(STORYLINE_FIELDS)
 

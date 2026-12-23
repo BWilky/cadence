@@ -1,7 +1,7 @@
 @import "tailwindcss";
 
 /* ============================================================================
-   Cadence designer UI — "Lamplighter sheet" look.
+   Cadence designer UI — the dashboards' sheet look.
    Tokens mirror Home Assistant's default light / dark themes so the planner
    matches the Tablets / Audio sheets on the dashboards. Tailwind is used for
    layout utilities only; every visual component lives below.

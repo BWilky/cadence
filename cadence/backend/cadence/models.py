@@ -60,8 +60,8 @@ class HAAction(BaseModel):
 
 
 class SceneLink(BaseModel):
-    entity_id: str  # scene.kp_phantomscenes_station_day_sunny, scene.coffee_bar_wiz, ...
-    led_entity: str | None = None  # switch.kp_phantomscenes_station_day_sunny — lit while active
+    entity_id: str  # scene.keypad_day_sunny, scene.lounge_lamps, ...
+    led_entity: str | None = None  # switch.keypad_day_sunny_led — lit while active
     transition: float | None = None  # seconds, passed to scene.turn_on for HA-native scenes
 
 

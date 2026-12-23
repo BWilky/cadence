@@ -5,7 +5,7 @@ import { api, SETTLE_MS } from "../api";
 import type { HAEntity } from "../types";
 
 /* ----------------------------------------------------------------------------
-   Sheet-style primitives. Class names mirror the Lamplighter sheets on the
+   Sheet-style primitives. Class names mirror the sheet-style cards on the
    Home Assistant dashboards (section, act, row, chip, pill-btn, toggle, slider…)
    so the planner reads as the same family. Styles live in styles.css.
    -------------------------------------------------------------------------- */
