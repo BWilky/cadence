@@ -1124,16 +1124,17 @@ Most entries are one of a few mistakes. Check a new feature against each.
   chapter has ended), the new date's default takes over from that end, dated by the new date, and ends the night, even
   when it is the same chapter; the status names the new date's first chapter next. When the new date picks no default,
   nothing is current from that end until its first chapter (nothing is sent, the status is idle), as after any end on a
-  day with none. When the night's own day picks no default, the gap is as in a night with no mark: the new date's
-  default from 00:00, if it picks one.
+  day with none. When the night's own day picks no default, nothing is current in the gap either (nothing is sent, the
+  status is idle and names the chapter of the night next): the new date's default takes over only after the night's
+  last chapter that runs has ended.
 - **Guarded by:** `tests/test_after_midnight.py::test_a_gap_in_the_night_is_filled_by_the_default`,
   `::test_two_days_with_different_defaults_the_nights_in_its_gap_then_the_new_days`,
   `::test_an_end_after_midnight_before_a_tail_is_followed_by_the_nights_default`,
   `::test_a_tail_ends_at_sunrise_and_the_default_takes_over`,
   `::test_after_the_nights_last_chapter_a_day_with_no_default_runs_nothing_until_its_first`,
   `::test_a_new_date_with_no_chapter_of_its_own_leaves_the_nights_gaps_to_its_default`,
-  `::test_an_armed_tail_waiting_for_its_condition_is_still_to_come` and (the night's day with no default)
-  `::test_a_day_that_runs_nothing_carries_no_endless_tail`.
+  `::test_an_armed_tail_waiting_for_its_condition_is_still_to_come` and (the night's day with no default: nothing in
+  the gap) `::test_a_day_that_runs_nothing_carries_no_endless_tail`.
 
 ### A chapter of the night still to come is switched off while the default fills the gap
 - **Scenario:** Dusk ends at 23:00 and the night's own default fills the gap before Late (marked, 01:00). At 00:20 the
@@ -1151,12 +1152,20 @@ Most entries are one of a few mistakes. Check a new feature against each.
   (marked, 01:00) runs to sunrise; the default fills the gaps.
 - **Catch:** only a default whose next chapter was the one marked after midnight kept the night: the default taking over
   at 21:00 ended it (the door light was sent the default's look), and so would Overnight starting under the default.
-- **Rule now:** while a list holds a chapter marked after midnight, a day runs as one night until its last such chapter:
-  the default taking over ends no night while one of the day of the chapter before it is still to come (tonight's, one
-  the new date lets run; after midnight, last night's), and a chapter of the same day as the one before it ends none,
-  nor one marked after midnight. The night ends when the default takes over with none of that day to come, and when a
-  chapter of a later day starts under the default. A day and a day before that mark nothing end it as before.
-- **Guarded by:** `tests/test_lamps_left.py::test_a_gap_between_the_days_own_chapters_on_a_night_with_a_tail_ends_no_night`.
+  The first fix then kept the night from the start of the day: a door light changed by hand at 15:00, under the default
+  before the day's first chapter, stayed left through Dusk and the whole night, where the same template with nothing
+  marked takes it back at Dusk.
+- **Rule now:** while a list holds a chapter marked after midnight, a day's night begins at its first own chapter and
+  runs until its last chapter marked so. Before that first chapter all is as with no mark: the first chapter starting
+  under the default ends the night. From it, the default taking over ends no night while a chapter marked after midnight
+  of the day of the chapter before it is still to come (tonight's, one the new date lets run; after midnight, last
+  night's), and a later chapter of the same day as the one before it ends none, nor one marked after midnight. The night
+  ends when the default takes over with none of that day to come, and when a chapter of a later day starts under the
+  default. Whether a day's first chapter has started is read from the lists and the clock, so a restart at any hour
+  reads the same. A day and a day before that mark nothing end it as before.
+- **Guarded by:** `tests/test_lamps_left.py::test_a_gap_between_the_days_own_chapters_on_a_night_with_a_tail_ends_no_night`
+  and `::test_a_days_night_begins_at_its_first_chapter` (with the same template unmarked, and restarts at 16:00, 21:30
+  and 00:30).
 
 ### The default in a gap of the night leaves the lamps' night alone
 - **Scenario:** a guest changes the door light at 20:30 (a group left alone once changed). Dusk ends at 23:00, the
@@ -1222,3 +1231,13 @@ Most entries are one of a few mistakes. Check a new feature against each.
   yesterday's own chapters is judged by that clock, and a release is remembered and saved, as it was before chapters
   could be marked after midnight (see "The clock before Home Assistant has said where the building is"). Only chapters
   marked after midnight are kept out of it.
+- On a day whose template marks a chapter after midnight, the day's night begins at its first own chapter. When that
+  chapter is in the morning (Morning 06:00 to 09:00, Dusk 17:00, Late marked 01:00), a door light changed by hand at
+  10:00, under the default after Morning, is left until the night's last chapter marked after midnight has ended (or a
+  chapter of the next day starts): neither the default at 09:00 nor Dusk at 17:00 takes it back, as each would with
+  nothing marked. Guarded by `tests/test_lamps_left.py::test_a_lamp_changed_by_day_after_the_first_chapter_stays_left_until_the_night_ends`.
+- When a chapter marked after midnight that was still to come is switched off (or its template changed) while the
+  night's own default fills the gap, the new date's default takes over from the tick that finds it so, not from the
+  moment of the change, and that is kept in memory only: after a restart in that gap the default beneath is as for a
+  night with nothing marked (the same default runs on as one run, or the new date's from 00:00). Guarded by
+  `tests/test_lamps_left.py::test_a_tail_switched_off_in_the_gap_ends_the_night_then`.

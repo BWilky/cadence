@@ -386,7 +386,8 @@ async def test_a_day_that_runs_nothing_carries_no_endless_tail(engine, fake_ha, 
     """The new date runs a template with no chapter; then one with only a default; then one with a default whose own chapter
     is switched off and whose only chapter switched on is marked after midnight (it starts the day after). Late (01:00, no
     end) is not carried into such a day, Owl (02:00, ending at 04:00) runs to its end; Overnight is not carried either, as
-    before."""
+    before. Before Owl the gap is the night's own day's, which picks no default: nothing is current, with Owl next; the
+    new date's default (if any) takes over only after Owl's end."""
     _night(engine, fake_ha, None, _ch("owl", marked(kind="clock", time="02:00"), "owl_glow", end=clock("04:00")))
     _def(engine, "glow", "Glow", "evening_dark")
     off = [_ch("rest", clock("09:00"), enabled=False), _ch("wee", marked(kind="clock", time="03:30"), "late_glow")]
@@ -396,8 +397,8 @@ async def test_a_day_that_runs_nothing_carries_no_endless_tail(engine, fake_ha, 
     await _tick(engine, at(23, 35))
     assert engine.last_status.next_chapter["id"] == "owl"  # not Late, which has no end: the new date will not carry it
     sent = await _tick(engine, at(0, 30, day=23))
-    assert _chapter(engine) == under and (EVENING in sent) == bool(under)
-    assert await _tick(engine, at(1, 30, day=23)) == [] and _chapter(engine) == under
+    assert _chapter(engine) is None and EVENING not in sent  # (the night's own day picks no default: nothing in the gap)
+    assert await _tick(engine, at(1, 30, day=23)) == [] and _chapter(engine) is None
     assert engine.last_status.next_chapter["id"] == "owl"
     assert _sent(await _tick(engine, at(2, 30, day=23))) == [OWL]
     assert _chapter(engine) == "owl" and engine.applied["date"] == D

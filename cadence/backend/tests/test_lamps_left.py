@@ -15,7 +15,7 @@ from cadence.engine.lamps import LampTarget
 from cadence.models import CadenceScene, Chapter, ChapterDef, ChapterOverride, ChapterStart, LampColour, LampGroup, LampLevel, LampScene
 
 from .conftest import make_engine
-from .test_chapter_ends import _ch, at, clock
+from .test_chapter_ends import _ch, _fresh, at, clock
 from .test_engine import TZ, _configure, _freeze
 from .test_lamps_engine import CT, NINE, _give
 from .test_lamps_presence import FADE_S as PRESENCE_FADE_S
@@ -1387,6 +1387,99 @@ async def test_a_tail_switched_off_in_the_gap_ends_the_night_then(engine, fake_h
         assert (st.chapter["id"], st.chapter["start"], engine.applied["date"]) == (took, at(0, 30, day=23).isoformat(), "2026-09-23")
         assert st.next_chapter["id"] == "morning" and engine.lamps.left == {}
     assert len(_lamp_calls(fake_ha, "light.a")) == 1 and fake_ha.attr("light.a", "brightness") == 102
+
+
+def _dusk_to_dawn(engine, late: ChapterStart) -> None:
+    """The day's template, every day: Dusk 17:00 to 21:00 (its first chapter), Overnight 22:00 to 00:30, and Late from
+    `late` to sunrise; the default is Night (scene.day_cloudy: the door light at 40 %)."""
+    from .test_default_chapter import _def, _tmpl  # noqa: PLC0415  (that module imports this one)
+
+    _def(engine)
+    _tmpl(
+        engine,
+        _ch("dusk", clock("17:00"), "evening_dark", end=clock("21:00")),
+        _ch("overnight", clock("22:00"), "day_cloudy", end=clock("00:30")),
+        _ch("late", late, "nightlight_quiet", end=ChapterStart(kind="sun", sun_event="sunrise")),
+    )
+
+
+@pytest.mark.parametrize("restart", [None, "16:00", "21:30", "00:30"])
+async def test_a_days_night_begins_at_its_first_chapter(engine, fake_ha, store, tmp_path, restart):
+    """Dusk (17:00) is the day's first chapter; Late is marked after midnight. A guest changes the door light at 15:00,
+    under the default that has run since midnight: Dusk starting at 17:00 takes it back (the night begins), as on the same
+    template with nothing marked. A guest changes it again at 20:30: it is left through the 21:00 gap, Overnight, the
+    gap after it, past midnight and Late, and the default after sunrise takes it back. The same with a restart at 16:00,
+    21:30 or 00:30: when the day's first chapter started is read from the lists and the clock."""
+    eng = engine
+    _door(eng, fake_ha)
+    _dusk_to_dawn(eng, ChapterStart(kind="clock", time="01:00", after_midnight=True))
+    # The same template with nothing marked (Late at 23:45 the same evening), for the afternoon.
+    twin, ha, _ = _fresh(tmp_path, "twin")
+    _door(twin, ha)
+    _dusk_to_dawn(twin, clock("23:45"))
+    for e, h in ((eng, fake_ha), (twin, ha)):
+        await _tick_at(e, at(12, 0))
+        assert e.last_status.chapter["id"] == "default:night"
+        await _guest_at(e, h, at(15, 0))
+        if e is eng and restart == "16:00":
+            await eng.stop()
+            e = eng = make_engine(store, fake_ha, tmp_path)
+        await _tick_at(e, at(16, 0))
+        assert h.attr("light.a", "brightness") == 200
+        await _tick_at(e, at(17, 0))
+        assert e.last_status.chapter["id"] == "dusk" and e.lamps.left == {} and h.attr("light.a", "brightness") == 102
+    await twin.stop()
+    await _guest_at(eng, fake_ha, at(20, 30))
+    fake_ha.calls.clear()
+    for when, chapter in (
+        (at(21, 5), "default:night"),
+        (at(21, 30), "default:night"),
+        (at(22, 0), "overnight"),
+        (at(0, 30, day=23), "default:night"),
+        (at(0, 35, day=23), "default:night"),
+        (at(1, 0, day=23), "late"),
+        (at(6, 59, day=23), "late"),
+    ):
+        if restart and f"{when:%H:%M}" == restart:
+            await eng.stop()
+            eng = make_engine(store, fake_ha, tmp_path)
+        await _tick_at(eng, when)
+        assert (eng.last_status.chapter["id"], eng.applied["date"]) == (chapter, N)
+        assert not _lamp_calls(fake_ha, "light.a") and fake_ha.attr("light.a", "brightness") == 200
+    await _tick_at(eng, at(7, 5, day=23))
+    assert eng.last_status.chapter["id"] == "default:night" and eng.applied["date"] == "2026-09-23"
+    assert eng.lamps.left == {} and fake_ha.attr("light.a", "brightness") == 102
+    await eng.stop()
+
+
+async def test_a_lamp_changed_by_day_after_the_first_chapter_stays_left_until_the_night_ends(engine, fake_ha):
+    """Morning (06:00 to 09:00) is the day's first chapter, then Dusk at 17:00, and Late, marked after midnight, 01:00 to
+    05:00; the default is Night. The day's night begins at Morning: a guest's change to the door light at 10:00, under
+    the default after Morning, is left through Dusk, past midnight and Late, until the default after Late's end (the
+    night's last chapter) at 05:00. (With nothing marked, the default at 09:00 and Dusk at 17:00 would each end the
+    night: known and accepted.)"""
+    from .test_default_chapter import _def, _tmpl  # noqa: PLC0415  (that module imports this one)
+
+    _door(engine, fake_ha)
+    _def(engine)
+    _tmpl(
+        engine,
+        _ch("morning", clock("06:00"), "day_sunny", end=clock("09:00")),
+        _ch("dusk", clock("17:00"), "evening_dark"),
+        _late("01:00", end=clock("05:00")),
+    )
+    await _tick_at(engine, at(6, 30))
+    await _tick_at(engine, at(9, 5))
+    assert engine.last_status.chapter["id"] == "default:night"
+    await _guest_at(engine, fake_ha, at(10, 0))
+    fake_ha.calls.clear()
+    for when, chapter in ((at(12, 0), "default:night"), (at(17, 0), "dusk"), (at(1, 0, day=23), "late"), (at(4, 59, day=23), "late")):
+        await _tick_at(engine, when)
+        assert engine.last_status.chapter["id"] == chapter
+        assert not _lamp_calls(fake_ha, "light.a") and set(engine.lamps.left) == {"light.a"}
+    await _tick_at(engine, at(5, 5, day=23))
+    assert engine.last_status.chapter["id"] == "default:night" and engine.applied["date"] == "2026-09-23"
+    assert engine.lamps.left == {} and fake_ha.attr("light.a", "brightness") == 102
 
 
 # ------------------------------------------------------------------ final review: a change after a Try, a Test or a preview

@@ -176,6 +176,10 @@ class Night:
     # `owns`), so no other default is "next at 00:00", an end after midnight is followed by today's, and today's gaps end
     # no night.
     keeps: bool = False
+    # When today's and yesterday's first own chapter started (None: none has): a day's night begins at its first own
+    # chapter, so the night's gaps keep it only from then (`_night_at_change`). Read from the lists and the clock.
+    first: datetime | None = None
+    yfirst: datetime | None = None
 
 
 HOLDING_MODES = ("hold", "hold_for")  # a chapter choice that holds at once on a change by hand
@@ -2689,11 +2693,12 @@ class Engine:
             one_run = False  # the default that ran at midnight runs on
             dated: date | None = None  # (the night's own day, for the night's default)
             if ended is not None and ended.end is not None and (not was_carried or datetime.fromisoformat(ended.end) > mid):
-                ydflt = self._default_for(*self._day_pick(yday)) if owns and was_carried else None
-                if ydflt is not None:
+                if owns and was_carried:
                     # A row of last night ended after midnight, and another of it is still to come: the night's own day's
-                    # default fills the gap, from the end. (A night whose day picks none: as with no mark, today's.)
-                    take, dated = (ydflt, datetime.fromisoformat(ended.end), True), yday
+                    # default fills the gap, from the end (a night whose day picks none: nothing, as on a day with none).
+                    ydflt = self._default_for(*self._day_pick(yday))
+                    if ydflt is not None:
+                        take, dated = (ydflt, datetime.fromisoformat(ended.end), True), yday
                 elif dflt is not None:
                     take = (dflt, gone or datetime.fromisoformat(ended.end), False)
             else:
@@ -2702,8 +2707,9 @@ class Engine:
                 ydflt = None
                 if ymid is None or (yend is not None and yend < mid):
                     ydflt = self._default_for(*self._day_pick(yday))  # it was running at midnight
-                if owns and ydflt is not None:  # (it runs on, whatever today picks: the night is its day's, one run)
-                    take, one_run, dated = (ydflt, yend if yend is not None else mid, True), True, yday
+                if owns:  # (it runs on, whatever today picks: the night is its day's, one run; none: nothing)
+                    if ydflt is not None:
+                        take, one_run, dated = (ydflt, yend if yend is not None else mid, True), True, yday
                 elif gone is not None:
                     if dflt is not None:  # (the night is over: today's takes over from when that was found; none: nothing)
                         take = (dflt, gone, False)
@@ -2746,9 +2752,9 @@ class Engine:
                         out.next = {**ahead, "at": upto.isoformat(), "kind": "clock", "beneath": True}
         elif current is not None and (current.end is not None or current.end_pending):
             after = {"id": dflt.id, "name": dflt.name} if dflt is not None else None
-            ydflt = self._default_for(*self._day_pick(yday)) if owns else None
-            if ydflt is not None:  # (a row of last night runs and another is still to come: the night's own day's default follows it)
-                after = {"id": ydflt.id, "name": ydflt.name}
+            if owns:  # (a row of last night runs and another is still to come: the night's own day's default follows it)
+                ydflt = self._default_for(*self._day_pick(yday))
+                after = {"id": ydflt.id, "name": ydflt.name} if ydflt is not None else None
             # An end that comes tomorrow, or a waiting one that cannot come before tomorrow: tomorrow's default follows it.
             ends = datetime.fromisoformat(current.end) if current.end is not None else self._end_earliest(current, src, now)
             if ends >= midnight(add_days(day, 1), self.tz) and not keeps:
@@ -3276,7 +3282,11 @@ class Engine:
             ref = datetime.fromisoformat(r.start or r.nominal)
             return (r.start is None and r.pending_condition or ref > now) and (bound is None or ref < bound)
 
-        found = Night(covering=latest_before(yrows, midnight(day, self.tz)))
+        def first_own(rows: list[ResolvedChapter]) -> datetime | None:
+            starts = (datetime.fromisoformat(r.start) for r in rows if r.enabled and not r.tail and r.start)
+            return min((t for t in starts if t <= now), default=None)
+
+        found = Night(covering=latest_before(yrows, midnight(day, self.tz)), first=first_own(chapters), yfirst=first_own(yrows))
         found.owns = runs and any(r.tail and r.enabled and to_come(r) for r in yrows)
         if any(r.tail and r.enabled for r in chapters):
             if tch is None:
@@ -5510,21 +5520,27 @@ class Engine:
         chapter it finds is not the building's, so it is neither noted nor judged.
 
         With a start marked after midnight (a *tail*) in today's list or yesterday's (`night`, what the night's step found;
-        None for a day and a day before that mark nothing, which end it as above), a day runs as one night until its last
-        tail: the default taking over ends no night while a tail of the day of the chapter before it is still to come (last
-        night's, `night.owns`; today's, before midnight, one tomorrow lets run, `night.keeps`), and a chapter of the same day
-        as the one before it (its own, or the night's default after midnight, dated by that day) ends none, nor a tail. The
-        night ends when the default takes over with no tail of that day still to come, and when a chapter of a later day
-        starts under the default."""
+        None for a day and a day before that mark nothing, which end it as above), a day's night begins at its first own
+        chapter and runs until its last tail. Before that first chapter all is as above: the first chapter starting under
+        the default ends the night. From it, the default taking over ends no night while a tail of the day of the chapter
+        before it is still to come (last night's, `night.owns`; today's, before midnight, one tomorrow lets run,
+        `night.keeps`), and a later chapter of the same day as the one before it (its own, or the night's default after
+        midnight, dated by that day) ends none, nor a tail. The night ends when the default takes over with no tail of that
+        day still to come, and when a chapter of a later day starts under the default. When a day's first own chapter
+        started is read from the lists and the clock (`night.first`, `night.yfirst`), so a restart at any hour reads the
+        same."""
         if current is None or self._place is None:
             return  # (nothing current is no change: the next chapter is judged against the last one current)
         now_on, before = (src_iso, current.chapter_id), self._night_seen
         self._night_seen = now_on  # (in memory only: the first tick after a start ends no night)
         if before is None or before == now_on or not (_is_default(current.chapter_id) or _is_default(before[1])):
             return
+        began = None  # (when the night of the chapter before began: its day's first own chapter's start)
         if night is not None and day is not None:
-            if current.tail or (current.day is not None and current.day == before[0]):
-                return  # (a tail, or a chapter of the same day: the night runs on)
+            began = {day.isoformat(): night.first, add_days(day, -1).isoformat(): night.yfirst}.get(before[0])
+        if night is not None and day is not None and began is not None:
+            if current.tail or (current.day == before[0] and current.start is not None and datetime.fromisoformat(current.start) > began):
+                return  # (a tail, or a later chapter of the same day: the night runs on)
             if _is_default(current.chapter_id) and (
                 (night.owns and before[0] == add_days(day, -1).isoformat()) or (night.keeps and before[0] == day.isoformat())
             ):
