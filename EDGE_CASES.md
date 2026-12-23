@@ -1053,6 +1053,19 @@ Most entries are one of a few mistakes. Check a new feature against each.
   stays as it was set and is sent nothing.
 - **Guarded by:** `tests/test_default_chapter.py::test_the_defaults_first_look_after_an_outage_leaves_a_lamp_marked_since_the_takeover`.
 
+## The night after midnight
+
+### A hold on a chapter marked after midnight, before Home Assistant has said where the building is
+- **Scenario:** a first start (no place saved) at 18:00 in the building, so the first tick's clock reads 01:00 the next
+  day in UTC. Last night's template has Late, marked after midnight at 00:30, holding the next chapter back while the
+  lounge is on, and Owl, marked at 00:50. The lounge is off.
+- **Catch:** by that clock Late had started and Owl was due, so Late's hold was judged on that tick: released, remembered
+  under Late's own day, saved and logged ("'Late' hold released"). On its real night, with the lounge on, Late's hold was
+  already gone and Owl came at 00:50.
+- **Rule now:** the night's step judges the holds only of last night's chapters that may run, and none marked after
+  midnight runs before the place is known. So no hold of one is judged, remembered, saved or logged by the UTC clock.
+- **Guarded by:** `tests/test_after_midnight.py::test_no_tails_hold_is_judged_on_the_utc_tick`.
+
 ## Known and accepted
 
 - A parentless, userless call on a light Cadence is fading, from something that is neither an automation nor a
@@ -1101,3 +1114,7 @@ Most entries are one of a few mistakes. Check a new feature against each.
   different `until` from the next tick's. Only the status.
 - `ended` keys of days older than yesterday are pruned only when an end or a waiting start fires (as `triggered`): a
   building that tried ends and removed them keeps a harmless key in its saved record.
+- On a first tick before Home Assistant has said where the building is (the clock reads UTC), a chapter hold of
+  yesterday's own chapters is judged by that clock, and a release is remembered and saved, as it was before chapters
+  could be marked after midnight (see "The clock before Home Assistant has said where the building is"). Only chapters
+  marked after midnight are kept out of it.

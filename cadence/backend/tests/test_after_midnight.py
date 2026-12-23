@@ -114,7 +114,9 @@ async def test_overnight_carries_until_the_tail_then_the_tail_runs(engine, fake_
     assert _sent(calls) == [LATE_FADE]  # Late's look, once, over its own fade
     assert _chapter(engine) == "late" and engine.applied["chapter_id"] == "late"
     assert [e["id"] for e in _journal(engine, "chapter")][-1] == "late"
+    assert engine.journal.marks["chapter"][:2] == [D, "late"]  # the journal's chapter mark: the tail's own day
     assert await _tick(engine, at(1, 5, day=23)) == []
+    assert [e["id"] for e in _journal(engine, "chapter")].count("late") == 1  # (so the next tick records it again not)
     assert await _tick(engine, at(6, 59, day=23)) == []
     assert _chapter(engine) == "late"
     assert _sent(await _tick(engine, at(7, 0, day=23))) == [SUNNY]
@@ -268,6 +270,59 @@ async def test_no_tail_starts_on_the_utc_tick(store, fake_ha, tmp_path):
     await eng.stop()
 
 
+async def test_no_tails_hold_is_judged_on_the_utc_tick(store, fake_ha, tmp_path):
+    """A first start, with no place saved, at 18:00 in the building (01:00 the next day in UTC). Late, marked at 00:30,
+    holds the next chapter back while the lounge is on; the lounge is off. By that clock Late has started, but no tail is
+    judged then: its hold is not released, remembered, saved or logged. So on its real night, with the lounge on, it holds
+    Owl (00:50) back. (What happens when that hold is released after midnight is the holds' step, not this one's.)"""
+    fake_ha.set("binary_sensor.lounge", "off")
+
+    def build(e):
+        _scene(e, fake_ha, "late_glow", "late")
+        _scene(e, fake_ha, "owl_glow", "owl")
+        held = ChapterHold(entity_id="binary_sensor.lounge", latest="03:00")
+        _tmpl(
+            e,
+            _ch("morning", clock("07:00")),
+            _ch("dusk", clock("17:00"), "evening_dark"),
+            _ch("late", marked(kind="clock", time="00:30"), "late_glow", hold=held),
+            _ch("owl", marked(kind="clock", time="00:50"), "owl_glow"),
+            default=None,
+        )
+
+    eng = await first_start(store, fake_ha, tmp_path, build)
+    _freeze(eng, utc(at(18, 0)))
+    await eng.tick()
+    assert eng.released == {} and not _logged(eng, "hold released")
+    assert not (store.get(KIND_RUNTIME, "state") or {}).get("released")
+    fake_ha.connected.set()
+    eng._on_connection(True)
+    assert EVENING in await _tick(eng, at(18, 5))
+    fake_ha.set("binary_sensor.lounge", "on")
+    assert LATE in await _tick(eng, at(0, 30, day=23))
+    for when in (at(0, 50, day=23), at(1, 30, day=23)):
+        assert await _tick(eng, when) == []
+        assert _chapter(eng) == "late" and f"{D}|late" not in eng.released  # Owl held back
+    await eng.stop()
+
+
+async def test_last_nights_waiting_tail_keeps_todays_records(engine, fake_ha):
+    """Late waits for the building to be asleep, from 00:30, marked after midnight. When it fires at 02:00 the records are
+    pruned as of today, not of last night: a key of today (a hold released, music that failed) is kept."""
+    fake_ha.set("binary_sensor.asleep", "off")
+    _night(engine, fake_ha, marked(kind="asleep", earliest="00:30", latest="05:00"))
+    _asleep(engine)
+    await _tick(engine, at(23, 35))
+    await _tick(engine, at(0, 40, day=23))
+    engine.released[f"{TOMORROW}|morning"] = at(0, 40, day=23).isoformat()
+    engine.music_failed[f"{TOMORROW}|morning"] = "refused"
+    fake_ha.set("binary_sensor.asleep", "on")
+    assert LATE in await _tick(engine, at(2, 0, day=23))
+    assert engine.triggered == {f"{D}|late": at(2, 0, day=23).isoformat()}
+    assert f"{TOMORROW}|morning" in engine.released and f"{TOMORROW}|morning" in engine.music_failed
+    assert f"{TOMORROW}|morning" in engine.store.get(KIND_RUNTIME, "state")["released"]
+
+
 async def test_a_restart_before_and_during_the_tail(engine, fake_ha, store, tmp_path):
     _night(engine, fake_ha)
     await _tick(engine, at(23, 35))
@@ -318,6 +373,7 @@ async def test_a_day_that_runs_nothing_carries_no_endless_tail(engine, fake_ha, 
     _plan(engine, TOMORROW, template_id="quiet")
     under = None if today == "nothing" else "default:glow"
     await _tick(engine, at(23, 35))
+    assert engine.last_status.next_chapter["id"] == "owl"  # not Late, which has no end: the new date will not carry it
     sent = await _tick(engine, at(0, 30, day=23))
     assert _chapter(engine) == under and (EVENING in sent) == bool(under)
     assert await _tick(engine, at(1, 30, day=23)) == [] and _chapter(engine) == under

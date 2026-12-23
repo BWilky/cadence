@@ -3101,7 +3101,9 @@ class Engine:
         upto = now if runs else bound  # (once the bound has passed: the night as it stood then)
         if runs:  # last night's waiting tails (none before the building's clock is known: `night` holds no tail then)
             self._arm_conditional(yday, [r for r in night if r.tail], None, s, now, asleep, today=day)
-        self._apply_holds(yday, ych, {c.id: c for c in self._chapters_for(yday, live=True)}, now, None)
+        # Last night's holds, of the rows that may run (so no tail's before the place is known: its release is not judged,
+        # remembered or logged by the UTC clock, and is still there for its real night).
+        self._apply_holds(yday, night, {c.id: c for c in self._chapters_for(yday, live=True)}, now, None)
         ylast = of_the_night(night, upto, bound)
         if ylast is None:  # a tail that has ended (else nothing has started): handed on, for the ends step to end
             came = [r for r in night if r.tail and r.enabled and r.start and datetime.fromisoformat(r.start) <= upto]
