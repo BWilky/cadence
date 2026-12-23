@@ -2533,10 +2533,12 @@ class Engine:
         nothing else moves: no other switched-on row is still to come before its sun time (a start at or after `now`; a row
         waiting for its condition from before then, or kept waiting by a hold; for today's list, last night's tails that the
         night will still run before the bound); the chapter running did not start on this tick (since the last tick's time: a
-        row a hold let go, a start that came between ticks; any, on a first tick); and the chapter running has no hold that has not let go. Such
-        a hold is judged by `_hold_release` itself, with this start as the next one due: while it holds nothing happens; when
-        it lets go its release is recorded, as at any chapter's start, and the start by light comes on a later tick. (A hold
-        the holds found active is the running row's, as every row after it waits: today's, the carried row's, or the night's
+        row a hold let go, a start that came between ticks; any, on a first tick); and, asked last, when nothing else stands in
+        the way, the chapter running has no hold that would keep it waiting. That is asked of `_hold_release` itself (`ask`:
+        read only), with this start as the next one due: while it holds nothing is recorded; when it would let go, the release
+        is recorded through `_hold_release` as at any start of the next chapter, and the chapter starts by light on that tick
+        (the hold held only this chapter: no other row is to come before it). (A hold the holds found active is
+        the running row's, as every row after it waits: today's, the carried row's, or the night's
         running row's.) Two starts by light in a row never start on the same tick, and none jumps over a chapter before it.
         It is remembered as a waiting start is (`triggered`, under `day`'s key, which `_resolve` replays), said in Activity and
         given `by: "light"` in the journal."""
@@ -2593,8 +2595,9 @@ class Engine:
                 rday = date.fromisoformat(running.day) if running.day else day
                 ch = next((c for c in self._chapters_for(rday, live=True) if c.id == running.chapter_id), None)
                 if ch is not None and ch.hold and self._ck(rday, ch.id) not in self.released:
-                    self._hold_release(rday, running, ch, now, now)  # (holding: nothing; let go: its release is recorded)
-                    return False
+                    if self._hold_release(rday, running, ch, now, now, ask=True)[0]:
+                        return False  # (asked only now, when nothing else stands in the way: it holds, nothing is recorded)
+                    self._hold_release(rday, running, ch, now, now)  # it lets go: recorded as at any start of the next chapter
             self.triggered[self._ck(day, r.chapter_id)] = now.isoformat()
             r.start = now.isoformat()
             r.by = "light"
@@ -3131,9 +3134,12 @@ class Engine:
 
     # ------------------------------------------------------------------ chapter holds
     def _hold_release(
-        self, day: date, r: ResolvedChapter, ch: Chapter, now: datetime, next_start: datetime | None
+        self, day: date, r: ResolvedChapter, ch: Chapter, now: datetime, next_start: datetime | None, *, ask: bool = False
     ) -> tuple[bool, datetime | None, datetime | None]:
-        """Evaluate a chapter's hold. Returns (active_now, release_time, hard_end)."""
+        """Evaluate a chapter's hold. Returns (active_now, release_time, hard_end).
+
+        `ask`: only answer whether the hold would let the next chapter start now: the same rules, but nothing is remembered in
+        `released`, saved, logged or sent (a start by light asks before it starts; the release is recorded when it does)."""
         if not ch.hold or not r.start:
             return False, None, None
         start = datetime.fromisoformat(r.start)
@@ -3151,6 +3157,8 @@ class Engine:
             # Not before Home Assistant has said where the building is (a first start): the clock reads UTC then, and an
             # end passed by it is not the building's. The hold's own sensor and hard end, below, are as they always were.
             release = max(cut, next_start)
+            if ask:
+                return False, release, end
             self.released[key] = release.isoformat()
             self._persist_runtime()
             self._log("info", "chapter", f"'{ch.name}' hold ended with the chapter")
@@ -3164,6 +3172,8 @@ class Engine:
         # Released: either the sensor cleared or the hard end passed. Remember when.
         release = now if (end is None or now < end) else end
         release = max(release, next_start)
+        if ask:
+            return False, release, end
         self.released[key] = release.isoformat()
         self._persist_runtime()
         self._log(

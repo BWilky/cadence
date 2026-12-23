@@ -1530,14 +1530,18 @@ Most entries are one of a few mistakes. Check a new feature against each.
   holder's hard end read from 15:00 instead of 17:50 let Dusk be recorded and said by light while Afternoon held it, and its
   row kept `by: "light"` when it started at the hold's release; and a row a hold had kept waiting looked started, so on the
   tick the hold let go the start by light jumped Afternoon, Early or Late, which never ran.
-- **Rule now (the controller's ruling):** the start by light is decided after the holds, from the rows as the holds left them,
-  before the current chapter is chosen. A row a hold keeps waiting is a row still to come; the chapter running must not have
-  started on this tick (since the last tick's time: so a row a hold let go is entered, sent and seen first); and if it has a
-  hold that has not let go, that hold is judged by `_hold_release` itself, with the start by light as the next one due: while
-  it holds nothing happens; when it lets go its release is recorded and said as at any chapter's start, and the start by light
-  comes on a later trusted tick (one tick later at the soonest). A hold the holds found active is always the running row's, as
-  every row after it waits. Nothing is recorded, said or marked `by: "light"` unless the chapter is the current chapter at the
-  end of that tick; every test of `tests/test_start_by_light.py` checks this on every tick (`_a_start_by_light_is_the_chapter`).
+- **Rule now (the controller's rulings):** the start by light is decided after the holds, from the rows as the holds left them,
+  before the current chapter is chosen. A row a hold keeps waiting is a row still to come, and the chapter running must not have
+  started on this tick (since the last tick's time), so a row a hold let go is entered, sent and seen first and the start by
+  light comes on a later trusted tick. Last of all, only when nothing else stands in the way (trusted, past the number, in
+  the window, nothing to come, nothing started this tick), the chapter running's own hold, if it has not let go, is asked of
+  `_hold_release` itself with `ask=True`: the same rules, read only (nothing recorded in `released`, saved, logged or sent).
+  While it holds nothing happens. When it would let go, its release is recorded through `_hold_release` as at any start of the
+  next chapter and the chapter starts by light on that same tick: the hold kept only this chapter, nothing between. So a hold
+  is never changed by a later chapter's light level on a tick nothing starts. A hold the holds found active is always the
+  running row's, as every row after it waits. Nothing is recorded, said or marked `by: "light"` unless the chapter is the
+  current chapter at the end of that tick; every test of `tests/test_start_by_light.py` checks this on every tick
+  (`_a_start_by_light_is_the_chapter`).
   A hold past the sun time follows the usual hold rules, and the chapter it lets start is not by light.
 - **Guarded by:** `tests/test_start_by_light.py::test_a_chapter_hold_before_it_keeps_a_start_by_light_from_coming`,
   `::test_a_chapter_hold_that_lasts_past_the_sun_time_follows_the_hold`,
@@ -1555,7 +1559,10 @@ Most entries are one of a few mistakes. Check a new feature against each.
   `::test_last_nights_own_chapter_its_hold_kept_waiting_runs_before_a_marked_start_by_light`,
   `::test_a_chapter_between_by_light_after_a_hold`, `::test_a_restart_on_the_tick_after_a_hold_let_go`,
   `::test_by_light_only_on_a_chapter_that_started_by_light`, `::test_nothing_starts_by_light_on_the_utc_tick` (a first tick by
-  the building's clock enters Daytime first).
+  the building's clock enters Daytime first),
+  `::test_asking_a_hold_records_nothing_when_nothing_starts_by_light` (the twin with no light level, tick by tick),
+  `::test_a_hold_that_would_let_go_lets_dusk_start_by_light_on_that_tick`,
+  `::test_a_hold_that_holds_then_lets_go_lets_dusk_start_by_light`, `::test_asking_whether_a_hold_would_let_go_records_nothing`.
 
 ### An end between a start by light and the sun time
 - **Scenario:** Dusk (sun time 19:43) ends at 19:00, or at 21:00, or waits for the building to be asleep from 19:00 or from
