@@ -1064,7 +1064,8 @@ Most entries are one of a few mistakes. Check a new feature against each.
   already gone and Owl came at 00:50.
 - **Rule now:** the night's step judges the holds only of last night's chapters that may run, and none marked after
   midnight runs before the place is known. So no hold of one is judged, remembered, saved or logged by the UTC clock.
-- **Guarded by:** `tests/test_after_midnight.py::test_no_tails_hold_is_judged_on_the_utc_tick`.
+- **Guarded by:** `tests/test_after_midnight.py::test_no_tails_hold_is_judged_on_the_utc_tick`; in the gap and during a
+  chapter marked so (no end, release or start judged): `::test_the_first_tick_with_no_place_known_ends_releases_and_triggers_nothing_of_the_night`.
 
 ### A chapter after midnight held back by a hold of the night
 - **Scenario:** Overnight (23:30) holds the next chapter back while the lounge is on; Late is marked after midnight at
@@ -1076,13 +1077,14 @@ Most entries are one of a few mistakes. Check a new feature against each.
   new date's first chapter of its own); a release at or after it lets go. The end step re-runs the night's step after
   an end, so last night's holds are judged first. Late starts at 01:30 (Owl at 02:00), from the release.
 - **Guarded by:** `tests/test_after_midnight.py::test_a_tail_held_back_starts_when_the_hold_lets_go_after_midnight`,
-  `::test_a_tail_held_back_by_a_tail_starts_when_the_hold_lets_go` and `::test_a_tail_held_back_until_the_bound_never_runs`.
+  `::test_a_tail_held_back_by_a_tail_starts_when_the_hold_lets_go`, `::test_a_tail_held_back_until_the_bound_never_runs` and
+  (a release exactly at the bound: the new date's chapter wins) `::test_a_hold_that_lets_go_exactly_at_the_bound_leaves_the_tail_unrun`.
 
 ### A hold of a chapter after midnight keeps the morning waiting
 - **Scenario:** Late (marked, 01:00) holds the next chapter back while the lounge is on, until 09:00 at the latest; the
   new date's Morning is at 07:00. The lounge goes off at 07:30.
-- **Catch:** the carry-over ran only until the bound (07:00), so from 07:00 Late was neither running nor carried, and the
-  status lost both the hold and the chapter.
+- **Catch:** the carry-over's `until` was cut to the bound (07:00), though Late ran on past it, holding Morning back (the
+  chapter and its hold were shown).
 - **Rule now:** the carry-over runs until the new date's first start the holds leave, as a carried holder's does with no
   mark (the same `until` as the same night unmarked). The status says Late holds and Morning waits; Morning starts at
   07:30, and the carry-over on that tick is the next tick's.
@@ -1108,33 +1110,61 @@ Most entries are one of a few mistakes. Check a new feature against each.
 
 ### The default in a gap of the night, and after its last chapter
 - **Scenario:** Dusk ends at 23:00 and Late (marked, 01:00) ends at 03:00 (or at sunrise); the new date's template picks
-  another default (Glow). Or Overnight ends at 00:30 before Late; or Late and Owl (marked, 03:00) with a gap between.
+  another default (Glow). Or Overnight ends at 00:30 before Late; or Late and Owl (marked, 03:00) with a gap between. Or
+  the new date runs a template with only a default, an empty one, or none.
 - **Catch:** at 00:00 the new date's default (Glow) took over in the gap, a chapter change in the middle of the night,
   dated by the new date, so the night's lamps saw a new night. The first fix then kept the night's own default after
-  its last chapter too, so a day after an event night sat on the event day's default until its first chapter.
+  its last chapter too, so a day after an event night sat on the event day's default until its first chapter; and it
+  left the gap to the new date's default (or to nothing, the status idle) when the new date had no chapter of its own.
 - **Rule now:** while a chapter of the night is still to come before the new date's first chapter of its own (a later
-  one, or one armed that waits for its condition), the default in the gap is the night's own day's (one run with the one
-  at midnight, or from an end after midnight), carried and dated by that day, and ends no night. "Another default at
-  00:00" is not said while it runs into such a night; the status names the chapter of the night next. Once none is to
-  come (the night's last chapter has ended), the new date's default takes over from that end, dated by the new date,
-  and ends the night, even when it is the same chapter; the status names the new date's first chapter next. When the
-  new date picks no default, nothing is current from that end until its first chapter (nothing is sent, the status is
-  idle), as after any end on a day with none. When the new date runs no chapter of its own, its default applies, as
-  before.
+  one, or one armed that waits for its condition; on a new date with no chapter of its own, the ones with an end, as
+  nothing bounds them), the default in the gap is the night's own day's (one run with the one at midnight, or from an
+  end after midnight), carried and dated by that day, and ends no night. "Another default at 00:00" is not said while
+  it runs into such a night; the status names the chapter of the night next. Once none is to come (the night's last
+  chapter has ended), the new date's default takes over from that end, dated by the new date, and ends the night, even
+  when it is the same chapter; the status names the new date's first chapter next. When the new date picks no default,
+  nothing is current from that end until its first chapter (nothing is sent, the status is idle), as after any end on a
+  day with none. When the night's own day picks no default, the gap is as in a night with no mark: the new date's
+  default from 00:00, if it picks one.
 - **Guarded by:** `tests/test_after_midnight.py::test_a_gap_in_the_night_is_filled_by_the_default`,
   `::test_two_days_with_different_defaults_the_nights_in_its_gap_then_the_new_days`,
   `::test_an_end_after_midnight_before_a_tail_is_followed_by_the_nights_default`,
-  `::test_a_tail_ends_at_sunrise_and_the_default_takes_over` and
-  `::test_after_the_nights_last_chapter_a_day_with_no_default_runs_nothing_until_its_first`.
+  `::test_a_tail_ends_at_sunrise_and_the_default_takes_over`,
+  `::test_after_the_nights_last_chapter_a_day_with_no_default_runs_nothing_until_its_first`,
+  `::test_a_new_date_with_no_chapter_of_its_own_leaves_the_nights_gaps_to_its_default`,
+  `::test_an_armed_tail_waiting_for_its_condition_is_still_to_come` and (the night's day with no default)
+  `::test_a_day_that_runs_nothing_carries_no_endless_tail`.
+
+### A chapter of the night still to come is switched off while the default fills the gap
+- **Scenario:** Dusk ends at 23:00 and the night's own default fills the gap before Late (marked, 01:00). At 00:20 the
+  day is told to skip Late. Both days pick the same default, or the new date another.
+- **Catch:** with nothing of the night to come, the gap went on as a night with no mark: the same default ran on as one
+  run dated by the night's day (so the night never ended until the new date's first chapter), or the new date's default
+  took over with a start of 00:00, a time that had passed.
+- **Rule now:** from the tick that finds none of the night to come, the new date's default takes over, from that tick,
+  dated by the new date, and the night ends then (the door light is taken back), also when it is the same chapter. This
+  is kept in memory: after a restart in that gap the default is as for a night with no mark.
+- **Guarded by:** `tests/test_lamps_left.py::test_a_tail_switched_off_in_the_gap_ends_the_night_then`.
+
+### A gap between the day's own chapters on a night with a chapter after midnight
+- **Scenario:** a guest changes the door light at 20:30. Evening ends at 21:00, Overnight runs 22:00 to 00:30, and Late
+  (marked, 01:00) runs to sunrise; the default fills the gaps.
+- **Catch:** only a default whose next chapter was the one marked after midnight kept the night: the default taking over
+  at 21:00 ended it (the door light was sent the default's look), and so would Overnight starting under the default.
+- **Rule now:** while a list holds a chapter marked after midnight, a day runs as one night until its last such chapter:
+  the default taking over ends no night while one of the day of the chapter before it is still to come (tonight's, one
+  the new date lets run; after midnight, last night's), and a chapter of the same day as the one before it ends none,
+  nor one marked after midnight. The night ends when the default takes over with none of that day to come, and when a
+  chapter of a later day starts under the default. A day and a day before that mark nothing end it as before.
+- **Guarded by:** `tests/test_lamps_left.py::test_a_gap_between_the_days_own_chapters_on_a_night_with_a_tail_ends_no_night`.
 
 ### The default in a gap of the night leaves the lamps' night alone
 - **Scenario:** a guest changes the door light at 20:30 (a group left alone once changed). Dusk ends at 23:00, the
   default fills the gap, Late (marked, 01:00) ends at sunrise.
 - **Catch:** a change to or from the default ends the night, so at 23:00 the door light was taken back.
-- **Rule now:** a change to the default ends no night when the next chapter is one marked after midnight of the same day
-  as the chapter before; a change to or from a chapter marked after midnight never does. The default after the night's
-  last chapter does (it is the new date's, dated by it): the door light is switched off there, with the rest, or sent
-  the default's level when both days pick the same default, and not before.
+- **Rule now:** as in the entry above. The default after the night's last chapter ends the night (it is the new date's,
+  dated by it): the door light is switched off there, with the rest, or sent the default's level when both days pick
+  the same default, and not before.
 - **Guarded by:** `tests/test_lamps_left.py::test_a_door_light_stays_left_through_a_gap_the_default_fills`,
   `::test_the_default_after_the_nights_last_chapter_ends_the_night`,
   `::test_the_same_default_on_both_days_still_ends_the_night_after_its_last_chapter` and
