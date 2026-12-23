@@ -3159,7 +3159,10 @@ class Engine:
         if not ch.hold or not r.start:
             return False, None, None
         start = datetime.fromisoformat(r.start)
-        end = hold_end(day, start, ch.hold.latest, self.tz, tail=r.tail)  # (a row marked after midnight: from its start's date)
+        # A chapter that started by light reads its hard end against its sun time (`nominal`), as its end is read: a template
+        # means the same on a dark day as on a clear one. Every other row counts from its start, as always.
+        base = datetime.fromisoformat(r.nominal) if r.by == "light" else start
+        end = hold_end(day, base, ch.hold.latest, self.tz, tail=r.tail)  # (a row marked after midnight: from its start's date)
         key = self._ck(day, ch.id)
         rel = self.released.get(key)
         if rel:

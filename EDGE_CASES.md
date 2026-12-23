@@ -1643,6 +1643,18 @@ Most entries are one of a few mistakes. Check a new feature against each.
   (A waiting end with no earliest counts from the time the chapter started.)
 - **Guarded by:** `tests/test_start_by_light.py::test_an_end_is_read_against_the_sun_time`.
 
+### A chapter hold's hard end on a chapter that started by light
+- **Scenario:** Dusk (sun time 19:43) holds Night (22:00) back while a meeting is on, from 17:30, "until 19:00" (or "until
+  21:00"); it starts by light at 16:44 one day and at its sun time another; Cadence restarts at 20:00 on the dark day.
+- **Catch:** `_hold_release` counted the hard end from the chapter's start: "until 19:00" was 19:00 the same day on the dark day
+  (started 16:44), so Night was let through at 22:00, and 19:00 the next day on the clear day (started 19:44), so Night was
+  held back: the same template meaning two things.
+- **Rule now (the controller's ruling, the twin of the one for ends):** for a row that started by light (`by == "light"`, its
+  `nominal` the sun time) the hard end is read against the sun time: a time at or before the sun time is the next day's, one
+  after it the same day's. Every other row counts from its start, exactly as before. The ask (`ask=True`) takes the same path.
+- **Guarded by:** `tests/test_start_by_light.py::test_a_chapter_holds_hard_end_is_read_against_the_sun_time` (dark and clear,
+  "until" before and after the sun time), `::test_a_chapter_holds_hard_end_after_a_restart_is_read_against_the_sun_time`.
+
 ### A start by light whose own end is already due
 - **Scenario:** Dusk ends when the building is asleep, with no earliest; the building is already asleep when it is dark enough
   at 17:45. Or the building wakes at 18:10; or it never wakes; or the end waits from 21:00; or Dusk has a fixed end.

@@ -1012,6 +1012,67 @@ async def test_an_end_is_read_against_the_sun_time(engine, fake_ha, dark, end, e
     assert seen[at(22, 0)] == "night"
 
 
+async def _dusk_holds(engine, fake_ha, latest: str, dark: bool, until: datetime) -> dict[datetime, str | None]:
+    """Dusk keeps Night waiting while the meeting is on (from 17:30), until `latest`; the light sensor dark (30 lx) or bright
+    (900 lx) all afternoon. Tick from 16:00 to `until` (every 5 minutes, and at 16:44 and 19:44): the chapter after each tick."""
+    _dusk_day(engine, fake_ha)
+    _hold_on(engine, "dusk", latest)
+    fake_ha.set("binary_sensor.meeting", "off")
+    _lux(fake_ha, 30 if dark else 900)
+    seen = {}
+    for when in _times((at(16, 0), until, 5), (at(16, 44), at(16, 44), 1), (at(19, 44), at(19, 44), 1)):
+        if when == at(17, 30):
+            fake_ha.set("binary_sensor.meeting", "on")
+        await _tick(engine, when)
+        seen[when] = _chapter(engine)
+    return seen
+
+
+def _hard_end(engine, now: datetime) -> datetime | None:
+    """Dusk's hold's hard end, as the hold reads it now (asked: nothing recorded)."""
+    row = next(r for r in engine.last_status.timeline if r.chapter_id == "dusk")
+    ch = next(c for c in engine._chapters_for(date(2026, 9, 22), live=True) if c.id == "dusk")
+    return engine._hold_release(date(2026, 9, 22), row, ch, now, now, ask=True)[2]
+
+
+@pytest.mark.parametrize("dark", [True, False], ids=["started by light", "started at the sun time"])
+@pytest.mark.parametrize(
+    ("latest", "ends"),
+    [("19:00", at(19, 0, day=23)), ("21:00", at(21, 0))],
+    ids=["until before the sun time", "until after it"],
+)
+async def test_a_chapter_holds_hard_end_is_read_against_the_sun_time(engine, fake_ha, dark, latest, ends):
+    """Dusk holds Night back while the meeting is on (from 17:30), "until" a time. That time is read against Dusk's sun time
+    (19:43), whenever it started: "until 19:00", at or before the sun time, is 19:00 the next day, so Night is held back at
+    22:00 as on a clear day (Dusk started by light at 16:44 would otherwise have let go at 19:00 that day); "until 21:00" is
+    21:00 that day, on both, and Night starts at 22:00. A template means the same on a dark day as on a clear one."""
+    seen = await _dusk_holds(engine, fake_ha, latest, dark, at(22, 0))
+    assert seen[at(16, 44)] == ("dusk" if dark else "daytime") and seen[at(19, 44)] == "dusk"
+    assert next(r for r in engine.last_status.timeline if r.chapter_id == "dusk").by == ("light" if dark else None)
+    assert _hard_end(engine, at(22, 0)) == ends
+    if ends.day == 23:
+        assert seen[at(22, 0)] == "dusk" and engine.last_status.chapter_hold["until"] == ends.isoformat()
+    else:
+        assert seen[at(22, 0)] == "night" and engine.last_status.chapter_hold is None
+
+
+async def test_a_chapter_holds_hard_end_after_a_restart_is_read_against_the_sun_time(engine, fake_ha, store, tmp_path):
+    """Dusk started by light at 16:44, holding "until 19:00"; Cadence restarts at 20:00. The new engine reads the hard end
+    against the sun time too: 19:00 the next day, and Night is held back at 22:00."""
+    await _dusk_holds(engine, fake_ha, "19:00", True, at(20, 0))
+    await engine.stop()
+    again = make_engine(store, fake_ha, tmp_path)
+    _lux(fake_ha, 30)
+    seen = set()
+    for when in _minutes(at(20, 5), at(22, 0), 5):
+        await _tick(again, when)
+        seen.add(_chapter(again))
+    assert seen == {"dusk"} and again.last_status.chapter["start"] == at(16, 44).isoformat()
+    assert _hard_end(again, at(22, 0)) == at(19, 0, day=23)
+    assert again.last_status.chapter_hold["until"] == at(19, 0, day=23).isoformat()
+    await again.stop()
+
+
 # ----------------------------------------------------------------------------------------------- auto mode off, away lights
 
 

@@ -305,7 +305,8 @@ The rules, in the order you would meet them:
 - **Ends.** An end is read against the chapter's sun time, whatever moment it started by light, so a
   template means the same on a dark day as on a clear one. A chapter whose end is set to 19:00 and whose
   sun time is 19:43 ends at 19:00 the next day on both. An end that waits for a condition with no "no
-  sooner than" time counts from when the chapter started.
+  sooner than" time counts from when the chapter started. A chapter hold's "until" time is read the same
+  way: "until 19:00" on that chapter is 19:00 the next day, however early it started by light.
 - **What shows.** Until it starts, the Now page, the status, the cards, the Planner and tomorrow show
   the sun time; in the app it reads, for example, "17:29 or sooner", and a hatched stretch is drawn from
   when it may begin up to the sun time, as for a start that waits. When the chapter has started by light,
