@@ -167,8 +167,9 @@ class Night:
     default. Never made for a day and a day before that mark nothing."""
 
     covering: ResolvedChapter | None = None  # last night's row at 00:00: whether last night's default ran at midnight
-    # Last night still runs (before the bound) and has a row marked after midnight that runs in it: the night is its own
-    # day's, so the default beneath it (in a gap, or after its last row) is that day's, carried and dated by that day.
+    # Last night still runs (before the bound) and a row of it marked after midnight is still to come: the night is its
+    # own day's, so the default beneath it (in a gap before that row) is that day's, carried and dated by that day. Once
+    # none is to come (its last row has ended) the night is over: today's default takes over, as in a day with no mark.
     owns: bool = False
     # Tonight has a row marked after midnight that tomorrow lets run, and tomorrow has chapters of its own: today's default
     # runs on past midnight (tomorrow's `owns`), so no other default is "next at 00:00" and an end after midnight is
@@ -2658,10 +2659,13 @@ class Engine:
         chapter is the default after it (tomorrow's, for an end that cannot come before midnight); while the default runs
         and tomorrow's template picks another, with no chapter before it, that one at 00:00.
 
-        A night with a start marked after midnight is its own day's until the bound (`night.owns`): from 00:00 the default
-        beneath it is that day's, whatever today's template picks, in a gap before a row of the night (one run with the one
-        that ran at midnight) and after its last row has ended (from that end); it is carried and dated by that day, as the
-        rows of the night are. Which default ran at midnight is read from the row of the night at 00:00. When tonight's row
+        A night with a start marked after midnight is its own day's while a row of it is still to come before the bound
+        (`night.owns`): from 00:00 the default beneath it is that day's, whatever today's template picks, in a gap before a
+        row of the night (one run with the one that ran at midnight, or from an end after midnight); it is carried and dated
+        by that day, as the rows of the night are. Once none is to come (the night's last row has ended) the night is over:
+        today's default takes over from that end, dated by today, as after any chapter's end (none, when today picks none:
+        nothing is current until today's first chapter). Which default ran at midnight is read from the row of the night at
+        00:00. When tonight's row
         marked so will run after midnight and tomorrow has chapters of its own (`night.keeps`), today's default runs on past
         midnight: no other is next at 00:00, and an end after midnight is followed by today's."""
         out = Beneath(info={"id": dflt.ref, "name": dflt.name, "color": dflt.color} if dflt is not None else None)
@@ -2675,7 +2679,8 @@ class Engine:
             dated: date | None = None  # (the night's own day, for the night's default)
             if ended is not None and ended.end is not None and (not was_carried or datetime.fromisoformat(ended.end) > mid):
                 if owns and was_carried:
-                    # A row of last night ended after midnight, before the bound: the night's own day's default, from the end.
+                    # A row of last night ended after midnight, and another of it is still to come: the night's own day's
+                    # default fills the gap, from the end.
                     ydflt = self._default_for(*self._day_pick(yday))
                     if ydflt is not None:
                         take, dated = (ydflt, datetime.fromisoformat(ended.end), True), yday
@@ -2727,7 +2732,7 @@ class Engine:
                         out.next = {**ahead, "at": upto.isoformat(), "kind": "clock", "beneath": True}
         elif current is not None and (current.end is not None or current.end_pending):
             after = {"id": dflt.id, "name": dflt.name} if dflt is not None else None
-            if owns:  # (a row of last night runs, before the bound: the night's own day's default follows it)
+            if owns:  # (a row of last night runs and another is still to come: the night's own day's default follows it)
                 ydflt = self._default_for(*self._day_pick(yday))
                 after = {"id": ydflt.id, "name": ydflt.name} if ydflt is not None else None
             # An end that comes tomorrow, or a waiting one that cannot come before tomorrow: tomorrow's default follows it.
@@ -3159,9 +3164,9 @@ class Engine:
         Last night's tails that wait for a condition are armed after midnight, until the bound, under yesterday's key; the
         running row is `of_the_night`'s. A tail that has ended is still handed on as the carried row, as the tick hands on
         any carried chapter: the ends step ends it (nothing of it is sent, a hold begun before the end is released, a default
-        follows it from its end: the night's own day's before the bound, see `Night`), and the row before it never comes
-        back. Before Home Assistant has said where the building is (`self._place` is None: the clock reads UTC) no tail is
-        armed, carried or named next: the night reads as a list with no mark.
+        follows it from its end: the night's own day's while a tail of it is still to come, else today's, see `Night`), and
+        the row before it never comes back. Before Home Assistant has said where the building is (`self._place` is None:
+        the clock reads UTC) no tail is armed, carried or named next: the night reads as a list with no mark.
 
         Sets `self.active_hold`. Returns what the tick's own lines work out: the night's row (the row carried now, or the
         last to run before the bound: the tick's `ylast`), the current chapter, whether it is carried, the carry-over (that
@@ -3232,15 +3237,16 @@ class Engine:
             ):
                 nxt = ahead
 
-        # For the ends and the default. Last night is its own day's until the bound when a tail of it runs in it (one that
-        # starts before the bound): a gap in it, and the time after its last row, are under that day's default. Tonight is
-        # today's past midnight when a tail of it can run and tomorrow has chapters of its own to bound it.
+        # For the ends and the default. Last night is its own day's while a tail of it is still to come before the bound (one
+        # that starts later, or one armed that waits for its condition): a gap before it is under that day's default. Once
+        # none is, the night is over and today's default takes over, as after any end. Tonight is today's past midnight when
+        # a tail of it can run and tomorrow has chapters of its own to bound it.
+        def to_come(r: ResolvedChapter) -> bool:
+            ref = datetime.fromisoformat(r.start or r.nominal)
+            return (r.start is None and r.pending_condition or ref > now) and (bound is None or ref < bound)
+
         found = Night(covering=latest_before(night, midnight(day, self.tz)))
-        found.owns = (
-            runs
-            and runs_own
-            and any(r.tail and r.enabled and (bound is None or datetime.fromisoformat(r.start or r.nominal) < bound) for r in night)
-        )
+        found.owns = runs and runs_own and any(r.tail and r.enabled and to_come(r) for r in night)
         if any(r.tail and r.enabled for r in chapters):
             if tch is None:
                 tch = self._resolve(add_days(day, 1), s, live=True)[2]

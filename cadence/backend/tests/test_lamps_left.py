@@ -1291,6 +1291,35 @@ async def test_the_default_after_the_nights_last_chapter_ends_the_night(engine, 
     assert fake_ha.attr("light.a", "brightness") == 102
 
 
+async def test_the_same_default_on_both_days_still_ends_the_night_after_its_last_chapter(engine, fake_ha):
+    """Both days pick the same default, Night (its look has the door light at 40 %). Dusk ends at 23:00, Night fills the
+    gap until Late (marked after midnight, 01:00 to 03:00), then Night again after Late. A guest changed the door light at
+    20:30: Night in the gap, dated by its day, sends it nothing, nor does Late; Night after Late, the night's last chapter,
+    is the new date's, dated by it: the night ends and the door light is sent Night's 40 % then, and not before."""
+    from .test_default_chapter import _def, _tmpl  # noqa: PLC0415  (that module imports this one)
+
+    _door(engine, fake_ha)
+    _def(engine)  # Night: scene.day_cloudy, whose lamps have light.a and light.b at 40 %
+    _tmpl(engine, _ch("morning", clock("08:00")), _ch("dusk", clock("17:00"), "evening_dark", end=clock("23:00")), _late("01:00", end=clock("03:00")))
+    await _tick_at(engine, at(20, 0))
+    await _guest_at(engine, fake_ha, at(20, 30))
+    fake_ha.calls.clear()
+    for when, chapter, dated in (
+        (at(23, 5), "default:night", N),
+        (at(0, 30, day=23), "default:night", N),
+        (at(1, 0, day=23), "late", N),
+        (at(2, 59, day=23), "late", N),
+    ):
+        await _tick_at(engine, when)
+        assert (engine.last_status.chapter["id"], engine.applied["date"]) == (chapter, dated)
+        assert not _lamp_calls(fake_ha, "light.a") and set(engine.lamps.left) == {"light.a"}
+    assert fake_ha.attr("light.a", "brightness") == 200
+    await _tick_at(engine, at(3, 5, day=23))
+    assert engine.last_status.chapter["id"] == "default:night" and engine.applied["date"] == "2026-09-23"
+    assert engine.lamps.left == {} and _lamp_calls(fake_ha, "light.a") and fake_ha.attr("light.a", "brightness") == 102
+    assert engine.last_status.next_chapter["id"] == "morning"
+
+
 # ------------------------------------------------------------------ final review: a change after a Try, a Test or a preview
 def _later(r: LampRunner) -> list[float]:
     """Give the runner a clock the test moves."""

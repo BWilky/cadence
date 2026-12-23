@@ -510,8 +510,9 @@ def _gap_night(engine, fake_ha, *rows) -> None:
 async def test_a_tail_ends_at_sunrise_and_the_default_takes_over(engine, fake_ha):
     """Late is marked after midnight at 01:00 and ends at sunrise (07:02 on the 23rd); the default is empty; the new date's
     first chapter is at 08:00. At sunrise every lamp goes off, the door light a guest changed under Late among them (the
-    night ends), and no keypad scene is pressed. The end is Late's own day's ("'Late' ended" is said for it) and so is the
-    default after it: dated by that day, it is sent once and then nothing until the new date's Morning."""
+    night ends), and no keypad scene is pressed. The end is Late's own day's ("'Late' ended" is said for it); the default
+    after it, the night's last chapter, is the new date's (here the same chapter), dated by the new date: it is sent
+    once and then nothing until the new date's Morning, which the status names next."""
     _grounds(engine, fake_ha)  # light.a left alone once changed; light.b, light.c and switch.d not
     _scene(engine, fake_ha, "late_glow", "late")
     _lamps(engine, "glow", "day_cloudy", {"light.a": 40, "light.b": 40, "switch.d": 100})
@@ -542,7 +543,8 @@ async def test_a_tail_ends_at_sunrise_and_the_default_takes_over(engine, fake_ha
     assert _logged(engine, "'Late' ended")  # said for the chapter the tick ran: Late of its own day
     assert engine.ended == {}  # (a fixed end: nothing to remember)
     assert engine.last_status.chapter["start"] == _sunrise(engine).isoformat()
-    assert engine.applied["date"] == D and engine._chapter_on == (date(2026, 9, 22), "default:dark")
+    assert engine.applied["date"] == TOMORROW and engine._chapter_on == (date(2026, 9, 23), "default:dark")
+    assert engine.last_status.next_chapter["id"] == "morning"
     assert await _settled(engine, at(7, 30, day=23)) == []
     assert EVENING in await _settled(engine, at(8, 0, day=23))
     assert _chapter(engine) == "morning" and engine.applied["date"] == TOMORROW
@@ -551,8 +553,8 @@ async def test_a_tail_ends_at_sunrise_and_the_default_takes_over(engine, fake_ha
 async def test_a_gap_in_the_night_is_filled_by_the_default(engine, fake_ha):
     """Dusk ends at 23:00 and Late, marked after midnight at 01:00, ends at 03:00. The gap is filled by the night's own
     day's default, Night, past midnight too, though the new date's template picks another (Glow): one run from 23:00,
-    with Late next (not Glow at 00:00). After Late's end, before the new date's first chapter, Night again, from the end,
-    dated by its day. Glow is never sent: the new date's own chapter comes first."""
+    dated by its day, sent once, with Late next (not Glow at 00:00). After Late's end, the night's last chapter, the new
+    date's default, Glow, takes over from the end, dated by the new date and sent once; the new date's Morning is next."""
     _gap_night(
         engine,
         fake_ha,
@@ -570,16 +572,16 @@ async def test_a_gap_in_the_night_is_filled_by_the_default(engine, fake_ha):
     assert _sent(await _tick(engine, at(1, 0, day=23))) == [LATE]
     assert _chapter(engine) == "late"
     nxt = engine.last_status.next_chapter
-    assert (nxt["id"], nxt["at"]) == ("default:night", at(3, 0, day=23).isoformat())  # the night's default follows Late
-    assert _sent(await _tick(engine, at(3, 5, day=23))) == [CLOUDY]
+    assert (nxt["id"], nxt["at"]) == ("default:glow", at(3, 0, day=23).isoformat())  # no chapter of the night after Late
+    assert _sent(await _tick(engine, at(3, 5, day=23))) == [GLOW]
     st = engine.last_status
-    assert (st.chapter["id"], st.chapter["start"]) == ("default:night", at(3, 0, day=23).isoformat())
-    assert engine.applied["date"] == D
-    sent = await _tick(engine, at(7, 0, day=23))
-    assert sent == []  # (dated by its day as the tick reads it: not sent again)
+    assert (st.chapter["id"], st.chapter["start"]) == ("default:glow", at(3, 0, day=23).isoformat())
+    assert engine.applied["date"] == TOMORROW and engine._chapter_on == (date(2026, 9, 23), "default:glow")
+    assert st.next_chapter["id"] == "morning"
+    assert await _tick(engine, at(7, 0, day=23)) == []  # (dated as the tick reads it: not sent again)
     sent = await _tick(engine, at(8, 0, day=23))
     assert _sent(sent) == [SUNNY] and _chapter(engine) == "morning" and engine.applied["date"] == TOMORROW
-    assert GLOW not in fake_ha.calls
+    assert _sent(fake_ha.calls).count(CLOUDY) == 1 and _sent(fake_ha.calls).count(GLOW) == 1
 
 
 async def test_an_end_after_midnight_before_a_tail_is_followed_by_the_nights_default(engine, fake_ha):
@@ -596,6 +598,60 @@ async def test_an_end_after_midnight_before_a_tail_is_followed_by_the_nights_def
     assert engine.applied["date"] == D and st.next_chapter["id"] == "late"
     assert _sent(await _tick(engine, at(1, 0, day=23))) == [LATE]
     assert GLOW not in fake_ha.calls
+
+
+async def test_two_days_with_different_defaults_the_nights_in_its_gap_then_the_new_days(engine, fake_ha):
+    """Overnight (23:30) ends at 00:30; Late (marked, 01:00) ends at 02:00, Owl (marked, 03:00) at 04:00; the day picks
+    Night, the new date Glow. Between Overnight and Late, and between Late and Owl, a row of the night is still to come:
+    the night's own default, Night, dated by its day, each gap a run of its own. After Owl, the night's last chapter, the
+    new date's default, Glow, dated by the new date, until the new date's Morning. Each change of default is sent, once."""
+    _gap_night(
+        engine,
+        fake_ha,
+        _ch("overnight", clock("23:30"), "evening_dark", end=clock("00:30")),
+        _ch("late", marked(kind="clock", time="01:00"), "late_glow", end=clock("02:00")),
+        _ch("owl", marked(kind="clock", time="03:00"), "owl_glow", end=clock("04:00")),
+    )
+    _scene(engine, fake_ha, "owl_glow", "owl")
+    seen = []
+    for when in [at(23, 45)] + [at(h, m, day=23) for h, m in ((0, 35), (0, 50), (1, 0), (2, 5), (2, 30), (3, 0), (4, 5), (5, 0), (8, 0))]:
+        sent = await _tick(engine, when)
+        st = engine.last_status
+        seen.append((f"{when:%H:%M}", _sent(sent), st.chapter["id"], st.chapter["start"][11:16], engine.applied["date"], st.next_chapter["id"]))
+    assert seen == [
+        ("23:45", [EVENING], "overnight", "23:30", D, "default:night"),
+        ("00:35", [CLOUDY], "default:night", "00:30", D, "late"),
+        ("00:50", [], "default:night", "00:30", D, "late"),
+        ("01:00", [LATE], "late", "01:00", D, "default:night"),  # a row of the night after Late: the night's default follows it
+        ("02:05", [CLOUDY], "default:night", "02:00", D, "owl"),  # (a run of its own, from Late's end)
+        ("02:30", [], "default:night", "02:00", D, "owl"),
+        ("03:00", [OWL], "owl", "03:00", D, "default:glow"),  # Owl is the night's last: the new date's default follows it
+        ("04:05", [GLOW], "default:glow", "04:00", TOMORROW, "morning"),
+        ("05:00", [], "default:glow", "04:00", TOMORROW, "morning"),
+        ("08:00", [SUNNY], "morning", "08:00", TOMORROW, "morning"),  # (the next is the day after's Morning)
+    ]
+    assert _sent(fake_ha.calls).count(CLOUDY) == 2 and _sent(fake_ha.calls).count(GLOW) == 1
+
+
+async def test_after_the_nights_last_chapter_a_day_with_no_default_runs_nothing_until_its_first(engine, fake_ha):
+    """The day picks Night; the new date's template picks no default. Night fills the gap before Late (marked, 01:00 to
+    03:00), as a row of the night is still to come. After Late, the night's last chapter, the new date has no default to
+    take over: as after any chapter's end on a day with none, nothing is current (nothing is sent, the status is idle)
+    until the new date's Morning."""
+    _gap_night(
+        engine,
+        fake_ha,
+        _ch("dusk", clock("17:00"), "evening_dark", end=clock("23:00")),
+        _ch("late", marked(kind="clock", time="01:00"), "late_glow", end=clock("03:00")),
+    )
+    _tmpl(engine, _ch("morning", clock("08:00")), tid="other", name="Other", default=None)
+    await _tick(engine, at(22, 0))
+    assert _sent(await _tick(engine, at(0, 30, day=23))) == [CLOUDY] and _chapter(engine) == "default:night"
+    assert _sent(await _tick(engine, at(1, 0, day=23))) == [LATE]
+    for when in (at(3, 5, day=23), at(7, 0, day=23)):
+        assert await _tick(engine, when) == []
+        assert engine.last_status.chapter is None and engine.last_status.next_chapter["id"] == "morning"
+    assert _sent(await _tick(engine, at(8, 0, day=23))) == [SUNNY] and engine.applied["date"] == TOMORROW
 
 
 async def test_a_waiting_end_on_a_tail_is_remembered_across_a_restart(engine, fake_ha, store, tmp_path):

@@ -1108,16 +1108,24 @@ Most entries are one of a few mistakes. Check a new feature against each.
 
 ### The default in a gap of the night, and after its last chapter
 - **Scenario:** Dusk ends at 23:00 and Late (marked, 01:00) ends at 03:00 (or at sunrise); the new date's template picks
-  another default (Glow). Or Overnight ends at 00:30 before Late.
-- **Catch:** at 00:00 the new date's default (Glow) took over in the gap, a chapter change in the middle of the night;
-  after Late's end Glow ran until Morning, and its look was dated by the new date, so the night's lamps saw a new night.
-- **Rule now:** until the new date's first chapter of its own, the night is its own day's: the default beneath it after
-  midnight is that day's (one run with the one at midnight, or from an end after midnight), carried and dated by that
-  day. "Another default at 00:00" is not said while it runs into such a night. When the new date runs no chapter of
-  its own, the new date's default applies, as before.
+  another default (Glow). Or Overnight ends at 00:30 before Late; or Late and Owl (marked, 03:00) with a gap between.
+- **Catch:** at 00:00 the new date's default (Glow) took over in the gap, a chapter change in the middle of the night,
+  dated by the new date, so the night's lamps saw a new night. The first fix then kept the night's own default after
+  its last chapter too, so a day after an event night sat on the event day's default until its first chapter.
+- **Rule now:** while a chapter of the night is still to come before the new date's first chapter of its own (a later
+  one, or one armed that waits for its condition), the default in the gap is the night's own day's (one run with the one
+  at midnight, or from an end after midnight), carried and dated by that day, and ends no night. "Another default at
+  00:00" is not said while it runs into such a night; the status names the chapter of the night next. Once none is to
+  come (the night's last chapter has ended), the new date's default takes over from that end, dated by the new date,
+  and ends the night, even when it is the same chapter; the status names the new date's first chapter next. When the
+  new date picks no default, nothing is current from that end until its first chapter (nothing is sent, the status is
+  idle), as after any end on a day with none. When the new date runs no chapter of its own, its default applies, as
+  before.
 - **Guarded by:** `tests/test_after_midnight.py::test_a_gap_in_the_night_is_filled_by_the_default`,
-  `::test_an_end_after_midnight_before_a_tail_is_followed_by_the_nights_default` and
-  `::test_a_tail_ends_at_sunrise_and_the_default_takes_over`.
+  `::test_two_days_with_different_defaults_the_nights_in_its_gap_then_the_new_days`,
+  `::test_an_end_after_midnight_before_a_tail_is_followed_by_the_nights_default`,
+  `::test_a_tail_ends_at_sunrise_and_the_default_takes_over` and
+  `::test_after_the_nights_last_chapter_a_day_with_no_default_runs_nothing_until_its_first`.
 
 ### The default in a gap of the night leaves the lamps' night alone
 - **Scenario:** a guest changes the door light at 20:30 (a group left alone once changed). Dusk ends at 23:00, the
@@ -1125,9 +1133,12 @@ Most entries are one of a few mistakes. Check a new feature against each.
 - **Catch:** a change to or from the default ends the night, so at 23:00 the door light was taken back.
 - **Rule now:** a change to the default ends no night when the next chapter is one marked after midnight of the same day
   as the chapter before; a change to or from a chapter marked after midnight never does. The default after the night's
-  last chapter does (its next is the new date's own): the door light is switched off there, with the rest.
+  last chapter does (it is the new date's, dated by it): the door light is switched off there, with the rest, or sent
+  the default's level when both days pick the same default, and not before.
 - **Guarded by:** `tests/test_lamps_left.py::test_a_door_light_stays_left_through_a_gap_the_default_fills`,
-  `::test_the_default_after_the_nights_last_chapter_ends_the_night` and `::test_a_door_light_stays_left_through_the_tail`.
+  `::test_the_default_after_the_nights_last_chapter_ends_the_night`,
+  `::test_the_same_default_on_both_days_still_ends_the_night_after_its_last_chapter` and
+  `::test_a_door_light_stays_left_through_the_tail`.
 
 ## Known and accepted
 
