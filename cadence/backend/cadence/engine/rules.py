@@ -8,13 +8,16 @@ apply right now?" in the engine tick.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import date
 
-from ..models import RuleCondition, TemplateRule
+from ..models import NamedCondition, RuleCondition, TemplateRule
 
 SensorState = Callable[[str], str | None]  # entity or group:<id> -> "on" / "off" / None
 Numeric = Callable[[str], float | None]
+# What a calendar condition is given for one day: a list (every calendar was read), None (none was read), or, per calendar,
+# {calendar id: its events, or None when that calendar was not read}. A calendar the condition lists that is not a key is not read.
+Events = list[dict] | Mapping[str, list[dict] | None] | None
 
 
 def _parse(spec: str) -> tuple[int | None, int, int]:
@@ -65,21 +68,50 @@ def _text_matches(cond: RuleCondition, text: str) -> bool:
         return False
 
 
-def _calendar(cond: RuleCondition, events: list[dict] | None) -> tuple[bool, str]:
+def _event_matches(cond: RuleCondition, ev: dict) -> str | None:
+    """The reason when the event matches the condition's type and words (not its calendars), else None."""
+    if cond.all_day is not None and bool(ev.get("all_day")) != cond.all_day:
+        return None
+    text = ev.get(cond.field) or ""
+    if _text_matches(cond, text):
+        return f"calendar: {ev.get('summary') or text or 'event'}"
+    return None
+
+
+def _calendar(cond: RuleCondition, events: Events) -> tuple[bool | None, str]:
+    """True with the matching event, False with no match, None when the calendars it looks at were not all read."""
+    if isinstance(events, Mapping):
+        looked_at = list(cond.calendars) if cond.calendars else list(events)
+        unread: list[str] = []
+        for cal in looked_at:
+            evs = events.get(cal)
+            if evs is None:
+                unread.append(cal)
+                continue
+            for ev in evs:
+                why = _event_matches(cond, ev)
+                if why is not None:
+                    return True, why
+        if unread:
+            return None, f'the calendar "{unread[0]}" could not be read' if len(unread) == 1 else "the calendar could not be read"
+        return False, "no matching event"
     for ev in events or []:
         if cond.calendars and ev.get("calendar") not in cond.calendars:
             continue
-        if cond.all_day is not None and bool(ev.get("all_day")) != cond.all_day:
-            continue
-        text = ev.get(cond.field) or ""
-        if _text_matches(cond, text):
-            return True, f"calendar: {ev.get('summary') or text or 'event'}"
+        why = _event_matches(cond, ev)
+        if why is not None:
+            return True, why
     return False, "no matching event"
 
 
-def describe_condition(c: RuleCondition) -> str:
+def describe_condition(c: RuleCondition, named: Mapping[str, NamedCondition] | None = None) -> str:
     """Short human label for the editor and the planner tooltip."""
     neg = "not " if c.negate else ""
+    if c.kind == "named":
+        if named is None:
+            return f"{neg}a named condition"
+        found = named.get(c.condition_id or "")
+        return neg + (found.name if found else "a condition that was removed")
     if c.kind == "calendar":
         terms = ", ".join(t for t in c.terms if t.strip())
         what = f"{c.field} {c.match} {terms}" if terms else "any event"
@@ -99,16 +131,83 @@ def describe_condition(c: RuleCondition) -> str:
     return f"{neg}{c.entity_id or '?'} {' and '.join(parts) or '?'}"
 
 
-def eval_condition(
-    cond: RuleCondition, day: date, events: list[dict] | None, sensor_state: SensorState | None, numeric: Numeric | None
+def _named(
+    cond: RuleCondition,
+    day: date,
+    events: Events,
+    sensor_state: SensorState | None,
+    numeric: Numeric | None,
+    named: Mapping[str, NamedCondition] | None,
+    by_hand: Mapping[str, bool] | None,
 ) -> tuple[bool | None, str]:
-    """(result, why). result None means it cannot be judged: a live sensor on another day, or missing data."""
+    """A named condition's answer before the outer `negate`: by hand first, then its conditions (False wins, then None)."""
+    found = (named or {}).get(cond.condition_id or "")
+    if found is None:
+        return None, "the condition was removed"
+    switched = (by_hand or {}).get(found.id)
+    if switched is not None:
+        return switched, "switched on by hand" if switched else "switched off by hand"
+    if found.by_hand and not found.conditions:
+        return False, "not switched on"
+    cannot: str | None = None
+    whys: list[str] = []
+    for inner in found.conditions:
+        if inner.kind == "named":
+            ok, why = None, "a condition cannot use another"
+        else:
+            ok, why = _eval(inner, day, events, sensor_state, numeric, None, None, strict=True)
+        if ok is False:
+            return False, why
+        if ok is None and cannot is None:
+            cannot = why
+        whys.append(why)
+    if cannot is not None:
+        return None, cannot
+    return True, "; ".join(whys) if whys else "every day"
+
+
+def eval_condition(
+    cond: RuleCondition,
+    day: date,
+    events: Events,
+    sensor_state: SensorState | None,
+    numeric: Numeric | None,
+    named: Mapping[str, NamedCondition] | None = None,
+    by_hand: Mapping[str, bool] | None = None,
+) -> tuple[bool | None, str]:
+    """(result, why). result None means it cannot be judged: a live sensor on another day, or missing data.
+    `named` and `by_hand` (the answers switched by hand for this day) are only read by a condition of kind "named"."""
+    return _eval(cond, day, events, sensor_state, numeric, named, by_hand, strict=False)
+
+
+def _eval(
+    cond: RuleCondition,
+    day: date,
+    events: Events,
+    sensor_state: SensorState | None,
+    numeric: Numeric | None,
+    named: Mapping[str, NamedCondition] | None,
+    by_hand: Mapping[str, bool] | None,
+    strict: bool,
+) -> tuple[bool | None, str]:
+    """`strict` is the mode used inside a named condition: a sensor that is unavailable or unknown cannot be told."""
     ok: bool | None
-    why = describe_condition(cond)
+    why = describe_condition(cond, named)
+    if cond.kind == "named":
+        ok, why = _named(cond, day, events, sensor_state, numeric, named, by_hand)
+        if ok is None:
+            return None, why
+        if cond.negate:
+            ok = not ok
+            label = describe_condition(cond.model_copy(update={"negate": False}), named)
+            why = f"{label} {'holds' if not ok else 'does not hold'}: {why}"
+        return ok, why
     if cond.kind == "calendar":
         if events is None:
             return None, "calendar not loaded"
         ok, why = _calendar(cond, events)
+        if ok is None:
+            return None, why
     elif cond.kind == "weekday":
         ok = day.weekday() in set(cond.weekdays)
         why = day.strftime("%A")
@@ -120,7 +219,9 @@ def eval_condition(
             return None, why
         st = sensor_state(cond.entity_id)
         if st is None:
-            return None, f"{cond.entity_id} unavailable"
+            return None, f"{cond.entity_id} {'is not answering' if strict else 'unavailable'}"
+        if strict and st in ("unavailable", "unknown"):
+            return None, f"{cond.entity_id} is not answering"
         ok = st == cond.state
         why = f"{cond.entity_id} is {st}"
     else:  # numeric
@@ -128,7 +229,7 @@ def eval_condition(
             return None, why
         val = numeric(cond.entity_id)
         if val is None:
-            return None, f"{cond.entity_id} has no number"
+            return None, f"{cond.entity_id} {'is not answering' if strict else 'has no number'}"
         ok = (cond.above is None or val > cond.above) and (cond.below is None or val < cond.below)
         why = f"{cond.entity_id} = {val:g}"
     if cond.negate:
@@ -140,12 +241,25 @@ def eval_condition(
     return ok, why
 
 
+def reads_sensor(x: RuleCondition | TemplateRule, named: Mapping[str, NamedCondition] | None = None) -> bool:
+    """True when judging the condition (or any condition of the rule) needs a live sensor, directly or through a named
+    condition it uses. An unknown named condition, and one that is only switched by hand, read none."""
+    if isinstance(x, TemplateRule):
+        return any(reads_sensor(c, named) for c in x.conditions)
+    if x.kind == "named":
+        found = (named or {}).get(x.condition_id or "")
+        return found is not None and any(c.kind in ("entity", "numeric") for c in found.conditions)
+    return x.kind in ("entity", "numeric")
+
+
 def match_rule(
     rule: TemplateRule,
     day: date,
-    events: list[dict] | None,
+    events: Events,
     sensor_state: SensorState | None = None,
     numeric: Numeric | None = None,
+    named: Mapping[str, NamedCondition] | None = None,
+    by_hand: Mapping[str, bool] | None = None,
 ) -> tuple[bool | None, str]:
     """Does the rule take this day? (True/False, why) or (None, why) when a condition cannot be judged
     (a live sensor on a day other than today). An enabled rule with no conditions matches every day
@@ -157,7 +271,7 @@ def match_rule(
     whys: list[str] = []
     undecided = False
     for c in rule.conditions:
-        ok, why = eval_condition(c, day, events, sensor_state, numeric)
+        ok, why = eval_condition(c, day, events, sensor_state, numeric, named, by_hand)
         if ok is False:
             return False, why
         if ok is None:
