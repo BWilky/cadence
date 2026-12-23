@@ -227,7 +227,7 @@ def lift_chapter_music(ch: dict, scenes: dict[str, dict], notes: list[str] | Non
                     notes.append(note)
     # Where the looks differed, the one that did the most is kept (the evening look that also started the playlist,
     # the night look that muted the zones); between equals, the default look.
-    default = next((x for x in per_look if not any(val is not None for val in (x[0].get("when") or {}).values())), per_look[0])
+    default = next((x for x in per_look if not any(val not in (None, []) for val in (x[0].get("when") or {}).values())), per_look[0])
     look, actions = max(with_music, key=lambda x: (len(x[1]), x is default))
     try:
         ch["music"] = ChapterMusic(plays=actions).model_dump()  # the model puts each action in the half its kind belongs to

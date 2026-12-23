@@ -158,7 +158,7 @@ class CadenceScene(BaseModel):
 
 # ----------------------------------------------------------------------------- conditions on a day
 
-RuleConditionKind = Literal["calendar", "weekday", "date_range", "entity", "numeric"]
+RuleConditionKind = Literal["calendar", "weekday", "date_range", "entity", "numeric", "named"]
 DATE_OR_MMDD = re.compile(r"^(\d{4}-)?\d{2}-\d{2}$")
 
 
@@ -191,6 +191,8 @@ class RuleCondition(BaseModel):
     state: str = "on"
     above: float | None = None
     below: float | None = None
+    # named: one of the site's named conditions (`Settings.named_conditions`), by its id; `negate` applies as to any kind
+    condition_id: str | None = None
 
     _v = field_validator("start", "end")(classmethod(lambda cls, v: _check_rule_date(v)))
 
@@ -198,6 +200,18 @@ class RuleCondition(BaseModel):
     def live(self) -> bool:
         """True when the condition reads a live sensor and so can only be judged on the day itself."""
         return self.kind in ("entity", "numeric")
+
+
+class NamedCondition(BaseModel):
+    """A condition the site defines once and uses by name in rules, looks and music choices ("Group in", "Wedding").
+    Its `conditions` must all hold, and none of them is itself a named one. With `by_hand` it may have none: it then holds
+    only where it is switched on by hand. The `id` is made once and never changed by a save; the `name` is free."""
+
+    id: str
+    name: str
+    description: str = ""
+    conditions: list[RuleCondition] = Field(default_factory=list)
+    by_hand: bool = False
 
 
 # ----------------------------------------------------------------------------- chapter music
@@ -275,9 +289,10 @@ class VariantCondition(BaseModel):
     motion: bool | None = None
     asleep: bool | None = None
     occupied: bool | None = None  # calendar/occupancy flag for the day
+    conditions: list[RuleCondition] = Field(default_factory=list)  # named conditions (and any other kind) that must also hold
 
     def is_empty(self) -> bool:
-        return all(v is None for v in (self.sky, self.light, self.motion, self.asleep, self.occupied))
+        return not self.conditions and all(v is None for v in (self.sky, self.light, self.motion, self.asleep, self.occupied))
 
 
 class Variant(BaseModel):
@@ -745,6 +760,8 @@ class Settings(BaseModel):
     sky: SkyConfig = Field(default_factory=SkyConfig)
     # Calendar overlay
     calendars: list[str] = Field(default_factory=list)
+    # Named conditions, the site's: defined once, used by id in any storyline's rules and in looks and music choices
+    named_conditions: list[NamedCondition] = Field(default_factory=list)
     # Sensor groups for chapter starts and holds (edited in Settings, referenced as group:<id>)
     sensor_groups: list[SensorGroup] = Field(default_factory=list)
     # Music

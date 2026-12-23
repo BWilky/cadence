@@ -106,3 +106,35 @@ def test_a_start_from_before_loads_unmarked():
     assert ChapterOverride(**{"chapter_id": "a", "start": {"kind": "clock", "time": "01:00"}}).start.after_midnight is False
     row = ResolvedChapter(**{"chapter_id": "a", "name": "A", "kind": "clock", "start": None, "nominal": "2026-09-22T08:00:00+00:00"})
     assert (row.day, row.tail) == (None, False)
+
+
+def test_a_document_from_before_named_conditions_loads_with_empty_lists(store, engine):
+    from cadence.models import ChapterDef, RuleCondition, Settings, TemplateRule, Variant, VariantCondition
+
+    stored = store.get(KIND_SETTINGS, "main")
+    stored.pop("named_conditions", None)  # 0.25 never wrote the key
+    settings = Settings(**stored)
+    assert settings.named_conditions == []
+    assert VariantCondition(**{"sky": ["dark"]}).conditions == [] and not VariantCondition(**{"sky": ["dark"]}).is_empty()
+    assert VariantCondition(**{}).is_empty()
+    assert Variant(key="a", label="A", when={}).when.is_empty()  # a default look stays a default
+    assert ChapterDef(id="c", name="C", variants=[{"key": "a", "label": "A", "when": {"occupied": True}}]).variants[0].when.conditions == []
+    assert RuleCondition(**{"kind": "weekday", "weekdays": [1]}).condition_id is None
+    assert TemplateRule(id="r", name="R", conditions=[{"kind": "calendar"}]).conditions[0].condition_id is None
+    assert not VariantCondition(conditions=[RuleCondition(kind="named", condition_id="x")]).is_empty()  # only conditions: not a default
+
+
+async def test_starting_on_a_0_25_document_does_not_rewrite_it(engine, store, fake_ha, tmp_path):
+    _configure(engine, fake_ha)
+    settings = store.get(KIND_SETTINGS, "main")
+    settings.pop("named_conditions", None)
+    store.put(KIND_SETTINGS, "main", settings)
+    template = store.get("template", "standard_day")
+    before = (settings, template)
+
+    engine = make_engine(store, fake_ha, tmp_path)  # a restart on the upgraded add-on
+    _freeze(engine, datetime(2026, 9, 22, 9, 0, tzinfo=TZ))
+    await engine.tick()
+
+    assert engine.settings().named_conditions == []
+    assert (store.get(KIND_SETTINGS, "main"), store.get("template", "standard_day")) == before

@@ -141,6 +141,7 @@ export interface LampDiff {
 }
 
 export interface VariantCondition {
+  conditions?: RuleCondition[]; // named conditions (and any other kind) that must also hold; the page does not offer them yet
   sky?: SkyState[] | null;
   light?: "light" | "dark" | null;
   motion?: boolean | null;
@@ -339,8 +340,13 @@ export interface AwayResult extends AwayStatus {
 
 export type RuleConditionKind = "calendar" | "weekday" | "date_range" | "entity" | "numeric";
 
+/** A stored condition's kind: the five the editor offers, and "named" (a condition from `Settings.named_conditions`, by id),
+ *  which the pages do not offer yet but keep when they send a document back. */
+export type StoredConditionKind = RuleConditionKind | "named";
+
 export interface RuleCondition {
-  kind: RuleConditionKind;
+  kind: StoredConditionKind;
+  condition_id?: string | null; // named: the id of one of the site's named conditions
   negate: boolean;
   calendars: string[];
   field: "summary" | "location" | "description";
@@ -473,6 +479,15 @@ export interface SensorGroup {
   description: string;
 }
 
+/** A condition the site defines once and uses by name in rules, looks and music choices. Its id is made once and never changes. */
+export interface NamedCondition {
+  id: string;
+  name: string;
+  description: string;
+  conditions: RuleCondition[]; // all must hold; none is itself a named one
+  by_hand: boolean; // may have no conditions: it then holds only where it is switched on by hand
+}
+
 export interface Settings {
   schema_version?: number;
   default_template_id?: string | null;
@@ -485,6 +500,7 @@ export interface Settings {
   asleep_entity?: string | null;
   sky: SkyConfig;
   calendars: string[];
+  named_conditions: NamedCondition[]; // the site's; kept by the server when a page does not send them
   sensor_groups: SensorGroup[];
   spotify_entity?: string | null;
   site_name: string;

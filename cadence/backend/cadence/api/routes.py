@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import re
 from collections.abc import Callable
 from datetime import date, timedelta
 
@@ -24,12 +25,15 @@ from ..models import (
     ChapterPace,
     ChapterStart,
     DayPlan,
+    NamedCondition,
+    RuleCondition,
     Settings,
     SkyConfig,
     Storyline,
     Template,
     TemplateRule,
     TemplateRun,
+    Variant,
 )
 from ..seed import available_seeds, load_seed
 from ..storylines import MAIN, StorylineConflict, scoped, storyline_ids
@@ -89,6 +93,7 @@ def _check_uses(engine: Engine, chapters: list[Chapter], stored: list[dict]) -> 
             if (ch.id, ch.ref) in kept:
                 continue
             raise HTTPException(400, f"unknown chapter: {ch.ref}")
+        _keep_look_conditions(ch.variants, defs[ch.ref].get("variants"))  # a page from before named conditions sends none
         shared = ChapterDef(**defs[ch.ref]).model_dump()
         sent = ch.model_dump()
         if any(f in ch.model_fields_set and sent[f] != shared[f] for f in SHARED_FIELDS):
@@ -98,6 +103,179 @@ def _check_uses(engine: Engine, chapters: list[Chapter], stored: list[dict]) -> 
 def _listed(value: object) -> list:
     """A stored chapter list, or an empty one when the document holds none (a plan's `chapters` may be None)."""
     return value if isinstance(value, list) else []
+
+
+# ----------------------------------------------------------------------------- named conditions
+#
+# The list is the site's (`Settings.named_conditions`); rules (each storyline's own), a look's `conditions` and a music
+# choice's `when` name one by id. Every check below is the route's, not the model's, so a stored document always loads.
+
+CONDITION_ID = re.compile(r"^[a-z0-9_]{1,64}$")  # as a chapter's id
+
+
+def _named_refs(conditions: object) -> list[str]:
+    """The ids that the `named` conditions of a stored (or dumped) list name; "" for one that names none."""
+    return [str(c.get("condition_id") or "") for c in _listed(conditions) if isinstance(c, dict) and c.get("kind") == "named"]
+
+
+def _when(look: dict) -> dict:
+    when = look.get("when")
+    return when if isinstance(when, dict) else {}
+
+
+def _chapter_refs(chapter: dict) -> list[tuple[tuple[str, str], str, str, str]]:
+    """Each named condition a stored (or dumped) chapter's looks and music choices use, as (slot, what it is, the chapter's
+    name, the condition id). A slot is ("look", key) or ("music", choice id): where a reference stands, so that the same
+    reference stored there before can be told from a new one."""
+    chapter_name = str(chapter.get("name") or chapter.get("id") or "")
+    found: list[tuple[tuple[str, str], str, str, str]] = []
+    for look in _looks(chapter):
+        what = str(look.get("label") or look.get("key") or "")
+        found += [(("look", str(look.get("key"))), what, chapter_name, cid) for cid in _named_refs(_when(look).get("conditions"))]
+    music = chapter.get("music")
+    for choice in _listed(music.get("choices")) if isinstance(music, dict) else []:
+        if isinstance(choice, dict):
+            what = str(choice.get("name") or choice.get("id") or "")
+            found += [(("music", str(choice.get("id"))), what, chapter_name, cid) for cid in _named_refs(choice.get("when"))]
+    return found
+
+
+def _said(slot: tuple[str, str], what: str, chapter: str) -> str:
+    return f'{"look" if slot[0] == "look" else "music choice"} "{what}" of chapter "{chapter}"'
+
+
+def _check_named_refs(known: set[str], sent: list[tuple[tuple[str, str], str, str]], stored: list[tuple[tuple[str, str], str]]) -> None:
+    """Refuse a reference to a named condition that does not exist, only when it is new or changed: the same one stored in
+    the same place (a rule, a look, a music choice) still saves, as the stored document may name one since removed.
+    `sent` is (slot, said, id); `stored` is (slot, id)."""
+    had = set(stored)
+    for slot, said, cid in sent:
+        if cid not in known and (slot, cid) not in had:
+            raise HTTPException(400, f"{said} uses a condition that does not exist: {cid or '(none chosen)'}")
+
+
+def _check_chapters_named(known: set[str], chapters: list[dict], stored: object) -> None:
+    """`_check_named_refs` for chapters written out in full (a shared chapter, or a template's or a day's own), against the
+    stored chapters with the same id."""
+    have = {c.get("id"): c for c in _listed(stored) if isinstance(c, dict)}
+    for ch in chapters:
+        before = [(slot, cid) for slot, _, _, cid in _chapter_refs(have.get(ch.get("id")) or {})]
+        _check_named_refs(known, [(slot, _said(slot, what, name), cid) for slot, what, name, cid in _chapter_refs(ch)], before)
+
+
+def _keep_look_conditions(variants: list[Variant], stored: object) -> None:
+    """A page loaded before named conditions sends looks whose `when` has no `conditions` (today's page always sends it).
+    Such a look keeps the conditions the stored look with its key has, so an old page left open cannot wipe them. A look
+    new to the chapter, or with another key, keeps nothing."""
+    have = {v.get("key"): v for v in _listed(stored) if isinstance(v, dict)}
+    for v in variants:
+        if "when" in v.model_fields_set and "conditions" in v.when.model_fields_set:
+            continue
+        kept = _when(have.get(v.key) or {}).get("conditions")
+        if not kept:
+            continue
+        try:
+            v.when.conditions = [RuleCondition(**c) for c in kept]
+        except (ValidationError, TypeError):
+            pass  # a stored condition that no longer reads: nothing is kept
+
+
+def _keep_chapters_conditions(chapters, stored: object) -> None:
+    """`_keep_look_conditions` for the chapters written out in full on a template or a day, by chapter id. A chapter that
+    uses a shared chapter is passed over (`_check_uses` keeps it against the shared chapter)."""
+    have = {c.get("id"): c for c in _listed(stored) if isinstance(c, dict)}
+    for ch in chapters or []:
+        if not ch.ref:
+            _keep_look_conditions(ch.variants, (have.get(ch.id) or {}).get("variants"))
+
+
+def _inline(chapters) -> list[dict]:
+    """The chapters of a template or day that are written out in full, as dumped."""
+    return [ch.model_dump() for ch in chapters or [] if not ch.ref]
+
+
+def _check_named_list(sent: list[NamedCondition], stored: list[NamedCondition]) -> None:
+    """The list of named conditions on a settings save. A condition sent exactly as stored is not looked at again, so that
+    what an earlier release or a hand edit left still saves."""
+    had = {n.id: n.model_dump() for n in stored}
+    seen: set[str] = set()
+    for n in sent:
+        if n.id in seen:
+            raise HTTPException(400, f"two conditions share an id: {n.id}")
+        seen.add(n.id)
+    for n in sent:
+        if had.get(n.id) == n.model_dump():
+            continue
+        if not n.id.strip():
+            raise HTTPException(400, "a condition needs an id")
+        if n.id not in had and not CONDITION_ID.match(n.id):
+            raise HTTPException(400, f'condition id "{n.id}" must be 1 to 64 lower-case letters, digits or underscores')
+        if not n.name.strip():
+            raise HTTPException(400, "a condition needs a name")
+        if not n.conditions and not n.by_hand:
+            raise HTTPException(400, f'"{n.name}" needs at least one condition, or to be set by hand only')
+        if any(c.kind == "named" for c in n.conditions):
+            raise HTTPException(400, f'"{n.name}" cannot use another named condition')
+
+
+def _users_of_conditions(base, ids: set[str], own: str, own_rules: list[dict]) -> dict[str, dict[str, list[str]]]:
+    """Who uses each of these named conditions: rules (of every storyline; `own_rules` stand for the saving storyline's),
+    looks and music choices (in the shared chapters and in the chapters written out in full on templates and days). Each user
+    is named once, with its storyline where that is not the main one."""
+    users: dict[str, dict[str, list[str]]] = {i: {"rules": [], "looks": [], "music": []} for i in ids}
+
+    def add(kind: str, cid: str, label: str) -> None:
+        if cid in users and label not in users[cid][kind]:
+            users[cid][kind].append(label)
+
+    for sid in storyline_ids(base):
+        view = scoped(base, sid)
+        where = "" if sid == MAIN else f" ({(base.get('storyline', sid) or {}).get('name') or sid})"
+        rules = own_rules if sid == own else _listed((view.get("settings", "main") or {}).get("rules"))
+        for rule in rules:
+            if isinstance(rule, dict):
+                for cid in _named_refs(rule.get("conditions")):
+                    add("rules", cid, f'{rule.get("name") or rule.get("id")}{where}')
+        chapters: list[tuple[dict, str]] = [(c, "") for c in view.list(KIND_CHAPTER)]
+        for t in view.list(KIND_TEMPLATE):
+            own_chapters = [c for c in _listed(t.get("chapters")) if isinstance(c, dict) and not c.get("ref")]
+            chapters += [(c, f' in template {t.get("name") or t.get("id")}') for c in own_chapters]
+        for d in view.list(KIND_PLAN):
+            both = _listed(d.get("chapters")) + _listed(d.get("extra_chapters"))
+            chapters += [(c, f' on {d.get("date")}') for c in both if isinstance(c, dict) and not c.get("ref")]
+        for ch, context in chapters:
+            for slot, what, name, cid in _chapter_refs(ch):
+                add("looks" if slot[0] == "look" else "music", cid, f"{name}: {what}{context}{where}")
+    return users
+
+
+def _check_named_removal(base, removed: list[NamedCondition], own: str, own_rules: list[dict]) -> None:
+    """Refuse removing a named condition that a rule, a look or a music choice still uses, naming every user."""
+    if not removed:
+        return
+    users = _users_of_conditions(base, {n.id for n in removed}, own, own_rules)
+    said: list[str] = []
+    for n in removed:
+        u = users[n.id]
+        parts = [f"{label}: {', '.join(u[kind])}" for kind, label in (("rules", "rule(s)"), ("looks", "look(s)"), ("music", "music")) if u[kind]]
+        if parts:
+            said.append(f'condition "{n.name}" is used by ' + "; ".join(parts))
+    if said:
+        raise HTTPException(409, "; ".join(said))
+
+
+def _check_calendars_read(stored: Settings, s: Settings) -> None:
+    """Refuse removing a calendar that a named condition reads by id. A calendar condition with no calendars listed reads
+    all of them, and does not stop one being removed."""
+    said: list[str] = []
+    for cal in stored.calendars:
+        if cal in s.calendars:
+            continue
+        readers = [n.name for n in s.named_conditions if any(c.kind == "calendar" and cal in c.calendars for c in n.conditions)]
+        if readers:
+            said.append(f'calendar "{cal}" is read by condition(s): {", ".join(readers)}')
+    if said:
+        raise HTTPException(409, "; ".join(said))
 
 
 def _share(engine: Engine, doc: dict, source: str) -> None:
@@ -451,6 +629,19 @@ def build_router(host: Engine | Site) -> APIRouter:
             used = _chapters_using_levels(engine.store.base, dropped)
             if used:
                 raise HTTPException(409, f"light level is used by chapter(s): {', '.join(used)}")
+        # Named conditions: the site's list is kept when a page from before them does not send it, checked when it does, and a
+        # reference to one must name one that exists (unless the same one is stored there already).
+        if "named_conditions" not in s.model_fields_set:
+            s.named_conditions = list(stored.named_conditions)
+        else:
+            _check_named_list(s.named_conditions, stored.named_conditions)
+        rules = [r.model_dump() for r in s.rules]
+        was = [(("rule", r.id), cid) for r in stored.rules for cid in _named_refs([c.model_dump() for c in r.conditions])]
+        now = [(("rule", r.id), f'rule "{r.name or r.id}"', cid) for r in s.rules for cid in _named_refs([c.model_dump() for c in r.conditions])]
+        _check_named_refs({n.id for n in s.named_conditions}, now, was)
+        removed = [n for n in stored.named_conditions if n.id not in {m.id for m in s.named_conditions}]
+        _check_named_removal(engine.store.base, removed, engine.storyline, rules)
+        _check_calendars_read(stored, s)
         engine.save_settings(s)
         return s
 
@@ -517,9 +708,11 @@ def build_router(host: Engine | Site) -> APIRouter:
         _keep_unsent(t.chapters, stored.get("chapters"))
         _keep_ends(t.chapters, stored.get("chapters"))
         _keep_start_keys(t.chapters, stored.get("chapters"))
+        _keep_chapters_conditions(t.chapters, stored.get("chapters"))
         _keep_default(t, stored)
         _check_default(engine, t, stored)
         _check_uses(engine, t.chapters, _listed(stored.get("chapters")))
+        _check_chapters_named({n.id for n in engine.settings().named_conditions}, _inline(t.chapters), stored.get("chapters"))
         places = _mark_entries(engine, t.chapters)[0]
         _check_marks(places, _listed(stored.get("chapters")))
         _check_light(places, _listed(stored.get("chapters")))
@@ -562,7 +755,10 @@ def build_router(host: Engine | Site) -> APIRouter:
             raise HTTPException(400, "id mismatch")
         if not chapter.name.strip():
             raise HTTPException(400, "a chapter needs a name")
-        _keep_hand_choice(chapter, engine.store.get(KIND_CHAPTER, chapter_id))
+        stored = engine.store.get(KIND_CHAPTER, chapter_id)
+        _keep_hand_choice(chapter, stored)
+        _keep_look_conditions(chapter.variants, (stored or {}).get("variants"))
+        _check_chapters_named({n.id for n in engine.settings().named_conditions}, [chapter.model_dump()], [stored] if stored else [])
         engine.store.put(KIND_CHAPTER, chapter_id, chapter.model_dump())
         engine.days_stale()
         engine.wake()
@@ -655,9 +851,14 @@ def build_router(host: Engine | Site) -> APIRouter:
         _keep_start_keys(plan.chapters, stored.get("chapters"))
         _keep_start_keys(plan.extra_chapters, stored.get("extra_chapters"))
         _keep_start_keys(plan.chapter_overrides, stored.get("chapter_overrides"))
+        _keep_chapters_conditions(plan.chapters, stored.get("chapters"))
+        _keep_chapters_conditions(plan.extra_chapters, stored.get("extra_chapters"))
         _keep_default(plan, stored)
         _check_default(engine, plan, stored)
         _check_uses(engine, (plan.chapters or []) + plan.extra_chapters, _listed(stored.get("chapters")) + _listed(stored.get("extra_chapters")))
+        known = {n.id for n in engine.settings().named_conditions}
+        _check_chapters_named(known, _inline(plan.chapters), stored.get("chapters"))
+        _check_chapters_named(known, _inline(plan.extra_chapters), stored.get("extra_chapters"))
         places, overrides = _mark_entries(engine, (plan.chapters or []) + plan.extra_chapters, plan.chapter_overrides, plan.template_id)
         _check_marks(places, _listed(stored.get("chapters")) + _listed(stored.get("extra_chapters")))
         _check_marks(overrides, _listed(stored.get("chapter_overrides")))
