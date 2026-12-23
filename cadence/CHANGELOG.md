@@ -2,17 +2,24 @@
 
 ## 0.24.0
 
-- **Resume fades the lights back.** When someone presses **Resume automation now** on the Now page, or
-  Resume on a dashboard card, the lights now fade back to the running chapter's look, over the chapter's
-  own fade, as they do when a hold for a set time runs out. Until now Resume only ended the hold and sent
-  nothing: a light switched off by hand stayed off until the next chapter. This is the one change that
-  every building sees, whether or not it uses anything else in this version. The music is not started
-  again. Nothing is sent while auto mode is off, into an empty building on a day that runs only when
-  occupied, or in a dry run (which logs it), and a lamp that is left alone stays left alone. Every other
-  way a hold ends is as it was. If Resume is pressed just as the next chapter starts, only the new
-  chapter's look is sent. If Home Assistant is away, the fade back goes out when it is back, unless the
-  chapter has changed by then. A restart in the moment between the press and the fade loses the fade
-  back; the lights then stay as Resume found them, as before this version.
+- **Resume puts the look back.** When someone presses **Resume automation now** on the Now page, or
+  Resume on a dashboard card, the running chapter's look is now put back at once, as **Re-apply current
+  chapter** does. Until now Resume only ended the hold and sent nothing: a light switched off by hand
+  stayed off until the next chapter. This is the one change that every building sees, whether or not it
+  uses anything else in this version. An automation or a script that sends the `resume` or `release`
+  command now puts the look back too. A hold for a set time that runs out still fades back over the
+  chapter's own fade, as before. The music is not started again, and a lamp that is left alone stays
+  left alone. Activity says `Resumed: back to '<chapter>' · <look>`, after the line "Manual hold
+  released from …", which is as it was. Pressing Resume again does nothing: no hold is on. Resume sends
+  nothing while auto mode is off, into an empty building on a day that runs only when occupied, in a dry
+  run (Activity says what it would send), when no chapter is running, when the chapter's look was never
+  sent (it was only noted, as in an empty building), or while a template change waits for the next
+  chapter; in each case the hold still ends, and the look is not tried again later. If Resume is
+  pressed just as the next chapter starts, only the new chapter's look is sent, over its own fade. If
+  Home Assistant is not connected at the press, the look goes out once it is connected again, unless the
+  chapter has changed by then. A restart in the moment between the press and the look loses the look;
+  the lights then stay as Resume found them, as before this version. Every other way a hold ends is as
+  it was.
 - **A start can be marked "after midnight".** A chapter that should come on in the small hours, such as
   a Nightlight at 01:00, can now start on the next calendar day and still belong to the day it is on.
   On a start's panel, a switch, **After midnight, as the end of this day's night**, appears where it can

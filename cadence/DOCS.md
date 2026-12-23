@@ -1177,7 +1177,7 @@ building: Settings no longer has "Manual hold behaviour". There are four choices
 - **Hold for a set time.** The same hold, but it lasts the **Minutes** you give. When they are up the
   lights fade back to the chapter's look, over the chapter's own fade. The music is not started again.
   Nothing fades back into an empty building, or while auto mode is off, and it is not tried again
-  later. The hold still ends early at the next chapter, on **Resume automation now** (which fades back too), and so on. The
+  later. The hold still ends early at the next chapter, on **Resume automation now** (which puts the look back at once: see *Manual hold*), and so on. The
   length is fixed when the hold begins: editing the chapter during a hold changes the next hold, not
   this one. There is no limit to how often this happens: something that keeps changing a light is
   undone each time the minutes run out, all chapter long.
@@ -1259,15 +1259,21 @@ didn't expect it (outside the grace window that covers each chapter's fade), or 
 through Home Assistant on a chapter that puts its lights back. The Now page and the dashboard cards
 show it, with when it ends: the next chapter's start, or the running chapter's end when that comes
 first ("until the chapter ends" when the end waits on a condition). **Resume automation now** on the
-Now page, or resuming from a dashboard card (or the `resume` command), ends it early, and the lights
-fade back to the running chapter's look over the chapter's own fade, as they do when a hold for a set
-time runs out. The music is not started again. Nothing is sent while auto mode is off, into an empty
-building on a day that runs only when occupied, or in a dry run (Activity says what it would do); a lamp
-that is left alone stays left alone. Pressed just as the next chapter starts, only the new chapter's
-look is sent. If Home Assistant is away, the fade back goes out when it is back, unless the chapter has
-changed meanwhile. A restart in the moment between the press and the fade loses it. Every other way a hold
-ends (the next chapter, the minutes running out, an away period, a template change, a look applied by
-hand) is as it was. Before 0.24.0 Resume only ended the hold and sent nothing.
+Now page, or resuming from a dashboard card (or the `resume` or `release` command, from an automation or
+a script too), ends it early, and the running chapter's look is put back at once, as **Re-apply current
+chapter** does; a hold for a set time that runs out fades back over the chapter's own fade instead. The
+music is not started again, and a lamp that is left alone stays left alone. On the Activity page the line
+"Manual hold released from the panel" (or "from Home Assistant") is followed by `Resumed: back to
+'<chapter>' · <look>`. Pressing Resume when no hold is on does nothing. Nothing is sent while auto mode
+is off, into an empty building on a day that runs only when occupied, in a dry run (Activity says what
+it would send), when no chapter is running, when the chapter's look was never sent (only noted, as in an
+empty building), or while a template change waits for the next chapter; the hold still ends, and the
+look is not tried again later. Pressed just as the next chapter starts, only the new chapter's look is
+sent, over its own fade. If Home Assistant is not connected at the press, the look goes out once it is
+connected again, unless the chapter has changed meanwhile. A restart in the moment between the press and
+the look loses it. Every other way a hold ends (the next chapter, the minutes running out, an away
+period, a template change, a look applied by hand) is as it was. Before 0.24.0 Resume only ended the
+hold and sent nothing.
 
 ### The Settings page
 

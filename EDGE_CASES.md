@@ -217,67 +217,89 @@ Most entries are one of a few mistakes. Check a new feature against each.
   Cadence holds; a few minutes later someone presses Resume on a card. Seen on a building on 2026-12-22.
 - **Catch:** Resume only cleared the hold. Nothing was sent, and the light stayed off until the next chapter.
 - **Rule now:** a person's Resume (the `resume` / `release` command from Home Assistant and the cards, and **Resume
-  automation now** on the Now page, both through `Engine.resume_hold`) ends the hold as before and asks the next tick for
-  the fade back a timed hold gets when its minutes are up: the same branch of the tick, with all its limits (auto mode
-  off, an empty or emptying building, a look only noted, a template change waiting, no chapter running: nothing is sent;
-  a dry run logs; the music is left as it is). Activity says "Resumed: fading back to '`<chapter>`' · `<look>`" after the
+  automation now** on the Now page, both through `Engine.resume_hold`) ends the hold as before and asks the next tick to
+  put the running chapter's look back at once, as a look applied by hand is (`apply(quick=True)`): by the branch of the
+  tick a timed hold's fade back takes when its minutes are up, with all its limits (auto mode off, an empty or emptying
+  building, a look only noted, a template change waiting, no chapter running: nothing is sent, nor tried again later; a
+  dry run logs; the music is left as it is; a lamp left alone stays left). A timed hold's own fade back keeps the
+  chapter's fade. The first build of 0.24.0 sent Resume's look over the chapter's fade (20 minutes on most chapters of the
+  building it was made for): a light switched off and then resumed crept back, and staff would have taken it for nothing
+  having happened. Activity says "Resumed: back to '`<chapter>`' · `<look>`" after the
   "Manual hold released from …" line; the journal's `hold_released` with `why: "resume"` is as before. `release_hold`
   itself is unchanged: every other way a hold ends (the next chapter, a timed hold's own minutes, Away, a template
   change, the building coming into use or emptying, a look applied by hand) does what it did. A release with no hold in
   force asks for nothing. The look is the one the tick finds running: a chapter carried from yesterday or marked after
   midnight is dated by its own day, the default's is the default's.
-- **Guarded by:** `tests/test_resume.py` (`::test_resume_fades_the_lights_back_to_the_chapters_look`,
+- **Guarded by:** `tests/test_resume.py` (`::test_resume_puts_the_chapters_look_back_at_once`,
   `::test_resume_from_the_panel_does_the_same`, `::test_resume_does_not_start_the_music_again`,
   `::test_resume_sends_nothing_with_auto_off`, `::test_resume_sends_nothing_into_a_building_fading_off`,
   `::test_resume_sends_nothing_after_a_lamp_switched_on_in_an_empty_building`, `::test_resume_in_a_dry_run_only_logs`,
-  `::test_the_fade_back_is_not_a_change_by_hand`, `::test_a_hold_that_ends_at_the_next_chapter_is_as_before`,
+  `::test_the_look_put_back_is_not_a_change_by_hand`, `::test_a_hold_that_ends_at_the_next_chapter_is_as_before`,
   `::test_a_timed_hold_running_out_is_as_before`, `::test_a_release_by_code_is_not_a_resume`,
-  `::test_resume_with_no_hold_sends_nothing`, `::test_resume_pressed_twice_fades_back_once`,
-  `::test_resume_on_a_chapter_carried_from_yesterday_fades_back_to_its_look`,
-  `::test_resume_on_a_chapter_after_midnight_fades_back_to_its_look`,
-  `::test_resume_under_the_default_fades_back_to_the_defaults_look`, `::test_resume_with_nothing_running_sends_nothing`,
-  `::test_resume_on_one_storyline_leaves_the_other`).
+  `::test_resume_with_no_hold_sends_nothing`, `::test_resume_pressed_twice_puts_the_look_back_once`,
+  `::test_resume_on_a_chapter_carried_from_yesterday_puts_its_look_back`,
+  `::test_resume_on_a_chapter_after_midnight_puts_its_look_back`,
+  `::test_resume_under_the_default_puts_the_defaults_look_back`, `::test_resume_with_nothing_running_sends_nothing`,
+  `::test_resume_on_one_storyline_leaves_the_other` (the main engine, with no hold, ticked first, sends nothing: the
+  request is not shared by the engines), `::test_the_command_event_with_a_storyline_resumes_that_storyline`,
+  `::test_resume_on_a_timed_hold_with_minutes_left_puts_the_look_back_once`,
+  `::test_resume_just_after_a_timed_holds_own_fade_back_sends_nothing`, `::test_resume_on_a_chapter_that_carries_on_sends_nothing`,
+  `::test_resume_on_a_chapter_that_puts_its_lights_back`, `::test_a_lamp_left_alone_stays_left_across_resume`), and
+  `tests/test_hold_for.py` for the timed hold's own fade back.
 
-### Something else between Resume and the tick that fades back
-- **Scenario:** Resume is pressed, and before the tick that would fade back: a look is picked by hand, the lights are
+### The keypads answering Resume's look
+- **Scenario:** another keypad scene pressed at the wall holds the chapter; Resume puts the look back at once; the keypads
+  answer (the other scene's LED goes dark, the look's lights) and the lights report in the press's context.
+- **Catch (would have):** an LED change after Cadence's own press read as a change by hand would begin a new hold at once.
+- **Rule now:** Resume's look sets the keypad LEDs' grace as any look does, `max(override_grace_seconds, the chapter's
+  fade + 60 s)` from the press, the same as a look applied by hand; the press's light reports carry Cadence's own
+  context. Once the look's LED has landed, a real change is a change by hand again.
+- **Guarded by:** `tests/test_resume.py::test_a_wall_press_then_resume_with_the_keypads_answering`,
+  `::test_the_reports_after_resumes_look_fall_in_the_grace_of_a_look_applied_by_hand`.
+
+### Something else between Resume and the tick that puts the look back
+- **Scenario:** Resume is pressed, and before the tick that would put the look back: a look is picked by hand, the lights are
   changed by hand again, or the next chapter starts.
-- **Catch:** the fade back asked for would have been sent over the look someone had just picked, over a new hold, or as
+- **Catch:** the look asked for would have been sent over the look someone had just picked, over a new hold, or as
   the old chapter's look in place of the new chapter's entry.
-- **Rule now:** a look applied by hand drops the request (`manual_apply`); a hold in force on that tick stops the fade back
+- **Rule now:** a look applied by hand drops the request (`manual_apply`); a hold in force on that tick stops the look
   as it stops any look, and the request is dropped (that hold then ends as any hold does); when the
-  chapter changed, the new chapter comes up as at any chapter change and nothing says "Resumed".
+  chapter changed, the new chapter comes up as at any chapter change, its look once over its own fade, and nothing says
+  "Resumed". Resume a second before the next chapter, its tick in that second: the old chapter's look at once, then the
+  new chapter's at its start, each once.
 - **Guarded by:** `tests/test_resume.py::test_a_look_applied_by_hand_after_resume_stands`,
-  `::test_a_hold_begun_again_before_the_tick_stands`, `::test_resume_as_the_next_chapter_starts_sends_only_its_look`.
+  `::test_a_hold_begun_again_before_the_tick_stands`, `::test_resume_as_the_next_chapter_starts_sends_only_its_look`,
+  `::test_resume_one_second_before_the_next_chapter`.
 
 ### Resume while Home Assistant is not connected
 - **Scenario:** Resume on the Now page while Home Assistant is not answering (a card's Resume comes through Home
   Assistant, so it cannot arrive then).
-- **Rule now:** the hold ends at once, as before; the fade back waits for the first tick connected to Home Assistant and is
-  sent once then, as a timed hold's end waits.
-- **Guarded by:** `tests/test_resume.py::test_resume_while_home_assistant_is_away_fades_back_once_it_is_back`.
+- **Rule now:** the hold ends at once, as before; the look waits for the first tick connected to Home Assistant and is
+  sent once then, as a timed hold's end waits; if the chapter has changed by then, the new chapter's look comes up instead.
+- **Guarded by:** `tests/test_resume.py::test_resume_while_home_assistant_is_away_puts_the_look_back_once_it_is_back`.
 
 ### A restart between Resume and the tick
 - **Scenario:** Cadence stops or restarts after Resume was pressed and before the next tick (the press wakes the tick, so
   the window is a moment).
-- **Rule now:** accepted. The release is saved; the fade back asked for is kept in memory only and is lost. The lights
+- **Rule now:** accepted (see "Known and accepted"). The release is saved; the look asked for is kept in memory only and is lost. The lights
   stay as they are, as Resume left them before 0.24.0, and the next look the schedule sends replaces them.
 - **Guarded by:** `tests/test_resume.py::test_a_restart_between_resume_and_the_tick_leaves_the_lights`.
 
 ### Resume during the chapter's own fade in
 - **Scenario:** the hold began while the chapter was still fading in; Resume a few minutes later.
-- **Rule now:** as a timed hold's fade back: the chapter's look over the chapter's whole fade again, from where the lights
-  are (the hold stopped the first fade).
-- **Guarded by:** `tests/test_resume.py::test_resume_fades_the_lights_back_to_the_chapters_look` (the hold begins during
-  the look's 20-minute fade in; the fade back is 20 minutes).
+- **Rule now:** the chapter's look at once (the hold stopped the first fade); no slow fade is under way afterwards. A timed
+  hold's fade back in the same case takes the chapter's whole fade again, from where the lights are.
+- **Guarded by:** `tests/test_resume.py::test_resume_puts_the_chapters_look_back_at_once` (the hold begins during the
+  look's 20-minute fade in; the look goes out at once), `tests/test_hold_for.py` for the timed hold.
 
 ### Resume on the lights found on as run only when occupied started
 - **Scenario:** run only when occupied starts with the lights on and nobody on the sensors; Cadence holds them (a hold that
   is not a change by hand and is never timed), and someone presses Resume.
 - **Rule now:** when the chapter's look was never sent (only noted), nothing is sent, as before; when it was sent before
-  the mode started, the look fades back: a person asked, the building is in use and its lights are on. The quiet time
-  goes on as before either way.
+  the mode started, the look is put back at once: a person asked, the building is in use and its lights are on. The quiet
+  time goes on as before either way.
 - **Guarded by:** `tests/test_resume.py::test_resume_on_lights_found_on_with_nothing_sent_yet_sends_nothing`,
-  `::test_resume_on_lights_found_on_after_the_look_was_sent_fades_back`.
+  `::test_resume_on_lights_found_on_after_the_look_was_sent_puts_it_back`.
 
 ### A change just after a restart
 - **Scenario:** the add-on restarts or is updated with a look on; a moment later someone switches one of its lights
@@ -1452,11 +1474,10 @@ Most entries are one of a few mistakes. Check a new feature against each.
   chapter) ran then; the "runs until" line is true. `since` and `after_midnight` are for the card release.
 - On the status, `beneath` in a gap of a night says what is running: the night's own day's default, or none when that day
   picks none, though the new date picks one (nothing is beneath that night).
-- Pressing Resume has no limit on how late the fade back can arrive after an outage within one chapter (the same as a
-  timed hold's end). Tests not written for the Resume path, for the record: a storyline test that would catch a class-level
-  flag, one that the "next chapter starts" case also sends the new look, Resume on a timed hold with minutes left, just
-  after a timed hold's own fade back, one second before the next chapter, on Put them back and Carry on, a left-alone lamp
-  across Resume, and routing by the `cadence_command` event with a storyline.
+- Pressing Resume has no limit on how late its look can arrive after an outage within one chapter (the same as a
+  timed hold's end).
+- A restart between a Resume and the next tick loses the look: the release is saved, the lights stay as they are until
+  the next look (see "A restart between Resume and the tick" under Holds).
 - A marked row's `_default_for(yday)` can journal "default cannot be read" a tick earlier on a marked night; and after a
   day with only marked rows the Planner's carry-over for the next day is None while the live tick says the row runs from
   01:00 (it is listed on its own day).

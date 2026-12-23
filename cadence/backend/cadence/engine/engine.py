@@ -450,8 +450,8 @@ class Engine:
         self.calendar_cache: dict[str, tuple[float, list[dict]]] = {}
         self.publisher = Publisher(ha)
         self._swap: dict | None = None  # a template change waiting for the tick that carries it out
-        # A person's Resume released a hold: the next tick connected to Home Assistant fades the lights back to the chapter's
-        # look (`resume_hold`). In memory only: a restart before that tick loses it, and the lights stay as they are.
+        # A person's Resume released a hold: the next tick connected to Home Assistant puts the chapter's look back at once
+        # (`resume_hold`). In memory only: a restart before that tick loses it, and the lights stay as they are.
         self._resumed = False
         self.running: set[str] | None = None  # the storylines the site built an engine for; None: not built by a site
         self.last_command: dict | None = None  # result of the latest cadence_command, mirrored on sensor.cadence_status
@@ -2019,9 +2019,10 @@ class Engine:
 
     def resume_hold(self, reason: str) -> None:
         """A person's Resume (the `resume` command from Home Assistant and the cards, or the Now page): the hold ends as with
-        `release_hold`, and the lights fade back to the running chapter's look on the next tick connected to Home Assistant,
-        by the path a timed hold takes when its minutes are up, with its limits. A release with no hold in force changes
-        nothing, as before. It never waits for Home Assistant: the tick does the sending, as for a template change."""
+        `release_hold`, and the running chapter's look is put back at once on the next tick connected to Home Assistant,
+        by the path a timed hold takes when its minutes are up, with its limits (that path keeps the chapter's fade). A
+        release with no hold in force changes nothing, as before. It never waits for Home Assistant: the tick does the
+        sending, as for a template change."""
         held = self.hold.active
         self.release_hold(reason, "resume")
         if held:
@@ -3602,6 +3603,7 @@ class Engine:
             self.hold.timed and self.hold.until and now >= datetime.fromisoformat(self.hold.until) and self.ha.connected.is_set()
         )
         fade_back: str | None = None
+        resumed = False  # the fade back is a person's Resume: the look at once (below)
         if self.hold.active and (hold_over or timed_out):
             if hold_over:
                 self.release_hold("released at chapter change", "chapter")
@@ -3611,12 +3613,13 @@ class Engine:
                 lasted = (datetime.fromisoformat(until) - datetime.fromisoformat(since)).total_seconds() / 60 if since and until else 0
                 fade_back = f"Hold over after {round(lasted, 1):g} minutes: fading back to "
         if self._resumed and self.ha.connected.is_set():
-            # A person's Resume since the last tick (`resume_hold`): the same fade back, below, on the same conditions (a
-            # hold begun again since is one of them). Not when the chapter changed meanwhile: its own look comes up, as at
-            # any chapter change. Taken once; while Home Assistant is not connected it waits, as a timed hold's end does.
+            # A person's Resume since the last tick (`resume_hold`): the look goes back by the fade back's path, below, on
+            # the same conditions (a hold begun again since is one of them), but at once, as a look applied by hand is.
+            # Not when the chapter changed meanwhile: its own look comes up, as at any chapter change. Taken once; while
+            # Home Assistant is not connected it waits, as a timed hold's end does.
             self._resumed = False
             if not chapter_changed:
-                fade_back = "Resumed: fading back to "
+                fade_back, resumed = "Resumed: back to ", True
 
         if can_apply and swap and swap_applies and swap_waits:
             # Nothing is sent and a manual hold stays: "empty", "fading_off" or "quiet".
@@ -3665,15 +3668,18 @@ class Engine:
             have = {k: (self.applied or {}).get(k) for k in want}
             waiting = bool((self.applied or {}).get("deferred")) and not chapter_changed  # a swap "from the next chapter"
             if fade_back and not waiting:
-                # The hold's minutes are up, or a person resumed: the chapter's look again, at the chapter's own fade, its
-                # music left as it is.
+                # The hold's minutes are up, or a person resumed: the chapter's look again, its music left as it is; at the
+                # chapter's own fade when the minutes are up, at once for a person's Resume (`quick`: only the fade and
+                # what follows from it, the slow fade's `transition`, change; it is not a look applied by hand).
                 # A chapter that does not change look while it runs goes back to the look it had. A look only noted was
                 # never on (an empty building, a template change that waited): there is nothing to go back to.
                 if not (self.applied or {}).get("noted"):
                     back = variant
                     if not chapter_obj.reevaluate and have["chapter_id"] == current.chapter_id and have["date"] == src_iso:
                         back = next((v for v in chapter_obj.variants if v.key == have["variant_key"]), variant)
-                    await self.apply(chapter_obj, back, current, entering_chapter=True, ctx=ctx, music="keep", prefix=fade_back, src_day=src_day)
+                    await self.apply(
+                        chapter_obj, back, current, entering_chapter=True, ctx=ctx, music="keep", quick=resumed, prefix=fade_back, src_day=src_day
+                    )
             elif have != want and not waiting and not (judging and not chapter_changed):
                 # (While a change on a chapter that puts its lights back is judged, no new look of the chapter is sent,
                 # as none would be under the hold a chapter that holds begins at once.)
@@ -4018,7 +4024,8 @@ class Engine:
         s = self.settings()
         new_leds: set[str] = set()
         # A look applied by hand should be there at once; the schedule's own changes take the chapter's fade.
-        # So should the look for someone who has just walked into an empty building (quick).
+        # So should the look for someone who has just walked into an empty building, and the look a person's Resume puts
+        # back (quick).
         fade_seconds = chapter.fade_minutes * 60 if s.lutron_fade and not manual and not quick else 0.0
         if fade_seconds_override is not None:  # a template swap says how fast it wants the change
             fade_seconds = fade_seconds_override if s.lutron_fade else 0.0
@@ -5367,7 +5374,7 @@ class Engine:
                 if not ch:
                     return False
             self.release_hold("released by manual apply", "other")
-            self._resumed = False  # the look picked by hand stands: no fade back after a Resume just before it
+            self._resumed = False  # the look picked by hand stands: no look put back after a Resume just before it
             if self.presence:
                 # A look applied by hand counts as someone being there: the timeout starts from now.
                 self._presence_in_use(self.now(), "a look was applied by hand")
