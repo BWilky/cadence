@@ -18,6 +18,7 @@ from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
+from cadence.engine import engine as engine_module
 from cadence.engine.engine import KIND_RUNTIME, Engine
 from cadence.models import ChapterOverride, ChapterStart, Variant
 
@@ -1578,3 +1579,129 @@ async def test_asking_whether_an_end_would_come_records_nothing(engine, fake_ha)
     assert engine._arm_end(date(2026, 9, 22), row, ch, date(2026, 9, 22), engine.settings(), at(17, 45), True, ask=True) is True
     assert row.model_dump() == before and engine.ended == {} and engine.store.get(KIND_RUNTIME, "state") == saved and len(engine.events) == said
     assert engine._arm_end(date(2026, 9, 22), row, ch, date(2026, 9, 22), engine.settings(), at(17, 45), False, ask=True) is False
+
+
+# ----------------------------------------------------------------------------------------------- an ask writes nothing
+
+
+def _plain(value, seen: set[int] | None = None, depth: int = 0):
+    """A value as plain data, for comparing an engine's state before and after: containers and models by their contents,
+    any other object by its attributes (each object once; what holds no data of its own, a lock or a task, by its type)."""
+    seen = set() if seen is None else seen
+    if value is None or isinstance(value, (bool, int, float, str, bytes, date, datetime, timedelta)):
+        return value
+    if id(value) in seen or depth > 12:
+        return ("seen", type(value).__name__)
+    seen.add(id(value))
+    if isinstance(value, dict):
+        return {repr(k): _plain(v, seen, depth + 1) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_plain(v, seen, depth + 1) for v in value]
+    if isinstance(value, (set, frozenset)):
+        return sorted(repr(v) for v in value)
+    if hasattr(value, "model_dump"):
+        return _plain(value.model_dump(), seen, depth + 1)
+    if hasattr(value, "__dict__") and not callable(value):
+        return {"type": type(value).__name__, **{k: _plain(v, seen, depth + 1) for k, v in vars(value).items()}}
+    return ("type", type(value).__name__)
+
+
+def _everything(engine) -> dict:
+    """Every attribute of the engine, public and private, as plain data, and everything in its store."""
+    out = {k: _plain(v) for k, v in vars(engine).items() if k != "store"}
+    out["store"] = [tuple(r) for r in engine.store._conn.execute("SELECT kind, id, body FROM docs ORDER BY kind, id").fetchall()]
+    out["store_log"] = engine.store._conn.execute("SELECT COUNT(*) FROM log").fetchone()[0]
+    return out
+
+
+def _differences(before: dict, after: dict) -> dict:
+    return {k: (before.get(k), after.get(k)) for k in before.keys() | after.keys() if before.get(k) != after.get(k)}
+
+
+@pytest.mark.parametrize(
+    ("meeting", "fields", "due", "expect"),
+    [
+        ("on", {}, (17, 45), True),
+        ("off", {}, (17, 45), False),
+        ("on", {"latest": "17:30"}, (17, 45), False),
+        ("on", {"end": clock("17:00")}, (17, 45), False),
+        ("on", {}, (19, 0), False),
+    ],
+    ids=["holds", "sensor clear", "hard end passed", "chapter ended", "next not due"],
+)
+async def test_asking_a_hold_changes_no_state_of_the_engine(engine, fake_ha, meeting, fields, due, expect):
+    """Each answer `_hold_release(…, ask=True)` can give leaves every attribute of the engine and its store as they were."""
+    _dusk_day(engine, fake_ha)
+    await _meeting_holds_daytime(engine, fake_ha, **fields)
+    fake_ha.set("binary_sensor.meeting", meeting)
+    await _tick(engine, at(17, 0))
+    _freeze(engine, at(17, 45))
+    row = next(r for r in engine.last_status.timeline if r.chapter_id == "daytime")
+    ch = next(c for c in engine._chapters_for(date(2026, 9, 22), live=True) if c.id == "daytime")
+    before = _everything(engine)
+    asked = engine._hold_release(date(2026, 9, 22), row, ch, at(17, 45), at(*due), ask=True)
+    assert asked[0] is expect and _differences(before, _everything(engine)) == {}
+
+
+@pytest.mark.parametrize(
+    ("end", "asleep", "now", "expect"),
+    [
+        (ChapterStart(kind="asleep"), True, (17, 45), True),
+        (ChapterStart(kind="asleep"), False, (17, 45), False),
+        (ChapterStart(kind="asleep", earliest="21:00", latest="23:30"), True, (17, 45), False),
+        (ChapterStart(kind="asleep", earliest="20:00", latest="20:30"), False, (20, 45), True),
+        (ChapterStart(kind="sensor", entity_id="binary_sensor.door", to_state="on"), None, (17, 45), True),
+        (ChapterStart(kind="motion"), None, (17, 45), True),
+        (ChapterStart(kind="motion"), None, (17, 45), False),
+    ],
+    ids=["asleep", "awake", "earliest ahead", "hard end passed", "sensor", "motion quiet", "motion on"],
+)
+async def test_asking_an_end_changes_no_state_of_the_engine(engine, fake_ha, end, asleep, now, expect):
+    """Each answer `_arm_end(…, ask=True)` can give, a motion end with its sensor on included (the time motion was last seen
+    is not remembered), leaves every attribute of the engine and its store as they were."""
+    _dusk_day(engine, fake_ha, end=end, motion_entity="binary_sensor.dusk_motion")
+    s = engine.settings()
+    s.asleep_entity = "binary_sensor.asleep"
+    engine.save_settings(s)
+    fake_ha.set("binary_sensor.door", "on")
+    fake_ha.set("binary_sensor.dusk_motion", "off" if expect or end.kind != "motion" else "on", _age_s=3600)
+    await _tick(engine, at(17, 0))
+    row = next(r for r in engine.last_status.timeline if r.chapter_id == "dusk")
+    ch = next(c for c in engine._chapters_for(date(2026, 9, 22), live=True) if c.id == "dusk")
+    before = _everything(engine)
+    assert engine._arm_end(date(2026, 9, 22), row, ch, date(2026, 9, 22), engine.settings(), at(*now), asleep, ask=True) is expect
+    assert _differences(before, _everything(engine)) == {}
+
+
+async def _motion_evening(tmp_path, monkeypatch, name: str, light_lux: float | None) -> list[tuple]:
+    """Dusk (by light below `light_lux`, or with none) has its own motion sensor and ends when motion has gone quiet for 5
+    minutes; Daytime holds while the meeting is on, until 20:00. Dark from 17:45; Dusk's motion is on until 19:58. Every
+    minute from 17:30 to 20:10: the calls, `ended` and the chapter."""
+    eng, ha, _ = _fresh(tmp_path, name)
+    _fixed_clock(eng, ha)
+    monkeypatch.setattr(engine_module.time, "time", lambda: eng.now().timestamp())  # (motion is timed by the engine's clock)
+    _dusk_day(eng, ha, dusk(light_lux), end=ChapterStart(kind="motion"), motion_entity="binary_sensor.dusk_motion", motion_hold_minutes=5)
+    await _meeting_holds_daytime(eng, ha)
+    ha.set("binary_sensor.dusk_motion", "on")
+    _lux(ha, 30)
+    out = []
+    for when in _minutes(at(17, 30), at(20, 10)):
+        if when == at(19, 58):
+            ha.set("binary_sensor.dusk_motion", "off")
+        if when == at(20, 0):
+            ha.set("binary_sensor.meeting", "off")
+        calls = await _tick(eng, when)
+        out.append((when, calls, dict(eng.ended), _chapter(eng)))
+    assert eng.triggered == {} and _by_light(eng) == []
+    await eng.stop()
+    return out
+
+
+async def test_asking_a_motion_end_does_not_change_a_later_end(tmp_path, monkeypatch):
+    """Dusk's motion end is asked on every tick of its window while Daytime's hold keeps it waiting; the hold lets go at 20:00,
+    with motion quiet only since 19:58. From then on, every tick is as on the twin with no light level: Dusk starts at 20:00
+    and runs on (an ask that remembered the motion it saw would have ended it at once)."""
+    by_light = await _motion_evening(tmp_path, monkeypatch, "a", 40)
+    none = await _motion_evening(tmp_path, monkeypatch, "b", None)
+    assert [x for x in by_light if x[0] >= at(20, 0)] == [x for x in none if x[0] >= at(20, 0)]
+    assert {x[3] for x in by_light if x[0] >= at(20, 0)} == {"dusk"} and by_light[-1][2] == {}

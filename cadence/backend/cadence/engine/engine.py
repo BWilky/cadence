@@ -2246,13 +2246,16 @@ class Engine:
                 return "chapter_end"
         return None
 
-    def _motion(self, s: Settings, chapter: Chapter | None) -> tuple[bool | None, str | None]:
+    def _motion(self, s: Settings, chapter: Chapter | None, *, ask: bool = False) -> tuple[bool | None, str | None]:
+        """Whether there is motion for the chapter: its sensor is on, or was within its hold. `ask`: only answer (a start by
+        light asking whether an end on motion would come): the time motion was last seen is not remembered."""
         eid = (chapter.motion_entity if chapter and chapter.motion_entity else None) or s.motion_entity
         if not eid:
             return None, None
         on = self.ha.is_on(eid)
         if on:
-            self.motion_last_on[eid] = time.time()
+            if not ask:
+                self.motion_last_on[eid] = time.time()
             return True, eid
         hold = (chapter.motion_hold_minutes if chapter else 5) * 60
         last = self.motion_last_on.get(eid)
@@ -2624,8 +2627,9 @@ class Engine:
         chapter back. Asleep: the asleep sensor is on; sensor: it reads `to_state` (groups included); motion: the
         chapter's motion has gone quiet. A sensor that cannot be read ends nothing. Returns True when the end came.
 
-        `ask`: only answer whether the end would come now, by the same rules: nothing is remembered in `ended`, changed on
-        the row, saved or logged (a start by light asks before it starts, so as not to start a chapter that ends at once)."""
+        `ask`: only answer whether the end would come now, by the same rules: nothing is remembered in `ended` or of the
+        motion seen, changed on the row, saved or logged (a start by light asks before it starts, so as not to start a chapter
+        that ends at once)."""
         end = ch.end
         if end is None or r.start is None:
             return False
@@ -2638,7 +2642,7 @@ class Engine:
         if end.kind == "asleep":
             cond = bool(asleep)
         elif end.kind == "motion":
-            cond = self._motion(s, ch)[0] is False
+            cond = self._motion(s, ch, ask=ask)[0] is False
         elif end.kind == "sensor":
             st = self._sensor_state(end.entity_id, s)
             cond = st is not None and st == end.to_state

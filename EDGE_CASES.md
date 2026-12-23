@@ -1598,8 +1598,9 @@ Most entries are one of a few mistakes. Check a new feature against each.
 - **Catch:** Dusk started by light and ended on the same tick: Activity said "started by light" then "ended by asleep", both
   were recorded, nothing was sent and no chapter was current at the end of the tick.
 - **Rule now (the controller's ruling):** a chapter does not start by light on a tick where its own end would come at once.
-  Its waiting end is asked of `_arm_end` itself with `ask=True` (the same rules, read only: nothing in `ended`, on the row,
-  saved or said), before its hold is asked. Nothing is recorded or said; it may start by light on a later trusted tick when
+  Its waiting end is asked of `_arm_end` itself with `ask=True` (the same rules, and nothing written: nothing in `ended`, on
+  the row, saved or said, and for an end on motion not the time motion was last seen, which the motion read passes over when
+  asked), before its hold is asked. Nothing is recorded or said; it may start by light on a later trusted tick when
   that is no longer so, or it starts at its sun time by the usual rules, exactly as with no light level. An end whose earliest
   is still to come does not hold it back. A fixed end never does: it is read against the sun time, so one at or before the
   sun time is the next day's and is never due inside the window.
@@ -1607,7 +1608,22 @@ Most entries are one of a few mistakes. Check a new feature against each.
   `::test_a_chapter_whose_end_stays_due_starts_at_its_sun_time_as_before` (the twin with no light level, tick by tick),
   `::test_an_end_with_its_earliest_still_to_come_does_not_keep_a_start_by_light_back`,
   `::test_asking_whether_an_end_would_come_records_nothing`, `::test_an_end_is_read_against_the_sun_time` (a fixed end
-  before the sun time, started by light).
+  before the sun time, started by light), `::test_asking_an_end_changes_no_state_of_the_engine` (every outcome, the whole
+  engine and its store compared).
+
+### Asking a motion end leaves the motion it saw unremembered
+- **Scenario:** Dusk is by light, with its own motion sensor and an end on motion going quiet for 5 minutes; Daytime holds
+  while a meeting is on, until 20:00. It is dark from 17:45 and Dusk's motion is on until 19:58. The start by light asks
+  Dusk's end on every tick of its window (motion on: the end would not come), then the hold keeps it waiting.
+- **Catch:** the motion read behind the ask remembered each time it saw the sensor on (last at about 19:42 on the review's
+  clock). At 20:00 the hold let Dusk start by light and its end came on the same tick, from that remembered time: `ended` at
+  20:00 and nothing current, where the twin with no light level kept Dusk on.
+- **Rule now:** an ask writes nothing, the motion cache included: `_motion(..., ask=True)` answers without remembering, and
+  only `_arm_end(..., ask=True)` passes it. Every other call reads and remembers as before. The asks' other reads (the hold's
+  hard end, the chapter key, the hold and end sensors and groups, the settings) were checked and write nothing.
+- **Guarded by:** `tests/test_start_by_light.py::test_asking_a_motion_end_does_not_change_a_later_end` (the light twin and
+  the twin with no light level, tick by tick from the release), `::test_asking_an_end_changes_no_state_of_the_engine[motion
+  on]`, `::test_asking_a_hold_changes_no_state_of_the_engine`.
 
 ### Auto mode off when it fires
 - **Scenario:** auto mode is off until 18:00 and Dusk's light comes at 17:45.
