@@ -563,6 +563,13 @@ class TemplateDecision(BaseModel):
     why: str = ""  # human summary of what matched, e.g. "calendar: Arrow Camp Week"
     at: str  # ISO datetime the decision was made
     matched: list[str] = Field(default_factory=list)  # every rule that matched at the time (conflicts)
+    # Made from calendars and dates alone: no sensor in the rule that won, in any enabled rule above it, nor in their named
+    # conditions. Such a decision is judged again whenever the calendars are read, until the "decide by" time that day.
+    # A decision stored before this was recorded reads False: settled.
+    ahead: bool = False
+    # What the rule set beside the template, as `Engine._apply_rule_extras` wrote it ("occupied", "auto", "note"): what a
+    # replaced decision takes back, where the field still holds it.
+    set: dict = Field(default_factory=dict)
 
 
 class TemplateRun(BaseModel):

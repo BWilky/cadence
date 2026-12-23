@@ -547,18 +547,39 @@ async def test_sensor_rule_ignored_after_scan_cutoff(engine, fake_ha):
     assert engine.last_status.template_id == "standard_day"
 
 
-async def test_calendar_rule_locks_early_and_survives_event_removal(engine, fake_ha):
+async def test_calendar_rule_follows_the_calendar_until_decide_by(engine, fake_ha):
+    """A decision made from the calendar is judged again whenever the calendar is read, until the "decide by" time
+    (12:00): the event deleted at 09:00 takes the day back to the default, from the next chapter."""
     _rules_setup(engine, fake_ha)
     _events(engine, "2026-09-22", "Arrow Camp week")
     _freeze(engine, datetime(2026, 9, 22, 0, 5, tzinfo=TZ))
     await engine.tick()
     plan = engine.plan(datetime(2026, 9, 22).date())
-    assert plan.decision.rule_id == "camp" and "Arrow Camp week" in plan.decision.why
+    assert plan.decision.rule_id == "camp" and "Arrow Camp week" in plan.decision.why and plan.decision.ahead
     assert plan.notes == "Camp day"
     assert engine.last_status.template_reason.startswith("Camp · calendar: Arrow Camp week")
-    _events(engine, "2026-09-22")  # event deleted mid-day
+    _freeze(engine, datetime(2026, 9, 22, 8, 30, tzinfo=TZ))
+    await engine.tick()
+    assert engine.last_status.template_id == "standard_day" and engine.last_status.chapter["name"] == "Daytime"
+    fake_ha.calendar_events.clear()
+    _events(engine, "2026-09-22")  # event deleted mid-morning, and the calendar read again
     _freeze(engine, datetime(2026, 9, 22, 9, 0, tzinfo=TZ))
     await engine.tick()
+    assert engine.plan(datetime(2026, 9, 22).date()) is None  # the decision gone, and what Camp set (occupied, its note)
+    assert engine.last_status.template_id == "vacant" and engine.last_status.template_kind == "default"
+    assert engine.applied["deferred"]  # as a template changed by hand: from the next chapter
+
+
+async def test_calendar_rule_survives_event_removal_after_decide_by(engine, fake_ha):
+    _rules_setup(engine, fake_ha)
+    _events(engine, "2026-09-22", "Arrow Camp week")
+    _freeze(engine, datetime(2026, 9, 22, 0, 5, tzinfo=TZ))
+    await engine.tick()
+    fake_ha.calendar_events.clear()
+    _events(engine, "2026-09-22")  # event deleted after "decide by" (12:00), and the calendar read again
+    _freeze(engine, datetime(2026, 9, 22, 13, 30, tzinfo=TZ))
+    await engine.tick()
+    assert engine.plan(datetime(2026, 9, 22).date()).decision.rule_id == "camp"
     assert engine.last_status.template_id == "standard_day" and engine.last_status.chapter["name"] == "Daytime"
 
 

@@ -283,3 +283,24 @@ def match_rule(
     if undecided:
         return None, "; ".join(whys)
     return True, "; ".join(whys) if whys else "every day"
+
+
+def cannot_tell(
+    rule: TemplateRule,
+    day: date,
+    events: Events,
+    sensor_state: SensorState | None,
+    numeric: Numeric | None,
+    named: Mapping[str, NamedCondition] | None = None,
+    by_hand: Mapping[str, bool] | None = None,
+) -> bool:
+    """Whether the rule, judged live (sensors read now), neither holds nor fails because a calendar it reads was not read or
+    a named condition in it cannot be told. A rule that waits only on a plain sensor (one with no answer) is not: that is
+    today's "pending", which never holds a day back. Every other function here answers as before."""
+    ok, _ = match_rule(rule, day, events, sensor_state, numeric, named, by_hand)
+    if ok is not None:
+        return False
+    return any(
+        c.kind in ("calendar", "named") and eval_condition(c, day, events, sensor_state, numeric, named, by_hand)[0] is None
+        for c in rule.conditions
+    )

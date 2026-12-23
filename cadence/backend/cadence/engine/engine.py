@@ -45,6 +45,7 @@ from ..models import (
     ManualHold,
     MusicAction,
     MusicChoice,
+    NamedCondition,
     PresenceConfig,
     PresenceRuntime,
     ResolvedChapter,
@@ -71,7 +72,7 @@ from .lamp_runner import LampRunner, _night_of
 from .lamps import LampCaps, LampTarget, caps_for, diff, grab, read_level, resolve
 from .presence import timeout_minutes
 from .publish import COMMAND_EVENT, Publisher, build_days, build_entities
-from .rules import Events, eval_condition, match_rule
+from .rules import Events, cannot_tell, eval_condition, match_rule, reads_sensor
 from .schedule import (
     add_days,
     apply_overrides,
@@ -457,6 +458,9 @@ class Engine:
         self._calendar_tried_at: datetime | None = None  # when the tick last asked for the calendars (`self.now()`)
         self._calendar_outage = False  # a failed call was said once (a storyline with a calendar condition): say when it is back
         self._music_reads_calendar = False  # a music choice with a calendar condition was judged by this engine
+        # The day and the calendars' read (the cache's stamp) today's decision was last judged on: judged again only on a
+        # newer read (`_judge_again`). In memory: after a restart the first read judges it once more.
+        self._judged: tuple[str, float | None] | None = None
         self.publisher = Publisher(ha)
         self._swap: dict | None = None  # a template change waiting for the tick that carries it out
         # A person's Resume released a hold: the next tick connected to Home Assistant puts the chapter's look back at once
@@ -1242,14 +1246,16 @@ class Engine:
         condition on a sensor cannot be judged, and a choice that needs one is passed over."""
         if not ch or not ch.music or not ch.music.choices:
             return None
-        conds = [c for choice in ch.music.choices for c in choice.when]
+        named = self._named_conditions(s)
+        hand = self._switched_by_hand(day)
+        conds = self._with_named((c for choice in ch.music.choices for c in choice.when), named)
         if any(c.kind == "calendar" for c in conds):
             self._music_reads_calendar = True
         events = self._calendar_answers(day, s, conds)  # a choice whose calendar was not read cannot be told: passed over
         sensor = (lambda ref: self._sensor_state(ref, s)) if live else None
         numeric = self.ha.numeric if live else None
         for choice in ch.music.choices:
-            if all(eval_condition(c, day, events, sensor, numeric)[0] is True for c in choice.when):
+            if all(eval_condition(c, day, events, sensor, numeric, named, hand)[0] is True for c in choice.when):
                 return choice
         return None
 
@@ -2041,24 +2047,58 @@ class Engine:
             self._resumed = True
 
     # ------------------------------------------------------------------ helpers
+    @staticmethod
+    def _named_conditions(s: Settings) -> dict[str, NamedCondition]:
+        """The site's named conditions, by id, as the judging takes them."""
+        return {n.id: n for n in s.named_conditions}
+
+    def _switched_by_hand(self, day: date) -> dict[str, bool]:
+        """The site's named conditions switched on or off by hand for `day`, by id: none yet (switching by hand is a later
+        step; every judging call takes its answers from here)."""
+        return {}
+
+    @staticmethod
+    def _with_named(conds: Iterable[RuleCondition], named: dict[str, NamedCondition]) -> list[RuleCondition]:
+        """`conds` and, after each named condition, the conditions it is made of: what reads a calendar, for asking."""
+        out: list[RuleCondition] = []
+        for c in conds:
+            out.append(c)
+            if c.kind == "named" and c.condition_id in named:
+                out.extend(named[c.condition_id].conditions)
+        return out
+
     def _match_rules(self, day: date, s: Settings, *, live: bool) -> tuple[list[RuleMatch], list[RuleMatch]]:
         """(matches, pending): enabled rules whose conditions hold on `day`, in priority order, and rules none of whose
         conditions is false but one cannot be told: when not judging live, one that reads sensors, so can only be settled
         on the day itself; or one that reads a calendar that was not read for `day`."""
-        events = self._calendar_answers(day, s, [c for r in s.rules if r.enabled for c in r.conditions])
+        matches, pending, _, _ = self._judge_rules(day, s, live=live)
+        return matches, pending
+
+    def _judge_rules(self, day: date, s: Settings, *, live: bool) -> tuple[list[RuleMatch], list[RuleMatch], set[str], dict[str, str]]:
+        """`_match_rules`' answer, and beside it: when judging live, the rules that cannot tell (a calendar not read, or a
+        named condition that cannot be told: not a plain sensor with no answer, which is "pending" as it always was); and
+        each rule's reason, the ones that do not hold included."""
+        named = self._named_conditions(s)
+        hand = self._switched_by_hand(day)
+        events = self._calendar_answers(day, s, self._with_named((c for r in s.rules if r.enabled for c in r.conditions), named))
         templates = self.templates()
         sensor = (lambda ref: self._sensor_state(ref, s)) if live else None
         numeric = self.ha.numeric if live else None
         matches: list[RuleMatch] = []
         pending: list[RuleMatch] = []
+        cannot: set[str] = set()
+        whys: dict[str, str] = {}
         for rule in s.rules:
-            ok, why = match_rule(rule, day, events, sensor, numeric)
+            ok, why = match_rule(rule, day, events, sensor, numeric, named=named, by_hand=hand)
+            whys[rule.id] = why
             if ok is False:
                 continue
             t = templates.get(rule.template_id) if rule.template_id else None
             m = RuleMatch(rule_id=rule.id, rule_name=rule.name, template_id=rule.template_id, template_name=t.name if t else None, why=why)
             (matches if ok else pending).append(m)
-        return matches, pending
+            if ok is None and live and cannot_tell(rule, day, events, sensor, numeric, named, hand):
+                cannot.add(rule.id)
+        return matches, pending, cannot, whys
 
     def _decide(self, day: date, s: Settings, plan: DayPlan | None, *, details: bool = True) -> dict:
         """How a day's template is chosen. Precedence: the day's own chapters > a manual template choice >
@@ -2137,24 +2177,35 @@ class Engine:
 
     def _scan_rules(self, day: date, s: Settings, now: datetime) -> bool:
         """Day-of rule check. If the day is still open (no own chapters, no manual choice, not yet taken by a
-        rule, before the scan cutoff) and a rule matches right now, record the decision on the day plan and
-        apply the rule's extras. Returns True when a rule took the day."""
+        rule, before the scan cutoff), the building's place is known and Home Assistant connected, and a rule matches
+        right now with no rule above it that cannot tell (`_take`), record the decision on the day plan, with whether it
+        was made from calendars and dates alone (`ahead`), and apply the rule's extras, recording what they set (`set`).
+        Returns True when a rule took the day."""
         plan = self.plan(day)
         if plan and (plan.chapters is not None or plan.template_id or plan.decision):
             return False
         if not s.rules or not self._scan_open(s, now):
             return False
-        matches, _ = self._match_rules(day, s, live=True)
-        if not matches:
+        if self._place is None or not self.ha.connected.is_set():
+            return False  # the clock may not be the building's yet; and what Home Assistant would answer is not known
+        matches, held, _ = self._take(day, s)
+        if not matches or held:
             return False
         m = matches[0]
         rule = next(r for r in s.rules if r.id == m.rule_id)
         plan = plan or DayPlan(date=day.isoformat())
         plan.decision = TemplateDecision(
-            template_id=m.template_id, rule_id=m.rule_id, rule_name=m.rule_name, why=m.why, at=now.isoformat(), matched=[x.rule_id for x in matches]
+            template_id=m.template_id,
+            rule_id=m.rule_id,
+            rule_name=m.rule_name,
+            why=m.why,
+            at=now.isoformat(),
+            matched=[x.rule_id for x in matches],
+            ahead=self._ahead(s, m.rule_id),
         )
-        self._apply_rule_extras(plan, rule)
+        plan.decision.set = self._apply_rule_extras(plan, rule)
         self.store.put(KIND_PLAN, plan.date, plan.model_dump())
+        self._judged = (plan.date, self._read_at(day))  # judged again only on answers read after these
         detail = {"date": plan.date, "rule": rule.id, "template": m.template_id, "why": m.why, "also_matched": [x.rule_name for x in matches[1:]]}
         tname = m.template_name or ("nothing" if not m.template_id else m.template_id)
         self._log("info", "rule", f"'{rule.name}' takes {plan.date}: {tname} ({m.why})", detail)
@@ -2163,25 +2214,139 @@ class Engine:
             self._log("warning", "rule", f"{plan.date}: {len(matches)} rules matched; '{rule.name}' wins. Also: {others}", detail)
         return True
 
+    def _take(self, day: date, s: Settings) -> tuple[list[RuleMatch], bool, dict[str, str]]:
+        """Today's rules judged live: those that hold, in priority order (the first takes the day); whether the day must wait
+        instead, because a rule above the first that holds (any rule, when none holds) cannot tell; and each rule's reason.
+        A rule that waits only on a plain sensor never holds the day back, as before."""
+        matches, _, cannot, whys = self._judge_rules(day, s, live=True)
+        first = matches[0].rule_id if matches else None
+        for rule in s.rules:
+            if rule.id == first:
+                break
+            if rule.id in cannot:
+                return matches, True, whys
+        return matches, False, whys
+
+    def _ahead(self, s: Settings, rule_id: str) -> bool:
+        """Whether a decision for `rule_id` is made from calendars and dates alone: no sensor read in that rule nor in any
+        enabled rule above it, through their named conditions too."""
+        named = self._named_conditions(s)
+        for rule in s.rules:
+            if rule.id == rule_id:
+                return not reads_sensor(rule, named)
+            if rule.enabled and reads_sensor(rule, named):
+                return False
+        return True
+
+    def _read_at(self, day: date) -> float | None:
+        """When the calendars were last read for `day` (the cache's stamp), or None when they never were."""
+        c = self.calendar_cache.get(day.isoformat())
+        return c[0] if c else None
+
+    def _judge_again(self, day: date, s: Settings, now: datetime) -> bool:
+        """Today's decision, when it was made from calendars and dates alone (`ahead`), judged again on the calendars'
+        answers each time they have been read since it was last judged, until the "decide by" time (`_scan_open`, the
+        meaning `_scan_rules` gives it). The same rule winning changes nothing, and nothing is saved or said. Another rule
+        winning, or none, replaces (or removes) the decision: what the old rule set is taken back where the day still
+        holds it (`_take_back`), the new rule's extras are applied and recorded, and one Activity line says so. While a
+        rule above the one that would win cannot tell, the decision stays. Never a day with a template chosen or chapters
+        of its own, never before the building's place is known nor while Home Assistant is not connected. Returns True
+        when the day's template changed: the tick takes it as a template changed by hand, from the next chapter."""
+        if not s.calendars or self._place is None or not self.ha.connected.is_set() or not self._scan_open(s, now):
+            return False
+        plan = self.plan(day)
+        dec = plan.decision if plan else None
+        if plan is None or dec is None or not dec.ahead or plan.chapters is not None or plan.template_id:
+            return False
+        read = self._read_at(day)
+        if read is None or self._cached_events(day) is None or self._judged == (plan.date, read):
+            return False  # nothing read since it was last judged: the same answers are never judged twice
+        self._judged = (plan.date, read)
+        matches, held, whys = self._take(day, s)
+        new = matches[0] if matches else None
+        if held or (new is not None and new.rule_id == dec.rule_id):
+            return False
+        self._take_back(plan, dec.set)
+        if new is None:
+            plan.decision = None
+            now_tid, by, why = s.default_template_id, "the default", whys.get(dec.rule_id) or "no rule takes the day"
+        else:
+            rule = next(r for r in s.rules if r.id == new.rule_id)
+            plan.decision = TemplateDecision(
+                template_id=new.template_id,
+                rule_id=new.rule_id,
+                rule_name=new.rule_name,
+                why=new.why,
+                at=now.isoformat(),
+                matched=[x.rule_id for x in matches],
+                ahead=self._ahead(s, new.rule_id),
+            )
+            plan.decision.set = self._apply_rule_extras(plan, rule)
+            now_tid, by, why = new.template_id, new.rule_name, new.why
+        self._save_plan(plan)
+        templates = self.templates()
+
+        def name(tid: str | None) -> str:
+            t = templates.get(tid) if tid else None
+            return t.name if t else (tid or "nothing")
+
+        detail = {
+            "date": plan.date,
+            "rule": new.rule_id if new else None,
+            "template": now_tid,
+            "was_rule": dec.rule_id,
+            "was_template": dec.template_id,
+            "why": why,
+        }
+        self._log("info", "rule", f"{plan.date}: now '{name(now_tid)}' ({by}), was '{name(dec.template_id)}' ({dec.rule_name}): {why}", detail)
+        return now_tid != dec.template_id
+
     @staticmethod
-    def _apply_rule_extras(plan: DayPlan, rule: TemplateRule) -> None:
+    def _apply_rule_extras(plan: DayPlan, rule: TemplateRule) -> dict:
+        """The rule's extras, on what the day has not set itself; returns what was set, for `TemplateDecision.set`."""
+        done: dict = {}
         if rule.set_occupied is not None and plan.occupied is None:
-            plan.occupied = rule.set_occupied
+            plan.occupied = done["occupied"] = rule.set_occupied
         if rule.auto != "default" and plan.auto == "default":
-            plan.auto = rule.auto
+            plan.auto = done["auto"] = rule.auto
         if rule.note.strip() and rule.note.strip() not in plan.notes:
             plan.notes = (plan.notes + "\n" if plan.notes else "") + rule.note.strip()
+            done["note"] = rule.note.strip()
+        return done
+
+    @staticmethod
+    def _take_back(plan: DayPlan, done: dict) -> None:
+        """Undo what `_apply_rule_extras` set (`done`), only where the day still holds it: a rule sets a field only while it
+        is at its default (occupancy automatic, auto mode the template's, the note not there), so taking back puts the
+        default again. A field a person changed since (another value, the note reworded or removed) is theirs: left alone."""
+        if "occupied" in done and plan.occupied == done["occupied"]:
+            plan.occupied = None
+        if "auto" in done and plan.auto == done["auto"]:
+            plan.auto = "default"
+        note = done.get("note")
+        if note:
+            if plan.notes == note:
+                plan.notes = ""
+            elif plan.notes.endswith("\n" + note):
+                plan.notes = plan.notes[: -len(note) - 1]
+            elif plan.notes.startswith(note + "\n"):
+                plan.notes = plan.notes[len(note) + 1 :]
+            elif f"\n{note}\n" in plan.notes:
+                plan.notes = plan.notes.replace(f"\n{note}\n", "\n", 1)
 
     async def preview_rule(self, rule: TemplateRule, start: date, end: date) -> list[dict]:
         """Days in [start, end] the rule would take on its calendar and date conditions alone (live sensor
         conditions are reported as 'day-of', and so is a day whose calendar could not be read). Other rules are ignored:
         this previews the rule by itself."""
         s = self.settings()
+        named = self._named_conditions(s)
+        conds = self._with_named(rule.conditions, named)
         per_day = await self.fetch_events(start, end)
         out: list[dict] = []
         d = start
         while d <= end:
-            ok, why = match_rule(rule, d, self._answers(per_day[d.isoformat()], s, rule.conditions))
+            events = self._answers(per_day[d.isoformat()], s, conds)
+            ok, why = match_rule(rule, d, events, named=named, by_hand=self._switched_by_hand(d))
             if ok is not False:
                 out.append({"date": d.isoformat(), "why": why, "day_of": ok is None})
             d = add_days(d, 1)
@@ -2364,8 +2529,12 @@ class Engine:
         return out
 
     def _reads_calendars(self, s: Settings) -> bool:
-        """Whether this storyline judges a calendar condition: in an enabled rule, or in a music choice it has judged."""
-        return self._music_reads_calendar or any(c.kind == "calendar" for r in s.rules if r.enabled for c in r.conditions)
+        """Whether this storyline judges a calendar condition: in an enabled rule (directly or in a named condition it uses),
+        or in a music choice it has judged."""
+        if self._music_reads_calendar:
+            return True
+        conds = self._with_named((c for r in s.rules if r.enabled for c in r.conditions), self._named_conditions(s))
+        return any(c.kind == "calendar" for c in conds)
 
     async def fetch_events(self, start: date, end: date) -> dict[str, dict[str, list[dict] | None]]:
         """Pull events for [start, end] from every configured HA calendar: for each day, each calendar's events, or None
@@ -3582,6 +3751,11 @@ class Engine:
         await self._refresh_calendar(day)
         if self._scan_rules(day, s, now):
             self.exec.cancel_all_fades()
+        elif self._judge_again(day, s, now) and swap is None:
+            # Today's decision was replaced: the new template comes in as a template changed by hand does, from the next
+            # chapter (`swap_template`; a person's own change on this tick keeps what they asked for).
+            swap = {"when": "next_chapter", "music": "auto", "fade_seconds": None, "changed": True}
+            self._say_template(self._template_for(day), "next_chapter")
         # Away mode: step the period first. It decides which template the building runs on right now.
         move = await self._away_step(s, now, day)
         on_away = self._away_look() is not None
@@ -4616,9 +4790,14 @@ class Engine:
                 plan.chapters, plan.chapter_overrides, plan.extra_chapters, plan.presence = None, [], [], None
                 plan.default_chapter, plan.unnamed_lamps = None, None
             self._save_plan(plan)
-            if day == today and not target and self._scan_rules(day, self.settings(), now):
-                # The choice was cleared while a rule can still take the day: it takes it now, not a tick later.
-                self.exec.cancel_all_fades()
+            if day == today and not target:
+                # The choice was cleared while a rule can still take the day: it takes it now, not a tick later. A decision
+                # made from the calendar is judged now on a read made while the day was chosen, so this change and its
+                # answer are about the template the day will run.
+                if self._scan_rules(day, self.settings(), now):
+                    self.exec.cancel_all_fades()
+                else:
+                    self._judge_again(day, self.settings(), now)
             plan = self.plan(day) or DayPlan(date=day.isoformat())
             after = self._template_for(day)
             # Tweaks made for the old template's chapters: keep the ones the day can still use.
@@ -4642,10 +4821,8 @@ class Engine:
                 self.wake()
                 return True, f"{day.isoformat()} set to {name}"
 
-            if after and not unchanged and self._journal_live:
-                # Recorded here, with how it was asked for; the mark keeps the tick from recording it again.
-                self._event("template", name=after.name, when=when)
-                self.journal.marks["template"] = after.id
+            if after and not unchanged:
+                self._say_template(after, when)
             fade_seconds = fade_minutes * 60 if fade_minutes is not None else None
             request = {"when": when, "music": music, "fade_seconds": fade_seconds, "changed": not unchanged}
             self._swap = request
@@ -4684,6 +4861,13 @@ class Engine:
             if outcome == "quiet" and request.get("arrival"):
                 tail += "; if someone comes in first, they get the new look"
             return True, (f"Today already runs {name}" if unchanged else f"Today switched to {name}") + tail
+
+    def _say_template(self, after: Template | None, when: str) -> None:
+        """A template change asked for, recorded in the day journal with how it comes in; the mark keeps the tick from
+        recording it again."""
+        if after and self._journal_live:
+            self._event("template", name=after.name, when=when)
+            self.journal.marks["template"] = after.id
 
     def _save_plan(self, plan: DayPlan) -> None:
         if self._plan_is_empty(plan):

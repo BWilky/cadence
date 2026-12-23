@@ -1842,6 +1842,113 @@ Most entries are one of a few mistakes. Check a new feature against each.
   before the change and run there too), `::test_the_rules_are_given_the_events_in_home_assistants_order` (the site lists its
   calendars in one order, Home Assistant answers in another).
 
+## A day's decision and the calendar
+
+### A booking added to today before the "decide by" time
+- **Scenario:** a weekday rule took the day at 00:05; at 10:00 a booking is added to the calendar, and the storyline decides
+  by 12:00.
+- **Catch:** a decision was final once made: the day ran the empty-house template though the hall was now booked.
+- **Rule now:** a decision made from calendars and dates alone (`TemplateDecision.ahead`) is judged again each time the
+  calendars are read, until the "decide by" time that day. Another rule winning replaces it: what the old rule set is taken
+  back, the new rule's extras are applied and recorded (`TemplateDecision.set`), and Activity says, once,
+  `<day>: now '<template>' (<rule>), was '<old template>' (<old rule>): <why>`. On the day itself the new template comes in
+  as a template changed by hand "from the next chapter" does (the tick's `swap`): nothing is sent then, a manual hold
+  stays until the next chapter, and the journal records the change with `when: next_chapter`. The same booking added after
+  "decide by" changes nothing.
+- **Guarded by:** `tests/test_rejudge.py::test_a_booking_added_before_decide_by_replaces_the_decision_from_the_next_chapter`,
+  `::test_a_booking_added_after_decide_by_changes_nothing`.
+
+### A booking cancelled before or after "decide by"
+- **Scenario:** the booking that took the day is deleted at 09:00, or at 13:00.
+- **Rule now:** before "decide by", with no rule holding now, the decision is removed (and the plan with it when nothing
+  else is on the day); Activity says `now '<default>' (the default), was …: <why the old rule no longer holds>`, and the
+  default comes in from the next chapter. After "decide by" the decision stays. A rule that then takes the undecided day
+  again before "decide by" (the booking made again) makes a first decision, as before: it comes in at once; only a decision
+  replaced or removed waits for the next chapter.
+- **Guarded by:** `tests/test_rejudge.py::test_an_event_removed_before_decide_by_puts_the_day_back_on_the_default`,
+  `::test_an_event_removed_after_decide_by_leaves_the_decision`,
+  `::test_a_day_put_back_on_the_default_is_taken_again_as_a_first_decision`,
+  `tests/test_engine.py::test_calendar_rule_follows_the_calendar_until_decide_by`,
+  `::test_calendar_rule_survives_event_removal_after_decide_by`.
+
+### A calendar that cannot be read on the evening of an occupied night
+- **Scenario:** "Group in" (a calendar) above "Every day" (vacant); the night was decided "Group in"; in the evening, before
+  a late "decide by", the calendar stops answering; or it is already unread at 00:05 the next night.
+- **Catch:** the rule beneath would take the night as vacant, on no evidence.
+- **Rule now:** while a rule above the one that would win (any rule, when none would) cannot tell, because a calendar it
+  reads was not read or a named condition in it cannot be told, no decision is made and one already made stays; with none,
+  the day runs the default. A rule that waits only on a plain sensor with no answer is today's "pending" and holds nothing
+  back, as before. The two are told apart by the kind of condition that cannot tell (`rules.cannot_tell`), never by the
+  wording of a reason.
+- **Guarded by:** `tests/test_rejudge.py::test_a_calendar_that_cannot_be_read_holds_an_occupied_night`,
+  `::test_a_named_condition_that_cannot_be_told_holds_the_day`, `::test_a_sensor_waiting_above_does_not_hold_the_day`,
+  `::test_cannot_tell_is_a_calendar_not_read_or_a_named_condition_not_told_never_a_plain_sensor`.
+
+### A decision that read a sensor, and one stored by 0.25.0
+- **Scenario:** the rule that won, or an enabled rule above it, reads a sensor, directly or through a named condition; or the
+  decision was stored before this release.
+- **Rule now:** `ahead` is False and the decision is settled, as every decision was before. A stored decision with no
+  `ahead` loads as False.
+- **Guarded by:** `tests/test_rejudge.py::test_a_decision_that_read_a_sensor_is_never_judged_again`,
+  `::test_a_sensor_rule_that_won_is_settled`, `::test_a_named_condition_with_a_sensor_settles_the_decision`,
+  `::test_a_day_decided_before_this_release_is_settled`.
+
+### What a replaced rule set, and a person's change since
+- **Scenario:** the old rule set occupied, auto mode and a note; a person then changed one of them by hand.
+- **Rule now:** a rule only sets a field still at its default (occupancy automatic, auto mode "default", its note not yet
+  there), so `set` records the value it wrote and taking back puts the default again (its note line removed), but only where
+  the day still holds exactly what the rule wrote. A field a person has changed since (another value, the note reworded or
+  removed) is theirs and is left; the new rule then sets only what is still free. A person who sets the very value the rule
+  had set cannot be told apart: that value is taken back.
+- **Guarded by:** `tests/test_rejudge.py::test_what_the_rule_set_is_taken_back_and_the_new_rule_s_applied`,
+  `::test_a_field_a_person_changed_since_is_not_taken_back`.
+
+### A day planned by hand
+- **Rule now:** a day with a template chosen or chapters of its own is never decided, judged again or changed, its stored
+  decision included. Put back to automatic before "decide by", the day's decision is judged at once on a read made while the
+  day was chosen (as a rule takes an undecided day at once there), so the change, its answer and its Activity line are about
+  the template the day will run; the change comes in as the person asked (now, or from the next chapter), not as a replaced
+  decision would. Known: when the calendars are due to be read on that very tick, the judging happens in the tick, after the
+  answer was worked out: the answer and the "switched to" line then name the template from before it, and the rule's line
+  that follows says what the day runs.
+- **Guarded by:** `tests/test_rejudge.py::test_a_day_planned_by_hand_is_never_touched`,
+  `::test_a_day_with_its_own_chapters_is_never_touched`,
+  `::test_a_day_put_back_to_automatic_is_judged_on_what_was_read_meanwhile`,
+  `::test_a_person_s_change_on_the_tick_that_replaces_keeps_what_they_asked_for`.
+
+### Two storylines on one calendar
+- **Rule now:** each storyline's engine keeps its own decisions, reads the calendars itself and judges again until its own
+  "decide by": one booking can change one storyline's day and not another's, or change them a few minutes apart.
+- **Guarded by:** `tests/test_rejudge.py::test_two_storylines_on_one_calendar_each_keep_their_own_decide_by`.
+
+### A restart between the decision and the change, and the same answers read again
+- **Rule now:** `ahead` and `set` are stored with the decision. The answers a decision was last judged on are remembered in
+  memory (the cache's stamp): a tick that reads nothing judges nothing, and answers read again unchanged change, save and say
+  nothing. After a restart the first read judges once more; a change is made once.
+- **Guarded by:** `tests/test_rejudge.py::test_a_restart_between_the_decision_and_the_change`,
+  `::test_the_same_answers_read_again_change_nothing`.
+
+### Before the building is placed, and while Home Assistant is away
+- **Rule now:** nothing is decided, judged again or replaced before Home Assistant has said where the building is, nor while
+  it is not connected. A read made just before it went away is judged once it is back. Changed: a first decision is no
+  longer made on the first tick after a start that runs before Home Assistant answers; it is made on the first connected
+  tick, seconds later.
+- **Guarded by:** `tests/test_rejudge.py::test_nothing_is_decided_or_judged_again_before_the_building_is_placed`,
+  `::test_while_home_assistant_is_away_a_decision_stays`.
+
+### A rule changed before "decide by", and a site with no calendar
+- **Scenario:** the rules are edited (a rule paused, changed, one added above) after a decision on calendars and dates.
+- **Rule now:** the next read of the calendars judges the day with the rules as they are then, until "decide by" (before,
+  a decision survived any edit). A site with no calendar set up never reads one: its decisions stay as made.
+- **Guarded by:** `tests/test_rejudge.py::test_a_rule_changed_before_decide_by_counts_at_the_next_read`,
+  `::test_a_site_with_no_calendar_is_never_judged_again`.
+
+### A site with rules on dates and sensors only
+- **Rule now:** the same decisions, reasons, times, conflicts, extras, Activity and posted entities as before (a date rule
+  judged again keeps winning; a decision below a sensor rule is settled).
+- **Guarded by:** `tests/test_rejudge.py::test_a_site_with_rules_on_dates_and_sensors_decides_as_before` (recorded at the
+  commit before the change and run there too).
+
 ## Known and accepted
 
 - A parentless, userless call on a light Cadence is fading, from something that is neither an automation nor a
