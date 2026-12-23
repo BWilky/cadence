@@ -187,7 +187,8 @@ export function DayColumn(props: {
     e.preventDefault();
     e.stopPropagation();
     const rect = (hostRef.current ?? e.currentTarget).getBoundingClientRect();
-    const minute = snapMinute(((e.clientY - rect.top) / rect.height) * total, limit - SNAP_MINUTES);
+    // Anywhere the column is drawn, including below a Midnight rule shown only to keep the week aligned.
+    const minute = snapMinute(((e.clientY - rect.top) / rect.height) * total, total - SNAP_MINUTES);
     props.onContext({ minute, chapter, x: e.clientX, y: e.clientY });
   };
 

@@ -31,7 +31,9 @@ export function mayAfterMidnight(s: ChapterStart): boolean {
  * server for a mark it refuses. A start that is not marked is returned as it is. */
 export function settled(s: ChapterStart): ChapterStart {
   // A clock time being typed in (empty for the moment) keeps its mark until there is a time to judge.
+  // The same for a waiting start's earliest or latest while one of them is empty.
   if (s.kind === "clock" && !s.time) return s;
+  if ((s.kind === "motion" || s.kind === "asleep" || s.kind === "sensor") && (!s.earliest || !s.latest)) return s;
   return s.after_midnight && !mayAfterMidnight(s) ? { ...s, after_midnight: false } : s;
 }
 
@@ -154,7 +156,7 @@ export function StartEditor(props: StartProps | EndProps) {
           <span>if the {WAITS[value.kind]} triggers.</span>
         </div>
       ) : null}
-      {!isEnd && mayAfterMidnight(value) ? (
+      {!isEnd && (mayAfterMidnight(value) || (!!value.after_midnight && settled(value) === value)) ? ( // while a field is being typed in, the mark stays on show
         <Toggle
           checked={!!value.after_midnight}
           onChange={(v) => set({ after_midnight: v })}

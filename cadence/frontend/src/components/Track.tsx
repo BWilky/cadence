@@ -53,8 +53,10 @@ export function reachOf(c: ResolvedChapter, date: string, s: number, next: numbe
   const latest = Math.min(next, stop);
   if (earliest === undefined) return { bottom: latest, tail: null, end: null, endsFirst: latest < next, waits: true, stop };
   const m = earliest ? /^(\d{1,2}):(\d{2})/.exec(earliest) : null;
-  const own = (m ? Number(m[1]) * 60 + Number(m[2]) : 0) + (s >= 1440 ? 1440 : 0); // the chapter's own earliest, on its own date
-  const from = c.end_earliest ? Math.max(on(c.end_earliest), s) : !m ? s : Math.max(own, s);
+  // With the row's `end_earliest` that is the answer. Without it (the end has no hard latest) the chapter's own earliest is read
+  // as it always was: a time at or before the start's nominal time is the next morning, so past this day.
+  const at = (m ? Number(m[1]) * 60 + Number(m[2]) : 0) + (s >= 1440 ? 1440 : 0);
+  const from = c.end_earliest ? Math.max(on(c.end_earliest), s) : !m ? s : at <= on(c.nominal) ? total : Math.max(at, s);
   if (from >= next) return { bottom: next, tail: null, end: null, endsFirst: false, waits: true, stop };
   return { bottom: from, tail: latest > from ? { from, to: latest } : null, end: null, endsFirst: true, waits: true, stop };
 }
