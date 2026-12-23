@@ -3,9 +3,12 @@
 A decision made from calendars and dates alone (`TemplateDecision.ahead`) is judged again each time the calendars are read,
 until the storyline's "decide by" time that day; when another rule wins, or none, it is replaced: what the old rule set
 beside the template is taken back, the new rule's is applied, Activity says so in one line, and on the day itself the
-template changes the way a template changed by hand does, from the next chapter. While a rule above the one that would win
+template changes the way a template changed by hand does: from the new template's next chapter today, or at once when it
+has none still to start today. While a rule above the one that would win
 cannot tell, no decision is made and one already made stays. A decision that read a sensor, a day planned by hand, and
-anything after "decide by" are left as they are. A site with rules on dates and sensors only decides exactly as before."""
+anything after "decide by" are left as they are. Rules, named conditions or calendars saved changed before "decide by"
+judge the day again too, on any site. A site with rules on dates and sensors only decides exactly as before. A day's
+decision is the server's: a Planner page saving the day keeps it."""
 
 from __future__ import annotations
 
@@ -150,7 +153,8 @@ async def test_a_booking_added_before_decide_by_replaces_the_decision_from_the_n
     await _tick(eng, DAY, 10, 0)
     assert _decision(eng) == ["booked", "standard_day", True, {"occupied": True, "note": "Group in"}]
     assert _extras(eng) == [True, "default", "Group in"]
-    assert _said(eng)[1:] == ["2026-09-22: now 'Standard day' (Booked), was 'Vacant' (Weekdays): calendar: Group visit"]
+    assert _said(eng)[1:] == ["2026-09-22: now 'Standard day' (Booked), was 'Vacant' (Weekdays): calendar: Group visit, from the next chapter"]
+    assert eng.plan(DAY).decision.at == _at(DAY, 10, 0).isoformat()  # a replacement is a decision of its own
     assert _sent(fake_ha, n) == []  # from the next chapter: nothing now
     assert eng.hold.active
     st = eng.last_status
@@ -199,7 +203,7 @@ async def test_an_event_removed_before_decide_by_puts_the_day_back_on_the_defaul
     n = len(fake_ha.calls)
     await _tick(eng, DAY, 9, 0)
     assert eng.plan(DAY) is None  # nothing left on the day: the plan goes
-    assert _said(eng)[1:] == ["2026-09-22: now 'Standard day' (the default), was 'Vacant' (Let out): no matching event"]
+    assert _said(eng)[1:] == ["2026-09-22: now 'Standard day' (the default), was 'Vacant' (Let out): no matching event, from the next chapter"]
     assert _sent(fake_ha, n) == []
     assert eng.last_status.template_kind == "default" and eng.applied["deferred"]
     assert _template_posted(fake_ha) == ["Standard day", "default", "default"]
@@ -274,7 +278,7 @@ async def test_a_named_condition_that_cannot_be_told_holds_the_day(eng, fake_ha)
     fake_ha.unanswered_calendars.discard(NORTH)
     await _tick(eng, DAY, 9, 1)
     assert _decision(eng) == ["every_day", "vacant", True, {}]
-    assert _said(eng)[1:] == ["2026-09-22: now 'Vacant' (Every day), was 'Standard day' (Group): every day"]
+    assert _said(eng)[1:] == ["2026-09-22: now 'Vacant' (Every day), was 'Standard day' (Group): every day, at once"]
 
 
 async def test_a_sensor_waiting_above_does_not_hold_the_day(eng, fake_ha):
@@ -332,7 +336,9 @@ async def test_a_named_condition_of_calendars_and_dates_is_judged_again(eng, fak
     _stale(eng)
     await _tick(eng, DAY, 10, 0)
     assert _decision(eng)[:3] == ["group", "standard_day", True]
-    assert _said(eng)[1:] == ["2026-09-22: now 'Standard day' (Group), was 'Vacant' (Weekdays): calendar: Youth group; Tuesday"]
+    assert _said(eng)[1:] == [
+        "2026-09-22: now 'Standard day' (Group), was 'Vacant' (Weekdays): calendar: Youth group; Tuesday, from the next chapter"
+    ]
 
 
 # ---------------------------------------------------------------------------------------------------- what the rule set
@@ -427,7 +433,9 @@ async def test_two_storylines_on_one_calendar_each_keep_their_own_decide_by(eng,
         await _tick(e, DAY, 11, 0)
     assert _decision(eng)[:2] == ["weekdays", "vacant"] and len(_said(eng)) == 1
     assert _decision(ext)[:3] == ["x_booked", "x_group", True]
-    assert _said(ext)[1:] == ["2026-09-22: now 'Exterior group' (Booked outside), was 'Exterior day' (Every day outside): calendar: Group visit"]
+    assert _said(ext)[1:] == [
+        "2026-09-22: now 'Exterior group' (Booked outside), was 'Exterior day' (Every day outside): calendar: Group visit, at once"
+    ]
 
 
 def _x_chapter() -> Chapter:
@@ -464,7 +472,7 @@ async def test_the_same_answers_read_again_change_nothing(eng, fake_ha, monkeypa
     monkeypatch.setattr(eng.store, "put", lambda kind, key, body: (puts.append(kind), put(kind, key, body))[1])
     judged: list = []
     judge = eng._judge_rules
-    monkeypatch.setattr(eng, "_judge_rules", lambda d, s, *, live: (judged.append((d, live)), judge(d, s, live=live))[1])
+    monkeypatch.setattr(eng, "_judge_rules", lambda d, s, *, live, **kw: (judged.append((d, live)), judge(d, s, live=live, **kw))[1])
     n = len(fake_ha.calls)
     await _tick(eng, DAY, 0, 7)  # the cache is fresh: nothing read, nothing judged again
     assert (DAY, True) not in judged
@@ -781,21 +789,87 @@ async def test_a_site_with_rules_on_dates_and_sensors_decides_as_before(eng, fak
     assert json.loads(json.dumps(got)) == AS_BEFORE
 
 
-async def test_a_site_with_no_calendar_is_never_judged_again(eng, fake_ha):
-    """With no calendar set up nothing is ever read: a decision on dates alone stays, even when the Planner asks for the day
-    and the rules have been changed since."""
-    _site(eng, BOOKED, WEEKDAYS)
+def _no_calendar(eng, *rules: TemplateRule, decide_by: str = "12:00") -> None:
+    _site(eng, *rules, decide_by=decide_by)
     s = eng.settings()
     s.calendars = []
     eng.save_settings(s)
+
+
+TUESDAYS = TemplateRule(id="tuesdays", name="Tuesdays open", template_id="standard_day", conditions=[_weekdays(1)], note="Open")
+
+
+async def test_on_a_site_with_no_calendar_a_rule_edited_before_decide_by_is_judged_again(eng, fake_ha):
+    """Rules on dates only, no calendar: decided "Weekdays" at 00:05; at 10:30 a rule is added above it. The next tick
+    judges the day again and replaces the decision through the same path, from the next chapter, with one Activity line."""
+    _no_calendar(eng, WEEKDAYS)
     await _tick(eng, DAY, 0, 5)
-    assert _decision(eng)[:3] == ["weekdays", "vacant", True]
+    await _tick(eng, DAY, 10, 29)
     s = eng.settings()
-    s.rules = [EVERY_DAY]
+    s.rules = [TUESDAYS, WEEKDAYS]
+    _freeze(eng, _at(DAY, 10, 30))
     eng.save_settings(s)
-    await eng.day_views(DAY, DAY)
-    await _tick(eng, DAY, 10, 0)
+    n = len(fake_ha.calls)
+    await _tick(eng, DAY, 10, 30)
+    assert _decision(eng) == ["tuesdays", "standard_day", True, {"note": "Open"}]
+    assert _extras(eng) == [None, "default", "Open"]
+    assert _said(eng)[1:] == ["2026-09-22: now 'Standard day' (Tuesdays open), was 'Vacant' (Weekdays): Tuesday, from the next chapter"]
+    assert _sent(fake_ha, n) == [] and eng.applied["deferred"]
+    await _tick(eng, DAY, 10, 31)
+    await _tick(eng, DAY, 11, 0)
+    assert len(_said(eng)) == 2  # judged once for the save, not on every tick
+
+
+async def test_on_a_site_with_no_calendar_a_rule_edited_after_decide_by_changes_nothing(eng, fake_ha):
+    _no_calendar(eng, WEEKDAYS)
+    await _tick(eng, DAY, 0, 5)
+    s = eng.settings()
+    s.rules = [TUESDAYS, WEEKDAYS]
+    eng.save_settings(s)
+    await _tick(eng, DAY, 13, 0)
     assert _decision(eng)[:2] == ["weekdays", "vacant"] and len(_said(eng)) == 1
+
+
+async def test_an_edit_that_leaves_the_same_rule_winning_saves_and_says_nothing(eng, fake_ha, monkeypatch):
+    _no_calendar(eng, WEEKDAYS, EVERY_DAY)
+    await _tick(eng, DAY, 0, 5)
+    s = eng.settings()
+    s.rules = [WEEKDAYS, EVERY_DAY.model_copy(update={"note": "Every day"}), TUESDAYS]
+    eng.save_settings(s)
+    puts: list = []
+    put = eng.store.put
+    monkeypatch.setattr(eng.store, "put", lambda kind, key, body: (puts.append(kind), put(kind, key, body))[1])
+    took: list = []
+    take = eng._take
+    monkeypatch.setattr(eng, "_take", lambda d, s: (took.append(d), take(d, s))[1])
+    await _tick(eng, DAY, 10, 0)
+    assert took == [DAY]  # judged again
+    assert KIND_PLAN not in puts and len(_said(eng)) == 1 and _decision(eng)[:2] == ["weekdays", "vacant"]
+
+
+async def test_a_storyline_s_rules_saved_judge_only_that_storyline_again(eng, fake_ha, store, tmp_path, monkeypatch):
+    from .test_storylines import _storyline
+
+    _no_calendar(eng, WEEKDAYS)
+    ext = _storyline(store, fake_ha, tmp_path)
+    ext.store.put(KIND_TEMPLATE, "x_group", Template(id="x_group", name="Exterior group", chapters=[_x_chapter()]).model_dump())
+    s = ext.settings()
+    s.rules = [TemplateRule(id="x_every", name="Every day outside", template_id="x_day")]
+    ext.save_settings(s)
+    for e in (eng, ext):
+        await _tick(e, DAY, 0, 5)
+    assert _decision(eng)[:2] == ["weekdays", "vacant"] and _decision(ext)[:2] == ["x_every", "x_day"]
+    s = ext.settings()
+    s.rules = [TemplateRule(id="x_tue", name="Tuesdays outside", template_id="x_group", conditions=[_weekdays(1)]), *s.rules]
+    ext.save_settings(s)
+    took: list = []
+    take = eng._take
+    monkeypatch.setattr(eng, "_take", lambda d, s: (took.append(d), take(d, s))[1])
+    for e in (eng, ext):
+        await _tick(e, DAY, 10, 0)
+    assert took == [] and len(_said(eng)) == 1
+    assert _decision(ext)[:2] == ["x_tue", "x_group"]
+    assert _said(ext)[1:] == ["2026-09-22: now 'Exterior group' (Tuesdays outside), was 'Exterior day' (Every day outside): Tuesday, at once"]
 
 
 async def test_a_rule_changed_before_decide_by_counts_at_the_next_read(eng, fake_ha):
@@ -881,7 +955,7 @@ async def test_a_day_put_back_to_automatic_is_judged_on_what_was_read_meanwhile(
     assert _decision(eng)[:2] == ["booked", "standard_day"]
     assert eng.applied["chapter_id"] == "daytime_am" and not eng.applied.get("deferred")
     plan_lines = [e["entry"]["message"] for e in eng.events if e.get("type") == "log" and e["entry"]["kind"] == "plan"]
-    assert _said(eng)[1:] == ["2026-09-22: now 'Standard day' (Booked), was 'Vacant' (Weekdays): calendar: Group visit"]
+    assert _said(eng)[1:] == ["2026-09-22: now 'Standard day' (Booked), was 'Vacant' (Weekdays): calendar: Group visit, at once"]
     assert plan_lines[-1] == "2026-09-22 switched to 'Standard day' from the app"
 
 
@@ -988,3 +1062,128 @@ async def test_a_page_from_before_this_release_saves_as_before(eng, fake_ha):
     assert c.put(f"/api/plans/{DAY.isoformat()}", json=page).status_code == 200
     assert _decision(eng) == ["weekdays", "vacant", True, {"occupied": False, "note": "Quiet day"}]
     assert _extras(eng) == [None, "default", "Quiet day\nBring the keys"]
+
+
+# ---------------------------------------------------------------------------------------------------- nothing left to start today
+
+
+async def test_a_replacement_with_nothing_left_to_start_today_comes_in_at_once(eng, fake_ha):
+    """The reviewer's probe: "Booked" (Standard day) took the day; the booking is cancelled at 10:00 and "Weekdays" now
+    wins: Vacant, whose one chapter began at 00:00. Nothing of it is still to start today, so it comes in at once, as a
+    template changed by hand "now" does (a hold is released), not at 00:05 the next day."""
+    _site(eng, BOOKED, WEEKDAYS)
+    _booking(fake_ha, DAY, "Group visit")
+    await _tick(eng, DAY, 0, 5)
+    await _tick(eng, DAY, 9, 0)
+    assert eng.applied["chapter_id"] == "daytime_am"
+    eng._begin_hold("The lights were changed by hand")
+    _cancel(fake_ha, "Group visit")
+    _stale(eng)
+    n = len(fake_ha.calls)
+    await _tick(eng, DAY, 10, 0)
+    assert _decision(eng) == ["weekdays", "vacant", True, {"occupied": False, "note": "Quiet day"}]
+    assert _said(eng)[1:] == ["2026-09-22: now 'Vacant' (Weekdays), was 'Standard day' (Booked): Tuesday, at once"]
+    assert eng.applied["chapter_id"] == "security" and not eng.applied.get("deferred")
+    assert _sent(fake_ha, n) != []  # Vacant's look, sent now
+    assert not eng.hold.active  # released by the template change, as "now" always does
+    assert [e for e in eng.journal.events if e["type"] == "template"][-1]["when"] == "now"
+    assert eng.last_status.template_id == "vacant"
+
+
+async def test_a_removal_to_a_default_with_nothing_left_to_start_today_comes_in_at_once(eng, fake_ha):
+    let_out = TemplateRule(id="let", name="Let out", template_id="standard_day", conditions=[_cal("let")])
+    _site(eng, let_out, default="vacant")
+    _booking(fake_ha, DAY, "Hall let to a choir")
+    await _tick(eng, DAY, 0, 5)
+    await _tick(eng, DAY, 9, 0)
+    _cancel(fake_ha, "Hall let to a choir")
+    _stale(eng)
+    await _tick(eng, DAY, 10, 0)
+    assert eng.plan(DAY) is None
+    assert _said(eng)[1:] == ["2026-09-22: now 'Vacant' (the default), was 'Standard day' (Let out): no matching event, at once"]
+    assert eng.applied["chapter_id"] == "security" and not eng.applied.get("deferred")
+
+
+async def test_a_chapter_waiting_for_its_condition_is_still_to_start(eng, fake_ha):
+    """At 22:00 Standard day's last chapter (on the building's sleep, from 21:00) has not started: it is still to come, so
+    a replacement by Standard day comes in from it, not at once."""
+    _site(eng, BOOKED, WEEKDAYS, decide_by="23:00")
+    eng.ha.set("input_boolean.asleep", "off", 3600)
+    s = eng.settings()
+    s.asleep_entity = "input_boolean.asleep"
+    eng.save_settings(s)
+    await _tick(eng, DAY, 0, 5)
+    await _tick(eng, DAY, 21, 50)
+    _booking(fake_ha, DAY, "Late group")
+    _stale(eng)
+    await _tick(eng, DAY, 22, 0)
+    assert _decision(eng)[:2] == ["booked", "standard_day"]
+    assert _said(eng)[1:] == ["2026-09-22: now 'Standard day' (Booked), was 'Vacant' (Weekdays): calendar: Late group, from the next chapter"]
+    assert eng.applied["deferred"]
+
+
+# ---------------------------------------------------------------------------------------------------- a first decision during an outage
+
+
+async def test_a_date_rule_takes_the_day_while_home_assistant_is_away(eng, fake_ha):
+    """The reviewer's probe: the building is placed, Home Assistant goes away before midnight; a rule on dates alone takes
+    the day at 00:00, as before."""
+    _no_calendar(eng, WEEKDAYS)
+    await _tick(eng, DAY - timedelta(days=1), 22, 0)
+    fake_ha.connected.clear()
+    eng._on_connection(False)
+    await _tick(eng, DAY, 0, 0)
+    assert _decision(eng) == ["weekdays", "vacant", True, {"occupied": False, "note": "Quiet day"}]
+
+
+async def test_a_calendar_rule_above_holds_the_day_while_home_assistant_is_away(eng, fake_ha):
+    """The same with a calendar rule above it: the calendars cannot tell while Home Assistant is away (what was read before
+    may no longer be so), so the day waits; once connected, the calendars are read and the day decided."""
+    _site(eng, BOOKED, WEEKDAYS)
+    await _tick(eng, DAY - timedelta(days=1), 23, 55)  # today read, no booking
+    assert eng._cached_events(DAY) is not None
+    fake_ha.connected.clear()
+    eng._on_connection(False)
+    await _tick(eng, DAY, 0, 0)
+    assert eng.plan(DAY) is None and _said(eng) == []
+    fake_ha.connected.set()
+    eng._on_connection(True)
+    await _tick(eng, DAY, 0, 1)
+    assert _decision(eng)[:2] == ["weekdays", "vacant"]
+
+
+async def test_after_a_restart_the_day_is_decided_once_the_place_is_known(store, fake_ha, tmp_path):
+    """A first start with nothing saved: no place, nothing decided until Home Assistant first answers. A restart with the
+    place saved: decided at once, before Home Assistant answers."""
+    load_seed(store, "starter")
+    fake_ha.config["time_zone"] = "Etc/GMT+7"
+    fake_ha.connected.clear()
+    first = make_engine(store, fake_ha, tmp_path, connect=False)
+    _no_calendar(first, WEEKDAYS)
+    await _tick(first, DAY, 0, 0)
+    assert first._place is None and first.plan(DAY) is None
+    fake_ha.connected.set()
+    first._on_connection(True)  # the place is known and saved
+    store.delete(KIND_PLAN, DAY.isoformat())
+    fake_ha.connected.clear()
+    again = make_engine(store, fake_ha, tmp_path, connect=False)
+    assert again._place is not None
+    await _tick(again, DAY, 0, 1)
+    assert _decision(again)[:2] == ["weekdays", "vacant"]
+
+
+# ---------------------------------------------------------------------------------------------------- boundaries
+
+
+async def test_a_rule_below_the_winner_that_cannot_tell_does_not_hold_the_day(eng, fake_ha):
+    _site(eng, WEEKDAYS, BOOKED)
+    fake_ha.unanswered_calendars.add(NORTH)
+    await _tick(eng, DAY, 0, 5)
+    assert _decision(eng)[:3] == ["weekdays", "vacant", True]
+
+
+async def test_a_disabled_sensor_rule_above_does_not_settle_the_decision(eng, fake_ha):
+    _site(eng, GUESTS.model_copy(update={"enabled": False}), BOOKED, WEEKDAYS)
+    _booking(fake_ha, DAY, "Group visit")
+    await _tick(eng, DAY, 0, 5)
+    assert _decision(eng)[:3] == ["booked", "standard_day", True]

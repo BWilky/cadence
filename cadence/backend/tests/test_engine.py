@@ -549,7 +549,8 @@ async def test_sensor_rule_ignored_after_scan_cutoff(engine, fake_ha):
 
 async def test_calendar_rule_follows_the_calendar_until_decide_by(engine, fake_ha):
     """A decision made from the calendar is judged again whenever the calendar is read, until the "decide by" time
-    (12:00): the event deleted at 09:00 takes the day back to the default, from the next chapter."""
+    (12:00): the event deleted at 09:00 takes the day back to the default; its one chapter began at 00:00, so with nothing
+    left to start today it comes in at once."""
     _rules_setup(engine, fake_ha)
     _events(engine, "2026-09-22", "Arrow Camp week")
     _freeze(engine, datetime(2026, 9, 22, 0, 5, tzinfo=TZ))
@@ -567,7 +568,7 @@ async def test_calendar_rule_follows_the_calendar_until_decide_by(engine, fake_h
     await engine.tick()
     assert engine.plan(datetime(2026, 9, 22).date()) is None  # the decision gone, and what Camp set (occupied, its note)
     assert engine.last_status.template_id == "vacant" and engine.last_status.template_kind == "default"
-    assert engine.applied["deferred"]  # as a template changed by hand: from the next chapter
+    assert engine.applied["chapter_id"] == "security" and not engine.applied.get("deferred")  # as a template changed by hand "now"
 
 
 async def test_calendar_rule_survives_event_removal_after_decide_by(engine, fake_ha):

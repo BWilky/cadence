@@ -32,6 +32,7 @@ cadence = ["static/**/*", "seed_data/*.json"]
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["tests"]
+faulthandler_timeout = 300
 
 [tool.ruff]
 line-length = 150
