@@ -16,9 +16,10 @@ row in the recorder, and the engine ticks every few seconds.
 Each timeline row carries `music`: what the chapter starts and how the zones fade, cut down to
 what a phone can show. Today's events, a fade under way and tomorrow's chapters are published too,
 for the card's activity timeline. The recorder stores no attributes at all once they pass 16 kB, so
-when a day gets close things go in an order (see _TRIMS): when a start by light may begin (`light_from`) first, then music details, then older events,
-tomorrow, the music itself and the rest of the events, then the rows' ends and the default, and last the chapters that start
-after midnight. Today's chapters are never trimmed.
+when a day gets close things go in an order (see _TRIMS): when a start by light may begin (`light_from`)
+first, then music details, then older events, tomorrow, the music itself and the rest of the events, then
+the rows' ends and the default, and last the chapters that start after midnight. Today's chapters are
+never trimmed.
 
 The default beneath the day (`beneath` on the status, `beneath: true` on the chapter while it runs) and a row's end
 (`end`, `end_pending`) are posted only when there is one: a day with no default and no ends posts exactly what it did

@@ -507,6 +507,23 @@ def test_the_three_hours_are_elapsed_time_across_a_clock_change():
     assert opens.isoformat() == "2026-03-08T01:30:00-05:00"
 
 
+def test_not_before_is_compared_in_elapsed_time_inside_a_clock_change_hour():
+    """When the clocks go back, 01:00 to 02:00 comes twice. "Not before" is compared with the three-hour mark and the sun time as
+    moments, not as wall-clock readings: 01:45 (the first one, summer time) is before a sun time at 01:30 (the second one,
+    winter time), and before a mark at 01:30 (the second)."""
+    ny = ZoneInfo("America/New_York")
+    day = date(2026, 11, 1)  # clocks go back at 02:00 summer time, to 01:00
+    start = ChapterStart(kind="sun", sun_event="sunrise", light_lux=40, light_not_before="01:45")
+    sun_at = datetime(2026, 11, 1, 6, 30, tzinfo=UTC).astimezone(ny)  # 01:30, the second one
+    assert sun_at.fold == 1
+    opens, closes = light_window(start, day, sun_at, ny)  # by the wall clock 01:45 is after 01:30: no stretch at all
+    assert closes == sun_at and opens.isoformat() == "2026-11-01T01:45:00-04:00"
+    sun_at = datetime(2026, 11, 1, 9, 30, tzinfo=UTC).astimezone(ny)  # 04:30: the three-hour mark is 01:30, the second one
+    opens, closes = light_window(start, day, sun_at, ny)  # by the wall clock 01:45 is after the mark: a stretch 3 h 45 min long
+    assert (sun_at.astimezone(UTC) - opens.astimezone(UTC)).total_seconds() == 3 * 3600
+    assert opens.isoformat() == "2026-11-01T01:30:00-05:00"
+
+
 def test_not_before_narrows_it_and_can_close_it():
     sun_at = _on(WINTER, 16, 48)
     assert light_window(_dusk(light_not_before="15:00"), WINTER, sun_at, TZ) == (_on(WINTER, 15, 0), sun_at)

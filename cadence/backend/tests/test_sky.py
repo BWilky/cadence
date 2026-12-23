@@ -461,6 +461,15 @@ def test_fresh_has_no_allowance_for_a_low_sun():
     assert k.update(t(6), 500, None, 40, None).fresh is False  # a reading with no age is not known to be fresh
 
 
+def test_a_reading_live_only_by_the_low_sun_can_be_steady_and_not_fresh():
+    """The pair a start by light relies on: readings live only because the sun is low (hours old, past the stale time) are
+    steady after a whole smoothing time of them, yet not fresh, so a start by light does not trust them."""
+    k = mk()  # smoothing 15 minutes, stale after 30
+    k.update(t(0), 0, 3 * 3600, -5, None)
+    r = k.update(t(15), 0, 3 * 3600 + 15 * 60, -5, None)
+    assert (r.sensor, r.steady, r.fresh) == ("live", True, False)
+
+
 def test_fresh_is_a_report_within_the_smoothing_time():
     """A start by light trusts only a sensor that reported within the time it smooths over: the smoothing time, the stale time
     when smoothing is off, and never longer than the stale time. Nothing else the tracker decides changes."""

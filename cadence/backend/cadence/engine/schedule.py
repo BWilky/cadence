@@ -127,11 +127,14 @@ def light_window(start: ChapterStart, day: date, sun_at: datetime, tz: ZoneInfo)
         try:
             floor = at(sun_at.astimezone(tz).date(), start.light_not_before, tz)
         except ValueError:
+            # Ignored on purpose: a save refuses a "not before" that is not a time, so one can only come from a document saved
+            # before that check, and this runs on every tick.
             floor = None
         if floor is not None:
-            if floor >= sun_at:
+            # Compared as moments (in UTC), not by the wall clock: they differ inside an hour the clocks go back over.
+            if floor.astimezone(UTC) >= sun_at.astimezone(UTC):
                 return None
-            opens = max(opens, floor)
+            opens = max(opens, floor, key=lambda t: t.astimezone(UTC))
     return opens, sun_at
 
 
