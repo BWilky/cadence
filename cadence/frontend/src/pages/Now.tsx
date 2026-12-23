@@ -59,6 +59,21 @@ export function Now({ live }: { live: Live }) {
     const r = st.timeline.find((x) => x.chapter_id === id);
     return !!r && lightFrom(r, st.date, minutesOfDay(r.start ?? r.nominal), minutesOfDay(st.now)) !== null;
   };
+  // The next chapter, read as above when it is today's row at that time; else among the rows after midnight and tomorrow's,
+  // by its id and time: a start by light not yet started whose sun time is still to come. (Last night's rows, next while the
+  // night runs, are on no list the status carries: their time reads as it is.)
+  const nextSooner = (id: string, at: string) => {
+    const when = Date.parse(at);
+    const today = st.timeline.find((x) => x.chapter_id === id);
+    if (today && Date.parse(today.start ?? today.nominal) === when) return mayBeSooner(id);
+    const later = [
+      ...(st.after_midnight ?? []).map((x) => ({ id: x.chapter_id, at: x.start ?? x.nominal, light_from: x.light_from, by: x.by })),
+      ...(st.tomorrow?.chapters ?? []).map((x) => ({ id: x.id, at: x.nominal, light_from: x.light_from, by: null })),
+    ].find((x) => x.id === id && Date.parse(x.at) === when);
+    return !!later?.light_from && later.by !== "light" && Date.parse(later.light_from) < when && Date.parse(st.now) < when;
+  };
+  // The running chapter's row, when it started by light: its start reads "· by light".
+  const byLight = !!st.chapter && st.timeline.some((x) => x.chapter_id === st.chapter?.id && x.start === st.chapter?.start && x.by === "light");
   // The latest change by hand, from today, that did not start a hold. While a hold is in force only the hold card shows:
   // an earlier change's line (put back, say) would read as what is happening now.
   const hc = st.hand_change;
@@ -140,7 +155,7 @@ export function Now({ live }: { live: Live }) {
             ) : null}
             {st.chapter?.note ? <p className="help">{st.chapter.note}</p> : null}
             <div className="rows">
-              <Row compact icon={mdiClockOutline} title="Started" right={<span className="row-val">{fmtTime(st.chapter?.start)}</span>} />
+              <Row compact icon={mdiClockOutline} title="Started" right={<span className="row-val">{fmtTime(st.chapter?.start)}{byLight ? " · by light" : ""}</span>} />
               <Row
                 compact
                 icon={mdiSkipNext}
@@ -161,7 +176,7 @@ export function Now({ live }: { live: Live }) {
                       ? st.next_chapter.pending_condition
                         ? `waiting for ${st.next_chapter.kind}`
                         : st.next_chapter.at
-                          ? orSooner(fmtTime(st.next_chapter.at), mayBeSooner(st.next_chapter.id))
+                          ? orSooner(fmtTime(st.next_chapter.at), nextSooner(st.next_chapter.id, st.next_chapter.at))
                           : "when this one ends"
                       : "—"}
                   </span>
@@ -219,7 +234,7 @@ export function Now({ live }: { live: Live }) {
                 <div className="row">
                   <span className="row-text">
                     <span className="row-title">
-                      {pick.name} <span className="muted tnum" style={{ fontWeight: 400, fontSize: 13 }}>{pick.start ? orSooner(fmtTime(pick.start), lightFrom(pick, st.date, minutesOfDay(pick.start), minutesOfDay(st.now)) !== null) : "waiting"}</span>
+                      {pick.name} <span className="muted tnum" style={{ fontWeight: 400, fontSize: 13 }}>{pick.start ? orSooner(fmtTime(pick.start), lightFrom(pick, st.date, minutesOfDay(pick.start), minutesOfDay(st.now)) !== null) + (pick.by === "light" ? " · by light" : "") : "waiting"}</span>
                     </span>
                     {pick.note ? <span className="row-sub">{pick.note}</span> : null}
                   </span>

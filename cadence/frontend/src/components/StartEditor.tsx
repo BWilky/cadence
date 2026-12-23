@@ -1,6 +1,6 @@
 import { mdiClose, mdiPlus } from "@mdi/js";
 import { useEffect, useRef, useState } from "react";
-import { SNAP_MINUTES, api, hhmm, snapHHMM } from "../api";
+import { SNAP_MINUTES, api, fmtTime, hhmm, snapHHMM } from "../api";
 import type { ChapterStart, ResolvedChapter, StartKind, TimeWindow } from "../types";
 import { SensorRef } from "./SensorRef";
 import { Btn, IconBtn, NumberInput, Toggle } from "./ui";
@@ -78,9 +78,10 @@ const rises = (s: ChapterStart) => s.sun_event === "sunrise" || s.sun_event === 
  * off, only the level is cleared: the time stays in the draft, as typed. The light sensor is read when this opens and
  * again when the switch is turned on, not on a timer; a request that fails shows nothing. `row` is the server's drawing of
  * this chapter from the draft, when it has one that is current: a "not before" time that leaves no window shows there as
- * a row with no `light_from`.
+ * a row with no `light_from`. That drawing is of one day (`onDay`: the day being planned; else today), so the warning says
+ * which, with that day's sun time.
  */
-function LightStart({ value, set, row }: { value: ChapterStart; set: (patch: Partial<ChapterStart>) => void; row?: ResolvedChapter | null }) {
+function LightStart({ value, set, row, onDay }: { value: ChapterStart; set: (patch: Partial<ChapterStart>) => void; row?: ResolvedChapter | null; onDay?: boolean }) {
   const [on, setOn] = useState(value.light_lux != null);
   const [reading, setReading] = useState<SkyReading | null>(null);
   const asked = useRef(0);
@@ -120,7 +121,7 @@ function LightStart({ value, set, row }: { value: ChapterStart; set: (patch: Par
           else set({ ...keys, light_lux: null });
         }}
         label="Or sooner by light"
-        help="The chapter still starts at the sun time at the latest. It can start up to three hours sooner when the light sensor says so. With no light sensor, or one that has stopped reporting, it starts at the sun time."
+        help="The chapter still starts at the sun time at the latest. It can start up to three hours sooner when the light sensor says so. With no light sensor, or one that has been quiet for a while, it starts at the sun time."
       />
       {on ? (
         <>
@@ -129,7 +130,7 @@ function LightStart({ value, set, row }: { value: ChapterStart; set: (patch: Par
             <NumberInput value={value.light_lux} onChange={(v) => set({ ...keys, light_lux: v })} step={10} min={0} width={90} />
             <span>lux</span>
             {now ? <span className="help">{now}</span> : null}
-            {value.light_lux == null ? <span className="help">Give a light level, or switch this off.</span> : null}
+            {value.light_lux == null ? <span className="help">Give a light level. Without one this is saved as off.</span> : null}
           </div>
           <div className="inline-text">
             <span>not before</span>
@@ -138,7 +139,7 @@ function LightStart({ value, set, row }: { value: ChapterStart; set: (patch: Par
           {sensor}
           {closed ? (
             <p className="help" style={{ color: "var(--warn)" }}>
-              With this "not before" time it would never start by light.
+              With this "not before" time it would not start by light {onDay ? "on this day" : "today"} (the sun time is {fmtTime(row?.start ?? row?.nominal)}).
             </p>
           ) : null}
         </>
@@ -149,7 +150,7 @@ function LightStart({ value, set, row }: { value: ChapterStart; set: (patch: Par
 
 const WAITS = { motion: "motion", asleep: "asleep sensor", sensor: "sensor" } as const;
 
-type StartProps = { value: ChapterStart; onChange: (s: ChapterStart) => void; end?: undefined; row?: ResolvedChapter | null };
+type StartProps = { value: ChapterStart; onChange: (s: ChapterStart) => void; end?: undefined; row?: ResolvedChapter | null; onDay?: boolean };
 /** An end: the same choices with an end's words, and a first choice of none ("When the next chapter starts"). */
 type EndProps = { value: ChapterStart | null; onChange: (s: ChapterStart | null) => void; end: true };
 
@@ -245,7 +246,7 @@ export function StartEditor(props: StartProps | EndProps) {
           <span>if the {WAITS[value.kind]} triggers.</span>
         </div>
       ) : null}
-      {!isEnd && value.kind === "sun" ? <LightStart value={value} set={set} row={(props as StartProps).row} /> : null}
+      {!isEnd && value.kind === "sun" ? <LightStart value={value} set={set} row={(props as StartProps).row} onDay={(props as StartProps).onDay} /> : null}
       {!isEnd && (mayAfterMidnight(value) || (!!value.after_midnight && settled(value) === value)) ? ( // while a field is being typed in, the mark stays on show
         <Toggle
           checked={!!value.after_midnight}

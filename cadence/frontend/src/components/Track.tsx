@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useRef, useState } from "react";
-import { fmtTime, hhmm, minutesOfDay, snapMinute } from "../api";
+import { fmtTime, hhmm, minutesOfDay, snapMinute, todayISO } from "../api";
 import type { Beneath, CalendarEvent, CarryOver, MusicAction, ResolvedChapter, TimeWindow } from "../types";
 import { chapterVars } from "./ui";
 
@@ -23,10 +23,12 @@ export function minuteOn(iso: string, date: string, total = 1440): number {
 /**
  * When a start by light may begin, in minutes on the day `date` (as `minuteOn`), while it still may: the row carries
  * `light_from`, it has not started by light (`by`), and the sun time (`s`, where its block is drawn) has not come yet
- * (`nowMin`: the minute of the day now, null for a day that is not today). Else null, and `light_from` is not drawn.
+ * (`nowMin`: the minute of the day now, null for a day that is not today), and `date` is not a day already past (its
+ * start has come, by light or at the sun time). Else null, and `light_from` is not drawn.
  */
 export function lightFrom(c: ResolvedChapter, date: string, s: number, nowMin: number | null, total = 1440): number | null {
   if (!c.light_from || c.by === "light") return null;
+  if (date < todayISO()) return null;
   if (nowMin !== null && nowMin >= s) return null;
   const from = minuteOn(c.light_from, date, total);
   return from < s ? from : null;
@@ -413,8 +415,9 @@ export function Track(props: {
         const cls = ["block", c.chapter_id === props.currentId ? "current" : "", c.pending_condition ? "cond" : "", held ? "held" : "", past ? "dim" : "", c.source === "day" ? "dayonly" : "", c.hold ? "holder" : ""].join(" ");
         const fadeW = c.fade_minutes > 0 ? Math.min(100, (c.fade_minutes / Math.max(1, e - s)) * 100) : 0;
         const lf = lightFrom(c, props.date, s, nowMin);
-        const lightText = lf !== null ? ` or sooner (may start from ${hhmm(lf)} by light)` : c.by === "light" ? ` (started by light; the sun time was ${fmtTime(c.nominal)})` : "";
-        const startText = held ? `waiting — held by ${c.held_by}` : c.start ? hhmm(s) + lightText : c.start_entity ? `waiting for ${c.start_entity} (hard start ${hhmm(s)})` : "waiting (" + hhmm(s) + ")";
+        // (A start by light's times are cut to the minute, as the Next row and Activity write them; every other start's as before.)
+        const lightText = lf !== null ? ` or sooner (may start from ${hhmm(Math.floor(lf))} by light)` : c.by === "light" ? ` (started by light; the sun time was ${fmtTime(c.nominal)})` : "";
+        const startText = held ? `waiting — held by ${c.held_by}` : c.start ? (lf !== null ? fmtTime(c.start) : hhmm(s)) + lightText : c.start_entity ? `waiting for ${c.start_entity} (hard start ${hhmm(s)})` : "waiting (" + hhmm(s) + ")";
         const holdText = c.hold ? `\nHolds while ${c.hold.label ?? c.hold.entity_id} is ${c.hold.while_state}${c.hold.latest ? ` (until ${c.hold.latest})` : ""}` : "";
         const wait = c.end_pending ? waitingEndText(c, c.end_latest ? fmtTime(c.end_latest) : null) : "";
         const endText = c.end ? `\nEnds ${fmtTime(c.end)}` : wait ? "\nE" + wait.slice(1) : "";

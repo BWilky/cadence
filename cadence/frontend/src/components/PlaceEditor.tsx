@@ -93,7 +93,7 @@ export function PlaceEditor({ chapter: c, chapters, onChange, aside, where = "te
         </Field>
       ) : null}
       <Field label="Starts">
-        <StartEditor value={c.start} row={row} onChange={(s) => onChange({ start: s })} />
+        <StartEditor value={c.start} row={row} onDay={where === "day"} onChange={(s) => onChange({ start: s })} />
         {nightWarnings(c, places ?? [c], nextDay).map((w) => (
           <p key={w} className="help" style={{ color: "var(--warn)" }}>
             {w}
