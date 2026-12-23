@@ -9,6 +9,7 @@ them out when they are written (``chapters.py``): a reader sees whole chapters, 
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 from pydantic import ValidationError
@@ -147,6 +148,68 @@ class StorylineStore:
         if self.storyline == MAIN:
             return self.base.log(level, kind, message, detail)
         return self.base.log(level, kind, message, detail, storyline=self.storyline)
+
+
+# ----------------------------------------------------------------------------- the site's own documents
+
+KIND_BY_HAND = "by_hand"  # the named conditions switched by hand, one document for the site (id `main`)
+BY_HAND_KEPT_DAYS = 7  # a switch for a date further back than this is refused, and dropped at the next write
+
+
+class SwitchedByHand:
+    """The site's named conditions switched on or off by hand, by date: `{date: {condition id: True | False}}`, one
+    document in the site's own store, outside every storyline's view (as the away periods are). An entry put back to "from
+    its own rules" is removed, and a date with nothing left with it.
+
+    The site keeps one and gives it to every storyline's engine, as it gives them one lock: a change made through one is
+    seen by all on their next tick, with no store read. It is read from the store the first time it is asked for, and kept
+    in memory; it is written whole on each change, when dates more than `BY_HAND_KEPT_DAYS` before today and conditions
+    that no longer exist are dropped. `say` writes Activity's line in the site's main log; `heard` are called after each
+    change (each engine works out its coming days again)."""
+
+    def __init__(self, store: Store, say: Callable[..., Any]) -> None:
+        self._store = store
+        self.say = say
+        self.heard: list[Callable[[], Any]] = []
+        self._doc: dict[str, dict[str, bool]] | None = None
+
+    def _read(self) -> dict[str, dict[str, bool]]:
+        if self._doc is None:
+            raw = self._store.get(KIND_BY_HAND, "main") or {}
+            self._doc = {
+                d: {k: v for k, v in ids.items() if isinstance(v, bool)}
+                for d, ids in (raw.items() if isinstance(raw, dict) else [])
+                if isinstance(d, str) and isinstance(ids, dict)
+            }
+        return self._doc
+
+    def on(self, day: str) -> dict[str, bool]:
+        """What is switched by hand for `day` (YYYY-MM-DD), removed conditions included: the caller leaves those out."""
+        return dict(self._read().get(day, {}))
+
+    def between(self, first: str, last: str) -> dict[str, dict[str, bool]]:
+        """The switches of the dates from `first` to `last`, both included, by date."""
+        return {d: dict(ids) for d, ids in sorted(self._read().items()) if first <= d <= last and ids}
+
+    def switch(self, day: str, condition_id: str, value: bool | None, *, oldest: str, known: set[str]) -> bool:
+        """Switch `condition_id` on (True) or off (False) for `day`, or put it back to its own rules (None). Returns
+        whether that changed anything; only then is the document written, without the dates before `oldest` and the
+        conditions not in `known`."""
+        doc = self._read()
+        if doc.get(day, {}).get(condition_id) == value:
+            return False
+        kept = {d: {k: v for k, v in ids.items() if k in known} for d, ids in doc.items() if d >= oldest}
+        ids = kept.setdefault(day, {})
+        if value is None:
+            ids.pop(condition_id, None)
+        else:
+            ids[condition_id] = value
+        new = {d: ids for d, ids in kept.items() if ids}
+        self._store.put(KIND_BY_HAND, "main", new)
+        self._doc = new
+        for heard in list(self.heard):
+            heard()
+        return True
 
 
 def scoped(store: Store | StorylineStore, storyline: str = MAIN) -> StorylineStore:

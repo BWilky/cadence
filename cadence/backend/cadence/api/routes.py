@@ -533,6 +533,14 @@ class TemplateBody(BaseModel):
     replace_own: bool = False
 
 
+class ByHandBody(BaseModel):
+    """A named condition switched by hand for a date: `value` true (on), false (off) or null (back to its own rules). Both
+    must be sent: a body without `value` is refused rather than taken as null."""
+
+    date: str
+    value: bool | None
+
+
 class CopyBody(BaseModel):
     source: str
     targets: list[str]
@@ -845,6 +853,30 @@ def build_router(host: Engine | Site) -> APIRouter:
     @r.post("/away/now")
     async def away_now(engine: Engine = Depends(pick)) -> dict:
         return await away_command(engine, action="now")
+
+    # ---------------------------------------------------------------- named conditions switched by hand
+    @r.get("/conditions/by-hand")
+    async def get_switched_by_hand(
+        first: str | None = Query(None, alias="from"), days: int = Query(1), engine: Engine = Depends(pick)
+    ) -> dict[str, dict[str, bool]]:
+        """What is switched by hand from `from` (today when not given) for `days` days (at most 62), by date. The site's:
+        the same whichever storyline is named."""
+        start = _day(first) if first is not None else engine.now().date()
+        if days < 1:
+            raise HTTPException(400, "days must be 1 or more")
+        return engine.switched_by_hand(start, start + timedelta(days=min(days, 62) - 1))
+
+    @r.put("/conditions/{condition_id}/by-hand")
+    async def switch_by_hand(condition_id: str, body: ByHandBody, engine: Engine = Depends(pick)) -> dict:
+        """Switch a named condition on or off by hand for a date, for the whole site, or put it back to its own rules
+        (`Engine.switch_condition`). Answers the day's switches after the change."""
+        if condition_id not in {n.id for n in engine.settings().named_conditions}:
+            raise HTTPException(404, f"unknown condition: {condition_id}")
+        d = _day(body.date)
+        ok, message = engine.switch_condition(condition_id, d, body.value)
+        if not ok:
+            raise HTTPException(400, message)
+        return {"date": d.isoformat(), "by_hand": engine.switched_by_hand(d, d).get(d.isoformat(), {})}
 
     # ---------------------------------------------------------------- template rules
     @r.post("/rules/preview")

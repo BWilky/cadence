@@ -62,7 +62,7 @@ from ..models import (
     hand_mode,
 )
 from ..store import Store
-from ..storylines import KIND_STORYLINE, MAIN, StorylineStore, _owner, scoped, storyline_ids
+from ..storylines import BY_HAND_KEPT_DAYS, KIND_STORYLINE, MAIN, StorylineStore, SwitchedByHand, _owner, scoped, storyline_ids
 from . import hands
 from .actions import LAND_MARGIN_S, LUTRON_FADE, LUTRON_FADE_FINISHED, LUTRON_FADE_RELEASED, MIN_LUTRON_FADE_S, Executor
 from .ha_scenes import HASceneSync, was_activated
@@ -284,6 +284,7 @@ class Engine:
         lock: asyncio.Lock | None = None,
         wake: asyncio.Event | None = None,
         scene_sync: HASceneSync | None = None,
+        switches: SwitchedByHand | None = None,
     ) -> None:
         # The engine sees only its own storyline's documents; main's view is the plain store, and main's messages are
         # sent as they always were.
@@ -357,6 +358,10 @@ class Engine:
         # order (the sync's `last` is the latest, which the next waits for). The engines of a site share one, as they
         # share the lock; a lone engine has its own.
         self.ha_scenes = scene_sync or HASceneSync(ha, lambda level, message, detail=None: self._log(level, "system", message, detail))
+        # The named conditions switched by hand, by date: the site's, shared by its engines as the lock is (a lone engine has
+        # its own). Read from the store once, when first asked for; a change made through any engine is in it at once.
+        self.switches = switches if switches is not None else SwitchedByHand(self.store.base, self._log)
+        self.switches.heard.append(self.days_stale)
         self.tz = ZoneInfo("UTC")
         self.sun: Sun | None = None
         # The light level, on the saved level list: the level restored below is saved by its key and read against it.
@@ -475,6 +480,9 @@ class Engine:
         # conditions and calendars as they were set up (`_rule_inputs`). Judged again only when one of them is new
         # (`_judge_again`). In memory: after a restart the first tick judges it once more.
         self._judged: tuple[str, float | None, tuple] | None = None
+        # Today's switches by hand as this storyline last judged its day with them (`_switch_step`): a change to one its
+        # rules use judges the day again. In memory: after a restart the switches as stored are taken as judged.
+        self._hand_seen: tuple[str, dict[str, bool]] | None = None
         self.publisher = Publisher(ha)
         self._swap: dict | None = None  # a template change waiting for the tick that carries it out
         # A person's Resume released a hold: the next tick connected to Home Assistant puts the chapter's look back at once
@@ -1261,7 +1269,7 @@ class Engine:
         if not ch or not ch.music or not ch.music.choices:
             return None
         named = self._named_conditions(s)
-        hand = self._switched_by_hand(day)
+        hand = self._switched_by_hand(day, named)
         conds = self._with_named((c for choice in ch.music.choices for c in choice.when), named)
         if any(c.kind == "calendar" for c in conds):
             self._music_reads_calendar = True
@@ -2066,10 +2074,12 @@ class Engine:
         """The site's named conditions, by id, as the judging takes them."""
         return {n.id: n for n in s.named_conditions}
 
-    def _switched_by_hand(self, day: date) -> dict[str, bool]:
-        """The site's named conditions switched on or off by hand for `day`, by id: none yet (switching by hand is a later
-        step; every judging call takes its answers from here)."""
-        return {}
+    def _switched_by_hand(self, day: date, named: dict[str, NamedCondition]) -> dict[str, bool]:
+        """The site's named conditions switched on or off by hand for `day`, by id: what every judging call takes. One that
+        no longer exists (not in `named`) is left out. A site with no named condition never reads the switches."""
+        if not named:
+            return {}
+        return {cid: v for cid, v in self.switches.on(day.isoformat()).items() if cid in named}
 
     @staticmethod
     def _with_named(conds: Iterable[RuleCondition], named: dict[str, NamedCondition]) -> list[RuleCondition]:
@@ -2096,7 +2106,7 @@ class Engine:
         each rule's reason, the ones that do not hold included. `unread`: the calendars set up are taken as not read (Home
         Assistant is not connected: what is cached may no longer be what they say)."""
         named = self._named_conditions(s)
-        hand = self._switched_by_hand(day)
+        hand = self._switched_by_hand(day, named)
         if unread and s.calendars:
             events: Events = None
         else:
@@ -2277,7 +2287,30 @@ class Engine:
         rows = self._resolve(day, s)[2]
         return any(r.enabled and ((r.start is None and r.pending_condition) or datetime.fromisoformat(r.start or r.nominal) > now) for r in rows)
 
-    def _judge_again(self, day: date, s: Settings, now: datetime, when: str | None = None) -> str | None:
+    def _switch_step(self, day: date, s: Settings, now: datetime, when: str | None = None) -> str | None:
+        """Rule 15: a named condition this storyline's rules use, switched on or off by hand for today (or put back to its own
+        rules) since the day was last judged with its switches, judges today's day again once (`_judge_again`, `switched`):
+        also after "decide by", also a decision that read a sensor, and also a day no rule has taken. It is judged once Home
+        Assistant has said where the building is and is connected, and, while a rule above the one that would win cannot
+        tell, on each tick until it can. The first tick of a day, and the first after a start, take the switches as they find
+        them. Returns how the day's template changes, as `_judge_again` does."""
+        named = self._named_conditions(s)
+        if not named:
+            return None  # nothing can be switched: the switches are never read
+        iso, hand = day.isoformat(), self._switched_by_hand(day, named)
+        seen = self._hand_seen
+        if seen is None or seen[0] != iso:
+            self._hand_seen = (iso, hand)
+            return None
+        if seen[1] == hand:
+            return None
+        used = {c.condition_id for r in s.rules for c in r.conditions if c.kind == "named"}
+        if not {cid for cid in set(seen[1]) | set(hand) if seen[1].get(cid) != hand.get(cid)} & used:
+            self._hand_seen = (iso, hand)
+            return None
+        return self._judge_again(day, s, now, when, switched=hand)
+
+    def _judge_again(self, day: date, s: Settings, now: datetime, when: str | None = None, *, switched: dict[str, bool] | None = None) -> str | None:
         """Today's decision, when it was made from calendars and dates alone (`ahead`), judged again until the "decide by"
         time (`_scan_open`, the meaning `_scan_rules` gives it): each time the calendars have been read since it was last
         judged, and when this storyline's rules, the site's named conditions or its calendars were saved changed since
@@ -2288,24 +2321,40 @@ class Engine:
         chosen or chapters of its own, never before the building's place is known nor while Home Assistant is not connected.
         Returns how the day's template changes, as a template changed by hand does: from its next chapter today, or at once
         ("now") when it has none still to start today; `when` is how a person asked for it, when one did. None when the
-        template stays."""
-        if self._place is None or not self.ha.connected.is_set() or not self._scan_open(s, now):
+        template stays.
+
+        `switched`: today's switches by hand, which changed (`_switch_step`). A person did it, so the day is judged once
+        whatever its decision and the time: also after "decide by", also a decision that read a sensor, and also a day with
+        no decision (on the default), which a rule may now take; never a day planned by hand. Once judged, they are
+        remembered as judged; while a rule above cannot tell they are not, and the next tick tries again."""
+        if self._place is None or not self.ha.connected.is_set() or (switched is None and not self._scan_open(s, now)):
             return None
         plan = self.plan(day)
         dec = plan.decision if plan else None
-        if plan is None or dec is None or not dec.ahead or plan.chapters is not None or plan.template_id:
+        if plan is not None and (plan.chapters is not None or plan.template_id):
+            return None
+        if switched is None and (dec is None or not dec.ahead):
             return None
         read, inputs = self._read_at(day), self._rule_inputs(s)
-        if s.calendars and (read is None or self._cached_events(day) is None):
-            return None  # the calendars not read yet: judged on their answers once they are
-        if self._judged == (plan.date, read, inputs):
-            return None  # the same answers and the same rules are never judged twice
-        self._judged = (plan.date, read, inputs)
+        if switched is None:
+            if s.calendars and (read is None or self._cached_events(day) is None):
+                return None  # the calendars not read yet: judged on their answers once they are
+            if self._judged == (day.isoformat(), read, inputs):
+                return None  # the same answers and the same rules are never judged twice
+        self._judged = (day.isoformat(), read, inputs)
         matches, held, whys = self._take(day, s)
-        new = matches[0] if matches else None
-        if held or (new is not None and new.rule_id == dec.rule_id):
+        if held:
             return None
-        self._take_back(plan, dec.set)
+        if switched is not None:
+            self._hand_seen = (day.isoformat(), switched)
+        new = matches[0] if matches else None
+        if (new.rule_id if new else None) == (dec.rule_id if dec else None):
+            return None
+        plan = plan or DayPlan(date=day.isoformat())
+        was_tid = dec.template_id if dec else s.default_template_id
+        was_by = dec.rule_name if dec else "the default"
+        if dec is not None:
+            self._take_back(plan, dec.set)
         if new is None:
             plan.decision = None
             now_tid, by, why = s.default_template_id, "the default", whys.get(dec.rule_id) or "no rule takes the day"
@@ -2323,7 +2372,7 @@ class Engine:
             plan.decision.set = self._apply_rule_extras(plan, rule)
             now_tid, by, why = new.template_id, new.rule_name, new.why
         self._save_plan(plan)
-        changes = now_tid != dec.template_id
+        changes = now_tid != was_tid
         if changes and when is None:
             when = "next_chapter" if self._still_to_start(day, s, now) else "now"
         templates = self.templates()
@@ -2336,13 +2385,13 @@ class Engine:
             "date": plan.date,
             "rule": new.rule_id if new else None,
             "template": now_tid,
-            "was_rule": dec.rule_id,
-            "was_template": dec.template_id,
+            "was_rule": dec.rule_id if dec else None,
+            "was_template": was_tid,
             "why": why,
             "when": when if changes else None,
         }
         comes = {"now": ", at once", "next_chapter": ", from the next chapter"}.get(when or "", "") if changes else ""
-        self._log("info", "rule", f"{plan.date}: now '{name(now_tid)}' ({by}), was '{name(dec.template_id)}' ({dec.rule_name}): {why}{comes}", detail)
+        self._log("info", "rule", f"{plan.date}: now '{name(now_tid)}' ({by}), was '{name(was_tid)}' ({was_by}): {why}{comes}", detail)
         return when if changes else None
 
     @staticmethod
@@ -2382,7 +2431,7 @@ class Engine:
         d = start
         while d <= end:
             events = self._answers(per_day[d.isoformat()], s, conds)
-            ok, why = match_rule(rule, d, events, named=named, by_hand=self._switched_by_hand(d))
+            ok, why = match_rule(rule, d, events, named=named, by_hand=self._switched_by_hand(d, named))
             if ok is not False:
                 out.append({"date": d.isoformat(), "why": why, "day_of": ok is None})
             d = add_days(d, 1)
@@ -3785,9 +3834,14 @@ class Engine:
         swap, self._swap = self._swap, None
         self._journal_failed_now = False
         await self._refresh_calendar(day)
-        if self._scan_rules(day, s, now):
-            self.exec.cancel_all_fades()
-        elif (comes := self._judge_again(day, s, now, swap["when"] if swap else None)) and swap is None:
+        # A named condition switched by hand for today judges the day first, whatever the time (rule 15).
+        comes = self._switch_step(day, s, now, swap["when"] if swap else None)
+        if comes is None:
+            if self._scan_rules(day, s, now):
+                self.exec.cancel_all_fades()
+            else:
+                comes = self._judge_again(day, s, now, swap["when"] if swap else None)
+        if comes and swap is None:
             # Today's decision was replaced: the new template comes in as a template changed by hand does (`swap_template`),
             # from its next chapter today, or at once when it has none still to start today; a person's own change on this
             # tick keeps what they asked for.
@@ -4430,6 +4484,8 @@ class Engine:
             return await self.swap_template(data, who)
         if cmd == "away":
             return await self._away_command(data, who)
+        if cmd == "condition":
+            return self._condition_command(data, who)
         if cmd == "recompute":
             self.wake()
             return True, "Recomputed"
@@ -5660,6 +5716,75 @@ class Engine:
                 return refuse(message)
             await self.tick()
             return True, message
+
+    # ------------------------------------------------------------------ named conditions switched by hand
+    def switch_condition(self, condition_id: str, day: date, value: bool | None, who: str | None = None) -> tuple[bool, str]:
+        """Switch a named condition on (True) or off (False) by hand for `day`, for the whole site, or put it back to its own
+        rules (None). Refused for a condition that does not exist and for a date more than a week before today (in the
+        building's zone); none is too far ahead. A change is said once, in the site's main log; every storyline's engine
+        judges with it from its next tick, today's day again (`_switch_step`). The same value again changes nothing."""
+        named = self._named_conditions(self.settings())
+        cond = named.get(condition_id)
+        if cond is None:
+            return False, f"Unknown condition '{condition_id}'"
+        oldest = add_days(self.now().date(), -BY_HAND_KEPT_DAYS)
+        if day < oldest:
+            return False, f"{day.isoformat()} is more than {BY_HAND_KEPT_DAYS} days ago"
+        how = "switched on by hand" if value else "switched off by hand" if value is False else "back to its own rules"
+        message = f"{cond.name}: {how} for {self._day_label(day)}"
+        if self.switches.switch(day.isoformat(), condition_id, value, oldest=oldest.isoformat(), known=set(named)):
+            self.switches.say("info", "condition", message, {"condition": condition_id, "date": day.isoformat(), "value": value, "user_id": who})
+            self.wake()
+        return True, message
+
+    def switched_by_hand(self, first: date, last: date) -> dict[str, dict[str, bool]]:
+        """What is switched by hand from `first` to `last`, by date, conditions that no longer exist left out."""
+        named = self._named_conditions(self.settings())
+        if not named:
+            return {}
+        out = {d: {cid: v for cid, v in ids.items() if cid in named} for d, ids in self.switches.between(first.isoformat(), last.isoformat()).items()}
+        return {d: ids for d, ids in out.items() if ids}
+
+    def _condition_command(self, data: dict, who: str | None) -> tuple[bool, str]:
+        """The `condition` command: `id`, or the condition's `name` (matched exactly) when no id is given; `date`, YYYY-MM-DD,
+        today in the building's zone when not given; `value`: on, off, or auto (back to its own rules). A script's `on`
+        and `off` written without quotes reach here as true and false, and are taken as on and off."""
+
+        def given(key: str) -> Any:
+            v = data.get(key)  # the Home Assistant script sends '' for every field left blank
+            return None if v is None or (isinstance(v, str) and not v.strip()) else v
+
+        detail = {"command": "condition", "data": data, "user_id": who}
+
+        def refuse(message: str) -> tuple[bool, str]:
+            self._log("warning", "command", f"Condition command refused: {message}", detail)
+            return False, message
+
+        if given("id") is not None:
+            cid = str(given("id")).strip()
+        elif given("name") is not None:
+            name = str(given("name"))
+            cid = next((n.id for n in self.settings().named_conditions if n.name == name), None)
+            if cid is None:
+                return refuse(f"Unknown condition '{name}'")
+        else:
+            return refuse("Send the condition's id or name")
+        raw = data.get("value")
+        values = {"on": True, "off": False, "auto": None}
+        if isinstance(raw, bool):
+            value = raw
+        elif isinstance(raw, str) and raw.strip().lower() in values:
+            value = values[raw.strip().lower()]
+        else:
+            return refuse(f"value must be on, off or auto, not {raw!r}")
+        day = self.now().date()
+        if given("date") is not None:
+            try:
+                day = date.fromisoformat(str(given("date")).strip())
+            except ValueError:
+                return refuse(f"date must be YYYY-MM-DD, not {data.get('date')!r}")
+        ok, message = self.switch_condition(cid, day, value, who)
+        return (True, message) if ok else refuse(message)
 
     async def _away_step(self, s: Settings, now: datetime, day: date) -> dict | None:
         """Advance away lights / a visit / fading back. Returns how the building should change template right

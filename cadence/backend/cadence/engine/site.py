@@ -16,7 +16,7 @@ from ..config import Options
 from ..migrate import migrate_chapters, migrate_hold_length
 from ..models import Storyline
 from ..store import Store
-from ..storylines import KIND_STORYLINE, MAIN, storyline_ids, unused_storyline_documents
+from ..storylines import KIND_STORYLINE, MAIN, SwitchedByHand, storyline_ids, unused_storyline_documents
 from .engine import Engine
 from .ha_scenes import HASceneSync
 
@@ -39,7 +39,10 @@ class Site:
         # One chain of lamp scene writes for the site, as for the lock: a reconcile never overlaps another storyline's
         # write, and a refusal by Home Assistant's scene configuration is said once. Said in main's log.
         self._scenes = HASceneSync(ha, lambda level, message, detail=None: self.main._log(level, "system", message, detail))
-        self.main = Engine(ha, store, opts, emit, MAIN, lock=self._lock, wake=self._wake, scene_sync=self._scenes)
+        # What is switched by hand is the site's too: one for every engine, read once, so a switch made through one is seen
+        # by all on their next tick. Its line is said in main's log, as Away's are.
+        self.switches = SwitchedByHand(store, lambda level, kind, message, detail=None: self.main._log(level, kind, message, detail))
+        self.main = Engine(ha, store, opts, emit, MAIN, lock=self._lock, wake=self._wake, scene_sync=self._scenes, switches=self.switches)
         self.engines: dict[str, Engine] = {MAIN: self.main}
         for key, why in unused_storyline_documents(store).items():  # a hand-written document's mistake is said
             self.skipped[key] = why
@@ -48,7 +51,9 @@ class Site:
             if sid == MAIN:
                 continue
             try:
-                self.engines[sid] = Engine(ha, store, opts, emit, sid, lock=self._lock, wake=self._wake, scene_sync=self._scenes)
+                self.engines[sid] = Engine(
+                    ha, store, opts, emit, sid, lock=self._lock, wake=self._wake, scene_sync=self._scenes, switches=self.switches
+                )
             except Exception as exc:  # noqa: BLE001 — one storyline's trouble must not stop the others
                 self.skipped[sid] = str(exc)
                 self.main._log("error", "system", f"Storyline '{sid}' was left out: {exc}")
