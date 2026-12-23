@@ -2502,107 +2502,109 @@ class Engine:
             self._persist_runtime()
         return fired
 
-    def _arm_light(self, day: date, rows: list[ResolvedChapter], reading: SkyReading | None, now: datetime, *, today: date | None = None) -> bool:
+    def _arm_light(
+        self,
+        day: date,
+        rows: list[ResolvedChapter],
+        reading: SkyReading | None,
+        now: datetime,
+        *,
+        carried: ResolvedChapter | None = None,
+        night: list[ResolvedChapter] | None = None,
+        bound: datetime | None = None,
+        today: date | None = None,
+    ) -> bool:
         """Start sooner, by light, a chapter whose start by the sun carries a light level: a row with `light_from` (its window
         opens then and closes at its sun time, the row's `start` until it fires). Returns at once unless some row is one, so a
         template with none runs nothing below its first test.
+
+        Called once the tick has applied the chapter holds, on the rows as the holds left them, and before the current chapter
+        is chosen, so a start it makes is the current chapter at once. For today's list (`today` None): `rows` are today's,
+        `carried` the row carried from last night (it is current while none of today's has started), `night` last night's rows
+        and `bound` the night's bound as it stands without the early start (both only from the night's step). For last night's
+        rows marked after midnight (`today` given, from the night's step): `rows` are last night's, only their tails may start,
+        and the row running is `of_the_night`'s.
 
         It fires on a tick where Home Assistant is connected, the building's place is known (the clock is not UTC), the light
         reading is trusted (`steady`: live on every reading for a whole smoothing time since the tracker started, loaded, was
         held or last read nothing live; `fresh`: the sensor's last report no older than the stale time, however low the sun),
         `now` is inside the window, the row is switched on, and the smoothed light is past the level the way the start looks
-        (`light_says`, read from the start as the day's overrides leave it). It is remembered as a waiting start is
-        (`triggered`, under `day`'s key, which `_resolve` replays), said in Activity and given `by: "light"` in the journal.
-        It starts only as the NEXT chapter: not while another switched-on row of `rows` is still to come before its sun time (a
-        start at or after `now`; or one that waits for its condition, with its earliest before the sun time, and has not started),
-        as the rows stood when the step began, so two starts by light in a row never start on the same tick and none jumps
-        over a chapter placed before it. For today's list that includes last night's rows marked after midnight that will still
-        run (`_before_light`). Nor while an earlier chapter's hold would keep it waiting (`_holds_now`): nothing is said or
-        recorded then. Once that chapter has started, or that hold let go, it may start on a later tick inside its window.
-        `day` is the rows' own day; `today` the tick's date when that is another (last night's rows marked after midnight)."""
+        (`light_says`, read from the start as the day's overrides leave it). And only as the NEXT chapter, on a tick where
+        nothing else moves: no other switched-on row is still to come before its sun time (a start at or after `now`; a row
+        waiting for its condition from before then, or kept waiting by a hold; for today's list, last night's tails that the
+        night will still run before the bound); the chapter running did not start on this tick (since the last tick's time: a
+        row a hold let go, a start that came between ticks; any, on a first tick); and the chapter running has no hold that has not let go. Such
+        a hold is judged by `_hold_release` itself, with this start as the next one due: while it holds nothing happens; when
+        it lets go its release is recorded, as at any chapter's start, and the start by light comes on a later tick. (A hold
+        the holds found active is the running row's, as every row after it waits: today's, the carried row's, or the night's
+        running row's.) Two starts by light in a row never start on the same tick, and none jumps over a chapter before it.
+        It is remembered as a waiting start is (`triggered`, under `day`'s key, which `_resolve` replays), said in Activity and
+        given `by: "light"` in the journal."""
         if not any(r.light_from for r in rows):
             return False
         if reading is None or not (reading.steady and reading.fresh) or self._place is None or not self.ha.connected.is_set():
             return False
+        since = datetime.fromisoformat(self.last_status.now) if self.last_status is not None else None  # (the last tick's time)
+
+        if today is None:
+            candidates = [r for r in rows if not r.tail]
+            others = list(rows)
+            if night is not None:  # last night's tails the night will still run (a row its hold keeps waiting: the running row holds)
+                others += [x for x in night if x.tail and (bound is None or (now < bound and datetime.fromisoformat(x.start or x.nominal) < bound))]
+            running = latest_before(rows, now) or carried
+        else:
+            candidates = [r for r in rows if r.tail]
+            others = [x for x in rows if x.tail]  # (last night's own rows still waiting: not armed after midnight, or held by the running row)
+            running = of_the_night(rows, now, bound)
 
         def to_come(x: ResolvedChapter, before: datetime) -> bool:
             """Whether row `x` is still to come before `before`: it starts now or later (one that starts on this very tick has not
-            run yet), or it waits for its condition from before then."""
+            run yet), or it waits, for its condition or for a hold, from before then."""
             if not x.enabled:
                 return False
             if x.start is None:
                 return x.pending_condition and datetime.fromisoformat(x.nominal) < before
             return now <= datetime.fromisoformat(x.start) < before
 
-        due: list[tuple[ResolvedChapter, datetime]] = []  # (decided on the rows as they stood: nothing below changes a row first)
-        starts: dict[str, ChapterStart] | None = None
-        around: tuple[list[ResolvedChapter], list[ResolvedChapter]] | None = None  # (other rows still to come, rows that may hold)
-        for r in rows:
+        def came_now(x: ResolvedChapter | None) -> bool:
+            """Whether row `x` started on this tick: after the last tick's time (any start, on a first tick) and by now. (Asked
+            of the running row: any other started since is before it, and one starting at `now` is still to come.)"""
+            if x is None or not x.enabled or x.start is None:
+                return False
+            t = datetime.fromisoformat(x.start)
+            return t <= now and (since is None or t > since)
+
+        for r in candidates:
             if not (r.light_from and r.start and r.enabled):
                 continue
             sun_at = datetime.fromisoformat(r.start)
             if not datetime.fromisoformat(r.light_from) <= now < sun_at:
                 continue  # (not open yet, or past: the sun time is the start, or it has started)
-            if around is None:
-                around = self._before_light(day, rows, now, today)
-            if any(to_come(x, sun_at) for x in [*rows, *around[0]] if x is not r):
+            if any(to_come(x, sun_at) for x in others if x is not r):
                 continue  # not the next chapter: one placed before it has still to start
-            if any(self._holds_now(x, now) for x in around[1] if x is not r):
-                continue  # an earlier chapter's hold would keep it waiting: it is not started, said or recorded
-            if starts is None:
-                plan = None if self._away_look() is not None else self.plan(day)
-                pairs = apply_overrides(self._chapters_for(day, live=True), plan.chapter_overrides if plan else [])
-                starts = {ch.id: ch.start for ch, _ in pairs}
-            start = starts.get(r.chapter_id)
+            if came_now(running):
+                continue  # the chapter running started on this tick: it is entered first
+            plan = None if self._away_look() is not None else self.plan(day)
+            pairs = apply_overrides(self._chapters_for(day, live=True), plan.chapter_overrides if plan else [])
+            start = next((ch.start for ch, _ in pairs if ch.id == r.chapter_id), None)
             if start is None or not light_says(start, reading.smoothed):
                 continue
-            due.append((r, sun_at))
-        for r, sun_at in due:
+            if running is not None and running.start:
+                rday = date.fromisoformat(running.day) if running.day else day
+                ch = next((c for c in self._chapters_for(rday, live=True) if c.id == running.chapter_id), None)
+                if ch is not None and ch.hold and self._ck(rday, ch.id) not in self.released:
+                    self._hold_release(rday, running, ch, now, now)  # (holding: nothing; let go: its release is recorded)
+                    return False
             self.triggered[self._ck(day, r.chapter_id)] = now.isoformat()
             r.start = now.isoformat()
             r.by = "light"
             said = f"{round(reading.smoothed or 0)} lx (the sun time was {sun_at.astimezone(self.tz).strftime('%H:%M')})"
             self._log("info", "chapter", f"'{r.name}' started by light: {said}")
             self._started_by[r.chapter_id] = "light"
-        fired = bool(due)
-        if fired:
             self._prune_runtime(today or day)
             self._persist_runtime()
-        return fired
-
-    def _before_light(
-        self, day: date, rows: list[ResolvedChapter], now: datetime, today: date | None
-    ) -> tuple[list[ResolvedChapter], list[ResolvedChapter]]:
-        """What a start by light in `rows` waits for besides its own list: (the other rows still to run, the rows whose chapter
-        hold could keep it waiting). For today's list: last night's rows marked after midnight that the night will still run (by
-        `_the_night`'s rules: before today's first own start as the rows stand, so while that is ahead; a tail with no end runs
-        too, the start by light being one of today's own chapters switched on), and as holders today's rows and last night's.
-        For last night's rows marked after midnight (`today` given, from the night's step): nothing more to run, and last
-        night's whole list as holders. Reads only; called only once a start by light is inside its window."""
-        s = self.settings()
-        if today is not None:
-            return [], self._resolve(day, s, live=True)[2]
-        yrows = self._resolve(add_days(day, -1), s, live=True)[2]
-        bound = min((datetime.fromisoformat(x.start) for x in rows if not x.tail and x.enabled and x.start), default=None)
-        night = [x for x in yrows if x.tail and (bound is None or (now < bound and datetime.fromisoformat(x.start or x.nominal) < bound))]
-        return night, [*rows, *yrows]
-
-    def _holds_now(self, x: ResolvedChapter, now: datetime) -> bool:
-        """Whether row `x`'s chapter hold would keep the chapter after it waiting if that came due now, as `_hold_release` would
-        judge it: `x` has started and not ended, its hold has not let go (nothing in `released`), its hard end is still ahead and
-        its sensor is in the holding state. Reads only: nothing is recorded, released or said."""
-        if not (x.enabled and x.start and x.hold) or datetime.fromisoformat(x.start) > now:
-            return False
-        xday = date.fromisoformat(x.day)
-        if self._ck(xday, x.chapter_id) in self.released:
-            return False
-        if x.end is not None and datetime.fromisoformat(x.end) <= now:
-            return False
-        end = hold_end(xday, datetime.fromisoformat(x.start), x.hold.get("latest"), self.tz, tail=x.tail)
-        if end is not None and now >= end:
-            return False
-        st = self._sensor_state(x.hold.get("entity_id"))
-        return st is not None and st == x.hold.get("while_state", "on")
+            return True  # (one a tick: any other is after it)
+        return False
 
     def _arm_end(
         self, src: date, r: ResolvedChapter, ch: Chapter, day: date, s: Settings, now: datetime, asleep: bool | None
@@ -3360,13 +3362,14 @@ class Engine:
         upto = now if runs else bound  # (once the bound has passed: the night as it stood then)
         if runs:  # last night's waiting tails (none before the building's clock is known: `night` holds no tail then)
             self._arm_conditional(yday, [r for r in yrows if r.tail], None, s, now, asleep, today=day)
-            self._arm_light(yday, [r for r in yrows if r.tail], self.sky_reading, now, today=day)  # and those by light
         # Last night's holds, of the rows that may run (so no tail's before the place is known: its release is not judged,
         # remembered or logged by the UTC clock, and is still there for its real night). When the night holds a tail, a row
         # its hold keeps waiting starts when the hold lets go, however long after midnight, as long as that is before the
         # bound; and the hold is the status's while it holds.
         tails = has_tails(yrows)
         yhold = self._apply_holds(yday, yrows, {c.id: c for c in self._chapters_for(yday, live=True)}, now, None, past_midnight=tails, bound=bound)
+        if runs:  # and those by light, as the night's holds left them
+            self._arm_light(yday, yrows, self.sky_reading, now, bound=bound, today=day)
         ylast = of_the_night(yrows, upto, bound)
         if ylast is None:  # a tail that has ended (else nothing has started): handed on, for the ends step to end
             came = [r for r in yrows if r.tail and r.enabled and r.start and datetime.fromisoformat(r.start) <= upto]
@@ -3377,6 +3380,8 @@ class Engine:
         self.active_hold = self._apply_holds(day, chapters, by_id, now, (ylast, ych_obj, yday) if ylast and ych_obj else None)
         if self.active_hold is None and tails:
             self.active_hold = yhold  # (the row it holds back is last night's; the holder is the night's running row)
+        # Today's own start by light, as the holds left today's rows and last night's (the bound as it stood without it)
+        self._arm_light(day, chapters, self.sky_reading, now, carried=ylast, night=yrows, bound=bound)
 
         # Current chapter: the latest of today's own started, else last night's row. (Today's tails start tomorrow.)
         current = latest_before(chapters, now)
@@ -3489,8 +3494,6 @@ class Engine:
 
         # Conditional chapters may start right now
         self._arm_conditional(day, chapters, tmpl, s, now, asleep)
-        # A start by the sun may come sooner by light (nothing below the step's first test for a day with no such start)
-        self._arm_light(day, chapters, self.sky_reading, now)
 
         # Yesterday's last chapter (it may still be running, or holding this morning back)
         yday = add_days(day, -1)
@@ -3507,6 +3510,9 @@ class Engine:
             ych_obj = next((c for c in self._chapters_for(yday, live=True) if ylast and c.id == ylast.chapter_id), None)
             by_id = {c.id: c for c in self._chapters_for(day, live=True)}
             self.active_hold = self._apply_holds(day, chapters, by_id, now, (ylast, ych_obj, yday) if ylast and ych_obj else None)
+            # A start by the sun may come sooner by light, from the rows as the holds left them (nothing below the step's first
+            # test for a day with no such start)
+            self._arm_light(day, chapters, self.sky_reading, now, carried=ylast if chapters else None)
 
             # Current chapter: latest started today, else carry over yesterday's last
             # (A day that runs nothing does not carry: Cadence simply leaves the building alone.)

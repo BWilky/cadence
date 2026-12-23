@@ -1510,8 +1510,9 @@ Most entries are one of a few mistakes. Check a new feature against each.
   and Late never ran, while the status had named Late next.
 - **Rule now (the controller's ruling):** for today's list, "only when it is next" also counts last night's switched-on rows
   marked after midnight that the night will still run: before today's first own start as the rows stand without the early
-  start, while that is ahead. A waiting one counts until it starts or its latest passes. Once Late has started, Morning may
-  start by light on a later trusted tick. A row switched off for the night, or one at or after an own chapter that has already
+  start, while that is ahead. A waiting one counts until it starts or its latest passes; one the night's hold keeps waiting
+  counts until the hold lets it start (see "A chapter hold before it"). Once Late has started, Morning may start by light on a
+  later trusted tick. A row switched off for the night, or one at or after an own chapter that has already
   bounded the night, is not waited for.
 - **Guarded by:** `tests/test_start_by_light.py::test_a_chapter_by_light_waits_for_last_nights_chapter_still_to_come`,
   `::test_last_nights_chapter_switched_off_is_not_waited_for`, `::test_last_nights_waiting_chapter_is_waited_for_until_it_starts`,
@@ -1520,22 +1521,41 @@ Most entries are one of a few mistakes. Check a new feature against each.
 
 ### A chapter hold before it
 - **Scenario:** Daytime keeps the next chapter waiting while a meeting is on; it is dark and trusted from 17:45, the meeting
-  ends at 18:30 (or at 20:00, after the sun time). Or yesterday's Evening is holding into this morning; or last night's Overnight
-  holds while a marked dawn chapter's window is open.
-- **Catch:** the step runs before the holds are applied, so Dusk was recorded and said "started by light" at 17:45 and then held
-  back: a start that did not happen, and the hold's release at 18:30 or 20:00 told as a start by light.
-- **Rule now (the controller's ruling):** a chapter does not start by light while an earlier chapter's hold would keep it
-  waiting: nothing is recorded or said. It is judged on this tick, reading only, by the rules `_hold_release` applies (the
-  holder, today's or last night's, has started and not ended, its hold has not let go, its hard end is ahead and its sensor is
-  in the holding state), so whenever it starts by light the holds applied after it on the same tick let it start. Once the hold
-  lets go it may start by light on a later trusted tick in its window; a hold past the sun time follows the usual hold rules.
+  ends at 18:30 (or at 20:00, after the sun time). Daytime's hold keeps Afternoon (15:00) waiting until 17:50, and Afternoon
+  has a hold of its own, until 17:30 at the latest (from a start pushed to 17:50: tomorrow's 17:30). Yesterday's Evening holds
+  into the morning, keeping today's Early (05:00) waiting; last night's Overnight holds, keeping Late (marked at 05:00) or its
+  own rows waiting, while a start by light of the morning or of the night is in its window.
+- **Catch:** the step first ran before the holds were applied: Dusk was recorded and said "started by light" at 17:45 and then
+  held back. Round 1 judged the holds again on its own (`_holds_now`) from the starts before the holds had pushed them: a
+  holder's hard end read from 15:00 instead of 17:50 let Dusk be recorded and said by light while Afternoon held it, and its
+  row kept `by: "light"` when it started at the hold's release; and a row a hold had kept waiting looked started, so on the
+  tick the hold let go the start by light jumped Afternoon, Early or Late, which never ran.
+- **Rule now (the controller's ruling):** the start by light is decided after the holds, from the rows as the holds left them,
+  before the current chapter is chosen. A row a hold keeps waiting is a row still to come; the chapter running must not have
+  started on this tick (since the last tick's time: so a row a hold let go is entered, sent and seen first); and if it has a
+  hold that has not let go, that hold is judged by `_hold_release` itself, with the start by light as the next one due: while
+  it holds nothing happens; when it lets go its release is recorded and said as at any chapter's start, and the start by light
+  comes on a later trusted tick (one tick later at the soonest). A hold the holds found active is always the running row's, as
+  every row after it waits. Nothing is recorded, said or marked `by: "light"` unless the chapter is the current chapter at the
+  end of that tick; every test of `tests/test_start_by_light.py` checks this on every tick (`_a_start_by_light_is_the_chapter`).
+  A hold past the sun time follows the usual hold rules, and the chapter it lets start is not by light.
 - **Guarded by:** `tests/test_start_by_light.py::test_a_chapter_hold_before_it_keeps_a_start_by_light_from_coming`,
   `::test_a_chapter_hold_that_lasts_past_the_sun_time_follows_the_hold`,
   `::test_a_hold_that_has_let_go_does_not_keep_a_start_by_light_waiting`,
   `::test_a_hold_released_earlier_in_the_day_does_not_keep_a_start_by_light_waiting`,
   `::test_a_hold_of_a_chapter_after_it_does_not_keep_a_start_by_light_waiting`,
   `::test_yesterdays_chapter_holding_into_the_morning_keeps_a_start_by_light_waiting`,
-  `::test_last_nights_hold_keeps_a_marked_start_by_light_waiting`.
+  `::test_last_nights_hold_keeps_a_marked_start_by_light_waiting`,
+  `::test_a_chapter_a_hold_kept_waiting_runs_before_a_start_by_light` (with its twin with no light level),
+  `::test_a_hold_pushed_with_its_chapter_keeps_a_start_by_light_waiting`,
+  `::test_a_chapter_yesterdays_hold_kept_waiting_runs_before_a_start_by_light`,
+  `::test_yesterdays_hold_pushed_with_its_chapter_keeps_a_start_by_light_waiting`,
+  `::test_last_nights_chapter_its_own_hold_kept_waiting_runs_before_a_start_by_light` (and `::..._with_no_light_level`),
+  `::test_last_nights_own_chapter_its_hold_kept_waiting_runs_before_a_start_by_light`,
+  `::test_last_nights_own_chapter_its_hold_kept_waiting_runs_before_a_marked_start_by_light`,
+  `::test_a_chapter_between_by_light_after_a_hold`, `::test_a_restart_on_the_tick_after_a_hold_let_go`,
+  `::test_by_light_only_on_a_chapter_that_started_by_light`, `::test_nothing_starts_by_light_on_the_utc_tick` (a first tick by
+  the building's clock enters Daytime first).
 
 ### An end between a start by light and the sun time
 - **Scenario:** Dusk (sun time 19:43) ends at 19:00, or at 21:00, or waits for the building to be asleep from 19:00 or from
@@ -1571,7 +1591,7 @@ Most entries are one of a few mistakes. Check a new feature against each.
 - **Scenario:** a dawn chapter marked after midnight with a light level; or the new date's own first chapter (the bound) comes
   before the light does.
 - **Catch:** it must be armed after midnight, under its own day's key, and not once the night is over.
-- **Rule now:** the night's step arms last night's marked rows by light beside its waiting ones, only while the night runs
+- **Rule now:** the night's step arms last night's marked rows by light once the night's holds are applied, only while the night runs
   (`now` before the bound), under yesterday's key with today's prune (so today's records are kept).
 - **Guarded by:** `tests/test_start_by_light.py::test_a_marked_dawn_chapter_starts_by_light_in_the_night`,
   `::test_a_marked_start_by_light_keeps_todays_records`.
