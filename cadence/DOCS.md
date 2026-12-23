@@ -141,8 +141,7 @@ A template starts a chapter:
 Both sensor starts and holds can point at a single entity or at a **sensor group**: a named set of
 binary sensors defined under **Settings → Sensors → Sensor groups**, on when *any* member is on or when *all*
 are, as you choose. Groups are edited there, not in the planner, so the same "Lounge & dining
-occupied" group can drive several chapters and be tuned in one place. The Barnabas seed ships three
-examples (coffee bar area, lounge & dining occupied, common floor).
+occupied" group can drive several chapters and be tuned in one place.
 
 A use can also **hold**: while a sensor is on (or off) the chapter stays active and the
 following chapters wait, until the sensor clears or a hard end time passes, or the chapter's own end
@@ -204,6 +203,51 @@ every template. Now a use can **end**, and a template can name a chapter that ru
 - **Not yet.** Starting the default early by hand ("end this chapter now") is not offered. The
   dashboard cards draw a chapter until the next one starts, an ended one included, until their own
   release; the name on the tile is right.
+
+**Chapters after midnight.** A chapter that belongs to an evening but should come on in the small hours
+(a Nightlight at 01:00, say) can be marked **After midnight, as the end of this day's night**. The switch
+is on the chapter's **Starts** panel, in a template or on a date, and shows only where it can be used.
+
+- **What the mark does.** The chapter starts on the next calendar day and still belongs to the day it is
+  on, so it keeps that day's overrides and is recorded under that day. It runs until the next day's first
+  chapter of its own starts. If it and that chapter both start at 00:00, the new day's wins. A chapter
+  marked to start at or after the next day's first chapter would never run: Cadence sends nothing for it,
+  and the template's page and the Planner's day warn you under **Starts**. When the next day runs no
+  template, or only a default, a marked chapter with an **end** runs to its end, and one with no end is
+  not carried into that day (the page warns of that too). During an away period the Away template wins
+  from midnight, as it does for any chapter carried over. A template changed by hand while a marked
+  chapter is still to come takes over at the day's first chapter of its own, as it does during any
+  carry-over.
+- **Which starts can be marked.** A clock time from 00:00 to 11:59. A start by the sun that rises: a
+  sunrise, a dawn, or a sun angle on the way up. A start that waits (the building asleep, motion or a
+  sensor) when its **no sooner than** and **at the latest** times are both set, both before 12:00, the
+  latest after the earliest: both are then read on the next day. Anything else is refused when you save,
+  with the reason. A start that waits and is **not** marked is not reached after midnight, as before.
+  Moving a marked start past noon (dragging it, or **Move start to**) takes the mark off.
+- **The night.** A day's night begins at that day's first chapter of its own. From then, while a chapter
+  marked after midnight is still to come, three things do not end the night for lamps that are left alone
+  (see *Groups that are left alone*): the default filling a gap (the default there is the day's own, or
+  nothing when that day picks none), a later chapter of the same day starting while the default runs, and
+  a chapter after midnight starting. So a lamp a guest switched off at 20:30 stays as they left it through
+  an evening that ends at 23:00, a Nightlight at 01:00 and on to sunrise. When the night's last such
+  chapter has ended, the new day's default takes over and ends the night, and the lamps are sent the look
+  again. Before the day's first chapter everything is as it was in 0.23.0. Known and accepted: a template
+  whose first chapter is in the morning keeps a light changed by hand at 10:00 until the night is over;
+  and a day with only chapters after midnight keeps changes by hand until the default after its last one.
+- **Ends and holds.** An end at or before a marked chapter's start is the day after its start. A chapter
+  held back by an earlier chapter's hold starts when the hold lets go, also after midnight, up to the next
+  day's first chapter of its own; a hold that lets go after that never lets it run. A manual hold during
+  such a chapter lasts until its end. A restart at any hour comes up on the right chapter and sends
+  nothing.
+- **What shows.** The template's slate and the Planner draw a chapter after midnight below a **Midnight**
+  line at the foot of its own day, with "+1" after its time ("01:00 +1"), and a chapter that would never
+  run is drawn dimmed. The Now page's track carries the night's chapter from when it began and says
+  "After midnight: Nightlight · 01:00 +1" for today's chapters that have not started. The dashboard's
+  status keeps today's own chapters in `timeline`; today's chapters after midnight are under
+  `after_midnight`, which the installed cards do not read yet (see the changelog for what they draw).
+  The carry-over also says `since`, when it began.
+- **A template that marks nothing** behaves exactly as it did in 0.23.0, in everything but **Resume**
+  (below). Updating changes nothing that is stored.
 
 Cadence only changes what a chapter explicitly says. If Coffee Bar starts a playlist and Breakfast
 has no music, Breakfast changes the lights and leaves the music exactly as it is.
@@ -393,6 +437,9 @@ A block shows its chapter's colour and name. The template does not hold the chap
   when its condition comes" on hover.
 - **The time before the first chapter** is greyed, "Carried over from the day before": whatever the
   day before was running goes on until the first chapter starts.
+- **Chapters after midnight** (marked **After midnight**) are drawn below a **Midnight** line under the
+  day, with "+1" after their time, up to where the night runs (the next day's first chapter, at most 36
+  hours down). They are not drawn as carried over at the top.
 - **Chapters switched off** are not drawn. They are listed under the slate after "Off in this
   template:", with their start; pick one to turn it on again.
 - **The keyboard.** Each block can be reached with Tab and opened with Enter or Space.
@@ -808,7 +855,8 @@ room. For a lamp in such a group:
   the press, and the lamp stays marked until the next look.
 - It is let go when the night ends: the first chapter to start on a later date than the one it was
   marked on takes it again, and so does the default beneath the day taking over, or a chapter starting
-  while the default runs (a lamp changed by day, under the default, is not kept for the night). Sooner if whoever changed it puts it back where Cadence had it (it must
+  while the default runs (a lamp changed by day, under the default, is not kept for the night). On a day
+  with a chapter marked after midnight the night is longer: see *Chapters after midnight*. Sooner if whoever changed it puts it back where Cadence had it (it must
   be at the level the look had for it when it was marked, and the look must still have it there;
   nothing is sent to it). If the look has moved on, it stays marked: a light switched off at dusk is
   not switched off again at two in the morning.
@@ -1129,7 +1177,7 @@ building: Settings no longer has "Manual hold behaviour". There are four choices
 - **Hold for a set time.** The same hold, but it lasts the **Minutes** you give. When they are up the
   lights fade back to the chapter's look, over the chapter's own fade. The music is not started again.
   Nothing fades back into an empty building, or while auto mode is off, and it is not tried again
-  later. The hold still ends early at the next chapter, on **Resume automation now**, and so on. The
+  later. The hold still ends early at the next chapter, on **Resume automation now** (which fades back too), and so on. The
   length is fixed when the hold begins: editing the chapter during a hold changes the next hold, not
   this one. There is no limit to how often this happens: something that keeps changing a light is
   undone each time the minutes run out, all chapter long.
@@ -1211,7 +1259,15 @@ didn't expect it (outside the grace window that covers each chapter's fade), or 
 through Home Assistant on a chapter that puts its lights back. The Now page and the dashboard cards
 show it, with when it ends: the next chapter's start, or the running chapter's end when that comes
 first ("until the chapter ends" when the end waits on a condition). **Resume automation now** on the
-Now page, or resuming from a dashboard card, ends it early.
+Now page, or resuming from a dashboard card (or the `resume` command), ends it early, and the lights
+fade back to the running chapter's look over the chapter's own fade, as they do when a hold for a set
+time runs out. The music is not started again. Nothing is sent while auto mode is off, into an empty
+building on a day that runs only when occupied, or in a dry run (Activity says what it would do); a lamp
+that is left alone stays left alone. Pressed just as the next chapter starts, only the new chapter's
+look is sent. If Home Assistant is away, the fade back goes out when it is back, unless the chapter has
+changed meanwhile. A restart in the moment between the press and the fade loses it. Every other way a hold
+ends (the next chapter, the minutes running out, an away period, a template change, a look applied by
+hand) is as it was. Before 0.24.0 Resume only ended the hold and sent nothing.
 
 ### The Settings page
 
@@ -1303,7 +1359,7 @@ Cadence publishes three entities for it, and for your own automations:
 
 | Entity | State | Useful attributes |
 | --- | --- | --- |
-| `sensor.cadence_status` | `auto`, `hold`, `off` or `idle` | `auto_active`, `auto_reason`, `auto_override`, `chapter`, `variant`, `next`, `hold`, `timeline`, `auto_windows`, `dry_run`, `template`, `template_id`, `templates`, `day_detached`, `presence`, `away`, `last_command`, `events`, `events_dropped`, `sky`, `sky_mode`, `sky_sensor`, `weather`, `transition`, `tomorrow` |
+| `sensor.cadence_status` | `auto`, `hold`, `off` or `idle` | `auto_active`, `auto_reason`, `auto_override`, `chapter`, `variant`, `next`, `hold`, `timeline`, `auto_windows`, `dry_run`, `template`, `template_id`, `templates`, `day_detached`, `presence`, `away`, `last_command`, `events`, `events_dropped`, `sky`, `sky_mode`, `sky_sensor`, `weather`, `transition`, `tomorrow`, and, from 0.24.0, `after_midnight` (only when today has chapters that start after midnight) |
 | `sensor.cadence_chapter` | current chapter name, or `none` | `variant`, `since`, `next`, `next_at`, `template`, `template_id` |
 | `sensor.cadence_days` (from 0.19.0) | how many of the coming days have a template chosen by hand | `days`, `dropped` (see *The coming days* below) |
 

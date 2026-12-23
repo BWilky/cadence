@@ -2,8 +2,8 @@
 
 * ``starter`` — a generic day outline with no Home Assistant entity links, so a fresh install has
   something to look at. Loaded automatically on first start.
-* ``barnabas`` — the Barnabas Landing station: Cadence Scenes mapped to the RA2 KP_PHANTOMSCENES
-  phantom keypad, Bose CSP zones and the SpotifyPlus player. Imported from Settings.
+
+Only what is in ``seed_data/`` can be imported; `available_seeds` lists it and `load_seed` raises FileNotFoundError for any other name.
 """
 
 from __future__ import annotations

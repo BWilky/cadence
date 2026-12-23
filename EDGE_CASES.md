@@ -44,6 +44,11 @@ Most entries are one of a few mistakes. Check a new feature against each.
     reads "the current chapter" by id, date or place (holds, the hand watch, the night for the lamps, the journal, the
     music, previews, the status) must be asked what it does when nothing is current, and when the current chapter is
     the default (see "Chapters that end" and "The default").
+11. **A row that starts on another date than its own day.** Since 0.24.0 a start can be marked after midnight: the row
+    starts on D+1 and belongs to D. Anything keyed or dated by "the day the row starts" (a look's date, a music key, a
+    lamp night, `ended`, `triggered` and `released`, a hold's hard end, the journal) must use the row's own `day`, and
+    anything that reads "yesterday's last chapter" must ask what it does for a night with a marked row (see "The night
+    after midnight").
 
 ---
 
@@ -131,9 +136,33 @@ Most entries are one of a few mistakes. Check a new feature against each.
   `::test_null_removes_them`, `::test_an_unknown_default_is_refused`,
   `::test_a_chapter_that_is_a_default_cannot_be_deleted`, `tests/test_old_documents.py::test_a_template_a_plan_and_a_place_from_before_load`.
 
+### A page left open from before a start could be marked after midnight
+- **Scenario:** a Templates page or a Planner pane loaded before 0.24.0 stays open across the update and saves a template or
+  a day whose starts include one marked after midnight (marked by a current page earlier, or by hand). Its starts carry no
+  `after_midnight` key.
+- **Catch:** a start is stored whole, so the save would have written every start with the mark off, and the chapter would
+  have started in its own date's small hours the next morning.
+- **Rule now:** a save that does not send the key keeps the stored one (`routes._keep_start_keys`, by place id, places that
+  use a shared chapter included, and for a day's `chapter_overrides[].start` by chapter id; from `model_fields_set`); `false`
+  sent clears; a new place keeps nothing. The stored mark is kept only when the sent start equals the stored one, or may
+  carry the mark (rules in `_why_not_after_midnight`); otherwise the start is saved unmarked with no error: an old page
+  cannot know of the mark, and a chapter moved past noon from one silently loses it (which is what moving it there means).
+  A refusal (400, `"<chapter>" cannot start after midnight: <why>`) is only ever for a mark the page itself sent. A stored
+  start that already breaks the rules still loads and saves unchanged, and an unmarked document saves untouched. A mark on an
+  end is neither refused nor kept. The current pages send the key on every start, so they never rely on this rule.
+- **Guarded by:** `tests/test_shared_chapters_api.py::test_a_page_from_before_keeps_the_mark`, `::test_false_clears_the_mark`,
+  `::test_a_new_place_keeps_nothing`, `::test_a_days_own_chapters_and_an_override_keep_the_mark`,
+  `::test_a_mark_the_rules_do_not_allow_is_refused`, `::test_a_stored_start_that_breaks_the_rule_still_saves_unchanged`,
+  `::test_a_changed_start_with_no_key_is_kept_marked_only_if_it_may_be`, `::test_a_days_own_chapters_do_the_same`,
+  `::test_a_mark_sent_true_with_13_is_still_refused`, `::test_a_document_with_no_mark_saves_untouched`,
+  `::test_a_mark_on_an_end_neither_refuses_nor_is_kept`, `::test_the_same_place_with_another_ref_keeps_the_mark`,
+  `::test_a_new_override_for_a_chapter_not_on_the_template`; `tests/test_old_documents.py::test_a_start_from_before_loads_unmarked`.
+
 ### Going back a version
 - **Scenario:** 0.19 cannot read templates saved by 0.20.
 - **Rule now:** none in code. The changelog says so, and an update is installed with a backup.
+- **0.24.0 to 0.23.0:** 0.23.0 loads everything and ignores `after_midnight`, so a chapter marked after midnight starts on its
+  own date's small hours instead of the next day's; Resume only ends the hold again. Nothing is lost on the way back.
 
 ## Saving from the app
 
@@ -1122,6 +1151,75 @@ Most entries are one of a few mistakes. Check a new feature against each.
 
 ## The night after midnight
 
+### The day's night, and a mark that would never run
+- **Scenario:** Overnight (23:30) and Late (marked, 01:00) on a template whose new date has its own first chapter at 07:00; or
+  a chapter marked at 08:00 on a template whose own first chapter is at 07:00; or the new date's own chapter and a marked one
+  both at 00:00.
+- **Catch:** the rows of the night before were read as yesterday's, so a marked row (which starts on tomorrow's date) was
+  read as a row of today at its D+1 time (the old lines would have run Late at 01:00 as today's chapter, and named it next).
+- **Rule now:** last night's rows, marked ones included, run in order until the new date's first own chapter starts (the bound);
+  from then only the new date's chapters start. A marked row that would start at or after the bound never runs: nothing is sent
+  for it, and the editor warns under Starts. A tie at 00:00 goes to the new date. A marked row of today is not today's chapter
+  in today's small hours (`timeline` leaves it out; it is `after_midnight`). On a new date that runs no template, or only a
+  default, a marked row with an end runs to its end and one with no end is not carried. Away lights win from midnight, and a
+  template change by hand waits for the day's first own chapter, as for any carry-over.
+- **Guarded by:** `tests/test_after_midnight.py::test_overnight_carries_until_the_tail_then_the_tail_runs`,
+  `::test_the_new_dates_own_chapter_stops_the_night`, `::test_a_tie_at_midnight_goes_to_the_new_date`,
+  `::test_todays_own_tail_does_not_run_in_todays_small_hours`, `::test_a_day_that_runs_nothing_carries_no_endless_tail`,
+  `::test_away_lights_win_from_midnight`, `::test_a_template_change_waits_for_the_first_own_chapter`,
+  `::test_next_and_carry_over_name_the_night`. The editor's two warnings are drawn by `PlaceEditor.nightWarnings`: no test
+  (the front end has no test runner); looked at in a browser on a scratch copy when the pages were built.
+
+### A restart at 00:30 with a chapter still to come, and at 01:30 with it running
+- **Scenario:** Cadence restarts at 00:30 (Late marked, 01:00, still to come) and at 01:30 (Late running), at 16:00 and 21:30 too.
+- **Catch:** the night is read from the lists and the clock, nothing about it is stored (only `applied`, `triggered`, `released`
+  and `ended`, which carry Late's own day), so a restart must come up on the same chapter, dated by Late's day, and send nothing.
+- **Rule now:** as stated. After the restart nothing is sent, `active_leds` are taken up again, and a marked waiting start or
+  end remembered under its own day is not lost. The one thing kept in memory is which tick found the night over mid-gap (see
+  "A chapter of the night still to come is switched off…").
+- **Guarded by:** `tests/test_after_midnight.py::test_a_restart_before_and_during_the_tail`,
+  `::test_a_waiting_end_on_a_tail_is_remembered_across_a_restart`,
+  `::test_a_marked_waiting_start_is_reached_after_midnight` and, for the lamps, `tests/test_lamps_left.py::test_a_days_night_begins_at_its_first_chapter` (restarts at 16:00, 21:30 and 00:30).
+
+### The first tick of a new install: nothing marked starts on a UTC clock
+- **Scenario:** a first start (nothing saved), so the first tick reads UTC until Home Assistant has said where the building is.
+- **Catch:** by that clock a row marked after midnight can already have started (or its hold, end or waiting start can have
+  come), and it would be recorded and saved before it is true.
+- **Rule now:** before the place is known last night's rows are read as a list with no mark: no marked row is carried, armed,
+  started, judged, held, ended or recorded. Yesterday's own rows are judged as they always were (see "Known and accepted").
+- **Guarded by:** `tests/test_after_midnight.py::test_no_tail_starts_on_the_utc_tick`,
+  `::test_no_tails_hold_is_judged_on_the_utc_tick`,
+  `::test_the_first_tick_with_no_place_known_ends_releases_and_triggers_nothing_of_the_night`.
+
+### A marked start, a waiting start that is not marked, and a marked start on a change of clock
+- **Scenario:** a chapter marked at 00:00 or 11:59; at sunrise or a rising sun angle (and a day with no crossing); a waiting
+  start (asleep, motion, a sensor) marked with its earliest and latest before noon; the same start not marked; a marked start
+  on a daylight-saving change day.
+- **Catch:** a marked start must be read on the next calendar day in every kind (a waiting start's two times on D+1, no extra
+  day on a marked `latest`), an end counted from the start's own date (at or before the start: the day after it), and an unmarked
+  waiting start must still not be reached after midnight (the day recorded from 0.22.0 pins it).
+- **Rule now:** `schedule.resolve_day` resolves a marked row on D+1 and gives every row its `day` and `tail`; `resolve_end` and
+  `hold_end(…, tail=True)` count from the start's own date; unmarked rows resolve exactly as before (checked for every seed
+  template on 53 dates against 0.23.0's resolver). `hold_end` takes `tail=` as a keyword so an unmarked waiting row that fired
+  after midnight keeps the hard end it always had.
+- **Guarded by:** `tests/test_schedule.py::test_a_marked_clock_start_is_the_next_days`,
+  `::test_a_marked_clock_start_at_midnight_and_just_before_noon_is_the_next_days`, `::test_a_marked_sunrise_is_tomorrows_sunrise`,
+  `::test_a_marked_sun_start_with_no_crossing_falls_back_on_the_next_day`, `::test_a_marked_rising_sun_angle_is_the_next_mornings`,
+  `::test_a_marked_waiting_start_reads_both_times_on_the_next_day`,
+  `::test_a_marked_start_on_a_daylight_saving_change_day_reads_that_days_clock`, `::test_a_tails_end_counts_from_its_own_start`,
+  `::test_a_tails_hold_counts_from_its_own_start`, `::test_unmarked_rows_resolve_as_before`, the `of_the_night` tests, and
+  `tests/test_after_midnight.py::test_an_unmarked_waiting_start_is_not` and `::test_a_tails_hold_counts_its_hard_end_from_its_own_start`.
+
+### A chapter moved past noon on a page
+- **Scenario:** a marked start is dragged, duplicated or moved with "Move start to" to 12:00 or later, or a time of day is typed
+  through noon.
+- **Catch:** spreading a marked clock start and changing only the time kept the mark, and the server then refused the save.
+- **Rule now:** the pages clear the mark in the same change (`movedStart`, `settled`); a start dropped below 24:00 on the grid is
+  marked. An empty clock time while being typed keeps the mark until there is a time to judge. A refusal from the server stays
+  the answer for a mark a page should not have sent.
+- **Guarded by:** nothing in the repository (the front end has no test runner). Looked at in a browser on a scratch copy when
+  the pages were built (a drag past noon clears the mark and the save is accepted); a debt.
+
 ### A hold on a chapter marked after midnight, before Home Assistant has said where the building is
 - **Scenario:** a first start (no place saved) at 18:00 in the building, so the first tick's clock reads 01:00 the next
   day in UTC. Last night's template has Late, marked after midnight at 00:30, holding the next chapter back while the
@@ -1268,14 +1366,18 @@ Most entries are one of a few mistakes. Check a new feature against each.
   carry-over: one column from 00:00 to today's first chapter named for it, and "<name> from yesterday runs until <time>" while
   that time is ahead; they cannot be told `since`, so that column is under Late's name from 00:00 once Late has started,
   though before 01:00 it was the default's (at 00:30 the entity says Night). A day and a day before that mark nothing post
-  exactly the keys they always did (`carry_over` has no `since`, a row no `end_earliest`, the status no `after_midnight`).
+  exactly the keys, order and values they always did on the posted entities (`carry_over` has no `since`, the status no
+  `after_midnight`). The in-process status (`/status` and the WebSocket) and the API answers are another matter: a row whose
+  end waits for a condition and has a hard latest and an earliest gains `end_earliest`, for any template, marked or not (the
+  pages need it so as not to work out a waiting end's morning themselves; additive, never posted). `day` and `tail` are on the
+  rows of the previews and `GET /days` for every template; `since` and `after_midnight` only where a night has them.
 - **Guarded by:** `tests/test_publish.py::test_a_one_storyline_site_with_no_mark_publishes_as_before`,
   `::test_tails_are_published_apart_from_the_timeline`, `::test_the_tails_go_last_in_the_trim`;
   `tests/test_after_midnight.py::test_tails_are_published_apart_from_the_timeline`,
   `::test_the_gap_says_the_nights_default_runs_and_what_is_beneath_it`,
   `::test_a_default_that_began_after_midnight_is_carried_from_then`,
   `::test_the_nights_day_with_no_default_leaves_nothing_beneath_its_gap`,
-  `::test_what_is_next_is_the_same_on_the_entities` and `::test_a_day_with_no_tail_publishes_no_after_midnight`.
+  `::test_what_is_next_is_the_same_on_the_entities` and `::test_a_day_with_no_tail_publishes_no_after_midnight`; the keys the API answers gain: `tests/test_shared_chapters_api.py::test_the_preview_and_the_days_carry_each_rows_day_and_its_ends_earliest`.
 
 ### A template change names a chapter after midnight only when it runs
 - **Scenario:** at 23:45 the day is switched, from the next chapter, to a template whose only later row is marked after midnight
@@ -1339,9 +1441,25 @@ Most entries are one of a few mistakes. Check a new feature against each.
 - A hold the tick itself begins on the tick the default takes over, in an empty building that runs only when occupied,
   keeps a time already past ("until 12:00") until the next chapter, as a hold begun on any chapter's start does. A hold
   begun between two ticks is released by the takeover on the next tick.
-- The pages work out for themselves that a waiting end's `earliest` at or before the chapter's start is the next
-  morning; the status rows carry no `earliest`. The Now track draws a waiting end up to its latest with a mark, not a
-  tail.
+- The Now page's track works out for itself that a waiting end's `earliest` at or before the chapter's start is the next
+  morning, and draws a waiting end up to its latest with a mark, not a tail: it passes no earliest. (The template's slate
+  and the Planner no longer do: since 0.24.0 they read the row's `end_earliest`, which the app computes; only the Ends help
+  line in the editor still says "the next morning" of a draft time, which is help, not drawing.) A row whose end waits but
+  has no hard latest carries no `end_earliest`, and the pages fall back to the chapter's own earliest on its own date.
+- The dashboard cards installed today draw `carry_over` as one column from 00:00 to today's first chapter named for the
+  running row. On a night with a chapter marked after midnight, from the moment that chapter starts the column is under its
+  name from 00:00, so the first hour after midnight reads as that chapter though the default (or the evening's last
+  chapter) ran then; the "runs until" line is true. `since` and `after_midnight` are for the card release.
+- On the status, `beneath` in a gap of a night says what is running: the night's own day's default, or none when that day
+  picks none, though the new date picks one (nothing is beneath that night).
+- Pressing Resume has no limit on how late the fade back can arrive after an outage within one chapter (the same as a
+  timed hold's end). Tests not written for the Resume path, for the record: a storyline test that would catch a class-level
+  flag, one that the "next chapter starts" case also sends the new look, Resume on a timed hold with minutes left, just
+  after a timed hold's own fade back, one second before the next chapter, on Put them back and Carry on, a left-alone lamp
+  across Resume, and routing by the `cadence_command` event with a storyline.
+- A marked row's `_default_for(yday)` can journal "default cannot be read" a tick earlier on a marked night; and after a
+  day with only marked rows the Planner's carry-over for the next day is None while the live tick says the row runs from
+  01:00 (it is listed on its own day).
 - A day with no chapters of its own that is sent a `default_chapter` stores it and ignores it.
 - A manual hold announced "until the chapter ends" reads "until the next chapter" after a restart (the words only: the hold
   ends at the same moment).

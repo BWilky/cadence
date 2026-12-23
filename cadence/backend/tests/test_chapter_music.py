@@ -385,7 +385,17 @@ def test_an_odd_stored_action_does_not_stop_the_start(engine, store, fake_ha, tm
 
 
 def test_the_packaged_seeds_hold_their_music_on_the_chapters(store):
-    load_seed(store, "barnabas", replace=True)
+    # Set-up only: the packaged example of a particular site is no longer shipped, so a starter chapter is given the
+    # music such an example held (one playlist, four zones unmuted and faded), written the way chapters hold it.
+    load_seed(store, "starter", replace=True)
+    zones = [f"media_player.zone_{n}" for n in "abcd"]
+    template = store.get(KIND_TEMPLATE, "standard_day")
+    next(c for c in template["chapters"] if c["id"] == "coffee")["music"] = {
+        "plays": [{"kind": "spotify_context", "entity_id": "media_player.player", "media_content_id": "spotify:playlist:x", "shuffle": True}],
+        "setup": [{"kind": "unmute", "entity_id": z} for z in zones]
+        + [{"kind": "volume_fade", "entity_id": z, "volume": 0.08, "minutes": 20.0} for z in zones],
+    }
+    store.put(KIND_TEMPLATE, "standard_day", template)
     assert all("music" not in s for s in store.list(KIND_SCENE))
     coffee = _chapter(store, "coffee")
     assert [m.kind for m in coffee.music.plays] == ["spotify_context"] and len(coffee.music.setup) == 8

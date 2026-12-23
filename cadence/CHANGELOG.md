@@ -1,5 +1,78 @@
 # Changelog
 
+## 0.24.0
+
+- **Resume fades the lights back.** When someone presses **Resume automation now** on the Now page, or
+  Resume on a dashboard card, the lights now fade back to the running chapter's look, over the chapter's
+  own fade, as they do when a hold for a set time runs out. Until now Resume only ended the hold and sent
+  nothing: a light switched off by hand stayed off until the next chapter. This is the one change that
+  every building sees, whether or not it uses anything else in this version. The music is not started
+  again. Nothing is sent while auto mode is off, into an empty building on a day that runs only when
+  occupied, or in a dry run (which logs it), and a lamp that is left alone stays left alone. Every other
+  way a hold ends is as it was. If Resume is pressed just as the next chapter starts, only the new
+  chapter's look is sent. If Home Assistant is away, the fade back goes out when it is back, unless the
+  chapter has changed by then. A restart in the moment between the press and the fade loses the fade
+  back; the lights then stay as Resume found them, as before this version.
+- **A start can be marked "after midnight".** A chapter that should come on in the small hours, such as
+  a Nightlight at 01:00, can now start on the next calendar day and still belong to the day it is on.
+  On a start's panel, a switch, **After midnight, as the end of this day's night**, appears where it can
+  be used. The chapter runs until the next day's first chapter of its own starts. If both start at
+  00:00, the new day's wins. A chapter marked to start at or after that first chapter would never run,
+  and the template's page and the Planner's day say so. A start that waits (asleep, motion or a sensor)
+  and is not marked is not reached after midnight, as before.
+- **Which starts can be marked.** A clock time from 00:00 to 11:59; a start by the sun that rises
+  (sunrise, dawn, or a sun angle on the way up); and a start that waits (asleep, motion or a sensor)
+  whose "no sooner than" and "at the latest" times are both set, both before noon, the latest after the
+  earliest. Anything else is refused when you save, with the reason. Moving a marked start past noon on
+  the pages takes the mark off.
+- **The night.** A day's night begins at that day's first chapter of its own. From then, while a chapter
+  marked after midnight is still to come, a gap that the default fills does not end the night (the
+  default there is the day's own, or nothing when that day picks none), a later chapter of the same day
+  starting under it does not end it, and a chapter after midnight starting never ends it. So a lamp in
+  a group that is left alone, which a guest switched off at 20:30, stays as they left it through an
+  evening that ends at 23:00, a Nightlight at 01:00 and on to sunrise. When the night's last chapter has
+  ended, the new day's default takes over and ends the night, and the lamps are sent the look again.
+  Before the day's first chapter everything is as in 0.23.0. Two cases are known and accepted: a
+  template whose first chapter is in the morning keeps a light changed by hand at 10:00 until the night
+  is over; and a day whose template has only chapters after midnight keeps changes by hand until the
+  default after the last of them.
+- **Ends and holds on such a chapter.** An end at or before the chapter's start is the day after its
+  start. A chapter held back by an earlier one's hold starts when the hold lets go, also after midnight,
+  up to the next day's first chapter of its own; a hold that lets go after that never runs it. A manual
+  hold begun during one lasts until its end, and a restart at any hour comes up on the right chapter,
+  dated by the day it belongs to, and sends nothing.
+- **A template that marks nothing sees nothing new, except Resume.** It sends the same to Home
+  Assistant, keeps the same record, shows the same on the pages and cards and posts the same to Home
+  Assistant, through a whole day, the carry-over from yesterday, a restart and a manual hold. A whole
+  day recorded from 0.22.0 is still kept with the tests and compared step by step. The update converts
+  nothing: no template or day is changed. A template or a day saved from the new pages carries the mark
+  on each start (switched off unless you switch it on), which 0.23.0 ignores. A page left open from
+  before the update cannot take a mark off by saving: a save that does not mention the mark keeps what
+  is stored.
+- **What the pages show.** A chapter after midnight is drawn below a **Midnight** line at the foot of
+  its own day, with "+1" after its time (24-hour, as the pages write times: "01:00 +1"), on the template's
+  slate and in the Planner, whose columns all grow to the same height. The slate and the Planner no
+  longer work out for themselves where a waiting end falls: the app tells them. On the Now page the
+  carried chapter is drawn from when it began, and today's chapters after midnight appear as one quiet
+  line, "After midnight". The Now page's track still has its own rule for a waiting end.
+- **What the dashboard cards show until their own release.** Today's chapters after midnight are not in
+  the cards' timeline: they are under a new status key, `after_midnight`, which the cards do not read
+  yet, so the cards do not draw them as chapters of today. The cards draw the hours from midnight to
+  today's first chapter as one column named for the chapter carried over. On a night with a chapter
+  after midnight, once that chapter has started the column carries its name from 00:00, so the first
+  hour after midnight is drawn with the after-midnight chapter's name although the default (or the
+  evening's last chapter) ran then. The line "runs until" is true. The carry-over now also carries
+  `since`, the time it began, which the card release will read. The tile's chapter name is right
+  throughout. The app's own status and Planner answers carry each chapter's day, and `end_earliest` on a
+  chapter whose end waits for a condition (also for a template that marks nothing); what is posted to
+  Home Assistant gains nothing for such a template.
+- **Removed.** The example configuration of one particular site is no longer shipped with the add-on. A
+  system that has imported it is not affected: what it imported is stored in its own database and stays,
+  and nothing picks that file by name at start-up.
+- **Going back to 0.23.0 keeps running.** 0.23.0 ignores the mark, so a chapter marked after midnight
+  would start in its own date's small hours instead of the next day's. Stored starts carry the new
+  key, which 0.23.0 ignores. Resume only ends the hold again. Take a backup before updating.
+
 ## 0.23.0
 
 - **A chapter can end.** On a template's page, the panel for a chapter has a new setting, **Ends**. It
