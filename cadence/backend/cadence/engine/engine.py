@@ -450,6 +450,9 @@ class Engine:
         self.calendar_cache: dict[str, tuple[float, list[dict]]] = {}
         self.publisher = Publisher(ha)
         self._swap: dict | None = None  # a template change waiting for the tick that carries it out
+        # A person's Resume released a hold: the next tick connected to Home Assistant fades the lights back to the chapter's
+        # look (`resume_hold`). In memory only: a restart before that tick loses it, and the lights stay as they are.
+        self._resumed = False
         self.running: set[str] | None = None  # the storylines the site built an engine for; None: not built by a site
         self.last_command: dict | None = None  # result of the latest cadence_command, mirrored on sensor.cadence_status
         self.show_request: dict | None = None  # last "show the card" request, mirrored on sensor.cadence_status
@@ -2013,6 +2016,16 @@ class Engine:
         self.hold = ManualHold()
         self._persist_runtime()
         self.wake()
+
+    def resume_hold(self, reason: str) -> None:
+        """A person's Resume (the `resume` command from Home Assistant and the cards, or the Now page): the hold ends as with
+        `release_hold`, and the lights fade back to the running chapter's look on the next tick connected to Home Assistant,
+        by the path a timed hold takes when its minutes are up, with its limits. A release with no hold in force changes
+        nothing, as before. It never waits for Home Assistant: the tick does the sending, as for a template change."""
+        held = self.hold.active
+        self.release_hold(reason, "resume")
+        if held:
+            self._resumed = True
 
     # ------------------------------------------------------------------ helpers
     def _match_rules(self, day: date, s: Settings, *, live: bool) -> tuple[list[RuleMatch], list[RuleMatch]]:
@@ -3597,6 +3610,13 @@ class Engine:
                 self.release_hold("timeout elapsed", "timeout")
                 lasted = (datetime.fromisoformat(until) - datetime.fromisoformat(since)).total_seconds() / 60 if since and until else 0
                 fade_back = f"Hold over after {round(lasted, 1):g} minutes: fading back to "
+        if self._resumed and self.ha.connected.is_set():
+            # A person's Resume since the last tick (`resume_hold`): the same fade back, below, on the same conditions (a
+            # hold begun again since is one of them). Not when the chapter changed meanwhile: its own look comes up, as at
+            # any chapter change. Taken once; while Home Assistant is not connected it waits, as a timed hold's end does.
+            self._resumed = False
+            if not chapter_changed:
+                fade_back = "Resumed: fading back to "
 
         if can_apply and swap and swap_applies and swap_waits:
             # Nothing is sent and a manual hold stays: "empty", "fading_off" or "quiet".
@@ -3645,7 +3665,8 @@ class Engine:
             have = {k: (self.applied or {}).get(k) for k in want}
             waiting = bool((self.applied or {}).get("deferred")) and not chapter_changed  # a swap "from the next chapter"
             if fade_back and not waiting:
-                # The hold's minutes are up: the chapter's look again, at the chapter's own fade, its music left as it is.
+                # The hold's minutes are up, or a person resumed: the chapter's look again, at the chapter's own fade, its
+                # music left as it is.
                 # A chapter that does not change look while it runs goes back to the look it had. A look only noted was
                 # never on (an empty building, a template change that waited): there is nothing to go back to.
                 if not (self.applied or {}).get("noted"):
@@ -3922,7 +3943,7 @@ class Engine:
             self.set_auto_override(mode)
             return True, {"on": "Auto mode on for today", "off": "Auto mode off for today", "none": "Auto mode back on its schedule"}[mode]
         if cmd in ("resume", "release"):
-            self.release_hold("released from Home Assistant", "resume")
+            self.resume_hold("released from Home Assistant")
             return True, "Hold released"
         if cmd == "apply":
             ok = await self.manual_apply(data.get("chapter_id") or None, data.get("variant_key") or data.get("variant") or None)
@@ -5346,6 +5367,7 @@ class Engine:
                 if not ch:
                     return False
             self.release_hold("released by manual apply", "other")
+            self._resumed = False  # the look picked by hand stands: no fade back after a Resume just before it
             if self.presence:
                 # A look applied by hand counts as someone being there: the timeout starts from now.
                 self._presence_in_use(self.now(), "a look was applied by hand")

@@ -183,6 +183,73 @@ Most entries are one of a few mistakes. Check a new feature against each.
 - **Rule now:** a timed hold whose time has passed waits for a connected tick.
 - **Guarded by:** `tests/test_hold_for.py::test_a_restart_across_the_end_still_fades_back`, `::test_home_assistant_dropping_across_the_end_still_fades_back`.
 
+### Resume left the changed light as it was
+- **Scenario:** a chapter holds until the next chapter; one light is switched off from the lighting system's own app and
+  Cadence holds; a few minutes later someone presses Resume on a card. Seen on a building on 2026-12-22.
+- **Catch:** Resume only cleared the hold. Nothing was sent, and the light stayed off until the next chapter.
+- **Rule now:** a person's Resume (the `resume` / `release` command from Home Assistant and the cards, and **Resume
+  automation now** on the Now page, both through `Engine.resume_hold`) ends the hold as before and asks the next tick for
+  the fade back a timed hold gets when its minutes are up: the same branch of the tick, with all its limits (auto mode
+  off, an empty or emptying building, a look only noted, a template change waiting, no chapter running: nothing is sent;
+  a dry run logs; the music is left as it is). Activity says "Resumed: fading back to '`<chapter>`' · `<look>`" after the
+  "Manual hold released from …" line; the journal's `hold_released` with `why: "resume"` is as before. `release_hold`
+  itself is unchanged: every other way a hold ends (the next chapter, a timed hold's own minutes, Away, a template
+  change, the building coming into use or emptying, a look applied by hand) does what it did. A release with no hold in
+  force asks for nothing. The look is the one the tick finds running: a chapter carried from yesterday or marked after
+  midnight is dated by its own day, the default's is the default's.
+- **Guarded by:** `tests/test_resume.py` (`::test_resume_fades_the_lights_back_to_the_chapters_look`,
+  `::test_resume_from_the_panel_does_the_same`, `::test_resume_does_not_start_the_music_again`,
+  `::test_resume_sends_nothing_with_auto_off`, `::test_resume_sends_nothing_into_a_building_fading_off`,
+  `::test_resume_sends_nothing_after_a_lamp_switched_on_in_an_empty_building`, `::test_resume_in_a_dry_run_only_logs`,
+  `::test_the_fade_back_is_not_a_change_by_hand`, `::test_a_hold_that_ends_at_the_next_chapter_is_as_before`,
+  `::test_a_timed_hold_running_out_is_as_before`, `::test_a_release_by_code_is_not_a_resume`,
+  `::test_resume_with_no_hold_sends_nothing`, `::test_resume_pressed_twice_fades_back_once`,
+  `::test_resume_on_a_chapter_carried_from_yesterday_fades_back_to_its_look`,
+  `::test_resume_on_a_chapter_after_midnight_fades_back_to_its_look`,
+  `::test_resume_under_the_default_fades_back_to_the_defaults_look`, `::test_resume_with_nothing_running_sends_nothing`,
+  `::test_resume_on_one_storyline_leaves_the_other`).
+
+### Something else between Resume and the tick that fades back
+- **Scenario:** Resume is pressed, and before the tick that would fade back: a look is picked by hand, the lights are
+  changed by hand again, or the next chapter starts.
+- **Catch:** the fade back asked for would have been sent over the look someone had just picked, over a new hold, or as
+  the old chapter's look in place of the new chapter's entry.
+- **Rule now:** a look applied by hand drops the request (`manual_apply`); a hold in force on that tick stops the fade back
+  as it stops any look, and the request is dropped (that hold then ends as any hold does); when the
+  chapter changed, the new chapter comes up as at any chapter change and nothing says "Resumed".
+- **Guarded by:** `tests/test_resume.py::test_a_look_applied_by_hand_after_resume_stands`,
+  `::test_a_hold_begun_again_before_the_tick_stands`, `::test_resume_as_the_next_chapter_starts_sends_only_its_look`.
+
+### Resume while Home Assistant is not connected
+- **Scenario:** Resume on the Now page while Home Assistant is not answering (a card's Resume comes through Home
+  Assistant, so it cannot arrive then).
+- **Rule now:** the hold ends at once, as before; the fade back waits for the first tick connected to Home Assistant and is
+  sent once then, as a timed hold's end waits.
+- **Guarded by:** `tests/test_resume.py::test_resume_while_home_assistant_is_away_fades_back_once_it_is_back`.
+
+### A restart between Resume and the tick
+- **Scenario:** Cadence stops or restarts after Resume was pressed and before the next tick (the press wakes the tick, so
+  the window is a moment).
+- **Rule now:** accepted. The release is saved; the fade back asked for is kept in memory only and is lost. The lights
+  stay as they are, as Resume left them before 0.24.0, and the next look the schedule sends replaces them.
+- **Guarded by:** `tests/test_resume.py::test_a_restart_between_resume_and_the_tick_leaves_the_lights`.
+
+### Resume during the chapter's own fade in
+- **Scenario:** the hold began while the chapter was still fading in; Resume a few minutes later.
+- **Rule now:** as a timed hold's fade back: the chapter's look over the chapter's whole fade again, from where the lights
+  are (the hold stopped the first fade).
+- **Guarded by:** `tests/test_resume.py::test_resume_fades_the_lights_back_to_the_chapters_look` (the hold begins during
+  the look's 20-minute fade in; the fade back is 20 minutes).
+
+### Resume on the lights found on as run only when occupied started
+- **Scenario:** run only when occupied starts with the lights on and nobody on the sensors; Cadence holds them (a hold that
+  is not a change by hand and is never timed), and someone presses Resume.
+- **Rule now:** when the chapter's look was never sent (only noted), nothing is sent, as before; when it was sent before
+  the mode started, the look fades back: a person asked, the building is in use and its lights are on. The quiet time
+  goes on as before either way.
+- **Guarded by:** `tests/test_resume.py::test_resume_on_lights_found_on_with_nothing_sent_yet_sends_nothing`,
+  `::test_resume_on_lights_found_on_after_the_look_was_sent_fades_back`.
+
 ### A change just after a restart
 - **Scenario:** the add-on restarts or is updated with a look on; a moment later someone switches one of its lights
   off at a wall control.
