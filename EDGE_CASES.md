@@ -1515,13 +1515,21 @@ Most entries are one of a few mistakes. Check a new feature against each.
   off). The smoothed value then rests on reports made inside the time it smooths over. Nothing else the sky decides changes:
   the level, `live`, `usable` and `steady` are as they were. A sensor that reports every 20 minutes can start a chapter by
   light only in the 15 minutes after a report.
-- **Known remaining strip:** a sensor silent for less than the smoothing time is still trusted. Silent from 16:34, its last
-  report is 10 minutes old at the window's first tick (16:44), and Dusk starts by light there.
+- **Known remaining strip (ruled to stand):** a sensor's last word is believed for one smoothing time (the pages' "judging
+  time"), before the window and inside it alike. Silent from 16:34, its last report is 10 minutes old at the window's first
+  tick (16:44), and Dusk starts by light there. Inside the window: bright every minute until 16:59, one report of 5 lx at
+  17:00, then silence: the tracker samples 5 lx again on every tick, its 15-minute median turns dark at 17:07, and Dusk starts
+  by light then, on a report 7 minutes old. So a sensor that goes quiet after a dark report can start the chapter within a
+  smoothing time of that report: when the window opens, at the "not before" time, or about half a smoothing time after the
+  report. Home Assistant counts a report only when the value changes (the engine reads `last_updated`), so a sensor that
+  repeats the same number is silent to Cadence.
 - **Guarded by:** `tests/test_start_by_light.py::test_a_sensor_silent_since_before_the_window_starts_nothing_by_light`,
   `::test_a_sensor_silent_for_less_than_the_smoothing_time_can_still_start_it` (the strip, pinned),
+  `::test_a_sensor_that_goes_quiet_in_the_stretch_is_believed_for_a_judging_time` (the 17:00 / 17:07 case, pinned),
   `::test_a_sensor_that_goes_silent_in_the_window_is_trusted_only_for_the_smoothing_time`,
   `::test_a_slow_sensor_starts_it_only_within_the_smoothing_time_after_a_report`, `::test_with_smoothing_off_the_stale_time_is_the_limit`,
-  `tests/test_sky.py::test_fresh_is_a_report_within_the_smoothing_time`, `::test_fresh_has_no_allowance_for_a_low_sun`.
+  `tests/test_sky.py::test_fresh_is_a_report_within_the_smoothing_time`, `::test_fresh_has_no_allowance_for_a_low_sun`,
+  `::test_a_reading_live_only_by_the_low_sun_can_be_steady_and_not_fresh`.
 
 ### The first tick before the building's place is known
 - **Scenario:** a first start; connected, but Home Assistant has not yet said where the building is, so the clock reads UTC and
@@ -1594,11 +1602,12 @@ Most entries are one of a few mistakes. Check a new feature against each.
   has a hold of its own, until 17:30 at the latest (from a start pushed to 17:50: tomorrow's 17:30). Yesterday's Evening holds
   into the morning, keeping today's Early (05:00) waiting; last night's Overnight holds, keeping Late (marked at 05:00) or its
   own rows waiting, while a start by light of the morning or of the night is in its window.
-- **Catch:** the step first ran before the holds were applied: Dusk was recorded and said "started by light" at 17:45 and then
-  held back. Round 1 judged the holds again on its own (`_holds_now`) from the starts before the holds had pushed them: a
-  holder's hard end read from 15:00 instead of 17:50 let Dusk be recorded and said by light while Afternoon held it, and its
-  row kept `by: "light"` when it started at the hold's release; and a row a hold had kept waiting looked started, so on the
-  tick the hold let go the start by light jumped Afternoon, Early or Late, which never ran.
+- **Catch (history of the review rounds, not the code as it is):** the step first ran before the holds were applied: Dusk was
+  recorded and said "started by light" at 17:45 and then held back. An earlier attempt re-derived the hold rules in a helper
+  (`_holds_now`, since removed) from the starts before the holds had pushed them: a holder's hard end read from 15:00 instead
+  of 17:50 let Dusk be recorded and said by light while Afternoon held it, and its row kept `by: "light"` when it started at
+  the hold's release; and a row a hold had kept waiting looked started, so on the tick the hold let go the start by light
+  jumped Afternoon, Early or Late, which never ran.
 - **Rule now (the controller's rulings):** the start by light is decided after the holds, from the rows as the holds left them,
   before the current chapter is chosen. A row a hold keeps waiting is a row still to come, and the chapter running must not have
   started on this tick (since the last tick's time), so a row a hold let go is entered, sent and seen first and the start by
@@ -1739,6 +1748,17 @@ Most entries are one of a few mistakes. Check a new feature against each.
   `::test_a_start_at_the_sun_time_shows_the_sun_time_and_no_by`, `::test_a_light_start_after_midnight_publishes_apart_with_its_window`,
   `tests/test_publish.py::test_light_from_goes_with_the_other_optional_keys_in_the_trim`.
 
+### What the pages draw for a start by light that has come, or is tomorrow's
+- **Scenario:** the Planner shows yesterday, where Dusk has a light level; the Now page late in the evening, when the next
+  chapter is tomorrow's Morning, a start by light (today's Morning, by the same id, is long past).
+- **Catch:** a past day drew "or sooner" and the hatched stretch for a start that had already come; the Next row looked the
+  chapter up by id in today's rows only, found today's Morning, past, and showed tomorrow's sun time with no "or sooner".
+- **Rule now:** `lightFrom` (`Track.tsx`) answers null for a date before today, so a past day draws neither. The Now page reads
+  the next chapter from today's row only when its time is the row's; otherwise from the rows after midnight and tomorrow's
+  (`tomorrow.chapters` carries `light_from`), by id and time. Last night's rows, next while the night runs, are on no list
+  the status carries, so their time reads without "or sooner". A template with no start by light draws exactly as before.
+- **Guarded by:** looked at in a browser (the front end has no tests).
+
 ### The editor asks for the light before anything has been read
 - **Scenario:** the start editor opens on a building just started, with no sensor set, or on a storyline whose tracker has not read.
 - **Catch:** a route that ticked the engine to answer, or answered from another storyline's reading, or named the sensor.
@@ -1831,9 +1851,12 @@ Most entries are one of a few mistakes. Check a new feature against each.
   moment of the change, and that is kept in memory only: after a restart in that gap the default beneath is as for a
   night with nothing marked (the same default runs on as one run, or the new date's from 00:00). Guarded by
   `tests/test_lamps_left.py::test_a_tail_switched_off_in_the_gap_ends_the_night_then`.
-- A sensor that went silent less than the smoothing time before the window of a start by light opens, having last said it
-  was dark, is still believed (`fresh` is a report within the smoothing time): the chapter can start by light the moment
-  the window opens, on a report up to that old. Pinned by `tests/test_start_by_light.py::test_a_sensor_silent_for_less_than_the_smoothing_time_can_still_start_it`.
+- A sensor's last word is believed for one smoothing time (`fresh` is a report within the smoothing time), before the window
+  of a start by light and inside it: having last said it was dark and then gone quiet, it can start the chapter when the
+  window opens, at the "not before" time, or about half a smoothing time after the report, on a report up to that old. A
+  sensor that repeats the same value is quiet to Cadence (Home Assistant moves `last_updated` only on a change). Pinned by
+  `tests/test_start_by_light.py::test_a_sensor_silent_for_less_than_the_smoothing_time_can_still_start_it` and
+  `::test_a_sensor_that_goes_quiet_in_the_stretch_is_believed_for_a_judging_time`.
 - A sensor that reports less often than the smoothing time (only on a change, or every 20 minutes) is believed only within
   the smoothing time after each report, so it can start a chapter by light only then; a sensor that says nothing in steady
   light is not believed in between. Guarded by `tests/test_start_by_light.py::test_a_slow_sensor_starts_it_only_within_the_smoothing_time_after_a_report`.
@@ -1852,9 +1875,9 @@ Most entries are one of a few mistakes. Check a new feature against each.
   time.
 - The start editor's "Outside now" is the smoothed light read when the panel opens or the switch is turned on, not live, and it does not
   say whether Cadence would believe the reading at that moment. Saving with the switch on and the number empty stores the start with no
-  level (the panel says to give one or switch it off).
-- A day shown in the Planner that is already past can draw "or sooner" and the hatched stretch for a start that has already
-  come, where the server sends `light_from` for it (the page cannot tell without a clock for that day).
+  level, as the panel says ("Give a light level. Without one this is saved as off.").
+- The "not before" warning on the start's panel is judged on the one day drawn (today in a template, the day in the Planner),
+  and says so with that day's sun time: a time that closes the stretch in winter may leave one in summer.
 - A row of last night released after midnight by its own night's hold has no `carry_over.since` (it is set only for marked
   rows), and `manual_apply` with no chapter answers False under that row (it reads today's rows only). Older than 0.25.0.
 - `light_lux` takes `true` and `"40"` by pydantic's lax numbers, as the other numbers do, and `-0.0` is stored as `-0.0`.

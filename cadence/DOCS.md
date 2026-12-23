@@ -263,17 +263,20 @@ the next day's first chapter starts."
 dark. On the chapter's **Starts** panel, for a start by the sun (never a clock time, a start that waits,
 or an end), switch on **Or sooner by light**. Its help says: "The chapter still starts at the sun time at
 the latest. It can start up to three hours sooner when the light sensor says so. With no light sensor, or
-one that has stopped reporting, it starts at the sun time." Then fill in:
+one that has been quiet for a while, it starts at the sun time." Then fill in:
 
 - **when the outside light falls below** *a number* **lux**, for a start that sets (sunset, dusk, or a
   sun angle on the way down), or **when the outside light rises above** *a number* **lux**, for one that
   rises (sunrise, dawn, a sun angle on the way up). The words follow the start; change the sun event and
   they change with it, and the number stays. With the switch on and no number, the panel says "Give a light
-  level, or switch this off." and the start is saved as off.
+  level. Without one this is saved as off." and the start is saved as off.
 - **not before**, and an optional time. The chapter does not start by light before this time. Left empty,
   the earliest is three hours before the sun time. If the time is at or after the sun time, there is no
-  stretch left and the panel warns: "With this "not before" time it would never start by light." The
-  warning shows once both a level and a time are set and the drawing of the day shows no stretch.
+  stretch left and the panel warns: "With this "not before" time it would not start by light today (the
+  sun time is 17:29)." In the Planner's day it says "on this day" instead of "today". The warning shows
+  once both a level and a time are set and the drawing of the day shows no stretch. It is judged on that
+  one day's sun time, which moves with the seasons: a time that closes the stretch in winter may leave
+  one in summer, and the other way round.
 
 The rules, in the order you would meet them:
 
@@ -288,10 +291,11 @@ The rules, in the order you would meet them:
   time (15 minutes to begin with) since Cadence started, Home Assistant came back, or the sensor last
   dropped out; and it has reported within that same time (within **Stale after**, when judging is set
   to 0 minutes, and never longer ago than **Stale after**). The chapter then reads the smoothed light, the
-  middle value of that time, so a passing cloud is not enough. With no light sensor set, a sensor that has
-  stopped reporting, Home Assistant not connected, or the building's place not yet known, nothing starts
-  by light and the chapter starts at its sun time, as it always did. After a restart a chapter waits a whole
-  judging time before it can start by light.
+  middle value of the readings over that time (Cadence samples the light on every tick), so a passing
+  cloud is not enough. With no light sensor set, a sensor that last reported more than a judging time
+  ago, Home Assistant not connected, or the building's place not yet known, nothing starts by light and
+  the chapter starts at its sun time, as it always did. After a restart a chapter waits a whole judging
+  time before it can start by light.
 - **Only when it is next.** A chapter does not start by light while another chapter is still to come
   before its sun time: one of today's, or one of last night's that runs after midnight. A start by light
   never jumps over a chapter placed before it. Nor does it on the tick another chapter starts or is released
@@ -309,50 +313,69 @@ The rules, in the order you would meet them:
   way: "until 19:00" on that chapter is 19:00 the next day, however early it started by light.
 - **What shows.** Until it starts, the Now page, the status, the cards, the Planner and tomorrow show
   the sun time; in the app it reads, for example, "17:29 or sooner", and a hatched stretch is drawn from
-  when it may begin up to the sun time, as for a start that waits. When the chapter has started by light,
-  today shows the time it started, and the app says "started by light; the sun time was 17:29". The
-  posted entities carry `light_from` (when the stretch opens) on a chapter that has a light level; see
-  *Dashboard card* below.
+  when it may begin up to the sun time, as for a start that waits: just above the block in the Planner
+  and on a template's slate, to the left of the block on the Now page's track. A day already past draws
+  neither. When the chapter has started by light, today shows the time it started: the Now page says
+  "Started 15:37 · by light", and the block's tooltip says "started by light; the sun time was 17:29".
+  The two Home Assistant sensors Cadence posts carry `light_from` (when the stretch opens) on a chapter
+  that has a light level; see *Dashboard card* below.
+- **A manual hold before it.** A manual hold begun before a start by light is announced until the sun
+  time, and ends when the chapter starts by light.
 
 *A worked example.* Evening starts at sunset (17:29 today), **Or sooner by light** is on with
 **falls below 40 lux** and no **not before** time, so the stretch runs from 14:29. The afternoon is
 heavily overcast; the sensor reports every minute, and the light drops below 40 lx at 15:30. The
-smoothed light (the middle of the last 15 minutes) is below 40 once more than half of those readings
-are, at about 15:37. If the sensor has been steady since before 14:29 and has reported in the last
-15 minutes, Evening starts then, and Activity says:
+smoothed light (the middle value of the last 15 minutes of readings) is below 40 once more than half of
+those readings are, at about 15:37. If the sensor has been steady since before 14:29 and has reported in
+the last 15 minutes, Evening starts then, and Activity says:
 
 ```
 'Evening' started by light: 35 lx (the sun time was 17:29)
 Entering 'Evening' · On
 ```
 
-The Now page shows Evening's start as 15:37, and the sun time at 17:29 does nothing more. On a clear
+The Now page shows Evening's start as "15:37 · by light", and the sun time at 17:29 does nothing more. On a clear
 day the smoothed light is above 40 at 17:29, and Evening starts at 17:29 as it always has. On other
-days: a storm at 13:00, before the stretch opens, changes nothing; a five-minute dip at 16:30 does not
-move the smoothed light far enough; a sensor that has stopped reporting means Evening starts at 17:29;
-and a restart of Cadence at 15:30 on the overcast day delays the start to about 15:45, a whole judging
-time later.
+days: a storm at 13:00 that has passed before the stretch opens changes nothing (one still on when the
+stretch opens at 14:29 starts Evening at once); a five-minute dip at 16:30 does not move the smoothed
+light far enough; a sensor that stopped reporting more than a judging time ago means Evening starts at
+17:29; and a restart of Cadence at 15:30 on the overcast day delays the start to about 15:45, a whole
+judging time later.
 
 *What to expect of different sensors.*
 
 - **A sensor that reports every minute** (or more often than the judging time) is what this is built
   for. The chapter starts a few minutes after the light crosses the number, and a dip shorter than
-  about half the judging time does nothing.
+  about half the judging time does nothing, unless the sensor then goes quiet (below).
 - **A sensor that reports only when the light changes, or every 20 minutes.** Cadence believes a
   sensor only for the judging time after a report, so with a report every 20 minutes the chapter can start by
   light only in the first 15 minutes after each report; a sensor that stays quiet in steady light is not
-  believed in between. With such a sensor expect the sun time more often. (**Judge the reading over**
-  also sets how the sky smooths its own reading, so it is not a setting to change for this alone.)
-- **Known and accepted.** A sensor that went silent less than a judging time before the stretch opens,
-  having last said it was dark, can still start the chapter the moment the stretch opens. A start that
-  sets, with a level of 0, can never start by light, since the light is never below 0. With judging set to
-  0 minutes, one reading is enough.
+  believed in between. Home Assistant counts a report only when the value changes, so a sensor that
+  sends the same number again and again is quiet to Cadence. With such a sensor expect the sun time more
+  often. (**Judge the reading over** also sets how the sky smooths its own reading, so it is not a
+  setting to change for this alone.)
+- **A sensor slower than Stale after** (a report every 40 minutes, with **Stale after** at 30) drops out
+  between reports while the sun is up, so after each report its reading has been live for a whole
+  judging time only when that report is too old to be believed. It can start a chapter by light only once
+  the sun is low enough for the sky to count its reading live at any age (below **Light by sun °**),
+  shortly before the sun time of an evening start.
+- **Known and accepted.** A sensor's last word is believed for one judging time. Cadence samples its
+  last value again on every tick, so a sensor whose last report said it was dark, and that then goes
+  quiet, can still start the chapter within a judging time of that report: the moment the stretch opens,
+  at the **not before** time, or about half a judging time after the report. For example: bright every
+  minute until 16:59, one report of 5 lx at 17:00, then nothing: Evening starts by light at 17:07. A
+  start that sets, with a level of 0, never starts by light, since the light is never below 0. With
+  judging set to 0 minutes, one reading is enough. When the sun event does not happen that day (far
+  north, in summer or winter), the start's fallback time is used as the sun time, and the stretch is
+  the three hours before it.
 
 *"Outside now".* On the panel, beside the number, **Outside now: 1,240 lx** is the smoothed light, the
 number a start by light would compare with, read when the panel opens or the switch is turned on, not
 live. It does not say whether Cadence would believe it at that moment. If no light sensor is set, a line says
-"No light sensor is set (Settings, Light levels): this will start at the sun time." If the sensor is set
-but silent, it says "The light sensor is not reporting now."
+"No light sensor is set (Settings, Light levels): this will start at the sun time." If the sky has no live
+reading at all (the sensor quiet for longer than **Stale after**, or unavailable), it says "The light
+sensor is not reporting now." So the panel can still show a number that a start by light would not
+trust: one from a sensor that has been quiet for longer than the judging time.
 
 *A template with no start by light* behaves exactly as in 0.24.0 (apart from the one fix in the
 changelog), and the update changes nothing that is stored.
@@ -545,7 +568,8 @@ A block shows its chapter's colour and name. The template does not hold the chap
   when its condition comes" on hover.
 - **A start by the sun with a light level** (see *Starting sooner, by light*) keeps its block at the sun
   time, reads "17:29 or sooner", and has a hatched stretch just above the block, from when it may start by
-  light up to the sun time.
+  light up to the sun time (on the Now page's track the stretch is to the left of the block). A day
+  already past draws neither.
 - **The time before the first chapter** is greyed, "Carried over from the day before": whatever the
   day before was running goes on until the first chapter starts.
 - **Chapters after midnight** (marked **After midnight**) are drawn below a **Midnight** line under the
@@ -804,7 +828,8 @@ Dark or Cloudy, never Sunny.
 dark to **Without a sensor use** when the sun is half-way between **Dark below sun °** and this
 number: 0° with the first settings, the middle of -3° and 3°. In the evening it goes back to dark
 when the sun drops below that same point. And a reading that has not changed for **Stale after**
-minutes is only counted as stale when the sun is above this number.
+minutes is only counted as stale when the sun is above this number. A start by light allows no such
+exception: the sensor must have reported within the judging time, whatever the sun's height.
 
 **Home Assistant not answering.** While Home Assistant is not answering (a restart, say), the light
 level is kept as it is. That is not treated as the light sensor going offline. When Home Assistant

@@ -1841,6 +1841,24 @@ async def test_a_slow_sensor_starts_it_only_within_the_smoothing_time_after_a_re
     assert engine.triggered == {f"{D}|dusk": at(16, 45).isoformat()}
 
 
+async def test_a_sensor_that_goes_quiet_in_the_stretch_is_believed_for_a_judging_time(engine, fake_ha):
+    """Inside the stretch: bright (900 lx) every minute until 16:59, then one report of 5 lx at 17:00, then nothing. Cadence
+    samples the last value on every tick and believes it for one judging time (15 minutes) after the report, so the median of
+    the last 15 minutes' readings turns dark at 17:07 and Dusk starts by light there, on a report 7 minutes old. (The manual
+    says so: a sensor's last word is believed for one judging time.)"""
+    _dusk_day(engine, fake_ha)
+    walked = []
+    for when in _minutes(at(16, 0), at(17, 20)):
+        if when < at(17, 0):
+            _lux(fake_ha, 900)
+        else:
+            _lux(fake_ha, 5, age_s=(when - at(17, 0)).total_seconds())
+        await _tick(engine, when)
+        walked.append((when, _chapter(engine), []))
+    assert _started_at(walked, "dusk") == at(17, 7)
+    assert _by_light(engine) == ["'Dusk' started by light: 5 lx (the sun time was 19:43)"]
+
+
 @pytest.mark.parametrize(("silent_from", "starts"), [((16, 20), (16, 44)), ((16, 10), (19, 44))], ids=["24 minutes", "34 minutes"])
 async def test_with_smoothing_off_the_stale_time_is_the_limit(engine, fake_ha, silent_from, starts):
     """Smoothing off (0 minutes): a report within the stale time (30 minutes) is trusted. Silent from 16:20, the last report is
