@@ -2513,6 +2513,7 @@ class Engine:
         night: list[ResolvedChapter] | None = None,
         bound: datetime | None = None,
         today: date | None = None,
+        asleep: bool | None = None,
     ) -> bool:
         """Start sooner, by light, a chapter whose start by the sun carries a light level: a row with `light_from` (its window
         opens then and closes at its sun time, the row's `start` until it fires). Returns at once unless some row is one, so a
@@ -2533,7 +2534,9 @@ class Engine:
         nothing else moves: no other switched-on row is still to come before its sun time (a start at or after `now`; a row
         waiting for its condition from before then, or kept waiting by a hold; for today's list, last night's tails that the
         night will still run before the bound); the chapter running did not start on this tick (since the last tick's time: a
-        row a hold let go, a start that came between ticks; any, on a first tick); and, asked last, when nothing else stands in
+        row a hold let go, a start that came between ticks; any, on a first tick); its own waiting end would not come at once
+        (asked of `_arm_end` itself, `ask`: read only; a fixed end is read against the sun time, so it is never due inside the
+        window); and, asked last, when nothing else stands in
         the way, the chapter running has no hold that would keep it waiting. That is asked of `_hold_release` itself (`ask`:
         read only), with this start as the next one due: while it holds nothing is recorded; when it would let go, the release
         is recorded through `_hold_release` as at any start of the next chapter, and the chapter starts by light on that tick
@@ -2591,6 +2594,9 @@ class Engine:
             start = next((ch.start for ch, _ in pairs if ch.id == r.chapter_id), None)
             if start is None or not light_says(start, reading.smoothed):
                 continue
+            own = next((ch for ch in self._chapters_for(day, live=True) if ch.id == r.chapter_id), None)
+            if own is not None and r.end_pending and self._arm_end(day, r, own, today or day, self.settings(), now, asleep, ask=True):
+                continue  # its own waiting end would come at once: it would start and end on this tick (asked: nothing recorded)
             if running is not None and running.start:
                 rday = date.fromisoformat(running.day) if running.day else day
                 ch = next((c for c in self._chapters_for(rday, live=True) if c.id == running.chapter_id), None)
@@ -2610,13 +2616,16 @@ class Engine:
         return False
 
     def _arm_end(
-        self, src: date, r: ResolvedChapter, ch: Chapter, day: date, s: Settings, now: datetime, asleep: bool | None
+        self, src: date, r: ResolvedChapter, ch: Chapter, day: date, s: Settings, now: datetime, asleep: bool | None, *, ask: bool = False
     ) -> bool:
         """The running chapter's waiting end: from its `earliest` (from the chapter's start when it has none) it comes when
         its condition holds, or at its hard end (`end_latest`). `src` is the chapter's own day (yesterday's, for the
         chapter carried past midnight), and the end is remembered under that day's key, so a restart does not bring the
         chapter back. Asleep: the asleep sensor is on; sensor: it reads `to_state` (groups included); motion: the
-        chapter's motion has gone quiet. A sensor that cannot be read ends nothing. Returns True when the end came."""
+        chapter's motion has gone quiet. A sensor that cannot be read ends nothing. Returns True when the end came.
+
+        `ask`: only answer whether the end would come now, by the same rules: nothing is remembered in `ended`, changed on
+        the row, saved or logged (a start by light asks before it starts, so as not to start a chapter that ends at once)."""
         end = ch.end
         if end is None or r.start is None:
             return False
@@ -2642,6 +2651,8 @@ class Engine:
             came = latest
         else:
             return False
+        if ask:
+            return True
         came = max(came, datetime.fromisoformat(r.start))  # (a hard end passed before the chapter began: it ends as it begins)
         self.ended[self._ck(src, r.chapter_id)] = came.isoformat()
         r.end, r.end_pending = came.isoformat(), False
@@ -3379,7 +3390,7 @@ class Engine:
         tails = has_tails(yrows)
         yhold = self._apply_holds(yday, yrows, {c.id: c for c in self._chapters_for(yday, live=True)}, now, None, past_midnight=tails, bound=bound)
         if runs:  # and those by light, as the night's holds left them
-            self._arm_light(yday, yrows, self.sky_reading, now, bound=bound, today=day)
+            self._arm_light(yday, yrows, self.sky_reading, now, bound=bound, today=day, asleep=asleep)
         ylast = of_the_night(yrows, upto, bound)
         if ylast is None:  # a tail that has ended (else nothing has started): handed on, for the ends step to end
             came = [r for r in yrows if r.tail and r.enabled and r.start and datetime.fromisoformat(r.start) <= upto]
@@ -3391,7 +3402,7 @@ class Engine:
         if self.active_hold is None and tails:
             self.active_hold = yhold  # (the row it holds back is last night's; the holder is the night's running row)
         # Today's own start by light, as the holds left today's rows and last night's (the bound as it stood without it)
-        self._arm_light(day, chapters, self.sky_reading, now, carried=ylast, night=yrows, bound=bound)
+        self._arm_light(day, chapters, self.sky_reading, now, carried=ylast, night=yrows, bound=bound, asleep=asleep)
 
         # Current chapter: the latest of today's own started, else last night's row. (Today's tails start tomorrow.)
         current = latest_before(chapters, now)
@@ -3522,7 +3533,7 @@ class Engine:
             self.active_hold = self._apply_holds(day, chapters, by_id, now, (ylast, ych_obj, yday) if ylast and ych_obj else None)
             # A start by the sun may come sooner by light, from the rows as the holds left them (nothing below the step's first
             # test for a day with no such start)
-            self._arm_light(day, chapters, self.sky_reading, now, carried=ylast if chapters else None)
+            self._arm_light(day, chapters, self.sky_reading, now, carried=ylast if chapters else None, asleep=asleep)
 
             # Current chapter: latest started today, else carry over yesterday's last
             # (A day that runs nothing does not carry: Cadence simply leaves the building alone.)

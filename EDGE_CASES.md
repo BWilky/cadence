@@ -1574,6 +1574,23 @@ Most entries are one of a few mistakes. Check a new feature against each.
   (A waiting end with no earliest counts from the time the chapter started.)
 - **Guarded by:** `tests/test_start_by_light.py::test_an_end_is_read_against_the_sun_time`.
 
+### A start by light whose own end is already due
+- **Scenario:** Dusk ends when the building is asleep, with no earliest; the building is already asleep when it is dark enough
+  at 17:45. Or the building wakes at 18:10; or it never wakes; or the end waits from 21:00; or Dusk has a fixed end.
+- **Catch:** Dusk started by light and ended on the same tick: Activity said "started by light" then "ended by asleep", both
+  were recorded, nothing was sent and no chapter was current at the end of the tick.
+- **Rule now (the controller's ruling):** a chapter does not start by light on a tick where its own end would come at once.
+  Its waiting end is asked of `_arm_end` itself with `ask=True` (the same rules, read only: nothing in `ended`, on the row,
+  saved or said), before its hold is asked. Nothing is recorded or said; it may start by light on a later trusted tick when
+  that is no longer so, or it starts at its sun time by the usual rules, exactly as with no light level. An end whose earliest
+  is still to come does not hold it back. A fixed end never does: it is read against the sun time, so one at or before the
+  sun time is the next day's and is never due inside the window.
+- **Guarded by:** `tests/test_start_by_light.py::test_a_chapter_does_not_start_by_light_while_its_end_is_already_due`,
+  `::test_a_chapter_whose_end_stays_due_starts_at_its_sun_time_as_before` (the twin with no light level, tick by tick),
+  `::test_an_end_with_its_earliest_still_to_come_does_not_keep_a_start_by_light_back`,
+  `::test_asking_whether_an_end_would_come_records_nothing`, `::test_an_end_is_read_against_the_sun_time` (a fixed end
+  before the sun time, started by light).
+
 ### Auto mode off when it fires
 - **Scenario:** auto mode is off until 18:00 and Dusk's light comes at 17:45.
 - **Catch:** a start recorded with nothing sent could be told twice, or its look sent twice when Cadence drives again.

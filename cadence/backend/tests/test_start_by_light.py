@@ -1499,3 +1499,82 @@ async def test_asking_whether_a_hold_would_let_go_records_nothing(engine, fake_h
     assert engine.released == released and engine.store.get(KIND_RUNTIME, "state") == saved and len(engine.events) == said
     assert engine._hold_release(date(2026, 9, 22), row, ch, at(17, 45), at(17, 45)) == asked
     assert engine.released[f"{D}|daytime"] == at(17, 45).isoformat() and len(engine.events) > said
+
+
+# ----------------------------------------------------------------------------------------------- an end already due
+
+
+def _asleep_ends_dusk(engine, fake_ha, earliest: str | None = None, light_lux: float | None = 40) -> None:
+    """Dusk (by light below `light_lux`) ends when the building is asleep, from `earliest` (none: from its start)."""
+    _dusk_day(engine, fake_ha, dusk(light_lux), end=ChapterStart(kind="asleep", earliest=earliest, latest="23:30" if earliest else None))
+    s = engine.settings()
+    s.asleep_entity = "binary_sensor.asleep"
+    engine.save_settings(s)
+
+
+async def test_a_chapter_does_not_start_by_light_while_its_end_is_already_due(engine, fake_ha):
+    """Dusk ends when the building is asleep, with no earliest; the building is asleep and it is dark and trusted from 17:45.
+    Dusk would start and end on the same tick: it does not start by light, nothing is said or recorded, Daytime stays current.
+    The building wakes at 18:10: Dusk starts by light then, and is the chapter at the end of the tick."""
+    _asleep_ends_dusk(engine, fake_ha)
+    fake_ha.set("binary_sensor.asleep", "on")
+    _lux(fake_ha, 30)
+    walked = await _chapters(engine, at(17, 30), at(18, 9))
+    assert {c for _, c, _ in walked} == {"daytime"} and engine.sky_reading.steady
+    assert engine.triggered == {} and engine.ended == {} and _by_light(engine) == [] and _logged(engine, "ended by") == []
+    fake_ha.set("binary_sensor.asleep", "off")
+    walked = await _chapters(engine, at(18, 10), at(18, 15))
+    assert [(w, c, s) for w, c, s in walked if s] == [(at(18, 10), "dusk", [DUSK_FADE])] and {c for _, c, _ in walked} == {"dusk"}
+    assert engine.triggered == {f"{D}|dusk": at(18, 10).isoformat()} and engine.ended == {}
+
+
+async def _asleep_all_evening(tmp_path, name: str, light_lux: float | None) -> list[tuple]:
+    eng, ha, _ = _fresh(tmp_path, name)
+    _fixed_clock(eng, ha)
+    _asleep_ends_dusk(eng, ha, light_lux=light_lux)
+    ha.set("binary_sensor.asleep", "on")
+    _lux(ha, 30)
+    out = []
+    for when in _minutes(at(17, 30), at(22, 5)):
+        said = len(eng.events)
+        calls = await _tick(eng, when)
+        msgs = [e["entry"]["message"] for e in eng.events[said:] if e.get("type") == "log"]
+        out.append((when, calls, msgs, _chapter(eng), dict(eng.ended), copy.deepcopy(eng.applied)))
+    assert eng.triggered == {} and _by_light(eng) == []
+    await eng.stop()
+    return out
+
+
+async def test_a_chapter_whose_end_stays_due_starts_at_its_sun_time_as_before(tmp_path):
+    """The building never wakes: Dusk never starts by light; from its sun time on, every tick (calls, Activity, chapter,
+    `ended`, `applied`) is as on the twin with no light level."""
+    by_light = await _asleep_all_evening(tmp_path, "a", 40)
+    none = await _asleep_all_evening(tmp_path, "b", None)
+    sun_at = datetime.fromisoformat(SUN_TIME).replace(tzinfo=FIXED)
+    assert [x for x in by_light if x[0] >= sun_at] == [x for x in none if x[0] >= sun_at]
+    assert {x[3] for x in by_light if x[0] < sun_at} == {"daytime"}
+
+
+async def test_an_end_with_its_earliest_still_to_come_does_not_keep_a_start_by_light_back(engine, fake_ha):
+    """Dusk ends when the building is asleep from 21:00 (after its sun time: the same day's); asleep already. Dusk starts by
+    light at 17:45 and ends at 21:00 as usual."""
+    _asleep_ends_dusk(engine, fake_ha, earliest="21:00")
+    fake_ha.set("binary_sensor.asleep", "on")
+    _lux(fake_ha, 30)
+    walked = await _chapters(engine, at(17, 30), at(21, 5), step=5)
+    assert _started_at(walked, "dusk") == at(17, 45) and engine.ended == {f"{D}|dusk": at(21, 0).isoformat()}
+    assert {c for w, c, _ in walked if w >= at(21, 0)} == {None}
+
+
+async def test_asking_whether_an_end_would_come_records_nothing(engine, fake_ha):
+    """`_arm_end(…, ask=True)` answers as the end step would (the building is asleep: Dusk's end would come) and changes
+    nothing: `ended`, the row, the saved runtime and Activity are as they were."""
+    _asleep_ends_dusk(engine, fake_ha)
+    fake_ha.set("binary_sensor.asleep", "on")
+    await _tick(engine, at(17, 0))
+    row = copy.deepcopy(next(r for r in engine.last_status.timeline if r.chapter_id == "dusk"))
+    ch = next(c for c in engine._chapters_for(date(2026, 9, 22), live=True) if c.id == "dusk")
+    before, saved, said = row.model_dump(), copy.deepcopy(engine.store.get(KIND_RUNTIME, "state")), len(engine.events)
+    assert engine._arm_end(date(2026, 9, 22), row, ch, date(2026, 9, 22), engine.settings(), at(17, 45), True, ask=True) is True
+    assert row.model_dump() == before and engine.ended == {} and engine.store.get(KIND_RUNTIME, "state") == saved and len(engine.events) == said
+    assert engine._arm_end(date(2026, 9, 22), row, ch, date(2026, 9, 22), engine.settings(), at(17, 45), False, ask=True) is False
