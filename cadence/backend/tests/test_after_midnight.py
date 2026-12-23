@@ -469,7 +469,6 @@ async def test_next_and_carry_over_name_the_night(engine, fake_ha):
     assert (st.carry_over.chapter_id, st.carry_over.until) == ("late", NIGHT_ENDS)  # the night, as the day's carry-over
 
 
-
 # ----------------------------------------------------------------------------------------------- ends, holds and the default
 
 DOOR_OFF = ChapterStart(kind="sensor", entity_id="binary_sensor.door", to_state="off")
@@ -1338,3 +1337,92 @@ async def test_the_planners_carry_over_for_the_seed_template_for_a_week(engine, 
     views = await engine.day_views(date(2026, 9, 22), date(2026, 9, 28))
     assert len(views) == 7 and all(v.carry_over is None for v in views)
     assert all(v.chapters[0].start.endswith("T00:00:00-07:00") and not any(r.tail for r in v.chapters) for v in views)
+
+
+# ----------------------------------------------------------------------------------------------- a row its night's hold kept
+
+
+async def _held_past_midnight(engine, fake_ha, overnight_end: ChapterStart | None = None) -> None:
+    """The night template with Late marked at 08:00 (after Morning's 07:00: the night does not run it). Last night's Dusk held
+    while the meeting was on, keeping Overnight (23:30, not marked) waiting past midnight; the meeting ends at 05:30."""
+    _night(engine, fake_ha, marked(kind="clock", time="08:00"))
+    t = engine.store.get(KIND_TEMPLATE, "standard_day")
+    dusk = next(c for c in t["chapters"] if c["id"] == "dusk")
+    dusk["hold"] = ChapterHold(entity_id="binary_sensor.meeting").model_dump()
+    if overnight_end is not None:
+        next(c for c in t["chapters"] if c["id"] == "overnight")["end"] = overnight_end.model_dump()
+    engine.store.put(KIND_TEMPLATE, "standard_day", t)
+    fake_ha.set("binary_sensor.meeting", "off")
+    await _tick(engine, at(16, 0))
+    fake_ha.set("binary_sensor.meeting", "on")
+    await _tick(engine, at(23, 35))
+    await _tick(engine, at(5, 29, day=23))
+    assert _chapter(engine) == "dusk" and engine.last_status.chapter_hold["chapter_id"] == "dusk"
+    fake_ha.set("binary_sensor.meeting", "off")
+
+
+def _entering(engine, name: str) -> list[str]:
+    return [m for m in _logged(engine, f"Entering '{name}'")]
+
+
+async def test_a_row_its_nights_hold_kept_waiting_is_entered_once(engine, fake_ha):
+    """Overnight starts at 05:30 when last night's hold lets it go, and is entered once: one Entering line, one send; every
+    later tick to 05:40 sends nothing, `applied` and the lamps' night stay as they were, and the journal has one chapter event.
+    It is dated by its own day, like the marked rows it runs beside. (In the previous release it was entered again on every
+    tick: dated by its start, today, while the tick read it as last night's.)"""
+    await _held_past_midnight(engine, fake_ha)
+    assert _sent(await _tick(engine, at(5, 30, day=23))) == [CLOUDY] and _chapter(engine) == "overnight"
+    applied, night = copy.deepcopy(engine.applied), engine.lamps.night
+    assert (applied["date"], applied["chapter_id"]) == (D, "overnight") and night == D
+    for m in range(31, 41):
+        assert await _tick(engine, at(5, m, day=23)) == [] and _chapter(engine) == "overnight"
+    assert engine.applied == applied and engine.lamps.night == night
+    assert len(_entering(engine, "Overnight")) == 1
+    assert [e["id"] for e in _journal(engine, "chapter") if e["id"] == "overnight"] == ["overnight"]
+
+
+async def test_a_row_its_nights_hold_kept_waiting_is_not_entered_again_after_a_restart(engine, fake_ha, store, tmp_path):
+    await _held_past_midnight(engine, fake_ha)
+    await _tick(engine, at(5, 30, day=23))
+    applied = copy.deepcopy(engine.applied)
+    await engine.stop()
+    again = make_engine(store, fake_ha, tmp_path)
+    for m in range(35, 41):
+        assert _sent(await _tick(again, at(5, m, day=23))) == [] and _chapter(again) == "overnight"
+    assert again.applied == applied and _entering(again, "Overnight") == []
+    await again.stop()
+
+
+async def test_a_row_its_nights_hold_kept_waiting_gives_way_to_the_days_first_chapter(engine, fake_ha):
+    await _held_past_midnight(engine, fake_ha)
+    await _tick(engine, at(5, 30, day=23))
+    sent = []
+    for m in range(5 * 60 + 31, 7 * 60 + 2, 5):
+        sent += _sent(await _tick(engine, at(m // 60, m % 60, day=23)))
+    sent += _sent(await _tick(engine, at(7, 0, day=23)))
+    assert sent == [SUNNY] and _chapter(engine) == "morning" and len(_entering(engine, "Overnight")) == 1
+
+
+async def test_a_row_its_nights_hold_kept_waiting_ends_as_usual(engine, fake_ha):
+    """Overnight ends at 06:00 (read against its start, 23:30: the next morning's): it is entered once at 05:30 and ends at
+    06:00, after which nothing is current until Morning."""
+    await _held_past_midnight(engine, fake_ha, overnight_end=clock("06:00"))
+    assert _sent(await _tick(engine, at(5, 30, day=23))) == [CLOUDY]
+    for m in range(31, 60, 5):
+        assert await _tick(engine, at(5, m, day=23)) == [] and _chapter(engine) == "overnight"
+    assert await _tick(engine, at(6, 0, day=23)) == [] and _chapter(engine) is None
+    for m in range(5, 60, 10):
+        assert await _tick(engine, at(6, m, day=23)) == [] and _chapter(engine) is None
+    assert len(_entering(engine, "Overnight")) == 1
+
+
+async def test_a_manual_hold_under_a_row_its_nights_hold_kept_waiting_lasts(engine, fake_ha):
+    """A manual hold begun at 05:32 under Overnight is still on at 05:50: no tick is a new chapter (in the previous release every
+    tick was, and released it)."""
+    await _held_past_midnight(engine, fake_ha)
+    await _tick(engine, at(5, 30, day=23))
+    _freeze(engine, at(5, 32, day=23))
+    engine._begin_hold("The lights were changed by hand")
+    for m in range(33, 51):
+        assert await _tick(engine, at(5, m, day=23)) == []
+    assert engine.hold.active and not _logged(engine, "released at chapter change")

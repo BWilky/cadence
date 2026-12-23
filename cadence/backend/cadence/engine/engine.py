@@ -3565,6 +3565,7 @@ class Engine:
 
         # The day the current chapter is of: yesterday's for one carried over; for the default, the day its run took over.
         src_day = add_days(day, -1) if carried else day
+        of_night = night is not None and carried  # (a row of last night the night's step carries: dated by its own day)
         chapter_obj: Chapter | None = None
         if beneath is not None and beneath.running is not None and beneath.src is not None:
             chapter_obj, src_day = beneath.running, beneath.src
@@ -3792,13 +3793,22 @@ class Engine:
                 prefix=swap.get("prefix") or "Template change → ",
                 transition=swap.get("transition", True),
                 src_day=src_day,
+                of_the_night=of_night,
             )
         elif can_apply and pickup:
             if self.hold.active:
                 self.release_hold("released: the building is in use again", "in_use")
             self._event("lights_on", cause=pickup)
             await self.apply(
-                chapter_obj, variant, current, entering_chapter=True, ctx=ctx, quick=True, prefix=f"In use ({pickup}) → ", src_day=src_day
+                chapter_obj,
+                variant,
+                current,
+                entering_chapter=True,
+                ctx=ctx,
+                quick=True,
+                prefix=f"In use ({pickup}) → ",
+                src_day=src_day,
+                of_the_night=of_night,
             )
         elif can_apply and not self.hold.active and (presence is None or presence.state == "in_use"):
             want = {"date": src_iso, "chapter_id": current.chapter_id, "variant_key": vkey}
@@ -3815,13 +3825,24 @@ class Engine:
                     if not chapter_obj.reevaluate and have["chapter_id"] == current.chapter_id and have["date"] == src_iso:
                         back = next((v for v in chapter_obj.variants if v.key == have["variant_key"]), variant)
                     await self.apply(
-                        chapter_obj, back, current, entering_chapter=True, ctx=ctx, music="keep", quick=resumed, prefix=fade_back, src_day=src_day
+                        chapter_obj,
+                        back,
+                        current,
+                        entering_chapter=True,
+                        ctx=ctx,
+                        music="keep",
+                        quick=resumed,
+                        prefix=fade_back,
+                        src_day=src_day,
+                        of_the_night=of_night,
                     )
             elif have != want and not waiting and not (judging and not chapter_changed):
                 # (While a change on a chapter that puts its lights back is judged, no new look of the chapter is sent,
                 # as none would be under the hold a chapter that holds begins at once.)
                 if chapter_changed or chapter_obj.reevaluate or self.applied is None:
-                    await self.apply(chapter_obj, variant, current, entering_chapter=chapter_changed, ctx=ctx, src_day=src_day)
+                    await self.apply(
+                        chapter_obj, variant, current, entering_chapter=chapter_changed, ctx=ctx, src_day=src_day, of_the_night=of_night
+                    )
         if self._look_unwatched:
             look_on = (src_iso, current.chapter_id, vkey, chapter_obj.reevaluate) if current and chapter_obj else None
             self._watch_the_look_on(was_connected, look_on)
@@ -4129,6 +4150,7 @@ class Engine:
         music: str = "once",
         transition: bool = True,
         src_day: date | None = None,
+        of_the_night: bool = False,
     ) -> None:
         """Apply a chapter's variant, and start the chapter's music if it is due.
 
@@ -4137,7 +4159,8 @@ class Engine:
         in or a look picked by hand leaves it alone; "run" starts it whatever is on; "keep" leaves what plays.
         `transition` False keeps a slow fade out of the status's `transition` (the fade back to the away
         lights, which has its own state); it changes nothing in what is sent. `src_day` is the day the chapter is
-        of, whose template says what the lamps the look does not name get (`_look_lamps`); None: they are left."""
+        of, whose template says what the lamps the look does not name get (`_look_lamps`); None: they are left.
+        `of_the_night`: the row is last night's, carried by the night's step (a night with a start marked after midnight)."""
         scenes = self.scenes()
         chosen = [scenes[sid] for sid in (variant.scene_ids if variant else []) if sid in scenes]
         label = f"'{chapter.name}'" + (f" · {variant.label}" if variant else "")
@@ -4174,11 +4197,12 @@ class Engine:
         await self.exec.stop_lutron_fades()
         applied_on = resolved.start[:10] if resolved.start else self.now().date().isoformat()
         default = _is_default(chapter.id)
-        if (resolved.tail or default) and resolved.day:
+        if (resolved.tail or default or of_the_night) and resolved.day:
             # A row marked after midnight starts on the day after its own, and is of its own day: its look, its music and
             # the lamps' night are dated by that day, as the tick reads the row it carries (`src_iso`); so is the default
-            # beneath such a night after midnight (only its row has a day). (Any other row keeps the date of its start: the
-            # default's row is dated by the day it took over on.)
+            # beneath such a night after midnight (only its row has a day), and any row of last night the night's step
+            # carries: one its night's hold kept waiting starts after midnight too, and is of its night as the marked rows
+            # it runs beside. (Any other row keeps the date of its start: the default's row is dated by the day it took over on.)
             applied_on = resolved.day
         lamp_fading = False
         try:

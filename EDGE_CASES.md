@@ -1429,6 +1429,24 @@ Most entries are one of a few mistakes. Check a new feature against each.
   `::test_the_planners_carry_over_for_days_that_mark_nothing_is_what_it_was` and
   `::test_the_planners_carry_over_for_the_seed_template_for_a_week`.
 
+### A row of last night that its night's hold kept waiting past midnight
+- **Scenario:** a template with a start marked after midnight (Late, at 08:00) and a chapter hold: last night's Dusk holds
+  while a meeting sensor is on, keeping Overnight (23:30, not marked) waiting past midnight; the meeting ends at 05:30.
+- **Catch:** wrong in the previous release. Overnight was entered again on every tick from 05:30 (a new "Entering
+  'Overnight'" line and its scene sent each tick), a manual hold begun under it was released on the next tick as at a chapter
+  change, and after a restart it was entered again. `Engine.apply` dated a marked row by its own day and every other row by
+  its start's date, so this row was dated 05:30's date while the tick read it as last night's: every tick saw a new chapter.
+  No building ran into it: it needs both a mark after midnight and a chapter hold.
+- **Rule now:** a row of last night that the night's step carries is of its own night, like the marked rows it runs beside:
+  its look, its music and the lamps' night are dated by its own day (`apply(of_the_night=True)`, passed only when the night's
+  step ran and the row is carried, so a template that marks nothing is as before). It is entered once, gives way to the
+  day's first chapter or ends as usual, survives a restart, and a manual hold under it lasts.
+- **Guarded by:** `tests/test_after_midnight.py::test_a_row_its_nights_hold_kept_waiting_is_entered_once`,
+  `::test_a_row_its_nights_hold_kept_waiting_is_not_entered_again_after_a_restart`,
+  `::test_a_row_its_nights_hold_kept_waiting_gives_way_to_the_days_first_chapter`,
+  `::test_a_row_its_nights_hold_kept_waiting_ends_as_usual`,
+  `::test_a_manual_hold_under_a_row_its_nights_hold_kept_waiting_lasts`.
+
 ## A start by light
 
 ### A template with no start by light
