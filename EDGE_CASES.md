@@ -1154,18 +1154,24 @@ Most entries are one of a few mistakes. Check a new feature against each.
   at 21:00 ended it (the door light was sent the default's look), and so would Overnight starting under the default.
   The first fix then kept the night from the start of the day: a door light changed by hand at 15:00, under the default
   before the day's first chapter, stayed left through Dusk and the whole night, where the same template with nothing
-  marked takes it back at Dusk.
-- **Rule now:** while a list holds a chapter marked after midnight, a day's night begins at its first own chapter and
-  runs until its last chapter marked so. Before that first chapter all is as with no mark: the first chapter starting
-  under the default ends the night. From it, the default taking over ends no night while a chapter marked after midnight
-  of the day of the chapter before it is still to come (tonight's, one the new date lets run; after midnight, last
-  night's), and a later chapter of the same day as the one before it ends none, nor one marked after midnight. The night
-  ends when the default takes over with none of that day to come, and when a chapter of a later day starts under the
-  default. Whether a day's first chapter has started is read from the lists and the clock, so a restart at any hour
-  reads the same. A day and a day before that mark nothing end it as before.
-- **Guarded by:** `tests/test_lamps_left.py::test_a_gap_between_the_days_own_chapters_on_a_night_with_a_tail_ends_no_night`
-  and `::test_a_days_night_begins_at_its_first_chapter` (with the same template unmarked, and restarts at 16:00, 21:30
-  and 00:30).
+  marked takes it back at Dusk. The second fix still kept a later chapter of the same day from ending the night with
+  nothing after midnight to come: on a day after a marked night that marks nothing itself, and on a day whose chapter
+  after midnight its plan switches off, a door light changed in a gap was not taken back by the next chapter, as with
+  nothing marked it is.
+- **Rule now:** a chapter marked after midnight never ends a night by starting. While a list holds one, a day's night
+  begins at its first own chapter. Before that first chapter all is as with no mark: the first chapter starting under
+  the default ends the night, and so does a change of default. From it, while a chapter marked after midnight of the day
+  of the chapter before is still to come (tonight's, one the new date lets run; after midnight, last night's), neither
+  the default taking over nor a later chapter of that same day ends the night. With none of that day to come, all is as
+  with no mark again; and a chapter of a later day starting under the default ends it. Whether a day's first chapter has
+  started is read from the lists and the clock, so a restart at any hour reads the same. A day and a day before that mark
+  nothing end it as before.
+- **Guarded by:** `tests/test_lamps_left.py::test_a_gap_between_the_days_own_chapters_on_a_night_with_a_tail_ends_no_night`,
+  `::test_a_days_night_begins_at_its_first_chapter` (with the same template unmarked, and restarts at 16:00, 21:30 and
+  00:30), and against the twin with nothing marked:
+  `::test_a_day_after_a_marked_night_with_none_marked_of_its_own_runs_as_unmarked`,
+  `::test_a_day_whose_chapter_after_midnight_is_switched_off_runs_as_unmarked` and
+  `::test_a_change_of_default_before_the_days_first_chapter_ends_the_night_as_unmarked`.
 
 ### The default in a gap of the night leaves the lamps' night alone
 - **Scenario:** a guest changes the door light at 20:30 (a group left alone once changed). Dusk ends at 23:00, the
@@ -1201,6 +1207,9 @@ Most entries are one of a few mistakes. Check a new feature against each.
   one. The look that is on is that same default's.
 - The first tick after a start ends no lamp night: a change to or from the default made while Cadence was stopped
   leaves the lamps left alone as they are, until the next change to or from the default, or a chapter of a later night.
+  On a day whose template marks a chapter after midnight, once the day's night has begun (its first chapter has
+  started) and while a chapter marked so is still to come, the next change to or from the default does not end it
+  either: the lamps stay left until the night's last chapter marked after midnight has ended.
 - A lamp added to a lamp group while a look is on, the default's among them, is sent nothing until the next look is
   applied: the look's targets, the default's "every other lamp off" included, are worked out when the look is applied.
 - After a restart, a default that has run across more than one midnight reads as started at 00:00 of the day it took
@@ -1236,6 +1245,11 @@ Most entries are one of a few mistakes. Check a new feature against each.
   10:00, under the default after Morning, is left until the night's last chapter marked after midnight has ended (or a
   chapter of the next day starts): neither the default at 09:00 nor Dusk at 17:00 takes it back, as each would with
   nothing marked. Guarded by `tests/test_lamps_left.py::test_a_lamp_changed_by_day_after_the_first_chapter_stays_left_until_the_night_ends`.
+- A day whose template holds only chapters marked after midnight has no first chapter for its night to begin at, and a
+  chapter marked so never ends a night by starting: from the end of the night before (or 00:00) nothing ends the day's
+  night until the default after its last such chapter. A door light changed at 10:00 or at 20:30 is left through the day
+  and through Late, until the default after sunrise. Guarded by
+  `tests/test_lamps_left.py::test_a_day_with_only_a_chapter_after_midnight_ends_its_night_only_after_it`.
 - When a chapter marked after midnight that was still to come is switched off (or its template changed) while the
   night's own default fills the gap, the new date's default takes over from the tick that finds it so, not from the
   moment of the change, and that is kept in memory only: after a restart in that gap the default beneath is as for a

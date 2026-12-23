@@ -701,6 +701,40 @@ async def test_a_new_date_with_no_chapter_of_its_own_leaves_the_nights_gaps_to_i
             assert sent == [] and engine.last_status.chapter is None
 
 
+async def test_a_gap_between_two_tails_of_a_day_with_no_default_is_empty(engine, fake_ha):
+    """The day picks no default; the new date picks Glow and has its own Morning (08:00). Late (marked, 01:00 to 02:00) and
+    Owl (marked, 03:00 to 04:00). While Late runs, the status names Owl next, not Glow (a row of the night follows Late's
+    end); after Late's end nothing is current and nothing is sent, Owl next, as the night's own day has no default.
+    Glow follows only Owl, the night's last chapter, from its end, dated by the new date."""
+    _gap_night(
+        engine,
+        fake_ha,
+        _ch("dusk", clock("17:00"), "evening_dark", end=clock("23:00")),
+        _ch("late", marked(kind="clock", time="01:00"), "late_glow", end=clock("02:00")),
+        _ch("owl", marked(kind="clock", time="03:00"), "owl_glow", end=clock("04:00")),
+    )
+    _scene(engine, fake_ha, "owl_glow", "owl")
+    t = engine.store.get(KIND_TEMPLATE, "standard_day")
+    t["default_chapter"] = None
+    engine.store.put(KIND_TEMPLATE, "standard_day", t)
+    await _tick(engine, at(22, 0))
+    seen = []
+    for when in [at(23, 5)] + [at(h, m, day=23) for h, m in ((0, 30), (1, 0), (2, 5), (2, 30), (3, 0), (4, 5))]:
+        sent = await _tick(engine, when)
+        st = engine.last_status
+        seen.append((f"{when:%H:%M}", _sent(sent), (st.chapter or {}).get("id"), st.next_chapter["id"]))
+    assert seen == [
+        ("23:05", [], None, "late"),
+        ("00:30", [], None, "late"),
+        ("01:00", [LATE], "late", "owl"),  # (not Glow at 02:00)
+        ("02:05", [], None, "owl"),  # (not Glow from Late's end)
+        ("02:30", [], None, "owl"),
+        ("03:00", [OWL], "owl", "default:glow"),
+        ("04:05", [GLOW], "default:glow", "morning"),
+    ]
+    assert engine.applied["date"] == TOMORROW and engine.last_status.chapter["start"] == at(4, 0, day=23).isoformat()
+
+
 async def test_an_armed_tail_waiting_for_its_condition_is_still_to_come(engine, fake_ha):
     """Late is marked after midnight and starts when the building is asleep, from 00:30 (05:00 at the latest), ending at
     sunrise; Dusk ends at 23:00; the new date picks Glow. While Late waits, armed, it is still to come: Night, the night's

@@ -5520,31 +5520,33 @@ class Engine:
         chapter it finds is not the building's, so it is neither noted nor judged.
 
         With a start marked after midnight (a *tail*) in today's list or yesterday's (`night`, what the night's step found;
-        None for a day and a day before that mark nothing, which end it as above), a day's night begins at its first own
-        chapter and runs until its last tail. Before that first chapter all is as above: the first chapter starting under
-        the default ends the night. From it, the default taking over ends no night while a tail of the day of the chapter
-        before it is still to come (last night's, `night.owns`; today's, before midnight, one tomorrow lets run,
-        `night.keeps`), and a later chapter of the same day as the one before it (its own, or the night's default after
-        midnight, dated by that day) ends none, nor a tail. The night ends when the default takes over with no tail of that
-        day still to come, and when a chapter of a later day starts under the default. When a day's first own chapter
-        started is read from the lists and the clock (`night.first`, `night.yfirst`), so a restart at any hour reads the
-        same."""
+        None for a day and a day before that mark nothing, which end it as above), a tail's start never ends a night, and a
+        day's night begins at its first own chapter and runs until its last tail. Before that first chapter all is as
+        above: the first chapter starting under the default ends the night. From it, while a tail of the day of the chapter
+        before is still to come (last night's, `night.owns`; today's, before midnight, one tomorrow lets run,
+        `night.keeps`), neither the default taking over nor a later chapter of that same day (its own, or the night's
+        default after midnight, dated by that day) ends it. With none of that day to come, all is as above again; and a
+        chapter of a later day starting under the default ends it. A day with only tails has no first chapter: nothing
+        but the default after its last tail ends its night. When a day's first own chapter started is read from the lists
+        and the clock (`night.first`, `night.yfirst`), so a restart at any hour reads the same."""
         if current is None or self._place is None:
             return  # (nothing current is no change: the next chapter is judged against the last one current)
         now_on, before = (src_iso, current.chapter_id), self._night_seen
         self._night_seen = now_on  # (in memory only: the first tick after a start ends no night)
         if before is None or before == now_on or not (_is_default(current.chapter_id) or _is_default(before[1])):
             return
-        began = None  # (when the night of the chapter before began: its day's first own chapter's start)
         if night is not None and day is not None:
+            if current.tail:
+                return  # (a tail's start never ends a night)
+            # When the night of the chapter before began (its day's first own chapter's start), and whether a tail of that
+            # day is still to come: the night's gaps and later chapters keep it only from the one and while the other.
             began = {day.isoformat(): night.first, add_days(day, -1).isoformat(): night.yfirst}.get(before[0])
-        if night is not None and day is not None and began is not None:
-            if current.tail or (current.day == before[0] and current.start is not None and datetime.fromisoformat(current.start) > began):
-                return  # (a tail, or a later chapter of the same day: the night runs on)
-            if _is_default(current.chapter_id) and (
-                (night.owns and before[0] == add_days(day, -1).isoformat()) or (night.keeps and before[0] == day.isoformat())
-            ):
-                return  # (a gap inside the night: a tail of that day is still to come)
+            to_come = (night.owns and before[0] == add_days(day, -1).isoformat()) or (night.keeps and before[0] == day.isoformat())
+            if began is not None and to_come:
+                if _is_default(current.chapter_id):
+                    return  # (a gap inside the night)
+                if current.day == before[0] and current.start is not None and datetime.fromisoformat(current.start) > began:
+                    return  # (a later chapter of the same day)
         try:
             self.lamps.end_night()
         except Exception as exc:  # noqa: BLE001 — the lamps must never stop the tick

@@ -1389,18 +1389,52 @@ async def test_a_tail_switched_off_in_the_gap_ends_the_night_then(engine, fake_h
     assert len(_lamp_calls(fake_ha, "light.a")) == 1 and fake_ha.attr("light.a", "brightness") == 102
 
 
-def _dusk_to_dawn(engine, late: ChapterStart) -> None:
-    """The day's template, every day: Dusk 17:00 to 21:00 (its first chapter), Overnight 22:00 to 00:30, and Late from
-    `late` to sunrise; the default is Night (scene.day_cloudy: the door light at 40 %)."""
+def _dusk_to_dawn(engine, late: ChapterStart, tid: str = "standard_day", default: str = "night") -> None:
+    """The day's template (unless `tid` names another), every day: Dusk 17:00 to 21:00 (its first chapter), Overnight
+    22:00 to 00:30, and Late from `late` to sunrise; the default is Night (scene.day_cloudy: the door light at 40 %)."""
     from .test_default_chapter import _def, _tmpl  # noqa: PLC0415  (that module imports this one)
 
     _def(engine)
+    _def(engine, "glow", "Glow", "evening_dark")
     _tmpl(
         engine,
         _ch("dusk", clock("17:00"), "evening_dark", end=clock("21:00")),
         _ch("overnight", clock("22:00"), "day_cloudy", end=clock("00:30")),
         _ch("late", late, "nightlight_quiet", end=ChapterStart(kind="sun", sun_event="sunrise")),
+        tid=tid,
+        name=tid,
+        default=default,
     )
+
+
+async def _against_the_twin(tmp_path, build, script) -> list:
+    """`script` run on two engines of their own: one on the template `build(engine, marked=True)` sets up, one on its twin
+    with nothing marked (Late at 23:45 the same evening). Each step is (time, "tick" | "guest"); returns, for each, what
+    each engine's door light then is: [(time, marked, twin)]."""
+    out = []
+    sides = []
+    for marked in (True, False):
+        e, h, _ = _fresh(tmp_path, "marked" if marked else "twin")
+        _door(e, h)
+        build(e, marked)
+        sides.append((e, h))
+    for when, step in script:
+        seen = []
+        for e, h in sides:
+            if step == "guest":
+                await _guest_at(e, h, when)
+            elif callable(step):
+                step(e)
+            else:
+                await _tick_at(e, when)
+            seen.append(h.attr("light.a", "brightness") if h.state("light.a") == "on" else h.state("light.a"))
+        out.append((f"{when:%d %H:%M}", step if isinstance(step, str) else "change", *seen))
+    for e, _ in sides:
+        await e.stop()
+    return out
+
+
+MARKED_LATE = ChapterStart(kind="clock", time="01:00", after_midnight=True)
 
 
 @pytest.mark.parametrize("restart", [None, "16:00", "21:30", "00:30"])
@@ -1480,6 +1514,100 @@ async def test_a_lamp_changed_by_day_after_the_first_chapter_stays_left_until_th
     await _tick_at(engine, at(5, 5, day=23))
     assert engine.last_status.chapter["id"] == "default:night" and engine.applied["date"] == "2026-09-23"
     assert engine.lamps.left == {} and fake_ha.attr("light.a", "brightness") == 102
+
+
+async def test_a_day_after_a_marked_night_with_none_marked_of_its_own_runs_as_unmarked(tmp_path):
+    """The 22nd's template marks Late after midnight; the 23rd's marks nothing (Morning 07:30 to 09:00, Dusk 17:00 to
+    21:00, Late at 23:45). A door light changed at 10:00 on the 23rd, under the default after Morning, is taken back by
+    Dusk at 17:00: no chapter of the 23rd is still to come after midnight, so Dusk starting under the default ends the
+    night, as on the twin where neither day marks anything."""
+    from .test_default_chapter import _plan, _tmpl  # noqa: PLC0415  (that module imports this one)
+
+    def build(engine, marked):
+        _dusk_to_dawn(engine, MARKED_LATE if marked else clock("23:45"), tid="event")
+        _tmpl(
+            engine,
+            _ch("morning", clock("07:30"), "day_sunny", end=clock("09:00")),
+            _ch("dusk", clock("17:00"), "evening_dark", end=clock("21:00")),
+            _ch("late", clock("23:45"), "nightlight_quiet", end=ChapterStart(kind="sun", sun_event="sunrise")),
+            tid="plain",
+            name="Plain",
+        )
+        _plan(engine, N, template_id="event")
+        for d in ("2026-09-23", "2026-09-24"):
+            _plan(engine, d, template_id="plain")
+
+    seen = await _against_the_twin(
+        tmp_path,
+        build,
+        [(at(20, 0), "tick"), (at(1, 0, day=23), "tick"), (at(7, 10, day=23), "tick"), (at(7, 30, day=23), "tick"), (at(9, 5, day=23), "tick"),
+         (at(10, 0, day=23), "guest"), (at(12, 0, day=23), "tick"), (at(16, 59, day=23), "tick"), (at(17, 0, day=23), "tick")],
+    )  # fmt: skip
+    assert seen[-3:] == [("23 12:00", "tick", 200, 200), ("23 16:59", "tick", 200, 200), ("23 17:00", "tick", 102, 102)]
+
+
+async def test_a_day_whose_chapter_after_midnight_is_switched_off_runs_as_unmarked(tmp_path):
+    """The template marks Late after midnight, but the day's plan switches Late off. A door light changed at 21:30, in the
+    gap after Dusk, is taken back by Overnight at 22:00: nothing after midnight is still to come, so a chapter starting
+    under the default ends the night, as on the twin with nothing marked."""
+    from .test_default_chapter import _plan  # noqa: PLC0415  (that module imports this one)
+
+    def build(engine, marked):
+        _dusk_to_dawn(engine, MARKED_LATE if marked else clock("23:45"))
+        _plan(engine, N, chapter_overrides=[ChapterOverride(chapter_id="late", enabled=False)])
+
+    script = [(at(16, 0), "tick"), (at(17, 0), "tick"), (at(21, 5), "tick"), (at(21, 30), "guest"), (at(21, 35), "tick"), (at(22, 0), "tick")]
+    seen = await _against_the_twin(tmp_path, build, script)
+    assert seen[-3:] == [("22 21:30", "guest", 200, 200), ("22 21:35", "tick", 200, 200), ("22 22:00", "tick", 102, 102)]
+
+
+async def test_a_day_with_only_a_chapter_after_midnight_ends_its_night_only_after_it(engine, fake_ha):
+    """The day's template holds only Late, marked after midnight (01:00 to sunrise), and picks Night; the other days run
+    Morning at 08:00 and Dusk at 17:00. The day has no first chapter for its night to begin at, and a start marked after
+    midnight never ends a night: a door light changed at 10:00, and again at 20:30, is sent nothing all day, nor by Late,
+    until the default after sunrise (the new date's) takes it back."""
+    from .test_default_chapter import _def, _plan, _tmpl  # noqa: PLC0415  (that module imports this one)
+
+    _door(engine, fake_ha)
+    _def(engine)
+    _tmpl(engine, _late("01:00", end=ChapterStart(kind="sun", sun_event="sunrise")), tid="tails", name="Tails")
+    _tmpl(engine, _ch("morning", clock("08:00")), _ch("dusk", clock("17:00"), "evening_dark"))
+    _plan(engine, N, template_id="tails")
+    await _tick_at(engine, at(9, 0))
+    assert engine.last_status.chapter["id"] == "default:night"
+    await _guest_at(engine, fake_ha, at(10, 0))
+    fake_ha.calls.clear()
+    for when in (at(12, 0), at(17, 0), at(20, 0)):
+        await _tick_at(engine, when)
+        assert engine.last_status.chapter["id"] == "default:night" and not _lamp_calls(fake_ha, "light.a")
+    await _guest_at(engine, fake_ha, at(20, 30))
+    night = ((at(23, 50), "default:night"), (at(0, 30, day=23), "default:night"), (at(1, 0, day=23), "late"), (at(6, 59, day=23), "late"))
+    for when, chapter in night:
+        await _tick_at(engine, when)
+        assert engine.last_status.chapter["id"] == chapter
+        assert not _lamp_calls(fake_ha, "light.a") and set(engine.lamps.left) == {"light.a"}
+    await _tick_at(engine, at(7, 5, day=23))
+    assert engine.last_status.chapter["id"] == "default:night" and engine.applied["date"] == "2026-09-23"
+    assert engine.lamps.left == {} and fake_ha.attr("light.a", "brightness") == 102
+
+
+async def test_a_change_of_default_before_the_days_first_chapter_ends_the_night_as_unmarked(tmp_path):
+    """Before the day's first chapter (Dusk at 17:00) the night has not begun, though Late is marked after midnight: a
+    door light changed at 09:00 under Night is taken back at 10:00 when the day is moved to a template whose default is
+    Glow (a change of default), as on the twin with nothing marked."""
+    from .test_default_chapter import _plan  # noqa: PLC0415  (that module imports this one)
+
+    def build(engine, marked):
+        late = MARKED_LATE if marked else clock("23:45")
+        _dusk_to_dawn(engine, late)
+        _dusk_to_dawn(engine, late, tid="other", default="glow")
+
+    seen = await _against_the_twin(
+        tmp_path,
+        build,
+        [(at(8, 0), "tick"), (at(9, 0), "guest"), (at(9, 30), "tick"), (at(9, 45), lambda e: _plan(e, N, template_id="other")), (at(10, 0), "tick")],
+    )
+    assert seen[-3:] == [("22 09:30", "tick", 200, 200), ("22 09:45", "change", 200, 200), ("22 10:00", "tick", 102, 102)]
 
 
 # ------------------------------------------------------------------ final review: a change after a Try, a Test or a preview
