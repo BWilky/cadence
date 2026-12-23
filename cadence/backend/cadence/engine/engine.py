@@ -2871,8 +2871,10 @@ class Engine:
             # The following chapter isn't due yet — the hold has nothing to hold back.
             return False, None, end
         cut = datetime.fromisoformat(r.end) if r.end is not None else None
-        if cut is not None and cut <= now and (end is None or cut < end):
+        if self._place is not None and cut is not None and cut <= now and (end is None or cut < end):
             # The chapter's own end ends its hold: what it kept waiting starts at the end (or when it was due, if later).
+            # Not before Home Assistant has said where the building is (a first start): the clock reads UTC then, and an
+            # end passed by it is not the building's. The hold's own sensor and hard end, below, are as they always were.
             release = max(cut, next_start)
             self.released[key] = release.isoformat()
             self._persist_runtime()

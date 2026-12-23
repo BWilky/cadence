@@ -749,13 +749,16 @@ Most entries are one of a few mistakes. Check a new feature against each.
   end found its hard latest "passed" and was remembered as come, and saved, so a restart did not undo it: that evening
   never ran (with a default, the default ran in its place). The default could take over on that tick, and the chapter it
   found was noted for the night, so the real chapter, once Home Assistant had answered, read as a change to or from the
-  default and ended the night for the lamps left alone.
+  default and ended the night for the lamps left alone. And a chapter's fixed end, passed by that clock, ended its chapter
+  hold on the next chapter, and that was saved: Day (08:00 to 17:00, holding while the lounge is on) had its hold ended
+  at 10:00 in the building, so Evening (16:00) came at 16:05 with the lounge still on.
 - **Rule now:** until the place is known (`self._place`) nothing about an end or the default is judged: no waiting end
-  is armed, judged or remembered, a fixed end that has passed by that clock releases no hold and says nothing (the status
-  shows nothing current for that tick, as before), the default does not take over, and the chapter found is not noted
-  for the night. Nothing is sent on that tick in any case (it is not connected).
+  is armed, judged or remembered, a fixed end that has passed by that clock releases no manual hold, ends no chapter
+  hold and says nothing (the status shows nothing current for that tick, as before), the default does not take over, and
+  the chapter found is not noted for the night. A chapter hold's own release, by its sensor or its hard end, is judged on
+  that tick as it always was. Nothing is sent on that tick in any case (it is not connected).
 - **Guarded by:** `tests/test_chapter_ends.py::test_an_end_keeps_a_hold_before_home_assistant_has_said_where_the_building_is`,
-  `::test_a_first_tick_on_utc_judges_no_waiting_end`,
+  `::test_a_first_tick_on_utc_judges_no_waiting_end`, `::test_a_first_tick_on_utc_does_not_end_a_chapter_hold_at_the_chapters_end`,
   `tests/test_default_chapter.py::test_the_default_does_not_take_over_before_home_assistant_has_said_where_the_building_is`,
   `::test_a_first_tick_on_utc_notes_no_chapter_for_the_night`.
 
@@ -1028,18 +1031,24 @@ Most entries are one of a few mistakes. Check a new feature against each.
 ### A day's own default when the day goes back to a template
 - **Scenario:** a day with chapters of its own (and a default of its own) is sent a template with `replace_own`, or is
   put back on its template.
+- **Catch:** nothing pinned it (a review's mutation survived): a day that kept them would run its own default under the
+  template it was sent, a default that template does not pick.
 - **Rule now:** the day's default and its lamps choice go with its chapters; the day then follows the template's.
 - **Guarded by:** `tests/test_template_command.py::test_replace_own_drops_the_days_own_default_with_its_chapters`,
   `tests/test_shared_chapters.py::test_a_day_given_its_own_chapters_takes_the_templates_default`.
 
 ### Away lights tomorrow
 - **Scenario:** tomorrow is inside an away period and has chapters and a default of its own.
+- **Catch:** nothing pinned it (a review's mutation survived): tomorrow on the status could name the day's own default,
+  which the away lights do not run.
 - **Rule now:** on away lights the Away template runs, so tomorrow on the status shows the Away template's default.
 - **Guarded by:** `tests/test_default_chapter.py::test_tomorrow_on_away_lights_shows_the_away_templates_default`.
 
 ### The default's first look after an outage
 - **Scenario:** a chapter ends while Home Assistant is away; the default takes over (the night ends) and sends nothing.
   A door light is set by hand meanwhile, and the reconnect finds it changed and leaves it alone.
+- **Catch:** nothing pinned it (a review's mutation survived): were the default's look to carry its date as a night, its
+  first look after the reconnect would end the night again and send the door light the default's level.
 - **Rule now:** the default's look carries no night, so its first look after the reconnect begins none: the door light
   stays as it was set and is sent nothing.
 - **Guarded by:** `tests/test_default_chapter.py::test_the_defaults_first_look_after_an_outage_leaves_a_lamp_marked_since_the_takeover`.

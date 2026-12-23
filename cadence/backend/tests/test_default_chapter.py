@@ -796,7 +796,7 @@ async def test_the_defaults_first_look_after_an_outage_leaves_a_lamp_marked_sinc
     assert fake_ha.attr("light.a", "brightness") == 200 and _lamp_calls(fake_ha, "light.b")
 
 
-async def test_a_default_first_found_after_a_day_that_started_nothing_is_dated_the_day_it_is_found(engine, fake_ha):
+async def test_a_default_first_found_after_a_day_that_started_nothing_is_dated_the_day_it_is_found(engine, fake_ha, store, tmp_path):
     """Cadence first finds the default on the 22nd at 09:00; no chapter started the day before, so when it took over is not
     known. Its run is dated 00:00 of the day it is found, not of the day before, in `applied` and in its start; and it is
     one run across the next midnight, and after a restart too."""
@@ -808,6 +808,12 @@ async def test_a_default_first_found_after_a_day_that_started_nothing_is_dated_t
     assert (engine.applied["chapter_id"], engine.applied["date"]) == ("default:night", D)
     assert await _tick(engine, at(1, 0, day=23)) == []
     assert engine.last_status.chapter["start"] == at(0, 0).isoformat() and engine.applied["date"] == D
+    await engine.stop()
+    again = make_engine(store, fake_ha, tmp_path)  # a restart: nothing in memory, the run read from `applied`
+    assert await _tick(again, at(1, 30, day=23)) == []
+    assert _chapter(again) == "default:night" and again.last_status.chapter["start"] == at(0, 0).isoformat()
+    assert again.applied["date"] == D
+    await again.stop()
 
 
 # ----------------------------------------------------------------------------------------------- lamps beneath

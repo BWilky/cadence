@@ -910,6 +910,33 @@ async def test_a_first_tick_on_utc_judges_no_waiting_end(store, fake_ha, tmp_pat
     await eng.stop()
 
 
+async def test_a_first_tick_on_utc_does_not_end_a_chapter_hold_at_the_chapters_end(store, fake_ha, tmp_path):
+    """Day (08:00 to 17:00) holds while the lounge is on, and Evening is due at 16:00. At 10:00 in the building the UTC clock
+    reads 17:00, past Day's end. On that tick Day's end does not end its hold: nothing is written, saved or said. Once Home
+    Assistant has said where the building is, Day holds Evening back while the lounge is on, until Day ends at 17:00."""
+    hold = ChapterHold(entity_id="binary_sensor.lounge")
+    fake_ha.set("binary_sensor.lounge", "on")
+    eng = await first_start(
+        store,
+        fake_ha,
+        tmp_path,
+        lambda e: _template(e, _ch("day", clock("08:00"), end=clock("17:00"), hold=hold), _ch("evening", clock("16:00"), "evening_dark")),
+    )
+    _freeze(eng, utc(at(10, 0)))
+    await eng.tick()
+    assert eng.released == {} and not _logged(eng, "hold ended with the chapter")
+    assert not (store.get(KIND_RUNTIME, "state") or {}).get("released")
+    fake_ha.connected.set()
+    eng._on_connection(True)
+    await _tick(eng, at(10, 5))
+    assert _chapter(eng) == "day"
+    assert EVENING not in await _tick(eng, at(16, 5))
+    assert _chapter(eng) == "day" and eng.last_status.chapter_hold and f"{D}|day" not in eng.released  # (yesterday's ended)
+    assert EVENING in await _tick(eng, at(17, 5))
+    assert _chapter(eng) == "evening" and _logged(eng, "'Day' hold ended with the chapter")
+    await eng.stop()
+
+
 def _second_template(engine, day: Chapter) -> None:
     """Template `t2`, chosen by hand for today: a chapter `day` of its own, with the look `day_cloudy`."""
     t2 = Template(id="t2", name="Second", chapters=[day, _ch("evening", clock("18:00"), "evening_dark")])
