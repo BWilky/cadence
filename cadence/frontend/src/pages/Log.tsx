@@ -1,6 +1,6 @@
 import { mdiHistory, mdiMagnify } from "@mdi/js";
 import { useEffect, useState } from "react";
-import { api, isOurs, runningStorylines, useStorylines, type useLive } from "../api";
+import { api, isOurs, runningStorylines, useStorylines, useStorylinesSettled, type useLive } from "../api";
 import { Chip, Icon, Page, Section, Switch } from "../components/ui";
 import type { LogEntry } from "../types";
 
@@ -12,11 +12,15 @@ export function Log({ live }: { live: ReturnType<typeof useLive> }) {
   const [wholeSite, setWholeSite] = useState(false);
   const storylines = useStorylines();
   const several = runningStorylines(storylines).length > 1;
-  const whole = several && wholeSite; // every storyline's lines, each saying whose it is; else those of the one shown
+  const whole = several && wholeSite; // every storyline's lines, each saying whose it is
+  const everyLine = whole || (!!storylines && !several); // with one storyline every line too: one that was removed has left some
+  const settled = useStorylinesSettled();
+  const only = several && !whole;
   useEffect(() => {
+    if (!settled) return;
     let stale = false; // the switch was pressed again before the answer came
     api
-      .get<LogEntry[]>(`api/log?limit=300${whole ? "" : "&only=1"}`)
+      .get<LogEntry[]>(`api/log?limit=300${only ? "&only=1" : ""}`)
       .then((lines) => {
         if (!stale) setBase(lines);
       })
@@ -24,12 +28,13 @@ export function Log({ live }: { live: ReturnType<typeof useLive> }) {
     return () => {
       stale = true;
     };
-  }, [whole]);
+  }, [settled, only]);
   const seen = new Set<number>();
-  const all = [...(whole ? live.siteLogs : live.logs), ...base] // newest first
-    .filter((e) => (whole || isOurs(e)) && (seen.has(e.seq) ? false : (seen.add(e.seq), true)))
+  const all = [...(everyLine ? live.siteLogs : live.logs), ...base] // newest first
+    .filter((e) => (everyLine || isOurs(e)) && (seen.has(e.seq) ? false : (seen.add(e.seq), true)))
     .sort((a, b) => b.seq - a.seq);
-  const whose = (e: LogEntry) => (e.storyline ? (storylines?.find((s) => s.id === e.storyline)?.name ?? e.storyline) : "Site"); // (a removed one's name is gone)
+  // A line of the first storyline, or of the site, names none. A removed one's name is gone.
+  const whose = (e: LogEntry) => (e.storyline ? (storylines?.find((s) => s.id === e.storyline)?.name ?? e.storyline) : storylines?.[0]?.name);
   const q = filter.toLowerCase();
   const shown = q ? all.filter((e) => e.message.toLowerCase().includes(q) || e.kind.includes(q)) : all;
   return (

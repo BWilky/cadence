@@ -1,6 +1,6 @@
 import { mdiContentCopy, mdiInformationOutline, mdiPaletteOutline, mdiPencilOutline, mdiPlay, mdiPlus, mdiTrashCanOutline } from "@mdi/js";
 import { useEffect, useState } from "react";
-import { api, decodeId, href, lampsApi, navigate, newId } from "../api";
+import { api, decodeId, href, lampsApi, navigate, newCopyId, newId } from "../api";
 import { SceneEditor } from "../components/SceneEditor";
 import { SceneInspect } from "../components/SceneInspect";
 import { Table } from "../components/Table";
@@ -81,7 +81,7 @@ export function Scenes({ path }: { path: string }) {
     navigate("scenes/" + encodeURIComponent(id));
   };
   const duplicate = async (s: CadenceScene) => {
-    const id = newId(s.name + " copy", []) + "_" + Date.now().toString(36);
+    const id = newCopyId(s.name);
     await api.put(`api/scenes/${encodeURIComponent(id)}`, { ...s, id, name: s.name + " (copy)" });
     await reload();
     navigate("scenes/" + encodeURIComponent(id));

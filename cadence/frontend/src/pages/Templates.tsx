@@ -1,6 +1,6 @@
 import { mdiAlertCircleOutline, mdiArrowDown, mdiArrowUp, mdiBookOpenPageVariantOutline, mdiContentCopy, mdiFilterOutline, mdiInformationOutline, mdiPause, mdiPencilOutline, mdiPlay, mdiPlus, mdiStarOffOutline, mdiStarOutline, mdiTrashCanOutline } from "@mdi/js";
 import { useEffect, useRef, useState } from "react";
-import { api, decodeId, describeRunWhen, describeVia, href, navigate, newId, slug } from "../api";
+import { api, decodeId, describeRunWhen, describeVia, href, navigate, newCopyId, newId, slug } from "../api";
 import { withPlaces } from "../chapterUse";
 import { RuleEditor, conditionsLine, emptyRule } from "../components/RuleEditor";
 import { Table } from "../components/Table";
@@ -71,7 +71,7 @@ export function Templates({ path }: { path: string }) {
     navigate("templates/" + encodeURIComponent(id));
   };
   const duplicate = async (t: Template) => {
-    const id = newId(t.name + " copy", []) + "_" + Date.now().toString(36);
+    const id = newCopyId(t.name);
     await api.put(`api/templates/${id}`, withPlaces({ ...t, id, name: t.name + " (copy)" }));
     await reload();
     navigate("templates/" + encodeURIComponent(id));

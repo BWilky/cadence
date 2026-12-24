@@ -1,6 +1,6 @@
 import { mdiBookmarkMultipleOutline, mdiBookOpenPageVariantOutline, mdiCalendarMonthOutline, mdiCogOutline, mdiHistory, mdiHomeAssistant, mdiLampOutline, mdiLightningBoltOutline, mdiPaletteOutline, mdiPlayCircleOutline, mdiThemeLightDark } from "@mdi/js";
 import { useEffect, useState } from "react";
-import { boot, href, takeRemovedWord, useHashRoute, useLive } from "./api";
+import { ARRIVAL, boot, href, useHashRoute, useLive } from "./api";
 import { StorylineSwitch } from "./components/StorylineSwitch";
 import { Chip, Icon, Toaster, toast } from "./components/ui";
 import { Chapters } from "./pages/Chapters";
@@ -38,7 +38,8 @@ export default function App() {
   const st = live.status;
   const [theme, toggleTheme] = useTheme();
   useEffect(() => {
-    if (takeRemovedWord()) toast("That storyline was removed");
+    if (ARRIVAL === "removed") toast("That storyline was removed");
+    if (ARRIVAL === "not_started") toast("That storyline could not be started: see Activity", true);
   }, []);
 
   // The first part of the route picks the page; the rest is the page's own ("templates/<id>").

@@ -23,9 +23,9 @@ function url(path: string): string {
 
 const FIRST = "main"; // the first storyline's id on the server; its addresses and requests do not name it
 
-/** The address taken apart: whose pages it shows, the route within them, and the query. */
-function parseAddress(): { storyline: string; route: string; query: URLSearchParams } {
-  const [path, q] = location.hash.replace(/^#\/?/, "").split("?");
+/** An address taken apart: whose pages it shows, the route within them, and the query. */
+function parseAddress(address = location.href): { storyline: string; route: string; query: URLSearchParams } {
+  const [path, q] = new URL(address).hash.replace(/^#\/?/, "").split("?");
   const other = /^s\/([^/]+)\/?(.*)$/.exec(path);
   return { storyline: other ? decodeId(other[1]) : FIRST, route: (other ? other[2] : path) || "now", query: new URLSearchParams(q || "") };
 }
@@ -40,42 +40,59 @@ export function href(to: string, storyline = STORYLINE): string {
   return "#/" + (storyline === FIRST ? "" : `s/${encodeURIComponent(storyline)}/`) + to.replace(/^\//, "");
 }
 
+/** Why a page was loaded afresh: another storyline was chosen, or the one shown is not there any more. */
+type Arrival = "chosen" | "removed" | "not_started";
+const ARRIVAL_KEY = "cadence.loaded_afresh";
+
+/** Why the page before this one sent the person here (`loadAfresh`), read once; null for any other load. */
+export const ARRIVAL = (() => {
+  try {
+    const left = sessionStorage.getItem(ARRIVAL_KEY) as Arrival | null;
+    sessionStorage.removeItem(ARRIVAL_KEY);
+    return left;
+  } catch {
+    return null;
+  }
+})();
+
+const RELOAD_AGAIN_MS = 5000;
 let loadingAfresh = false;
 
 /** Whether this page is on its way out to show another storyline. The person has been asked about unsaved edits by then,
  * so the browser must not ask again. */
 export const isLoadingAfresh = () => loadingAfresh;
 
-function loadAfresh(): void {
+/** Show `to` of `storyline`, by loading the page afresh there; the address takes the place of the one there is. This page
+ * lives on until the new one arrives, and until then it takes no press and changes no address (`useHashRoute`, `navigate`):
+ * the second press of a double-click, or a Duplicate that has just finished, must not undo the choice. A browser that
+ * drops the reload is asked again, each time after twice as long, so that a slow connection gets the time it needs. */
+export function loadAfresh(to: string, storyline: string, why: Arrival = "chosen"): void {
+  if (loadingAfresh) return;
   loadingAfresh = true;
-  location.reload();
+  try {
+    sessionStorage.setItem(ARRIVAL_KEY, why);
+  } catch {
+    /* private window: the page that loads does not know why */
+  }
+  history.replaceState(null, "", location.href.split("#")[0] + href(to, storyline));
+  const reload = (wait: number) => {
+    location.reload();
+    window.setTimeout(() => reload(wait * 2), wait);
+  };
+  reload(RELOAD_AGAIN_MS);
 }
 
-const REMOVED_KEY = "cadence.storyline_removed";
+let goneSeen = false;
 
-/** The storyline shown is no longer there: go to the first, at the same page's top, and leave word for the page that
- * loads there (`takeRemovedWord`). Nothing asks about unsaved edits, as there is nowhere left to save them. The address
- * is replaced, so Back does not lead here again. */
-function storylineRemoved(): void {
-  if (isFirstStoryline || loadingAfresh) return;
-  try {
-    sessionStorage.setItem(REMOVED_KEY, "1");
-  } catch {
-    /* private window: it goes there without a word */
-  }
-  history.replaceState(null, "", location.href.split("#")[0] + href(parseAddress().route.split("/")[0], FIRST));
-  loadAfresh();
-}
-
-/** Whether the page before this one left because its storyline was removed; true once. */
-export function takeRemovedWord(): boolean {
-  try {
-    const left = sessionStorage.getItem(REMOVED_KEY) !== null;
-    sessionStorage.removeItem(REMOVED_KEY);
-    return left;
-  } catch {
-    return false;
-  }
+/** The server does not run the storyline shown: go to the first, at the same page's top, and let the page that loads there
+ * say why (`ARRIVAL`). The list, asked for without naming a storyline, tells one that could not be started from one that
+ * was removed. Nothing asks about unsaved edits, as there is nowhere left to save them. The address is replaced, so Back
+ * does not lead here again. */
+async function storylineGone(): Promise<void> {
+  if (isFirstStoryline || goneSeen) return;
+  goneSeen = true;
+  const list = await send<Storyline[]>("GET", "api/storylines").catch(() => []);
+  loadAfresh(parseAddress().route.split("/")[0], FIRST, list.some((s) => s.id === STORYLINE && s.problem) ? "not_started" : "removed");
 }
 
 export class ApiError extends Error {
@@ -86,9 +103,8 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const mine = isFirstStoryline ? path : `${path}${path.includes("?") ? "&" : "?"}storyline=${encodeURIComponent(STORYLINE)}`;
-  const res = await fetch(url(mine), {
+async function send<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const res = await fetch(url(path), {
     method,
     headers: body !== undefined ? { "Content-Type": "application/json" } : undefined,
     body: body !== undefined ? JSON.stringify(body) : undefined,
@@ -108,14 +124,22 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
     } catch {
       /* ignore */
     }
-    if (res.status === 404 && !isFirstStoryline && detail === `unknown storyline '${STORYLINE}'`) {
-      storylineRemoved();
-      return new Promise<T>(() => undefined); // never answered: the page is going, and must not say the server's words first
-    }
     throw new ApiError(res.status, detail);
   }
   if (res.status === 204) return undefined as T;
   return (await res.json()) as T;
+}
+
+/** A request about the storyline shown: it is named, unless it is the first. */
+async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  if (isFirstStoryline) return send<T>(method, path, body);
+  try {
+    return await send<T>(method, `${path}${path.includes("?") ? "&" : "?"}storyline=${encodeURIComponent(STORYLINE)}`, body);
+  } catch (e) {
+    if (!(e instanceof ApiError && e.status === 404 && e.message === `unknown storyline '${STORYLINE}'`)) throw e;
+    void storylineGone();
+    return new Promise<T>(() => undefined); // never answered: the page is going, and must not say the server's words first
+  }
 }
 
 export const api = {
@@ -164,22 +188,29 @@ export const conditionsApi = {
 
 let storylines: Storyline[] | null = null; // null until they are known
 let storylinesAsked = false;
+let storylinesFailed = false; // the latest request was not answered with a list
 let storylinesRequest = 0; // the latest request: an older one's answer that comes late is not taken
+let storylinesRetry: number | undefined;
+const STORYLINES_RETRY_MS = 10_000;
 const storylineListeners = new Set<() => void>();
 
 async function loadStorylines(): Promise<void> {
   storylinesAsked = true;
+  window.clearTimeout(storylinesRetry);
   const mine = ++storylinesRequest;
   try {
     const list = await api.get<Storyline[]>("api/storylines");
     if (mine !== storylinesRequest) return;
-    if (!isFirstStoryline && !runningStorylines(list).some((s) => s.id === STORYLINE)) return storylineRemoved();
+    if (!isFirstStoryline && !runningStorylines(list).some((s) => s.id === STORYLINE)) return storylineGone();
     storylines = list;
-    storylineListeners.forEach((l) => l());
+    storylinesFailed = false;
   } catch (e) {
     console.warn("Could not load the storylines:", e);
-    if (mine === storylinesRequest) storylinesAsked = false; // the next page that wants them asks again
+    if (mine !== storylinesRequest) return;
+    storylinesFailed = true;
+    storylinesRetry = window.setTimeout(loadStorylines, STORYLINES_RETRY_MS);
   }
+  storylineListeners.forEach((l) => l());
 }
 
 function onStorylines(listener: () => void): () => void {
@@ -187,13 +218,19 @@ function onStorylines(listener: () => void): () => void {
   return () => void storylineListeners.delete(listener);
 }
 
-/** The site's storylines, the first one first; null until they are known. Asked for once, and again when the server says
- * that they changed (`useLive`). One with a `problem` does not run: `runningStorylines` leaves those out. */
+/** The site's storylines, the first one first; null until they are known. Asked for once, again when the server says that
+ * they changed (`useLive`), and after a failure until there is an answer. One with a `problem` does not run:
+ * `runningStorylines` leaves those out. */
 export function useStorylines(): Storyline[] | null {
   useEffect(() => {
     if (!storylinesAsked) void loadStorylines();
   }, []);
   return useSyncExternalStore(onStorylines, () => storylines);
+}
+
+/** Whether it is known by now if there is more than one storyline: the list is there, or it could not be had. */
+export function useStorylinesSettled(): boolean {
+  return useSyncExternalStore(onStorylines, () => storylines !== null || storylinesFailed);
 }
 
 /** The storylines a page can show. With fewer than two the app says nothing about storylines. */
@@ -234,7 +271,7 @@ export function useLive(): { status: EngineStatus | null; connected: boolean; lo
       ws.onopen = () => {
         setConnected(true);
         retry.current = 1000;
-        if (opened) void loadStorylines(); // a change told while this page was cut off was missed
+        if (opened || storylinesFailed) void loadStorylines(); // a change told while this page was cut off was missed
         opened = true;
       };
       ws.onmessage = (ev) => {
@@ -284,9 +321,9 @@ export function decodeId(s: string): string {
 }
 
 /** Go to a route: "templates", "templates/<id>", in the storyline shown or in `storyline`, whose page is then loaded
- * afresh. Pages call this rather than the hook below, which only `App` uses. */
+ * afresh. Pages call this rather than the hook below, which only `App` uses. A page that is being left goes nowhere else. */
 export function navigate(to: string, storyline = STORYLINE): void {
-  location.hash = href(to, storyline);
+  if (!loadingAfresh) location.hash = href(to, storyline);
 }
 
 type LeaveBlocker = (to: string, storyline: string) => boolean;
@@ -314,9 +351,10 @@ export function useHashRoute(): { route: string; query: URLSearchParams; navigat
     // route every click is swallowed before any button, link or row sees it. The start of a press (`pointerdown`,
     // `mousedown`) is stopped too, because a slider acts on that, not on the click, and the lamp scene page shows
     // sliders from first paint; only `stopPropagation` there, so focus and text selection behave as usual. A change
-    // the leave blocker refuses does not count, and nothing is noted at first load.
-    let settledAt = -Infinity;
-    const settling = () => performance.now() - settledAt < SETTLE_MS;
+    // the leave blocker refuses does not count, and nothing is noted at first load, unless the page before this one
+    // loaded it for another storyline: the second press may only land here. The page being left takes no press at all.
+    let settledAt = ARRIVAL ? performance.now() : -Infinity;
+    const settling = () => loadingAfresh || performance.now() - settledAt < SETTLE_MS;
     const swallow = (e: MouseEvent) => {
       if (settling()) {
         e.preventDefault();
@@ -327,14 +365,18 @@ export function useHashRoute(): { route: string; query: URLSearchParams; navigat
       if (settling()) e.stopPropagation();
     };
     const on = (e: HashChangeEvent) => {
-      const next = parseAddress();
+      if (loadingAfresh) return;
+      // Where this change went counts when that is another storyline, even if something on this page (a Duplicate that has
+      // just finished) has changed the address again since.
+      const told = parseAddress(e.newURL);
+      const next = told.storyline !== STORYLINE ? told : parseAddress();
       if (leaveBlocker?.(next.route, next.storyline)) {
         // Put the old address back; replaceState does not raise another hashchange.
         history.replaceState(null, "", e.oldURL);
         return;
       }
       if (next.storyline !== STORYLINE) {
-        loadAfresh();
+        loadAfresh(next.route, next.storyline);
         return;
       }
       settledAt = performance.now();
@@ -501,14 +543,26 @@ export function slug(s: string): string {
     .slice(0, 40) || "item";
 }
 
-/** An id for something new called `name`: its `slug`, with `_2`, `_3`… while the id is in `taken`. Ids are unique across
- * the site, so in another storyline than the first it starts with that one's. */
+const ID_MAX = 64; // the longest id the server takes
+/** What sets an id apart from others of the same name: "_" and the time. */
+const timeSuffix = () => "_" + Date.now().toString(36);
+
+/** An id for something new called `name`: its `slug`, with the time after it when the id is in `taken`. Ids are unique
+ * across the site, so in another storyline than the first it starts with that one's. `newCopyId` always has the time. */
 export function newId(name: string, taken: Iterable<string>): string {
-  const used = new Set(taken);
-  const base = (isFirstStoryline ? "" : STORYLINE + "_") + slug(name);
-  let id = base;
-  for (let n = 2; used.has(id); n++) id = `${base}_${n}`;
-  return id;
+  const id = idBase(name);
+  return new Set(taken).has(id) ? id + timeSuffix() : id;
+}
+
+/** An id for a duplicate of something called `name`. */
+export function newCopyId(name: string): string {
+  return idBase(name + " copy") + timeSuffix();
+}
+
+/** The storyline's part and the name's, the name cut so that a time after it still fits. */
+function idBase(name: string): string {
+  const storyline = isFirstStoryline ? "" : STORYLINE + "_";
+  return storyline + slug(name).slice(0, ID_MAX - storyline.length - timeSuffix().length);
 }
 
 export function describeStart(

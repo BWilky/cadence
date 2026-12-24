@@ -1,6 +1,6 @@
 import { mdiContentCopy, mdiInformationOutline, mdiLampOutline, mdiLightbulbGroupOutline, mdiPencilOutline, mdiPlay, mdiPlus, mdiTrashCanOutline } from "@mdi/js";
 import { useEffect, useState } from "react";
-import { api, decodeId, href, lampsApi, navigate, newId } from "../api";
+import { api, decodeId, href, lampsApi, navigate, newCopyId, newId } from "../api";
 import { LampGroupEditor } from "../components/LampGroupEditor";
 import { LampSceneEditor } from "../components/LampSceneEditor";
 import { LampSceneInspect } from "../components/LampSceneInspect";
@@ -100,7 +100,7 @@ export function Lamps({ path }: { path: string }) {
   const duplicate = async (shown: LampScene) => {
     const s = await storedScene(shown.id);
     if (!s) return;
-    const id = newId(s.name + " copy", []) + "_" + Date.now().toString(36);
+    const id = newCopyId(s.name);
     await lampsApi.putScene({ ...s, id, name: s.name + " (copy)" });
     await reload();
     navigate("lamps/" + encodeURIComponent(id));

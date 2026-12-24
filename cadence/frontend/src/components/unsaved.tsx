@@ -1,6 +1,6 @@
 import { mdiTrashCanOutline } from "@mdi/js";
 import { useEffect, useRef, useState } from "react";
-import { STORYLINE, href, isLoadingAfresh, navigate, setLeaveBlocker } from "../api";
+import { STORYLINE, href, isLoadingAfresh, loadAfresh, navigate, setLeaveBlocker } from "../api";
 import { Btn, Dialog } from "./ui";
 
 /**
@@ -85,7 +85,8 @@ export function useUnsavedGuard(unsaved: boolean, name: string, within?: (to: st
                 // replace still raises the hashchange that moves the router. The address is spelled out because the
                 // page has a base address that a bare fragment would resolve against, which could reload the page.
                 setLeaveBlocker(null);
-                location.replace(location.href.split("#")[0] + href(a.to, a.storyline));
+                if (a.storyline !== STORYLINE) loadAfresh(a.to, a.storyline);
+                else location.replace(location.href.split("#")[0] + href(a.to));
               }
             }}
           >
