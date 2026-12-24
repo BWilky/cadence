@@ -346,15 +346,17 @@ export function DayColumn(props: {
         const cls = ["block", size, lay.over ? "over" : "", current ? "current" : "", c.pending_condition ? "cond" : "", held ? "held" : "", past ? "dim" : ""].join(" ");
         // A start by light: the sun time is where the block is drawn; the stretch before it is when it may begin sooner.
         const lf = lightFrom(c, d.date, s, nowMin, limit);
-        const lightText = lf !== null ? ` or sooner (may start from ${hhmmAt(lf)} by light)` : c.by === "light" ? ` (started by light; the sun time was ${fmtTime(c.nominal)})` : "";
-        const startText = held ? `waiting — held by ${c.held_by}` : c.start ? hhmmAt(s) + lightText : c.start_entity ? `waiting for ${c.start_entity} (hard start ${hhmmAt(s)})` : "waiting (" + hhmmAt(s) + ")";
+        // (A start by light's times are cut to the minute, as the Now track writes them; every other start's as before.)
+        const sAt = lf !== null ? hhmmAt(Math.floor(s)) : hhmmAt(s);
+        const lightText = lf !== null ? ` or sooner (may start from ${hhmmAt(Math.floor(lf))} by light)` : c.by === "light" ? ` (started by light; the sun time was ${fmtTime(c.nominal)})` : "";
+        const startText = held ? `waiting — held by ${c.held_by}` : c.start ? sAt + lightText : c.start_entity ? `waiting for ${c.start_entity} (hard start ${hhmmAt(s)})` : "waiting (" + hhmmAt(s) + ")";
         const holdText = c.hold ? `\nHolds while ${c.hold.label ?? c.hold.entity_id} is ${c.hold.while_state}${c.hold.latest ? ` (until ${c.hold.latest})` : ""}` : "";
         const waitText = c.end_pending ? waitingEndText(c, c.end_latest ? fmtTime(c.end_latest) : null) : "";
         const endText = r.end !== null ? `\nEnds ${r.end < 1440 ? hhmm(r.end) : c.tail ? fmtTime(c.end) + " +1" : fmtTime(c.end) + " the next day"}` : waitText ? "\nE" + waitText.slice(1) : "";
         const hasMusic = (c.music ?? []).length > 0;
         // A clock end that comes before the next start (and on this day) is dragged by the bottom edge.
         const endGrip = !!props.onMoveEnd && ((drag?.end && drag.id === c.chapter_id) || (c.end_kind === "clock" && !c.end_pending && r.end !== null && r.endsFirst && r.end < 1440));
-        const startText0 = drag?.id === c.chapter_id && !drag.end ? hhmmAt(drag.minute) : c.pending_condition ? "~" + hhmmAt(s) : orSooner(hhmmAt(s), lf !== null);
+        const startText0 = drag?.id === c.chapter_id && !drag.end ? hhmmAt(drag.minute) : c.pending_condition ? "~" + hhmmAt(s) : orSooner(sAt, lf !== null);
         const timeText = r.end !== null && r.endsFirst && (r.end < 1440 || c.tail) ? `${startText0}–${hhmm(r.end)}` : startText0;
         // A chapter that waits for its condition may start anywhere from its earliest time to its latest: a hatched band
         // across that stretch, inside the top of the block (to the foot of the day when the latest is the next morning).

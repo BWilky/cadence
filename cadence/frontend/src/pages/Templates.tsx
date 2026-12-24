@@ -2,7 +2,7 @@ import { mdiAlertCircleOutline, mdiArrowDown, mdiArrowUp, mdiBookOpenPageVariant
 import { useEffect, useRef, useState } from "react";
 import { api, decodeId, describeRunWhen, describeVia, navigate, slug } from "../api";
 import { withPlaces } from "../chapterUse";
-import { RuleEditor, describeCondition, emptyRule } from "../components/RuleEditor";
+import { RuleEditor, conditionsLine, emptyRule } from "../components/RuleEditor";
 import { Table } from "../components/Table";
 import { TemplateEditor } from "../components/TemplateEditor";
 import { TemplateInspect } from "../components/TemplateInspect";
@@ -363,7 +363,7 @@ export function Templates({ path }: { path: string }) {
                 );
               },
             },
-            { key: "when", head: "When", cell: (r) => (r.conditions.length ? r.conditions.map((c) => describeCondition(c, settings.named_conditions ?? [])).join(" & ") : "every day") },
+            { key: "when", head: "When", cell: (r) => (r.conditions.length ? conditionsLine(r.conditions, settings.named_conditions ?? [], " & ") : "every day") },
           ]}
         />
         <Field label="Rules may take today until" help="After this time today's template is settled. Calendar and date rules are decided at the first check of the day; sensor rules can take over until this cut-off.">

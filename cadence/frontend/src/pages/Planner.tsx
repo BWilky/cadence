@@ -13,7 +13,7 @@ import { lightFrom, orSooner, waitingEndText, type TrackContext } from "../compo
 import { Btn, Chip, Confirm, Disclosure, doubleTapHandlers, DropMenu, Field, Fold, HourLabel, Icon, IconBtn, Loading, Page, Row, Section, Segmented, Toggle, toast } from "../components/ui";
 import { useUnsavedGuard } from "../components/unsaved";
 import type { DropItem } from "../components/ui";
-import type { Chapter, ChapterDef, DayCondition, DayPlan, DayView, ResolvedChapter, Settings, Template, TemplateOutlook } from "../types";
+import type { Chapter, ChapterDef, DayCondition, DayPlan, DayView, ResolvedChapter, RuleMatch, Settings, Template, TemplateOutlook } from "../types";
 
 const HOUR_H_DEFAULT = 96; // px per hour: a quarter hour is a 24px row, one readable line
 const HOUR_H_MIN = 48;
@@ -31,6 +31,19 @@ function monthStart(iso: string): string {
   return iso.slice(0, 8) + "01";
 }
 const OCC_LABEL: Record<string, string> = { forced: "forced occupied", forced_off: "forced vacant", rule: "occupancy set by rule", template: "occupied", none: "vacant" };
+
+// The server's reasons (engine/rules.py) for a part of a rule that cannot be told yet, other than a sensor read only on
+// the day: a calendar not read, or a named condition that cannot be told for that reason, was removed or has nothing to
+// judge. A rule's `why` is its conditions' reasons joined by "; ".
+const CANNOT_TELL = [/^calendar not loaded$/, /^the calendar( ".*")? could not be read$/, /^the condition was removed$/, /^the condition has nothing to judge$/, /^a condition cannot use another$/];
+const cannotTellParts = (r: RuleMatch): string[] => r.why.split("; ").filter((part) => CANNOT_TELL.some((re) => re.test(part)));
+
+/** Why the day's pending rules cannot be told yet, each reason once, and whether some rule waits only on a sensor for the
+ * day. No reason: every pending rule waits on a sensor (the only case before 0.26.0), and the line keeps its words. */
+function pendingReasons(pending: RuleMatch[]): { reasons: string[]; sensor: boolean } {
+  const parts = pending.map(cannotTellParts);
+  return { reasons: [...new Set(parts.flat())], sensor: parts.some((p) => !p.length) };
+}
 
 /** One line on how a day's template was chosen, for headers and tooltips. */
 function templateLine(d: DayView): string {
@@ -775,6 +788,7 @@ function DayPane(props: { view: DayView; templates: Template[]; defaultId: strin
   // switched on or off by hand for the date, for the whole site; the server judges the day again, and the day is fetched
   // again. Today's decision is made again on the engine's next tick, so today is fetched once more a moment later.
   const conds = view.conditions ?? [];
+  const pending = pendingReasons(view.pending_rules);
   const today = props.statusDate ?? todayISO();
   const pastDay = view.date < today;
   const switchCondition = async (c: DayCondition, value: boolean | null) => {
@@ -859,7 +873,15 @@ function DayPane(props: { view: DayView; templates: Template[]; defaultId: strin
                 Also matched: {view.conflicts.map((c) => c.rule_name).join(", ")}. The first rule in the list wins; reorder them under Templates → Rules.
               </p>
             ) : null}
-            {view.pending_rules.length && !own && view.template_kind !== "custom" && view.template_kind !== "rule" ? <p className="help">May still become: {view.pending_rules.map((r) => `${r.rule_name}${r.template_name ? ` (${r.template_name})` : ""}`).join(", ")} — sensor rules are checked on the day.</p> : null}
+            {view.pending_rules.length && !own && view.template_kind !== "custom" && view.template_kind !== "rule" ? (
+              pending.reasons.length ? (
+                <p className="help">
+                  May still become: {view.pending_rules.map((r) => `${r.rule_name}${r.template_name ? ` (${r.template_name})` : ""}`).join(", ")} — some rules cannot be told yet ({pending.reasons.join("; ")}){pending.sensor ? "; sensor rules are checked on the day" : ""}.
+                </p>
+              ) : (
+                <p className="help">May still become: {view.pending_rules.map((r) => `${r.rule_name}${r.template_name ? ` (${r.template_name})` : ""}`).join(", ")} — sensor rules are checked on the day.</p>
+              )
+            ) : null}
             {conds.length && view.open_until ? <p className="help">May still change until {view.open_until}.</p> : null}
             {!own && view.plan?.decision && !view.plan.template_id ? (
               <div className="flex items-center justify-between gap-2">

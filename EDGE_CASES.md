@@ -1781,7 +1781,11 @@ Most entries are one of a few mistakes. Check a new feature against each.
   chapter is tomorrow's Morning, a start by light (today's Morning, by the same id, is long past).
 - **Catch:** a past day drew "or sooner" and the hatched stretch for a start that had already come; the Next row looked the
   chapter up by id in today's rows only, found today's Morning, past, and showed tomorrow's sun time with no "or sooner".
-- **Rule now:** `lightFrom` (`Track.tsx`) answers null for a date before today, so a past day draws neither. The Now page reads
+- **Rule now:** `lightFrom` (`Track.tsx`) answers null for a date before today, so a past day draws neither, except for a row
+  whose own start is today or later and has not come yet: after midnight, last night's column keeps "or sooner" and the
+  stretch on a dawn chapter after midnight until its sun time (0.26.0; before, it lost them at midnight). The Planner and the
+  slate (`DayColumn`) cut the sun time and the stretch's start to the minute while it may start by light, as the Now track
+  does (before 0.26.0 they rounded them, so 15:43:40 read 15:44 there and 15:43 on the Now page). The Now page reads
   the next chapter from today's row only when its time is the row's; otherwise from the rows after midnight and tomorrow's
   (`tomorrow.chapters` carries `light_from`), by id and time. Last night's rows, next while the night runs, are on no list
   the status carries, so their time reads without "or sooner". A template with no start by light draws exactly as before.
@@ -1930,8 +1934,9 @@ Most entries are one of a few mistakes. Check a new feature against each.
   09:00 look stayed on all evening and night, until 00:05 the next day.
 - **Rule now:** the new template comes in from its next chapter today when it has one still to start (judged on it as it
   resolves for today at that moment: a chapter waiting for its condition that has not started counts, and so does one marked
-  after midnight, but only when tomorrow lets it run, as the tick judges it: tomorrow's first own chapter does not start
-  before it); when it has none, at once, through the same "now" form of a template changed by hand: the hold is released
+  after midnight, but only when tomorrow lets it run, as the tick judges it (`_lets_run`): tomorrow's first own chapter
+  starts after it (a tie goes to tomorrow), or, when tomorrow has no chapter of its own switched on, it has an end); when it
+  has none, at once, through the same "now" form of a template changed by hand: the hold is released
   and the look applied with the chapter's own fade, as that form always does. The same for a removal to the default. The
   Activity line ends `, from the next chapter` or `, at once`, and the journal records the same. A person's own change on
   the same tick, or a day put back to automatic, comes in as the person asked, and the line says so.
@@ -2310,9 +2315,11 @@ Most entries are one of a few mistakes. Check a new feature against each.
 
 ### A condition removed while a look names it
 - **Scenario:** an import, or a save past the guard, leaves a look naming a condition the site no longer has.
-- **Rule now:** "cannot tell": the look is passed over, nothing is said, and the tick carries on.
+- **Rule now:** "cannot tell": the look is passed over, nothing is said, and the tick carries on. On the pages a look shows a
+  warning chip "(missing condition)"; the rules table and a chapter's music row write "a condition that was removed" in the
+  warning colour (`conditionsLine`), and a rule's or a choice's condition row says "This condition no longer exists".
 - **Guarded by:** `tests/test_named_looks.py::test_a_look_naming_a_condition_that_does_not_exist_is_passed_over`,
-  `::test_a_condition_removed_while_a_look_uses_it`.
+  `::test_a_condition_removed_while_a_look_uses_it`; the pages were looked at in a browser (the front end has no tests).
 
 ### Switched by hand, for the day of the chapter
 - **Rule now:** a look takes what is switched for its chapter's own day, which beats the calendar; a switch for another
@@ -2405,6 +2412,20 @@ Most entries are one of a few mistakes. Check a new feature against each.
 - **Guarded by:** `tests/test_conditions_reported.py::test_open_until_while_a_decision_on_calendars_and_dates_may_still_change`,
   `::test_no_open_until_for_a_decision_that_read_a_sensor`, `::test_no_open_until_for_a_decision_stored_before_this_release`,
   `::test_no_open_until_for_a_day_planned_by_hand`, `::test_no_open_until_and_no_conditions_on_a_site_with_no_rule`.
+
+### A rule that cannot be told yet, in the Planner's day
+- **Scenario:** a calendar rule above the default during a calendar outage (or Home Assistant away), or a rule using a
+  named condition that cannot be told or was removed: the day's `pending_rules` lists it.
+- **Catch:** the pane's line said "May still become: Camp days — sensor rules are checked on the day." for a rule that reads
+  no sensor at all.
+- **Rule now:** the line keeps those words when every pending rule waits on a sensor for the day (the only case before
+  0.26.0, so a site with no named condition and no rule, or whose pending rules all read sensors, sees the same page).
+  Otherwise it says "— some rules cannot be told yet (calendar not loaded)", the server's own reasons each once, with
+  "; sensor rules are checked on the day" when another pending rule waits on a sensor. The page tells them apart by the
+  reason's words (`CANNOT_TELL` in `Planner.tsx`, the strings of `engine/rules.py`): a reason it does not know reads as a
+  sensor's, the words as before.
+- **Guarded by:** looked at in a browser (the front end has no tests); the page before and after compared element for
+  element for a site with no rule and for one whose only pending rule reads a sensor.
 
 ## Known and accepted
 

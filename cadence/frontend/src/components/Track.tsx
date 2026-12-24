@@ -24,11 +24,15 @@ export function minuteOn(iso: string, date: string, total = 1440): number {
  * When a start by light may begin, in minutes on the day `date` (as `minuteOn`), while it still may: the row carries
  * `light_from`, it has not started by light (`by`), and the sun time (`s`, where its block is drawn) has not come yet
  * (`nowMin`: the minute of the day now, null for a day that is not today), and `date` is not a day already past (its
- * start has come, by light or at the sun time). Else null, and `light_from` is not drawn.
+ * start has come, by light or at the sun time) unless the row's own start is today or later and still to come (a row after
+ * midnight in last night's column). Else null, and `light_from` is not drawn.
  */
 export function lightFrom(c: ResolvedChapter, date: string, s: number, nowMin: number | null, total = 1440): number | null {
   if (!c.light_from || c.by === "light") return null;
-  if (date < todayISO()) return null;
+  // A day already past has had its starts, but for a row of its night that starts today or later (after midnight): that
+  // one may still start by light until its sun time comes.
+  const own = c.start ?? c.nominal;
+  if (date < todayISO() && (own.slice(0, 10) < todayISO() || Date.parse(own) <= Date.now())) return null;
   if (nowMin !== null && nowMin >= s) return null;
   const from = minuteOn(c.light_from, date, total);
   return from < s ? from : null;

@@ -75,7 +75,8 @@
     Assistant did not answer for read as an empty day, so a rule such as "nothing booked" took the day as
     vacant on no evidence. Now such a rule cannot tell, and while a rule above the one that would take the
     day cannot tell, the decision waits (one already made stays). In the Planner such a rule shows
-    under "May still become".
+    under "May still become", with why it cannot be told yet ("some rules cannot be told yet (calendar
+    not loaded)"); a rule that waits only for a sensor still reads "sensor rules are checked on the day".
 - **Other things a site with rules will notice.**
   - A replaced decision's template comes in from its next chapter today, or at once when it has no
     chapter left to start today, rather than waiting for a chapter that will not come today.
@@ -98,7 +99,7 @@
     before.
 - **A music choice that reads a calendar, on any site.** A music choice on a calendar event (as 0.25.0
   allowed) now follows the three answers too. When a calendar it reads has not answered, the choice
-  cannot tell and is passed over, so the chapter's own music plays; before, the day read as having no
+  cannot tell and is passed over, so the next choice that holds plays, or the chapter's own music; before, the day read as having no
   event, so a choice such as "not on the calendar" was chosen. While that calendar stays unanswered,
   Cadence asks for the calendars again once a minute. Once such a choice has been judged, a calendar
   call that keeps failing is warned about once per outage (`The calendars could not be read: <reason>`,
@@ -109,6 +110,10 @@
   calendar read comes on the first tick back, where it could wait up to 15 minutes before.
 - **A site with neither a rule nor a condition, and no music choice that reads a calendar,** behaves
   exactly as 0.25.0: the same is sent to Home Assistant, posted, saved and said, byte for byte.
+- **Fixed on the pages (from 0.25.0).** After midnight, a chapter after midnight that may start by light
+  and has not started yet keeps "or sooner" and its stretch in last night's column of the Planner. The
+  Planner and a template's slate write a start by light's time cut to the minute, as the Now page does
+  (a sun time of 15:43:40 read 15:44 there and 15:43 on the Now page).
 - **A page left open from before the update** keeps what this version stores when it saves: a Settings
   save that does not mention the conditions keeps the list, and a chapter, template or day saved from
   such a page keeps each look's conditions.

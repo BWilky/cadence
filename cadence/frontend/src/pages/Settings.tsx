@@ -32,7 +32,7 @@ import { AddCondition, ConditionRow, emptyCondition, invalidateNamedConditions }
 import { useUnsavedGuard } from "../components/unsaved";
 import { Btn, Chip, Confirm, Disclosure, EntityPicker, Field, Icon, IconBtn, Loading, NumberInput, Page, Row, Section, Segmented, Toggle, UnsavedDot, toast, useEntities } from "../components/ui";
 import { SETTINGS_TABS, changedTabs, foldChanged, settingsToSave, tabFromPath, type SettingsTab } from "../settingsSave";
-import type { AwayConfig, AwayResult, AwayStatus, NamedCondition, SensorGroup, Settings, Template } from "../types";
+import type { AwayConfig, AwayResult, AwayStatus, NamedCondition, RuleCondition, SensorGroup, Settings, Template } from "../types";
 
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const NO_AWAY: AwayConfig = { template_id: null, sensor: null, timeouts: [], fade_back_minutes: 10 };
@@ -408,7 +408,7 @@ export function SettingsPage({ live, path }: { live: ReturnType<typeof useLive>;
           </Section>
 
           <Section icon={mdiFilterOutline} title="Conditions" intro="A condition you name once and use wherever Cadence chooses: a kind of day such as Group in, Wedding or Christmas.">
-            <NamedConditionsEditor list={s.named_conditions ?? []} calendars={s.calendars} onChange={(named_conditions) => setS({ ...s, named_conditions })} />
+            <NamedConditionsEditor list={s.named_conditions ?? []} calendars={s.calendars} saved={orig} onChange={(named_conditions) => setS({ ...s, named_conditions })} />
           </Section>
 
           <Section icon={mdiPackageVariantClosed} title="Starter configurations" intro='Import a ready-made set of scenes and a template. "Add missing" only creates what is absent; "Replace" overwrites scenes/templates with the same ids and resets settings to the seed.'>
@@ -530,8 +530,17 @@ function withConditionIds(draft: Settings, stored: Settings): Settings {
 
 /** The site's named conditions: each a name, a description, and either conditions that must all hold (any kind a rule
  * has, never another named condition) or "by hand only". Removing one that is still used is refused by the save. */
-function NamedConditionsEditor({ list, calendars, onChange }: { list: NamedCondition[]; calendars: string[]; onChange: (l: NamedCondition[]) => void }) {
+function NamedConditionsEditor({ list, calendars, saved, onChange }: { list: NamedCondition[]; calendars: string[]; saved: Settings | null; onChange: (l: NamedCondition[]) => void }) {
   const setN = (i: number, patch: Partial<NamedCondition>) => onChange(list.map((n, j) => (j === i ? { ...n, ...patch } : n)));
+  // A condition's own conditions while "By hand only" is on, so that turning it off again brings them back; until the
+  // settings are saved or loaded again.
+  const kept = useRef(new Map<string, RuleCondition[]>());
+  useEffect(() => kept.current.clear(), [saved]);
+  const byHand = (i: number, n: NamedCondition, on: boolean) => {
+    if (on && n.conditions.length) kept.current.set(n.id, n.conditions);
+    setN(i, on ? { by_hand: true, conditions: [] } : { by_hand: false, conditions: kept.current.get(n.id) ?? [emptyCondition()] });
+  };
+  const sameName = (n: NamedCondition) => !!n.name.trim() && list.some((m) => m !== n && m.name.trim().toLowerCase() === n.name.trim().toLowerCase());
   return (
     <div className="flex flex-col gap-3">
       {list.length === 0 ? <p className="help">No condition yet.</p> : null}
@@ -545,13 +554,14 @@ function NamedConditionsEditor({ list, calendars, onChange }: { list: NamedCondi
               <input type="text" className="input sm w-full" value={n.description} onChange={(e) => setN(i, { description: e.target.value })} placeholder="What this condition means" />
             </Field>
             <Confirm iconOnly icon={mdiClose} sm text="Remove condition?" onYes={() => onChange(list.filter((_, j) => j !== i))}>
-              Remove condition
+              {n.name.trim() ? `Remove the condition ${n.name.trim()}` : "Remove this condition"}
             </Confirm>
           </div>
+          {sameName(n) ? <p className="help warn-text">Another condition has this name. The pickers show conditions by name: give each its own.</p> : null}
           <Toggle
             icon={mdiHandBackRightOutline}
             checked={n.by_hand && !n.conditions.length}
-            onChange={(v) => setN(i, v ? { by_hand: true, conditions: [] } : { by_hand: false, conditions: [emptyCondition()] })}
+            onChange={(v) => byHand(i, n, v)}
             label="By hand only"
             help={n.by_hand && !n.conditions.length ? "Holds only on the dates it is switched on in the Planner." : "Holds when every condition below holds. In the Planner it can also be switched on or off for a date."}
           />

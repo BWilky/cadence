@@ -1,5 +1,5 @@
 import { mdiArrowDown, mdiArrowUp, mdiCalendarRange, mdiClose, mdiEyeOutline, mdiFilterOutline, mdiPlus, mdiTrashCanOutline, mdiTuneVariant } from "@mdi/js";
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState, type ReactNode } from "react";
 import { addDays, api, todayISO } from "../api";
 import type { NamedCondition, RuleCondition, RuleConditionKind, Settings, Template, TemplateRule } from "../types";
 import { SensorRef } from "./SensorRef";
@@ -81,6 +81,23 @@ export function describeCondition(c: RuleCondition, named?: NamedCondition[] | n
       return `${neg}${c.entity_id ?? "?"} ${parts.join(" and ") || "?"}`;
     }
   }
+}
+
+/** Whether a condition uses a named condition that is no longer in the site's list (never while the list is unknown). */
+export function isRemoved(c: RuleCondition, named?: NamedCondition[] | null): boolean {
+  return c.kind === "named" && !!named && !named.some((n) => n.id === c.condition_id);
+}
+
+/** Conditions as one line, joined by `sep`, with a removed named condition in the warning style. Plain text, as before,
+ * when none is removed. */
+export function conditionsLine(conds: RuleCondition[], named: NamedCondition[] | null | undefined, sep: string): ReactNode {
+  if (!conds.some((c) => isRemoved(c, named))) return conds.map((c) => describeCondition(c, named)).join(sep);
+  return conds.map((c, i) => (
+    <Fragment key={i}>
+      {i ? sep : null}
+      {isRemoved(c, named) ? <span className="warn-text">{describeCondition(c, named)}</span> : describeCondition(c, named)}
+    </Fragment>
+  ));
 }
 
 export function RuleEditor(props: {

@@ -315,8 +315,11 @@ The rules, in the order you would meet them:
   the sun time; in the app it reads, for example, "17:29 or sooner", and a hatched stretch is drawn from
   when it may begin up to the sun time, as for a start that waits: just above the block in the Planner
   and on a template's slate, to the left of the block on the Now page's track. A day already past draws
-  neither. When the chapter has started by light, today shows the time it started: the Now page says
-  "Started 15:37 · by light", and the block's tooltip says "started by light; the sun time was 17:29".
+  neither, but for a chapter after midnight in last night's column that has not started yet: it keeps
+  "or sooner" and its stretch until its sun time. Until it starts, these times are cut to the minute in
+  the app, as Activity writes them (a sun time of 17:29:50 reads 17:29). When the chapter has started by
+  light, today shows the time it started: the Now page says "Started 15:37 · by light", and the block's
+  tooltip says "started by light; the sun time was 17:29".
   The two Home Assistant sensors Cadence posts carry `light_from` (when the stretch opens) on a chapter
   that has a light level; see *Dashboard card* below.
 - **A manual hold before it.** A manual hold begun before a start by light is announced until the sun
@@ -529,7 +532,7 @@ above or below, and any of the site's named conditions (see *Conditions* below),
 **must not**. The add buttons list the named conditions first, by name, then the other kinds; in a
 condition's kind list they are under **Conditions**, the rest under **Other kinds**. A named condition
 that no longer exists reads "(missing condition)", with "This condition no longer exists. Pick another,
-or remove this one."; the rules table then says "a condition that was removed".
+or remove this one."; the rules table then says "a condition that was removed", in the warning colour.
 
 Under the rules table, **Rules may take today until** sets the time after which today's template is
 settled (each storyline has its own). Until then the rules are checked on every tick, and the
@@ -697,6 +700,13 @@ that date (a past day shows no switch):
 A day heading in the week, and a day in the month pop-up, carries a small hollow ring when a condition
 is switched by hand for that date; hover it to read which ("Group in switched off by hand, Wedding
 switched on by hand").
+
+While a rule that could still take a day cannot be judged yet, a line under the templates names it.
+When every such rule waits for a sensor, which is read only on the day itself, it says "May still
+become: Choir practice (Standard day) — sensor rules are checked on the day." When one cannot be told
+for another reason, the line says why, in the words of the conditions' answers: "May still become: Camp
+days (Standard day) — some rules cannot be told yet (calendar not loaded)." (with "; sensor rules are
+checked on the day" added when some others wait for a sensor).
 
 While today's or a coming day's template was taken by a rule made of calendars and dates alone and
 **Rules may take today until** has not passed, a line under the templates says so: "May still change
@@ -1504,17 +1514,19 @@ and every rule, look and music choice that uses it follows. The list is the whol
 storyline sees the same conditions and the same switches by hand.
 
 **Making one.** **+ Condition** adds one, with **Name** ("Group in"), **Description** ("What this
-condition means", shown beside it wherever it is picked) and **Remove condition** (press again). It
-then either:
+condition means", shown beside it wherever it is picked) and a remove button, "Remove the condition
+Group in" (press again). It then either:
 
 - **holds when every condition below holds**: one or more of a calendar event, a day of the week, a
   date range, a sensor on or off and a number above or below, as a rule has. A condition cannot use
   another named condition. In the Planner it can also be switched on or off for a date; or
 - is **By hand only**: it "holds only on the dates it is switched on in the Planner". Turning **By hand
-  only** on takes its conditions away; turning it off starts again with one calendar event.
+  only** on puts its conditions aside; turning it off again before the settings are saved brings them
+  back, and otherwise starts again with one calendar event.
 
 A condition with no conditions that is not by hand only says "No conditions yet: add one, or make it by
-hand only." and the save is refused. Renaming a condition is safe: rules, looks and music choices hold
+hand only." and the save is refused. Two conditions with the same name say "Another condition has this
+name. The pickers show conditions by name: give each its own." Renaming a condition is safe: rules, looks and music choices hold
 on to it, not to its name. The new list is saved with **Save settings**.
 
 **Four ways to tell a kind of day**, all with a **Calendar event** condition or by hand:
@@ -1536,7 +1548,9 @@ cannot tell when something it needs is not known:
 - a calendar it reads has not answered: Home Assistant left it out of its answer, or the calendar is
   unavailable or unknown in Home Assistant;
 - the calendars have not been read in the last 15 minutes (a call that fails changes nothing at first:
-  the read before it counts until it is 15 minutes old);
+  the read before it counts until it is 15 minutes old). The rule editor's preview is the exception: it
+  reads the calendars afresh when you run it, and when that call fails, every day the rule's other
+  conditions allow is listed as one that can only be told on the day (marked *day-of*);
 - a sensor in it is unavailable or unknown;
 - for a day other than today, it reads a sensor at all: "it reads a sensor, so it can only be told on
   the day".
@@ -1568,7 +1582,8 @@ be removed: the save is refused and names each user, with the storyline where it
 of those first. In the same way, a calendar a condition names cannot be taken off the calendars list:
 `calendar "calendar.north_hall" is read by condition(s): Group in`. A rule, look or music choice still
 naming one removed some other way (an imported configuration, say) shows **(missing condition)** and
-cannot tell ("the condition was removed").
+cannot tell ("the condition was removed"); the rules table and a chapter's music row write "a condition
+that was removed" in the warning colour.
 
 **From Home Assistant.** The `condition` command switches a condition by hand for a date, like the
 Planner's switch (see *Switching a condition from Home Assistant* below).

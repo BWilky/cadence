@@ -4,7 +4,7 @@ import { api } from "../api";
 import type { ChapterDef, ChapterMusic, MusicAction, MusicChoice, MusicKind, NamedCondition, RuleCondition, Settings } from "../types";
 import { PLAY_KINDS } from "../types";
 import { MUSIC_KINDS, MusicRow, musicSummary } from "./MusicRow";
-import { AddCondition, ConditionRow, describeCondition, emptyCondition, useNamedConditions } from "./RuleEditor";
+import { AddCondition, conditionsLine, ConditionRow, describeCondition, emptyCondition, useNamedConditions } from "./RuleEditor";
 import { Btn, Confirm, Dialog, Field, Icon, IconBtn, Toggle, loadEntities, toast } from "./ui";
 
 const SETUP_KINDS: MusicKind[] = MUSIC_KINDS.map((k) => k.k).filter((k) => !PLAY_KINDS.includes(k));
@@ -109,7 +109,7 @@ export function MusicSection({ chapter: c, onChange }: { chapter: ChapterDef; on
               <div className="decide-main">
                 <div className="decide-when">
                   {ch.name.trim() ? <b>{ch.name} </b> : null}
-                  <span className={ch.when.length ? "" : "warn-text"}>{whenLine(ch.when, named)}</span>
+                  <span className={ch.when.length ? "" : "warn-text"}>{ch.when.length ? conditionsLine(ch.when, named, " and ") : whenLine(ch.when, named)}</span>
                 </div>
                 <div className="decide-what">
                   <Icon path={mdiMusicNote} size="xs" />
