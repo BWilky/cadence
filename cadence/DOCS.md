@@ -1526,8 +1526,8 @@ Group in" (press again). It then either:
 
 A condition with no conditions that is not by hand only says "No conditions yet: add one, or make it by
 hand only." and the save is refused. Two conditions with the same name say "Another condition has this
-name. The pickers show conditions by name: give each its own." Renaming a condition is safe: rules, looks and music choices hold
-on to it, not to its name. The new list is saved with **Save settings**.
+name. The pickers show conditions by name: give each its own." Renaming a condition is safe: rules,
+looks and music choices hold on to it, not to its name. The new list is saved with **Save settings**.
 
 **Four ways to tell a kind of day**, all with a **Calendar event** condition or by hand:
 

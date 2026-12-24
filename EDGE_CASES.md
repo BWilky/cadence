@@ -1782,7 +1782,7 @@ Most entries are one of a few mistakes. Check a new feature against each.
 - **Catch:** a past day drew "or sooner" and the hatched stretch for a start that had already come; the Next row looked the
   chapter up by id in today's rows only, found today's Morning, past, and showed tomorrow's sun time with no "or sooner".
 - **Rule now:** `lightFrom` (`Track.tsx`) answers null for a date before today, so a past day draws neither, except for a row
-  whose own start is today or later and has not come yet: after midnight, last night's column keeps "or sooner" and the
+  whose own start has not come yet: after midnight, last night's column keeps "or sooner" and the
   stretch on a dawn chapter after midnight until its sun time (0.26.0; before, it lost them at midnight). The Planner and the
   slate (`DayColumn`) cut the sun time and the stretch's start to the minute while it may start by light, as the Now track
   does (before 0.26.0 they rounded them, so 15:43:40 read 15:44 there and 15:43 on the Now page). The Now page reads
@@ -2418,12 +2418,13 @@ Most entries are one of a few mistakes. Check a new feature against each.
   named condition that cannot be told or was removed: the day's `pending_rules` lists it.
 - **Catch:** the pane's line said "May still become: Camp days — sensor rules are checked on the day." for a rule that reads
   no sensor at all.
-- **Rule now:** the line keeps those words when every pending rule waits on a sensor for the day (the only case before
-  0.26.0, so a site with no named condition and no rule, or whose pending rules all read sensors, sees the same page).
-  Otherwise it says "— some rules cannot be told yet (calendar not loaded)", the server's own reasons each once, with
-  "; sensor rules are checked on the day" when another pending rule waits on a sensor. The page tells them apart by the
-  reason's words (`CANNOT_TELL` in `Planner.tsx`, the strings of `engine/rules.py`): a reason it does not know reads as a
-  sensor's, the words as before.
+- **Rule now:** the line keeps those words when every pending rule waits on a sensor for the day, so a site with no rule, or
+  whose pending rules all read sensors, sees the same page. Otherwise it says "— some rules cannot be told yet (calendar not
+  loaded)", the server's own reasons each once, with "; sensor rules are checked on the day" when another pending rule waits
+  on a sensor. The page tells them apart by the reason's words (`CANNOT_TELL` in `Planner.tsx`, the strings of
+  `engine/rules.py`): a reason it does not know reads as a sensor's, with the sensor words. 0.25.0 already listed a calendar
+  rule as pending with "calendar not loaded" when the day's events were not cached, and showed the sensor words for it; such
+  a site now sees the new wording there.
 - **Guarded by:** looked at in a browser (the front end has no tests); the page before and after compared element for
   element for a site with no rule and for one whose only pending rule reads a sensor.
 

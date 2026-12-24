@@ -34,12 +34,13 @@ const OCC_LABEL: Record<string, string> = { forced: "forced occupied", forced_of
 
 // The server's reasons (engine/rules.py) for a part of a rule that cannot be told yet, other than a sensor read only on
 // the day: a calendar not read, or a named condition that cannot be told for that reason, was removed or has nothing to
-// judge. A rule's `why` is its conditions' reasons joined by "; ".
+// judge. A rule's `why` is its conditions' reasons joined by "; ". These words must change together with rules.py's.
 const CANNOT_TELL = [/^calendar not loaded$/, /^the calendar( ".*")? could not be read$/, /^the condition was removed$/, /^the condition has nothing to judge$/, /^a condition cannot use another$/];
 const cannotTellParts = (r: RuleMatch): string[] => r.why.split("; ").filter((part) => CANNOT_TELL.some((re) => re.test(part)));
 
 /** Why the day's pending rules cannot be told yet, each reason once, and whether some rule waits only on a sensor for the
- * day. No reason: every pending rule waits on a sensor (the only case before 0.26.0), and the line keeps its words. */
+ * day. No reason: every pending rule waits on a sensor, and the line keeps its words. (0.25.0 showed those words for a
+ * calendar rule whose day's events were not cached, too; such a day now gets the reason.) */
 function pendingReasons(pending: RuleMatch[]): { reasons: string[]; sensor: boolean } {
   const parts = pending.map(cannotTellParts);
   return { reasons: [...new Set(parts.flat())], sensor: parts.some((p) => !p.length) };

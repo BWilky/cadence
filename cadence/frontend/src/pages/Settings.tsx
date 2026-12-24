@@ -43,6 +43,7 @@ const FINE_TUNING = { title: "Fine tuning", note: "Timings and thresholds that r
 export function SettingsPage({ live, path }: { live: ReturnType<typeof useLive>; path: string }) {
   const [s, setS] = useState<Settings | null>(null);
   const [orig, setOrig] = useState<Settings | null>(null);
+  const [discards, setDiscards] = useState(0); // counts Discard presses: what the conditions editor keeps aside goes with them
   const [templates, setTemplates] = useState<Template[]>([]);
   const [seeds, setSeeds] = useState<{ name: string; title: string; description: string }[]>([]);
   const [saving, setSaving] = useState(false);
@@ -134,7 +135,14 @@ export function SettingsPage({ live, path }: { live: ReturnType<typeof useLive>;
   const actions = (
     <>
       {dirty ? (
-        <Btn variant="ghost" sm onClick={() => setS(orig)}>
+        <Btn
+          variant="ghost"
+          sm
+          onClick={() => {
+            setS(orig);
+            setDiscards((n) => n + 1);
+          }}
+        >
           Discard
         </Btn>
       ) : null}
@@ -408,7 +416,7 @@ export function SettingsPage({ live, path }: { live: ReturnType<typeof useLive>;
           </Section>
 
           <Section icon={mdiFilterOutline} title="Conditions" intro="A condition you name once and use wherever Cadence chooses: a kind of day such as Group in, Wedding or Christmas.">
-            <NamedConditionsEditor list={s.named_conditions ?? []} calendars={s.calendars} saved={orig} onChange={(named_conditions) => setS({ ...s, named_conditions })} />
+            <NamedConditionsEditor list={s.named_conditions ?? []} calendars={s.calendars} saved={orig} discards={discards} onChange={(named_conditions) => setS({ ...s, named_conditions })} />
           </Section>
 
           <Section icon={mdiPackageVariantClosed} title="Starter configurations" intro='Import a ready-made set of scenes and a template. "Add missing" only creates what is absent; "Replace" overwrites scenes/templates with the same ids and resets settings to the seed.'>
@@ -530,12 +538,12 @@ function withConditionIds(draft: Settings, stored: Settings): Settings {
 
 /** The site's named conditions: each a name, a description, and either conditions that must all hold (any kind a rule
  * has, never another named condition) or "by hand only". Removing one that is still used is refused by the save. */
-function NamedConditionsEditor({ list, calendars, saved, onChange }: { list: NamedCondition[]; calendars: string[]; saved: Settings | null; onChange: (l: NamedCondition[]) => void }) {
+function NamedConditionsEditor({ list, calendars, saved, discards, onChange }: { list: NamedCondition[]; calendars: string[]; saved: Settings | null; discards: number; onChange: (l: NamedCondition[]) => void }) {
   const setN = (i: number, patch: Partial<NamedCondition>) => onChange(list.map((n, j) => (j === i ? { ...n, ...patch } : n)));
   // A condition's own conditions while "By hand only" is on, so that turning it off again brings them back; until the
-  // settings are saved or loaded again.
+  // settings are saved, loaded again or discarded.
   const kept = useRef(new Map<string, RuleCondition[]>());
-  useEffect(() => kept.current.clear(), [saved]);
+  useEffect(() => kept.current.clear(), [saved, discards]);
   const byHand = (i: number, n: NamedCondition, on: boolean) => {
     if (on && n.conditions.length) kept.current.set(n.id, n.conditions);
     setN(i, on ? { by_hand: true, conditions: [] } : { by_hand: false, conditions: kept.current.get(n.id) ?? [emptyCondition()] });
