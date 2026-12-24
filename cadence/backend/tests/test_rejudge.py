@@ -1187,3 +1187,124 @@ async def test_a_disabled_sensor_rule_above_does_not_settle_the_decision(eng, fa
     _booking(fake_ha, DAY, "Group visit")
     await _tick(eng, DAY, 0, 5)
     assert _decision(eng)[:3] == ["booked", "standard_day", True]
+
+
+# ---------------------------------------------------------------------------------------------------- final review: the Planner's Reset
+
+
+async def test_a_reset_before_decide_by_takes_back_what_the_rule_set_so_a_cancelled_booking_leaves_nothing(eng, fake_ha):
+    """Final review, Important 2: "Booked" (occupied, the note "Group in") took the day at 00:05; the Planner's Reset at
+    09:00; the booking cancelled at 09:30. The day becomes "Every day" (Vacant) with occupancy automatic and the note gone, as
+    without the Reset: the Reset takes back what the rule set, and the scan, taking the day again, sets it again."""
+    _site(eng, BOOKED, EVERY_DAY)
+    _booking(fake_ha, DAY, "Camp")
+    await _tick(eng, DAY, 0, 5)
+    assert _decision(eng) == ["booked", "standard_day", True, {"occupied": True, "note": "Group in"}]
+    _freeze(eng, _at(DAY, 9, 0))
+    eng.reset_day(DAY)
+    await _tick(eng, DAY, 9, 0)
+    assert _decision(eng) == ["booked", "standard_day", True, {"occupied": True, "note": "Group in"}]
+    assert _extras(eng) == [True, "default", "Group in"]
+    _cancel(fake_ha, "Camp")
+    _stale(eng)
+    await _tick(eng, DAY, 9, 30)
+    assert _decision(eng) == ["every_day", "vacant", True, {}]
+    assert _extras(eng) == [None, "default", ""]
+
+
+async def test_a_reset_after_decide_by_keeps_what_the_rule_set(eng, fake_ha):
+    """Important 2's bound: after "decide by" no rule takes the day again, so a Reset keeps occupancy and the note, as
+    before; a booking cancelled later changes nothing; and the next day's decision takes back nothing of it."""
+    _site(eng, BOOKED, EVERY_DAY)
+    _booking(fake_ha, DAY, "Camp")
+    await _tick(eng, DAY, 0, 5)
+    await _tick(eng, DAY, 13, 0)
+    plan = eng.reset_day(DAY)
+    assert plan is not None and plan.decision is None and [plan.occupied, plan.auto, plan.notes] == [True, "default", "Group in"]
+    await _tick(eng, DAY, 13, 1)
+    _cancel(fake_ha, "Camp")
+    _stale(eng)
+    await _tick(eng, DAY, 13, 30)
+    assert _decision(eng) is None and _extras(eng) == [True, "default", "Group in"]
+    assert _said(eng) == ["'Booked' takes 2026-09-22: Standard day (calendar: Camp)"]
+    nxt = DAY + timedelta(days=1)
+    eng.store.put(KIND_PLAN, nxt.isoformat(), {"date": nxt.isoformat(), "occupied": True, "notes": "Group in"})
+    await _tick(eng, nxt, 0, 5)
+    assert _decision(eng, nxt) == ["every_day", "vacant", True, {}] and _extras(eng, nxt) == [True, "default", "Group in"]
+
+
+async def test_a_reset_keeps_a_field_a_person_changed_since_the_decision(eng, fake_ha):
+    """Important 2: the day set vacant by a person after "Booked" took it; a Reset before "decide by" takes back only what
+    the day still holds of the rule (the note); their occupancy stays through the new decision and the cancellation."""
+    _site(eng, BOOKED, EVERY_DAY)
+    _booking(fake_ha, DAY, "Camp")
+    await _tick(eng, DAY, 0, 5)
+    eng.set_occupied(DAY, False)
+    _freeze(eng, _at(DAY, 9, 0))
+    plan = eng.reset_day(DAY)
+    assert plan is not None and [plan.occupied, plan.notes] == [False, "Group in"]  # as before, until the scan takes the day
+    await _tick(eng, DAY, 9, 0)
+    assert _decision(eng) == ["booked", "standard_day", True, {"note": "Group in"}]
+    assert _extras(eng) == [False, "default", "Group in"]
+    _cancel(fake_ha, "Camp")
+    _stale(eng)
+    await _tick(eng, DAY, 9, 30)
+    assert _decision(eng) == ["every_day", "vacant", True, {}]
+    assert _extras(eng) == [False, "default", ""]
+
+
+async def test_a_reset_on_a_day_with_no_decision_keeps_occupancy_and_notes(eng, fake_ha):
+    """Important 2's bound: no decision, nothing a rule set: a person's occupancy and a note that reads like a rule's stay."""
+    _site(eng, BOOKED)
+    eng.store.put(KIND_PLAN, DAY.isoformat(), {"date": DAY.isoformat(), "occupied": True, "notes": "Group in"})
+    await _tick(eng, DAY, 0, 5)
+    assert _decision(eng) is None
+    _freeze(eng, _at(DAY, 9, 0))
+    plan = eng.reset_day(DAY)
+    assert plan is not None and [plan.occupied, plan.auto, plan.notes] == [True, "default", "Group in"]
+    await _tick(eng, DAY, 9, 1)
+    assert _decision(eng) is None and _extras(eng) == [True, "default", "Group in"]
+
+
+
+async def test_a_reset_of_a_day_with_a_template_chosen_is_taken_back_when_a_rule_takes_the_day_again(eng, fake_ha):
+    """Important 2: a template chosen by hand on a day "Booked" took; a Reset keeps the choice, so no rule takes the day and
+    occupancy and the note stay; back to automatic, "Booked" takes the day again and records what it sets, so a cancelled
+    booking leaves nothing of it."""
+    _site(eng, BOOKED, EVERY_DAY)
+    _booking(fake_ha, DAY, "Camp")
+    await _tick(eng, DAY, 0, 5)
+    _freeze(eng, _at(DAY, 9, 0))
+    ok, _ = await eng.swap_template({"template_id": "vacant", "when": "next_chapter"}, source="the app")
+    assert ok and eng.plan(DAY).decision is not None
+    plan = eng.reset_day(DAY)
+    assert plan is not None and plan.decision is None and [plan.occupied, plan.auto, plan.notes] == [True, "default", "Group in"]
+    await _tick(eng, DAY, 9, 1)
+    assert _decision(eng) is None and _extras(eng) == [True, "default", "Group in"]
+    _freeze(eng, _at(DAY, 9, 30))
+    ok, _ = await eng.swap_template({"template_id": "default", "when": "now"}, source="the app")
+    assert ok and _decision(eng) == ["booked", "standard_day", True, {"occupied": True, "note": "Group in"}]
+    _cancel(fake_ha, "Camp")
+    _stale(eng)
+    await _tick(eng, DAY, 10, 0)
+    assert _decision(eng) == ["every_day", "vacant", True, {}] and _extras(eng) == [None, "default", ""]
+
+
+async def test_a_reset_of_a_past_day_leaves_today_s_reset_to_be_taken_back(eng, fake_ha):
+    """Important 2: today Reset, then yesterday Reset too before the next tick: only today's dropped decision is taken back
+    when the scan takes today again, so a cancelled booking still leaves nothing of it."""
+    _site(eng, BOOKED, EVERY_DAY)
+    yday = DAY - timedelta(days=1)
+    _booking(fake_ha, yday, "Camp", days=2)
+    await _tick(eng, yday, 0, 5)
+    await _tick(eng, DAY, 0, 5)
+    assert _decision(eng, yday)[:2] == _decision(eng)[:2] == ["booked", "standard_day"]
+    _freeze(eng, _at(DAY, 9, 0))
+    eng.reset_day(DAY)
+    eng.reset_day(yday)
+    await _tick(eng, DAY, 9, 0)
+    assert _decision(eng) == ["booked", "standard_day", True, {"occupied": True, "note": "Group in"}]
+    _cancel(fake_ha, "Camp")
+    _stale(eng)
+    await _tick(eng, DAY, 9, 30)
+    assert _decision(eng) == ["every_day", "vacant", True, {}] and _extras(eng) == [None, "default", ""]

@@ -490,6 +490,9 @@ class Engine:
         # conditions and calendars as they were set up (`_rule_inputs`). Judged again only when one of them is new
         # (`_judge_again`). In memory: after a restart the first tick judges it once more.
         self._judged: tuple[str, float | None, tuple] | None = None
+        # What today's decision dropped by the Planner's Reset had set (`reset_day`): the scan's next decision for that day
+        # takes it back first (`_scan_rules`). In memory only.
+        self._reset_set: tuple[str, dict] | None = None
         self.publisher = Publisher(ha)
         self._swap: dict | None = None  # a template change waiting for the tick that carries it out
         # A person's Resume released a hold: the next tick connected to Home Assistant puts the chapter's look back at once
@@ -2287,6 +2290,9 @@ class Engine:
         m = matches[0]
         rule = next(r for r in s.rules if r.id == m.rule_id)
         plan = plan or DayPlan(date=day.isoformat())
+        dropped, self._reset_set = self._reset_set, None
+        if dropped is not None and dropped[0] == plan.date:
+            self._take_back(plan, dropped[1])  # what a decision dropped by a Reset set: the new decision sets its own
         plan.decision = TemplateDecision(
             template_id=m.template_id,
             rule_id=m.rule_id,
@@ -2387,17 +2393,19 @@ class Engine:
         has taken. It waits (it is not taken as seen) while Home Assistant has not said where the building is, is not
         connected, or a rule above the one that would win cannot tell, and is tried on each tick until it can be judged;
         what was seen is kept across a restart (`_hand_kept`). A change only to conditions no enabled rule uses is taken as
-        seen. The first tick of a day takes that day's switches as they find them: its first judging counts them. Returns
-        how the day's template changes, as `_judge_again` does."""
+        seen. A day's switches are new to it until it is judged with them: one set days ahead, or seen only on another day,
+        is judged like one made today (the scan's first decision counts it, and a day held past "decide by" judges it once
+        it can tell). Returns how the day's template changes, as `_judge_again` does."""
         named = self._named_conditions(s)
         if not named:
             return None  # nothing can be switched: the switches are never read
         iso, hand = day.isoformat(), self._switched_by_hand(day, named)
         seen = self._hand_seen
-        if seen is not None and seen[0] != iso:
+        if seen is not None and seen[0] != iso and not hand:
             self._see_hand(iso, hand)
             return None
-        was = seen[1] if seen is not None else {}  # none seen (none kept): whatever is switched is new to this storyline
+        # None seen (none kept), or only another day's: whatever is switched today is new to this storyline.
+        was = seen[1] if seen is not None and seen[0] == iso else {}
         if was == hand:
             self._hand_seen = (iso, hand)
             return None
@@ -2465,7 +2473,8 @@ class Engine:
         two winners differ (rule, template or what the rule sets beside it) does the new one come in, as a replacement does:
         the day is then brought up to date with everything as it is now. Otherwise nothing is saved or said. Also after
         "decide by", also a decision that read a sensor, and also a day with no decision. Before "decide by" a day no rule
-        has taken is left to the ordinary scan (`_scan_rules`), which makes a first decision at once, as for a calendar. A day
+        has taken is left to the ordinary scan (`_scan_rules`), which makes a first decision at once, as for a calendar; while
+        that scan is held the switch is not taken as seen, so a day still held at "decide by" judges it by its own effect. A day
         planned by hand is never touched, and its switches are left unjudged: putting it back to automatic judges them
         (`swap_template`). Once judged they are taken as seen; while the switch cannot be judged now (a rule above the
         winner cannot tell with the new switches, the place not known, not connected) they are not, and the next tick tries
@@ -2481,8 +2490,9 @@ class Engine:
         read, inputs = self._read_at(day), self._rule_inputs(s)
         if switched is not None:
             if dec is None and self._scan_open(s, now):
-                self._see_hand(day.isoformat(), switched)
-                return None  # a first decision: the scan takes the day, at once
+                if not self._take(day, s)[1]:
+                    self._see_hand(day.isoformat(), switched)
+                return None  # a first decision: the scan takes the day, at once; held, the switch waits unseen
             before, held_before, _ = self._take(day, s, hand=was or {})
             matches, held, whys = self._take(day, s)
             if held:
@@ -6483,10 +6493,14 @@ class Engine:
 
     def reset_day(self, day: date) -> DayPlan | None:
         """Drop a day's own chapters, tweaks and any rule decision so rules and the default decide it again.
-        Keeps occupancy, auto, notes."""
+        Keeps occupancy, auto, notes; but what today's dropped decision set is remembered (`_reset_set`): when the scan takes
+        the day again, it takes that back where the day still holds it (`_take_back`) before it applies its own rule's, so a
+        later replacement can take that back. When no rule takes the day again, they stay, as before."""
         plan = self.plan(day)
         if not plan:
             return None
+        if plan.decision is not None and day == self.now().date():
+            self._reset_set = (plan.date, dict(plan.decision.set))
         plan.chapters = None
         plan.extra_chapters = []
         plan.chapter_overrides = []

@@ -1961,6 +1961,28 @@ Most entries are one of a few mistakes. Check a new feature against each.
   `tests/test_engine.py::test_calendar_rule_follows_the_calendar_until_decide_by`,
   `::test_calendar_rule_survives_event_removal_after_decide_by`.
 
+### The Planner's Reset, then the booking cancelled
+- **Scenario:** "Booked" (sets the day occupied and the note "Group in") took the day at 00:05; someone presses Reset in the
+  Planner at 09:00; the booking is cancelled at 09:30.
+- **Catch:** the Reset dropped the decision but kept the occupancy and the note the rule had written. The scan took the day
+  again at once, but recorded nothing it set (those fields were no longer free), so when the cancellation replaced the
+  decision there was nothing to take back: the day became "Every day" (Vacant) and stayed forced occupied with the note
+  "Group in". Without the Reset, occupancy went back to automatic and the note went.
+- **Rule now:** a Reset of today keeps occupancy, auto mode and notes on the day, as before, but remembers what the dropped
+  decision set (`_reset_set`, in memory). When the scan takes the day again, it first takes that back where the day still
+  holds it (`_take_back`: a field a person changed since is theirs and stays), then applies its own rule's and records
+  them, so a later replacement takes them back. No rule taking the day again (a Reset after "decide by", a day with a
+  template chosen and left so, no rule left) leaves them as before; a day with a template chosen that is put back to
+  automatic is taken again by the scan, which takes them back then. Only today's Reset is remembered, and only for today:
+  a Reset of a past day does not replace it, and the next day's decision takes back nothing. A restart between the Reset
+  and the next tick (which the Reset wakes at once) forgets it, and the day is as before this fix.
+- **Guarded by:** `tests/test_rejudge.py::test_a_reset_before_decide_by_takes_back_what_the_rule_set_so_a_cancelled_booking_leaves_nothing`,
+  `::test_a_reset_keeps_a_field_a_person_changed_since_the_decision`, `::test_a_reset_after_decide_by_keeps_what_the_rule_set`,
+  `::test_a_reset_on_a_day_with_no_decision_keeps_occupancy_and_notes`,
+  `::test_a_reset_of_a_day_with_a_template_chosen_is_taken_back_when_a_rule_takes_the_day_again`,
+  `::test_a_reset_of_a_past_day_leaves_today_s_reset_to_be_taken_back`; the day still occupied straight after a Reset, until
+  the tick: `tests/test_engine.py::test_detach_day_then_refine_and_copy`.
+
 ### A calendar that cannot be read on the evening of an occupied night
 - **Scenario:** "Group in" (a calendar) above "Every day" (vacant); the night was decided "Group in"; in the evening, before
   a late "decide by", the calendar stops answering; or it is already unread at 00:05 the next night.
@@ -2132,6 +2154,28 @@ Most entries are one of a few mistakes. Check a new feature against each.
   said where the building is. A restart meanwhile keeps it waiting (see "A restart").
 - **Guarded by:** `tests/test_condition_by_hand.py::test_a_switch_waits_while_a_rule_above_cannot_tell`,
   `::test_a_switch_pending_while_a_rule_above_cannot_tell_survives_a_restart`.
+
+### A switch on an undecided day that is held past "decide by"
+- **Scenario:** "South booked" (its calendar unread all morning) above "Group" (uses "Group in"); decide by 12:00. At 09:00
+  "Group in" is switched on; the calendar answers at 13:40 with no booking. Also: "Group in" switched on two days ahead for
+  a day held the same way; and Cadence off overnight, first ticking today at 14:00, with yesterday's switches the last it
+  kept and a switch for today.
+- **Catch:** before "decide by" a switch on a day no rule had taken was taken as seen at once, leaving the day to the scan,
+  even while the scan was held; once "decide by" passed the scan never ran, so the switch was never judged: no decision,
+  no Activity line, the day on the default, while the Planner showed "Group in" switched on by hand. The same switch made
+  at 13:00 was judged. A day's first tick also took that day's switches as it found them, so a switch set days ahead, or
+  one met first after "decide by", was lost the same way.
+- **Rule now:** a switch counts as seen by a storyline only when its day has really been judged with it. Before "decide
+  by", on a day no rule has taken, it is taken as seen only when the scan can take the day (no rule above cannot tell); held,
+  it waits unseen, and after "decide by" it is judged by its own effect once the rules above can tell. Switches seen on
+  another day count for nothing today: today's are new until judged (a day with nothing switched is as before). Answered
+  before "decide by" with no booking, the scan makes an ordinary first decision at once; answered with a booking, the rule
+  above wins and the switch changes nothing and is then seen.
+- **Guarded by:** `tests/test_condition_by_hand.py::test_a_switch_on_an_undecided_day_held_past_decide_by_is_judged_once_the_rule_above_can_tell`,
+  `::test_a_switch_held_before_decide_by_is_a_first_decision_once_the_rule_above_can_tell`,
+  `::test_a_switch_held_by_a_rule_above_that_then_holds_changes_nothing_and_is_seen`,
+  `::test_a_switch_set_days_ahead_waits_out_a_day_held_past_decide_by`,
+  `::test_a_first_tick_after_decide_by_judges_today_s_switch_with_yesterday_s_kept`.
 
 ### A date ahead
 - **Rule now:** nothing is stored for that day (decisions are only ever today's): the switch is there when the day is

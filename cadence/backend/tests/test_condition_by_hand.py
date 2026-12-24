@@ -918,3 +918,117 @@ def test_the_switches_are_the_site_s_one_document_in_every_storyline_s_view(stor
     engines = list(site.engines.values())
     assert len(engines) == 2 and all(e.switches is site.switches for e in engines)
     assert all(e.switches._store is store for e in engines)  # the plain store: outside every storyline's view
+
+
+# ---------------------------------------------------------------------------------------------------- final review: a switch on a held day
+
+SOUTH_BOOKED = TemplateRule(id="south", name="South booked", template_id="standard_day", conditions=[_cal(calendars=(SOUTH,))])
+GROUP_LINE = "2026-09-22: now 'Standard day' (Group), was 'Vacant' (the default): switched on by hand, from the next chapter"
+
+
+@pytest.mark.parametrize("switch_at", [9, 13])
+async def test_a_switch_on_an_undecided_day_held_past_decide_by_is_judged_once_the_rule_above_can_tell(eng, fake_ha, switch_at):
+    """Final review, Important 1: "South booked" (its calendar unread all morning) above "Group"; decide by 12:00. "Group in"
+    switched on at 09:00, while the day is held: the switch is not taken as seen. The calendar answers at 13:40 with no
+    booking: the switch is judged then by its own effect, with its Activity line. The control: the same switch at 13:00."""
+    _site(eng, SOUTH_BOOKED, GROUP, default="vacant", named=(GROUP_IN,))
+    fake_ha.unanswered_calendars.add(SOUTH)
+    await _tick(eng, DAY, 0, 5)
+    await _tick(eng, DAY, switch_at, 0)
+    assert _decision(eng) is None
+    _put(_client(eng), "group_in", ISO, True)
+    for mm in (1, 2):
+        await _tick(eng, DAY, switch_at, mm)
+        assert _decision(eng) is None and _said(eng) == []  # held: the rule above cannot tell
+    await _tick(eng, DAY, 13, 30)  # after "decide by", still unread
+    assert _decision(eng) is None and _said(eng) == []
+    fake_ha.unanswered_calendars.discard(SOUTH)
+    _stale(eng)
+    await _tick(eng, DAY, 13, 40)
+    assert _decision(eng) == ["group", "standard_day", True, {"occupied": True, "note": "Group in"}]
+    assert _said(eng) == [GROUP_LINE]
+    await _tick(eng, DAY, 13, 41)
+    assert len(_said(eng)) == 1
+
+
+async def test_a_switch_held_before_decide_by_is_a_first_decision_once_the_rule_above_can_tell(eng, fake_ha):
+    """Important 1, the calendar answering before "decide by" (10:00, no booking): an ordinary first decision, made at once."""
+    _site(eng, SOUTH_BOOKED, GROUP, default="vacant", named=(GROUP_IN,))
+    fake_ha.unanswered_calendars.add(SOUTH)
+    await _tick(eng, DAY, 0, 5)
+    await _tick(eng, DAY, 9, 0)
+    _put(_client(eng), "group_in", ISO, True)
+    await _tick(eng, DAY, 9, 1)
+    assert _decision(eng) is None and _said(eng) == []
+    fake_ha.unanswered_calendars.discard(SOUTH)
+    _stale(eng)
+    await _tick(eng, DAY, 10, 0)
+    assert _decision(eng) == ["group", "standard_day", True, {"occupied": True, "note": "Group in"}]
+    assert _said(eng) == ["'Group' takes 2026-09-22: Standard day (switched on by hand)"]
+    assert eng.applied["chapter_id"] == "daytime_am" and not eng.applied.get("deferred")
+    await _tick(eng, DAY, 10, 1)
+    assert len(_said(eng)) == 1
+
+
+@pytest.mark.parametrize("answer_at", [10, 13])
+async def test_a_switch_held_by_a_rule_above_that_then_holds_changes_nothing_and_is_seen(eng, fake_ha, answer_at):
+    """Important 1, the calendar answering with a booking: the rule above wins (before "decide by" it takes the day; after,
+    the day stays undecided, as for any booking read then); the switch changes nothing, and is then taken as seen."""
+    _site(eng, SOUTH_BOOKED, GROUP, default="vacant", named=(GROUP_IN,))
+    fake_ha.unanswered_calendars.add(SOUTH)
+    await _tick(eng, DAY, 0, 5)
+    await _tick(eng, DAY, 9, 0)
+    _put(_client(eng), "group_in", ISO, True)
+    await _tick(eng, DAY, 9, 1)
+    assert _decision(eng) is None and eng._hand_seen != (ISO, {"group_in": True})
+    _booking(fake_ha, DAY, "Choir", calendar=SOUTH)
+    fake_ha.unanswered_calendars.discard(SOUTH)
+    _stale(eng)
+    await _tick(eng, DAY, answer_at, 40)
+    if answer_at == 10:
+        assert _decision(eng) == ["south", "standard_day", True, {}]
+        assert _said(eng) == ["'South booked' takes 2026-09-22: Standard day (calendar: Choir)"]
+    else:
+        assert _decision(eng) is None and _said(eng) == []
+    assert eng._hand_seen == (ISO, {"group_in": True})
+    await _tick(eng, DAY, answer_at, 41)
+    assert len(_said(eng)) == (1 if answer_at == 10 else 0)
+
+
+async def test_a_switch_set_days_ahead_waits_out_a_day_held_past_decide_by(eng, fake_ha):
+    """Important 1, related: "Group in" switched on two days ahead. That day is held past "decide by" (the south calendar
+    unread): the switch is not taken as found on the day's first tick; once the calendar answers, it is judged."""
+    _site(eng, SOUTH_BOOKED, GROUP, default="vacant", named=(GROUP_IN,))
+    before = DAY - timedelta(days=2)
+    await _tick(eng, before, 9, 0)
+    _put(_client(eng), "group_in", ISO, True)
+    await _tick(eng, before, 9, 1)
+    fake_ha.unanswered_calendars.add(SOUTH)
+    await _tick(eng, DAY, 0, 5)
+    await _tick(eng, DAY, 13, 30)
+    assert _decision(eng) is None and _said(eng) == []
+    fake_ha.unanswered_calendars.discard(SOUTH)
+    _stale(eng)
+    await _tick(eng, DAY, 13, 40)
+    assert _decision(eng) == ["group", "standard_day", True, {"occupied": True, "note": "Group in"}]
+    assert _said(eng) == [GROUP_LINE]
+
+
+async def test_a_first_tick_after_decide_by_judges_today_s_switch_with_yesterday_s_kept(eng, fake_ha, store, tmp_path):
+    """Important 1, related: switches for yesterday and today; yesterday's were judged and kept. Cadence is off overnight
+    and first ticks today at 14:00, after "decide by": today's switch was never judged with the day, so it is judged then."""
+    _site(eng, GROUP, default="vacant", named=(GROUP_IN,))
+    yday = DAY - timedelta(days=1)
+    await _tick(eng, yday, 9, 0)
+    c = _client(eng)
+    _put(c, "group_in", yday.isoformat(), True)
+    _put(c, "group_in", ISO, True)
+    await _tick(eng, yday, 9, 1)
+    assert _decision(eng, yday)[:2] == ["group", "standard_day"]
+    assert store.get("runtime", "state")["hand_seen"] == [yday.isoformat(), {"group_in": True}]
+    again = make_engine(store, fake_ha, tmp_path)
+    await _tick(again, DAY, 14, 0)
+    assert _decision(again) == ["group", "standard_day", True, {"occupied": True, "note": "Group in"}]
+    assert _said(again) == [GROUP_LINE]
+    await _tick(again, DAY, 14, 1)
+    assert len(_said(again)) == 1
