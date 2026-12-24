@@ -476,6 +476,7 @@ class Engine:
         self._calendar_tried_at: datetime | None = None  # when the tick last asked for the calendars (`self.now()`)
         self._calendar_outage = False  # a failed call was said once (a storyline with a calendar condition): say when it is back
         self._music_reads_calendar = False  # a music choice with a calendar condition was judged by this engine
+        self._look_reads_calendar = False  # a look whose conditions read a calendar was judged by this engine
         # What today's decision was last judged on: the day, the calendars' read (the cache's stamp) and the rules, named
         # conditions and calendars as they were set up (`_rule_inputs`). Judged again only when one of them is new
         # (`_judge_again`). In memory: after a restart the first tick judges it once more.
@@ -2615,8 +2616,8 @@ class Engine:
 
     def _reads_calendars(self, s: Settings) -> bool:
         """Whether this storyline judges a calendar condition: in an enabled rule (directly or in a named condition it uses),
-        or in a music choice it has judged."""
-        if self._music_reads_calendar:
+        or in a music choice or a look it has judged."""
+        if self._music_reads_calendar or self._look_reads_calendar:
             return True
         conds = self._with_named((c for r in s.rules if r.enabled for c in r.conditions), self._named_conditions(s))
         return any(c.kind == "calendar" for c in conds)
@@ -2704,7 +2705,12 @@ class Engine:
         return out
 
     # ------------------------------------------------------------------ variant selection
-    def choose_variant(self, chapter: Chapter, forced: str | None, ctx: dict) -> Variant | None:
+    def choose_variant(
+        self, chapter: Chapter, forced: str | None, ctx: dict, day: date | None = None, s: Settings | None = None
+    ) -> Variant | None:
+        """The look `chapter` gets in `ctx`. `day` is the chapter's own day (a chapter carried past midnight, or one
+        marked after it, is its night's), for a look's own conditions (`_look_holds`); `s` the settings the caller
+        already has, read only when a look has such conditions and none was given."""
         if not chapter.variants:
             return None
         if forced:
@@ -2714,7 +2720,7 @@ class Engine:
         # The looks with conditions, top to bottom: the first that matches. Then the default, the look with no
         # condition (the last such, as the editor lists it), wherever it sits in the list. Then the first look.
         for v in chapter.variants:
-            if not v.when.is_empty() and self._cond_matches(v.when, ctx):
+            if not v.when.is_empty() and self._cond_matches(v.when, ctx) and self._look_holds(v.when.conditions, day, s):
                 return v
         for v in reversed(chapter.variants):
             if v.when.is_empty():
@@ -2736,6 +2742,25 @@ class Engine:
         if c.occupied is not None and bool(ctx.get("occupied")) != c.occupied:
             return False
         return True
+
+    def _look_holds(self, conds: list[RuleCondition], day: date | None, s: Settings | None) -> bool:
+        """Whether a look's own conditions (`VariantCondition.conditions`: named conditions above all) all hold. Judged as a
+        music choice's are: for `day`, the chapter's own day, with the site's named conditions, what is switched by hand
+        for that day, the calendars as read for that day (one not read is asked for again, as for a rule), and sensors as
+        they are now. One that cannot be told (a calendar not read, a condition since removed, no day, the building not
+        placed yet) does not hold: the look is passed over. With none, True, and nothing is read."""
+        if not conds:
+            return True
+        if day is None or self._place is None:
+            return False
+        s = s or self.settings()
+        named = self._named_conditions(s)
+        every = self._with_named(conds, named)
+        if any(c.kind == "calendar" for c in every):
+            self._look_reads_calendar = True
+        events = self._calendar_answers(day, s, every)
+        hand = self._switched_by_hand(day, named)
+        return all(eval_condition(c, day, events, lambda ref: self._sensor_state(ref, s), self.ha.numeric, named, hand)[0] is True for c in conds)
 
     # ------------------------------------------------------------------ main loop
     async def run(self) -> None:
@@ -4016,11 +4041,12 @@ class Engine:
             held = self._sky_quiet(now, chapter_obj, nxt, s, ends_at)
             if held:
                 ctx = {**ctx, **self._sky_ctx(applied["sky"])}
-        variant = self.choose_variant(chapter_obj, current.forced_variant if current else None, ctx) if chapter_obj else None
+        forced = current.forced_variant if current else None
+        variant = self.choose_variant(chapter_obj, forced, ctx, src_day, s) if chapter_obj else None  # judged for its own day
         if held and chapter_obj:
             # Now says "holding" only when it changes something people would see: the live level would choose another
             # look, and the building's lights are on (run only when occupied keeps them off while it is empty).
-            live = self.choose_variant(chapter_obj, current.forced_variant if current else None, live_ctx)
+            live = self.choose_variant(chapter_obj, forced, live_ctx, src_day, s)
             if (live.key if live else None) == (variant.key if variant else None) or (presence is not None and presence.state != "in_use"):
                 held = None
 
@@ -4995,7 +5021,7 @@ class Engine:
             dflt = self._lamps_beneath(src_day)
             if dflt is None:
                 return self._lamp_targets(chosen)
-            look = self.choose_variant(dflt, None, ctx)
+            look = self.choose_variant(dflt, None, ctx, src_day)
             scenes = self.scenes()
             beneath = [scenes[sid] for sid in (look.scene_ids if look else []) if sid in scenes]
         off = {e: LampTarget(0, None) for g in self.lamp_groups() for e in g.entities}
@@ -5987,7 +6013,8 @@ class Engine:
                 # A look applied by hand counts as someone being there: the timeout starts from now.
                 self._presence_in_use(self.now(), "a look was applied by hand")
             ctx = {**self._sky_ctx(self.sky.state), "motion": True if self.presence else None, "asleep": None, "occupied": None}
-            variant = self.choose_variant(ch, variant_key or target_res.forced_variant, ctx)
+            own = date.fromisoformat(target_res.day) if target_res.day else day  # the row's own day, as the tick judges it
+            variant = self.choose_variant(ch, variant_key or target_res.forced_variant, ctx, own, s)
             if chapter_id and target_res.pending_condition:
                 # Manually starting a waiting chapter counts as its trigger and releases any hold on it.
                 if target_res.held_by and self.active_hold:

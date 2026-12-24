@@ -6,7 +6,7 @@ never touches what plays. A chapter may hold music choices: other music for the 
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import pytest
 from fastapi import FastAPI
@@ -20,6 +20,7 @@ from cadence.migrate import migrate_music
 from cadence.models import ChapterMusic, MusicChoice, Template
 from cadence.seed import load_seed
 
+from . import test_named_looks as nl
 from .conftest import make_engine
 from .test_engine import TZ, _configure, _freeze
 from .test_publish import _give_music, _last, _settle
@@ -426,3 +427,93 @@ def test_todays_page_can_take_a_chapters_music_away(engine, store, fake_ha):
     next(c for c in body["chapters"] if c["id"] == "daytime_am")["music"] = None
     assert _client(engine).put("/api/templates/standard_day", json=body).status_code == 200
     assert _chapter(store, "daytime_am").music is None
+
+
+# ----------------------------------------------------------------------------- a music choice by a named condition
+# (rule 10 of 0.26.0) Judged once, when the chapter's music is due, for the chapter's own day, with what is switched by
+# hand for that day and the calendars as read; one that cannot be told is passed over, and the chapter's own music plays.
+# Nothing judges it again while the chapter runs: not the calendar answering, not a switch by hand.
+def _group_music() -> ChapterMusic:
+    return ChapterMusic(plays=[COFFEE], choices=[MusicChoice(id="group", name="Group music", when=[nl._named("group_in")], plays=[CHRISTMAS])])
+
+
+@pytest.fixture
+def hall(store, fake_ha, tmp_path):
+    """Every day: Hall from 00:00 and Noon from 12:00, each with its music and the choice "Group music" (Group in: any
+    event on the north calendar). The building's zone is fixed."""
+    load_seed(store, "starter")
+    fake_ha.config["time_zone"] = "Etc/GMT+7"
+    eng = make_engine(store, fake_ha, tmp_path)
+    nl._site(eng, nl._chapter("hall", "Hall", "00:00", music=_group_music()), nl._chapter("noon", "Noon", "12:00", music=_group_music()))
+    yield eng
+    eng.exec.cancel_all_fades()
+
+
+def _music_lines(engine) -> list[str]:
+    return [e["entry"]["message"] for e in engine.events if e.get("type") == "log" and e["entry"]["kind"] == "music"]
+
+
+async def test_a_music_choice_by_a_named_condition_that_holds(hall, fake_ha):
+    nl._booking(fake_ha, nl.DAY, "Choir visit")
+    await nl._tick(hall, nl.DAY, 9)
+    assert _started(fake_ha) == ["xmas"] and hall.applied["music"]["choice"] == "group"
+    assert _music_lines(hall) == ["Music for 'Hall' · Group music"]
+
+
+async def test_a_music_choice_by_a_named_condition_that_does_not_hold(hall, fake_ha):
+    nl._booking(fake_ha, nl.NEXT, "Choir visit")
+    await nl._tick(hall, nl.DAY, 9)
+    assert _started(fake_ha) == ["coffee"] and hall.applied["music"]["choice"] is None
+    assert _music_lines(hall) == ["Music for 'Hall'"]
+
+
+async def test_a_music_choice_that_cannot_be_told_is_passed_over_and_not_judged_again(hall, fake_ha):
+    """The north calendar is not answered when Hall comes on: its own music. The calendar answers a minute later: nothing
+    changes while Hall runs. Noon's music is judged at Noon's start, with the calendar read."""
+    nl._booking(fake_ha, nl.DAY, "Choir visit")
+    fake_ha.unanswered_calendars = {nl.NORTH}
+    await nl._tick(hall, nl.DAY, 9)
+    assert _started(fake_ha) == ["coffee"]
+    fake_ha.unanswered_calendars = set()
+    for mm in (1, 2, 30):
+        await nl._tick(hall, nl.DAY, 10, mm)
+    assert nl._reads(fake_ha) >= 2 and _started(fake_ha) == ["coffee"]
+    await nl._tick(hall, nl.DAY, 12)
+    assert _started(fake_ha) == ["coffee", "xmas"] and hall.applied["music"]["choice"] == "group"
+
+
+async def test_a_switch_by_hand_mid_chapter_leaves_the_music_until_the_next_start(hall, fake_ha):
+    await nl._tick(hall, nl.DAY, 9)
+    assert hall.switch_condition("group_in", nl.DAY, True)[0]
+    for mm in (1, 30):
+        await nl._tick(hall, nl.DAY, 10, mm)
+    assert _started(fake_ha) == ["coffee"]
+    await nl._tick(hall, nl.DAY, 12)
+    assert _started(fake_ha) == ["coffee", "xmas"]
+
+
+@pytest.mark.parametrize("booked", ["own_day", "next_date"])
+async def test_a_chapter_marked_after_midnight_judges_its_music_for_its_own_day(store, fake_ha, tmp_path, booked):
+    load_seed(store, "starter")
+    fake_ha.config["time_zone"] = "Etc/GMT+7"
+    eng = make_engine(store, fake_ha, tmp_path)
+    late = nl._chapter("late", "Late", "01:00", after_midnight=True, music=_group_music())
+    nl._site(eng, nl._chapter("morning", "Morning", "07:00"), nl._chapter("evening", "Evening", "18:00"), late)
+    nl._booking(fake_ha, nl.DAY if booked == "own_day" else nl.NEXT, "Choir visit")
+    await nl._tick(eng, nl.DAY, 23)
+    await nl._tick(eng, nl.NEXT, 1, 30)
+    assert eng.applied["chapter_id"] == "late" and eng.applied["music"]["key"] == f"{nl.DAY.isoformat()}|late"
+    assert _started(fake_ha) == (["xmas"] if booked == "own_day" else ["coffee"])
+    eng.exec.cancel_all_fades()
+
+
+async def test_the_planner_names_a_day_ahead_s_music_by_its_named_condition(hall, fake_ha):
+    """The Planner's days ahead: a booking read ahead, and a switch by hand for a date ahead, each give that day the
+    choice; a day with neither does not get it."""
+    later = [nl.DAY + timedelta(days=n) for n in (2, 3, 4)]
+    nl._booking(fake_ha, later[0], "Choir visit")
+    await nl._tick(hall, nl.DAY, 9)
+    assert hall.switch_condition("group_in", later[1], True)[0]
+    views = await hall.day_views(later[0], later[2])
+    names = [next(c for c in v.chapters if c.chapter_id == "hall").music_name for v in views]
+    assert names == ["Group music", "Group music", None]

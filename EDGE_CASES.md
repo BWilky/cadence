@@ -2091,6 +2091,88 @@ Most entries are one of a few mistakes. Check a new feature against each.
 - **Guarded by:** `tests/test_condition_by_hand.py::test_a_site_with_no_named_condition_reads_and_writes_nothing_more`,
   `::test_a_site_with_no_named_condition_starts_with_no_new_document`.
 
+## Looks and music by a named condition
+
+### A look whose named condition cannot be told
+- **Scenario:** a look asks for "Group in" (an event on the north calendar), and that calendar is left out of Home
+  Assistant's answer when the chapter comes on; or a sensor inside the named condition is unavailable.
+- **Catch:** until 0.26.0 a look's `conditions` were stored and not judged: a look with only them always matched. Judged as
+  "no event", the look would be decided on a guess.
+- **Rule now:** a look's `conditions` must all hold, beside the rest of its `when` (`Engine._look_holds`, called by
+  `choose_variant`). "Cannot tell" does not hold: the look is passed over, the next is tried, the chapter's default is the
+  fallback. Judged as a rule's calendars are, a look whose condition reads a calendar that was not read asks for the
+  calendars again once a minute. A chapter that changes look while it runs takes the look on the tick the calendar answers,
+  with the usual "Variant change" line and fade; nothing new is said about why.
+- **Guarded by:** `tests/test_named_looks.py::test_a_look_that_cannot_be_told_is_passed_over_and_taken_on_a_later_tick`,
+  `::test_a_sensor_inside_a_named_condition_is_read_as_it_is_now`.
+
+### A chapter that picks its look once
+- **Scenario:** the same, in a chapter whose looks do not change while it runs; or "Quiet week" switched on by hand at
+  10:00, mid-chapter.
+- **Rule now:** a look is judged again only where the chapter already changes look while it runs; no new re-evaluation is
+  added. The chapter keeps the look it came on with until its next start, which takes the look. Known (as before for the
+  sky): the status's `variant` names the look the chapter's conditions pick now, not the one on, while such a chapter runs.
+- **Guarded by:** `tests/test_named_looks.py::test_a_chapter_that_picks_its_look_once_keeps_it_until_its_next_start`,
+  `::test_a_switch_mid_chapter_in_a_chapter_that_picks_once`.
+
+### A chapter carried past midnight, or marked after it
+- **Scenario:** Night (22:00) runs on at 01:00 until Morning; Late is marked after midnight at 01:00. A booking is on the
+  new date, or on the night's own day.
+- **Catch:** judged by the wall clock's date, a booking for tomorrow would change last night's look at midnight, and one
+  for tonight would be lost at midnight.
+- **Rule now:** a look is judged for the chapter's own day: the tick passes `src_day` (yesterday for a carried row, the
+  night's day for a row of last night, the default's own day for the default); `manual_apply` the row's own `day`; the
+  default laid beneath a chapter's lamps the chapter's `src_day`. A music choice is judged on the day the chapter's music
+  is keyed by, as before.
+- **Guarded by:** `tests/test_named_looks.py::test_a_chapter_carried_past_midnight_judges_its_own_day`,
+  `::test_a_chapter_marked_after_midnight_judges_its_own_day`,
+  `::test_the_default_beneath_a_chapter_judges_its_look_for_the_chapter_s_day`,
+  `tests/test_chapter_music.py::test_a_chapter_marked_after_midnight_judges_its_music_for_its_own_day`.
+
+### A condition removed while a look names it
+- **Scenario:** an import, or a save past the guard, leaves a look naming a condition the site no longer has.
+- **Rule now:** "cannot tell": the look is passed over, nothing is said, and the tick carries on.
+- **Guarded by:** `tests/test_named_looks.py::test_a_look_naming_a_condition_that_does_not_exist_is_passed_over`,
+  `::test_a_condition_removed_while_a_look_uses_it`.
+
+### Switched by hand, for the day of the chapter
+- **Rule now:** a look takes what is switched for its chapter's own day, which beats the calendar; a switch for another
+  date does not reach it. The switch itself sends nothing: a chapter that changes look while it runs sees it on its next
+  tick, one that picks once at its next start.
+- **Guarded by:** `tests/test_named_looks.py::test_a_condition_by_hand_only_switched_on_for_the_day`,
+  `::test_switched_off_by_hand_beats_the_calendar`.
+
+### A failing calendar call, on a storyline whose only calendar condition is in a look
+- **Rule now:** a look judged with a condition that reads a calendar counts, as a judged music choice does: the failing
+  call is said once per outage (`The calendars could not be read`), and once back. Known, as for music: it counts from
+  the first tick that judges such a look, in memory until the add-on restarts, so a failure on the very first tick after a
+  start is said the old way once.
+- **Guarded by:** `tests/test_named_looks.py::test_a_look_that_reads_a_calendar_says_a_failing_call_once`,
+  `::test_a_look_that_reads_no_calendar_asks_for_none_again`.
+
+### Before the building is placed
+- **Rule now:** on a first start, before Home Assistant has said where the building is, a look's conditions are not judged
+  (the clock is not the building's): the look is passed over, and nothing is sent anyway.
+- **Guarded by:** `tests/test_named_looks.py::test_nothing_is_judged_before_the_building_is_placed`.
+
+### A music choice by a named condition
+- **Scenario:** "Group music" asks for "Group in"; the calendar is not answered when the chapter's music is due, then
+  answers; or the condition is switched on by hand mid-chapter.
+- **Rule now:** judged once, when the chapter's music is due, with the switches and the calendars for the chapter's day;
+  "cannot tell" passes the choice over and the chapter's own music plays. Nothing judges it again while the chapter runs.
+  The Planner's days ahead name the choice from the calendars read ahead and the switches for that day.
+- **Guarded by:** `tests/test_chapter_music.py::test_a_music_choice_that_cannot_be_told_is_passed_over_and_not_judged_again`,
+  `::test_a_switch_by_hand_mid_chapter_leaves_the_music_until_the_next_start`,
+  `::test_the_planner_names_a_day_ahead_s_music_by_its_named_condition`.
+
+### A site whose looks use no named condition
+- **Rule now:** a look with no `conditions` is chosen exactly as before on every path: nothing more is read, judged or
+  asked for. Over a simulated day with the sky, motion and the building asleep changing, what is chosen, sent and said,
+  the calendar calls and the store's reads by kind are those of the commit before, with and without a named condition
+  used by a rule. Two storylines share the site's named conditions and switches, each choosing among its own looks.
+- **Guarded by:** `tests/test_named_looks.py::test_a_site_whose_looks_use_no_named_condition_chooses_as_before`,
+  `::test_two_storylines_share_the_site_s_named_conditions`.
+
 ## Known and accepted
 
 - A parentless, userless call on a light Cadence is fading, from something that is neither an automation nor a
