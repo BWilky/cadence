@@ -1,5 +1,66 @@
 # Changelog
 
+## 0.27.0
+
+- **Storylines in the app.** A building can have more than one storyline: a set of lights with its
+  own day, running beside the others. "Exterior" beside the rooms inside, say, with its own
+  templates, chapters, scenes, lamps, rules, planned days and auto mode. **Settings → System** ends
+  with a new section, **Storylines**: type a name, press **Add storyline**, and it runs at once, with
+  no restart. Until now a second storyline could only be written into Cadence's storage by hand. A
+  building that adds none sees this one section and carries on as it was.
+- **A new storyline starts empty, and in a dry run of its own.** Its **Dry run** switch is on its row
+  in the list: Cadence logs what it would do and sends nothing for that storyline, while the others
+  run for real. Switching it off asks "Go live?" first and sends nothing at that moment: its lights
+  follow from its next chapter, or from **Re-apply current chapter** on its Now page. The whole
+  site's dry run and the add-on's still stop everything. A new storyline's auto mode is set to
+  always, so it runs as soon as it has a day to run.
+- **A picker for the storyline shown.** With more than one, a picker under the title (at the top of
+  the screen on a phone) chooses whose pages you see. The choice is in the page's address, so the
+  back button, a link and two open tabs each keep their own. Changing it asks about unsaved edits
+  first and then loads the page afresh. In Settings each part then says whose it is: **Whole site**,
+  or the storyline's name. Activity shows the storyline's own lines; its **Whole site** switch shows
+  everyone's, each with the name of its storyline.
+- **Names, colours, removing.** A storyline's name is changed in its row, and its colour is the dot
+  in the picker. The first storyline's name is the site's name, as before. **Remove** says first what
+  goes with it (its templates, chapters, scenes, lamp groups, lamp scenes and planned days) and must
+  be pressed twice. Its lights stay as they are, its entities are taken out of Home Assistant, and
+  Activity keeps its lines. The first storyline cannot be removed.
+- **Send the look again after an outage.** A new line under **Settings → General → Behaviour**. After
+  a power cut the lights come back as their own hardware decides, not as the chapter has them. If
+  Cadence was stopped, or cut off from Home Assistant, for longer than the minutes you give, it sends
+  the running chapter's look again when it is back, and Activity says "Back after 42 minutes:
+  'Evening' · Dark". It goes out over the chapter's own fade, or over what is left of that fade when
+  it was still under way, and the music is left as it is. It waits up to five minutes for Home
+  Assistant to load the keypads. Nothing is sent under a manual hold, with auto mode off, or into an
+  empty building on a day that runs only when occupied. A lamp of a left-alone group that somebody
+  has changed is not touched. Empty is off. It is off in the first storyline, so nothing changes
+  there until you set it, and 10 minutes in a new one.
+- **Away covers the storylines set up for it.** Away periods are the whole site's. Each storyline has
+  its own Away set-up (template, sensor, quiet times): one that has an Away template runs it during a
+  period, and one that has none runs as usual. A period can be added from any storyline's page once
+  one of them is set up; ending it ends it for all; **Away lights now** acts on every storyline where
+  somebody is in.
+- **In Home Assistant** a storyline has three entities of its own, `sensor.cadence_<id>_status`,
+  `sensor.cadence_<id>_chapter` and `sensor.cadence_<id>_days`, where the id is made from the name it
+  was added with ("Car park" is `car_park`) and never changes. The `cadence_command` event takes a
+  `storyline` field with that id; without it a command is for the first storyline, as before. The
+  dashboard cards still show the first storyline only.
+- **A site with one storyline** sends, posts, says and answers what 0.26.0 did. Its settings gain one
+  key, empty, for the new outage line.
+- **A site that already had a second storyline,** written in by hand, finds it in the list and runs
+  as before: it is not in a dry run and does not send its look again after an outage. One difference:
+  with no Away template it no longer warns during a period that Away is not set up for it. It simply
+  runs its day.
+- **Smaller things.** Saving a scene, a template or a lamp under an id that another storyline has is
+  still refused, and the message now gives that storyline's name in place of its id. The starter
+  set-ups are offered in the first storyline only. A Settings page left open from before the update
+  keeps the outage setting when it saves.
+- **Going back to 0.26.0.** A storyline that is in a dry run of its own **would go live**: 0.26.0
+  does not know that switch. Before you go back, remove such a storyline, or put the whole site in
+  dry run (**Settings → General → Safety**) and leave it there. Everything else loads as it is,
+  storylines included, though 0.26.0 has no page for them. It does not send a look again after an
+  outage, and forgets that setting when it next saves the settings. Take a backup before updating.
+
 ## 0.26.0
 
 - **Conditions you name once.** **Settings → System** has a new list, **Conditions**: "A condition you

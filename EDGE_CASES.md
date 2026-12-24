@@ -49,6 +49,9 @@ Most entries are one of a few mistakes. Check a new feature against each.
     lamp night, `ended`, `triggered` and `released`, a hold's hard end, the journal) must use the row's own `day`, and
     anything that reads "yesterday's last chapter" must ask what it does for a night with a marked row (see "The night
     after midnight").
+12. **Something of a storyline that outlives it, or something of the site's that goes with it.** Since 0.27.0 a storyline is
+    removed while the others run. Every task, listener, document and entity an engine makes must go with it, and nothing it
+    shares with the others may (see "Storylines that come and go").
 
 ---
 
@@ -202,6 +205,14 @@ Most entries are one of a few mistakes. Check a new feature against each.
   `tests/test_old_documents.py::test_a_document_from_before_named_conditions_loads_with_empty_lists`,
   `::test_starting_on_a_0_25_document_does_not_rewrite_it`.
 
+### A page left open from before the outage setting
+- **Scenario:** a Settings page loaded before 0.27.0 saves after someone has set "Send the look again after an outage".
+- **Catch:** the settings are stored whole, so the save would have switched it off, in the first storyline or in another.
+- **Rule now:** a save without `resend_after_minutes` keeps what that storyline has stored; null sent clears it; less than a
+  minute, or no number, is refused.
+- **Guarded by:** `tests/test_storylines_api.py::test_an_old_page_keeps_when_the_look_is_sent_again`,
+  `::test_an_outage_shorter_than_a_minute_is_refused`.
+
 ### Going back a version
 - **Scenario:** 0.19 cannot read templates saved by 0.20.
 - **Rule now:** none in code. The changelog says so, and an update is installed with a backup.
@@ -222,6 +233,11 @@ Most entries are one of a few mistakes. Check a new feature against each.
   and a day drop theirs when 0.25.0 next writes them; `by_hand/main` stays as it is). So take every named condition
   out of rules and music choices before going back. Read from the code and tried on an export of 0.25.0 (a stored named rule
   and a stored music choice), not on a building.
+- **0.27.0 to 0.26.0:** everything loads, storylines made in the app included. 0.26.0 does not know a storyline's own dry run,
+  so one that is in it **goes live** there with its next look: remove it, or put the whole site in dry run, first. (The key
+  stays on the document, so coming forward again it is in dry run again.) `resend_after_minutes`, `runtime/alive` and
+  `applied.fade_ends` are ignored, and the first is dropped when 0.26.0 next saves the settings. Tried on an export of
+  0.26.0 with a storyline in dry run, with the site in dry run, and with the storyline removed; not on a building.
 
 ## Saving from the app
 
@@ -2472,6 +2488,337 @@ Most entries are one of a few mistakes. Check a new feature against each.
 - **Guarded by:** looked at in a browser (the front end has no tests); the page before and after compared element for
   element for a site with no rule and for one whose only pending rule reads a sensor.
 
+## Storylines that come and go
+
+### A storyline removed in the middle of something
+- **Scenario:** a storyline is removed while one of its lamp fades is under way, a change by hand is being judged, a look
+  just sent is being checked, a lamp scene is being written to Home Assistant or a post is on its way.
+- **Catch:** a task that carried on would have sent to lights that are nobody's now, or written the storyline's runtime
+  record back after its documents had gone, so that the storyline lived on in the store as an unnamed remnant.
+- **Rule now:** everything the engine does ends at once (`Engine.leave`), with nothing sent: its own tasks are cancelled and
+  no other storyline's, its listeners taken off, and its view of the store closed, so a write that comes later is passed
+  over. Its lights stay as they are. Its entities are taken out of Home Assistant, and not posted again by a post that was
+  under way.
+- **Guarded by:** `tests/test_site_storylines.py::test_a_removal_stops_everything_under_way`,
+  `::test_a_removal_takes_every_document_of_that_storyline_and_none_of_anothers`,
+  `::test_a_state_change_during_the_removal_raises_nothing`, `::test_forgetting_a_storyline_is_all_or_nothing`;
+  `tests/test_after_outage.py::test_a_removed_storyline_leaves_no_time_behind`;
+  `tests/test_two_storylines_days.py::test_a_storyline_that_comes_and_goes_leaves_the_first_as_it_was`.
+
+### What the others notice when one comes and goes
+- **Scenario:** a second storyline is added on one day, goes live, lives through two nights, a restart of the add-on and an
+  outage, and is removed on the third.
+- **Catch:** none found. The storylines share a lock, a clock, one chain of scene writes, the calendars and the switches by
+  hand, so this is where a leak would show.
+- **Rule now:** the first storyline sends, posts, says and stores what it does alone, step by step.
+- **Guarded by:** `tests/test_two_storylines_days.py::test_a_storyline_that_comes_and_goes_leaves_the_first_as_it_was`,
+  `tests/test_site_storylines.py::test_a_new_storyline_changes_nothing_of_the_firsts`.
+
+### A scene write cancelled in the middle of the chain
+- **Scenario:** the first storyline is writing a lamp scene, a second storyline's write waits behind it, and a third job waits
+  behind that; the second storyline is removed.
+- **Catch:** each job waited only for the latest before it. With the middle one cancelled, the third would have started while
+  the first was still writing: the fault of "Two storylines reconciling mirrored lamp scenes" again.
+- **Rule now:** each job waits for every unfinished one before it. A removal cancels its own storyline's jobs only, and a
+  reconcile then takes its scenes out of Home Assistant.
+- **Guarded by:** `tests/test_site_storylines.py::test_a_removal_leaves_the_firsts_mirror_jobs_and_clears_its_own_scenes`.
+
+### A press that was waiting when its storyline went
+- **Scenario:** "Re-apply current chapter" or a Test is pressed on a page of a storyline in dry run; the request waits for the
+  lock, and the storyline is removed first.
+- **Catch:** the storyline's own dry run is in the document that has just been deleted, so the request, let go, would have
+  read "not in dry run" and sent for real.
+- **Rule now:** an engine that has left counts as in dry run, whatever its document says.
+- **Guarded by:** `tests/test_site_storylines.py::test_a_press_on_a_page_waiting_when_its_storyline_goes_sends_nothing`.
+
+### A pass of the loop that had already begun
+- **Scenario:** the site's pass has its list of engines and waits for the lock; the storyline later in the list is removed.
+- **Rule now:** the pass looks again once it has the lock, and skips an engine that has gone.
+- **Guarded by:** `tests/test_site_storylines.py::test_a_pass_that_had_begun_does_not_tick_a_storyline_that_went`.
+
+### A removal that cannot be finished
+- **Scenario:** the store refuses the delete (a full disk); or the line for Activity cannot be written; or the web request is
+  cancelled half-way, as the server closes down; or Home Assistant refuses to give an entity up.
+- **Catch:** an engine half in place: running with no documents, or gone while the pages still list it. A storyline added
+  again at once could have had its new entities deleted by the first removal.
+- **Rule now:** the documents go first, in one transaction; if that fails the storyline runs on as it was, and the error is
+  shown. After that nothing stops the rest, and the lock is held until the entities are out, a cancelled request included.
+  An entity that Home Assistant will not remove is passed over.
+- **Guarded by:** `tests/test_site_storylines.py::test_a_removal_that_the_store_refuses_leaves_the_storyline_running`,
+  `::test_an_activity_line_that_cannot_be_written_leaves_no_engine_behind`,
+  `::test_a_removal_whose_request_is_cancelled_is_carried_through`,
+  `::test_home_assistant_refusing_the_removal_of_an_entity_is_passed_over`.
+
+### A storyline that cannot be started
+- **Scenario:** a stored storyline's settings do not read, so at the start it gets no engine; or a new one's engine cannot be
+  built, and then its documents will not go either.
+- **Catch:** its name and its id stayed taken, and nothing in the app could remove it.
+- **Rule now:** an addition that fails is undone and says why. A storyline with a document and no engine is listed as "Not
+  running", with the reason, and can be removed; nothing else can be asked of it.
+- **Guarded by:** `tests/test_site_storylines.py::test_a_storyline_left_out_at_the_start_can_be_removed`,
+  `::test_a_storyline_that_cannot_be_built_is_taken_out_again`,
+  `::test_a_storyline_that_can_neither_be_built_nor_taken_out_again_says_why_and_can_be_removed`,
+  `::test_an_engine_that_cannot_be_stopped_is_taken_out_of_the_store_all_the_same`;
+  `tests/test_storylines_api.py::test_a_storyline_that_could_not_be_started_is_listed_with_why_and_can_be_removed`.
+
+### A storyline that was added, and an error all the same
+- **Scenario:** the storyline runs, but the line for Activity or the word to the pages fails.
+- **Catch:** the page would have said that nothing was added; pressed again, the name is taken.
+- **Rule now:** once it runs it is added. That it could not be said is only logged.
+- **Guarded by:** `tests/test_site_storylines.py::test_a_storyline_that_was_added_is_not_reported_as_failed`.
+
+### A storyline added while Home Assistant is away
+- **Scenario:** a storyline is added while the connection is down, or in the first seconds after a restart.
+- **Catch:** its clock would have been UTC, and its first tick would have judged another chapter, or another day.
+- **Rule now:** it takes the clock and the sun from the first storyline, keeps them for its own next start, and comes alive at
+  the next connection. On a first start, when no storyline knows where the building is, it waits for that as the first does.
+- **Guarded by:** `tests/test_site_storylines.py::test_a_storyline_added_while_home_assistant_is_away`,
+  `::test_a_storyline_added_on_a_first_start_waits_for_the_place`.
+
+### A name that is used again
+- **Scenario:** a storyline is removed and one of the same name added; or a document of an old storyline was left behind by
+  hand.
+- **Catch:** the new one gets the old id, so anything still stored under it would be the new storyline's: a plan, a manual
+  hold, a template.
+- **Rule now:** a removal deletes every kind of document of its own, and an id that any document still speaks for is not used
+  again (`exterior_2`). The activity log keeps the old lines: they show again among those of the new storyline, which has the
+  same id. Accepted, as history.
+- **Guarded by:** `tests/test_site_storylines.py::test_a_removed_name_can_be_added_again_and_starts_empty`,
+  `::test_an_id_that_still_has_a_document_is_not_used_again`,
+  `::test_an_id_of_a_storyline_that_is_not_run_is_not_used_again`.
+
+### Two storylines that make one id
+- **Scenario:** a scene "Exterior dusk" in the first storyline and a scene "Dusk" in Exterior both make the id
+  `exterior_dusk`.
+- **Rule now:** ids are the whole site's. The second save is refused (409) and nothing is overwritten; the message names the
+  storyline that has the id as people know it, never `main`.
+- **Guarded by:** `tests/test_storylines_api.py::test_an_id_from_another_storyline_is_409`,
+  `::test_an_id_that_is_taken_names_its_storyline_as_people_do`,
+  `::test_every_tagged_kind_answers_409_for_an_id_main_holds`.
+
+### Whose dry run it is
+- **Rule now:** a storyline sends only when neither the add-on's switch, the site's nor its own is on. Its own stops it alone. A
+  new storyline starts in it; one stored before 0.27.0 has no such key and runs as it did. The first has none of its own, and
+  its document is never asked for one. Switching it off sends nothing at that moment.
+- **Guarded by:** `tests/test_site_storylines.py::test_a_storylines_own_dry_run_stops_it_alone`,
+  `::test_the_first_storylines_document_is_never_asked_for_a_dry_run`,
+  `::test_a_storyline_is_renamed_coloured_and_goes_live`.
+
+### A page opened on a storyline just added, during a pass
+- **Scenario:** a page asks for the status of a storyline that no tick has looked at yet, while the site's pass runs.
+- **Catch:** the route ticked the engine itself, outside the lock: two ticks at once. Older than storylines in the app, but it
+  could only happen in the first moment after a start.
+- **Rule now:** the first status is worked out under the lock, after looking again whether the pass has made one meanwhile.
+- **Guarded by:** `tests/test_storylines_api.py::test_the_first_status_waits_for_the_pass_under_way`.
+
+### The list changes while a page connects
+- **Catch:** the first messages were read before the page was listening, so a storyline added or removed just then was never
+  told to it.
+- **Rule now:** the page listens first, and then the first messages are read.
+- **Guarded by:** `tests/test_storylines_live.py::test_nothing_told_while_a_page_connects_is_missed`,
+  `::test_open_pages_hear_a_storyline_come_and_go`.
+
+## The look sent again after an outage
+
+### An update in the evening, and a night without power
+- **Scenario:** the add-on is restarted for an update and is back within a minute; or it was down for an hour.
+- **Rule now:** under the storyline's minutes nothing is sent, as always. Over them the running chapter's look goes out once
+  more, by the path a timed hold's end takes, with that path's limits: not under a manual hold, not with auto mode off, not
+  into an empty building, not for a look that was only noted. It is asked once: a limit that goes later brings nothing up.
+  With the setting off nothing is kept and nothing sent.
+- **Guarded by:** `tests/test_after_outage.py::test_a_short_stop_sends_nothing`,
+  `::test_an_hours_stop_sends_the_look_again_once`, `::test_a_connection_lost_for_an_hour_does_the_same`,
+  `::test_nothing_is_sent_under_a_manual_hold`, `::test_nothing_is_sent_with_auto_mode_off`,
+  `::test_nothing_is_sent_to_an_empty_building`, `::test_nothing_is_sent_for_a_look_only_noted`,
+  `::test_with_the_setting_off_nothing_is_kept_and_nothing_sent`, `::test_each_storyline_goes_by_its_own_setting`.
+
+### Back before Home Assistant has loaded the keypads
+- **Scenario:** after a power cut Cadence connects as soon as Home Assistant answers, which is before the keypads are there.
+- **Catch:** a keypad scene that Home Assistant does not have yet does nothing, and the look is asked for once: the feature
+  would have failed in the case it is for.
+- **Rule now:** while the state of a keypad light of the look is not known the look waits, five minutes from the connection at
+  most, and then goes out all the same. A chapter change, a hold, a Resume, a template change or any look sent meanwhile ends
+  the wait. If the look wanted changes while it waits, the one wanted at the end goes out, once.
+- **Guarded by:** `tests/test_after_outage.py::test_the_look_waits_until_the_keypads_are_known`,
+  `::test_after_five_minutes_the_look_goes_out_all_the_same`, `::test_what_ends_the_wait`,
+  `::test_a_look_that_changes_while_it_waits_is_sent_once_as_wanted_then`,
+  `::test_every_keypad_scene_of_the_look_is_waited_for_and_no_other`.
+
+### Cut off again, or restarted, while the look waits
+- **Rule now:** the time Cadence was last there is not moved while a look waits, so a restart finds the same outage again. Cut
+  off again, the five minutes start again and the longer time away is the one Activity names. A look picked in the app with
+  no connection reached no light, so it does not end the wait.
+- **Guarded by:** `tests/test_after_outage.py::test_cut_off_again_while_it_waits`,
+  `::test_a_restart_while_it_waits_finds_the_outage_again`,
+  `::test_a_look_picked_while_cut_off_again_does_not_end_the_wait`.
+
+### An outage in the middle of the look's fade
+- **Scenario:** a forty-minute fade has run for ten minutes when the power goes for fifteen.
+- **Catch:** the look was sent again over all forty minutes, from wherever the lights were, and arrived 25 minutes late.
+- **Rule now:** it is sent over what is left of its own fade, and each lamp goes on from its place on its line. A fade that
+  would be over by now is over: the look then comes up over the chapter's own fade, as any look sent again.
+- **Guarded by:** `tests/test_after_outage.py::test_a_fade_still_under_way_ends_when_it_would_have`,
+  `::test_a_fade_that_ended_meanwhile_is_a_look_like_any_other`,
+  `::test_a_second_outage_in_the_same_fade_still_ends_it_when_it_would_have`,
+  `::test_a_fade_from_before_the_setting_was_on_is_known_by_its_lamps`;
+  `tests/test_lamps_fade.py::test_a_look_sent_again_leaves_each_lamp_on_its_line`,
+  `::test_a_look_sent_again_when_none_of_its_lamps_can_be_reached_still_fades`.
+
+### A change by hand being judged as Cadence is back
+- **Scenario:** on a chapter that puts its lights back, someone at a wall control changes a light in the seconds after the
+  connection.
+- **Rule now:** the look waits, inside the same five minutes, until the change has been judged: it does not undo what is still
+  being looked at.
+- **Guarded by:** `tests/test_after_outage.py::test_the_look_waits_while_a_change_by_hand_is_judged`.
+
+### Something else on the first tick back
+- **Scenario:** the first tick after an outage also has a template change to carry out, somebody walking in, an away period
+  beginning or ending, a hold whose minutes ran out, or a Resume.
+- **Rule now:** that goes by its own path, and there is one look, not two. A chapter that changed meanwhile comes up by its own
+  path too.
+- **Guarded by:** `tests/test_after_outage.py::test_what_else_the_first_tick_back_brings_goes_by_its_own_path`,
+  `::test_a_resume_on_the_same_tick_wins`, `::test_a_timed_hold_that_ended_meanwhile_wins`,
+  `::test_a_chapter_that_changed_meanwhile_comes_up_once_by_its_own_path`.
+
+### A tick that connects half-way
+- **Scenario:** a tick begins while Home Assistant is away, the connection comes during it, and it brings up the chapter that
+  changed meanwhile.
+- **Catch:** the next tick, the first whole one, would have found an hour gone and an unchanged chapter, and sent the look a
+  second time.
+- **Rule now:** any look that goes out while connected ends the judging of the outage before it.
+- **Guarded by:** `tests/test_after_outage.py::test_a_look_sent_by_the_tick_that_connected_part_way_is_not_sent_twice`,
+  `::test_a_tick_that_connects_part_way_does_not_judge_the_next_one_does`,
+  `::test_a_look_picked_by_hand_just_before_that_tick_stands`.
+
+### A stop that would have hidden the outage
+- **Scenario:** Cadence is stopped while Home Assistant is away, or in the moment after it is back.
+- **Catch:** writing the time of the stop would have said that Cadence was there until then, and the hour before would have
+  been forgotten.
+- **Rule now:** what is written is the time of the last tick that was connected, never the time of the stop.
+- **Guarded by:** `tests/test_after_outage.py::test_a_stop_during_a_lost_connection_hides_nothing`,
+  `::test_a_stop_just_after_the_connection_is_back_hides_nothing`,
+  `::test_a_time_that_cannot_be_written_at_the_stop_does_not_stop_the_rest`.
+
+### What only looks like an outage
+- **Scenario:** the clocks go forward; the host's clock is set back; the ticks are further apart than the minutes given; the
+  setting is switched off, and on again days later.
+- **Catch:** two times of one zone are subtracted by their clock readings, so an hour's change of clocks read as an hour away.
+- **Rule now:** the times are kept and compared in UTC, a clock that went backwards is no outage, only a start or a lost
+  connection is judged, and switching the setting off forgets the time.
+- **Guarded by:** `tests/test_after_outage.py::test_the_clocks_going_forward_is_no_outage`,
+  `::test_a_clock_that_went_backwards_is_no_outage`, `::test_ticks_further_apart_than_the_limit_are_no_outage`,
+  `::test_switched_off_and_on_again_later_is_no_outage`, `::test_switched_off_and_stopped_before_a_tick`,
+  `::test_a_clock_set_back_does_not_lengthen_the_wait`.
+
+### A lamp left alone, changed during the outage
+- **Rule now:** it is not sent; its neighbours are. Other lamps changed by hand are taken back, as by any look.
+- **Guarded by:** `tests/test_after_outage.py::test_a_lamp_left_alone_is_not_sent_while_its_neighbours_are`.
+
+### A look picked in the app while Home Assistant was away
+- **Rule now:** it never reached the lights, so it is sent when the connection is back, as the look that is on.
+- **Guarded by:** `tests/test_after_outage.py::test_a_look_picked_while_home_assistant_was_away_is_sent_when_it_is_back`.
+
+## Away over several storylines
+
+### A period over a storyline with no Away template
+- **Catch:** the periods are the site's, so every storyline saw one, and one with no set-up of its own warned "Away is
+  scheduled but …" for it.
+- **Rule now:** a storyline is covered by a period when its own set-up can run. Another storyline than the first with no Away
+  template runs its day and says nothing; one with the template and not the rest warns, as the first always does.
+- **Guarded by:** `tests/test_away_storylines.py::test_a_period_leaves_a_storyline_with_no_away_template_as_it_was`,
+  `::test_a_period_can_cover_only_the_second`, `::test_a_storyline_with_a_template_and_no_more_warns`,
+  `::test_a_lone_storyline_says_and_does_what_it_did`.
+
+### A period added, ended or sent to from another storyline
+- **Rule now:** one can be added from any storyline once one that runs is set up (one that cannot be read, or that was removed,
+  does not count). Its end is every storyline's. "Away lights now" reaches every visit.
+- **Guarded by:** `tests/test_away_storylines.py::test_a_period_is_added_from_a_storyline_that_is_not_set_up`,
+  `::test_a_storyline_whose_set_up_cannot_be_read_does_not_count`, `::test_a_storyline_that_was_removed_no_longer_counts`,
+  `::test_the_end_from_either_ends_both`, `::test_now_from_either_reaches_both_visits`.
+
+## One page, several storylines
+
+The front end has no tests: everything under this heading was checked by hand, with scripts that drive a browser and are not
+in this repository. That is a debt. Go through these again when the router, the guard or the list of storylines changes.
+
+### Another storyline chosen between a page's read and its write
+- **Scenario:** Save is pressed, or a Duplicate is under way, and the picker is used before it has finished. Several pages read
+  the settings and then write them.
+- **Catch:** a page changed in place would have written one storyline's rules into the other.
+- **Rule now:** a page shows one storyline for as long as it lives. Another storyline is another load of the page.
+- **Guarded by:** by hand.
+
+### The page being left still acts
+- **Scenario:** the old page lives until the new one has loaded: the second press of a double-click on "Discard" or on the
+  picker, a Duplicate that finishes just then, a browser that drops the load.
+- **Catch:** the second press landed on whatever was under it; the Duplicate wrote its own address and undid the choice without
+  a word; a dropped load left one storyline's page under the other's address.
+- **Rule now:** a page on its way out takes no press and writes no address, the page that loads ignores a press for its first
+  half second, and a load that was dropped is asked for again.
+- **Guarded by:** by hand.
+
+### A storyline removed while a page shows it
+- **Scenario:** somebody removes it from another page, perhaps while this one has an edit not saved; or while this one was cut
+  off (a phone asleep, an update).
+- **Rule now:** the page goes to the first storyline without asking, as there is nowhere left to save, and says once "That
+  storyline was removed". The address is replaced, so Back does not lead there again, and the first never goes anywhere, so
+  there is no loop. Only a 404 that names the page's own storyline counts. The list is asked for again at every reconnect,
+  since what was told meanwhile was missed.
+- **Guarded by:** by hand; the server's side by `tests/test_storylines_api.py::test_a_removed_storyline_is_unknown_to_every_route`.
+
+### A page open on a storyline that could not be started
+- **Catch:** after a restart it answers the same 404 as one that was removed, and the page said "was removed", which was not true.
+- **Rule now:** the list, asked for without naming a storyline, tells the two apart: "That storyline could not be started: see
+  Activity".
+- **Guarded by:** by hand.
+
+### The list of storylines cannot be had
+- **Scenario:** the server is starting, or busy, as the page loads.
+- **Catch:** the picker stayed away until the next load, as on a site with one storyline.
+- **Rule now:** it is asked for again until it is answered. Activity does not wait for it.
+- **Guarded by:** by hand.
+
+### The last other storyline is removed
+- **Catch:** its lines are still in the log, and with one storyline there is no switch that would show them.
+- **Rule now:** with one storyline Activity shows every line, and asks for them as 0.26.0 did.
+- **Guarded by:** by hand.
+
+### A link under Home Assistant's own address
+- **Catch:** a bare `#…` handed to `location.replace` or `replaceState` is read against the page's `<base href>`, which under
+  ingress is another address: the page would have been loaded again somewhere else.
+- **Rule now:** those two always get the whole address.
+- **Guarded by:** by hand.
+
+### A long name in a storyline with a long id
+- **Catch:** the storyline's id, the name and a duplicate's time together passed the server's 64 characters, and the save was
+  refused.
+- **Rule now:** the name's part is cut, with room left for the time.
+- **Guarded by:** by hand.
+
+### Two questions for one press
+- **Catch:** "Discard" on a change of storyline leads to a load of the page, at which the browser asks about unsaved edits again.
+- **Rule now:** the browser's question stays silent once the page is on its way out.
+- **Guarded by:** by hand.
+
+### A name typed, then a press on another button of the row
+- **Rule now:** leaving the field stores the name, and storing it switches nothing off, so the press is not lost. A name that is
+  refused stays as typed, with the reason under it; Escape puts the stored one back.
+- **Guarded by:** by hand.
+
+### Dragging through the browser's colour picker
+- **Catch:** dozens of colours a second, each one stored, waking every storyline and making every open page read the list.
+- **Rule now:** only the colour it rests on is stored.
+- **Guarded by:** by hand.
+
+### What goes with a storyline is not known
+- **Rule now:** when the count fails, the red button stays off: nobody removes what they were not told of.
+- **Guarded by:** by hand.
+
+### An away period seen from a storyline it does not cover
+- **Catch:** a period of today read "Waiting to start" there.
+- **Rule now:** "On now", and it can be ended there.
+- **Guarded by:** by hand.
+
 ## Known and accepted
 
 - A parentless, userless call on a light Cadence is fading, from something that is neither an automation nor a
@@ -2599,3 +2946,19 @@ Most entries are one of a few mistakes. Check a new feature against each.
   and what the new rule sets beside the template (occupancy, auto mode, its note) is written to the day when the decision
   is replaced and counts at once. Found by the 0.26.0 simulation, where no rule set anything and what changed at
   once was the new template's "run only when occupied"; as ruled.
+- What a storyline began in dry run and has not finished goes on for real when the dry run goes off: a music volume fade still
+  under way, music that waits for its delay. A lamp fade begun before the dry run was switched on goes on too, if it has not
+  ended. The site's own switch has always done this. Nothing is sent at the moment of switching.
+- A Lutron fade already handed to Home Assistant runs to its end when its storyline is removed, and the keypad button may not
+  light: stopping it would mean sending.
+- The entities of a removed storyline stay in Home Assistant until it restarts when Home Assistant cannot be reached at the
+  removal, and when the storyline had no engine (one that could not be started).
+- A host with no clock of its own that still reads the wrong time at its first connected tick after a power cut may miss the
+  outage. The next chapter puts the lights right.
+- A host that is frozen for an hour and goes on without losing the connection is not seen as an outage: only a start or a lost
+  connection is judged.
+- After a power cut the outage can read up to a minute longer than it was: the time is written once a minute.
+- On a chapter set to carry on, a light changed by hand before an outage is taken back when the look is sent again.
+- While a template change waits for the next chapter, nothing is sent after an outage.
+- Another storyline's `sensor.cadence_<id>_days` can be up to a minute behind after a period is added or ended elsewhere.
+- The site's name saved through `PUT /api/settings` by hand could give two storylines one name: the app never sends one there.

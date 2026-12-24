@@ -13,6 +13,10 @@ source, SpotifyPlus playlists, Sonos players), so every look of a chapter plays 
 Cadence only drives the building while **auto mode** is active: a weekly schedule, an external
 Home Assistant entity (a template `binary_sensor` you define), or either of them.
 
+A building can have more than one storyline, each with its own lights and its own day: the rooms inside
+and the lights outside, say. See *Storylines* below. Everything before that chapter is about one
+storyline, and a building with one can leave it unread.
+
 When someone changes the lights by hand, Cadence notices the RA2 LED switches change and does what the
 chapter says: it **holds** until the next chapter, holds for a set time, carries on, or puts the lights
 back. A chapter holds until the next chapter unless you choose otherwise (see *When the lights are
@@ -1382,6 +1386,8 @@ Things worth knowing:
   Away template should silence it, give a chapter of the Away template music that pauses or turns
   the zones down.
 - **A restart** of the add-on keeps the period and where it stands.
+- **With several storylines** a period is the whole site's, and each storyline set up for Away takes part in it
+  with its own template, sensor and quiet times (see *Away with several storylines*).
 - The Planner marks the days of a period *Away*; the columns keep showing each day's own template,
   which is what a visitor gets.
 
@@ -1504,6 +1510,29 @@ the look loses it. Every other way a hold ends (the next chapter, the minutes ru
 period, a template change, a look applied by hand) is as it was. Before 0.24.0 Resume only ended the
 hold and sent nothing.
 
+### Send the look again after an outage
+
+After a power cut the lights come back as their own hardware decides, and Cadence, which had already sent the
+look, would leave them so until the next chapter. **Settings → General → Behaviour → Send the look again
+after an outage** is a number of minutes. When Cadence was stopped, or cut off from Home Assistant, for
+longer than that, it sends the running chapter's look once more when it is back. Activity says so:
+"Back after 42 minutes: 'Evening' · Dark", in hours from two hours on. Empty is off, as it is until you set
+it; the least is 1 minute.
+
+- The look comes up over the chapter's own fade. If the fade the look first came with would still be under
+  way, it takes only what is left of it, so the fade ends when it would have. The music is left as it is.
+- After a power cut Home Assistant often answers before it has loaded the keypads. The look waits for them,
+  for five minutes at most.
+- If another chapter has started meanwhile, that chapter's look comes up as always, and there is nothing to
+  send again.
+- Nothing is sent under a manual hold, with auto mode off, into an empty building on a day that *runs only
+  when occupied*, for a look that was never sent, or while a template change waits for the next chapter. It
+  is asked once: what stops it then stops it for good.
+- A lamp of a left-alone group that somebody has changed stays as it is. Other lights changed by hand are
+  taken back, as by any new look: on a chapter set to carry on, for example, a light dimmed before the
+  outage comes back to the chapter's level.
+- Only a stop of Cadence and a lost connection count as an outage.
+
 ### Conditions
 
 A condition is "a condition you name once and use wherever Cadence chooses: a kind of day such as Group
@@ -1577,7 +1606,7 @@ A calendar that has not answered is asked for again once a minute while a condit
 "cannot tell" lasts about a minute after the calendar comes back.
 
 **Removing one.** A condition still used by a rule, a look or a music choice, in any storyline, cannot
-be removed: the save is refused and names each user, with the storyline where it is not the main one:
+be removed: the save is refused and names each user, with the storyline where it is not the first one:
 `condition "Group in" is used by rule(s): Camp days (Exterior); look(s): Breakfast: Dark`. Take it out
 of those first. In the same way, a calendar a condition names cannot be taken off the calendars list:
 `calendar "calendar.north_hall" is read by condition(s): Group in`. A rule, look or music choice still
@@ -1605,13 +1634,14 @@ message names the tab and takes you to it.
 A save writes only what you changed on this page, onto the settings as they are stored now. So a
 rule, a default template or a light level added elsewhere while Settings was open is kept, unless you
 changed that same setting here. A list changed here (the light levels, the quiet-time rows, the sensor
-groups, the calendars, the weekly schedule, the conditions) is stored as you left it. Away periods are the one thing
-that does not wait for the button: they are saved as you add or remove them.
+groups, the calendars, the weekly schedule, the conditions) is stored as you left it. Two things do not wait
+for the button: away periods and storylines are saved as you add, change or remove them.
 
 - **General.** **Safety** has **Dry run**; the add-on's own Dry run option is a second guard, and while
   it is on, nothing is sent even if this is off. **Behaviour** has **Fade Lutron scenes and
   lamps over each chapter's fade time**, the switch described under *Slow fades for Lutron scenes*.
-  What a change by hand does is on each chapter's page, not here.
+  What a change by hand does is on each chapter's page, not here. **Send the look again after an outage**
+  is a number of minutes, or empty for never (see *Send the look again after an outage*).
   Under **Fine tuning** are **LED grace (s)**, how soon after Cadence fires a scene a keypad LED change
   is counted as Cadence's own (each chapter's fade time is added to it), and **Tick (s)**, how often
   Cadence checks the building, at least 5 seconds.
@@ -1633,10 +1663,141 @@ that does not wait for the button: they are saved as you add or remove them.
   **Access**, which shows how you
   are signed in and whether Google login is set up. **Add missing** and **Replace** reload the
   settings, so with changes not saved they ask "Discard the changes to Settings?" first; **Keep
-  editing** cancels the import.
+  editing** cancels the import. At the end are the **Storylines** (see *Storylines*), saved at once.
+
+With more than one storyline, each part says whose it is: **Whole site**, or the name of the storyline you
+are looking at.
 
 **Fine tuning** is closed each time a tab opens. The **default template** and **Rules may take today
 until** are not on Settings: they are on the Templates page (see *The Templates page*).
+
+## Storylines
+
+A **storyline** is a set of lights with its own day: its own templates, scenes, rules and auto mode, running
+beside the others. A building starts with one, and many need no more. A second is worth having when some
+lights keep other hours than the rest: "Exterior", with its own evening, its own late night and its own
+dark morning, whatever the rooms inside are doing.
+
+| Each storyline has its own | The whole site shares |
+| --- | --- |
+| Templates, chapters, scenes, lamp groups and lamp scenes | The light sensor, the light levels and their fine tuning |
+| Planned days, rules, the default template, **Rules may take today until** | The calendars, and the conditions with what is switched by hand |
+| Auto mode (its schedule or entity, and today's on or off) and the manual hold | The sensor groups |
+| **Motion** and **Building asleep** | The away periods |
+| The Away set-up: template, sensor, quiet times | The weather entity, the SpotifyPlus player and **Tick** |
+| **Fade Lutron scenes and lamps**, **LED grace**, **Send the look again after an outage** | The whole site's dry run |
+
+One storyline that runs into trouble does not stop another.
+
+Keep each light in one storyline. A lamp can be in only one lamp group on the whole site, and saving it in
+a second is refused. A keypad scene can be used by two storylines, but then each sees the other's change
+as somebody at a wall control.
+
+### Adding one, and its dry run
+
+Under **Settings → System → Storylines** type a name and press **Add storyline**. It is there at once, with
+nothing in it, and nothing of the first storyline changes. **Open** goes to its Now page. Then build its day
+as you built the first: lamps and scenes, chapters, a template, and that template as its default or picked
+by a rule. A rule no longer takes today after **Rules may take today until** (12:00 unless you change it),
+so on its first afternoon give it a default template, or pick today's in its Planner. Its auto mode is set
+to **always**, so it runs as soon as it has a day. The starter configurations are for the first storyline
+only.
+
+It starts **in a dry run of its own**: Cadence works everything out and writes in Activity what it would
+send, and sends nothing for this storyline. The others are not touched by it. When its Activity reads right,
+switch its **Dry run** off in the list and press **Go live**:
+
+- **Nothing is sent at that moment.** Its lights follow from its next chapter. To put them right at once,
+  press **Re-apply current chapter** on its Now page (it starts the chapter's music again too).
+- What a chapter began during the dry run and is not finished goes on for real: a volume fade still under
+  way, music that was to start after a delay. So does a slow lamp fade that began before the dry run was
+  switched on, if it has not ended yet.
+- The whole site's dry run (**Settings → General → Safety**) and the add-on's option still stop every
+  storyline. The first storyline has no dry run of its own: its switch is the whole site's.
+
+**Its name** is changed in its row: type, then Enter or leave the field; Escape puts the old one back. Two
+storylines cannot have the same name, capitals aside, and a name has at most 60 characters. The first
+storyline's name is the site's name. **Its colour** is the dot beside the name in the picker. Everything in
+this list is saved at once; the **Save settings** button is not for it.
+
+### Choosing the one you see
+
+With more than one storyline a picker stands under the title, at the top of the screen on a phone. Every
+page then shows the storyline picked. The choice is in the page's address, so the back button works, a
+bookmark opens the same storyline, and two tabs can show two. Picking another asks first about edits that
+are not saved, and then loads the page afresh.
+
+In **Settings**, each part says whose it is: **Whole site**, or the storyline's name. A change to something
+of the whole site is a change for every storyline, whichever one you were looking at.
+
+**Activity** shows the lines of the storyline picked; the first storyline's include the site's own
+("Connected to Home Assistant"). The **Whole site** switch shows everybody's, each line with the name of its
+storyline.
+
+A page left open on a storyline that is removed goes to the first and says "That storyline was removed".
+
+### After an outage
+
+Each storyline has its own number of minutes for sending its look again after an outage: 10 in a new one, off
+in the first until you set it (see *Send the look again after an outage*, before this chapter).
+
+### Away with several storylines
+
+Away periods are the whole site's; what a storyline does in one is its own (see *Away mode*). A storyline
+with an Away template of its own runs it while its own sensor sees nobody. One with no Away template runs as
+usual through the period and says nothing of it. One that has the template but not the rest (no sensor, no
+quiet time) warns in Activity, as the first storyline does.
+
+A period can be added from any storyline's **Settings → Away**, once one of them is set up. **End away** ends
+it for the whole site. **Away lights now** works in every storyline that has a visit.
+
+### Removing one
+
+**Remove**, in the list, says first what goes: how many templates, chapters, scenes, lamp groups, lamp scenes
+and planned days. They cannot be brought back. The red button must be pressed twice. The first storyline
+cannot be removed.
+
+- **Its lights stay as they are.** Nothing is sent. A slow fade of Lutron lights that Home Assistant is
+  already running goes on to its end, and the keypad button's light may then stay dark.
+- Its entities go from Home Assistant, and so do the Home Assistant scenes made of its lamp scenes. If Home
+  Assistant cannot be reached at that moment, the entities stay until it restarts.
+- Activity keeps its lines: the **Whole site** switch shows them, and with one storyline left they are among
+  the rest. If you later add a storyline of the same name, it gets the same id, and the old lines are among
+  its own again.
+
+A row that reads **Not running** is a storyline that could not be started; Activity says why. It can only be
+removed. Its entities, if it ever ran, may then stay in Home Assistant until that restarts.
+
+### In Home Assistant
+
+Each storyline has an **id**, made from the name it was added with: lower-case letters, digits and
+underscores, 32 at most ("Car park, north" becomes `car_park_north`). It never changes, whatever the
+storyline is called later. You see it in the address of its pages (`#/s/car_park_north/now`) and in its
+entities.
+
+| Entity | As the first storyline's |
+| --- | --- |
+| `sensor.cadence_<id>_status` | `sensor.cadence_status` |
+| `sensor.cadence_<id>_chapter` | `sensor.cadence_chapter` |
+| `sensor.cadence_<id>_days` | `sensor.cadence_days` |
+
+They carry the same attributes, and their names say whose they are: "Cadence (Exterior)".
+
+A command for it names it in `storyline`, by its id:
+
+```yaml
+event: cadence_command   # an action that fires the event
+event_data:
+  command: template
+  storyline: exterior
+  template_id: exterior_late   # one of that storyline's templates, by its id or its name
+```
+
+Every command takes it. Without it, a command is for the first storyline. The answer is in `last_command` on
+the storyline's own status entity; for an id that no storyline has it is on `sensor.cadence_status`
+("Unknown storyline 'extrior'"). Away periods and conditions are the whole site's, whichever storyline is
+named. Fire the event itself, as above: `script.cadence_command`, as the card's README gives it, does not
+pass `storyline` on. The dashboard cards show the first storyline, and their buttons are for it.
 
 ## Helper sensors you will want
 
@@ -1674,7 +1835,7 @@ with a sheet (phones) or dialog (tablets) showing auto mode, the current chapter
 away mode, and controls for all of them; **station-cadence-view**, a phone view that wraps a
 dashboard's light zones and swaps the layout with auto mode; and **station-cadence-tablet**, the same
 for wall tablets. Installation, options and the
-`script.cadence_command` script they use are in that repository's README.
+`script.cadence_command` script they use are in that repository's README. They show the first storyline.
 
 Cadence publishes three entities for it, and for your own automations:
 
