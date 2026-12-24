@@ -1804,14 +1804,16 @@ Most entries are one of a few mistakes. Check a new feature against each.
 - **Rule now:** the save is refused (409) and names every user, of every storyline, the shared chapters and the chapters
   written out in full on templates and days: `condition "Group in" is used by rule(s): Lights up (Exterior); look(s):
   Breakfast: Dark`. A changed id counts as a removal. The same for a calendar a condition names: `calendar
-  "calendar.north_hall" is read by condition(s): Group in`. A rename keeps the id, so it is not a removal.
+  "calendar.north_hall" is read by condition(s): Group in`. A rename keeps the id, so it is not a removal. Two rules
+  that share a name are both named (a rule is counted by its id, not its name).
 - **Guarded by:** `tests/test_named_conditions_api.py::test_a_condition_used_by_a_rule_of_the_main_storyline_cannot_be_removed`,
   `::test_a_condition_used_by_a_second_storylines_rule_cannot_be_removed`,
   `::test_a_condition_used_by_a_look_or_a_music_choice_cannot_be_removed`,
   `::test_a_condition_used_in_a_second_storylines_chapter_is_named_with_it`,
   `::test_a_condition_used_in_a_templates_or_days_own_chapter_cannot_be_removed`,
   `::test_a_second_storylines_template_chapter_counts`, `::test_a_rename_keeps_the_id_and_a_changed_id_is_a_removal`,
-  `::test_removing_a_calendar_a_condition_reads_is_refused`.
+  `::test_removing_a_calendar_a_condition_reads_is_refused`,
+  `tests/test_named_wave.py::test_two_rules_sharing_a_name_both_show_in_a_refusal`.
 
 ### A reference to a condition that does not exist
 - **Scenario:** a page, an import or a hand-made request saves a rule, a look or a music choice naming a condition id the
@@ -1822,7 +1824,8 @@ Most entries are one of a few mistakes. Check a new feature against each.
 - **Guarded by:** `tests/test_named_conditions_api.py::test_a_rule_naming_a_missing_condition_is_refused`,
   `::test_a_look_and_a_music_choice_naming_a_missing_condition_are_refused`,
   `::test_a_templates_and_a_days_own_chapter_are_checked_too`,
-  `::test_a_stored_reference_to_a_removed_condition_still_loads_and_saves`.
+  `::test_a_stored_reference_to_a_removed_condition_still_loads_and_saves`,
+  `tests/test_named_wave.py::test_a_stored_reference_to_a_removed_condition_in_a_template_s_or_a_day_s_own_chapter_still_saves`.
 
 ## Calendars that cannot be read
 
@@ -1927,7 +1930,8 @@ Most entries are one of a few mistakes. Check a new feature against each.
   09:00 look stayed on all evening and night, until 00:05 the next day.
 - **Rule now:** the new template comes in from its next chapter today when it has one still to start (judged on it as it
   resolves for today at that moment: a chapter waiting for its condition that has not started counts, and so does one marked
-  after midnight); when it has none, at once, through the same "now" form of a template changed by hand: the hold is released
+  after midnight, but only when tomorrow lets it run, as the tick judges it: tomorrow's first own chapter does not start
+  before it); when it has none, at once, through the same "now" form of a template changed by hand: the hold is released
   and the look applied with the chapter's own fade, as that form always does. The same for a removal to the default. The
   Activity line ends `, from the next chapter` or `, at once`, and the journal records the same. A person's own change on
   the same tick, or a day put back to automatic, comes in as the person asked, and the line says so.
@@ -1935,7 +1939,9 @@ Most entries are one of a few mistakes. Check a new feature against each.
   `::test_a_removal_to_a_default_with_nothing_left_to_start_today_comes_in_at_once`,
   `::test_a_chapter_waiting_for_its_condition_is_still_to_start`,
   `::test_a_booking_added_before_decide_by_replaces_the_decision_from_the_next_chapter` (from the next chapter, a hold kept),
-  `::test_an_event_removed_before_decide_by_puts_the_day_back_on_the_default` (a removal, from the next chapter).
+  `::test_an_event_removed_before_decide_by_puts_the_day_back_on_the_default` (a removal, from the next chapter),
+  `tests/test_named_wave.py::test_a_chapter_after_midnight_that_tomorrow_will_not_let_run_is_not_still_to_start` (a chapter after midnight that
+  tomorrow's first chapter keeps from running is not waited for).
 
 ### A booking cancelled before or after "decide by"
 - **Scenario:** the booking that took the day is deleted at 09:00, or at 13:00.
@@ -2049,13 +2055,35 @@ Most entries are one of a few mistakes. Check a new feature against each.
   read afresh, and when this storyline's rules, the site's named conditions or its calendars differ from what it was last
   judged with (`Engine._rule_inputs`, compared on the Settings the tick reads anyway: no store read of its own). So a save
   that changes them judges the day once on the next tick, through the same path; a save that changes nothing else, or an
-  edit that leaves the same rule winning, saves and says nothing. Another storyline's rules saved judge only that
-  storyline. A decision that read a sensor stays settled. After "decide by", nothing.
+  edit that leaves the same rule winning as it decided, saves and says nothing (the winning rule's own edits: the next
+  entry). Another storyline's rules saved judge only that storyline. A decision that read a sensor stays settled. After "decide by", nothing.
 - **Guarded by:** `tests/test_rejudge.py::test_a_rule_changed_before_decide_by_counts_at_the_next_read`,
   `::test_on_a_site_with_no_calendar_a_rule_edited_before_decide_by_is_judged_again`,
   `::test_on_a_site_with_no_calendar_a_rule_edited_after_decide_by_changes_nothing`,
   `::test_an_edit_that_leaves_the_same_rule_winning_saves_and_says_nothing`,
   `::test_a_storyline_s_rules_saved_judge_only_that_storyline_again`.
+
+### The winning rule itself edited before "decide by"
+- **Scenario:** "Weekdays" took the day (Vacant, occupied off, the note "Quiet day"); at 10:00, before "decide by", Weekdays
+  is set to run Standard day, or only its note, its occupancy or its auto mode is changed.
+- **Catch:** the judging compared only which rule won: the same rule still won, so the day kept the old template and the
+  old extras, with no line, though "a rule edited before decide by applies today".
+- **Rule now:** the rule that wins is compared with the decision as made (`Engine._as_decided`): the rule, its template,
+  and what it sets beside it as it now stands against what the decision recorded (`set`). Any difference replaces the
+  decision as another rule would: what the old version set is taken back, the new one applied, one line (`now 'Standard
+  day' (Weekdays), was 'Vacant' (Weekdays): Tuesday, from the next chapter`; for extras only, the same template both sides
+  and no "from" part, and nothing is sent). A field the decision did not set counts only when the rule now sets it and the
+  day leaves it free, so a field a person had already set before the decision, or changed since, is not taken for the
+  rule's edit. Known: a field a person had set before the decision (or the rule's note already on the day) and later cleared
+  reads as the rule's edit at the next judging, and the rule then sets it, as a first decision would have. After "decide by", and for a
+  decision that read a sensor, nothing changes, as before. The same comparison closes the switch's path: a switch that
+  brings back the decided rule after it was edited brings the day up to date with the rule as it now stands.
+- **Guarded by:** `tests/test_named_wave.py::test_the_winning_rule_s_template_edited_before_decide_by_replaces_the_decision`,
+  `::test_what_the_winning_rule_sets_beside_it_edited_before_decide_by_replaces_the_decision`,
+  `::test_nothing_edited_in_the_winning_rule_changes_nothing`, `::test_a_field_the_rule_found_taken_is_not_an_edit`,
+  `::test_the_winning_rule_edited_after_decide_by_changes_nothing`,
+  `::test_the_winning_rule_of_a_decision_that_read_a_sensor_edited_changes_nothing`,
+  `::test_a_switch_that_brings_back_the_decided_rule_edited_since_brings_the_day_up_to_date`.
 
 ### A site with rules on dates and sensors only
 - **Rule now:** the same decisions, reasons, times, conflicts, extras, Activity and posted entities as before (a date rule
@@ -2104,7 +2132,8 @@ Most entries are one of a few mistakes. Check a new feature against each.
 - **Rule now:** nothing is stored for that day (decisions are only ever today's): the switch is there when the day is
   judged, in the Planner's and `sensor.cadence_days`' predictions at once (every storyline's coming days are worked out
   again on its next tick), and at that day's first decision.
-- **Guarded by:** `tests/test_condition_by_hand.py::test_a_switch_for_a_date_ahead_changes_nothing_stored_until_that_day`.
+- **Guarded by:** `tests/test_condition_by_hand.py::test_a_switch_for_a_date_ahead_changes_nothing_stored_until_that_day`,
+  `tests/test_named_wave.py::test_a_switch_for_a_date_ahead_shows_on_the_days_entity_at_the_next_tick` (its `holds` on the very next tick).
 
 ### A day planned by hand
 - **Scenario:** "Group in" is switched on while today runs a template chosen by hand; hours later, after "decide by", the
@@ -2138,6 +2167,15 @@ Most entries are one of a few mistakes. Check a new feature against each.
   `::test_a_settled_decision_is_left_by_a_switch_that_changes_no_winner`,
   `::test_a_condition_used_only_by_a_disabled_rule_judges_nothing`.
 
+### A booking read on the tick a switch with no effect is judged
+- **Scenario:** before "decide by", a booking for "Booked" is read on the very tick "Group in" is switched off on a day it
+  does not hold.
+- **Catch:** had the switch's judging marked the day as judged on those answers, the booking read with it would never be
+  judged: the day would keep "Weekdays".
+- **Rule now:** a switch that changes no winner marks only the switch as seen, not the calendars' answers: the calendars'
+  own judging still takes the booking, on that tick or the next.
+- **Guarded by:** `tests/test_named_wave.py::test_a_booking_read_on_the_tick_of_a_switch_with_no_effect_is_still_judged`.
+
 ### A switch that changes the winner, after something else changed
 - **Scenario:** after "decide by" a booking is read for "Booked", a rule BELOW "Group"; then "Group in" is switched on, and
   later off again.
@@ -2147,7 +2185,9 @@ Most entries are one of a few mistakes. Check a new feature against each.
   Activity line gives the booking's reason (`calendar: wedding`), not the switch's. The same for a settled decision whose
   sensor has changed.
 - **Guarded by:** `tests/test_condition_by_hand.py::test_a_switch_on_whose_rule_sits_above_a_booking_after_decide_by_brings_the_day_up_to_date`,
-  `::test_a_settled_decision_is_left_by_a_switch_that_changes_no_winner`.
+  `::test_a_settled_decision_is_left_by_a_switch_that_changes_no_winner`,
+  `tests/test_named_wave.py::test_a_switch_that_brings_back_the_decided_rule_edited_since_brings_the_day_up_to_date` (the decided rule edited
+  since: brought up to date with its new template or note).
 
 ### A condition that is by hand only
 - **Rule now:** it does not hold ("not switched on") on every date it is not switched on for.
@@ -2173,11 +2213,13 @@ Most entries are one of a few mistakes. Check a new feature against each.
 - **Rule now:** `true` and `false` are taken as on and off beside `on`, `off` and `auto`; a name is matched exactly, and a
   name two conditions share is refused, asking for the id; with no date while Home Assistant has not yet said where the
   building is, today cannot be told and the command is refused, asking for a date. A bad field is refused as other commands
-  are (a warning line, and `last_command`). The route is strict: `value` is true, false or null; "true", "on" or 1 are
-  refused (422), saying what was sent, and a missing value says it is missing.
+  are (a warning line, and `last_command`). A blank `value` (the script sends `''` for a field left empty) is missing, as
+  an absent one: `value is missing: send on, off or auto`. The route is strict: `value` is true, false or null; "true",
+  "on" or 1 are refused (422), saying what was sent, and a missing value says it is missing.
 - **Guarded by:** `tests/test_condition_by_hand.py::test_the_condition_command`,
   `::test_a_by_hand_only_condition_holds_only_when_switched_on`, `::test_the_command_refuses_a_name_two_conditions_share`,
-  `::test_the_command_with_no_date_waits_for_the_building_s_place`, `::test_the_route_takes_true_false_or_null_only`.
+  `::test_the_command_with_no_date_waits_for_the_building_s_place`, `::test_the_route_takes_true_false_or_null_only`,
+  `tests/test_named_wave.py::test_a_blank_value_from_a_script_is_missing`.
 
 ### A restart
 - **Scenario:** Cadence restarts while a switch for today waits (a rule above cannot tell, Home Assistant is not
@@ -2192,7 +2234,10 @@ Most entries are one of a few mistakes. Check a new feature against each.
   `::test_a_switch_pending_while_a_rule_above_cannot_tell_survives_a_restart`,
   `::test_a_switch_pending_while_home_assistant_is_away_survives_a_restart`,
   `::test_a_switch_of_a_settled_day_before_decide_by_survives_a_restart_before_the_next_tick`,
-  `::test_what_was_seen_of_the_switches_is_written_only_when_it_changes`.
+  `::test_what_was_seen_of_the_switches_is_written_only_when_it_changes`,
+  `tests/test_named_wave.py::test_a_switch_with_no_effect_then_a_restart_lets_no_booking_in` (a switch with no effect after "decide by", bookings
+  read after it, then a restart: what was seen was saved, so the switch is not judged again from an old baseline and the
+  bookings stay out).
 
 ### A site with no named condition
 - **Rule now:** nothing can be switched, the switches are never read (`_switched_by_hand` answers nothing before reading,
@@ -2239,7 +2284,9 @@ Most entries are one of a few mistakes. Check a new feature against each.
 - **Guarded by:** `tests/test_named_looks.py::test_a_chapter_carried_past_midnight_judges_its_own_day`,
   `::test_a_chapter_marked_after_midnight_judges_its_own_day`,
   `::test_the_default_beneath_a_chapter_judges_its_look_for_the_chapter_s_day`,
-  `tests/test_chapter_music.py::test_a_chapter_marked_after_midnight_judges_its_music_for_its_own_day`.
+  `tests/test_chapter_music.py::test_a_chapter_marked_after_midnight_judges_its_music_for_its_own_day`,
+  `tests/test_named_wave.py::test_starting_the_night_s_default_by_hand_after_midnight_judges_the_night_s_own_day` (the night's own default
+  applied again by hand at 00:30 judges the night's day, not the new date).
 
 ### A calendar outage longer than the cache, mid-chapter
 - **Scenario:** a chapter that changes look while it runs has "Group" on through a booking read at 09:00; at 10:00 the
@@ -2314,8 +2361,13 @@ Most entries are one of a few mistakes. Check a new feature against each.
   reads a sensor, so it can only be told on the day` (`ON_THE_DAY`); when a calendar it reads could not be read either, that
   calendar's reason instead, since it can be put right. A calendar or date in it that does not hold still makes it "does not
   hold". Switched by hand for that date, it is what the switch says.
+  Today the sensor is read: one that is unavailable says `<sensor> is not answering`, not that it is told on the day. The
+  days entity, all days ahead, never reads a sensor: a sensor condition names itself there only on a day it is switched on
+  for, and the entity is not posted again as the sensor changes.
 - **Guarded by:** `tests/test_conditions_reported.py::test_each_day_says_which_conditions_hold_which_do_not_and_which_cannot_be_told`,
-  `::test_a_condition_with_a_calendar_not_read_and_a_sensor_says_the_calendar_ahead`.
+  `::test_a_condition_with_a_calendar_not_read_and_a_sensor_says_the_calendar_ahead`,
+  `tests/test_named_wave.py::test_a_sensor_unavailable_today_says_it_is_not_answering`,
+  `::test_the_days_entity_judges_a_sensor_condition_only_by_its_switch`.
 
 ### The Planner and the days entity ask for no calendar
 - **Scenario:** the Planner is opened while a calendar that only a named condition reads (no rule, no look) is not
@@ -2323,9 +2375,19 @@ Most entries are one of a few mistakes. Check a new feature against each.
 - **Catch:** judging the conditions through the engine's calendar helper would have left the "ask again" wish set, and the
   tick would have called once a minute for a calendar nothing that runs the building reads.
 - **Rule now:** a day's conditions are judged from the calendars as this storyline last read them (the Planner's own read
-  made just before, or, when that call fails, the read cached before it; and the cache on the tick); the wish is left as it
-  was. No call is added, for any site.
+  made just before, or, when that call fails, the read cached before it; and the cache on the tick; today while Home
+  Assistant is away, with none: see the next entry); the wish is left as it was. No call is added, for any site.
 - **Guarded by:** `tests/test_conditions_reported.py::test_conditions_are_judged_from_the_calendars_as_read_with_no_call_added`.
+
+### Today's conditions while Home Assistant is away
+- **Scenario:** the calendars were read at 09:00 with a booking for "Group in"; Home Assistant goes away and the Planner is
+  opened.
+- **Catch:** today's chip said "holds" from the cached read while the tick's own judging (`_take`) said the day cannot be
+  told: the page and the building disagreed.
+- **Rule now:** today, while Home Assistant is not connected and calendars are set up, the conditions are judged with no
+  calendar answer, as `_take` judges the rules: one that reads a calendar cannot tell (`calendar not loaded`); a switch, a
+  date and a sensor still answer. Days ahead stay on the calendars as read, in step with the day predictions.
+- **Guarded by:** `tests/test_named_wave.py::test_today_s_calendar_conditions_cannot_tell_while_home_assistant_is_away`.
 
 ### Many conditions with long names on the days entity
 - **Rule now:** `holds` is posted on a day only when a named condition holds there (switched on counts, "cannot tell" does
@@ -2466,5 +2528,8 @@ Most entries are one of a few mistakes. Check a new feature against each.
 - A booking added to today's calendar within the last 15 minutes before "decide by" can be read only after it, and then
   changes nothing: the calendars are read every 15 minutes (a read at exactly the "decide by" time is already past it).
   Found by the 0.26.0 simulation; the 15-minute read is as before.
-- A replaced decision's template waits for the new template's next chapter, while what the new rule sets beside it
-  (occupied, auto mode) changes at once. Found by the 0.26.0 simulation; as ruled.
+- A replaced decision's looks wait for the new template's next chapter, while the rest of the day changes at once: the new
+  template's "run only when occupied" is taken on that tick, as for a template changed by hand "from the next chapter",
+  and what the new rule sets beside the template (occupancy, auto mode, its note) is written to the day when the decision
+  is replaced and counts at once. Found by the 0.26.0 simulation, where no rule set anything and what changed at
+  once was the new template's "run only when occupied"; as ruled.

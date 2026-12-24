@@ -2111,9 +2111,12 @@ class Engine:
         named = self._named_conditions(s)
         if not named:
             return []
-        asked = self._calendar_asked
-        events = self._calendar_answers(day, s, [c for n in s.named_conditions for c in n.conditions])
-        self._calendar_asked = asked
+        if live and s.calendars and not self.ha.connected.is_set():
+            events: Events = None  # today while Home Assistant is away: the calendars cannot tell, as the tick's `_take` says
+        else:
+            asked = self._calendar_asked
+            events = self._calendar_answers(day, s, [c for n in s.named_conditions for c in n.conditions])
+            self._calendar_asked = asked
         hand = self._switched_by_hand(day, named)
         sensor = (lambda ref: self._sensor_state(ref, s)) if live else None
         numeric = self.ha.numeric if live else None
@@ -2342,9 +2345,19 @@ class Engine:
 
     def _still_to_start(self, day: date, s: Settings, now: datetime) -> bool:
         """Whether the day's template, as it resolves now, has a chapter still to start today: one that has not started (a
-        chapter waiting for its condition counts, and so does one marked after midnight)."""
-        rows = self._resolve(day, s)[2]
-        return any(r.enabled and ((r.start is None and r.pending_condition) or datetime.fromisoformat(r.start or r.nominal) > now) for r in rows)
+        chapter waiting for its condition counts, and so does one marked after midnight when tomorrow lets it run, `_lets_run`:
+        tomorrow is resolved only for such a row, on this path where a decision is being replaced)."""
+        after: list[ResolvedChapter] | None = None
+        for r in self._resolve(day, s)[2]:
+            if not r.enabled or not ((r.start is None and r.pending_condition) or datetime.fromisoformat(r.start or r.nominal) > now):
+                continue
+            if r.tail:
+                if after is None:
+                    after = self._resolve(add_days(day, 1), s, live=True)[2]
+                if not _lets_run(r, after):
+                    continue
+            return True
+        return False
 
     @staticmethod
     def _read_hand_seen(raw: Any) -> tuple[str, dict[str, bool]] | None:
@@ -2403,6 +2416,26 @@ class Engine:
         extras = (rule.set_occupied, rule.auto, rule.note.strip()) if rule else None
         return (m.rule_id, m.template_id, extras)
 
+    @staticmethod
+    def _as_decided(dec: TemplateDecision | None, new: RuleMatch | None, s: Settings, plan: DayPlan | None) -> bool:
+        """Whether the rule that wins now gives the day what its stored decision gave it: the same rule, its template, and
+        what the rule sets beside it (occupied, auto mode, its note) as the decision recorded it (`set`) against the rule as it
+        now stands. A field the decision did not set differs only when the rule now sets it and the day leaves it free (as
+        `_apply_rule_extras` would write it); a field it set and a person changed since is not the rule's edit. No rule and no
+        decision are the same."""
+        if dec is None or new is None or plan is None:
+            return dec is None and new is None
+        rule = next((r for r in s.rules if r.id == new.rule_id), None)
+        if rule is None or (new.rule_id, new.template_id) != (dec.rule_id, dec.template_id):
+            return False
+        note = rule.note.strip()
+        sets = (
+            ("occupied", rule.set_occupied, plan.occupied is None),
+            ("auto", None if rule.auto == "default" else rule.auto, plan.auto == "default"),
+            ("note", note or None, note not in plan.notes),
+        )
+        return all(dec.set[key] == wants if key in dec.set else wants is None or not free for key, wants, free in sets)
+
     def _judge_again(
         self,
         day: date,
@@ -2416,8 +2449,9 @@ class Engine:
         """Today's decision, when it was made from calendars and dates alone (`ahead`), judged again until the "decide by"
         time (`_scan_open`, the meaning `_scan_rules` gives it): each time the calendars have been read since it was last
         judged, and when this storyline's rules, the site's named conditions or its calendars were saved changed since
-        (`_rule_inputs`), on any site. The same rule winning changes nothing, and nothing is saved or said. Another rule
-        winning, or none, replaces (or removes) the decision: what the old rule set is taken back where the day still holds it
+        (`_rule_inputs`), on any site. The same rule winning as it decided (`_as_decided`: its template and what it sets beside
+        it unedited) changes nothing, and nothing is saved or said. Another rule winning, none, or the same rule edited,
+        replaces (or removes) the decision: what the old rule set is taken back where the day still holds it
         (`_take_back`), the new rule's extras are applied and recorded, and one Activity line says so and how the new template
         comes in. While a rule above the one that would win cannot tell, the decision stays. Never a day with a template
         chosen or chapters of its own, never before the building's place is known nor while Home Assistant is not connected.
@@ -2457,7 +2491,7 @@ class Engine:
             if not held_before and self._winner(before, s) == self._winner(matches, s):
                 return None  # the switch changes no winner: nothing else gets in through it
             new = matches[0] if matches else None
-            if ((new.rule_id, new.template_id) if new else None) == ((dec.rule_id, dec.template_id) if dec else None):
+            if self._as_decided(dec, new, s, plan):
                 return None  # the day already runs what the switch gives it
         else:
             if s.calendars and (read is None or self._cached_events(day) is None):
@@ -2469,8 +2503,8 @@ class Engine:
             if held:
                 return None
             new = matches[0] if matches else None
-            if (new.rule_id if new else None) == (dec.rule_id if dec else None):
-                return None
+            if self._as_decided(dec, new, s, plan):
+                return None  # the same rule, unedited: nothing to change
         self._judged = (day.isoformat(), read, inputs)  # brought up to date with everything as it is now
         plan = plan or DayPlan(date=day.isoformat())
         was_tid = dec.template_id if dec else s.default_template_id
@@ -5930,7 +5964,7 @@ class Engine:
             cid = ids[0]
         else:
             return refuse("Send the condition's id or name")
-        raw = data.get("value")
+        raw = given("value")
         values = {"on": True, "off": False, "auto": None}
         if isinstance(raw, bool):
             value = raw

@@ -81,7 +81,8 @@
     chapter left to start today, rather than waiting for a chapter that will not come today.
   - A rule edited before "Rules may take today until" applies today to a day decided from calendars and
     dates, as do conditions or calendars saved changed. Before, a decision once made stayed whatever was
-    edited.
+    edited. This includes the rule that took the day: when its template, or what it sets beside the
+    template, is edited before that time, the day is changed to match, with one line in Activity.
   - A Planner day pane opened before a decision was replaced cannot put the old decision back when it
     saves: the day's decision is Cadence's. What a person changed on that page (occupied, auto mode, the
     notes) still saves.
@@ -91,9 +92,10 @@
     holds the day.
   - A calendar that did not answer is asked for again once a minute while a condition reads it, not
     after 15 minutes, so a rule waiting on it is decided within a minute of the calendar answering.
-  - When the calendar call fails, a storyline with a calendar condition says `The calendars could not
-    be read: <reason>` once per outage, and `The calendars are being read again` when they are; a
-    storyline with none says the old line each time, as before.
+  - A calendar call that keeps failing is now warned about once per outage, not on every tick: a
+    storyline with a calendar condition says `The calendars could not be read: <reason>` once, and `The
+    calendars are being read again` when they are; a storyline with none says the old line each time, as
+    before.
 - **A site with a calendar and no rule** sends, posts and says the same as before. The one difference:
   after an outage during which the Planner was opened, the first calendar read comes on the first tick
   back, where it could wait up to 15 minutes before.

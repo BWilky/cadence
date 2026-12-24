@@ -537,7 +537,8 @@ first rule that holds takes the day. A day taken by a rule made of calendars, da
 week alone (no sensor in it, nor in any rule above it, nor in a named condition they use) still
 **follows the calendar until this time**: each time the calendars are read, and whenever the rules,
 the named conditions or the calendars are saved changed, the day is judged again, and if another rule
-now takes it, or none does, the decision is replaced. What the old rule set beside the template
+now takes it, or none does, or the rule that took it has had its template or what it sets beside the
+template edited, the decision is replaced. What the old rule set beside the template
 (occupied, auto mode, its note) is taken back where the day still holds it, the new rule's is applied,
 and Activity says what changed and why (`2026-12-24: now 'Standard day' (Booked), was 'Vacant'
 (Weekdays): calendar: Group visit, from the next chapter`). The new template comes in from its next
@@ -673,7 +674,9 @@ they were. A template picked for any other day is saved straight away, with no p
 **Conditions** section after **Template for this day**. Each condition shows its name, whether it
 **holds**, **does not hold** or **cannot tell** for that day, and why: "calendar: Group visit",
 "switched on by hand", "not switched on" for one that is by hand only, "it reads a sensor, so it can
-only be told on the day" for a day other than today, or the calendar that has not been read. Under it,
+only be told on the day" for a day other than today, or the calendar that has not been read (for today
+while Home Assistant is not connected, a condition that reads a calendar says "calendar not loaded",
+as the rules then cannot tell either). Under it,
 **On for this day**, **Off for this day** and **From its own rules** switch the condition by hand for
 that date (a past day shows no switch):
 

@@ -223,11 +223,15 @@ def _check_named_list(sent: list[NamedCondition], stored: list[NamedCondition]) 
 def _users_of_conditions(base, ids: set[str], own: str, own_rules: list[dict]) -> dict[str, dict[str, list[str]]]:
     """Who uses each of these named conditions: rules (of every storyline; `own_rules` stand for the saving storyline's),
     looks and music choices (in the shared chapters and in the chapters written out in full on templates and days). Each user
-    is named once, with its storyline where that is not the main one."""
+    is named once, with its storyline where that is not the main one; a rule by its id, so two rules sharing a name both
+    show."""
     users: dict[str, dict[str, list[str]]] = {i: {"rules": [], "looks": [], "music": []} for i in ids}
+    seen: set[tuple] = set()
 
-    def add(kind: str, cid: str, label: str) -> None:
-        if cid in users and label not in users[cid][kind]:
+    def add(kind: str, cid: str, label: str, key: object = None) -> None:
+        mark = (kind, cid, label if key is None else key)
+        if cid in users and mark not in seen:
+            seen.add(mark)
             users[cid][kind].append(label)
 
     for sid in storyline_ids(base):
@@ -237,7 +241,7 @@ def _users_of_conditions(base, ids: set[str], own: str, own_rules: list[dict]) -
         for rule in rules:
             if isinstance(rule, dict):
                 for cid in _named_refs(rule.get("conditions")):
-                    add("rules", cid, f'{rule.get("name") or rule.get("id")}{where}')
+                    add("rules", cid, f'{rule.get("name") or rule.get("id")}{where}', (sid, rule.get("id")))
         chapters: list[tuple[dict, str]] = [(c, "") for c in view.list(KIND_CHAPTER)]
         for t in view.list(KIND_TEMPLATE):
             own_chapters = [c for c in _listed(t.get("chapters")) if isinstance(c, dict) and not c.get("ref")]
