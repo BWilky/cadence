@@ -11,17 +11,18 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from cadence.config import Options
-from cadence.engine import lamp_runner
+from cadence.engine import hands, lamp_runner
 from cadence.engine.engine import Engine
 from cadence.engine.site import Site
 from cadence.models import ChapterMusic, LampColour, LampGroup, LampLevel, LampScene
 from cadence.seed import load_seed
 
 from .conftest import make_engine
+from .test_away import _setup as _away_setup
 from .test_engine import _configure, _freeze
 from .test_hold_for import FADE_BACK, HALL, SUNNY, _by_hand, _chapter, _hold_for, _logged, _settle, _touching
-from .test_lamps_engine import _give
-from .test_presence import SENSOR
+from .test_lamps_engine import CT, _give
+from .test_presence import OFF_LED, SENSOR
 from .test_presence import _setup as _occupied_only
 
 ZONE = "Etc/GMT+7"  # a fixed clock: no time here depends on the machine's time-zone data
@@ -29,6 +30,8 @@ NINE = datetime(2026, 9, 22, 9, 0, tzinfo=ZoneInfo(ZONE))  # Daytime (08:30 to 1
 HOUR = timedelta(hours=1)
 BACK = "Back after 60 minutes: 'Daytime' · Sunny"
 MEAL = "scene.meal"
+LED = "switch.led_day_sunny"
+AT_ONCE = ("scene", "turn_on", {"entity_id": SUNNY}, None)
 
 
 @pytest.fixture(autouse=True)
@@ -80,6 +83,7 @@ async def _start(fake_ha, store, tmp_path, when: datetime) -> Engine:
     """Cadence starts at `when`, as it really does: a first tick before Home Assistant answers, then the connection."""
     fake_ha.connected.clear()
     again = make_engine(store, fake_ha, tmp_path, connect=False)
+    again.lamps.clock = lambda: again.now().timestamp()
     await _tick(again, when)
     _connect(again, fake_ha)
     return again
@@ -270,10 +274,9 @@ async def test_a_look_picked_by_hand_just_before_that_tick_stands(engine, fake_h
     await _lit(engine, fake_ha)
     await _cut_off(engine, fake_ha, NINE, NINE + HOUR)
     assert await engine.manual_apply("daytime_am", "sunny")
-    at_once = [("scene", "turn_on", {"entity_id": SUNNY}, None)]
-    assert _looks(fake_ha) == at_once
+    assert _looks(fake_ha) == [AT_ONCE]
     await _tick(engine, NINE + HOUR)
-    assert not _logged(engine, "Back after") and _looks(fake_ha) == at_once  # not again, over the chapter's fade
+    assert not _logged(engine, "Back after") and _looks(fake_ha) == [AT_ONCE]  # not again, over the chapter's fade
 
 
 async def test_a_look_picked_while_home_assistant_was_away_is_sent_when_it_is_back(engine, fake_ha):
@@ -316,7 +319,7 @@ async def test_nothing_is_sent_with_auto_mode_off(engine, fake_ha, store, tmp_pa
     await _nothing_now_or_later(again, fake_ha, lambda: again.set_auto_override("none"))
 
 
-async def test_nothing_is_sent_to_an_empty_building(engine, fake_ha, store, tmp_path):
+async def _emptied(engine, fake_ha) -> None:
     """A day that runs only when occupied: the look was up while someone was there; they are gone and the lights are off."""
     _occupied_only(engine, fake_ha, NINE, led="off", sensor="on")
     _resend(engine)
@@ -327,10 +330,19 @@ async def test_nothing_is_sent_to_an_empty_building(engine, fake_ha, store, tmp_
     fake_ha.set(SENSOR, "off", _age_s=7200)
     engine.presence.state = "empty"  # it emptied, and the off scene landed
     engine._persist_runtime()
-    fake_ha.set("switch.led_all_off", "on")
+    fake_ha.set(OFF_LED, "on")
+
+
+async def test_nothing_is_sent_to_an_empty_building(engine, fake_ha, store, tmp_path):
+    """Whoever comes in later gets the look then, as anyone who walks in does."""
+    await _emptied(engine, fake_ha)
     again = await _restart(engine, fake_ha, store, tmp_path, NINE + HOUR)
     await _nothing_now_or_later(again, fake_ha, lambda: None)
     assert again.presence.state == "empty"
+    await fake_ha.fire(SENSOR, "on")
+    await _tick(again, NINE + HOUR + timedelta(minutes=5))
+    await _tick(again, NINE + HOUR + timedelta(minutes=6))
+    assert _looks(fake_ha) == [AT_ONCE] and len(_logged(again, "In use (")) == 1 and not _logged(again, "Back after")
 
 
 async def test_a_building_still_in_use_gets_its_look_again(engine, fake_ha, store, tmp_path):
@@ -371,7 +383,7 @@ async def test_a_resume_on_the_same_tick_wins(engine, fake_ha):
     fake_ha.calls.clear()
     await _tick(engine, NINE + HOUR)
     await _tick(engine, NINE + HOUR)
-    assert _looks(fake_ha) == [("scene", "turn_on", {"entity_id": SUNNY}, None)]  # at once, as Resume does
+    assert _looks(fake_ha) == [AT_ONCE]  # at once, as Resume does
     assert len(_logged(engine, "Resumed: back to ")) == 1 and not _logged(engine, "Back after")
 
 
@@ -412,6 +424,494 @@ async def test_a_lamp_left_alone_is_not_sent_while_its_neighbours_are(engine, fa
     assert fake_ha.state("light.path") == "on" and fake_ha.state("light.porch") == "off"
 
 
+# ----------------------------------------------------------------------------- the look's own fade still under way
+def _left(seconds: int) -> tuple:
+    return ("lutron_scene_fade", "fade_to_scene", None, {"scene": SUNNY, "duration": seconds})
+
+
+async def _fading(engine, fake_ha, minutes: float | None = 10) -> None:
+    """At nine Daytime begins its 20-minute fade: the keypad scene, and light.desk from off to 60%. Fifteen seconds in."""
+    engine.lamps.clock = lambda: engine.now().timestamp()
+    fake_ha.lamp("light.desk")
+    engine.save_lamp_group(LampGroup(id="desk", name="Desk", entities=["light.desk"]))
+    engine.save_lamp_scene(LampScene(id="up", name="Up", tone=LampColour(kelvin=2700), levels={"light.desk": LampLevel(brightness=60)}))
+    _give(engine, "day_sunny", "up")
+    _configure(engine, fake_ha)
+    _give(engine, "day_sunny", "up")  # (`_configure` writes the scene's links)
+    _resend(engine, minutes)
+    fake_ha.lutron_scenes = {SUNNY: ["light.bar"]}
+    await _tick(engine, NINE)
+    assert _looks(fake_ha) == [FADE_BACK] and engine.lamps.fading
+    await _tick(engine, NINE + timedelta(seconds=15))
+    await _line(engine)
+    fake_ha.calls.clear()
+
+
+async def _line(engine) -> None:
+    """One pass of the lamp fade at the engine's time, and its sends."""
+    await engine.lamps.step(engine.lamps.clock())
+    await engine.lamps.settle()
+
+
+def _percents(fake_ha, lamp: str = "light.desk") -> list[int]:
+    """What the lamp was sent since the calls were cleared, in percent."""
+    sent = [c for c in fake_ha.calls if c[0] == "light" and lamp in c[2]["entity_id"]]
+    return [0 if c[1] == "turn_off" else c[3]["brightness_pct"] for c in sent]
+
+
+async def _away_until(engine, fake_ha, store, tmp_path, until: datetime, *, restarted: bool) -> Engine:
+    since = NINE + timedelta(seconds=15)
+    if restarted:
+        return await _restart(engine, fake_ha, store, tmp_path, until)
+    await _cut_off(engine, fake_ha, since, until)
+    return engine
+
+
+@pytest.mark.parametrize("found", ["as it was", "off", "full"])
+@pytest.mark.parametrize("restarted", [False, True])
+async def test_a_fade_still_under_way_ends_when_it_would_have(engine, fake_ha, store, tmp_path, restarted, found):
+    """Away from 09:00:15 to 09:12, in a fade from 09:00 to 09:20: the keypad scene and the lamp get the eight minutes
+    left. The lamp, wherever the outage left it, goes on along the line its fade had (36% at 09:12): never back, never
+    from the beginning, and never ahead."""
+    await _fading(engine, fake_ha)
+    if found == "off":
+        fake_ha.set("light.desk", "off", **fake_ha.lamps["light.desk"])
+    elif found == "full":
+        fake_ha.set("light.desk", "on", **{**fake_ha.lamps["light.desk"], "brightness": 255, **CT})
+    back = NINE + timedelta(minutes=12)
+    engine = await _away_until(engine, fake_ha, store, tmp_path, back, restarted=restarted)
+    await _tick(engine, back)
+    await engine.lamps.settle()
+    assert _looks(fake_ha) == [_left(480)] and _logged(engine, "Back after") == ["Back after 12 minutes: 'Daytime' · Sunny"]
+    ends = NINE + timedelta(minutes=20)
+    assert datetime.fromisoformat(engine.transition["until"]) == ends and engine.transition["what"] == "chapter"
+    assert engine.lamps.fade.ends == ends.timestamp()
+    assert set(_percents(fake_ha)) == {36} and round(fake_ha.attr("light.desk", "brightness") / 2.55) == 36
+    for minutes, percent in ((16, 48), (20, 60)):
+        await _tick(engine, NINE + timedelta(minutes=minutes))
+        await _line(engine)
+        assert _percents(fake_ha)[-1] == percent, minutes
+    assert not engine.lamps.fading and _percents(fake_ha) == sorted(_percents(fake_ha)) and _looks(fake_ha) == [_left(480)]
+    engine.lamps.stop_all()
+
+
+@pytest.mark.parametrize("restarted", [False, True])
+async def test_a_fade_that_ended_meanwhile_is_a_look_like_any_other(engine, fake_ha, store, tmp_path, restarted):
+    """Its end came at 09:20 and Cadence is back at 09:30: the look at the chapter's own fade."""
+    await _fading(engine, fake_ha)
+    back = NINE + timedelta(minutes=30)
+    engine = await _away_until(engine, fake_ha, store, tmp_path, back, restarted=restarted)
+    await _tick(engine, back)
+    assert _looks(fake_ha) == [FADE_BACK] and datetime.fromisoformat(engine.transition["until"]) == back + timedelta(minutes=20)
+    assert engine.lamps.fade.ends == (back + timedelta(minutes=20)).timestamp()
+    engine.lamps.stop_all()
+
+
+async def test_a_second_outage_in_the_same_fade_still_ends_it_when_it_would_have(engine, fake_ha):
+    _chapter(engine, fade_minutes=60)
+    await _lit(engine, fake_ha)
+    for back, left in ((15, 2700), (40, 1200)):
+        await _cut_off(engine, fake_ha, engine.now(), NINE + timedelta(minutes=back))
+        await _tick(engine, NINE + timedelta(minutes=back))
+        assert _looks(fake_ha)[-1] == _left(left)
+
+
+async def test_the_last_seconds_of_a_fade_are_not_faded(engine, fake_ha):
+    await _lit(engine, fake_ha)
+    back = NINE + timedelta(minutes=19, seconds=30)
+    await _cut_off(engine, fake_ha, NINE, back)
+    await _tick(engine, back)
+    assert _looks(fake_ha) == [AT_ONCE] and engine.transition is None
+
+
+async def test_the_fade_a_template_change_asked_for_is_the_one_that_counts(engine, fake_ha):
+    await _lit(engine, fake_ha)
+    ok, _ = await engine.swap_template({"fade_minutes": 60})
+    assert ok and _looks(fake_ha) == [_left(3600)]
+    await _cut_off(engine, fake_ha, NINE, NINE + timedelta(minutes=45))
+    await _tick(engine, NINE + timedelta(minutes=45))
+    assert _looks(fake_ha)[1:] == [_left(900)]
+
+
+async def test_another_look_than_the_one_fading_takes_the_chapters_own_fade(engine, fake_ha):
+    await _lit(engine, fake_ha)
+    fake_ha.lutron_scenes["scene.day_cloudy"] = ["light.bar"]
+    engine.applied["variant_key"] = "cloudy"  # the sky has changed: cloudy was fading in, and sunny is wanted now
+    await _cut_off(engine, fake_ha, NINE, NINE + timedelta(minutes=12))
+    await _tick(engine, NINE + timedelta(minutes=12))
+    assert _looks(fake_ha) == [FADE_BACK] and len(_logged(engine, "Back after 12 minutes: ")) == 1
+
+
+async def test_a_fade_from_before_the_setting_was_on_is_known_by_its_lamps(engine, fake_ha):
+    await _fading(engine, fake_ha, None)
+    assert "fade_ends" not in engine.applied  # with the setting off the record is as it was
+    _resend(engine)
+    await _tick(engine, NINE + timedelta(seconds=30))
+    await _cut_off(engine, fake_ha, NINE + timedelta(seconds=30), NINE + timedelta(minutes=12))
+    await _tick(engine, NINE + timedelta(minutes=12))
+    assert _looks(fake_ha) == [_left(480)]
+    engine.lamps.stop_all()
+
+
+async def test_a_look_sent_at_once_has_no_fade_left(engine, fake_ha):
+    await _lit(engine, fake_ha)
+    assert await engine.manual_apply("daytime_am", "sunny")
+    assert "fade_ends" not in engine.applied
+    fake_ha.calls.clear()
+    await _cut_off(engine, fake_ha, NINE, NINE + timedelta(minutes=12))
+    await _tick(engine, NINE + timedelta(minutes=12))
+    assert _looks(fake_ha) == [FADE_BACK]
+
+
+# ----------------------------------------------------------------------------- the wait for the keypads
+async def _loading(engine, fake_ha, minutes: int = 60) -> None:
+    """Back after an hour, before Home Assistant has loaded the keypads: the first tick is over, and the look waits."""
+    await _lit(engine, fake_ha)
+    fake_ha.set(LED, "unavailable")
+    await _cut_off(engine, fake_ha, NINE, NINE + timedelta(minutes=minutes))
+    await _tick(engine, NINE + timedelta(minutes=minutes))
+    assert _looks(fake_ha) == [] and not _logged(engine, "Back after")
+
+
+@pytest.mark.parametrize("state", ["unavailable", "unknown", None])
+async def test_the_look_waits_until_the_keypads_are_known(engine, fake_ha, state):
+    """The time away is the one the first tick back found, not the one when the look goes out."""
+    await _lit(engine, fake_ha)
+    fake_ha.states.pop(LED) if state is None else fake_ha.set(LED, state)
+    await _cut_off(engine, fake_ha, NINE, NINE + HOUR)
+    for seconds in (0, 15, 90, 180):
+        await _tick(engine, NINE + HOUR + timedelta(seconds=seconds))
+    assert _looks(fake_ha) == [] and not _logged(engine, "Back after")
+    fake_ha.set(LED, "off")
+    await _tick(engine, NINE + HOUR + timedelta(seconds=195))
+    await _tick(engine, NINE + HOUR + timedelta(seconds=210))
+    assert _looks(fake_ha) == [FADE_BACK] and _logged(engine, "Back after") == [BACK]
+
+
+async def test_after_five_minutes_the_look_goes_out_all_the_same(engine, fake_ha):
+    await _loading(engine, fake_ha)
+    await _tick(engine, NINE + HOUR + timedelta(minutes=4, seconds=59))
+    assert _looks(fake_ha) == []
+    for minutes in (5, 6):
+        await _tick(engine, NINE + HOUR + timedelta(minutes=minutes))
+    assert _looks(fake_ha) == [FADE_BACK] and _logged(engine, "Back after") == [BACK]
+
+
+async def test_a_clock_set_back_does_not_lengthen_the_wait(engine, fake_ha):
+    await _loading(engine, fake_ha)
+    await _tick(engine, NINE + timedelta(minutes=10))
+    assert _looks(fake_ha) == [_left(600)] and _logged(engine, "Back after") == [BACK]
+
+
+async def test_a_look_only_noted_holds_nothing_back(engine, fake_ha):
+    """Nothing waits for it, so a change of look goes out at once, by its own path."""
+    await _lit(engine, fake_ha)
+    engine.applied = {**engine.applied, "noted": True, "variant_key": "cloudy"}
+    fake_ha.set(LED, "unavailable")
+    await _cut_off(engine, fake_ha, NINE, NINE + HOUR)
+    await _tick(engine, NINE + HOUR)
+    assert _looks(fake_ha) == [FADE_BACK] and _logged(engine, "Variant change") and not _logged(engine, "Back after")
+
+
+async def test_every_keypad_scene_of_the_look_is_waited_for_and_no_other(engine, fake_ha):
+    raw = {"id": "hall", "name": "Hall", "ha_scenes": [{"entity_id": "scene.hall", "led_entity": "switch.led_hall"}]}
+    engine.store.put("scene", "hall", raw)
+    t = engine.store.get("template", "standard_day")
+    sunny = next(v for ch in t["chapters"] if ch["id"] == "daytime_am" for v in ch["variants"] if v["key"] == "sunny")
+    sunny["scene_ids"].append("hall")
+    engine.store.put("template", "standard_day", t)
+    await _lit(engine, fake_ha)
+    fake_ha.set("switch.led_day_cloudy", "unavailable")  # another look's
+    fake_ha.set("switch.led_hall", "unavailable")
+    await _cut_off(engine, fake_ha, NINE, NINE + HOUR)
+    await _tick(engine, NINE + HOUR)
+    assert _looks(fake_ha) == []
+    fake_ha.set("switch.led_hall", "off")
+    await _tick(engine, NINE + HOUR + timedelta(seconds=15))
+    assert len(_looks(fake_ha)) == 2
+
+
+async def test_a_look_with_no_keypad_led_does_not_wait(engine, fake_ha):
+    _configure(engine, fake_ha)
+    raw = engine.store.get("scene", "day_sunny")
+    await _lit(engine, fake_ha)
+    engine.store.put("scene", "day_sunny", {**raw, "ha_scenes": [{"entity_id": SUNNY}]})
+    fake_ha.set(LED, "unavailable")
+    await _cut_off(engine, fake_ha, NINE, NINE + HOUR)
+    await _tick(engine, NINE + HOUR)
+    assert _looks(fake_ha) == [FADE_BACK]
+
+
+async def test_the_fade_left_is_the_one_when_the_look_goes_out(engine, fake_ha):
+    await _loading(engine, fake_ha, 12)
+    fake_ha.set(LED, "off")
+    await _tick(engine, NINE + timedelta(minutes=14))
+    assert _looks(fake_ha) == [_left(360)] and len(_logged(engine, "Back after 12 minutes: ")) == 1
+
+
+async def test_a_look_that_changes_while_it_waits_is_sent_once_as_wanted_then(engine, fake_ha):
+    """The sky changes meanwhile: the new look is not pressed on keypads that are not there, it goes out with the wait."""
+    fake_ha.set("switch.led_day_cloudy", "unavailable")
+    await _loading(engine, fake_ha)
+    wanted = engine.choose_variant
+    engine.choose_variant = lambda ch, forced, ctx, *a: wanted(ch, "cloudy", ctx, *a)  # type: ignore[method-assign]
+    await _tick(engine, NINE + HOUR + timedelta(seconds=15))
+    assert _looks(fake_ha) == []
+    fake_ha.set("switch.led_day_cloudy", "off")  # the look to be sent is the one whose keypads count
+    for seconds in (30, 45):
+        await _tick(engine, NINE + HOUR + timedelta(seconds=seconds))
+    assert len(_looks(fake_ha)) == 1 and _touching(fake_ha, "scene.day_cloudy") and not _logged(engine, "Variant change")
+    assert _logged(engine, "Back after") == ["Back after 60 minutes: 'Daytime' · Cloudy"]
+
+
+def _chapter_lines(engine) -> list[str]:
+    """Every look Activity says was applied, by whatever path."""
+    return [e["entry"]["message"] for e in engine.events if e.get("type") == "log" and e["entry"]["kind"] == "chapter"]
+
+
+async def _ends_chapter(engine) -> str:
+    _freeze(engine, NINE.replace(hour=11, minute=46))
+    return "Entering 'Daytime Meal'"
+
+
+async def _ends_hold(engine) -> str | None:
+    engine._begin_hold("The lights were changed by hand")
+    engine.release_hold("released by code")  # over again before the next tick
+    return None
+
+
+async def _ends_resume(engine) -> str:
+    engine.hold.active = True  # a hold in force since before the outage
+    engine.resume_hold("released from the panel")
+    return "Resumed: back to"
+
+
+async def _ends_template(engine) -> str:
+    assert (await engine.swap_template({}))[0]
+    return "Template change → "
+
+
+async def _ends_template_later(engine) -> str | None:
+    assert (await engine.swap_template({"when": "next_chapter"}))[0]
+    return None
+
+
+async def _ends_template_with_auto_off(engine) -> None:
+    """The same template again while auto mode is off: nothing is sent, and what is on counts as before."""
+    engine.set_auto_override("off")
+    assert (await engine.swap_template({}))[0]
+    engine.set_auto_override("none")
+
+
+async def _ends_by_hand(engine) -> str:
+    assert await engine.manual_apply("daytime_am", "sunny")
+    return "Manual apply "
+
+
+async def _ends_setting(engine) -> None:
+    _resend(engine, None)
+
+
+@pytest.mark.parametrize(
+    "ends",
+    [_ends_chapter, _ends_hold, _ends_resume, _ends_template, _ends_template_later, _ends_template_with_auto_off, _ends_by_hand, _ends_setting],
+)
+async def test_what_ends_the_wait(engine, fake_ha, ends):
+    """Whatever sends a look of its own, or leaves the lights to someone, while the look waits: one look at most, and never
+    the outage's, neither when the keypads are there nor after the five minutes."""
+    await _loading(engine, fake_ha)
+    n = len(_chapter_lines(engine))
+    _freeze(engine, NINE + HOUR + timedelta(seconds=30))
+    line = await ends(engine)
+    now = engine.now()
+    await _tick(engine, now)
+    fake_ha.set(LED, "off")
+    for later in (15, 30, 400):
+        await _tick(engine, now + timedelta(seconds=later))
+    looks = _chapter_lines(engine)[n:]
+    assert len(looks) == (1 if line else 0) and all(m.startswith(line) for m in looks)
+
+
+@pytest.mark.parametrize("off_first", [True, False])
+async def test_the_limits_are_asked_when_the_look_is_due(engine, fake_ha, off_first):
+    await _lit(engine, fake_ha)
+    fake_ha.set(LED, "unavailable")
+    engine.set_auto_override("off" if off_first else "none")
+    await _cut_off(engine, fake_ha, NINE, NINE + HOUR)
+    await _tick(engine, NINE + HOUR)
+    engine.set_auto_override("none" if off_first else "off")
+    fake_ha.set(LED, "off")
+    await _tick(engine, NINE + HOUR + timedelta(seconds=30))
+    assert _looks(fake_ha) == ([FADE_BACK] if off_first else [])
+    engine.set_auto_override("none")
+    await _tick(engine, NINE + HOUR + timedelta(seconds=45))
+    assert len(_looks(fake_ha)) == (1 if off_first else 0)
+
+
+@pytest.mark.parametrize(("again", "said"), [(1, "60 minutes"), (15, "60 minutes"), (120, "2 hours")])
+async def test_cut_off_again_while_it_waits(engine, fake_ha, again, said):
+    """The five minutes start again, and Activity keeps the longer of the two."""
+    await _loading(engine, fake_ha)
+    first, second = NINE + HOUR + timedelta(minutes=2), NINE + HOUR + timedelta(minutes=2 + again)
+    _chapter(engine, "meal_lunch", enabled=False)  # (Daytime runs on until the afternoon)
+    await _tick(engine, first)
+    await _cut_off(engine, fake_ha, first, second)
+    for minutes in (0, 4):
+        await _tick(engine, second + timedelta(minutes=minutes))
+    assert _looks(fake_ha) == []  # more than five minutes after the first connection
+    await _tick(engine, second + timedelta(minutes=5))
+    assert _looks(fake_ha) == [FADE_BACK] and _logged(engine, "Back after") == [f"Back after {said}: 'Daytime' · Sunny"]
+
+
+async def test_a_look_picked_while_cut_off_again_does_not_end_the_wait(engine, fake_ha):
+    """With no connection it never reached the lights."""
+    await _loading(engine, fake_ha)
+    _lose(engine, fake_ha)
+    assert await engine.manual_apply("daytime_am", "sunny")
+    fake_ha.calls.clear()
+    fake_ha.set(LED, "off")
+    _connect(engine, fake_ha)
+    await _tick(engine, NINE + HOUR + timedelta(minutes=1))
+    assert _looks(fake_ha) == [FADE_BACK] and _logged(engine, "Back after") == [BACK]
+
+
+async def test_a_restart_while_it_waits_finds_the_outage_again(engine, fake_ha, store, tmp_path):
+    await _loading(engine, fake_ha)
+    for minutes in (1, 3):
+        await _tick(engine, NINE + HOUR + timedelta(minutes=minutes))
+    assert _stamped(engine) == NINE
+    now = NINE + HOUR + timedelta(minutes=4)
+    again = await _restart(engine, fake_ha, store, tmp_path, now)
+    fake_ha.set(LED, "off")
+    await _tick(again, now)
+    assert _looks(fake_ha) == [FADE_BACK] and _logged(again, "Back after") == ["Back after 64 minutes: 'Daytime' · Sunny"]
+    assert _stamped(again) == now  # and from here on the time is kept again
+
+
+@pytest.mark.parametrize("judged", [True, False])
+async def test_the_look_waits_while_a_change_by_hand_is_judged(engine, fake_ha, monkeypatch, judged):
+    """On a chapter that puts its lights back, with the keypads there. Not longer than the five minutes (`judged` False)."""
+    monkeypatch.setattr(hands, "SETTLE_S", 0.05 if judged else 30)
+    monkeypatch.setattr(hands, "BLIND_S", 0)
+    _chapter(engine, on_hand_change="put_back")
+    fake_ha.set("light.bar", "on", brightness=200)
+    await _lit(engine, fake_ha)
+    await fake_ha.fire(LED, "on")  # the look has landed
+    engine.expected_leds.clear()
+    await _cut_off(engine, fake_ha, NINE, NINE + HOUR)
+    await fake_ha.fire("light.bar", "off")  # someone at a wall control, just after the connection
+    await fake_ha.fire(LED, "off")
+    assert engine._hand_pending["mode"] == "put_back"
+    await _tick(engine, NINE + HOUR)
+    assert _looks(fake_ha) == [] and not _logged(engine, "Back after")
+    if judged:
+        await asyncio.sleep(0.1)
+        assert engine._hand_pending is None
+        await _tick(engine, NINE + HOUR + timedelta(seconds=15))
+    else:
+        await _tick(engine, NINE + HOUR + timedelta(minutes=5))
+    assert _looks(fake_ha) == [FADE_BACK] and _logged(engine, "Back after") == [BACK]
+    await engine.stop()
+
+
+# ----------------------------------------------------------------------------- beside what else a tick can bring
+async def _beside_a_template_change(engine, fake_ha) -> str:
+    """Asked for just before the first tick back: that tick is the change's own."""
+    await _lit(engine, fake_ha)
+    await _cut_off(engine, fake_ha, NINE, NINE + HOUR)
+    engine._swap = {"when": "now", "music": "auto", "fade_seconds": None, "changed": True}
+    return "Template change → "
+
+
+async def _beside_a_change_for_the_next_chapter(engine, fake_ha) -> None:
+    await _lit(engine, fake_ha)
+    await _cut_off(engine, fake_ha, NINE, NINE + HOUR)
+    engine._swap = {"when": "next_chapter", "music": "auto", "fade_seconds": None, "changed": True}
+
+
+async def _beside_a_change_that_waits(engine, fake_ha) -> None:
+    """Made before the outage, for the next chapter: the old look stays until then."""
+    await _lit(engine, fake_ha)
+    assert (await engine.swap_template({"when": "next_chapter"}))[0] and engine.applied["deferred"]
+    await _cut_off(engine, fake_ha, NINE, NINE + HOUR)
+
+
+async def _beside_someone_walking_in(engine, fake_ha) -> str:
+    await _emptied(engine, fake_ha)
+    await _cut_off(engine, fake_ha, NINE, NINE + HOUR)
+    await fake_ha.fire(SENSOR, "on")
+    return "In use ("
+
+
+async def _beside_the_away_lights_coming(engine, fake_ha) -> str:
+    _away_setup(engine, fake_ha, NINE, period=None)
+    _resend(engine)
+    await _tick(engine, NINE)
+    await _cut_off(engine, fake_ha, NINE, NINE + HOUR)
+    assert engine.away_add("2026-09-20", "2026-09-30")[0]
+    return "Away → "
+
+
+async def _beside_someone_coming_to_the_away_lights(engine, fake_ha) -> str:
+    _away_setup(engine, fake_ha, NINE)
+    _resend(engine)
+    await _tick(engine, NINE)
+    await _cut_off(engine, fake_ha, NINE, NINE + HOUR)
+    fake_ha.set("binary_sensor.station", "on")
+    return "Someone is here ("
+
+
+async def _beside_the_away_lights_going(engine, fake_ha) -> str:
+    _away_setup(engine, fake_ha, NINE)
+    _resend(engine)
+    await _tick(engine, NINE)
+    await _cut_off(engine, fake_ha, NINE, NINE + HOUR)
+    assert engine.away_end()[0]
+    return "Away ended → "
+
+
+@pytest.mark.parametrize(
+    "beside",
+    [
+        _beside_a_template_change,
+        _beside_a_change_for_the_next_chapter,
+        _beside_a_change_that_waits,
+        _beside_someone_walking_in,
+        _beside_the_away_lights_coming,
+        _beside_someone_coming_to_the_away_lights,
+        _beside_the_away_lights_going,
+    ],
+)
+async def test_what_else_the_first_tick_back_brings_goes_by_its_own_path(engine, fake_ha, beside):
+    line = await beside(engine, fake_ha)
+    fake_ha.calls.clear()
+    for seconds in (0, 15, 330):
+        await _tick(engine, NINE + HOUR + timedelta(seconds=seconds))
+    assert len(_looks(fake_ha)) == (1 if line else 0) and not _logged(engine, "Back after")
+    if line:
+        assert len([m for m in _logged(engine, line) if " · " in m]) == 1
+
+
+async def test_the_away_look_is_sent_again_as_any_look(engine, fake_ha):
+    """On the away lights with nothing new: theirs is the look that was on. Still fading back to them, over what is left, and
+    that fade keeps its own state (no `transition`)."""
+    _away_setup(engine, fake_ha, NINE, lutron=True, fade_back_minutes=30, timeouts=[{"start": "00:00", "minutes": 1}])
+    _resend(engine)
+    await _tick(engine, NINE)
+    await fake_ha.fire("binary_sensor.station", "on")
+    await _tick(engine, NINE + timedelta(minutes=1))
+    await fake_ha.fire("binary_sensor.station", "off")
+    began = NINE + timedelta(minutes=3)
+    await _tick(engine, began)
+    assert engine.away.state == "returning"
+    back = began + timedelta(minutes=20)
+    await _cut_off(engine, fake_ha, began, back)
+    fake_ha.calls.clear()
+    await _tick(engine, back)
+    assert _looks(fake_ha) == [("lutron_scene_fade", "fade_to_scene", None, {"scene": "scene.away_day", "duration": 600})]
+    assert engine.away.state == "returning" and engine.transition is None and len(_logged(engine, "Back after 20 minutes: ")) == 1
+
+
 # ----------------------------------------------------------------------------- what is kept, and when
 async def test_with_the_setting_off_nothing_is_kept_and_nothing_sent(engine, fake_ha, store, tmp_path, monkeypatch):
     touched: list[tuple] = []
@@ -444,7 +944,8 @@ async def test_a_stop_during_a_lost_connection_hides_nothing(engine, fake_ha, st
     _lose(engine, fake_ha)
     await _tick(engine, NINE + timedelta(minutes=50))
     again = await _restart(engine, fake_ha, store, tmp_path, NINE + HOUR)
-    assert _stamped(again) == NINE  # neither the lost ticks, the stop nor the first tick of the start kept a time
+    # The last tick before the loss: neither a lost tick, the stop nor the first tick of the start counts.
+    assert _stamped(again) == NINE + timedelta(seconds=30)
     await _tick(again, NINE + HOUR)
     assert _looks(fake_ha) == [FADE_BACK] and _logged(again, "Back after") == [BACK]
 

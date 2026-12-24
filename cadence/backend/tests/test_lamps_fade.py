@@ -713,3 +713,79 @@ async def test_only_a_light_is_looked_for_among_the_lamps(engine, fake_ha, monke
     assert asked == []  # every other state change in Home Assistant passes the lamps by
     await fake_ha.fire("light.a", "on", **fake_ha.lamps["light.a"], brightness=255, **CT)
     assert asked == ["watched"]
+
+
+# ----------------------------------------------------------------------------- the look sent again during its own fade
+async def _again(r: LampRunner, now: list[float], t: float, targets: dict) -> None:
+    """The look of the fade under way is sent again at `t`, over what is left of the fade's 1200 seconds from 1000."""
+    now[0] = t
+    assert r.apply_again(targets, 2200.0 - t) is True
+    await r.settle()
+
+
+async def test_a_look_sent_again_leaves_each_lamp_on_its_line(fake_ha):
+    """light.a has missed its steps, light.b cannot be reached, and a lamp that was at its level when the fade began
+    has gone off meanwhile: the first two go on from their place on the line, the third comes up over what is left."""
+    now = [1000.0]
+    r = _fading(fake_ha, now)
+    fake_ha.lamp("light.there", "on", brightness=153, **CT)
+    targets = {e: LampTarget(60, WARM) for e in ("light.a", "light.b", "light.there")}
+    r.apply(targets, 1200)
+    assert set(r.fade.starts) == {"light.a", "light.b"}
+    fake_ha.set("light.b", "unavailable")
+    fake_ha.set("light.there", "off", **fake_ha.lamps["light.there"])
+    await _again(r, now, 1600.0, targets)
+    assert _pct(fake_ha, "light.a") == 30 and r.fade.ends == 2200.0
+    assert _sent(fake_ha, "light.there") == [] and r.owed == {"light.b"}
+    await fake_ha.fire("light.b", "off", **fake_ha.lamps["light.b"])  # back: it joins at the line, not at the end
+    await r.settle()
+    assert _pct(fake_ha, "light.b") == 30
+    await _step(r, now, 1900.0)
+    assert [_pct(fake_ha, e) for e in ("light.a", "light.b", "light.there")] == [45, 45, 30]
+    await _step(r, now, 2200.0)
+    assert [_pct(fake_ha, e) for e in targets] == [60, 60, 60] and r.fade is None
+
+
+async def test_a_look_sent_again_when_none_of_its_lamps_can_be_reached_still_fades(fake_ha):
+    """Just after a power cut: the lamps come back one by one, each at its place on the line, those going off too."""
+    now = [1000.0]
+    r = _fading(fake_ha, now)
+    fake_ha.lamp("light.out", "on", brightness=255, **CT)
+    targets = {"light.a": LampTarget(60, WARM), "light.out": LampTarget(0, None)}
+    r.apply(targets, 1200)
+    for eid in targets:
+        fake_ha.set(eid, "unavailable")
+    await _again(r, now, 1600.0, targets)
+    assert set(r.fade.starts) == {"light.a", "light.out"}
+    await fake_ha.fire("light.a", "off", **fake_ha.lamps["light.a"])
+    await fake_ha.fire("light.out", "on", **{**fake_ha.lamps["light.out"], "brightness": 255, **CT})
+    await r.settle()
+    assert (_pct(fake_ha, "light.a"), _pct(fake_ha, "light.out")) == (30, 50) and not r.by_hand
+    await _done(r)
+
+
+async def test_a_lamp_changed_just_after_its_look_was_sent_again_is_someones(fake_ha):
+    now = [1000.0]
+    r = _fading(fake_ha, now)
+    targets = {"light.a": LampTarget(60, WARM)}
+    r.apply(targets, 1200)
+    await _again(r, now, 1600.0, targets)  # it is sent its place on the line
+    await fake_ha.fire("light.a", "on", **{**fake_ha.lamps["light.a"], "brightness": 255, **CT})
+    assert r.by_hand == {"light.a"}
+    await _done(r)
+
+
+async def test_a_look_sent_again_takes_back_a_lamp_changed_by_hand(fake_ha):
+    """As any look does: from where it is now, over what is left."""
+    now = [1000.0]
+    r = _fading(fake_ha, now)
+    targets = {"light.a": LampTarget(60, WARM), "light.b": LampTarget(60, WARM)}
+    r.apply(targets, 1200)
+    await _step(r, now, 1300.0)
+    await fake_ha.fire("light.a", "on", **{**fake_ha.lamps["light.a"], "brightness": 255, **CT})
+    assert r.by_hand == {"light.a"}
+    await _again(r, now, 1600.0, targets)
+    assert not r.by_hand and _pct(fake_ha, "light.a") == 100  # nothing sent to it yet
+    await _step(r, now, 1900.0)
+    assert (_pct(fake_ha, "light.a"), _pct(fake_ha, "light.b")) == (80, 45)
+    await _done(r)

@@ -430,6 +430,16 @@ class LampRunner:
         alone until the night ends (`left`): a look of a later `night` than the last one's forgets them first; a look
         with no night (a fade-off's) keeps them, and so does one of the same night or an earlier one, which leaves
         `night` as it is. A lamp still left alone is not sent to, faded, checked or owed."""
+        return self._take(targets, seconds, night, {})
+
+    def apply_again(self, targets: dict[str, LampTarget], seconds: float, night: str | None = None) -> bool:
+        """As `apply`, for the look whose fade is under way sent again, `seconds` being what is left of that fade: a lamp in it
+        goes on from its place on its line, not from where it is seen (it may have missed steps, or a step may not have been
+        reported yet)."""
+        return self._take(targets, seconds, night, self._line_now())
+
+    def _take(self, targets: dict[str, LampTarget], seconds: float, night: str | None, line: dict[str, LampTarget]) -> bool:
+        """`apply`, with where a fade carried on has its lamps now (`line`)."""
         if self._shut:
             return False
         self.stop_all()  # a Test still checking its lamps would pull them away from the new look
@@ -446,7 +456,7 @@ class LampRunner:
         self.by_hand |= self.left.keys()
         self.owed.clear()
         self.targets = dict(targets)
-        if seconds >= MIN_LUTRON_FADE_S and self._fade(seconds):
+        if seconds >= MIN_LUTRON_FADE_S and self._fade(seconds, line):
             return self.fade is not None
         sent = {e: t for e, t in self.targets.items() if e not in self.by_hand}
         commands = self._commands(sent)
@@ -454,12 +464,24 @@ class LampRunner:
         self._burst(commands, sent, look=True)
         return False
 
-    def _fade(self, seconds: float) -> bool:
+    def _line_now(self) -> dict[str, LampTarget]:
+        """Where the fade under way has each of its lamps now, those changed by hand left out; empty with no fade."""
+        fade = self.fade
+        if fade is None:
+            return {}
+        fraction = (self.clock() - fade.started) / fade.seconds
+        floors = min_percent_of(self.groups())
+        lamps = [e for e in fade.starts if e not in fade.dropped and e not in self.by_hand]
+        return {e: along(fade.starts[e], self.targets[e], fraction, floors.get(e, 1)) for e in lamps}
+
+    def _fade(self, seconds: float, line: dict[str, LampTarget]) -> bool:
         """Start a slow fade of the look's lamps over `seconds`, if any reachable lamp is not yet there. A lamp
         already there is left out (the burst's rules hold for it); one unreachable is owed and fades from off, to
         join at the line when it comes back. A lamp left alone is left out. In a dry run it starts nothing and says once
-        what would fade. False when there is nothing to fade: the look is then a burst."""
+        what would fade. False when there is nothing to fade: the look is then a burst. A lamp in `line` (a fade carried
+        on) starts from its place there, reachable or not, and is sent that place at once if it is seen elsewhere."""
         starts: dict[str, LampLevel] = {}
+        behind: Commands = {}  # on the line, and seen elsewhere: sent their place on it
         moving: list[str] = []  # reachable and not there
         owed: set[str] = set()
         for entity, target in self.targets.items():
@@ -467,12 +489,21 @@ class LampRunner:
                 continue
             state = self.ha.states.get(entity)
             live = read_level(state)
+            caps = caps_for(entity, (state or {}).get("attributes") or {})
+            point = line.get(entity)
             if live is None:
                 owed.add(entity)
-                if target.brightness > 0:
+                if point is None and target.brightness > 0:
                     starts[entity] = LampLevel(brightness=0)
-            elif not is_there(live, target, caps_for(entity, state.get("attributes") or {})):
+            elif is_there(live, target, caps):
+                continue
+            elif point is None:
                 starts[entity] = live
+                moving.append(entity)
+            elif not is_there(live, point, caps):
+                behind[entity] = command(point, caps)
+            if point is not None:
+                starts[entity] = LampLevel(brightness=point.brightness, colour=point.colour)
                 moving.append(entity)
         if not moving:
             return False  # nothing to fade: the burst sends the look, as for a short change
@@ -482,6 +513,9 @@ class LampRunner:
             self._log("info", f"DRY RUN — would fade {_lamps(len(moving))} over {_duration(seconds)}", {"lamps": sorted(moving), "seconds": seconds})
             return True  # said instead of a burst: no second DRY RUN line
         self.fade = LampFade(self.clock(), seconds, starts)
+        for entity, cmd in behind.items():
+            self._remember(entity, self.fade.started, line[entity], cmd)
+        self._send_steps(behind)
         self.on_change()
         self.ensure_stepping()
         return True
