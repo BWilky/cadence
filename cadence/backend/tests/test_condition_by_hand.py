@@ -454,7 +454,7 @@ async def test_the_condition_command(eng, fake_ha, store):
         ({"name": "group in", "value": "on"}, "Unknown condition 'group in'"),  # a name is matched exactly
         ({"value": "on"}, "Send the condition's id or name"),
         ({"id": "group_in", "value": "maybe"}, "value must be on, off or auto, not 'maybe'"),
-        ({"id": "group_in"}, "value must be on, off or auto, not None"),
+        ({"id": "group_in"}, "value is missing: send on, off or auto"),
         ({"id": "group_in", "value": "on", "date": "tomorrow"}, "date must be YYYY-MM-DD, not 'tomorrow'"),
         ({"id": "group_in", "value": "on", "date": "2026-09-01"}, "2026-09-01 is more than 7 days ago"),
     ]
@@ -688,10 +688,12 @@ async def test_a_switch_on_an_undecided_day_before_decide_by_is_a_first_decision
     assert len(_said(eng)) == 1
 
 
-async def test_back_to_automatic_after_a_switch_made_while_the_day_was_planned_by_hand(eng, fake_ha):
+@pytest.mark.parametrize("back_at", [10, 15])
+async def test_back_to_automatic_after_a_switch_made_while_the_day_was_planned_by_hand(eng, fake_ha, back_at):
     """Ruling 4 (the reviewer's probe): "Group in" switched on while the day runs a template chosen by hand: the day is not
-    touched. Put back to automatic after "decide by", the day is judged then with the switches as they are: the answer and
-    the lines name "Standard day" (Group), and the tick after changes nothing (no late replacement "at once")."""
+    touched. Put back to automatic before "decide by" (10:00) or after it (15:00), the day is judged then with the switches
+    as they are: the answer and the lines name "Standard day" (Group), and the tick after changes nothing (no late
+    replacement "at once", nothing sent, no second line)."""
     _site(eng, GROUP, WEEKDAYS, named=(GROUP_IN,))
     await _tick(eng, DAY, 0, 5)
     _freeze(eng, _at(DAY, 9, 0))
@@ -699,16 +701,20 @@ async def test_back_to_automatic_after_a_switch_made_while_the_day_was_planned_b
     _put(_client(eng), "group_in", ISO, True)
     await _tick(eng, DAY, 9, 1)
     assert eng.plan(DAY).template_id == "vacant" and _decision(eng)[:2] == ["weekdays", "vacant"] and len(_said(eng)) == 1
-    _freeze(eng, _at(DAY, 15, 0))
+    await _tick(eng, DAY, 9, 30)
+    assert eng.plan(DAY).template_id == "vacant" and len(_said(eng)) == 1  # nothing tried on later ticks
+    _freeze(eng, _at(DAY, back_at, 0))
     ok, answer = await eng.swap_template({"template_id": "default", "when": "now"}, source="the app")
     assert ok and answer.startswith("Today switched to Standard day"), answer
     assert _decision(eng)[:2] == ["group", "standard_day"]
     assert _said(eng)[1:] == ["2026-09-22: now 'Standard day' (Group), was 'Vacant' (Weekdays): switched on by hand, at once"]
     plan_lines = [e["entry"]["message"] for e in eng.events if e.get("type") == "log" and e["entry"]["kind"] == "plan"]
     assert plan_lines[-1] == "2026-09-22 switched to 'Standard day' from the app"
-    applied = dict(eng.applied)
-    await _tick(eng, DAY, 15, 1)
+    applied, n, lines = dict(eng.applied), len(fake_ha.calls), len(eng.events)
+    await _tick(eng, DAY, back_at, 1)
     assert len(_said(eng)) == 2 and eng.applied == applied and _decision(eng)[:2] == ["group", "standard_day"]
+    assert _sent(fake_ha, n) == []
+    assert [e for e in eng.events[lines:] if e.get("type") == "log" and e["entry"]["kind"] in ("rule", "plan")] == []
 
 
 async def test_a_condition_used_only_by_a_disabled_rule_judges_nothing(eng, fake_ha, monkeypatch):

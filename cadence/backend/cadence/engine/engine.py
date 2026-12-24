@@ -5877,6 +5877,8 @@ class Engine:
             value = raw
         elif isinstance(raw, str) and raw.strip().lower() in values:
             value = values[raw.strip().lower()]
+        elif raw is None:
+            return refuse("value is missing: send on, off or auto")
         else:
             return refuse(f"value must be on, off or auto, not {raw!r}")
         if given("date") is not None:
