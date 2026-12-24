@@ -25,6 +25,7 @@ type NotShown = "rules" | "default_template_id" | "rule_scan_until" | "site_name
 const TAB_OF: Record<Exclude<keyof Settings, NotShown>, SettingsTab> = {
   dry_run: "general",
   lutron_fade: "general",
+  resend_after_minutes: "general",
   override_grace_seconds: "general",
   tick_seconds: "general",
   auto_source: "auto",
@@ -39,6 +40,28 @@ const TAB_OF: Record<Exclude<keyof Settings, NotShown>, SettingsTab> = {
   calendars: "system",
   named_conditions: "system",
 };
+
+/** The settings each storyline keeps for itself; every other one is the whole site's. The server decides this: it is
+ *  `STORYLINE_FIELDS` in `backend/cadence/models.py`, and this list must be the same. */
+const STORYLINE_FIELDS: readonly (keyof Settings)[] = [
+  "default_template_id",
+  "rules",
+  "rule_scan_until",
+  "auto_source",
+  "auto_schedule",
+  "auto_entity",
+  "motion_entity",
+  "asleep_entity",
+  "away",
+  "lutron_fade",
+  "hold_mode",
+  "hold_timeout_minutes",
+  "override_grace_seconds",
+  "resend_after_minutes",
+];
+
+/** Whether a setting is each storyline's own rather than the whole site's. */
+export const isStorylineField = (key: keyof Settings) => STORYLINE_FIELDS.includes(key);
 
 /** The fields inside each page's Fine tuning fold. Settings' JSX shows exactly these in the fold; keep the two in step. */
 export const FINE_FIELDS = {

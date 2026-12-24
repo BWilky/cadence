@@ -508,6 +508,7 @@ export interface Settings {
   override_grace_seconds: number;
   away: AwayConfig;
   lutron_fade: boolean;
+  resend_after_minutes: number | null; // send the look again after Cadence was away for longer than this; null: never
   hold_mode: "next_chapter" | "timeout"; // no longer used: each chapter says how long a hold lasts; kept as stored
   hold_timeout_minutes: number; // no longer used, as hold_mode
   tick_seconds: number;
@@ -714,6 +715,16 @@ export interface Storyline {
   order: number;
   dry_run: boolean; // the first's is the site's own switch
   problem?: string;
+}
+
+/** GET api/storylines/<id>/contents: how much a storyline holds, which is what goes when it is removed. */
+export interface StorylineContents {
+  templates: number;
+  chapters: number;
+  scenes: number;
+  lamp_groups: number;
+  lamp_scenes: number;
+  days: number;
 }
 
 export interface Boot {

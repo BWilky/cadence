@@ -17,16 +17,18 @@ import {
   mdiMotionSensor,
   mdiPackageVariantClosed,
   mdiPlus,
+  mdiRestoreAlert,
   mdiRobotOutline,
   mdiShieldCheckOutline,
   mdiWeatherSunny,
 } from "@mdi/js";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { api, awayApi, boot, fmtDate, navigate, slug, todayISO, type useLive } from "../api";
+import { STORYLINE, api, awayApi, boot, fmtDate, href, isFirstStoryline, navigate, runningStorylines, slug, todayISO, useStorylines, type useLive } from "../api";
 import { AWAY_ICON, awayRange } from "../components/Away";
 import { SensorRef, invalidateSensorGroups, levelName } from "../components/SensorRef";
 import { SkyLevelsEditor, SkyNow, levelsInOrder } from "../components/SkyLevels";
 import { WindowsEditor } from "../components/StartEditor";
+import { Storylines, Whose } from "../components/Storylines";
 import { TimeoutBands, timeoutsProblem } from "../components/TimeoutBands";
 import { AddCondition, ConditionRow, emptyCondition, invalidateNamedConditions } from "../components/RuleEditor";
 import { useUnsavedGuard } from "../components/unsaved";
@@ -47,12 +49,13 @@ export function SettingsPage({ live, path }: { live: ReturnType<typeof useLive>;
   const [templates, setTemplates] = useState<Template[]>([]);
   const [seeds, setSeeds] = useState<{ name: string; title: string; description: string }[]>([]);
   const [saving, setSaving] = useState(false);
+  const ownDry = useStorylines()?.find((x) => x.id === STORYLINE)?.dry_run; // the first's is the site's switch
   const tab = tabFromPath(path);
   const strip = useRef<HTMLDivElement>(null);
   const pressedTab = useRef(false); // set by a press on the strip, read once by the effect below
 
   const load = async () => {
-    const [st, t, sd] = await Promise.all([api.get<Settings>("api/settings"), api.get<Template[]>("api/templates"), api.get<typeof seeds>("api/seeds")]);
+    const [st, t, sd] = await Promise.all([api.get<Settings>("api/settings"), api.get<Template[]>("api/templates"), isFirstStoryline ? api.get<typeof seeds>("api/seeds") : []]);
     setS(st);
     setOrig(st);
     invalidateNamedConditions(st.named_conditions ?? []);
@@ -182,7 +185,9 @@ export function SettingsPage({ live, path }: { live: ReturnType<typeof useLive>;
       </Page>
     );
 
-  const addonDry = live.status?.dry_run && !s.dry_run;
+  // The status says dry run whichever switch it comes from. Another storyline may be in one of its own, and is not told apart
+  // from the add-on's until that is known to be off.
+  const addonDry = live.status?.dry_run && !s.dry_run && (isFirstStoryline || ownDry === false);
   const isBool = (e: { entity_id: string }) => e.entity_id.startsWith("binary_sensor.") || e.entity_id.startsWith("input_boolean.");
   const away = s.away ?? NO_AWAY;
   const setAway = (patch: Partial<AwayConfig>) => setS({ ...s, away: { ...away, ...patch } });
@@ -193,7 +198,7 @@ export function SettingsPage({ live, path }: { live: ReturnType<typeof useLive>;
       {guard.dialog}
       {tab === "general" ? (
         <>
-          <Section icon={mdiShieldCheckOutline} title="Safety">
+          <Section icon={mdiShieldCheckOutline} title="Safety" actions={<Whose of="dry_run" />}>
             <Toggle
               checked={s.dry_run}
               onChange={(v) => setS({ ...s, dry_run: v })}
@@ -211,9 +216,18 @@ export function SettingsPage({ live, path }: { live: ReturnType<typeof useLive>;
                 </div>
               </div>
             ) : null}
+            {!isFirstStoryline && ownDry ? (
+              <p className="help">
+                This storyline is also in a dry run of its own. Its switch is under{" "}
+                <a className="link" href={href("settings/system")}>
+                  System → Storylines
+                </a>
+                .
+              </p>
+            ) : null}
           </Section>
 
-          <Section icon={mdiHandBackRightOutline} title="Behaviour">
+          <Section icon={mdiHandBackRightOutline} title="Behaviour" actions={<Whose of="lutron_fade" />}>
             <Toggle
               checked={s.lutron_fade ?? true}
               onChange={(v) => setS({ ...s, lutron_fade: v })}
@@ -221,15 +235,28 @@ export function SettingsPage({ live, path }: { live: ReturnType<typeof useLive>;
               help="Without the Lutron Scene Fade integration, or with this off, a keypad scene fires with the fade programmed on its button, and lamps take their levels at once."
               icon={mdiLightbulbOnOutline}
             />
+            <Row
+              compact
+              icon={mdiRestoreAlert}
+              tone={s.resend_after_minutes != null ? "on" : undefined}
+              title="Send the look again after an outage"
+              sub="If Cadence was stopped or cut off from Home Assistant for longer than this, it sends the running chapter's look again when it is back. Lights left alone after a change by hand are not touched."
+              right={
+                <span className="minutes">
+                  <NumberInput value={s.resend_after_minutes} onChange={(v) => setS({ ...s, resend_after_minutes: v })} min={1} width={72} placeholder="off" label="Send the look again after an outage of more than this many minutes; empty is off" />
+                  minutes
+                </span>
+              }
+            />
           </Section>
 
           {/* The fields in this fold are listed in FINE_FIELDS (settingsSave.ts), which drives the dot: keep them in step. */}
           <Disclosure {...FINE_TUNING} dot={!!orig && foldChanged("general", orig, s)}>
             <div className="fields">
-              <Field label="LED grace (s)">
+              <Field label={<>LED grace (s)<Whose of="override_grace_seconds" /></>}>
                 <NumberInput value={s.override_grace_seconds} onChange={(v) => setS({ ...s, override_grace_seconds: v ?? 120 })} min={10} />
               </Field>
-              <Field label="Tick (s)">
+              <Field label={<>Tick (s)<Whose of="tick_seconds" /></>}>
                 <NumberInput value={s.tick_seconds} onChange={(v) => setS({ ...s, tick_seconds: v ?? 15 })} min={5} max={120} />
               </Field>
             </div>
@@ -239,7 +266,7 @@ export function SettingsPage({ live, path }: { live: ReturnType<typeof useLive>;
       ) : null}
 
       {tab === "auto" ? (
-        <Section icon={mdiRobotOutline} title="Auto mode" intro='Cadence only drives the building while auto mode is active. Combine the weekly schedule with an external Home Assistant entity (for example a template binary_sensor for "building occupied").'>
+        <Section icon={mdiRobotOutline} title="Auto mode" actions={<Whose of="auto_source" />} intro='Cadence only drives the building while auto mode is active. Combine the weekly schedule with an external Home Assistant entity (for example a template binary_sensor for "building occupied").'>
           <div className="form-grid">
             <Field label="Auto is active when">
               <select className="select sm w-full" value={s.auto_source} onChange={(e) => setS({ ...s, auto_source: e.target.value as Settings["auto_source"] })}>
@@ -280,7 +307,12 @@ export function SettingsPage({ live, path }: { live: ReturnType<typeof useLive>;
         <Section
           icon={AWAY_ICON}
           title="Away mode"
-          intro="For the days of an away period the building runs the Away template while it is empty. When the sensor sees someone the day's own template takes over, and the away lights fade back once it has been quiet."
+          actions={<Whose of="away" />}
+          intro={
+            isFirstStoryline
+              ? "For the days of an away period the building runs the Away template while it is empty. When the sensor sees someone the day's own template takes over, and the away lights fade back once it has been quiet."
+              : "Away periods are the whole site's. For their days this storyline runs its Away template while its sensor sees nobody; when it sees someone the day's own template takes over, and the away lights fade back once it has been quiet. Without an Away template this storyline runs as usual."
+          }
         >
           <div className="form-grid">
             <Field label="Away template" help="Runs while the building is empty. Keep it minimal.">
@@ -312,6 +344,7 @@ export function SettingsPage({ live, path }: { live: ReturnType<typeof useLive>;
           <Section
             icon={mdiWeatherSunny}
             title="Light levels"
+            actions={<Whose of="sky" />}
             intro="Cadence picks each chapter's look from how light it is outside. A level begins at one reading and is fully reached at another; between the two the look does not change in the daytime, so a passing cloud is ignored."
           >
             <div className="form-grid">
@@ -333,7 +366,7 @@ export function SettingsPage({ live, path }: { live: ReturnType<typeof useLive>;
           </Section>
 
           {/* The fields in this fold are listed in FINE_FIELDS (settingsSave.ts), which drives the dot: keep them in step. */}
-          <Disclosure {...FINE_TUNING} dot={!!orig && foldChanged("light", orig, s)}>
+          <Disclosure {...FINE_TUNING} dot={!!orig && foldChanged("light", orig, s)} right={<Whose of="sky" />}>
             <div className="fields">
               <Field label="Dark below sun °">
                 <NumberInput value={s.sky.dark_elevation} onChange={(v) => setS({ ...s, sky: { ...s.sky, dark_elevation: v ?? -3 } })} step={0.5} />
@@ -363,11 +396,11 @@ export function SettingsPage({ live, path }: { live: ReturnType<typeof useLive>;
 
       {tab === "sensors" ? (
         <>
-          <Section icon={mdiGroup} title="Sensor groups" tuck intro="Named sets of binary sensors that chapter starts and holds can reference (e.g. 'Lounge & dining occupied'). Edit them here, not in the planner. A group is on when any member is on, or when all are, as you choose.">
+          <Section icon={mdiGroup} title="Sensor groups" actions={<Whose of="sensor_groups" />} tuck intro="Named sets of binary sensors that chapter starts and holds can reference (e.g. 'Lounge & dining occupied'). Edit them here, not in the planner. A group is on when any member is on, or when all are, as you choose.">
             <SensorGroupsEditor groups={s.sensor_groups ?? []} onChange={(g) => setS({ ...s, sensor_groups: g })} />
           </Section>
 
-          <Section icon={mdiMotionSensor} title="Building senses">
+          <Section icon={mdiMotionSensor} title="Building senses" actions={<Whose of="motion_entity" />}>
             <div className="form-grid">
               <Field label="Motion (default for motion variants)">
                 <EntityPicker value={s.motion_entity} onChange={(v) => setS({ ...s, motion_entity: v })} domain="binary_sensor" />
@@ -383,7 +416,7 @@ export function SettingsPage({ live, path }: { live: ReturnType<typeof useLive>;
 
       {tab === "system" ? (
         <>
-          <Section icon={mdiConnection} title="Connections">
+          <Section icon={mdiConnection} title="Connections" actions={<Whose of="calendars" />}>
             <div className="form-grid">
               <Field label="Weather (shown on the Now page)">
                 <EntityPicker value={s.sky.weather_entity} onChange={(v) => setS({ ...s, sky: { ...s.sky, weather_entity: v } })} domain="weather" />
@@ -415,40 +448,44 @@ export function SettingsPage({ live, path }: { live: ReturnType<typeof useLive>;
             </div>
           </Section>
 
-          <Section icon={mdiFilterOutline} title="Conditions" intro="A condition you name once and use wherever Cadence chooses: a kind of day such as Group in, Wedding or Christmas.">
+          <Section icon={mdiFilterOutline} title="Conditions" actions={<Whose of="named_conditions" />} intro="A condition you name once and use wherever Cadence chooses: a kind of day such as Group in, Wedding or Christmas.">
             <NamedConditionsEditor list={s.named_conditions ?? []} calendars={s.calendars} saved={orig} discards={discards} onChange={(named_conditions) => setS({ ...s, named_conditions })} />
           </Section>
 
-          <Section icon={mdiPackageVariantClosed} title="Starter configurations" intro='Import a ready-made set of scenes and a template. "Add missing" only creates what is absent; "Replace" overwrites scenes/templates with the same ids and resets settings to the seed.'>
-            <div className="rows">
-              {seeds.map((sd) => (
-                <Row
-                  key={sd.name}
-                  icon={mdiPackageVariantClosed}
-                  title={sd.title}
-                  sub={sd.description}
-                  right={
-                    <span className="join">
-                      <Btn sm onClick={() => guard.ask(() => importSeed(sd.name, false))}>
-                        Add missing
-                      </Btn>
-                      <Confirm sm text="Replace existing?" onYes={() => guard.ask(() => importSeed(sd.name, true))}>
-                        Replace
-                      </Confirm>
-                    </span>
-                  }
-                />
-              ))}
-              {seeds.length === 0 ? <div className="empty">No starter configurations available.</div> : null}
-            </div>
-          </Section>
+          {isFirstStoryline ? (
+            <Section icon={mdiPackageVariantClosed} title="Starter configurations" actions={<Whose of="storyline" />} intro='Import a ready-made set of scenes and a template. "Add missing" only creates what is absent; "Replace" overwrites scenes/templates with the same ids and resets settings to the seed.'>
+              <div className="rows">
+                {seeds.map((sd) => (
+                  <Row
+                    key={sd.name}
+                    icon={mdiPackageVariantClosed}
+                    title={sd.title}
+                    sub={sd.description}
+                    right={
+                      <span className="join">
+                        <Btn sm onClick={() => guard.ask(() => importSeed(sd.name, false))}>
+                          Add missing
+                        </Btn>
+                        <Confirm sm text="Replace existing?" onYes={() => guard.ask(() => importSeed(sd.name, true))}>
+                          Replace
+                        </Confirm>
+                      </span>
+                    }
+                  />
+                ))}
+                {seeds.length === 0 ? <div className="empty">No starter configurations available.</div> : null}
+              </div>
+            </Section>
+          ) : null}
 
-          <Section icon={mdiKeyOutline} title="Access">
+          <Section icon={mdiKeyOutline} title="Access" actions={<Whose of="site" />}>
             <div className="rows">
               <Row compact icon={mdiAccountOutline} title="Signed in via" sub={boot.user?.via ?? "—"} />
               <Row compact icon={mdiGoogle} title="Google login" sub={boot.googleLogin ? "configured (external URL)" : "not configured — set External URL, client id/secret and allowed emails in the add-on configuration"} />
             </div>
           </Section>
+
+          <Storylines siteDry={!!orig?.dry_run} />
         </>
       ) : null}
     </Page>
@@ -597,9 +634,12 @@ function NamedConditionsEditor({ list, calendars, saved, discards, onChange }: {
   );
 }
 
-/** The queue of away periods. Unlike the fields above it, every change here is saved and takes effect at once. */
+/** The queue of away periods, the whole site's. Unlike the fields above it, every change here is saved and takes effect at
+ * once. With more than one storyline a period can be added from any one's page once one of them is set up for Away. Only the
+ * server knows whether another is, so the fields are open here and it refuses, in words, when none is. */
 function AwayPeriods({ live, saved, unsaved }: { live: AwayStatus | null | undefined; saved: Settings | null; unsaved: boolean }) {
   const today = todayISO();
+  const several = runningStorylines(useStorylines()).length > 1;
   const [away, setAway] = useState<AwayStatus | null>(null);
   const [start, setStart] = useState(today);
   const [end, setEnd] = useState("");
@@ -649,7 +689,8 @@ function AwayPeriods({ live, saved, unsaved }: { live: AwayStatus | null | undef
       },
     );
 
-  const ready = !!away?.configured;
+  const ready = !!away && (away.configured || several);
+  const passing = several && !away?.configured; // this storyline takes no part in a period, which may be running for another
   const valid = !!start && !!end && end >= start && end >= today;
   const preview = !valid
     ? null
@@ -663,6 +704,7 @@ function AwayPeriods({ live, saved, unsaved }: { live: AwayStatus | null | undef
         <Icon path={mdiCalendarRange} />
         <span className="t">Away periods</span>
         <span className="count">saved at once</span>
+        <Whose of="site" />
       </div>
       <p className="help">Whole days, from midnight to midnight. Adding, removing or ending a period takes effect at once; the Save settings button is only for the fields above.</p>
       {!away ? (
@@ -675,14 +717,16 @@ function AwayPeriods({ live, saved, unsaved }: { live: AwayStatus | null | undef
             <div className="row">
               <Icon path={mdiAlertCircleOutline} className="muted" />
               <span className="text-xs">
-                Away mode is not set up yet{away.problem ? `: ${away.problem}` : ""}. Choose the template, sensor and quiet times above and save the settings; then periods can be added.
+                {several
+                  ? `This storyline is not set up for Away${away.problem ? `: ${away.problem}` : ""}. It runs as usual through a period. One can be added here once any storyline is set up.`
+                  : `Away mode is not set up yet${away.problem ? `: ${away.problem}` : ""}. Choose the template, sensor and quiet times above and save the settings; then periods can be added.`}
               </span>
             </div>
           ) : null}
           {away.periods.length ? (
             <div className="rows">
               {away.periods.map((p) => {
-                const running = !!p.current && away.active;
+                const running = !!p.current && (away.active || passing);
                 return (
                   <Row
                     key={p.id}

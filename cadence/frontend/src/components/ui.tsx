@@ -191,9 +191,11 @@ export function IconBtn(props: { icon: string; label: string; onClick?: () => vo
   );
 }
 
-/** Press once to arm, again (within 3.5 s) to run. */
-export function Confirm(props: { text: string; onYes: () => void; children: React.ReactNode; className?: string; icon?: string; iconOnly?: boolean; sm?: boolean; disabled?: boolean }) {
+/** Press once to arm, again (within 3.5 s) to run. With `settle`, a double-click or double-tap does not count as both presses:
+ *  for what cannot be undone. */
+export function Confirm(props: { text: string; onYes: () => void; children: React.ReactNode; className?: string; icon?: string; iconOnly?: boolean; sm?: boolean; disabled?: boolean; settle?: boolean }) {
   const [arm, setArm] = useState(false);
+  const armedAt = useRef(0);
   useEffect(() => {
     if (!arm) return;
     const id = window.setTimeout(() => setArm(false), 3500);
@@ -201,9 +203,13 @@ export function Confirm(props: { text: string; onYes: () => void; children: Reac
   }, [arm]);
   const go = () => {
     if (arm) {
+      if (props.settle && performance.now() - armedAt.current < SETTLE_MS) return;
       setArm(false);
       props.onYes();
-    } else setArm(true);
+    } else {
+      armedAt.current = performance.now();
+      setArm(true);
+    }
   };
   if (props.iconOnly && props.icon)
     return (
@@ -508,10 +514,11 @@ export function EntityPicker(props: {
 }
 
 // ------------------------------------------------------------------ small inputs
-export function NumberInput(props: { value: number | null | undefined; onChange: (v: number | null) => void; step?: number; min?: number; max?: number; width?: number; placeholder?: string; className?: string; size?: "sm" | "md" }) {
+export function NumberInput(props: { value: number | null | undefined; onChange: (v: number | null) => void; step?: number; min?: number; max?: number; width?: number; placeholder?: string; className?: string; size?: "sm" | "md"; label?: string }) {
   return (
     <input
       type="number"
+      aria-label={props.label}
       className={"input " + (props.size === "md" ? "" : "sm ") + (props.className ?? "")}
       style={{ width: props.width ?? 90 }}
       step={props.step ?? 1}
@@ -578,8 +585,8 @@ export function UnsavedDot() {
 }
 
 /** A closed fold at the foot of a page or tab, for what rarely needs changing: a title and a line under it; a press
- *  on the head opens or closes it; `dot` shows the small unsaved-changes dot on the head, for an edit out of sight inside. It is closed each time it mounts, unless `defaultOpen` says to start open. (`Fold` above is the card that a caller opens.) */
-export function Disclosure(props: { title: string; note?: string; dot?: boolean; defaultOpen?: boolean; children: React.ReactNode }) {
+ *  on the head opens or closes it; `dot` shows the small unsaved-changes dot on the head, for an edit out of sight inside; `right` sits before the arrow. It is closed each time it mounts, unless `defaultOpen` says to start open. (`Fold` above is the card that a caller opens.) */
+export function Disclosure(props: { title: string; note?: string; dot?: boolean; right?: React.ReactNode; defaultOpen?: boolean; children: React.ReactNode }) {
   const [open, setOpen] = useState(!!props.defaultOpen);
   return (
     <div className={"disclosure" + (open ? " open" : "")}>
@@ -591,6 +598,7 @@ export function Disclosure(props: { title: string; note?: string; dot?: boolean;
           </span>
           {props.note ? <span className="disclosure-note">{props.note}</span> : null}
         </span>
+        {props.right}
         <Icon path={mdiChevronDown} className="chev" size="sm" />
       </button>
       {open ? <div className="disclosure-body">{props.children}</div> : null}
@@ -772,8 +780,9 @@ export function parseHex(text: string): string | null {
   return /^[0-9a-f]{6}$/.test(t) ? "#" + t : null;
 }
 
-/** One dot showing the colour; pressing it opens the palette and a field for any other colour as hex. */
-export function ColorPicker({ value, onChange, label }: { value: string | null | undefined; onChange: (c: string) => void; label?: string }) {
+/** One dot showing the colour; pressing it opens the palette and a field for any other colour as hex. With `onClear`, the
+ *  palette also offers to have none. */
+export function ColorPicker({ value, onChange, onClear, label }: { value: string | null | undefined; onChange: (c: string) => void; onClear?: () => void; label?: string }) {
   const { open, setOpen, ref } = usePopover();
   const [text, setText] = useState("");
   const [fromRight, setFromRight] = useState(false);
@@ -848,6 +857,18 @@ export function ColorPicker({ value, onChange, label }: { value: string | null |
               }}
             />
           </label>
+          {onClear && current ? (
+            <button
+              type="button"
+              className="pill-btn sm ghost self-start"
+              onClick={() => {
+                onClear();
+                setOpen(false);
+              }}
+            >
+              No colour
+            </button>
+          ) : null}
         </div>
       ) : null}
     </div>
