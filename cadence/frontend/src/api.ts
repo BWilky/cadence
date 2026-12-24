@@ -87,6 +87,12 @@ export const planApi = {
   outlook: () => api.get<Record<string, TemplateOutlook>>("api/template-outlook"),
 };
 
+/** A named condition switched by hand for a date, for the whole site: `true` on, `false` off, `null` back to its own rules.
+ * Answers that date's switches; a refusal (an unknown condition, a date more than a week past) throws with the server's words. */
+export const conditionsApi = {
+  switch: (id: string, date: string, value: boolean | null) => api.put<{ date: string; by_hand: Record<string, boolean> }>(`api/conditions/${encodeURIComponent(id)}/by-hand`, { date, value }),
+};
+
 type WsMessage =
   | { type: "status"; status: EngineStatus; storyline?: string }
   | { type: "log"; entry: LogEntry; storyline?: string }

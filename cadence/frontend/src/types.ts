@@ -141,7 +141,7 @@ export interface LampDiff {
 }
 
 export interface VariantCondition {
-  conditions?: RuleCondition[]; // named conditions (and any other kind) that must also hold; the page does not offer them yet
+  conditions?: RuleCondition[]; // named conditions (and any other kind) that must also hold; the page offers the named ones
   sky?: SkyState[] | null;
   light?: "light" | "dark" | null;
   motion?: boolean | null;
@@ -340,8 +340,8 @@ export interface AwayResult extends AwayStatus {
 
 export type RuleConditionKind = "calendar" | "weekday" | "date_range" | "entity" | "numeric";
 
-/** A stored condition's kind: the five the editor offers, and "named" (a condition from `Settings.named_conditions`, by id),
- *  which the pages do not offer yet but keep when they send a document back. */
+/** A stored condition's kind: the five kinds, and "named" (a condition from `Settings.named_conditions`, by id), which the
+ *  pickers offer first when the site has any. A named condition itself never holds another. */
 export type StoredConditionKind = RuleConditionKind | "named";
 
 export interface RuleCondition {

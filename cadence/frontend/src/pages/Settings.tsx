@@ -7,6 +7,7 @@ import {
   mdiConnection,
   mdiContentCopy,
   mdiContentSave,
+  mdiFilterOutline,
   mdiGoogle,
   mdiGroup,
   mdiHandBackRightOutline,
@@ -27,10 +28,11 @@ import { SensorRef, invalidateSensorGroups, levelName } from "../components/Sens
 import { SkyLevelsEditor, SkyNow, levelsInOrder } from "../components/SkyLevels";
 import { WindowsEditor } from "../components/StartEditor";
 import { TimeoutBands, timeoutsProblem } from "../components/TimeoutBands";
+import { AddCondition, ConditionRow, emptyCondition, invalidateNamedConditions } from "../components/RuleEditor";
 import { useUnsavedGuard } from "../components/unsaved";
 import { Btn, Chip, Confirm, Disclosure, EntityPicker, Field, Icon, IconBtn, Loading, NumberInput, Page, Row, Section, Segmented, Toggle, UnsavedDot, toast, useEntities } from "../components/ui";
 import { SETTINGS_TABS, changedTabs, foldChanged, settingsToSave, tabFromPath, type SettingsTab } from "../settingsSave";
-import type { AwayConfig, AwayResult, AwayStatus, SensorGroup, Settings, Template } from "../types";
+import type { AwayConfig, AwayResult, AwayStatus, NamedCondition, SensorGroup, Settings, Template } from "../types";
 
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const NO_AWAY: AwayConfig = { template_id: null, sensor: null, timeouts: [], fade_back_minutes: 10 };
@@ -52,6 +54,7 @@ export function SettingsPage({ live, path }: { live: ReturnType<typeof useLive>;
     const [st, t, sd] = await Promise.all([api.get<Settings>("api/settings"), api.get<Template[]>("api/templates"), api.get<typeof seeds>("api/seeds")]);
     setS(st);
     setOrig(st);
+    invalidateNamedConditions(st.named_conditions ?? []);
     setTemplates(t);
     setSeeds(sd);
   };
@@ -98,7 +101,7 @@ export function SettingsPage({ live, path }: { live: ReturnType<typeof useLive>;
     setSaving(true);
     try {
       const stored = await api.get<Settings>("api/settings");
-      const out = settingsToSave(orig, s, stored);
+      const out = settingsToSave(orig, withConditionIds(s, stored), stored);
       // Tidy only what was changed here; the rest is as stored.
       if (out.sky && JSON.stringify(orig.sky?.levels) !== JSON.stringify(s.sky.levels)) out.sky = { ...out.sky, levels: sky.levels };
       if (out.away && JSON.stringify(orig.away?.timeouts) !== JSON.stringify(s.away?.timeouts)) {
@@ -108,6 +111,7 @@ export function SettingsPage({ live, path }: { live: ReturnType<typeof useLive>;
       setS(r);
       setOrig(r);
       invalidateSensorGroups(r.sensor_groups ?? [], r.sky);
+      invalidateNamedConditions(r.named_conditions ?? []);
       toast("Settings saved");
     } catch (e) {
       toast((e as Error).message, true);
@@ -403,6 +407,10 @@ export function SettingsPage({ live, path }: { live: ReturnType<typeof useLive>;
             </div>
           </Section>
 
+          <Section icon={mdiFilterOutline} title="Conditions" intro="A condition you name once and use wherever Cadence chooses: a kind of day such as Group in, Wedding or Christmas.">
+            <NamedConditionsEditor list={s.named_conditions ?? []} calendars={s.calendars} onChange={(named_conditions) => setS({ ...s, named_conditions })} />
+          </Section>
+
           <Section icon={mdiPackageVariantClosed} title="Starter configurations" intro='Import a ready-made set of scenes and a template. "Add missing" only creates what is absent; "Replace" overwrites scenes/templates with the same ids and resets settings to the seed.'>
             <div className="rows">
               {seeds.map((sd) => (
@@ -494,6 +502,78 @@ function SensorGroupsEditor({ groups, onChange }: { groups: SensorGroup[]; onCha
         }}
       >
         <Icon path={mdiPlus} /> Sensor group
+      </button>
+    </div>
+  );
+}
+
+const NEW_CONDITION = "new:"; // the id of a condition added on this page until it is saved, when its name gives it one
+
+/** The settings to save with an id for each condition added on this page, made from its name once (lower case, digits and
+ * underscores, as the server asks), unlike any id stored or drafted. The id never changes after that, whatever the name. */
+function withConditionIds(draft: Settings, stored: Settings): Settings {
+  const list = draft.named_conditions ?? [];
+  if (!list.some((n) => n.id.startsWith(NEW_CONDITION))) return draft;
+  const taken = new Set([...(stored.named_conditions ?? []), ...list].map((n) => n.id));
+  return {
+    ...draft,
+    named_conditions: list.map((n) => {
+      if (!n.id.startsWith(NEW_CONDITION)) return n;
+      const base = slug(n.name);
+      let id = base;
+      for (let k = 2; taken.has(id); k++) id = `${base}_${k}`;
+      taken.add(id);
+      return { ...n, id };
+    }),
+  };
+}
+
+/** The site's named conditions: each a name, a description, and either conditions that must all hold (any kind a rule
+ * has, never another named condition) or "by hand only". Removing one that is still used is refused by the save. */
+function NamedConditionsEditor({ list, calendars, onChange }: { list: NamedCondition[]; calendars: string[]; onChange: (l: NamedCondition[]) => void }) {
+  const setN = (i: number, patch: Partial<NamedCondition>) => onChange(list.map((n, j) => (j === i ? { ...n, ...patch } : n)));
+  return (
+    <div className="flex flex-col gap-3">
+      {list.length === 0 ? <p className="help">No condition yet.</p> : null}
+      {list.map((n, i) => (
+        <div key={n.id} className="sub">
+          <div className="fields">
+            <Field label="Name" className="min-w-48 flex-1">
+              <input type="text" className="input sm w-full" value={n.name} placeholder="Group in" autoFocus={n.id.startsWith(NEW_CONDITION) && !n.name} onChange={(e) => setN(i, { name: e.target.value })} />
+            </Field>
+            <Field label="Description" className="min-w-56 flex-1">
+              <input type="text" className="input sm w-full" value={n.description} onChange={(e) => setN(i, { description: e.target.value })} placeholder="What this condition means" />
+            </Field>
+            <Confirm iconOnly icon={mdiClose} sm text="Remove condition?" onYes={() => onChange(list.filter((_, j) => j !== i))}>
+              Remove condition
+            </Confirm>
+          </div>
+          <Toggle
+            icon={mdiHandBackRightOutline}
+            checked={n.by_hand && !n.conditions.length}
+            onChange={(v) => setN(i, v ? { by_hand: true, conditions: [] } : { by_hand: false, conditions: [emptyCondition()] })}
+            label="By hand only"
+            help={n.by_hand && !n.conditions.length ? "Holds only on the dates it is switched on in the Planner." : "Holds when every condition below holds. In the Planner it can also be switched on or off for a date."}
+          />
+          {n.by_hand && !n.conditions.length ? null : (
+            <>
+              {n.conditions.map((c, k) => (
+                <ConditionRow
+                  key={k}
+                  c={c}
+                  calendars={calendars}
+                  onChange={(patch) => setN(i, { conditions: n.conditions.map((x, j) => (j === k ? { ...x, ...patch } : x)) })}
+                  onRemove={() => setN(i, { conditions: n.conditions.filter((_, j) => j !== k) })}
+                />
+              ))}
+              <AddCondition onAdd={(c) => setN(i, { conditions: [...n.conditions, c] })} />
+              {n.conditions.length === 0 ? <p className="help warn-text">No conditions yet: add one, or make it by hand only.</p> : null}
+            </>
+          )}
+        </div>
+      ))}
+      <button type="button" className="add-tile" onClick={() => onChange([...list, { id: NEW_CONDITION + Date.now().toString(36), name: "", description: "", conditions: [emptyCondition()], by_hand: false }])}>
+        <Icon path={mdiPlus} /> Condition
       </button>
     </div>
   );

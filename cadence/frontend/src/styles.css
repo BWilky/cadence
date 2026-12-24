@@ -1942,6 +1942,10 @@ label.row.toggle-row {
 .occ-dot.clash {
   background: var(--warn);
 }
+.occ-dot.hand {
+  /* a condition switched by hand for the day: a ring in the "own chapters" grey, so no new colour */
+  box-shadow: inset 0 0 0 1px rgba(var(--rgb-text), 0.55);
+}
 .big-title {
   font-size: 28px;
   font-weight: 600;

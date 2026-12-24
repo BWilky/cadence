@@ -1,10 +1,10 @@
 import { mdiArrowDown, mdiArrowUp, mdiClose, mdiMusicNote, mdiPencilOutline, mdiPlus, mdiSpeakerMultiple } from "@mdi/js";
 import { useEffect, useState } from "react";
 import { api } from "../api";
-import type { ChapterDef, ChapterMusic, MusicAction, MusicChoice, MusicKind, RuleCondition, RuleConditionKind, Settings } from "../types";
+import type { ChapterDef, ChapterMusic, MusicAction, MusicChoice, MusicKind, NamedCondition, RuleCondition, Settings } from "../types";
 import { PLAY_KINDS } from "../types";
 import { MUSIC_KINDS, MusicRow, musicSummary } from "./MusicRow";
-import { ConditionRow, KIND_LABEL, describeCondition, emptyCondition } from "./RuleEditor";
+import { AddCondition, ConditionRow, describeCondition, emptyCondition, useNamedConditions } from "./RuleEditor";
 import { Btn, Confirm, Dialog, Field, Icon, IconBtn, Toggle, loadEntities, toast } from "./ui";
 
 const SETUP_KINDS: MusicKind[] = MUSIC_KINDS.map((k) => k.k).filter((k) => !PLAY_KINDS.includes(k));
@@ -46,9 +46,9 @@ export function setupLine(setup: MusicAction[]): string {
   return [...groups.values()].map((g) => `${g.n} zone${g.n === 1 ? "" : "s"}: ${g.text(g.lo === g.hi ? `${g.lo}%` : `${g.lo}–${g.hi}%`)}`).join(" · ");
 }
 
-/** The conditions of a music choice in a few words. */
-export function whenLine(when: RuleCondition[]): string {
-  return when.length ? when.map(describeCondition).join(" and ") : "always (no conditions yet)";
+/** The conditions of a music choice in a few words; `named` is the site's list of named conditions, for their names. */
+export function whenLine(when: RuleCondition[], named?: NamedCondition[] | null): string {
+  return when.length ? when.map((c) => describeCondition(c, named)).join(" and ") : "always (no conditions yet)";
 }
 
 let calendarsCache: string[] | null = null;
@@ -73,6 +73,7 @@ type Editing = { what: "own" } | { what: "choice"; id: string } | null;
 /** A chapter's music, as a short decision list. Everything is edited in a pop-up, so the chapter stays short. */
 export function MusicSection({ chapter: c, onChange }: { chapter: ChapterDef; onChange: (p: Partial<ChapterDef>) => void }) {
   const [editing, setEditing] = useState<Editing>(null);
+  const named = useNamedConditions();
   const music = c.music ?? null;
   const set = (m: ChapterMusic) => onChange({ music: isEmpty(m) ? null : m });
   const setChoice = (id: string, patch: Partial<MusicChoice>) => music && set({ ...music, choices: music.choices.map((x) => (x.id === id ? { ...x, ...patch } : x)) });
@@ -108,7 +109,7 @@ export function MusicSection({ chapter: c, onChange }: { chapter: ChapterDef; on
               <div className="decide-main">
                 <div className="decide-when">
                   {ch.name.trim() ? <b>{ch.name} </b> : null}
-                  <span className={ch.when.length ? "" : "warn-text"}>{whenLine(ch.when)}</span>
+                  <span className={ch.when.length ? "" : "warn-text"}>{whenLine(ch.when, named)}</span>
                 </div>
                 <div className="decide-what">
                   <Icon path={mdiMusicNote} size="xs" />
@@ -245,6 +246,7 @@ function MusicHalves({ value, onChange }: { value: { plays: MusicAction[]; setup
 
 function ChoiceForm({ choice: ch, chapter, onChange }: { choice: MusicChoice; chapter: ChapterMusic; onChange: (p: Partial<MusicChoice>) => void }) {
   const calendars = useCalendars();
+  const named = useNamedConditions();
   const setCond = (i: number, patch: Partial<RuleCondition>) => onChange({ when: ch.when.map((x, j) => (j === i ? { ...x, ...patch } : x)) });
   return (
     <div className="flex flex-col gap-4">
@@ -257,15 +259,9 @@ function ChoiceForm({ choice: ch, chapter, onChange }: { choice: MusicChoice; ch
           <span className="t">When every one of these holds</span>
         </div>
         {ch.when.map((cond, i) => (
-          <ConditionRow key={i} c={cond} calendars={calendars} onChange={(p) => setCond(i, p)} onRemove={() => onChange({ when: ch.when.filter((_, j) => j !== i) })} />
+          <ConditionRow key={i} c={cond} calendars={calendars} named={named} onChange={(p) => setCond(i, p)} onRemove={() => onChange({ when: ch.when.filter((_, j) => j !== i) })} />
         ))}
-        <div className="chips">
-          {(Object.keys(KIND_LABEL) as RuleConditionKind[]).map((k) => (
-            <Btn key={k} sm icon={mdiPlus} onClick={() => onChange({ when: [...ch.when, emptyCondition(k)] })}>
-              {KIND_LABEL[k]}
-            </Btn>
-          ))}
-        </div>
+        <AddCondition named={named} onAdd={(c) => onChange({ when: [...ch.when, c] })} />
         {ch.when.length === 0 ? (
           <p className="help" style={{ color: "var(--warn)" }}>
             No conditions: this is used every day, and nothing below it is reached.

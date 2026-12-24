@@ -1,7 +1,7 @@
 import { mdiArrowDown, mdiArrowUp, mdiCalendarRange, mdiClose, mdiEyeOutline, mdiFilterOutline, mdiPlus, mdiTrashCanOutline, mdiTuneVariant } from "@mdi/js";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { addDays, api, todayISO } from "../api";
-import type { RuleCondition, RuleConditionKind, Template, TemplateRule } from "../types";
+import type { NamedCondition, RuleCondition, RuleConditionKind, Settings, Template, TemplateRule } from "../types";
 import { SensorRef } from "./SensorRef";
 import { useUnsavedGuard } from "./unsaved";
 import { Btn, Chip, Confirm, EntityPicker, Field, IconBtn, NumberInput, Section, Segmented, Toggle, toast } from "./ui";
@@ -23,10 +23,49 @@ export function emptyRule(id: string, name: string, templateId: string | null): 
   return { id, name, enabled: true, template_id: templateId, conditions: [emptyCondition()], valid_from: null, valid_until: null, set_occupied: null, auto: "default", note: "" };
 }
 
-/** Short label for a condition, used in lists and tooltips. */
-export function describeCondition(c: RuleCondition): string {
+let namedCache: { at: number; list: NamedCondition[] } | null = null;
+const namedListeners = new Set<(list: NamedCondition[]) => void>();
+
+/** Hand the site's named conditions, as a settings fetch or save returned them, to every open picker. */
+export function invalidateNamedConditions(list: NamedCondition[]): void {
+  namedCache = { at: Date.now(), list };
+  namedListeners.forEach((l) => l(list));
+}
+
+/** The site's named conditions (Settings → System), for the pickers of a rule, a look and a music choice: cached for a
+ * minute, and refreshed by a save of the settings. null while they are not known, so that nothing reads as missing then. */
+export function useNamedConditions(): NamedCondition[] | null {
+  const [list, setList] = useState<NamedCondition[] | null>(namedCache?.list ?? null);
+  useEffect(() => {
+    namedListeners.add(setList);
+    if (!namedCache || Date.now() - namedCache.at > 60_000) {
+      api
+        .get<Settings>("api/settings")
+        .then((s) => invalidateNamedConditions(s.named_conditions ?? []))
+        .catch(() => undefined);
+    }
+    return () => {
+      namedListeners.delete(setList);
+    };
+  }, []);
+  return list;
+}
+
+/** Whether a condition reads a sensor, itself or through the named condition it uses: it can then be told only on the day. */
+export function readsSensor(c: RuleCondition, named: NamedCondition[] | null): boolean {
+  if (c.kind === "named") return !!named?.find((n) => n.id === c.condition_id)?.conditions.some((x) => x.kind === "entity" || x.kind === "numeric");
+  return c.kind === "entity" || c.kind === "numeric";
+}
+
+/** Short label for a condition, used in lists and tooltips. A named condition reads as its name; `named` is the site's
+ * list, and without it (not loaded) a named one reads as "a condition". */
+export function describeCondition(c: RuleCondition, named?: NamedCondition[] | null): string {
   const neg = c.negate ? "not " : "";
   switch (c.kind) {
+    case "named": {
+      const found = named?.find((n) => n.id === c.condition_id);
+      return neg + (found ? found.name : named ? "a condition that was removed" : "a condition");
+    }
     case "calendar": {
       const terms = c.terms.filter((t) => t.trim()).join(", ");
       return neg + (terms ? `${c.field} ${c.match} ${terms}` : "any calendar event");
@@ -59,7 +98,8 @@ export function RuleEditor(props: {
   const [preview, setPreview] = useState<{ matches: { date: string; why: string; day_of: boolean }[]; live: boolean } | null>(null);
   const dirty = JSON.stringify(r) !== JSON.stringify(props.rule);
   const guard = useUnsavedGuard(dirty, props.rule.name);
-  const live = r.conditions.some((c) => c.kind === "entity" || c.kind === "numeric");
+  const named = useNamedConditions();
+  const live = r.conditions.some((c) => readsSensor(c, named));
 
   const save = async () => {
     setSaving(true);
@@ -129,15 +169,9 @@ export function RuleEditor(props: {
         intro="Calendar and date conditions are known in advance, so the planner shows these days ahead of time. Sensor conditions are checked on the day itself, every few seconds until the cut-off under the rules table on Templates, and the first rule to match takes the day."
       >
         {r.conditions.map((c, i) => (
-          <ConditionRow key={i} c={c} calendars={props.calendars} onChange={(patch) => setCond(i, patch)} onRemove={() => setR({ ...r, conditions: r.conditions.filter((_, j) => j !== i) })} />
+          <ConditionRow key={i} c={c} calendars={props.calendars} named={named} onChange={(patch) => setCond(i, patch)} onRemove={() => setR({ ...r, conditions: r.conditions.filter((_, j) => j !== i) })} />
         ))}
-        <div className="chips">
-          {(Object.keys(KIND_LABEL) as RuleConditionKind[]).map((k) => (
-            <Btn key={k} sm icon={mdiPlus} onClick={() => setR({ ...r, conditions: [...r.conditions, emptyCondition(k)] })}>
-              {KIND_LABEL[k]}
-            </Btn>
-          ))}
-        </div>
+        <AddCondition named={named} onAdd={(c) => setR({ ...r, conditions: [...r.conditions, c] })} />
         {r.conditions.length === 0 ? (
           <p className="help" style={{ color: "var(--warn)" }}>
             No conditions: this rule takes every day in its validity window.
@@ -228,16 +262,68 @@ export function RuleEditor(props: {
   );
 }
 
-export function ConditionRow({ c, calendars, onChange, onRemove }: { c: RuleCondition; calendars: string[]; onChange: (p: Partial<RuleCondition>) => void; onRemove: () => void }) {
+/** A named condition, as a condition of a rule, a look or a music choice: it holds where the named one does (`negate`: where it does not). */
+export function namedCondition(id: string, negate = false): RuleCondition {
+  return { ...emptyCondition(), kind: "named", condition_id: id, negate };
+}
+
+const KINDS = Object.keys(KIND_LABEL) as RuleConditionKind[];
+const NAMED = "named:"; // a choice in the kind list that picks one of the site's named conditions
+
+/** The buttons that add a condition: the site's named conditions first, then each kind. `named` is left out where a named
+ * condition may not be used (inside a named condition itself). */
+export function AddCondition({ named, onAdd }: { named?: NamedCondition[] | null; onAdd: (c: RuleCondition) => void }) {
+  return (
+    <div className="chips">
+      {(named ?? []).map((n) => (
+        <Btn key={NAMED + n.id} sm icon={mdiPlus} title={n.description || undefined} onClick={() => onAdd(namedCondition(n.id))}>
+          {n.name}
+        </Btn>
+      ))}
+      {KINDS.map((k) => (
+        <Btn key={k} sm icon={mdiPlus} onClick={() => onAdd(emptyCondition(k))}>
+          {KIND_LABEL[k]}
+        </Btn>
+      ))}
+    </div>
+  );
+}
+
+/** One condition of a rule, a music choice or a named condition. With `named` (the site's list, null while loading) the kind
+ * list offers the named conditions first; without it (inside a named condition) only the kinds, as before there were any. */
+export function ConditionRow({ c, calendars, named, onChange, onRemove }: { c: RuleCondition; calendars: string[]; named?: NamedCondition[] | null; onChange: (p: Partial<RuleCondition>) => void; onRemove: () => void }) {
+  const isNamed = c.kind === "named";
+  const found = isNamed ? named?.find((n) => n.id === c.condition_id) : undefined;
+  const missing = isNamed && !found && named !== null; // not in the list once it is loaded (or where none may be used)
+  const offerNamed = !!named?.length || isNamed;
+  const kindOptions = KINDS.map((k) => (
+    <option key={k} value={k}>
+      {KIND_LABEL[k]}
+    </option>
+  ));
+  const pick = (v: string) => {
+    if (v.startsWith(NAMED)) return onChange({ ...namedCondition(v.slice(NAMED.length)), negate: c.negate });
+    onChange({ ...emptyCondition(v as RuleConditionKind), negate: c.negate, ...(c.condition_id != null ? { condition_id: null } : {}) });
+  };
   return (
     <div className="sub">
       <div className="flex flex-wrap items-center gap-2">
-        <select className="select sm w-48" value={c.kind} onChange={(e) => onChange({ ...emptyCondition(e.target.value as RuleConditionKind), negate: c.negate })}>
-          {(Object.keys(KIND_LABEL) as RuleConditionKind[]).map((k) => (
-            <option key={k} value={k}>
-              {KIND_LABEL[k]}
-            </option>
-          ))}
+        <select className="select sm w-48" value={isNamed ? NAMED + (c.condition_id ?? "") : c.kind} onChange={(e) => pick(e.target.value)}>
+          {offerNamed ? (
+            <>
+              <optgroup label="Conditions">
+                {isNamed && !found ? <option value={NAMED + (c.condition_id ?? "")}>{missing ? "(missing condition)" : "…"}</option> : null}
+                {(named ?? []).map((n) => (
+                  <option key={n.id} value={NAMED + n.id}>
+                    {n.name}
+                  </option>
+                ))}
+              </optgroup>
+              <optgroup label="Other kinds">{kindOptions}</optgroup>
+            </>
+          ) : (
+            kindOptions
+          )}
         </select>
         <Segmented
           sm
@@ -255,7 +341,13 @@ export function ConditionRow({ c, calendars, onChange, onRemove }: { c: RuleCond
           </Confirm>
         </span>
       </div>
-      {c.kind === "calendar" ? (
+      {isNamed ? (
+        missing ? (
+          <p className="help warn-text">This condition no longer exists. Pick another, or remove this one.</p>
+        ) : found?.description ? (
+          <p className="help">{found.description}</p>
+        ) : null
+      ) : c.kind === "calendar" ? (
         <div className="grid gap-2 md:grid-cols-[auto_auto_1fr_auto]">
           <Field label="Where">
             <select className="select sm" value={c.field} onChange={(e) => onChange({ field: e.target.value as RuleCondition["field"] })}>

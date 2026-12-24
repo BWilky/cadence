@@ -21,7 +21,7 @@ const differ = (a: unknown, b: unknown) => JSON.stringify(a) !== JSON.stringify(
 
 // A new `Settings` key must be added here, or its tab shows no dot. Typed so that a key left out fails `npm run typecheck`:
 // it must cover every `Settings` key but the ones the page does not show.
-type NotShown = "rules" | "named_conditions" | "default_template_id" | "rule_scan_until" | "site_name" | "schema_version" | "hold_mode" | "hold_timeout_minutes";
+type NotShown = "rules" | "default_template_id" | "rule_scan_until" | "site_name" | "schema_version" | "hold_mode" | "hold_timeout_minutes";
 const TAB_OF: Record<Exclude<keyof Settings, NotShown>, SettingsTab> = {
   dry_run: "general",
   lutron_fade: "general",
@@ -37,6 +37,7 @@ const TAB_OF: Record<Exclude<keyof Settings, NotShown>, SettingsTab> = {
   asleep_entity: "sensors",
   spotify_entity: "system",
   calendars: "system",
+  named_conditions: "system",
 };
 
 /** The fields inside each page's Fine tuning fold. Settings' JSX shows exactly these in the fold; keep the two in step. */

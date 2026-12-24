@@ -1,8 +1,9 @@
 import { mdiArrowDown, mdiArrowUp, mdiClose, mdiLightbulbOnOutline, mdiMotionSensor, mdiMusicNote, mdiPlus, mdiSitemapOutline, mdiSpeakerMultiple, mdiPencil, mdiSwapHorizontal, mdiTimerSandComplete, mdiTune, mdiWeatherPartlyCloudy } from "@mdi/js";
 import { useState } from "react";
 import { slug } from "../api";
-import type { CadenceScene, ChapterDef, ChapterPace, HandChangeMode, SkyLevel, Variant, VariantCondition } from "../types";
+import type { CadenceScene, ChapterDef, ChapterPace, HandChangeMode, NamedCondition, RuleCondition, SkyLevel, Variant, VariantCondition } from "../types";
 import { MusicSection, playsLine, setupLine, whenLine } from "./ChapterMusic";
+import { describeCondition, namedCondition, useNamedConditions } from "./RuleEditor";
 import { levelName, useSkyConfig, useSkyLevels } from "./SensorRef";
 import { SkyLevelsDialog } from "./SkyLevels";
 import { Btn, Chip, ColorPicker, Confirm, Dialog, DropMenu, EntityPicker, Field, Fold, Icon, IconBtn, NumberInput, Toggle } from "./ui";
@@ -15,7 +16,9 @@ const HAND_HELP: Record<HandChangeMode, string> = {
   put_back: "After a wall control changes these lights, Cadence puts them back about ten seconds later. A change made from a tablet or Home Assistant is left alone and holds.",
 };
 
-const isDefault = (v: Variant): boolean => Object.values(v.when ?? {}).every((x) => x == null);
+/** Whether a look's `when` sets nothing: every field empty, and no condition in its list (the server sends `conditions: []`). */
+const noCondition = (when: VariantCondition | undefined): boolean => Object.entries(when ?? {}).every(([k, x]) => (k === "conditions" ? !(x as RuleCondition[] | null)?.length : x == null));
+const isDefault = (v: Variant): boolean => noCondition(v.when);
 
 /** The looks in the order they are checked: those with conditions as they are listed, then the default (the last
  * look with no condition, as the engine has it). */
@@ -208,8 +211,8 @@ function SceneChips({ variant: v, scenes, onChange }: { variant: Variant; scenes
 }
 
 /** A look's conditions in a few words. */
-function describeWhen(when: VariantCondition, levels: SkyLevel[] | null): string {
-  const parts: string[] = [];
+function describeWhen(when: VariantCondition, levels: SkyLevel[] | null, named: NamedCondition[] | null): string {
+  const parts: string[] = (when.conditions ?? []).map((c) => describeCondition(c, named));
   if (when.sky?.length) parts.push("sky is " + when.sky.map((k) => levels?.find((lv) => lv.key === k)?.name || k).join(" or "));
   if (when.light != null) parts.push(when.light === "dark" ? "dark outside" : "light outside");
   if (when.motion != null) parts.push(when.motion ? "motion" : "quiet");
@@ -221,6 +224,7 @@ function describeWhen(when: VariantCondition, levels: SkyLevel[] | null): string
 /** The chapter as a flow: its fade, how its music is chosen, how its look is chosen. Read only. (How it starts belongs to each template that uses it.) */
 function ChapterFlow({ open, onClose, chapter: c, scenes, looks }: { open: boolean; onClose: () => void; chapter: ChapterDef; scenes: CadenceScene[]; looks: Variant[] }) {
   const levels = useSkyLevels();
+  const named = useNamedConditions();
   if (!open) return null;
   const names = (v: Variant) => v.scene_ids.map((id) => scenes.find((x) => x.id === id)?.name ?? id).join(" + ") || "nothing";
   const music = c.music ?? null;
@@ -245,7 +249,7 @@ function ChapterFlow({ open, onClose, chapter: c, scenes, looks }: { open: boole
             <>
               {music.choices.map((ch) => (
                 <div key={ch.id} className="flow-step">
-                  <div className="flow-q">{whenLine(ch.when)}?</div>
+                  <div className="flow-q">{whenLine(ch.when, named)}?</div>
                   <div className="flow-a">
                     {ch.name.trim() ? <b>{ch.name}</b> : null}
                     <span>
@@ -288,7 +292,7 @@ function ChapterFlow({ open, onClose, chapter: c, scenes, looks }: { open: boole
           </div>
           {conditional.map((v) => (
             <div key={v.key} className="flow-step">
-              <div className="flow-q">{describeWhen(v.when, levels)}?</div>
+              <div className="flow-q">{describeWhen(v.when, levels, named)}?</div>
               <div className="flow-a">
                 <b>{v.label}</b>
                 <span>{names(v)}</span>
@@ -382,11 +386,25 @@ const sel = (v: string | boolean | null | undefined) => (v == null ? "" : String
 /** A variant's conditions: only the ones that are set, and a menu to add another. Setting one back to "any" takes it away. */
 function Conditions({ when, onChange }: { when: VariantCondition; onChange: (w: VariantCondition) => void }) {
   const levels = useSkyLevels();
+  const named = useNamedConditions();
+  const listed = when.conditions ?? [];
+  const setListed = (list: RuleCondition[]) => onChange({ ...when, conditions: list });
   // The light levels pop-up, and whether a level made in it should become this look's condition.
   const [editLevels, setEditLevels] = useState<"use" | "edit" | null>(null);
   const set = (patch: Partial<VariantCondition>) => onChange({ ...when, ...patch });
   const flag = (v: string) => (v === "" ? null : v === "true");
   const more: DropItem[] = [];
+  // The site's named conditions come first, each to hold or not to hold; one already in the list is not offered again.
+  for (const n of named ?? []) {
+    if (listed.some((c) => c.kind === "named" && c.condition_id === n.id)) continue;
+    more.push({
+      group: n.name,
+      chips: [
+        { label: "holds", onClick: () => setListed([...listed, namedCondition(n.id)]) },
+        { label: "does not hold", onClick: () => setListed([...listed, namedCondition(n.id, true)]) },
+      ],
+    });
+  }
   if (!when.sky?.length) {
     // A named level says more than "light" or "dark" does, so it takes that condition's place.
     more.push({ group: "Sky", chips: (levels ?? []).map((lv) => ({ label: levelName(lv), onClick: () => set({ sky: [lv.key], light: null }) })) });
@@ -424,10 +442,30 @@ function Conditions({ when, onChange }: { when: VariantCondition; onChange: (w: 
         { label: "awake", onClick: () => set({ asleep: false }) },
       ],
     });
-  const none = Object.values(when).every((x) => x == null);
+  const none = noCondition(when);
   return (
     <div className="inline-text">
       {none ? <span className="warn-text">No condition yet: this look is never chosen</span> : null}
+      {listed.map((c, i) => {
+        const drop = () => setListed(listed.filter((_, j) => j !== i));
+        const found = c.kind === "named" ? named?.find((n) => n.id === c.condition_id) : undefined;
+        if (found)
+          return (
+            <select key={i} className="select sm" aria-label={found.name} title={found.description || undefined} value={c.negate ? "not" : "holds"} onChange={(e) => (e.target.value ? setListed(listed.map((x, j) => (j === i ? { ...x, negate: e.target.value === "not" } : x))) : drop())}>
+              <option value="">{found.name} or not</option>
+              <option value="holds">{found.name}</option>
+              <option value="not">not {found.name}</option>
+            </select>
+          );
+        // A named condition the list no longer has (once the list is known), or a kind this editor does not offer.
+        const gone = c.kind === "named" && named != null;
+        return (
+          <Chip key={i} active={gone} tone="warn" title={gone ? "This condition no longer exists; press to remove it" : "Press to remove this condition"} onClick={drop}>
+            {gone ? "(missing condition)" : describeCondition(c, named)}
+            <Icon path={mdiClose} />
+          </Chip>
+        );
+      })}
       {when.sky?.length ? (
         <>
           <span>sky is</span>

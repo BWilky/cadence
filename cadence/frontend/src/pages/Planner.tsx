@@ -1,6 +1,6 @@
 import { mdiAccountGroupOutline, mdiCalendar, mdiCalendarMonthOutline, mdiChevronLeft, mdiChevronRight, mdiClose, mdiLoading, mdiPlus } from "@mdi/js";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { addDays, api, describeStart, fmtTime, hhmm, hhmmAt, minutesOfDay, navigate, planApi, todayISO, type useLive } from "../api";
+import { addDays, api, conditionsApi, describeStart, fmtTime, hhmm, hhmmAt, minutesOfDay, navigate, planApi, todayISO, type useLive } from "../api";
 import { byName, fmtFade, freshId, useOf, withPlaces } from "../chapterUse";
 import { ContextMenu, type MenuItem, type MenuState } from "../components/ContextMenu";
 import { DayColumn, firstOwnChapter, firstOwnStart, nightExtra, nightStopsAt } from "../components/DayColumn";
@@ -13,7 +13,7 @@ import { lightFrom, orSooner, waitingEndText, type TrackContext } from "../compo
 import { Btn, Chip, Confirm, Disclosure, doubleTapHandlers, DropMenu, Field, Fold, HourLabel, Icon, IconBtn, Loading, Page, Row, Section, Segmented, Toggle, toast } from "../components/ui";
 import { useUnsavedGuard } from "../components/unsaved";
 import type { DropItem } from "../components/ui";
-import type { Chapter, ChapterDef, DayPlan, DayView, ResolvedChapter, Settings, Template, TemplateOutlook } from "../types";
+import type { Chapter, ChapterDef, DayCondition, DayPlan, DayView, ResolvedChapter, Settings, Template, TemplateOutlook } from "../types";
 
 const HOUR_H_DEFAULT = 96; // px per hour: a quarter hour is a 24px row, one readable line
 const HOUR_H_MIN = 48;
@@ -529,13 +529,20 @@ function kindDot(d: DayView): string | null {
   return d.template_kind === "rule" ? "rule" : d.template_kind === "custom" ? "chosen" : null;
 }
 
+/** The day's named conditions that are switched by hand, in words ("Group in switched on by hand"); empty when none is. */
+function switchedByHand(d: DayView): string[] {
+  return (d.conditions ?? []).filter((c) => c.by_hand != null).map((c) => `${c.name} switched ${c.by_hand ? "on" : "off"} by hand`);
+}
+
 function OccDots({ d }: { d: DayView }) {
   const dot = kindDot(d);
+  const hand = switchedByHand(d);
   return (
-    <span className="flex items-center gap-0.5" title={`${d.template_reason}${d.detached ? " · own chapters" : ""}`}>
+    <span className="flex items-center gap-0.5" title={`${d.template_reason}${d.detached ? " · own chapters" : ""}${hand.length ? " · " + hand.join(", ") : ""}`}>
       {dot ? <span className={"occ-dot " + dot + (d.predicted ? " opacity-50" : "")} /> : null}
       {d.detached ? <span className="occ-dot own" /> : null}
       {d.conflicts.length ? <span className="occ-dot clash" /> : null}
+      {hand.length ? <span className="occ-dot hand" /> : null}
     </span>
   );
 }
@@ -585,6 +592,7 @@ function MonthPopover(props: { month: string; today: string; cache: Record<strin
                 {occ ? <span className={"occ-dot " + occ} /> : null}
                 {d?.detached ? <span className="occ-dot own" /> : null}
                 {d?.conflicts.length ? <span className="occ-dot clash" /> : null}
+                {d && switchedByHand(d).length ? <span className="occ-dot hand" /> : null}
               </span>
             </button>
           );
@@ -763,6 +771,26 @@ function DayPane(props: { view: DayView; templates: Template[]; defaultId: strin
   // While a pick is on its way nothing else here may change the day, so the two cannot cross (Save day included).
   const locked = saving || busy !== null;
   const occ = (v: boolean | null) => run(() => api.post(`api/plans/${view.date}/occupied`, { occupied: v }), v === null ? "Automatic occupancy" : v ? "Marked occupied" : "Marked vacant");
+  // The site's named conditions as judged for this day, one per condition (none at all on a site that has none). Each can be
+  // switched on or off by hand for the date, for the whole site; the server judges the day again, and the day is fetched
+  // again. Today's decision is made again on the engine's next tick, so today is fetched once more a moment later.
+  const conds = view.conditions ?? [];
+  const today = props.statusDate ?? todayISO();
+  const pastDay = view.date < today;
+  const switchCondition = async (c: DayCondition, value: boolean | null) => {
+    if (locked || value === c.by_hand) return; // the choice already made: nothing to send
+    setSaving(true);
+    try {
+      await conditionsApi.switch(c.id, view.date, value);
+      toast(`${c.name}: ${value === null ? "back to its own rules" : `switched ${value ? "on" : "off"} by hand`} for ${fmtDay(view.date)}`);
+    } catch (e) {
+      toast((e as Error).message, true);
+    } finally {
+      await props.onSaved().catch(() => undefined);
+      setSaving(false);
+      if (view.date === today) window.setTimeout(() => void props.onSaved().catch(() => undefined), 3000);
+    }
+  };
 
   const vk = (cid: string) => plan.chapter_overrides.find((o) => o.chapter_id === cid)?.variant_key ?? null;
   const resolved = (cid: string) => view.chapters.find((c) => c.chapter_id === cid);
@@ -832,6 +860,7 @@ function DayPane(props: { view: DayView; templates: Template[]; defaultId: strin
               </p>
             ) : null}
             {view.pending_rules.length && !own && view.template_kind !== "custom" && view.template_kind !== "rule" ? <p className="help">May still become: {view.pending_rules.map((r) => `${r.rule_name}${r.template_name ? ` (${r.template_name})` : ""}`).join(", ")} — sensor rules are checked on the day.</p> : null}
+            {conds.length && view.open_until ? <p className="help">May still change until {view.open_until}.</p> : null}
             {!own && view.plan?.decision && !view.plan.template_id ? (
               <div className="flex items-center justify-between gap-2">
                 <span className="help">
@@ -843,6 +872,37 @@ function DayPane(props: { view: DayView; templates: Template[]; defaultId: strin
               </div>
             ) : null}
           </Section>
+
+          {conds.length ? (
+            <Section title="Conditions">
+              {conds.map((c, i) => (
+                <div key={c.id} className="flex flex-col gap-2">
+                  {i ? <div className="divider" /> : null}
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-sm font-semibold">{c.name}</span>
+                    <Chip sm tone={c.answer === "holds" ? "on" : c.answer === "cannot tell" ? "attn" : undefined} title={c.why || undefined}>
+                      {c.answer}
+                    </Chip>
+                    {c.why ? <span className="help">{c.why}</span> : null}
+                  </div>
+                  {pastDay ? null : (
+                    <Segmented
+                      sm
+                      className="wrap"
+                      disabled={locked}
+                      value={c.by_hand === true ? "on" : c.by_hand === false ? "off" : "rules"}
+                      onChange={(v) => void switchCondition(c, v === "on" ? true : v === "off" ? false : null)}
+                      options={[
+                        { value: "on", label: "On for this day" },
+                        { value: "off", label: "Off for this day" },
+                        { value: "rules", label: "From its own rules" },
+                      ]}
+                    />
+                  )}
+                </div>
+              ))}
+            </Section>
+          ) : null}
 
           {/* occupancy & calendar */}
           <Section>

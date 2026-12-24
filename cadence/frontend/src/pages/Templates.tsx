@@ -363,7 +363,7 @@ export function Templates({ path }: { path: string }) {
                 );
               },
             },
-            { key: "when", head: "When", cell: (r) => (r.conditions.length ? r.conditions.map(describeCondition).join(" & ") : "every day") },
+            { key: "when", head: "When", cell: (r) => (r.conditions.length ? r.conditions.map((c) => describeCondition(c, settings.named_conditions ?? [])).join(" & ") : "every day") },
           ]}
         />
         <Field label="Rules may take today until" help="After this time today's template is settled. Calendar and date rules are decided at the first check of the day; sensor rules can take over until this cut-off.">
