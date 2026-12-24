@@ -1100,7 +1100,7 @@ room. For a lamp in such a group:
   after a connection in which a lamp coming back is never counted as changed do not apply to these
   lamps.
 - In a dry run no lamp is left alone for the night: a change counts as by hand until the next look,
-  as for any lamp.
+  as for any lamp. Activity then says where Cadence would have the lamp, as nothing was sent.
 - On a day that runs only when occupied, a marked lamp that is on does not stop the building counting
   as dark, and the off scene and the fade-off leave it as it is.
 - Cadence keeps the marks, and the night, through a restart. Activity says it once for each lamp:

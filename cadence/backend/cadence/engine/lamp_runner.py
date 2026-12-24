@@ -1152,8 +1152,9 @@ class LampRunner:
 
     def _say_by_hand(self, entity_id: str, sent: tuple[str, dict] | None, live: LampLevel, *, left: bool = False) -> None:
         """A lamp's report made it count as changed by hand: say so, with what Cadence sent it (None: nothing known) and
-        what it reports, and how long it is left (`left`: until the night ends). A switch reports on or off. (Lamps a
-        Test, a Try, a preview or an activated scene set are not said here: that was someone's own doing.)"""
+        what it reports, and how long it is left (`left`: until the night ends). A switch reports on or off. In a dry run
+        nothing was sent, and the line says where Cadence would have it. (Lamps a Test, a Try, a preview or an activated
+        scene set are not said here: that was someone's own doing.)"""
         domain = domain_of(entity_id)
         reported = ("on" if live.brightness > 0 else "off") if domain == "switch" else _live_said(live)
         if sent is None:
@@ -1161,7 +1162,8 @@ class LampRunner:
             detail = {"entity_id": entity_id, "sent": None, "reported": live.model_dump()}
         else:
             service, data = sent
-            said = f"{entity_id} was changed by hand (Cadence sent {_command_said(sent)}, it reports {reported})"
+            did = "would have it" if self.is_dry_run() else "sent"
+            said = f"{entity_id} was changed by hand (Cadence {did} {_command_said(sent)}, it reports {reported})"
             detail = {"entity_id": entity_id, "sent": {"service": f"{domain}.{service}", "data": data}, "reported": live.model_dump()}
         until = "left alone until the night ends" if left else "left as it is until the next look"
         self._log("info", f"{said}: {until}", detail)

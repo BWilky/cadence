@@ -195,7 +195,7 @@ async def test_a_door_light_changed_in_a_dry_run_is_by_hand_until_the_next_look(
     old, new = fake_ha.set("light.d1", "on", **fake_ha.lamps["light.d1"], brightness=128)
     assert r.on_state("light.d1", old, new) == "by_hand"
     assert r.by_hand == {"light.d1"} and r.left == {}
-    assert _said(r, "light.d1") == ["light.d1 was changed by hand (Cadence sent 100%, it reports 50%): left as it is until the next look"]
+    assert _said(r, "light.d1") == ["light.d1 was changed by hand (Cadence would have it 100%, it reports 50%): left as it is until the next look"]
     await fake_ha.fire("switch.d2", "unavailable")
     await fake_ha.fire("switch.d2", "on", friendly_name="switch.d2")  # back: as any lamp, its level (only said, dry)
     assert "switch.d2" not in r.left and "switch.d2" not in r.by_hand
@@ -1793,6 +1793,22 @@ async def test_an_ordinary_lamp_after_a_try_is_as_before(fake_ha):
     r.apply(ON, night=N)
     await r.settle()
     assert fake_ha.state("light.p") == "on" and not r.by_hand
+
+
+async def test_in_a_dry_run_nothing_is_said_to_have_been_sent(fake_ha):
+    """The line says where Cadence would have the lamp; live again, what it sent."""
+    r = _runner(fake_ha)
+    r.dry = True
+    r.apply(OFF, night=N)
+    await r.settle()
+    fake_ha.set("switch.d2", "off")
+    await fake_ha.fire("switch.d2", "on")
+    assert _said(r, "switch.d2") == ["switch.d2 was changed by hand (Cadence would have it off, it reports on): left as it is until the next look"]
+    r.dry = False
+    r.apply(OFF, night=N)
+    await r.settle()
+    await fake_ha.fire("light.d1", "on", **fake_ha.lamps["light.d1"], brightness=128)
+    assert _said(r, "light.d1") == ["light.d1 was changed by hand (Cadence sent off, it reports 50%): left alone until the night ends"]
 
 
 async def test_a_switch_door_light_is_said_on_or_off(fake_ha):

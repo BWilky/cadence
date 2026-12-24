@@ -2618,6 +2618,13 @@ Most entries are one of a few mistakes. Check a new feature against each.
   `::test_every_other_hold_stays_when_a_dry_run_goes_off`, `::test_a_dry_run_ends_even_when_its_last_tick_fails`,
   `::test_settings_saved_while_a_dry_run_ends_are_kept`.
 
+### A line that says something was sent, in a dry run
+- **Scenario:** in a dry run somebody changes a lamp of the look at its own switch.
+- **Catch:** Activity said "Cadence sent off, it reports on". Nothing had been sent, and whoever was checking what the dry run
+  would do read that it had.
+- **Rule now:** in any dry run the line says "Cadence would have it off, it reports on".
+- **Guarded by:** `tests/test_lamps_left.py::test_in_a_dry_run_nothing_is_said_to_have_been_sent`.
+
 ### The coming days after a change made from another storyline's page
 - **Scenario:** a setting of the whole site (a named condition, say) is saved from another storyline's Settings, or an away
   period is added, removed or ended there.
@@ -3043,6 +3050,8 @@ in this repository. That is a debt. Go through these again when the router, the 
 - What a storyline began in dry run and has not finished goes on for real when the dry run goes off: a music volume fade still
   under way, music that waits for its delay. A lamp fade begun before the dry run was switched on goes on too, if it has not
   ended. The site's own switch has always done this. Nothing is sent at the moment of switching.
+- On a chapter that puts its lights back, a change at a wall control that is still being judged, or still waits to be put back
+  (a minute at most), when a storyline's dry run goes off is put back for real. No test guards it.
 - A Lutron fade already handed to Home Assistant runs to its end when its storyline is removed, and the keypad button may not
   light: stopping it would mean sending.
 - The entities of a removed storyline stay in Home Assistant until it restarts when Home Assistant cannot be reached at the

@@ -48,8 +48,10 @@
   was added with ("Car park" is `car_park`) and never changes. The `cadence_command` event takes a
   `storyline` field with that id; without it a command is for the first storyline, as before. The
   dashboard cards still show the first storyline only.
-- **A site with one storyline** sends, posts, says and answers what 0.26.0 did. Its settings gain one
-  key, empty, for the new outage line.
+- **A site with one storyline** sends, posts, says and answers what 0.26.0 did, but for one line of
+  Activity in a dry run: a lamp changed by hand reads "(Cadence would have it off, it reports on)", no
+  longer "(Cadence sent off, it reports on)", as nothing was sent. Its settings gain one key, empty,
+  for the new outage line.
 - **A site that already had a second storyline,** written in by hand, finds it in the list and runs
   as before: it is not in a dry run and does not send its look again after an outage. One difference:
   with no Away template it no longer warns during a period that Away is not set up for it. It simply
