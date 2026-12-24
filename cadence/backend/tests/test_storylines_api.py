@@ -77,8 +77,21 @@ def test_an_id_from_another_storyline_is_409(store, fake_ha, tmp_path):
     taken = c.get("/api/scenes").json()[0]
     body = {"id": taken["id"], "name": "Mine"}
     r = c.put(f"/api/scenes/{taken['id']}", json=body, params={"storyline": "exterior"})
-    assert r.status_code == 409 and "main" in r.json()["detail"]
+    assert r.status_code == 409 and "'Cadence'" in r.json()["detail"]
     assert store.get("scene", taken["id"])["name"] == taken["name"]
+
+
+def test_an_id_that_is_taken_names_its_storyline_as_people_do(store, fake_ha, tmp_path):
+    site, c = _site_client(store, fake_ha, tmp_path)
+    store.put("storyline", "exterior", {"id": "exterior", "name": "Outside"})
+    s = site.main.settings()
+    s.site_name = "Example Hall"
+    site.main.save_settings(s)
+    assert c.put("/api/scenes/x_night", json={"id": "x_night", "name": "Night"}, params=EXTERIOR).status_code == 200
+    r = c.put("/api/scenes/x_night", json={"id": "x_night", "name": "Mine"})
+    assert (r.status_code, r.json()["detail"]) == (409, "'x_night' already exists in storyline 'Outside'")
+    r = c.put("/api/scenes/all_off", json={"id": "all_off", "name": "Mine"}, params=EXTERIOR)
+    assert (r.status_code, r.json()["detail"]) == (409, "'all_off' already exists in storyline 'Example Hall'")
 
 
 def test_every_tagged_kind_answers_409_for_an_id_main_holds(store, fake_ha, tmp_path):
@@ -96,7 +109,7 @@ def test_every_tagged_kind_answers_409_for_an_id_main_holds(store, fake_ha, tmp_
     for kind, path, body in cases:
         before = store.get(kind, body["id"])
         r = c.put(f"/api/{path}/{body['id']}", json=body, params={"storyline": "exterior"})
-        assert r.status_code == 409 and "main" in r.json()["detail"], (kind, r.status_code, r.json())
+        assert r.status_code == 409 and "'Cadence'" in r.json()["detail"], (kind, r.status_code, r.json())
         assert store.get(kind, body["id"]) == before, kind
 
 

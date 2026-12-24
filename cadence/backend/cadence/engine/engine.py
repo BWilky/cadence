@@ -63,7 +63,17 @@ from ..models import (
     hand_mode,
 )
 from ..store import Store
-from ..storylines import BY_HAND_KEPT_DAYS, KIND_STORYLINE, MAIN, StorylineStore, SwitchedByHand, _owner, scoped, storyline_ids
+from ..storylines import (
+    BY_HAND_KEPT_DAYS,
+    KIND_STORYLINE,
+    MAIN,
+    StorylineStore,
+    SwitchedByHand,
+    _owner,
+    scoped,
+    storyline_ids,
+    storyline_title,
+)
 from . import hands
 from .actions import LAND_MARGIN_S, LUTRON_FADE, LUTRON_FADE_FINISHED, LUTRON_FADE_RELEASED, MIN_LUTRON_FADE_S, Executor
 from .ha_scenes import HASceneSync, was_activated
@@ -905,12 +915,6 @@ class Engine:
         doc = self.store.base.get(KIND_STORYLINE, self.storyline) or {}
         return doc.get("name") or self.storyline
 
-    def _storyline_title(self, sid: str) -> str:
-        """What a storyline is called, by its id, whichever storyline asks: the site's name for `main`."""
-        if sid == MAIN:
-            return Settings(**(self.store.base.get(KIND_SETTINGS, "main") or {})).site_name
-        return (self.store.base.get(KIND_STORYLINE, sid) or {}).get("name") or sid
-
     def scenes(self) -> dict[str, CadenceScene]:
         return {d["id"]: CadenceScene(**d) for d in self.store.list(KIND_SCENE)}
 
@@ -932,7 +936,7 @@ class Engine:
                 for lamp in g.entities:
                     if lamp in held:
                         name = doc.get("name") or key  # a group with no name: by its key
-                        raise ValueError(f"{lamp} is already in {name}" + ("" if mine else f" ({self._storyline_title(sid)})"))
+                        raise ValueError(f"{lamp} is already in {name}" + ("" if mine else f" ({storyline_title(self.store.base, sid)})"))
         keypad = {
             link.led_entity: scene.get("name") or scene.get("id")
             for sid in storyline_ids(self.store.base)
@@ -958,9 +962,10 @@ class Engine:
             return {}
         pressed: dict[str, list[dict]] = {}  # keypad scene entity -> the Cadence Scenes whose links press it
         for sid in storyline_ids(self.store.base):
+            title = storyline_title(self.store.base, sid)
             for scene in scoped(self.store.base, sid).list(KIND_SCENE):
                 for link in _readable_links(scene):
-                    who = {"scene": scene.get("name") or scene.get("id"), "storyline": self._storyline_title(sid), "own": sid == self.storyline}
+                    who = {"scene": scene.get("name") or scene.get("id"), "storyline": title, "own": sid == self.storyline}
                     if who not in pressed.setdefault(link.entity_id, []):
                         pressed[link.entity_id].append(who)
         out: dict[str, list[dict]] = {}

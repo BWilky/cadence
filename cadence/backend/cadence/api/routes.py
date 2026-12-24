@@ -629,7 +629,7 @@ class ConflictRoute(APIRoute):
             try:
                 return await handler(request)
             except StorylineConflict as exc:
-                raise HTTPException(409, f"'{exc.id}' already exists in storyline '{exc.owner}'") from exc
+                raise HTTPException(409, f"'{exc.id}' already exists in storyline '{exc.owner_name}'") from exc
 
         return guarded
 

@@ -16,7 +16,7 @@ from typing import Any
 from pydantic import ValidationError
 
 from .chapters import KIND_CHAPTER, has_refs, join, strip
-from .models import STORYLINE_FIELDS, ChapterDef, Storyline
+from .models import STORYLINE_FIELDS, ChapterDef, Settings, Storyline
 from .store import Store
 
 MAIN = "main"
@@ -29,13 +29,14 @@ _JOINED = {"template", "plan"}  # documents whose chapters may use shared chapte
 
 
 class StorylineConflict(Exception):
-    """An id is already held by another storyline's document."""
+    """An id is already held by another storyline's document: `owner`, called `owner_name`."""
 
-    def __init__(self, kind: str, id_: str, owner: str) -> None:
+    def __init__(self, kind: str, id_: str, owner: str, owner_name: str) -> None:
         super().__init__(f"{kind} {id_!r} belongs to storyline {owner!r}")
         self.kind = kind
         self.id = id_
         self.owner = owner
+        self.owner_name = owner_name
 
 
 def _owner(doc: dict) -> str:
@@ -130,7 +131,8 @@ class StorylineStore:
         if kind in _TAGGED:
             existing = self.base.get(kind, id_)
             if existing is not None and not self._mine(existing):
-                raise StorylineConflict(kind, id_, _owner(existing))
+                owner = _owner(existing)
+                raise StorylineConflict(kind, id_, owner, storyline_title(self.base, owner))
             if self.storyline != MAIN:
                 body = {**body, "storyline_id": self.storyline}
         self.base.put(self._kind(kind), id_, body)
@@ -224,6 +226,13 @@ class SwitchedByHand:
         for heard in list(self.heard):
             heard()
         return True
+
+
+def storyline_title(base: Store, sid: str) -> str:
+    """What a storyline is called, by its id: the site's name for ``main``, the id for one with no document."""
+    if sid == MAIN:
+        return (base.get("settings", "main") or {}).get("site_name", Settings().site_name)
+    return (base.get(KIND_STORYLINE, sid) or {}).get("name") or sid
 
 
 def scoped(store: Store | StorylineStore, storyline: str = MAIN) -> StorylineStore:

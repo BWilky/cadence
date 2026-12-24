@@ -228,7 +228,7 @@ def test_chapters_belong_to_a_storyline(store, fake_ha, tmp_path):
     assert r.status_code == 400 and r.json()["detail"] == "unknown chapter: c_ext"
 
     r = c.put("/api/chapters/c_ext", json=_def("c_ext", "Mine"))
-    assert r.status_code == 409 and "exterior" in r.json()["detail"]
+    assert r.status_code == 409 and "Exterior" in r.json()["detail"]
     assert store.get("chapter", "c_ext")["name"] == "Porch glow"
 
 
