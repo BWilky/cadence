@@ -14,7 +14,7 @@ import uuid
 from collections import deque
 from collections.abc import Callable, Iterable
 from dataclasses import asdict, dataclass, field, replace
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from functools import partial
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -115,6 +115,7 @@ MAX_MUSIC_ERROR = 200  # characters of a refused music action's error kept for t
 DAYS_AHEAD = 28  # the coming days on sensor.cadence_days, from tomorrow
 RETRY_UNREAD_S = 60  # a calendar not read, that a condition reads, is asked for again at most this often (per engine)
 DAYS_EVERY = timedelta(minutes=1)  # how often the coming days are worked out again when nothing has asked for it sooner
+ALIVE_EVERY = timedelta(minutes=1)  # how often the time Cadence was last there is written, for a storyline that judges outages by it
 # Why a named condition that reads a sensor cannot be told on a day other than today (the Planner's days).
 ON_THE_DAY = "it reads a sensor, so it can only be told on the day"
 ANSWERS = {True: "holds", False: "does not hold", None: "cannot tell"}  # a judging's answer, in the Planner's words
@@ -289,6 +290,7 @@ class Engine:
         wake: asyncio.Event | None = None,
         scene_sync: HASceneSync | None = None,
         switches: SwitchedByHand | None = None,
+        others: Callable[[], Iterable[Engine]] | None = None,
     ) -> None:
         # The engine sees only its own storyline's documents; main's view is the plain store, and main's messages are
         # sent as they always were.
@@ -368,6 +370,8 @@ class Engine:
         # The named conditions switched by hand, by date: the site's, shared by its engines as the lock is (a lone engine has
         # its own). Read from the store once, when first asked for; a change made through any engine is in it at once.
         self.switches = switches if switches is not None else SwitchedByHand(self.store.base, self._log)
+        # The site's other engines, asked for when Away, which is the site's, is added or sent to (a lone engine: none).
+        self.others: Callable[[], Iterable[Engine]] = others or (lambda: ())
         self.tz = ZoneInfo("UTC")
         self.sun: Sun | None = None
         # The light level, on the saved level list: the level restored below is saved by its key and read against it.
@@ -500,6 +504,13 @@ class Engine:
         # A person's Resume released a hold: the next tick connected to Home Assistant puts the chapter's look back at once
         # (`resume_hold`). In memory only: a restart before that tick loses it, and the lights stay as they are.
         self._resumed = False
+        # After an outage (`Settings.resend_after_minutes`): when the last tick that was connected to Home Assistant from
+        # beginning to end was over (UTC), kept only while the setting is on, and what the store has of it (at most a minute
+        # older). `_just_back`: connected again, after a start or a lost connection, and nothing has judged yet for how long
+        # it was away (`_back_after`).
+        self._alive: datetime | None = self._read_alive(store.get(KIND_RUNTIME, "alive"))
+        self._alive_saved = self._alive
+        self._just_back = False
         self.running: set[str] | None = None  # the storylines the site built an engine for; None: not built by a site
         self.last_command: dict | None = None  # result of the latest cadence_command, mirrored on sensor.cadence_status
         self.show_request: dict | None = None  # last "show the card" request, mirrored on sensor.cadence_status
@@ -528,6 +539,10 @@ class Engine:
         self._wake.set()
         self.exec.cancel_all_fades()
         self.lamps.shutdown()  # keeps a lamp fade's saved plan for the restart, whatever is saved on the way out
+        try:
+            self._keep_alive_time_at_stop()
+        except Exception:  # noqa: BLE001 — the store may be what failed: everything below still stops
+            log.warning("the time Cadence was last there could not be kept", exc_info=True)
         mirroring = list(self._mirror_tasks)  # a site's engines stop together: the shared chain ends with the first
         for task in mirroring:
             task.cancel()  # the reconcile at the next start-up catches up
@@ -577,6 +592,7 @@ class Engine:
         self._stop = self._removed = True
         self.store.close()
         self.emit = self.exec.emit = lambda message: None
+        self.others = lambda: ()
         while self._listening:
             self._listening.pop()()
         self._put_back = self._hand_pending = None  # a change waiting or being judged is dropped, and not said
@@ -1159,6 +1175,7 @@ class Engine:
             if place != self._place:  # kept for the next start, whose first tick runs before this
                 self._place = place
                 self._persist_runtime()
+            self._just_back = True  # (from here on the building's place is known: nothing is judged before it is)
             if self.primary:  # one connection for the whole site: said once
                 self._log("info", "system", f"Connected to Home Assistant ({tzname}, {lat}, {lon})")
             # The coming days are worked out again with the calendars Home Assistant now answers for: a list made while
@@ -4076,7 +4093,7 @@ class Engine:
     async def tick(self) -> None:
         s = self.settings()
         self.sky.cfg = s.sky
-        was_connected = self.ha.connected.is_set()  # for `_watch_the_look_on`
+        was_connected = self.ha.connected.is_set()  # for `_watch_the_look_on`, and to judge an outage
         now = self.now()
         day = now.date()
         swap, self._swap = self._swap, None
@@ -4371,6 +4388,14 @@ class Engine:
             self._resumed = False
             if not chapter_changed:
                 fade_back, resumed = "Resumed: back to ", True
+        if self._just_back and was_connected and self.ha.connected.is_set():
+            # The first tick connected from its beginning after a start or a lost connection: after an outage the look goes
+            # out again by the fade back's path, below, on the same conditions, over the chapter's own fade. Judged once: what
+            # stops it now stops it for good. A hold's end or a Resume on this tick sends the look itself; when the chapter
+            # changed meanwhile its own look comes up, as at any chapter change.
+            self._just_back = False
+            if fade_back is None and not chapter_changed:
+                fade_back = self._back_after(s, now)
 
         if can_apply and swap and swap_applies and swap_waits:
             # Nothing is sent and a manual hold stays: "empty", "fading_off" or "quiet".
@@ -4428,8 +4453,8 @@ class Engine:
             have = {k: (self.applied or {}).get(k) for k in want}
             waiting = bool((self.applied or {}).get("deferred")) and not chapter_changed  # a swap "from the next chapter"
             if fade_back and not waiting:
-                # The hold's minutes are up, or a person resumed: the chapter's look again, its music left as it is; at the
-                # chapter's own fade when the minutes are up, at once for a person's Resume (`quick`: only the fade and
+                # The hold's minutes are up, a person resumed, or Cadence is back after an outage: the chapter's look again, its
+                # music left as it is; at the chapter's own fade, but at once for a person's Resume (`quick`: only the fade and
                 # what follows from it, the slow fade's `transition`, change; it is not a look applied by hand).
                 # A chapter that does not change look while it runs goes back to the look it had. A look only noted was
                 # never on (an empty building, a template change that waited): there is nothing to go back to.
@@ -4523,6 +4548,57 @@ class Engine:
         self._days_step(day, s, now)
         self.emit({"type": "status", "status": self.last_status.model_dump()})
         self._publish(day, s, plan)
+        if was_connected and self.ha.connected.is_set() and self._place is not None:
+            self._note_alive(s)
+
+    # ------------------------------------------------------------------ after an outage
+    @staticmethod
+    def _read_alive(raw: Any) -> datetime | None:
+        """The stored time Cadence was last there. One that cannot be read is none: nothing is judged against it."""
+        try:
+            return datetime.fromisoformat(raw["at"]).astimezone(UTC)
+        except (KeyError, TypeError, ValueError):
+            return None
+
+    def _note_alive(self, s: Settings) -> None:
+        """A tick that was connected to Home Assistant from beginning to end is over: an outage counts from here. Kept only by
+        a storyline that sends its look again after one (`resend_after_minutes`), and written at most once a minute. With
+        the setting off what was kept goes, so that it is no outage when the setting is switched on again days later. In
+        UTC: the clocks going forward are not an hour away."""
+        if s.resend_after_minutes is None:
+            if self._alive is not None:
+                self.store.delete(KIND_RUNTIME, "alive")
+                self._alive = self._alive_saved = None
+            return
+        self._alive = self.now().astimezone(UTC)
+        saved = self._alive_saved
+        if saved is None or not timedelta(0) <= self._alive - saved < ALIVE_EVERY:  # (a clock set back: written at once)
+            self._write_alive()
+
+    def _write_alive(self) -> None:
+        if self._alive is not None and self._alive != self._alive_saved:
+            self.store.put(KIND_RUNTIME, "alive", {"at": self._alive.isoformat()})
+            self._alive_saved = self._alive
+
+    def _keep_alive_time_at_stop(self) -> None:
+        """The last write, when the add-on stops: the last tick's time, not the time now, so that a connection just back whose
+        outage no tick has judged yet is still judged at the next start. None while Home Assistant is away."""
+        if self.ha.connected.is_set() and self.settings().resend_after_minutes is not None:
+            self._write_alive()
+
+    def _back_after(self, s: Settings, now: datetime) -> str | None:
+        """ "Back after 42 minutes: " when Cadence was away for longer than the setting says: from the end of the last tick
+        connected to Home Assistant to this one, whether it was stopped or cut off. None when it was not, when the setting is
+        off or no time was kept to judge by (it was switched on since), or when the clock has gone backwards."""
+        if s.resend_after_minutes is None or self._alive is None:
+            return None
+        away = now.astimezone(UTC) - self._alive
+        if away <= timedelta(minutes=s.resend_after_minutes):
+            return None
+        minutes = int(away / timedelta(minutes=1) + 0.5)
+        if minutes >= 120:
+            return f"Back after {int(minutes / 60 + 0.5)} hours: "
+        return f"Back after {minutes} minute{'' if minutes == 1 else 's'}: "
 
     def _tomorrow(self, day: date, s: Settings) -> dict | None:
         """The day after `day` for the status entity: its template and enabled chapters as the planner
@@ -4868,6 +4944,7 @@ class Engine:
             "music": music_on,
             "sky": ctx.get("sky"),  # the light level the look was chosen with: what it is held at while the sky is quiet
         }
+        self._just_back = False  # a look has gone out since the connection: it is not sent again for the outage before it
         self._persist_runtime()
 
     def _watch(self, lights: Iterable[str]) -> None:
@@ -5809,6 +5886,14 @@ class Engine:
             return None, None, "no quiet time is set"
         return cfg, tmpl, None
 
+    def _away_elsewhere(self) -> bool:
+        """Whether another storyline of the site is set up for Away. One that cannot be read is not: its trouble is its own."""
+        for eng in self.others():
+            with contextlib.suppress(Exception):
+                if eng._away_setup(eng.settings())[0]:
+                    return True
+        return False
+
     def _away_look(self) -> Template | None:
         """The Away template while the building is on away lights (or fading back to them), else None."""
         if not self.away or self.away.state == "visit":
@@ -5838,7 +5923,8 @@ class Engine:
         return f"{d:%b} {d.day}" + ("" if d.year == self.now().year else f", {d.year}")
 
     def away_add(self, start: date | str, end: date | str, note: str = "", who: str | None = None) -> tuple[bool, str]:
-        """Schedule an away period of whole days. One that touches or overlaps others is joined with them."""
+        """Schedule an away period of whole days, for the whole site: it covers each storyline that is set up for Away, and it
+        is refused only when none is. One that touches or overlaps others is joined with them."""
         try:
             start = date.fromisoformat(start) if isinstance(start, str) else start
             end = date.fromisoformat(end) if isinstance(end, str) else end
@@ -5846,7 +5932,7 @@ class Engine:
             return False, "Dates must be YYYY-MM-DD"
         s = self.settings()
         cfg, _, problem = self._away_setup(s)
-        if not cfg:
+        if not cfg and not self._away_elsewhere():
             return False, f"Away mode is not set up yet ({problem}). Set it up in Cadence under Settings → Away mode."
         today = self.now().date()
         if end < start:
@@ -5881,7 +5967,7 @@ class Engine:
             for raw in self.store.list_range(KIND_PLAN, start.isoformat(), end.isoformat())
             if raw.get("template_id") or raw.get("chapters") is not None
         )
-        if own:
+        if own and cfg:  # (a storyline that is not set up has no away lights on any day)
             days = "1 day in it has" if own == 1 else f"{own} days in it have"
             message += f". {days} a hand-picked template or chapters: on those too, the away lights return whenever the building is quiet"
         self._log("info", "away", message, {"period": period.model_dump(), "user_id": who})
@@ -5902,7 +5988,8 @@ class Engine:
         return True, message
 
     def away_end(self) -> tuple[bool, str]:
-        """End the period that is running now. Periods still to come are kept."""
+        """End the period that is running now, for the whole site: each storyline it covers hands its lights back on its next
+        tick. Periods still to come are kept."""
         period = self._away_period(self.now().date())
         if not period:
             return False, "Away mode is not on"
@@ -5915,13 +6002,15 @@ class Engine:
         return True, "Away ended"
 
     async def away_go(self) -> tuple[bool, str]:
-        """Go to the away lights now, for someone on their way out: the sensors are ignored for a while."""
-        if not self.away:
-            return False, "Away mode is not on"
-        if self.away.state != "visit":
-            return True, "Already on the away lights"
-        self._away_go = True
-        minutes = self.settings().away.fade_back_minutes
+        """Go to the away lights now, for someone on their way out: the sensors are ignored for a while. In every storyline
+        that has a visit; the answer is the first one's, this storyline's own when it has one."""
+        engines = (self, *self.others())
+        visited = [eng for eng in engines if eng.away and eng.away.state == "visit"]
+        if not visited:
+            return (True, "Already on the away lights") if any(eng.away for eng in engines) else (False, "Away mode is not on")
+        for eng in visited:
+            eng._away_go = True  # taken on its next tick
+        minutes = visited[0].settings().away.fade_back_minutes
         return True, f"Going to the away lights over {minutes:g} min" if minutes >= 1 else "Going to the away lights"
 
     async def _away_command(self, data: dict, who: str | None) -> tuple[bool, str]:
@@ -6060,7 +6149,7 @@ class Engine:
         period = self._away_period(day)
         self._away_on = bool(cfg and period)
         self._away_members = self._sensor_members(cfg.sensor, s) if cfg and period else set()
-        if period and not cfg:
+        if period and not cfg and (self.primary or s.away.template_id):  # (another storyline with no Away template: not covered)
             if self._away_warned != problem:
                 self._away_warned = problem
                 self._log("warning", "away", f"Away is scheduled but {problem}; it is not running")

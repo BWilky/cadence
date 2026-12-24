@@ -708,8 +708,10 @@ def build_router(host: Engine | Site) -> APIRouter:
 
     @r.get("/status")
     async def status(engine: Engine = Depends(pick)) -> dict:
-        if engine.last_status is None:
-            await engine.tick()
+        if engine.last_status is None:  # nothing has looked at the building yet: a start, or a storyline just added
+            async with engine._lock:  # one tick at a time, the site's own passes included
+                if engine.last_status is None:  # (unless one ran while this waited)
+                    await engine.tick()
         return engine.last_status.model_dump() if engine.last_status else {}
 
     @r.get("/sky/reading")

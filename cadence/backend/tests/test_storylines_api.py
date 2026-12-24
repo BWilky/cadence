@@ -3,6 +3,7 @@ themselves: the list, adding, changing and removing one."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 
 import pytest
@@ -360,3 +361,38 @@ def test_an_outage_shorter_than_a_minute_is_refused(store, fake_ha, tmp_path, se
     r = c.put("/api/settings", content=text, headers={"content-type": "application/json"})
     assert (r.status_code, r.json()["detail"]) == (422, "Send the look again after an outage: 1 minute or more, or empty for never")
     assert c.get("/api/settings").json() == body  # nothing of the save was kept
+
+
+# ----------------------------------------------------------------------------- the first status of a storyline
+def _status_route(served):
+    return next(r.endpoint for r in routes.build_router(served).routes if isinstance(r, APIRoute) and r.path == "/api/status")
+
+
+@pytest.mark.parametrize("looked", [False, True])
+async def test_the_first_status_waits_for_the_pass_under_way(store, fake_ha, tmp_path, looked):
+    """A page opened on a storyline just added asks for its status before anything has looked at it: it is worked out under
+    the site's lock, never beside a pass, and not a second time when that pass has just done it (`looked`)."""
+    site, _ = _site_client(store, fake_ha, tmp_path)
+    ext, ticks = site.engine("exterior"), []
+    tick = ext.tick
+
+    async def counted() -> None:
+        ticks.append(site._lock.locked())
+        await tick()
+
+    ext.tick = counted  # type: ignore[method-assign]
+    async with site._lock:  # a pass is under way
+        asked = asyncio.create_task(_status_route(site)(engine=ext))
+        await asyncio.sleep(0.01)
+        assert ticks == [] and not asked.done()
+        if looked:
+            await ext.tick()
+    assert (await asked) == ext.last_status.model_dump() and ticks == [True]
+    assert not site._lock.locked()
+
+
+def test_a_bare_engine_answers_its_first_status(engine):
+    app = FastAPI()
+    app.include_router(routes.build_router(engine))
+    assert engine.last_status is None
+    assert TestClient(app).get("/api/status").json()["now"] == engine.last_status.now

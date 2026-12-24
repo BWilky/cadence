@@ -97,6 +97,7 @@ class Site:
             wake=self._wake,
             scene_sync=self._scenes,
             switches=self.switches,
+            others=lambda: [eng for eng in self.engines.values() if eng.storyline != sid],
         )
 
     # ------------------------------------------------------------------ lookups
