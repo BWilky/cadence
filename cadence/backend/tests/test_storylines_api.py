@@ -242,6 +242,51 @@ def test_what_a_storyline_holds_is_counted(store, fake_ha, tmp_path):
     assert (r.status_code, r.json()["detail"]) == (400, "The first storyline cannot be removed")
 
 
+def test_a_storyline_that_could_not_be_started_is_listed_with_why_and_can_be_removed(store, fake_ha, tmp_path):
+    store.put("storyline", "chapel", {"id": "chapel", "name": "Chapel", "color": "#336699", "order": 2, "settings": {"rules": 5}})
+    store.put("storyline", "foo", {"id": "bar", "name": "Bar"})  # not a storyline: not listed
+    site, c = _site_client(store, fake_ha, tmp_path)
+    row = {"id": "chapel", "name": "Chapel", "color": "#336699", "order": 2, "dry_run": False}
+    with c:
+        listed = c.get("/api/storylines").json()
+        assert [s["id"] for s in listed] == ["main", "exterior", "chapel"] and not any("problem" in s for s in listed[:2])
+        assert listed[2] == {**row, "problem": site.skipped["chapel"]} and "rules" in listed[2]["problem"]
+        assert c.get("/api/storylines/chapel/contents").json()["templates"] == 0
+        assert c.get("/api/templates", params={"storyline": "chapel"}).status_code == 404  # it does not run
+        assert c.delete("/api/storylines/chapel").json() == {"deleted": True}
+        assert [s["id"] for s in c.get("/api/storylines").json()] == ["main", "exterior"]
+        assert c.delete("/api/storylines/foo").status_code == 404
+
+
+def test_a_colour_and_a_name_are_checked_in_words(store, fake_ha, tmp_path):
+    site, c = _site_client(store, fake_ha, tmp_path)
+    colour, name = (400, "A colour looks like #7fb1d6"), (400, "A name can be at most 60 characters")
+
+    def answer(r) -> tuple:
+        return r.status_code, r.json()["detail"]
+
+    with c:
+        assert answer(c.post("/api/storylines", json={"name": "Chapel", "color": "teal"})) == colour
+        assert answer(c.post("/api/storylines", json={"name": "x" * 61})) == name
+        assert answer(c.put("/api/storylines/exterior", json={"color": "#369"})) == colour
+        assert answer(c.put("/api/storylines/exterior", json={"name": "x" * 61})) == name
+        assert c.post("/api/storylines", json={"name": "Chapel", "color": ""}).json()["color"] is None
+        assert c.put("/api/storylines/exterior", json={"color": "#336699"}).json()["color"] == "#336699"
+        assert c.put("/api/storylines/exterior", json={"color": None}).json()["color"] == "#336699"  # left as it is
+        assert c.put("/api/storylines/exterior", json={"color": ""}).json()["color"] is None  # taken away
+        assert [s["color"] for s in c.get("/api/storylines").json()] == [None, None, None]
+
+
+def test_a_stored_storyline_that_does_not_read_is_no_refusal(store, fake_ha, tmp_path):
+    """Its document was broken while Cadence ran: a fault, not something the person asked wrongly."""
+    site, _ = _site_client(store, fake_ha, tmp_path)
+    app = FastAPI()
+    app.include_router(routes.build_router(site))
+    store.put("storyline", "exterior", {"id": "exterior", "name": "Exterior", "order": "soon"})
+    r = TestClient(app, raise_server_exceptions=False).put("/api/storylines/exterior", json={"color": "#336699"})
+    assert r.status_code == 500 and "validation" not in r.text
+
+
 def test_a_removed_storyline_is_unknown_to_every_route(store, fake_ha, tmp_path):
     site, c = _site_client(store, fake_ha, tmp_path)
     with c:

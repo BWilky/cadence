@@ -405,6 +405,12 @@ class Publisher:
                     log.warning("could not publish %s: %s", eid, exc)
                     return
 
+    def close(self) -> None:
+        """Post nothing from here on, and stop a post under way: the storyline these entities tell of was removed."""
+        self._removed = True
+        if self._task and not self._task.done():
+            self._task.cancel()
+
     async def _stop_posting(self) -> None:
         if self._task and not self._task.done():
             self._task.cancel()
@@ -415,8 +421,9 @@ class Publisher:
         """Take every entity posted (or about to be: a post under way may have arrived) out of Home Assistant, and post
         nothing from here on: the storyline they told of was removed. One that Home Assistant does not have, or will not
         remove, is passed over: such an entity is gone at Home Assistant's next restart anyway."""
-        self._removed = True
-        await self._stop_posting()
+        self.close()
+        if self._task and not self._task.done():
+            await asyncio.wait([self._task])
 
         async def take_out(eid: str) -> None:
             try:

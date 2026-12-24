@@ -53,6 +53,10 @@ class Store:
         rows = self._conn.execute("SELECT id, body FROM docs WHERE kind=? ORDER BY id", (kind,)).fetchall()
         return [(r["id"], json.loads(r["body"])) for r in rows]
 
+    def kinds(self) -> list[str]:
+        """Every kind there is a document of."""
+        return [r["kind"] for r in self._conn.execute("SELECT DISTINCT kind FROM docs ORDER BY kind")]
+
     def list_range(self, kind: str, lo: str, hi: str) -> list[dict]:
         rows = self._conn.execute("SELECT body FROM docs WHERE kind=? AND id>=? AND id<=? ORDER BY id", (kind, lo, hi)).fetchall()
         return [json.loads(r["body"]) for r in rows]

@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import importlib
+import json
 import sys
+import time
 
+import anyio
 import pytest
 from fastapi import FastAPI, WebSocket
 from fastapi.testclient import TestClient
@@ -52,21 +55,29 @@ def _home() -> _Building:
     return fake
 
 
-def _first_messages(sock) -> list[dict]:
-    """Everything the server sends before it answers a ping."""
-    sock.send_json({"type": "ping"})
-    got: list[dict] = []
-    while (message := sock.receive_json()) != {"type": "pong"}:
-        got.append(message)
+def _sent(sock, wanted, limit: float = 20) -> list[dict]:
+    """What the server sends up to the first message that is `wanted`, that one last; a TimeoutError when it has not come in
+    `limit` seconds. (The test client's own `receive_json` waits for ever.)"""
+    end, got = time.monotonic() + limit, []
+
+    async def receive() -> dict:
+        with anyio.fail_after(max(0, end - time.monotonic())):
+            return await sock._send_rx.receive()
+
+    while not got or not wanted(got[-1]):
+        got.append(json.loads(sock.portal.call(receive)["text"]))
     return got
 
 
+def _first_messages(sock) -> list[dict]:
+    """Everything the server sends before it answers a ping."""
+    sock.send_json({"type": "ping"})
+    return _sent(sock, lambda m: m == {"type": "pong"})[:-1]
+
+
 def _heard(sock, wanted) -> dict:
-    """The next message that is `wanted`, among the first hundred."""
-    for _ in range(100):
-        if wanted(message := sock.receive_json()):
-            return message
-    raise AssertionError("never heard")
+    """The next message that is `wanted`."""
+    return _sent(sock, wanted)[-1]
 
 
 def _site_page(store, fake_ha, tmp_path, *others: str) -> tuple[Site, TestClient, list[dict]]:

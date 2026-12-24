@@ -587,8 +587,10 @@ class Engine:
         stay as they are, and nothing is said of what is dropped; its entities are taken out of Home Assistant.
 
         Everything up to the first wait happens at once, so nothing else runs between the storyline's documents going and
-        the engine letting go. What still holds the engine afterwards (a web request that was waiting for the lock) finds
-        that it sends nothing (`is_dry_run`), writes nothing (the closed view) and tells the pages nothing."""
+        the engine letting go. From there it is carried through even when whoever waits for it is cancelled (a web request, at
+        a server closing down): they hear of their cancel once the entities are out. What still holds the engine afterwards (a
+        web request that was waiting for the lock) finds that it sends nothing (`is_dry_run`), writes nothing (the closed view)
+        and tells the pages nothing."""
         self._stop = self._removed = True
         self.store.close()
         self.emit = self.exec.emit = lambda message: None
@@ -596,12 +598,26 @@ class Engine:
         while self._listening:
             self._listening.pop()()
         self._put_back = self._hand_pending = None  # a change waiting or being judged is dropped, and not said
+        self.publisher.close()
         under_way = self._under_way()
         self.lamps.shutdown()
         for task in under_way:
             task.cancel()  # one waiting for the lock lets go of its place: nothing here waits for the lock's holder
-        await asyncio.gather(*under_way, return_exceptions=True)
-        await self.publisher.remove()
+
+        async def let_go() -> None:
+            await asyncio.gather(*under_way, return_exceptions=True)
+            await self.publisher.remove()
+
+        letting_go = asyncio.create_task(let_go(), name="cadence-leave")
+        cancelled: asyncio.CancelledError | None = None
+        while not letting_go.done():
+            try:
+                await asyncio.wait([letting_go])  # (a cancel ends this wait alone, not the task)
+            except asyncio.CancelledError as exc:
+                cancelled = exc
+        if cancelled is not None:
+            raise cancelled
+        letting_go.result()
 
     def _under_way(self) -> list[asyncio.Task]:
         """Every task of this engine's own not done yet, whatever began it; none of another storyline's."""

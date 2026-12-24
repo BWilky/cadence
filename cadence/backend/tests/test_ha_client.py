@@ -10,6 +10,10 @@ from aiohttp import web
 
 from cadence.ha.client import HAClient, HAError, context_id
 
+SOCKETS = web.AppKey("sockets", list)
+SUBS = web.AppKey("subs", list)
+POSTED = web.AppKey("posted", list)
+
 
 async def _fake_ha(app_calls: list) -> web.Application:
     async def ws_handler(request: web.Request) -> web.WebSocketResponse:
@@ -22,7 +26,7 @@ async def _fake_ha(app_calls: list) -> web.Application:
             await ws.close()
             return ws
         await ws.send_json({"type": "auth_ok", "ha_version": "2026.8.2"})
-        request.app["sockets"].append(ws)
+        request.app[SOCKETS].append(ws)
         async for m in ws:
             if m.type != web.WSMsgType.TEXT:
                 break
@@ -47,7 +51,7 @@ async def _fake_ha(app_calls: list) -> web.Application:
                     }
                 )
             elif mtype == "subscribe_events":
-                request.app["subs"].append(data["event_type"])
+                request.app[SUBS].append(data["event_type"])
                 await ws.send_json({"id": mid, "type": "result", "success": True, "result": None})
             elif mtype == "call_service":
                 app_calls.append(data)
@@ -62,13 +66,13 @@ async def _fake_ha(app_calls: list) -> web.Application:
     async def set_state(request: web.Request) -> web.Response:
         if request.headers.get("Authorization") != "Bearer secret":
             return web.json_response({"message": "unauthorized"}, status=401)
-        request.app["posted"].append((request.match_info["entity_id"], await request.json()))
+        request.app[POSTED].append((request.match_info["entity_id"], await request.json()))
         return web.json_response({}, status=201)
 
     app = web.Application()
-    app["sockets"] = []
-    app["subs"] = []
-    app["posted"] = []
+    app[SOCKETS] = []
+    app[SUBS] = []
+    app[POSTED] = []
     app.router.add_get("/api/websocket", ws_handler)
     app.router.add_post("/api/states/{entity_id}", set_state)
     return app
@@ -140,7 +144,7 @@ async def test_client_bootstraps_and_tracks_state(fake_server):
         assert conns == [True]
 
         # A state_changed event pushed by "HA" updates the cache and notifies listeners.
-        ws = app["sockets"][0]
+        ws = app[SOCKETS][0]
         await ws.send_json(
             {
                 "type": "event",
@@ -192,8 +196,8 @@ async def test_client_custom_events_and_set_state(fake_server):
     client.start()
     try:
         await asyncio.wait_for(client.connected.wait(), 5)
-        assert app["subs"] == ["state_changed", "cadence_command"]
-        ws = app["sockets"][0]
+        assert app[SUBS] == ["state_changed", "cadence_command"]
+        ws = app[SOCKETS][0]
         await ws.send_json({"type": "event", "event": {"event_type": "cadence_command", "data": {"command": "resume"}}})
         await ws.send_json({"type": "event", "event": {"event_type": "other_event", "data": {}}})
         for _ in range(50):
@@ -203,7 +207,7 @@ async def test_client_custom_events_and_set_state(fake_server):
         assert [e["data"] for e in got] == [{"command": "resume"}]
 
         await client.set_state("sensor.cadence_status", "auto", {"chapter": {"name": "Daytime"}})
-        assert app["posted"] == [("sensor.cadence_status", {"state": "auto", "attributes": {"chapter": {"name": "Daytime"}}})]
+        assert app[POSTED] == [("sensor.cadence_status", {"state": "auto", "attributes": {"chapter": {"name": "Daytime"}}})]
         bad = HAClient("ws://unused", "wrong", f"http://127.0.0.1:{port}/api")
         with pytest.raises(Exception, match="401"):
             await bad.set_state("sensor.x", "1")
@@ -305,7 +309,7 @@ async def test_a_connection_listener_can_go_while_the_loss_is_told(fake_server):
     client.start()
     try:
         await asyncio.wait_for(client.connected.wait(), 5)
-        await app["sockets"][0].close()
+        await app[SOCKETS][0].close()
         for _ in range(100):
             if ("stays", False) in heard:
                 break

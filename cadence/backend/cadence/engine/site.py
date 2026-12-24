@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import re
 from collections.abc import Callable
 from typing import Any
 
@@ -23,7 +24,9 @@ from ..storylines import (
     MAIN,
     SwitchedByHand,
     forget_storyline,
+    ids_in_use,
     new_storyline_id,
+    scoped,
     stored_storylines,
     storyline_ids,
     unused_storyline_documents,
@@ -47,9 +50,21 @@ _CONTENTS = (
 # windows, would leave it off for ever), and its look sent again after ten minutes away.
 _NEW_SETTINGS = {"auto_source": "always", "resend_after_minutes": 10}
 
+_NAME_MAX = 60  # characters in a storyline's name
+_COLOUR = re.compile(r"#[0-9a-fA-F]{6}")
+
 
 class UnknownStoryline(KeyError):
     """No engine runs for this storyline."""
+
+
+def _usable_colour(colour: str) -> str | None:
+    """A storyline's colour as it is kept: "" is none. ValueError for what is not written as a colour."""
+    if not colour:
+        return None
+    if not _COLOUR.fullmatch(colour):
+        raise ValueError("A colour looks like #7fb1d6")
+    return colour
 
 
 class Site:
@@ -117,6 +132,20 @@ class Site:
             out.append(Storyline(**doc) if doc else Storyline(id=sid, name=sid))
         return out
 
+    def left_out(self) -> list[tuple[Storyline, str]]:
+        """The stored storylines that do not run, as their engine could not be built, in their order, each with why
+        (`skipped`). One can be removed, and nothing else. A document that is no storyline at all is not among them."""
+        return [(s, self.skipped.get(s.id) or "it could not be started") for s in stored_storylines(self.store) if s.id not in self.engines]
+
+    def _name_of(self, sid: str) -> str:
+        """What a storyline is called, whether it runs or was left out. UnknownStoryline for any other."""
+        if sid in self.engines:
+            return self.engines[sid].storyline_name()
+        for s, _ in self.left_out():
+            if s.id == sid:
+                return s.name
+        raise UnknownStoryline(sid)
+
     def is_dry_run(self) -> bool:
         return self.main.is_dry_run()
 
@@ -126,15 +155,15 @@ class Site:
     # ------------------------------------------------------------------ adding, changing and removing a storyline
     async def add(self, name: str, color: str | None = None) -> Storyline:
         """A new storyline, which runs from the next pass on. It has nothing yet, so nothing runs in it, and it starts in a
-        dry run of its own. Nothing of another storyline's changes. ValueError, in words for a person, for a name that
-        cannot be used. If its engine cannot be built the storyline is taken out again, and the error raised."""
+        dry run of its own. Nothing of another storyline's changes. ValueError, in words for a person, for a name or a colour
+        that cannot be used. If its engine cannot be built the storyline is taken out again, and the error raised. Once it
+        runs it is added: a failure to say so is only logged."""
         async with self._lock:
             name = self._usable_name(name)
-            taken = {key for key, _ in self.store.keyed(KIND_STORYLINE)}  # one that is not run keeps its id
             made = Storyline(
-                id=new_storyline_id(name, taken),
+                id=new_storyline_id(name, ids_in_use(self.store)),
                 name=name,
-                color=color,
+                color=_usable_colour(color or ""),
                 order=max((s.order for s in stored_storylines(self.store)), default=0) + 1,
                 dry_run=True,
                 settings=dict(_NEW_SETTINGS),
@@ -147,20 +176,38 @@ class Site:
                     eng._on_connection(True)
                 else:
                     eng.take_place(self.main)
-            except Exception:
-                if eng is not None:
-                    await eng.leave()
-                forget_storyline(self.store, made.id)
+            except Exception as exc:
+                await self._take_back(made.id, eng, str(exc))
                 raise
             self.engines[made.id] = eng
             self.main.running = set(self.engines)
-            self._changed(f'Storyline "{name}" added (dry run)')
+            try:
+                self._changed(f'Storyline "{name}" added (dry run)')
+            except Exception:  # noqa: BLE001 — it runs all the same: nobody is to think that nothing was added
+                log.exception("storyline %s was added, but that could not be said", made.id)
             return made
 
+    async def _take_back(self, sid: str, eng: Engine | None, why: str) -> None:
+        """Undo an `add` whose engine could not be built or connected (`why`). What goes wrong here is only logged: the caller
+        is to hear why nothing was added. A storyline whose documents will not go is left out, and can be removed."""
+        try:
+            if eng is not None:
+                await eng.leave()
+        except Exception:  # noqa: BLE001 — its documents go all the same
+            log.exception("the engine of storyline %s could not be stopped", sid)
+        finally:
+            try:
+                forget_storyline(self.store, sid)
+            except Exception:  # noqa: BLE001 — as above
+                log.exception("the documents of storyline %s could not be deleted", sid)
+                self.skipped[sid] = why
+                with contextlib.suppress(Exception):
+                    self._changed()  # the list has it now, with why
+
     async def change(self, sid: str, *, name: str | None = None, color: str | None = None, dry_run: bool | None = None) -> Storyline:
-        """Change what is given (None: left as it is) and return the storyline. Of the first storyline only the name can be
-        changed: it is the site's name. Switching a dry run off sends nothing now: the lights are put right by the next
-        chapter, or by "Re-apply current chapter". ValueError and UnknownStoryline as `add` and `engine`."""
+        """Change what is given and return the storyline (None: left as it is; a colour of "": none). Of the first storyline
+        only the name can be changed: it is the site's name. Switching a dry run off sends nothing now: the lights are put right
+        by the next chapter, or by "Re-apply current chapter". ValueError and UnknownStoryline as `add` and `engine`."""
         async with self._lock:
             if sid == MAIN and color is not None:
                 raise ValueError("The first storyline has no colour of its own")
@@ -182,8 +229,10 @@ class Site:
                 return Storyline(id=MAIN, name=eng.storyline_name())
             stored = self.store.get(KIND_STORYLINE, sid) or {"id": sid, "name": sid}
             before = Storyline(**stored)
-            given = {"name": name, "color": color, "dry_run": dry_run}
-            after = before.model_copy(update={key: value for key, value in given.items() if value is not None})
+            given: dict[str, Any] = {key: value for key, value in (("name", name), ("dry_run", dry_run)) if value is not None}
+            if color is not None:
+                given["color"] = _usable_colour(color)
+            after = before.model_copy(update=given)
             if after == before:
                 return before
             if after.dry_run != before.dry_run:
@@ -194,38 +243,42 @@ class Site:
             return after
 
     async def remove(self, sid: str) -> None:
-        """Remove a storyline with everything it holds. Its lights stay as they are; its entities and its mirrored lamp
-        scenes go from Home Assistant; the activity log keeps its lines. If its documents cannot be deleted the error is
-        raised and it runs on as it was."""
+        """Remove a storyline with everything it holds, one that was left out (`left_out`) as well. Its lights stay as they
+        are; its entities and its mirrored lamp scenes go from Home Assistant; the activity log keeps its lines. If its
+        documents cannot be deleted the error is raised and it runs on as it was."""
         async with self._lock:
             held = self.contents(sid)
-            eng = self.engine(sid)
-            name = eng.storyline_name()
+            name = self._name_of(sid)
             forget_storyline(self.store, sid)
             # From here to `leave`'s own first wait nothing else runs: no part of the engine is left with its documents gone.
-            del self.engines[sid]
+            eng = self.engines.pop(sid, None)
+            self.skipped.pop(sid, None)
             self.main.running = set(self.engines)
             try:
-                await eng.leave()
+                if eng is not None:
+                    await eng.leave()
             finally:
                 self.main._mirror_all()  # its lamp scenes are gone: so are their mirrors in Home Assistant
                 parts = [f"{held[key]} {one if held[key] == 1 else more}" for key, _, one, more in _CONTENTS if held[key]]
                 self._changed(f'Storyline "{name}" removed' + (f", with {', '.join(parts)}" if parts else ""))
 
     def contents(self, sid: str) -> dict[str, int]:
-        """How much a storyline holds, and so how much goes when it is removed. ValueError for the first storyline, which
-        cannot be."""
+        """How much a storyline holds, one that was left out as well, and so how much goes when it is removed. ValueError for
+        the first storyline, which cannot be."""
         if sid == MAIN:
             raise ValueError("The first storyline cannot be removed")
-        view = self.engine(sid).store
+        self._name_of(sid)  # one there is
+        view = scoped(self.store, sid)
         return {key: len(view.list(kind)) for key, kind, _, _ in _CONTENTS}
 
     def _usable_name(self, name: str, sid: str | None = None) -> str:
-        """The name as it is kept, for a new storyline or for `sid`. ValueError for a blank one, and for one that another
-        storyline has, whether or not that one runs."""
+        """The name as it is kept, for a new storyline or for `sid`. ValueError for a blank one, one that is too long, and one
+        that another storyline has, whether or not that one runs."""
         name = name.strip()
         if not name:
             raise ValueError("A storyline needs a name")
+        if len(name) > _NAME_MAX:
+            raise ValueError(f"A name can be at most {_NAME_MAX} characters")
         names = {MAIN: self.main.storyline_name()} | {s.id: s.name for s in stored_storylines(self.store)}
         for other, theirs in names.items():
             if other != sid and theirs.strip().casefold() == name.casefold():
@@ -234,11 +287,15 @@ class Site:
 
     def _changed(self, *said: str) -> None:
         """The storylines changed: said in Activity (the first storyline's log), told to the open pages once, and the next
-        pass starts now."""
-        for line in said:
-            self.main._log("info", "system", line)
-        self.emit({"type": "storylines"})
-        self.wake()
+        pass starts now. Each is done whether or not the one before it could be; the error is then raised."""
+        try:
+            for line in said:
+                self.main._log("info", "system", line)
+        finally:
+            try:
+                self.emit({"type": "storylines"})
+            finally:
+                self.wake()
 
     # ------------------------------------------------------------------ start
     def share_chapters(self) -> None:

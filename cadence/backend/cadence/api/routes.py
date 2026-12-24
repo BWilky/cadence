@@ -563,7 +563,7 @@ class NewStorylineBody(BaseModel):
 
 
 class StorylineBody(BaseModel):
-    """What to change of a storyline: a field that is null or not sent is left as it is."""
+    """What to change of a storyline: a field that is null or not sent is left as it is. A colour of "" takes it away."""
 
     name: str | None = None
     color: str | None = None
@@ -608,11 +608,13 @@ def _check_resend(minutes: float | None) -> None:
 @contextlib.contextmanager
 def _refusals() -> Iterator[None]:
     """What the site refuses about a storyline, as an answer: one it does not know is a 404, and anything else a 400 with the
-    site's own words."""
+    site's own words. A stored document that does not read is no refusal: it stays the fault it is (a 500)."""
     try:
         yield
     except UnknownStoryline as exc:
         raise HTTPException(404, f"unknown storyline '{exc.args[0]}'") from exc
+    except ValidationError:  # (a ValueError too)
+        raise
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
 
@@ -675,11 +677,12 @@ def build_router(host: Engine | Site) -> APIRouter:
 
     @r.get("/storylines")
     async def list_storylines(engine: Engine = Depends(pick)) -> list[dict]:
-        if isinstance(host, Site):
-            found = host.storylines()
-        else:
-            found = [Storyline(id=host.storyline, name=host.storyline_name())]
-        return [storyline_row(s) for s in found]
+        """The storylines that run, in their order, then any that could not be started: such a one says why in `problem`, a
+        key no other has, and can only be removed."""
+        if not isinstance(host, Site):
+            return [storyline_row(Storyline(id=host.storyline, name=host.storyline_name()))]
+        left_out = [{**storyline_row(s), "problem": why} for s, why in host.left_out()]
+        return [storyline_row(s) for s in host.storylines()] + left_out
 
     @r.post("/storylines")
     async def add_storyline(body: NewStorylineBody, engine: Engine = Depends(pick)) -> dict:

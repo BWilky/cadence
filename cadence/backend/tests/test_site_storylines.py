@@ -107,6 +107,14 @@ def _glow(scene_id: str, lamp: str, brightness: int = 60) -> LampScene:
     return LampScene(id=scene_id, name=scene_id, tone=LampColour(kelvin=2700), levels={lamp: LampLevel(brightness=brightness)})
 
 
+async def _until(true, what: str = "", limit: float = 20) -> None:
+    """Wait until `true()` holds, however long the machine takes; an error after `limit` seconds."""
+    end = time.monotonic() + limit
+    while not true():
+        assert time.monotonic() < end, f"never came: {what or true}"
+        await asyncio.sleep(0.002)
+
+
 async def _pass(site, n: int = 1) -> None:
     """`n` passes of the site's loop, and what they started in the background."""
     for _ in range(n):
@@ -269,6 +277,90 @@ async def test_an_id_of_a_storyline_that_is_not_run_is_not_used_again(store, fak
     assert store.get("storyline", "exterior") == {"id": "exterior"}
 
 
+@pytest.mark.parametrize(
+    ("kind", "key", "doc"),
+    [
+        ("scene", "x_old", {"id": "x_old", "name": "Old", "storyline_id": "exterior"}),
+        ("chapter", "x_old", {"id": "x_old", "name": "Old", "storyline_id": "exterior"}),
+        ("plan:exterior", "2026-09-22", {"date": "2026-09-22"}),
+        ("runtime:exterior", "state", {"auto_override": "off"}),
+    ],
+)
+async def test_an_id_that_still_has_a_document_is_not_used_again(store, fake_ha, tmp_path, kind, key, doc):
+    """What a storyline taken out by hand left behind: a new one never finds it."""
+    store.put(kind, key, doc)
+    site = _site(store, fake_ha, tmp_path)
+    made = await site.add("Exterior")
+    assert made.id == "exterior_2" and set(site.contents(made.id).values()) == {0}
+    assert store.get(kind, key) == doc
+    await site.remove(made.id)
+    assert store.get(kind, key) == doc
+    assert (await site.add("Exterior")).id == "exterior_2"  # an id whose documents all went is free again
+
+
+@pytest.mark.parametrize("fails", ["the line", "the pages"])
+async def test_a_storyline_that_was_added_is_not_reported_as_failed(store, fake_ha, tmp_path, caplog, fails):
+    """It runs, but Activity cannot be written, or a page cannot be told: the caller still hears that it was added."""
+    site = _site(store, fake_ha, tmp_path, connect=False)  # (a connection would wake the loop by itself)
+    if fails == "the line":
+        store._conn.execute("CREATE TRIGGER full BEFORE INSERT ON log BEGIN SELECT RAISE(ABORT, 'disk full'); END")
+    else:
+
+        def broken(_message) -> None:
+            raise RuntimeError("no pages")
+
+        site.emit = broken
+    site._wake.clear()
+    made = await site.add("Exterior")
+    assert made.id == "exterior" and site.engine("exterior").storyline == "exterior" and site.main.running == {"main", "exterior"}
+    assert Storyline(**store.get("storyline", "exterior")) == made
+    assert site._wake.is_set() and not site._lock.locked()
+    assert _told(site) == (1 if fails == "the line" else 0)
+    assert [r for r in caplog.records if r.levelname == "ERROR" and "exterior" in r.getMessage()]  # it is not lost either
+
+
+async def test_a_storyline_that_can_neither_be_built_nor_taken_out_again_says_why_and_can_be_removed(store, fake_ha, tmp_path, monkeypatch):
+    from cadence.engine import engine as engine_mod
+
+    site = _site(store, fake_ha, tmp_path)
+    before = _everything(store)
+
+    def broken(*_args):
+        raise RuntimeError("it could not be built")
+
+    store._conn.execute("CREATE TRIGGER full BEFORE DELETE ON docs BEGIN SELECT RAISE(ABORT, 'disk full'); END")
+    with monkeypatch.context() as m:
+        m.setattr(engine_mod.Engine, "days_stale", broken)  # (the last thing a connection does)
+        with pytest.raises(RuntimeError, match="it could not be built"):  # not the rollback's own error
+            await site.add("Exterior")
+    assert list(site.engines) == ["main"] and store.get("storyline", "exterior") and not site._lock.locked()
+    assert [(s.id, why) for s, why in site.left_out()] == [("exterior", "it could not be built")] and _told(site) == 1
+    store._conn.execute("DROP TRIGGER full")
+    await site.remove("exterior")
+    assert _everything(store) == before and site.left_out() == []
+    assert (await site.add("Exterior")).id == "exterior"
+
+
+async def test_an_engine_that_cannot_be_stopped_is_taken_out_of_the_store_all_the_same(store, fake_ha, tmp_path, monkeypatch):
+    from cadence.engine import engine as engine_mod
+
+    site = _site(store, fake_ha, tmp_path)
+    before = _everything(store)
+
+    def broken(*_args):
+        raise RuntimeError("it could not be connected")
+
+    async def stuck(_self):
+        raise RuntimeError("nor stopped")
+
+    with monkeypatch.context() as m:
+        m.setattr(engine_mod.Engine, "days_stale", broken)
+        m.setattr(engine_mod.Engine, "leave", stuck)
+        with pytest.raises(RuntimeError, match="it could not be connected"):
+            await site.add("Exterior")
+    assert store.get("storyline", "exterior") is None and _everything(store) == before and site.left_out() == []
+
+
 @pytest.mark.parametrize("fails", ["building", "connecting"])
 async def test_a_storyline_that_cannot_be_built_is_taken_out_again(store, fake_ha, tmp_path, monkeypatch, fails):
     from cadence.engine import engine as engine_mod
@@ -325,9 +417,9 @@ async def test_a_storyline_is_renamed_coloured_and_goes_live(store, fake_ha, tmp
     await _pass(site)
     told, settings = _told(site), store.get("storyline", "exterior")["settings"]
     site._wake.clear()
-    out = await site.change("exterior", name="Outside", color="#0a0", dry_run=False)
+    out = await site.change("exterior", name="Outside", color="#00aa00", dry_run=False)
     assert site._wake.is_set()  # the status says so at once, not at the next pass
-    assert (out.id, out.name, out.color, out.dry_run) == ("exterior", "Outside", "#0a0", False)
+    assert (out.id, out.name, out.color, out.dry_run) == ("exterior", "Outside", "#00aa00", False)
     assert Storyline(**store.get("storyline", "exterior")) == out and out.settings == settings
     assert _told(site) == told + 1
     assert [r["message"] for r in _said(store)][1:] == ['Storyline "Exterior" renamed to "Outside"', 'Storyline "Outside": dry run off']
@@ -340,9 +432,9 @@ async def test_a_storyline_is_renamed_coloured_and_goes_live(store, fake_ha, tmp
     ext.save_settings(ext.settings())  # a Settings save keeps what is not a setting
     assert Storyline(**store.get("storyline", "exterior")).dry_run is True
     told, rows = _told(site), len(store.recent_log(500))
-    await site.change("exterior", color="#00a")  # a colour is not said in Activity
+    await site.change("exterior", color="#0000aa")  # a colour is not said in Activity
     assert _told(site) == told + 1 and len(store.recent_log(500)) == rows
-    await site.change("exterior", name="Outside", color="#00a", dry_run=True)  # nothing changed: nothing said
+    await site.change("exterior", name="Outside", color="#0000aa", dry_run=True)  # nothing changed: nothing said
     assert _told(site) == told + 1 and len(store.recent_log(500)) == rows
 
 
@@ -361,6 +453,34 @@ async def test_a_name_another_storyline_has_is_refused_on_a_change(store, fake_h
             await asked
     with pytest.raises(UnknownStoryline):
         site.contents("nowhere")
+
+
+async def test_a_colour_is_written_one_way_or_there_is_none(store, fake_ha, tmp_path):
+    site = _site(store, fake_ha, tmp_path)
+    for color in ("green", "#0a0", "#00aa0", "#00aa000", "00aa00", "#00aa0g", " ", "#00aa00\n", "#00aa00;x"):
+        with pytest.raises(ValueError, match="^A colour looks like #7fb1d6$"):
+            await site.add("Exterior", color)
+    assert store.list("storyline") == []
+    assert (await site.add("Exterior", "")).color is None and store.get("storyline", "exterior")["color"] is None
+    assert (await site.change("exterior", color="#7FB1d6")).color == "#7FB1d6"
+    stored = _everything(store)
+    with pytest.raises(ValueError, match="A colour looks like"):
+        await site.change("exterior", name="Outside", color="blue")  # and nothing else of it is kept
+    assert _everything(store) == stored
+    assert (await site.change("exterior", name="Outside")).color == "#7FB1d6"
+    told = _told(site)
+    assert (await site.change("exterior", color="")).color is None and store.get("storyline", "exterior")["color"] is None
+    assert _told(site) == told + 1
+
+
+async def test_a_name_has_a_length(store, fake_ha, tmp_path):
+    site = _site(store, fake_ha, tmp_path)
+    longest = "é" * 60
+    assert (await site.add(f"  {longest}  ")).name == longest
+    for asked in (site.add("x" * 61), site.change(site.storylines()[1].id, name="x" * 61), site.change("main", name="x" * 61)):
+        with pytest.raises(ValueError, match="^A name can be at most 60 characters$"):
+            await asked
+    assert [s.name for s in site.storylines()] == [site.main.settings().site_name, longest]
 
 
 async def test_a_storylines_own_dry_run_stops_it_alone(store, fake_ha, tmp_path):
@@ -447,6 +567,31 @@ async def test_a_removal_takes_every_document_of_that_storyline_and_none_of_anot
     assert set(fake_ha.entities) & set(EXTERIOR) == set() and set(FIRST) <= set(fake_ha.entities)
 
 
+async def test_a_storyline_left_out_at_the_start_can_be_removed(store, fake_ha, tmp_path):
+    store.put("storyline", "exterior", {"id": "exterior", "name": "Exterior", "settings": {"rules": 5}})  # its settings do not read
+    store.put("storyline", "cabins", {"id": "cabins", "name": "Cabins", "order": 1})
+    store.put("storyline", "foo", {"id": "bar", "name": "Bar"})  # no storyline at all: it has no part in this
+    view = scoped(store, "exterior")
+    view.put("scene", "x_night", {"id": "x_night", "name": "Night"})
+    view.put("plan", "2026-09-22", {"date": "2026-09-22"})
+    view.put("runtime", "state", {"applied": None})
+    site = _site(store, fake_ha, tmp_path)
+    assert list(site.engines) == ["main", "cabins"] and [s.id for s in site.storylines()] == ["main", "cabins"]
+    assert [(s.id, s.name, why) for s, why in site.left_out()] == [("exterior", "Exterior", site.skipped["exterior"])]
+    assert site.contents("exterior") == {"templates": 0, "chapters": 0, "scenes": 1, "lamp_groups": 0, "lamp_scenes": 0, "days": 1}
+    before, going = _everything(store), _held(store, "exterior")
+    await site.remove("exterior")
+    assert len(going) == 4 and _everything(store) == [row for row in before if row[:2] not in going]
+    assert _said(store)[-1]["message"] == 'Storyline "Exterior" removed, with 1 scene, 1 planned day' and _told(site) == 1
+    assert site.left_out() == [] and set(site.skipped) == {"foo"} and list(site.engines) == ["main", "cabins"]
+    for asked in ("exterior", "foo", "bar"):
+        with pytest.raises(UnknownStoryline):
+            site.contents(asked)
+        with pytest.raises(UnknownStoryline):
+            await site.remove(asked)
+    assert store.get("storyline", "foo") and (await site.add("Exterior")).id == "exterior"
+
+
 async def test_the_removal_line_leaves_out_what_was_not_there(store, fake_ha, tmp_path):
     site = _site(store, fake_ha, tmp_path)
     ext = site.engine((await site.add("Exterior")).id)
@@ -519,13 +664,21 @@ def test_forgetting_a_storyline_is_all_or_nothing(store):
 
 
 async def _busy(site, fake_ha, monkeypatch):
-    """The exterior's look landed, with its lamps in a slow fade that steps many times a second."""
+    """The exterior's look landed, with its lamps in a fade of ten minutes that has stepped, and looks many times a second for
+    the next step: the fade's clock moves only while this waits, so it is never over before the test is."""
     monkeypatch.setattr(lamp_runner, "STEP_EVERY_S", 0.01)
     monkeypatch.setattr(lamp_runner, "STEP_MIN_S", 0.0)
     ext = await _exterior(site, fake_ha, fade_minutes=10, on_hand_change="put_back")
-    began = time.time()
-    ext.lamps.clock = lambda: began + (time.time() - began) * 200  # ten minutes in three seconds
+    fade_time = [time.time()]
+    ext.lamps.clock = lambda: fade_time[0]
     await _pass(site)
+    steps = len(fake_ha.calls)
+
+    def stepped() -> bool:
+        fade_time[0] += 0.5
+        return len(fake_ha.calls) > steps + 1
+
+    await _until(stepped, "a step of the lamp fade")
     await fake_ha.fire("switch.led_x_night", "on")  # the look landed
     for led in list(ext.expected_leds):
         ext.expected_leds[led] = (ext.expected_leds[led][0], time.time() - 1)
@@ -534,21 +687,20 @@ async def _busy(site, fake_ha, monkeypatch):
 
 async def test_a_removal_stops_everything_under_way(store, fake_ha, tmp_path, monkeypatch):
     """The exterior goes in the middle of everything: a lamp fade stepping, a change by hand being judged, a restore's
-    landing check waiting, music about to start, a volume fade, and a command waiting for the lock."""
+    landing check waiting, music about to start, a volume fade, and a command waiting for the lock. Each of them would go on
+    for longer than the test may take, so none is over by itself, and what ended did so because of the removal."""
     site = _site(store, fake_ha, tmp_path)
     ext = await _busy(site, fake_ha, monkeypatch)
-    steps = len(fake_ha.calls)
-    await asyncio.sleep(0.2)
-    assert len(fake_ha.calls) > steps  # the lamp fade is stepping
+    monkeypatch.setattr(hands, "SETTLE_S", 600)
     await fake_ha.fire("switch.led_x_night", "off")  # at the wall
     change = HandChange(lights=[("light.x_wall", "off")], scene=None, source="wall", by=None, known=True)
     w = {"change": change, "names": {}, "look": ext._look_key(), "holds": ext._holds_begun, "lamps": set()}
-    ext._check_landing(w, {"switch.led_x_night"}, time.time() + 0.1)
-    ext.expected_leds["switch.led_x_night"] = ("on", time.time() + 0.1)
-    ext.exec.start_fade("media_player.porch", 0.0, 1.0, 5)
-    ext.exec.schedule_music(MusicAction(kind="play", entity_id="media_player.porch", delay_seconds=0.15))
-    await asyncio.sleep(0.01)
-    assert ext.lamps.fading and ext._hand_task and ext._landing and ext.exec._delayed and ext.exec.active_fades
+    until = time.time() + 600
+    ext._check_landing(w, {"switch.led_x_night"}, until)
+    ext.expected_leds["switch.led_x_night"] = ("on", until)
+    ext.exec.start_fade("media_player.porch", 0.0, 1.0, 600)
+    ext.exec.schedule_music(MusicAction(kind="play", entity_id="media_player.porch", delay_seconds=600))
+    await _until(lambda: ext.lamps.fading and ext._hand_task and ext._landing and ext.exec._delayed and ext.exec.active_fades, "all at once")
     await site._lock.acquire()  # a tick holds the lock, the removal waits for it, and a command waits behind the removal
     removing = asyncio.create_task(site.remove("exterior"))
     await asyncio.sleep(0)
@@ -557,10 +709,14 @@ async def test_a_removal_stops_everything_under_way(store, fake_ha, tmp_path, mo
     dropped = [*ext._command_tasks, ext._hand_task, ext._landing, *ext.exec.tasks(), ext.lamps._stepper]
     assert ext._command_tasks and len(dropped) >= 6
     site._lock.release()
-    await asyncio.wait_for(removing, 2)  # it does not wait for what waits for its lock
+    await asyncio.wait_for(removing, 20)  # it does not wait for what waits for its lock
     assert all(t.cancelled() for t in dropped)
     calls, posts, lines, said = len(fake_ha.calls), len(fake_ha.posted), store.recent_log(500), len(site.events)
-    assert asyncio.all_tasks() - {asyncio.current_task()} <= set(site.main._mirror_tasks) | {site.main.publisher._task}
+
+    def left_running() -> set:
+        return asyncio.all_tasks() - {asyncio.current_task()} - set(site.main._mirror_tasks) - {site.main.publisher._task}
+
+    assert left_running() == set()  # so nothing can come of any of it later, however long one waits
     ext._persist_runtime()  # a straggler: it writes nothing, says nothing and sends nothing
     ext._log("info", "system", "still here")
     for _ in range(10):
@@ -570,7 +726,8 @@ async def test_a_removal_stops_everything_under_way(store, fake_ha, tmp_path, mo
     ext._save_runs()
     ext.save_settings(ext.settings())
     await ext.manual_apply(None, None)
-    await asyncio.sleep(0.4)
+    await site.main.mirrored()
+    await _until(lambda: left_running() == set(), "the end of what those started")  # (nor did they start anything that stays)
     assert fake_ha.calls[calls:] == [] and not [p for p in fake_ha.posted[posts:] if p[0] in EXTERIOR]
     assert _held(store, "exterior") == set() and store.recent_log(500) == lines
     assert not [m for m in site.events[said:] if m.get("storyline") == "exterior"]
@@ -607,8 +764,11 @@ async def test_a_pass_that_had_begun_does_not_tick_a_storyline_that_went(store, 
     ticked: list[str] = []
     real = site.main.tick
 
+    begun, go = asyncio.Event(), asyncio.Event()
+
     async def slow() -> None:
-        await asyncio.sleep(0.02)
+        begun.set()
+        await go.wait()
         await real()
 
     async def counted() -> None:
@@ -616,8 +776,11 @@ async def test_a_pass_that_had_begun_does_not_tick_a_storyline_that_went(store, 
 
     site.main.tick, ext.tick = slow, counted  # type: ignore[method-assign]
     passing = asyncio.create_task(site.tick_all())
-    await asyncio.sleep(0.005)
-    await asyncio.gather(site.remove("exterior"), passing)
+    await asyncio.wait_for(begun.wait(), 20)
+    removing = asyncio.create_task(site.remove("exterior"))
+    await _until(lambda: site._lock._waiters, "the removal waiting for the lock")  # the pass has it, and gets to the exterior after
+    go.set()
+    await asyncio.wait_for(asyncio.gather(removing, passing), 20)
     assert ticked == [] and site.main.last_status is not None
 
 
@@ -667,6 +830,54 @@ async def test_home_assistant_refusing_the_removal_of_an_entity_is_passed_over(s
     await site.remove("exterior")
     assert len(tried) == 3 and "exterior" not in site.engines
     assert len(store.recent_log(500)) == rows + 1 and not [r for r in caplog.records if r.levelname in ("WARNING", "ERROR")]
+
+
+@pytest.mark.parametrize("lands", ["while its tasks end", "while a post ends", "while its entities go"])
+async def test_a_removal_whose_request_is_cancelled_is_carried_through(store, fake_ha, tmp_path, lands):
+    """The web request goes (a server closing down, say) in the middle of the removal: whoever cancelled it hears so, and the
+    storyline's entities are out of Home Assistant all the same, with nothing posted after."""
+    site = _site(store, fake_ha, tmp_path)
+    ext = await _exterior(site, fake_ha)
+    await _pass(site)
+    await _until(lambda: set(EXTERIOR) <= set(fake_ha.entities), "its entities")
+    here, go = asyncio.Event(), asyncio.Event()
+
+    async def slow_to_end() -> None:
+        try:
+            await asyncio.Event().wait()
+        finally:
+            here.set()
+            await go.wait()
+
+    plain = fake_ha.rest
+
+    async def slow_rest(method, path, json=None):
+        if path.startswith("/states/"):
+            here.set()
+            await go.wait()
+        return await plain(method, path, json)
+
+    if lands == "while its tasks end":
+        ext._command_tasks.add(asyncio.create_task(slow_to_end()))
+    elif lands == "while a post ends":
+        fake_ha.set_state = lambda *_args: slow_to_end()
+        ext.publisher.update({EXTERIOR[0]: ("hold", {})})
+    else:
+        fake_ha.rest = slow_rest
+    await asyncio.sleep(0)  # (what was just begun gets as far as its wait)
+    posted = len(fake_ha.posted)
+    removing = asyncio.create_task(site.remove("exterior"))
+    await asyncio.wait_for(here.wait(), 20)
+    ext.publisher.update({EXTERIOR[0]: ("auto", {})})
+    removing.cancel()
+    await asyncio.sleep(0)
+    go.set()
+    await asyncio.wait([removing], timeout=20)
+    assert removing.cancelled() and not site._lock.locked()
+    assert not set(EXTERIOR) & set(fake_ha.entities) and set(FIRST) <= set(fake_ha.entities)
+    assert ext.publisher._task.done() and fake_ha.posted[posted:] == []
+    assert list(site.engines) == ["main"] and _held(store, "exterior") == set()
+    assert _said(store)[-1]["message"].startswith('Storyline "Exterior" removed')
 
 
 # ----------------------------------------------------------------------------- what the storylines share

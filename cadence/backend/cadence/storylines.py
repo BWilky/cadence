@@ -288,6 +288,20 @@ def unused_storyline_documents(base: Store) -> dict[str, str]:
     return _read_storylines(base)[1]
 
 
+def ids_in_use(base: Store) -> set[str]:
+    """The storyline ids a new one cannot have: each that a storyline document is kept under, whether or not it is run, and
+    each that any other document still says it is of (its `storyline_id`, or its kind's `:<id>`)."""
+    used: set[str] = set()
+    for kind in base.kinds():
+        used.add(kind.partition(":")[2])
+        for key, doc in base.keyed(kind):
+            if kind == KIND_STORYLINE:
+                used.add(key)
+            elif isinstance(doc, dict):
+                used.add(str(doc.get("storyline_id") or ""))
+    return used - {""}
+
+
 def new_storyline_id(name: str, taken: Iterable[str]) -> str:
     """The id a new storyline gets from its name: its letters a to z and digits, in lower case, with an underscore for
     whatever stands between them, at most 32 long (a name with none of them gives ``storyline``). Never ``main`` nor one of
