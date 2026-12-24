@@ -7,13 +7,15 @@
   templates, chapters, scenes, lamps, rules, planned days and auto mode. **Settings → System** ends
   with a new section, **Storylines**: type a name, press **Add storyline**, and it runs at once, with
   no restart. Until now a second storyline could only be written into Cadence's storage by hand. A
-  building that adds none sees this one section and carries on as it was.
+  building that adds none sees this section, and the outage line under **General** (below), and
+  carries on as it was.
 - **A new storyline starts empty, and in a dry run of its own.** Its **Dry run** switch is on its row
   in the list: Cadence logs what it would do and sends nothing for that storyline, while the others
   run for real. Switching it off asks "Go live?" first and sends nothing at that moment: its lights
-  follow from its next chapter, or from **Re-apply current chapter** on its Now page. The whole
-  site's dry run and the add-on's still stop everything. A new storyline's auto mode is set to
-  always, so it runs as soon as it has a day to run.
+  follow from its next chapter, or from **Re-apply current chapter** on its Now page. A manual hold
+  begun in that dry run ends with it. The manual has the steps for taking lights over from another
+  automation (*Adding one, and its dry run*). The whole site's dry run and the add-on's still stop
+  everything. A new storyline's auto mode is set to always, so it runs as soon as it has a day to run.
 - **A picker for the storyline shown.** With more than one, a picker under the title (at the top of
   the screen on a phone) chooses whose pages you see. The choice is in the page's address, so the
   back button, a link and two open tabs each keep their own. Changing it asks about unsaved edits
@@ -31,7 +33,8 @@
   the running chapter's look again when it is back, and Activity says "Back after 42 minutes:
   'Evening' · Dark". It goes out over the chapter's own fade, or over what is left of that fade when
   it was still under way, and the music is left as it is. It waits up to five minutes for Home
-  Assistant to load the keypads. Nothing is sent under a manual hold, with auto mode off, or into an
+  Assistant to load the keypads. On a machine that starts with an old time after a power cut, it asks
+  again once the clock is right. Nothing is sent under a manual hold, with auto mode off, or into an
   empty building on a day that runs only when occupied. A lamp of a left-alone group that somebody
   has changed is not touched. Empty is off. It is off in the first storyline, so nothing changes
   there until you set it, and 10 minutes in a new one.
@@ -39,7 +42,7 @@
   its own Away set-up (template, sensor, quiet times): one that has an Away template runs it during a
   period, and one that has none runs as usual. A period can be added from any storyline's page once
   one of them is set up; ending it ends it for all; **Away lights now** acts on every storyline where
-  somebody is in.
+  somebody is in. That a period was added, removed or ended is said in the first storyline's Activity.
 - **In Home Assistant** a storyline has three entities of its own, `sensor.cadence_<id>_status`,
   `sensor.cadence_<id>_chapter` and `sensor.cadence_<id>_days`, where the id is made from the name it
   was added with ("Car park" is `car_park`) and never changes. The `cadence_command` event takes a
@@ -53,8 +56,8 @@
   runs its day.
 - **Smaller things.** Saving a scene, a template or a lamp under an id that another storyline has is
   still refused, and the message now gives that storyline's name in place of its id. The starter
-  set-ups are offered in the first storyline only. A Settings page left open from before the update
-  keeps the outage setting when it saves.
+  set-ups are offered in the first storyline only, and **Replace** no longer changes the site's name.
+  A Settings page left open from before the update keeps the outage setting when it saves.
 - **Going back to 0.26.0.** A storyline that is in a dry run of its own **would go live**: 0.26.0
   does not know that switch. Before you go back, remove such a storyline, or put the whole site in
   dry run (**Settings → General → Safety**) and leave it there. Everything else loads as it is,

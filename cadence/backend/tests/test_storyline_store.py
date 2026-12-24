@@ -1,3 +1,6 @@
+import re
+from pathlib import Path
+
 import pytest
 from pydantic import ValidationError
 
@@ -138,6 +141,14 @@ def test_storyline_keeps_only_its_own_settings_fields():
     assert set(STORYLINE_FIELDS) < set(Settings.model_fields)
     with pytest.raises(ValidationError):
         Storyline(id="Bad Id", name="x")
+
+
+def test_the_app_and_the_server_agree_on_what_is_a_storylines_own():
+    """The Settings page says whose each setting is ("Whole site", or the storyline's name) by a list of its own."""
+    source = (Path(__file__).parents[2] / "frontend" / "src" / "settingsSave.ts").read_text(encoding="utf-8")
+    written = re.search(r"^const STORYLINE_FIELDS\b[^=]*= \[(.*?)\];", source, re.DOTALL | re.MULTILINE)
+    assert written, "STORYLINE_FIELDS is no longer written out in settingsSave.ts"
+    assert sorted(re.findall(r'"(\w+)"', written[1])) == sorted(STORYLINE_FIELDS)
 
 
 def test_keyed_is_not_reachable_through_a_view(store):

@@ -82,16 +82,20 @@ export function loadAfresh(to: string, storyline: string, why: Arrival = "chosen
   reload(RELOAD_AGAIN_MS);
 }
 
+const GONE_WAIT_MS = 10_000;
 let goneSeen = false;
 
 /** The server does not run the storyline shown: go to the first, at the same page's top, and let the page that loads there
  * say why (`ARRIVAL`). The list, asked for without naming a storyline, tells one that could not be started from one that
- * was removed. Nothing asks about unsaved edits, as there is nowhere left to save them. The address is replaced, so Back
- * does not lead here again. */
+ * was removed; when it fails, or does not answer within `GONE_WAIT_MS`, the storyline counts as removed. Nothing asks about
+ * unsaved edits, as there is nowhere left to save them. The address is replaced, so Back does not lead here again. */
 async function storylineGone(): Promise<void> {
   if (isFirstStoryline || goneSeen) return;
   goneSeen = true;
-  const list = await send<Storyline[]>("GET", "api/storylines").catch(() => []);
+  const list = await Promise.race([
+    send<Storyline[]>("GET", "api/storylines").catch((): Storyline[] => []),
+    new Promise<Storyline[]>((giveUp) => window.setTimeout(() => giveUp([]), GONE_WAIT_MS)),
+  ]);
   loadAfresh(parseAddress().route.split("/")[0], FIRST, list.some((s) => s.id === STORYLINE && s.problem) ? "not_started" : "removed");
 }
 

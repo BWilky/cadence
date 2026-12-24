@@ -51,7 +51,7 @@ class FakeHA:
         self.rest_calls: list[tuple] = []  # REST calls: (method, path, json)
         self.rest_refused: int | None = None  # the HTTP status every REST call is refused with; None = answered
         self.scene_configs: dict[str, dict] = {}  # REST path -> the scene configuration posted there
-        self.entities: dict[str, tuple[str, dict]] = {}  # the entities `set_state` made, as last posted: (state, attributes)
+        self.made: dict[str, tuple[str, dict]] = {}  # the entities `set_state` made, as last posted: (state, attributes)
         self._job_ids = 0
         # Every call gets a context of its own, as in Home Assistant: its id is in the answer, and on the states of the
         # lamps that obey it. call_contexts: (the call as in `calls`, or in `queries`, its context id), in order.
@@ -78,18 +78,18 @@ class FakeHA:
     async def set_state(self, entity_id, state, attributes=None):
         self.posted = getattr(self, "posted", [])
         self.posted.append((entity_id, state, attributes or {}))
-        self.entities[entity_id] = (state, attributes or {})
+        self.made[entity_id] = (state, attributes or {})
 
     async def rest(self, method, path, json=None):
         """Home Assistant's REST API, as far as its scene configuration: a configuration posted is kept, and a GET
         answers it (404 for one it was never given); a DELETE of one it was never given is answered as Home Assistant
         does, 400 "Resource not found". And the DELETE of a state (`/states/<entity>`): an entity posted with `set_state`
-        goes from `entities`; one it does not have is a 404."""
+        goes from `made`; one it does not have is a 404."""
         self.rest_calls.append((method, path, json))
         if self.rest_refused is not None:
             raise HAError(f"{method} {path}: HTTP {self.rest_refused}", status=self.rest_refused)
         if method == "DELETE" and path.startswith("/states/"):
-            if self.entities.pop(path.removeprefix("/states/"), None) is None:
+            if self.made.pop(path.removeprefix("/states/"), None) is None:
                 raise HAError(f"{method} {path}: HTTP 404 Entity not found.", status=404)
             return {"message": "Entity removed."}
         if method == "GET":

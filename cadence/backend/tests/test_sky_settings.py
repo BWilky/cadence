@@ -212,3 +212,16 @@ def test_save_settings_and_a_seed_import_write_the_current_schema(engine):
     engine.store.put("settings", "main", raw)
     load_seed(engine.store, "starter")
     assert engine.store.get("settings", "main")["schema_version"] == 2
+
+
+def test_a_starter_set_up_keeps_the_sites_name(engine):
+    """A name is the building's, not a set-up's: neither "Add missing" nor "Replace" changes it. The rest of the settings the
+    set-up has, "Replace" takes from it, as before."""
+    s = engine.settings()
+    assert s.site_name == "Cadence"  # a first start takes the set-up's
+    s.site_name, s.auto_source = "Example Hall", "always"
+    engine.save_settings(s)
+    load_seed(engine.store, "starter")
+    assert (engine.settings().site_name, engine.settings().auto_source) == ("Example Hall", "always")
+    load_seed(engine.store, "starter", replace=True)
+    assert (engine.settings().site_name, engine.settings().auto_source) == ("Example Hall", "either")

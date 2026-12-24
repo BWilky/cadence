@@ -51,6 +51,8 @@ def load_seed(store: Store, name: str, *, replace: bool = False) -> dict:
             store.put(KIND_TEMPLATE, t.id, t.model_dump())
             added["templates"] += 1
     current = store.get(KIND_SETTINGS, "main") or {}
+    if current.get("site_name"):  # a name is the building's, not a set-up's: "Replace" keeps it too
+        settings_patch = {k: v for k, v in settings_patch.items() if k != "site_name"}
     merged = {**current, **settings_patch} if (replace or not current) else {**settings_patch, **current}
     if "default_template_id" not in merged and templates:
         merged["default_template_id"] = templates[0].id

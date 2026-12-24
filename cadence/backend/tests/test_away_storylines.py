@@ -129,14 +129,15 @@ async def test_a_period_covers_every_storyline_set_up_for_it(store, fake_ha, tmp
 
 
 async def test_a_period_can_cover_only_the_second(store, fake_ha, tmp_path):
-    """The first keeps the warning it has today; the second goes to its away lights."""
+    """The first keeps the warning it has today, and says the period, which is the site's; the second goes to its away
+    lights."""
     site = _two(store, fake_ha, tmp_path, "exterior")
     await _pass(site)
     assert site.engine("exterior").away_add(*DAYS)[0]
     assert await _pass(site, fake_ha) == ["scene.exterior_away"]
     await _pass(site)
     assert site.main.away is None
-    assert _said(store) == ["Away is scheduled but no Away template is chosen; it is not running"]
+    assert _said(store) == ["Away is on until Sep 30", "Away is scheduled but no Away template is chosen; it is not running"]
 
 
 @pytest.mark.parametrize(
@@ -167,6 +168,57 @@ async def test_a_period_is_added_from_a_storyline_that_is_not_set_up(store, fake
     assert ext.last_command["message"] == "Away is on until Sep 30"
     assert await _pass(site, fake_ha) == ["scene.main_away"]
     assert ext.away is None and site.main.away.state == "away"
+
+
+@pytest.mark.parametrize("sid", ["main", "exterior"])
+async def test_what_is_said_of_a_period_is_the_sites_whichever_page_asked(store, fake_ha, tmp_path, sid):
+    """Added, taken out again and ended early: in the first storyline's log, once. What each does for it is in its own."""
+    site = _two(store, fake_ha, tmp_path, "main", "exterior")
+    await _pass(site)
+    eng = site.engine(sid)
+    assert eng.away_add("2026-10-04", "2026-10-06")[0]
+    assert eng.away_remove(store.list("away")[0]["id"])[0]
+    assert eng.away_add(*DAYS)[0]
+    await _pass(site)
+    assert eng.away_end()[0]
+    await _pass(site)
+    over = "Away ended: the period is over"
+    own = {
+        name: ["Away until Sep 30 → away lights", f"Away → '{name}_away_on' · On", over, f"Away ended → '{name}_day_on' · On"]
+        for name in ("main", "exterior")
+    }
+    periods = ["Away from Oct 4 to Oct 6", "Away period Oct 4 to Oct 6 removed", "Away is on until Sep 30"]
+    assert _said(store, "exterior") == own["exterior"]
+    assert _said(store) == [*periods, *own["main"][:2], "Away ended early", *own["main"][2:]]
+
+
+def _away_days(fake_ha, entity: str) -> list[str]:
+    """The days inside an away period, as the entity of the coming days was last posted."""
+    posted = [attrs for eid, _, attrs in fake_ha.posted if eid == entity]
+    return [d["date"] for d in posted[-1]["days"] if d["away"]]
+
+
+@pytest.mark.parametrize("sid", ["main", "exterior"])
+async def test_a_period_is_in_every_storylines_coming_days_at_once(store, fake_ha, tmp_path, sid):
+    """On the next pass, with not a second gone by, whichever page it was added, removed or ended from."""
+    site = _two(store, fake_ha, tmp_path, "main", "exterior")
+    days = ("sensor.cadence_days", "sensor.cadence_exterior_days")
+    eng = site.engine(sid)
+
+    async def seen() -> list[list[str]]:
+        await _pass(site)
+        await asyncio.gather(*(e.publisher._task for e in site.engines.values() if e.publisher._task))
+        return [_away_days(fake_ha, entity) for entity in days]
+
+    assert await seen() == [[], []]
+    eng.away_add("2026-10-04", "2026-10-06")
+    assert await seen() == [["2026-10-04", "2026-10-05", "2026-10-06"]] * 2
+    eng.away_remove(store.list("away")[0]["id"])
+    assert await seen() == [[], []]
+    eng.away_add("2026-09-22", "2026-09-24")
+    assert await seen() == [["2026-09-23", "2026-09-24"]] * 2
+    eng.away_end()
+    assert await seen() == [[], []]
 
 
 async def test_days_of_its_own_are_still_said_of_a_storyline_that_is_set_up(store, fake_ha, tmp_path):

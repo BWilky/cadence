@@ -82,9 +82,10 @@ class _InTurns:
 
 @pytest.fixture
 def clock(monkeypatch) -> dict:
-    """The one clock of the building: `time.time`, and every engine's, one made later as well."""
+    """The one clock of the building: `time.time`, and both of every engine's, one made later as well."""
     clock = {"now": START}
     monkeypatch.setattr(Engine, "now", lambda self: clock["now"].astimezone(self.tz))
+    monkeypatch.setattr(Engine, "monotonic", lambda self: clock["now"].timestamp())
     monkeypatch.setattr(time, "time", lambda: clock["now"].timestamp())
     monkeypatch.setattr(lamp_runner, "asyncio", _InTurns())
     monkeypatch.setattr(hands, "SETTLE_S", 0)
@@ -315,7 +316,7 @@ async def _three_days(tmp_path, clock: dict, *, second: bool) -> tuple[list[dict
         outside = {
             "calls": [call for call in ha.calls[sent:] if _outside(call)],
             "posted": sorted({post[0] for post in ha.posted[posted:]} - FIRST),
-            "there": sorted(ha.entities),
+            "there": sorted(ha.made),
             "stored": theirs,
             "mirrored": [path for path in ha.scene_configs if "_x_" in path],
         }

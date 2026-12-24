@@ -63,6 +63,18 @@ def test_a_bare_engine_still_serves_main(engine):
     assert [s["id"] for s in c.get("/api/storylines").json()] == ["main"]
 
 
+def test_home_assistants_entities_are_answered_in_any_storyline(store, fake_ha, tmp_path):
+    """The list the pickers offer: Home Assistant's, so the same whichever storyline asks."""
+    site, c = _site_client(store, fake_ha, tmp_path)
+    motion = {"entity_id": "binary_sensor.motion", "name": "binary_sensor.motion", "state": "off"}
+    for params in ({}, EXTERIOR):
+        answer = c.get("/api/ha/entities", params=params)
+        assert answer.status_code == 200 and {e["entity_id"] for e in answer.json()} == set(fake_ha.states)
+        (one,) = c.get("/api/ha/entities", params={"domain": "binary_sensor", **params}).json()
+        assert {key: one[key] for key in motion} == motion
+        assert [e["entity_id"] for e in c.get("/api/ha/entities", params={"search": "LUX", **params}).json()] == ["sensor.lux"]
+
+
 def test_a_save_goes_to_the_storyline_named(store, fake_ha, tmp_path):
     site, c = _site_client(store, fake_ha, tmp_path)
     scene = {"id": "x_night", "name": "Night"}

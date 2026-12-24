@@ -14,7 +14,7 @@ from cadence.config import Options
 from cadence.engine import hands, lamp_runner
 from cadence.engine.engine import Engine
 from cadence.engine.site import Site
-from cadence.models import ChapterMusic, LampColour, LampGroup, LampLevel, LampScene
+from cadence.models import ChapterDef, ChapterMusic, LampColour, LampGroup, LampLevel, LampScene, Variant
 from cadence.seed import load_seed
 
 from .conftest import make_engine
@@ -80,10 +80,12 @@ async def _lit(engine, fake_ha, minutes: float | None = 10, when: datetime = NIN
 
 
 async def _start(fake_ha, store, tmp_path, when: datetime) -> Engine:
-    """Cadence starts at `when`, as it really does: a first tick before Home Assistant answers, then the connection."""
+    """Cadence starts at `when`, as it really does: a first tick before Home Assistant answers, then the connection. Its
+    monotonic clock moves with the time the test gives it: the host's clock is right (`_behind`: when it is not)."""
     fake_ha.connected.clear()
     again = make_engine(store, fake_ha, tmp_path, connect=False)
     again.lamps.clock = lambda: again.now().timestamp()
+    again.monotonic, again._began = (lambda: again.now().timestamp()), when.timestamp()  # type: ignore[method-assign]
     await _tick(again, when)
     _connect(again, fake_ha)
     return again
@@ -514,6 +516,33 @@ async def test_a_second_outage_in_the_same_fade_still_ends_it_when_it_would_have
         await _cut_off(engine, fake_ha, engine.now(), NINE + timedelta(minutes=back))
         await _tick(engine, NINE + timedelta(minutes=back))
         assert _looks(fake_ha)[-1] == _left(left)
+
+
+async def test_the_fade_of_a_chapter_with_no_look_of_its_own_ends_when_it_would_have(engine, fake_ha):
+    """Daytime has no look, and its lamps are given the default's beneath it: their fade is the look's as any other is."""
+    glow = Variant(key="on", label="On", scene_ids=["day_sunny"])
+    engine.store.put("chapter", "glow", ChapterDef(id="glow", name="Glow", variants=[glow]).model_dump())
+    _chapter(engine, variants=[])
+    t = engine.store.get("template", "standard_day")
+    engine.store.put("template", "standard_day", {**t, "default_chapter": "glow", "unnamed_lamps": "default"})
+    engine.lamps.clock = lambda: engine.now().timestamp()
+    fake_ha.lamp("light.desk")
+    engine.save_lamp_group(LampGroup(id="desk", name="Desk", entities=["light.desk"]))
+    engine.save_lamp_scene(LampScene(id="up", name="Up", tone=LampColour(kelvin=2700), levels={"light.desk": LampLevel(brightness=60)}))
+    _configure(engine, fake_ha)
+    _give(engine, "day_sunny", "up")
+    _resend(engine)
+    await _tick(engine, NINE)
+    assert engine.applied["chapter_id"] == "daytime_am" and engine.applied["variant_key"] is None and engine.lamps.fading
+    back, ends = NINE + timedelta(minutes=12), NINE + timedelta(minutes=20)
+    await _cut_off(engine, fake_ha, NINE + timedelta(seconds=15), back)
+    fake_ha.calls.clear()
+    await _tick(engine, back)
+    await engine.lamps.settle()
+    assert _logged(engine, "Back after") == ["Back after 12 minutes: 'Daytime'"]
+    assert engine.lamps.fade.ends == ends.timestamp() and datetime.fromisoformat(engine.transition["until"]) == ends
+    assert set(_percents(fake_ha)) == {36}  # its place on the line it had
+    engine.lamps.stop_all()
 
 
 async def test_the_last_seconds_of_a_fade_are_not_faded(engine, fake_ha):
@@ -1076,6 +1105,316 @@ async def test_the_clocks_going_forward_is_no_outage(engine, fake_ha):
     await _cut_off(engine, fake_ha, before, before)
     await _tick(engine, after)
     assert _looks(fake_ha) == [] and not _logged(engine, "Back after")
+
+
+# ----------------------------------------------------------------------------- a host whose clock is behind after a power cut
+SLOW = HOUR  # how far the clock of a host with no clock battery is behind after an hour without power
+
+
+async def _behind(engine, true: datetime, by: timedelta = SLOW) -> None:
+    """A tick at the time `true`, while the host's clock is `by` behind. The monotonic clock follows the true time."""
+    engine.monotonic = lambda: true.timestamp()  # type: ignore[method-assign]
+    await _tick(engine, true - by)
+
+
+async def _powered(engine, fake_ha, store, tmp_path, true: datetime = NINE + HOUR, by: timedelta = SLOW) -> Engine:
+    """The power was cut at nine and is back at `true`: Cadence starts and is connected, with the clock `by` behind. Not
+    ticked since the connection."""
+    again = await _restart(engine, fake_ha, store, tmp_path, true - by)
+    again.monotonic, again._began = (lambda: true.timestamp()), true.timestamp()  # type: ignore[method-assign]
+    return again
+
+
+def _later(minutes: float) -> datetime:
+    return NINE + HOUR + timedelta(minutes=minutes)
+
+
+async def test_the_outage_is_judged_again_when_the_clock_is_put_right(engine, fake_ha, store, tmp_path):
+    """The clock starts at the minute the power went, so the first tick sees no outage. Three minutes later it is right."""
+    await _lit(engine, fake_ha)
+    again = await _powered(engine, fake_ha, store, tmp_path)
+    for minutes in (0, 1, 2):
+        await _behind(again, _later(minutes))
+    assert _looks(fake_ha) == [] and not _logged(again, "Back after")
+    assert _stamped(again) == NINE + timedelta(minutes=2)  # the ticks meanwhile kept a time of their own
+    for minutes in (3, 4, 9, 30):
+        await _behind(again, _later(minutes), timedelta(0))
+    assert _looks(fake_ha) == [FADE_BACK]
+    assert _logged(again, "Back after") == [BACK]  # to the first tick, not to the one that saw the clock put right
+    assert _stamped(again) == _later(30)
+
+
+@pytest.mark.parametrize(("seconds", "sent"), [(60, False), (61, True)])
+async def test_a_minute_is_what_a_clock_may_drift(engine, fake_ha, store, tmp_path, seconds, sent):
+    """Away for 55 seconds by the clock at first, with the setting at one minute; the clock then goes forward by `seconds`."""
+    await _lit(engine, fake_ha, minutes=1)
+    ahead = timedelta(seconds=seconds)
+    first = NINE + timedelta(seconds=55) + ahead
+    again = await _powered(engine, fake_ha, store, tmp_path, first, ahead)
+    await _behind(again, first, ahead)
+    await _behind(again, first + timedelta(seconds=15), timedelta(0))
+    assert len(_looks(fake_ha)) == int(sent)
+
+
+@pytest.mark.parametrize(("minutes", "sent"), [(10, True), (10.1, False)])
+async def test_ten_minutes_after_the_start_the_clock_is_taken_as_it_is(engine, fake_ha, store, tmp_path, minutes, sent):
+    await _lit(engine, fake_ha)
+    again = await _powered(engine, fake_ha, store, tmp_path)
+    for early in (1, 5, 9.9):
+        await _behind(again, _later(early))
+    for late in (minutes, minutes + 1):
+        await _behind(again, _later(late), timedelta(0))
+    assert len(_looks(fake_ha)) == int(sent)
+
+
+@pytest.mark.parametrize("cut_off", [False, True])
+async def test_a_clock_put_right_is_judged_once(engine, fake_ha, store, tmp_path, cut_off):
+    """Put forward by five minutes first, which makes no outage, and by the rest later. A connection lost for a moment
+    between the two is no second start."""
+    await _lit(engine, fake_ha)
+    again = await _powered(engine, fake_ha, store, tmp_path)
+    await _behind(again, _later(0))
+    await _behind(again, _later(1), SLOW - timedelta(minutes=5))
+    if cut_off:
+        _lose(again, fake_ha)
+        _connect(again, fake_ha)
+        await _behind(again, _later(1.5), SLOW - timedelta(minutes=5))
+    for minutes in (2, 3):
+        await _behind(again, _later(minutes), timedelta(0))
+    assert _looks(fake_ha) == [] and not _logged(again, "Back after")
+
+
+async def test_a_clock_put_back_after_a_start_is_no_outage(engine, fake_ha, store, tmp_path):
+    await _lit(engine, fake_ha)
+    again = await _powered(engine, fake_ha, store, tmp_path, NINE + timedelta(minutes=5), timedelta(0))
+    await _behind(again, NINE + timedelta(minutes=5), timedelta(0))
+    for minutes in (6, 7):
+        await _behind(again, NINE + timedelta(minutes=minutes), timedelta(minutes=30))
+    assert _looks(fake_ha) == [] and not _logged(again, "Back after")
+
+
+async def test_the_clocks_going_forward_after_a_start_are_no_jump(engine, fake_ha, store, tmp_path):
+    zone = _Spring()
+    before = NINE.replace(minute=0, second=50, tzinfo=zone)
+    after = NINE.replace(hour=10, minute=1, second=5, tzinfo=zone)  # fifteen seconds later
+    await _lit(engine, fake_ha, when=before)
+    again = await _restart(engine, fake_ha, store, tmp_path, before)
+    await _tick(again, before)
+    await _tick(again, after)
+    assert _looks(fake_ha) == [] and not _logged(again, "Back after")
+    # Nor do they stand in for one: the clock is found to be twenty minutes behind only now.
+    again.monotonic = lambda: after.timestamp() + 15  # type: ignore[method-assign]
+    await _tick(again, after + timedelta(minutes=20, seconds=15))
+    assert len(_looks(fake_ha)) == 1 and len(_logged(again, "Back after 20 minutes: ")) == 1
+
+
+async def test_a_clock_put_forward_with_no_start_before_it_is_no_outage(engine, fake_ha, store, tmp_path):
+    """Neither while it runs, nor after a lost connection."""
+    await _lit(engine, fake_ha)
+    engine = await _restart(engine, fake_ha, store, tmp_path, NINE)
+    await _tick(engine, NINE)
+    later = NINE + timedelta(minutes=11)
+    await _tick(engine, later)
+    await _cut_off(engine, fake_ha, later, later + timedelta(minutes=1))
+    await _tick(engine, later + timedelta(minutes=1))
+    engine.monotonic = lambda: later.timestamp() + 75  # type: ignore[method-assign]
+    await _tick(engine, later + HOUR)
+    assert _looks(fake_ha) == [] and not _logged(engine, "Back after")
+
+
+async def test_a_chapter_that_changed_by_the_right_clock_comes_up_by_its_own_path(engine, fake_ha, store, tmp_path):
+    await _lit(engine, fake_ha)
+    meal, noon = _meal_linked(engine, fake_ha), NINE.replace(hour=12)
+    again = await _powered(engine, fake_ha, store, tmp_path, noon, 3 * HOUR)
+    await _behind(again, noon, 3 * HOUR)
+    for minutes in (1, 2, 9):
+        await _behind(again, noon + timedelta(minutes=minutes), timedelta(0))
+    assert _looks(fake_ha) == [meal] and not _logged(again, "Back after")
+
+
+@pytest.mark.parametrize("known", [4, None])
+async def test_the_wait_for_the_keypads_counts_from_the_connection_whatever_the_clock(engine, fake_ha, store, tmp_path, known):
+    """The clock is right after two minutes and the keypads are not there: the look waits, until they are (after four) or
+    until five minutes from the connection."""
+    await _lit(engine, fake_ha)
+    fake_ha.set(LED, "unavailable")
+    again = await _powered(engine, fake_ha, store, tmp_path)
+    await _behind(again, _later(0))
+    for minutes in (2, 3, 3.9):
+        await _behind(again, _later(minutes), timedelta(0))
+    assert _looks(fake_ha) == [] and not _logged(again, "Back after")
+    if known:
+        fake_ha.set(LED, "off")
+        await _behind(again, _later(known), timedelta(0))
+    else:
+        await _behind(again, _later(4.9), timedelta(0))
+        assert _looks(fake_ha) == []
+        await _behind(again, _later(5), timedelta(0))
+    assert _looks(fake_ha) == [FADE_BACK] and _logged(again, "Back after") == [BACK]
+
+
+@pytest.mark.parametrize("right_at", [2.5, 1.2])
+async def test_the_connection_lost_again_before_the_clock_is_right(engine, fake_ha, store, tmp_path, right_at):
+    """The five minutes are the last connection's (a minute and a half after the start), whether the clock was put right
+    after it or while it was away."""
+    await _lit(engine, fake_ha)
+    fake_ha.set(LED, "unavailable")
+    again = await _powered(engine, fake_ha, store, tmp_path)
+
+    async def at(minutes: float) -> None:
+        await _behind(again, _later(minutes), SLOW if minutes < right_at else timedelta(0))
+
+    await at(0)
+    _lose(again, fake_ha)
+    await at(1)
+    await at(1.5)
+    _connect(again, fake_ha)
+    for minutes in (1.5, 3, 6.4):
+        await at(minutes)
+        assert _looks(fake_ha) == [], minutes
+    await at(6.5)
+    assert _looks(fake_ha) == [FADE_BACK] and len(_logged(again, "Back after")) == 1
+
+
+async def test_an_outage_seen_too_short_at_first_is_named_right_and_sent_once(engine, fake_ha, store, tmp_path):
+    """The clock is three quarters of an hour behind: fifteen minutes are seen at first, and the look waits for the keypads."""
+    await _lit(engine, fake_ha)
+    fake_ha.set(LED, "unavailable")
+    behind = timedelta(minutes=45)
+    again = await _powered(engine, fake_ha, store, tmp_path, by=behind)
+    await _behind(again, _later(0), behind)
+    assert again._resend.away == timedelta(minutes=15)
+    await _behind(again, _later(1), timedelta(0))
+    assert _looks(fake_ha) == []  # the clock put forward does not end the wait
+    fake_ha.set(LED, "off")
+    for minutes in (2, 3):
+        await _behind(again, _later(minutes), timedelta(0))
+    assert _looks(fake_ha) == [FADE_BACK] and _logged(again, "Back after") == [BACK]
+
+
+async def _nothing_ends_it(engine) -> None:
+    pass
+
+
+async def _seen_and_sent(engine) -> None:
+    """(the clock is only three quarters of an hour behind: the first tick saw an outage)"""
+
+
+async def _auto_off(engine) -> None:
+    engine.set_auto_override("off")
+
+
+@pytest.mark.parametrize(
+    ("ends", "looks"),
+    [
+        (_nothing_ends_it, 1),
+        (_ends_by_hand, 1),
+        (_ends_hold, 0),
+        (_ends_resume, 1),
+        (_ends_template, 1),
+        (_ends_template_later, 0),
+        (_ends_template_with_auto_off, 0),
+        (_ends_setting, 0),
+        (_seen_and_sent, 1),
+        (_auto_off, 0),
+    ],
+)
+async def test_what_ends_the_judging_again(engine, fake_ha, store, tmp_path, ends, looks):
+    """What ends the wait for the keypads ends this too, between the first tick and the clock put right; and a limit that
+    stops the look then stops it for good."""
+    by = timedelta(minutes=45) if ends is _seen_and_sent else SLOW
+    await _lit(engine, fake_ha)
+    again = await _powered(engine, fake_ha, store, tmp_path, by=by)
+    await _behind(again, _later(0), by)
+    await ends(again)
+    await _behind(again, _later(1), by)
+    for minutes in (2, 3):
+        await _behind(again, _later(minutes), timedelta(0))
+    again.set_auto_override("none")
+    if ends is _ends_setting:
+        _resend(again)
+    for minutes in (4, 8):
+        await _behind(again, _later(minutes), timedelta(0))
+    assert len(_looks(fake_ha)) == looks
+    assert len(_logged(again, "Back after")) == (1 if ends in (_nothing_ends_it, _seen_and_sent) else 0)
+
+
+async def test_a_limit_that_stopped_the_look_at_first_stops_it_for_good(engine, fake_ha, store, tmp_path):
+    """The clock is three quarters of an hour behind: the first tick sees fifteen minutes away, with auto mode off. Auto
+    mode is on again when the clock is put right."""
+    await _lit(engine, fake_ha)
+    engine.set_auto_override("off")
+    behind = timedelta(minutes=45)
+    again = await _powered(engine, fake_ha, store, tmp_path, by=behind)
+    await _behind(again, _later(0), behind)
+    again.set_auto_override("none")
+    await _behind(again, _later(1), behind)
+    for minutes in (2, 3):
+        await _behind(again, _later(minutes), timedelta(0))
+    assert _looks(fake_ha) == [] and not _logged(again, "Back after")
+
+
+async def test_a_look_only_noted_is_not_judged_again(engine, fake_ha, store, tmp_path):
+    await _lit(engine, fake_ha)
+    engine.applied = {**engine.applied, "noted": True}
+    engine._persist_runtime()
+    again = await _powered(engine, fake_ha, store, tmp_path)
+    await _behind(again, _later(0))
+    again.applied.pop("noted")
+    for minutes in (1, 2):
+        await _behind(again, _later(minutes), timedelta(0))
+    assert _looks(fake_ha) == [] and not _logged(again, "Back after")
+
+
+async def test_a_look_that_went_out_before_the_first_judging_is_not_judged_again(engine, fake_ha, store, tmp_path):
+    """The connection comes during a tick, which brings up the chapter that changed. The first judging is then a later
+    connection's, and what the start found is no longer asked about."""
+    await _lit(engine, fake_ha, when=NINE.replace(hour=11, minute=40))
+    meal, lunch = _meal_linked(engine, fake_ha), NINE.replace(hour=12, minute=46)
+    again = await _restart(engine, fake_ha, store, tmp_path, lunch - HOUR)
+    _lose(again, fake_ha)
+    again._began = lunch.timestamp()
+    reads = again._refresh_calendar
+
+    async def connects(day) -> None:
+        if not fake_ha.connected.is_set():
+            _connect(again, fake_ha)
+        await reads(day)
+
+    again._refresh_calendar = connects  # type: ignore[method-assign]
+    await _behind(again, lunch)
+    assert _looks(fake_ha) == [meal]
+    again._refresh_calendar = reads  # type: ignore[method-assign]
+    await _behind(again, lunch + timedelta(seconds=15))
+    _lose(again, fake_ha)
+    _connect(again, fake_ha)
+    await _behind(again, lunch + timedelta(seconds=30))
+    for minutes in (1, 2):
+        await _behind(again, lunch + timedelta(minutes=minutes), timedelta(0))
+    assert _looks(fake_ha) == [meal] and not _logged(again, "Back after")
+
+
+async def test_a_second_start_before_the_clock_is_right_still_finds_the_outage(engine, fake_ha, store, tmp_path):
+    """The time in the store is by then the wrong clock's, and the clock put right counts from that."""
+    await _lit(engine, fake_ha)
+    again = await _powered(engine, fake_ha, store, tmp_path)
+    for minutes in (0, 1, 2):
+        await _behind(again, _later(minutes))
+    again = await _powered(again, fake_ha, store, tmp_path, _later(3))
+    await _behind(again, _later(3))
+    assert _looks(fake_ha) == []
+    await _behind(again, _later(4), timedelta(0))
+    assert _looks(fake_ha) == [FADE_BACK] and len(_logged(again, "Back after 61 minutes: ")) == 1
+
+
+async def test_the_fade_left_is_told_by_the_clock_put_right(engine, fake_ha, store, tmp_path):
+    """Twelve minutes without power in a fade of twenty; the clock is right a minute after the start."""
+    await _lit(engine, fake_ha)
+    back, away = NINE + timedelta(minutes=12), timedelta(minutes=12)
+    again = await _powered(engine, fake_ha, store, tmp_path, back, away)
+    await _behind(again, back, away)
+    await _behind(again, back + timedelta(minutes=1), timedelta(0))
+    assert _looks(fake_ha) == [_left(420)] and len(_logged(again, "Back after 12 minutes: ")) == 1
 
 
 @pytest.mark.parametrize("raw", [{}, {"at": None}, {"at": "yesterday"}, []])

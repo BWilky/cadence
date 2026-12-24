@@ -1523,6 +1523,9 @@ it; the least is 1 minute.
   way, it takes only what is left of it, so the fade ends when it would have. The music is left as it is.
 - After a power cut Home Assistant often answers before it has loaded the keypads. The look waits for them,
   for five minutes at most.
+- After a power cut some machines start with an old time and have the right one a few minutes later. When the
+  clock is put right within ten minutes of Cadence starting, Cadence asks again how long it was away, and sends
+  the look then.
 - If another chapter has started meanwhile, that chapter's look comes up as always, and there is nothing to
   send again.
 - Nothing is sent under a manual hold, with auto mode off, into an empty building on a day that *runs only
@@ -1663,7 +1666,8 @@ for the button: away periods and storylines are saved as you add, change or remo
   **Access**, which shows how you
   are signed in and whether Google login is set up. **Add missing** and **Replace** reload the
   settings, so with changes not saved they ask "Discard the changes to Settings?" first; **Keep
-  editing** cancels the import. At the end are the **Storylines** (see *Storylines*), saved at once.
+  editing** cancels the import. Neither changes the site's name. At the end are the **Storylines** (see
+  *Storylines*), saved at once.
 
 With more than one storyline, each part says whose it is: **Whole site**, or the name of the storyline you
 are looking at.
@@ -1696,19 +1700,32 @@ as somebody at a wall control.
 ### Adding one, and its dry run
 
 Under **Settings → System → Storylines** type a name and press **Add storyline**. It is there at once, with
-nothing in it, and nothing of the first storyline changes. **Open** goes to its Now page. Then build its day
-as you built the first: lamps and scenes, chapters, a template, and that template as its default or picked
-by a rule. A rule no longer takes today after **Rules may take today until** (12:00 unless you change it),
-so on its first afternoon give it a default template, or pick today's in its Planner. Its auto mode is set
+nothing in it, and nothing of the first storyline changes. **Open** goes to its Now page. Its auto mode is set
 to **always**, so it runs as soon as it has a day. The starter configurations are for the first storyline
 only.
 
 It starts **in a dry run of its own**: Cadence works everything out and writes in Activity what it would
-send, and sends nothing for this storyline. The others are not touched by it. When its Activity reads right,
-switch its **Dry run** off in the list and press **Go live**:
+send, and sends nothing for this storyline. The others are not touched by it. From there to its lights, above
+all when another automation runs them today:
 
-- **Nothing is sent at that moment.** Its lights follow from its next chapter. To put them right at once,
-  press **Re-apply current chapter** on its Now page (it starts the chapter's music again too).
+1. **Build its lamps and its scenes.** In a dry run **Test now**, **Try it** and the preview send nothing. To
+   try them on the lights, switch its **Dry run** off in the list for now (**Go live**): while it has no
+   template it runs nothing, and only what you press is sent.
+2. **Switch its dry run on again**, before it has a template.
+3. **Give it its day:** chapters, templates, and a template as its default or picked by a rule. A rule no
+   longer takes today after **Rules may take today until** (12:00 unless you change it), so on its first
+   afternoon give it a default template, or pick today's in its Planner.
+4. **Watch it for some days** in its Activity: what it would send, and when. What the other automation does to
+   the lights can read there as changes by hand, and begin a manual hold.
+5. **Switch the other automation off.**
+6. **Go live:** switch its **Dry run** off in the list and press **Go live**. Nothing is sent at that moment.
+7. **Press Re-apply current chapter** on its Now page to put its lights right at once (it starts the chapter's
+   music again too), or wait for its next chapter.
+
+What to know of its dry run:
+
+- **A manual hold begun in it ends when you go live:** nothing real was being held. Activity says "Manual hold
+  released: it began in the dry run, which is over". A hold from before the dry run stays.
 - What a chapter began during the dry run and is not finished goes on for real: a volume fade still under
   way, music that was to start after a delay. So does a slow lamp fade that began before the dry run was
   switched on, if it has not ended yet.
@@ -1731,8 +1748,8 @@ In **Settings**, each part says whose it is: **Whole site**, or the storyline's 
 of the whole site is a change for every storyline, whichever one you were looking at.
 
 **Activity** shows the lines of the storyline picked; the first storyline's include the site's own
-("Connected to Home Assistant"). The **Whole site** switch shows everybody's, each line with the name of its
-storyline.
+("Connected to Home Assistant", an away period added or ended). The **Whole site** switch shows everybody's,
+each line with the name of its storyline.
 
 A page left open on a storyline that is removed goes to the first and says "That storyline was removed".
 
@@ -1754,8 +1771,10 @@ it for the whole site. **Away lights now** works in every storyline that has a v
 ### Removing one
 
 **Remove**, in the list, says first what goes: how many templates, chapters, scenes, lamp groups, lamp scenes
-and planned days. They cannot be brought back. The red button must be pressed twice. The first storyline
-cannot be removed.
+and planned days. They cannot be brought back. The red button must be pressed twice, and if what goes has
+changed since you opened the question, it shows you first. When the storyline you are looking at is the one
+to go, save or discard the changes on the Settings page first: until then the red button is off. The first
+storyline cannot be removed.
 
 - **Its lights stay as they are.** Nothing is sent. A slow fade of Lutron lights that Home Assistant is
   already running goes on to its end, and the keypad button's light may then stay dark.

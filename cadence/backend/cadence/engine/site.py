@@ -83,7 +83,7 @@ class Site:
         # write, and a refusal by Home Assistant's scene configuration is said once. Said in main's log.
         self._scenes = HASceneSync(ha, lambda level, message, detail=None: self.main._log(level, "system", message, detail))
         # What is switched by hand is the site's too: one for every engine, read once, so a switch made through one is seen
-        # by all on their next tick. Its line is said in main's log, as Away's are.
+        # by all on their next tick. Its line is said in main's log, as those of Away's periods are.
         self.switches = SwitchedByHand(store, lambda level, kind, message, detail=None: self.main._log(level, kind, message, detail))
         self.main = self._engine_for(MAIN)
         self.engines: dict[str, Engine] = {MAIN: self.main}
@@ -207,7 +207,8 @@ class Site:
     async def change(self, sid: str, *, name: str | None = None, color: str | None = None, dry_run: bool | None = None) -> Storyline:
         """Change what is given and return the storyline (None: left as it is; a colour of "": none). Of the first storyline
         only the name can be changed: it is the site's name. Switching a dry run off sends nothing now: the lights are put right
-        by the next chapter, or by "Re-apply current chapter". ValueError and UnknownStoryline as `add` and `engine`."""
+        by the next chapter, or by "Re-apply current chapter"; a manual hold begun in it ends with it (`Engine.end_dry_run`).
+        ValueError and UnknownStoryline as `add` and `engine`."""
         async with self._lock:
             if sid == MAIN and color is not None:
                 raise ValueError("The first storyline has no colour of its own")
@@ -227,11 +228,13 @@ class Site:
                     eng.save_settings(s)
                     self._changed(*said)
                 return Storyline(id=MAIN, name=eng.storyline_name())
-            stored = self.store.get(KIND_STORYLINE, sid) or {"id": sid, "name": sid}
-            before = Storyline(**stored)
             given: dict[str, Any] = {key: value for key, value in (("name", name), ("dry_run", dry_run)) if value is not None}
             if color is not None:
                 given["color"] = _usable_colour(color)
+            if dry_run is False:
+                await eng.end_dry_run()  # (before its document is read: the settings in it can be saved while this waits)
+            stored = self.store.get(KIND_STORYLINE, sid) or {"id": sid, "name": sid}
+            before = Storyline(**stored)
             after = before.model_copy(update=given)
             if after == before:
                 return before
