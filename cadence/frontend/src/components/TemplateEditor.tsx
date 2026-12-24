@@ -1,7 +1,7 @@
 import { mdiContentCopy, mdiPlus, mdiStarOutline, mdiTrashCanOutline } from "@mdi/js";
 import { useEffect, useRef, useState } from "react";
 import { api, hhmm, hhmmAt } from "../api";
-import { blankChapter, byName, chapterUses, freshId, useOf, withPlaces } from "../chapterUse";
+import { blankChapter, byName, chapterUses, freshId, newChapterId, useOf, withPlaces } from "../chapterUse";
 import type { CadenceScene, Chapter, ChapterDef, ResolvedChapter, Settings, Template } from "../types";
 import { ContextMenu, type MenuItem, type MenuState } from "./ContextMenu";
 import { PlaceEditor } from "./PlaceEditor";
@@ -134,7 +134,7 @@ export function TemplateEditor(props: { template: Template; templates: Template[
   const createChapter = async (name: string, at: number) => {
     // The list here may be stale and a PUT overwrites: choose the id against what is stored now.
     const current = await api.get<ChapterDef[]>("api/chapters");
-    const id = freshId(current);
+    const id = newChapterId(current);
     const def = await api.put<ChapterDef>(`api/chapters/${encodeURIComponent(id)}`, blankChapter(id, name, COLORS[current.length % COLORS.length]));
     setChapters([...current.filter((c) => c.id !== def.id), def]);
     addPlace(def, at);

@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from "react";
-import type { AwayResult, AwayStatus, Boot, EngineStatus, LampDiff, LampGroup, LampLevel, LampLive, LampOverlap, LampScene, LogEntry, SetTemplateAnswer, SetTemplateBody, TemplateOutlook, TemplateRun } from "./types";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import type { AwayResult, AwayStatus, Boot, EngineStatus, LampDiff, LampGroup, LampLevel, LampLive, LampOverlap, LampScene, LogEntry, SetTemplateAnswer, SetTemplateBody, Storyline, TemplateOutlook, TemplateRun } from "./types";
 
 declare global {
   interface Window {
@@ -14,6 +14,70 @@ function url(path: string): string {
   return base + path.replace(/^\//, "");
 }
 
+// ------------------------------------------------------------------------- the storyline shown
+//
+// A page shows one storyline for as long as it lives, and its address says which: "#/s/<id>/templates", or
+// "#/templates" for the first. Going to another one loads the page afresh (`useHashRoute`), never changes it in place:
+// several pages read the settings and then write them, and a switch between the two would write one storyline's rules
+// into the other's. Routes ("templates/<id>") never hold the storyline's part: `href`, `navigate` and the guard add it.
+
+const FIRST = "main"; // the first storyline's id on the server; its addresses and requests do not name it
+
+/** The address taken apart: whose pages it shows, the route within them, and the query. */
+function parseAddress(): { storyline: string; route: string; query: URLSearchParams } {
+  const [path, q] = location.hash.replace(/^#\/?/, "").split("?");
+  const other = /^s\/([^/]+)\/?(.*)$/.exec(path);
+  return { storyline: other ? decodeId(other[1]) : FIRST, route: (other ? other[2] : path) || "now", query: new URLSearchParams(q || "") };
+}
+
+/** The id of the storyline this page shows, read once from the address the page was loaded with. */
+export const STORYLINE = parseAddress().storyline;
+export const isFirstStoryline = STORYLINE === FIRST;
+
+/** The address of a route, for a link: "#/templates/<id>", with this storyline's part (or `storyline`'s) when it is not
+ * the first's. */
+export function href(to: string, storyline = STORYLINE): string {
+  return "#/" + (storyline === FIRST ? "" : `s/${encodeURIComponent(storyline)}/`) + to.replace(/^\//, "");
+}
+
+let loadingAfresh = false;
+
+/** Whether this page is on its way out to show another storyline. The person has been asked about unsaved edits by then,
+ * so the browser must not ask again. */
+export const isLoadingAfresh = () => loadingAfresh;
+
+function loadAfresh(): void {
+  loadingAfresh = true;
+  location.reload();
+}
+
+const REMOVED_KEY = "cadence.storyline_removed";
+
+/** The storyline shown is no longer there: go to the first, at the same page's top, and leave word for the page that
+ * loads there (`takeRemovedWord`). Nothing asks about unsaved edits, as there is nowhere left to save them. The address
+ * is replaced, so Back does not lead here again. */
+function storylineRemoved(): void {
+  if (isFirstStoryline || loadingAfresh) return;
+  try {
+    sessionStorage.setItem(REMOVED_KEY, "1");
+  } catch {
+    /* private window: it goes there without a word */
+  }
+  history.replaceState(null, "", location.href.split("#")[0] + href(parseAddress().route.split("/")[0], FIRST));
+  loadAfresh();
+}
+
+/** Whether the page before this one left because its storyline was removed; true once. */
+export function takeRemovedWord(): boolean {
+  try {
+    const left = sessionStorage.getItem(REMOVED_KEY) !== null;
+    sessionStorage.removeItem(REMOVED_KEY);
+    return left;
+  } catch {
+    return false;
+  }
+}
+
 export class ApiError extends Error {
   status: number;
   constructor(status: number, message: string) {
@@ -23,7 +87,8 @@ export class ApiError extends Error {
 }
 
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const res = await fetch(url(path), {
+  const mine = isFirstStoryline ? path : `${path}${path.includes("?") ? "&" : "?"}storyline=${encodeURIComponent(STORYLINE)}`;
+  const res = await fetch(url(mine), {
     method,
     headers: body !== undefined ? { "Content-Type": "application/json" } : undefined,
     body: body !== undefined ? JSON.stringify(body) : undefined,
@@ -42,6 +107,10 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
             : JSON.stringify(j.detail ?? j);
     } catch {
       /* ignore */
+    }
+    if (res.status === 404 && !isFirstStoryline && detail === `unknown storyline '${STORYLINE}'`) {
+      storylineRemoved();
+      return new Promise<T>(() => undefined); // never answered: the page is going, and must not say the server's words first
     }
     throw new ApiError(res.status, detail);
   }
@@ -93,21 +162,67 @@ export const conditionsApi = {
   switch: (id: string, date: string, value: boolean | null) => api.put<{ date: string; by_hand: Record<string, boolean> }>(`api/conditions/${encodeURIComponent(id)}/by-hand`, { date, value }),
 };
 
+let storylines: Storyline[] | null = null; // null until they are known
+let storylinesAsked = false;
+let storylinesRequest = 0; // the latest request: an older one's answer that comes late is not taken
+const storylineListeners = new Set<() => void>();
+
+async function loadStorylines(): Promise<void> {
+  storylinesAsked = true;
+  const mine = ++storylinesRequest;
+  try {
+    const list = await api.get<Storyline[]>("api/storylines");
+    if (mine !== storylinesRequest) return;
+    if (!isFirstStoryline && !runningStorylines(list).some((s) => s.id === STORYLINE)) return storylineRemoved();
+    storylines = list;
+    storylineListeners.forEach((l) => l());
+  } catch (e) {
+    console.warn("Could not load the storylines:", e);
+    if (mine === storylinesRequest) storylinesAsked = false; // the next page that wants them asks again
+  }
+}
+
+function onStorylines(listener: () => void): () => void {
+  storylineListeners.add(listener);
+  return () => void storylineListeners.delete(listener);
+}
+
+/** The site's storylines, the first one first; null until they are known. Asked for once, and again when the server says
+ * that they changed (`useLive`). One with a `problem` does not run: `runningStorylines` leaves those out. */
+export function useStorylines(): Storyline[] | null {
+  useEffect(() => {
+    if (!storylinesAsked) void loadStorylines();
+  }, []);
+  return useSyncExternalStore(onStorylines, () => storylines);
+}
+
+/** The storylines a page can show. With fewer than two the app says nothing about storylines. */
+export function runningStorylines(list: Storyline[] | null): Storyline[] {
+  return (list ?? []).filter((s) => !s.problem);
+}
+
+/** Whether a message or a log line, which names its storyline unless it is the first's or the site's, is this page's. */
+export const isOurs = (x: { storyline?: string }) => (x.storyline ?? FIRST) === STORYLINE;
+
 type WsMessage =
   | { type: "status"; status: EngineStatus; storyline?: string }
   | { type: "log"; entry: LogEntry; storyline?: string }
+  | { type: "storylines" } // one was added, changed or removed
   | { type: "pong" };
 
-/** Live engine status over the WebSocket, with REST fallback and auto-reconnect. */
-export function useLive(): { status: EngineStatus | null; connected: boolean; logs: LogEntry[] } {
+/** Live engine status over the WebSocket, with REST fallback and auto-reconnect: the status of the storyline shown, its
+ * log lines (`logs`) and every storyline's (`siteLogs`), newest first. */
+export function useLive(): { status: EngineStatus | null; connected: boolean; logs: LogEntry[]; siteLogs: LogEntry[] } {
   const [status, setStatus] = useState<EngineStatus | null>(null);
   const [connected, setConnected] = useState(false);
   const [logs, setLogs] = useState<LogEntry[]>([]);
+  const [siteLogs, setSiteLogs] = useState<LogEntry[]>([]); // kept apart, so a busy storyline does not push this one's lines out
   const retry = useRef(1000);
 
   useEffect(() => {
     let ws: WebSocket | null = null;
     let closed = false;
+    let opened = false;
     let timer: number | undefined;
 
     api.get<EngineStatus>("api/status").then((s) => setStatus((cur) => cur ?? s)).catch(() => undefined);
@@ -119,16 +234,21 @@ export function useLive(): { status: EngineStatus | null; connected: boolean; lo
       ws.onopen = () => {
         setConnected(true);
         retry.current = 1000;
+        if (opened) void loadStorylines(); // a change told while this page was cut off was missed
+        opened = true;
       };
       ws.onmessage = (ev) => {
         const msg = JSON.parse(ev.data) as WsMessage;
         if (msg.type === "status") {
-          // Another storyline's status is not this page's; only "main" is shown until the app has a switcher.
-          if (msg.storyline && msg.storyline !== "main") return;
+          if (!isOurs(msg)) return;
           setSiteTimezone(msg.status.timezone);
           setStatus(msg.status);
         } else if (msg.type === "log") {
-          setLogs((l) => [msg.entry, ...l].slice(0, 300));
+          const add = (l: LogEntry[]) => [msg.entry, ...l].slice(0, 300);
+          setSiteLogs(add);
+          if (isOurs(msg)) setLogs(add);
+        } else if (msg.type === "storylines") {
+          void loadStorylines();
         }
       };
       ws.onclose = () => {
@@ -151,7 +271,7 @@ export function useLive(): { status: EngineStatus | null; connected: boolean; lo
     };
   }, []);
 
-  return { status, connected, logs };
+  return { status, connected, logs, siteLogs };
 }
 
 /** An id from the address. A malformed one is taken as written, so it shows as missing rather than breaking the page. */
@@ -163,33 +283,31 @@ export function decodeId(s: string): string {
   }
 }
 
-/** Go to a route: "templates", "templates/<id>". Pages call this rather than the hook below, which only `App` uses. */
-export function navigate(to: string): void {
-  location.hash = "#/" + to.replace(/^\//, "");
+/** Go to a route: "templates", "templates/<id>", in the storyline shown or in `storyline`, whose page is then loaded
+ * afresh. Pages call this rather than the hook below, which only `App` uses. */
+export function navigate(to: string, storyline = STORYLINE): void {
+  location.hash = href(to, storyline);
 }
 
-let leaveBlocker: ((to: string) => boolean) | null = null;
+type LeaveBlocker = (to: string, storyline: string) => boolean;
+let leaveBlocker: LeaveBlocker | null = null;
 
 /**
- * While set, a change of route asks this first: it gets the route being gone to and returns true to stop it.
- * It lives in the router because that is the one place every way out passes through (links, the navigation,
+ * While set, a change of route asks this first: it gets the route being gone to and whose it is, and returns true to
+ * stop it. It lives in the router because that is the one place every way out passes through (links, the navigation,
  * `navigate()`, the browser's back button), and its listener is registered before any page mounts.
  */
-export function setLeaveBlocker(fn: ((to: string) => boolean) | null): void {
+export function setLeaveBlocker(fn: LeaveBlocker | null): void {
   leaveBlocker = fn;
 }
 
 /** How long after a page opens a press is ignored (see `useHashRoute`). */
 export const SETTLE_MS = 500;
 
-/** Simple hash router: "#/planner", "#/templates/<id>", "#/log?x=1". */
+/** Simple hash router: "#/planner", "#/templates/<id>", "#/log?x=1", each with "s/<id>/" before it for another storyline.
+ * A change of address to another storyline than the one shown loads the page afresh. */
 export function useHashRoute(): { route: string; query: URLSearchParams; navigate: (to: string) => void } {
-  const parse = () => {
-    const h = location.hash.replace(/^#\/?/, "");
-    const [path, q] = h.split("?");
-    return { route: path || "now", query: new URLSearchParams(q || "") };
-  };
-  const [state, setState] = useState(parse);
+  const [{ route, query }, setState] = useState(parseAddress);
   useEffect(() => {
     // A row click opens a page whose one-press buttons (Test now, Make default) can sit exactly where the row was, so
     // the second press of a double-click or double-tap would land on them. For SETTLE_MS after an accepted change of
@@ -209,10 +327,14 @@ export function useHashRoute(): { route: string; query: URLSearchParams; navigat
       if (settling()) e.stopPropagation();
     };
     const on = (e: HashChangeEvent) => {
-      const next = parse();
-      if (leaveBlocker?.(next.route)) {
+      const next = parseAddress();
+      if (leaveBlocker?.(next.route, next.storyline)) {
         // Put the old address back; replaceState does not raise another hashchange.
         history.replaceState(null, "", e.oldURL);
+        return;
+      }
+      if (next.storyline !== STORYLINE) {
+        loadAfresh();
         return;
       }
       settledAt = performance.now();
@@ -229,7 +351,7 @@ export function useHashRoute(): { route: string; query: URLSearchParams; navigat
       document.removeEventListener("mousedown", swallowStart, true);
     };
   }, []);
-  return { ...state, navigate };
+  return { route, query, navigate };
 }
 
 // ------------------------------------------------------------------------- site time
@@ -377,6 +499,16 @@ export function slug(s: string): string {
     .replace(/[^a-z0-9]+/g, "_")
     .replace(/^_+|_+$/g, "")
     .slice(0, 40) || "item";
+}
+
+/** An id for something new called `name`: its `slug`, with `_2`, `_3`… while the id is in `taken`. Ids are unique across
+ * the site, so in another storyline than the first it starts with that one's. */
+export function newId(name: string, taken: Iterable<string>): string {
+  const used = new Set(taken);
+  const base = (isFirstStoryline ? "" : STORYLINE + "_") + slug(name);
+  let id = base;
+  for (let n = 2; used.has(id); n++) id = `${base}_${n}`;
+  return id;
 }
 
 export function describeStart(

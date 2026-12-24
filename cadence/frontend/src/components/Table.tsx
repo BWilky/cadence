@@ -22,7 +22,7 @@ export function Table<T>(props: {
   rows: T[];
   rowKey: (row: T) => string;
   onRowClick?: (row: T) => void;
-  rowHref?: (row: T) => string; // "#/scenes/<id>": the address of the row's page; the `link` columns point at it
+  rowHref?: (row: T) => string; // `href("scenes/<id>")`: the address of the row's page; the `link` columns point at it
   menu?: (row: T, index: number) => DropItem[]; // adds a last column with a RowMenu
   menuLabel?: (row: T) => string; // aria-label of the ⋮ button
   dim?: (row: T) => boolean;

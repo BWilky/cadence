@@ -25,7 +25,7 @@ import {
   mdiWhiteBalanceSunny,
 } from "@mdi/js";
 import { useState } from "react";
-import { api, awayApi, fmtTime, hhmmAt, minutesOfDay, type useLive } from "../api";
+import { api, awayApi, fmtTime, hhmmAt, href, isFirstStoryline, minutesOfDay, type useLive } from "../api";
 import { AWAY_ICON, awayText } from "../components/Away";
 import { presenceText } from "../components/Presence";
 import { Track, lightFrom, orSooner } from "../components/Track";
@@ -106,7 +106,8 @@ export function Now({ live }: { live: Live }) {
     }
   };
   const away = st.away;
-  const awayLine = awayText(away);
+  // Away periods are the whole site's: another storyline that is not set up for Away runs as usual through them and says nothing.
+  const awayLine = isFirstStoryline || away?.configured ? awayText(away) : null;
 
   const variantOf = (c: ResolvedChapter) => (st.chapter && c.chapter_id === st.chapter.id ? st.variant?.label : c.forced_variant ? c.forced_variant + " (forced)" : null);
 
@@ -289,7 +290,7 @@ export function Now({ live }: { live: Live }) {
                 sub={
                   <>
                     {away?.periods[0]?.note ? `${away.periods[0].note} · ` : ""}
-                    <a className="link" href="#/settings/away">
+                    <a className="link" href={href("settings/away")}>
                       Settings → Away
                     </a>
                   </>

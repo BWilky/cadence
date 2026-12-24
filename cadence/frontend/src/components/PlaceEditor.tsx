@@ -1,4 +1,5 @@
 import { mdiPencilOutline, mdiPower } from "@mdi/js";
+import { href } from "../api";
 import { byName, fmtFade, useOf } from "../chapterUse";
 import type { Chapter, ChapterDef, ResolvedChapter } from "../types";
 import { SensorRef } from "./SensorRef";
@@ -124,7 +125,7 @@ export function PlaceEditor({ chapter: c, chapters, onChange, aside, where = "te
       <div className="inline-text">
         <span>{chapterSummary(c)}</span>
         {found ? (
-          <a className="link inline-flex items-center gap-1" href={"#/chapters/" + encodeURIComponent(found)}>
+          <a className="link inline-flex items-center gap-1" href={href("chapters/" + encodeURIComponent(found))}>
             <Icon path={mdiPencilOutline} size="xs" />
             Edit chapter
           </a>

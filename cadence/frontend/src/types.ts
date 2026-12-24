@@ -706,6 +706,16 @@ export interface LogEntry {
   storyline?: string;
 }
 
+/** GET api/storylines, one row each. `problem` is only on one that could not be started: why. It can only be removed. */
+export interface Storyline {
+  id: string;
+  name: string;
+  color: string | null;
+  order: number;
+  dry_run: boolean; // the first's is the site's own switch
+  problem?: string;
+}
+
 export interface Boot {
   basePath: string;
   version: string;

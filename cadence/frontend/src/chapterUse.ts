@@ -1,3 +1,4 @@
+import { newId } from "./api";
 import type { Chapter, ChapterDef, Template } from "./types";
 
 /** A sorted copy of `items`, by name. */
@@ -5,12 +6,18 @@ export function byName<T extends { name: string }>(items: T[]): T[] {
   return [...items].sort((a, b) => a.name.localeCompare(b.name));
 }
 
-/** An id (`prefix` and a time) that none of `current` has: for a new shared chapter, or a new use in a template ("ch_"),
- * or in a day's own arrangement (the Planner's "own_"). The same `from`, prefix and list give the same id. */
+/** An id (`prefix` and a time) that none of `current` has: for a new shared chapter (`newChapterId`), or a new use in a
+ * template ("ch_"), or in a day's own arrangement (the Planner's "own_"). The same `from`, prefix and list give the same id. */
 export function freshId(current: { id: string }[], from = Date.now(), prefix = "ch_"): string {
   let n = from;
   while (current.some((c) => c.id === prefix + n.toString(36))) n += 1;
   return prefix + n.toString(36);
+}
+
+/** An id for a new shared chapter: made of the time, not of its name, so a deleted chapter's id is never used again. In
+ * another storyline than the first it starts with that one's, as every `newId` does ("exterior_ch_…"). */
+export function newChapterId(current: { id: string }[]): string {
+  return freshId(current, Date.now(), newId("ch", []) + "_");
 }
 
 /** A chapter's fade for reading: in seconds under a minute ("6 s" for 0.1), else in minutes ("20 min"). */

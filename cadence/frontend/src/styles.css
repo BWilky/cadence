@@ -198,6 +198,31 @@ input[type="radio"] {
   font-weight: 600;
   white-space: nowrap;
 }
+/* which storyline is shown, when there is more than one: under the title in the side bar, beside it in a phone's top bar.
+   The storyline's colour sits inside the select, before its name */
+.storyline {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.storyline > .select {
+  flex: 1;
+  width: 100%;
+  font-weight: 500;
+  text-overflow: ellipsis;
+}
+.storyline > .swatch {
+  position: absolute;
+  left: 11px;
+  pointer-events: none;
+}
+.storyline > .swatch + .select {
+  padding-left: 31px;
+}
+.side > .storyline {
+  margin: -8px 0 10px;
+}
 .side nav {
   display: flex;
   flex-direction: column;
@@ -474,6 +499,10 @@ input[type="radio"] {
   }
   .topbar .side-title {
     font-size: 20px;
+  }
+  /* a storyline's long name gives way, not the chip after it */
+  .topbar > .storyline + .chip {
+    flex-shrink: 0;
   }
   /* eight tabs do not fit a phone with their names whole: the strip slides sideways rather than cut the names */
   .tabbar {

@@ -1,6 +1,6 @@
 import { mdiContentCopy, mdiInformationOutline, mdiLampOutline, mdiLightbulbGroupOutline, mdiPencilOutline, mdiPlay, mdiPlus, mdiTrashCanOutline } from "@mdi/js";
 import { useEffect, useState } from "react";
-import { api, decodeId, lampsApi, navigate, slug } from "../api";
+import { api, decodeId, href, lampsApi, navigate, newId } from "../api";
 import { LampGroupEditor } from "../components/LampGroupEditor";
 import { LampSceneEditor } from "../components/LampSceneEditor";
 import { LampSceneInspect } from "../components/LampSceneInspect";
@@ -10,7 +10,7 @@ import type { DropItem } from "../components/ui";
 import { describeGroupHeld, describeLampSceneUsers, lampSceneUsers, lampScenesHolding, whyLampSceneKept } from "../lampUse";
 import type { CadenceScene, LampGroup, LampScene } from "../types";
 
-const BACK = { href: "#/lamps", label: "Lamps" };
+const BACK = { href: href("lamps"), label: "Lamps" };
 
 /** The Lamps page: `path` is "" for the two tables, "<id>" for a lamp scene's page, "group/<id>" for a group's. */
 export function Lamps({ path }: { path: string }) {
@@ -60,8 +60,7 @@ export function Lamps({ path }: { path: string }) {
     if (!name) return;
     // The page's list may be stale and a PUT overwrites: choose the id against what is stored now.
     const current = await lampsApi.scenes();
-    let id = slug(name);
-    if (current.some((s) => s.id === id)) id += "_" + Date.now().toString(36);
+    const id = newId(name, current.map((s) => s.id));
     const s: LampScene = { id, name, description: "", color: COLORS[current.length % COLORS.length], tone: null, levels: {} };
     await lampsApi.putScene(s);
     await reload();
@@ -71,8 +70,7 @@ export function Lamps({ path }: { path: string }) {
     const name = window.prompt("Group name", "Lounge lamps");
     if (!name) return;
     const current = await lampsApi.groups();
-    let id = slug(name);
-    if (current.some((g) => g.id === id)) id += "_" + Date.now().toString(36);
+    const id = newId(name, current.map((g) => g.id));
     await lampsApi.putGroup({ id, name, entities: [], min_percent: 1, leave_alone: false });
     await reload();
     navigate("lamps/group/" + encodeURIComponent(id));
@@ -102,7 +100,7 @@ export function Lamps({ path }: { path: string }) {
   const duplicate = async (shown: LampScene) => {
     const s = await storedScene(shown.id);
     if (!s) return;
-    const id = slug(s.name + " copy") + "_" + Date.now().toString(36);
+    const id = newId(s.name + " copy", []) + "_" + Date.now().toString(36);
     await lampsApi.putScene({ ...s, id, name: s.name + " (copy)" });
     await reload();
     navigate("lamps/" + encodeURIComponent(id));
@@ -223,7 +221,7 @@ export function Lamps({ path }: { path: string }) {
         <Table
           rows={sceneRows}
           rowKey={(s) => s.id}
-          rowHref={(s) => "#/lamps/" + encodeURIComponent(s.id)}
+          rowHref={(s) => href("lamps/" + encodeURIComponent(s.id))}
           onRowClick={(s) => navigate("lamps/" + encodeURIComponent(s.id))}
           menu={sceneMenu}
           menuLabel={(s) => `More for ${s.name}`}
@@ -256,7 +254,7 @@ export function Lamps({ path }: { path: string }) {
         <Table
           rows={groupRows}
           rowKey={(g) => g.id}
-          rowHref={(g) => "#/lamps/group/" + encodeURIComponent(g.id)}
+          rowHref={(g) => href("lamps/group/" + encodeURIComponent(g.id))}
           onRowClick={(g) => navigate("lamps/group/" + encodeURIComponent(g.id))}
           menu={groupMenu}
           menuLabel={(g) => `More for ${g.name}`}

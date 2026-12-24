@@ -1,6 +1,6 @@
 import { mdiAlertCircleOutline, mdiArrowDown, mdiArrowUp, mdiBookOpenPageVariantOutline, mdiContentCopy, mdiFilterOutline, mdiInformationOutline, mdiPause, mdiPencilOutline, mdiPlay, mdiPlus, mdiStarOffOutline, mdiStarOutline, mdiTrashCanOutline } from "@mdi/js";
 import { useEffect, useRef, useState } from "react";
-import { api, decodeId, describeRunWhen, describeVia, navigate, slug } from "../api";
+import { api, decodeId, describeRunWhen, describeVia, href, navigate, newId, slug } from "../api";
 import { withPlaces } from "../chapterUse";
 import { RuleEditor, conditionsLine, emptyRule } from "../components/RuleEditor";
 import { Table } from "../components/Table";
@@ -10,7 +10,7 @@ import { COLORS, Chip, Field, Icon, IconBtn, Loading, Page, Section, toast } fro
 import type { DropItem } from "../components/ui";
 import type { CadenceScene, Settings, Template, TemplateRule, TemplateRun } from "../types";
 
-const BACK = { href: "#/templates", label: "Templates" };
+const BACK = { href: href("templates"), label: "Templates" };
 
 /** `rules` with the rule `id` moved one place up (-1) or down (1); unchanged when it is not there or already at the end. */
 function moveRule(rules: TemplateRule[], id: string, dir: -1 | 1): TemplateRule[] {
@@ -65,14 +65,13 @@ export function Templates({ path }: { path: string }) {
     if (!name) return;
     // The page's list may be stale and a PUT overwrites: choose the id against what is stored now.
     const current = await api.get<Template[]>("api/templates");
-    let id = slug(name);
-    if (current.some((t) => t.id === id)) id += "_" + Date.now().toString(36);
+    const id = newId(name, current.map((t) => t.id));
     await api.put(`api/templates/${id}`, withPlaces({ id, name, description: "", color: COLORS[current.length % COLORS.length], chapters: [] }));
     await reload();
     navigate("templates/" + encodeURIComponent(id));
   };
   const duplicate = async (t: Template) => {
-    const id = slug(t.name + " copy") + "_" + Date.now().toString(36);
+    const id = newId(t.name + " copy", []) + "_" + Date.now().toString(36);
     await api.put(`api/templates/${id}`, withPlaces({ ...t, id, name: t.name + " (copy)" }));
     await reload();
     navigate("templates/" + encodeURIComponent(id));
@@ -276,7 +275,7 @@ export function Templates({ path }: { path: string }) {
         <Table
           rows={templates}
           rowKey={(t) => t.id}
-          rowHref={(t) => "#/templates/" + encodeURIComponent(t.id)}
+          rowHref={(t) => href("templates/" + encodeURIComponent(t.id))}
           onRowClick={(t) => navigate("templates/" + encodeURIComponent(t.id))}
           menu={templateMenu}
           menuLabel={(t) => `More for ${t.name}`}
@@ -330,7 +329,7 @@ export function Templates({ path }: { path: string }) {
         <Table
           rows={rules}
           rowKey={(r) => r.id}
-          rowHref={(r) => "#/templates/rule/" + encodeURIComponent(r.id)}
+          rowHref={(r) => href("templates/rule/" + encodeURIComponent(r.id))}
           onRowClick={(r) => navigate("templates/rule/" + encodeURIComponent(r.id))}
           menu={ruleMenu}
           menuLabel={(r) => `More for ${r.name}`}

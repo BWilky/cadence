@@ -1,7 +1,8 @@
 import { mdiBookmarkMultipleOutline, mdiBookOpenPageVariantOutline, mdiCalendarMonthOutline, mdiCogOutline, mdiHistory, mdiHomeAssistant, mdiLampOutline, mdiLightningBoltOutline, mdiPaletteOutline, mdiPlayCircleOutline, mdiThemeLightDark } from "@mdi/js";
 import { useEffect, useState } from "react";
-import { boot, useHashRoute, useLive } from "./api";
-import { Chip, Icon, Toaster } from "./components/ui";
+import { boot, href, takeRemovedWord, useHashRoute, useLive } from "./api";
+import { StorylineSwitch } from "./components/StorylineSwitch";
+import { Chip, Icon, Toaster, toast } from "./components/ui";
 import { Chapters } from "./pages/Chapters";
 import { Lamps } from "./pages/Lamps";
 import { Log } from "./pages/Log";
@@ -36,6 +37,9 @@ export default function App() {
   const live = useLive();
   const st = live.status;
   const [theme, toggleTheme] = useTheme();
+  useEffect(() => {
+    if (takeRemovedWord()) toast("That storyline was removed");
+  }, []);
 
   // The first part of the route picks the page; the rest is the page's own ("templates/<id>").
   const [page, ...rest] = route.split("/");
@@ -63,7 +67,7 @@ export default function App() {
   );
 
   const link = (n: (typeof NAV)[number], cls: string) => (
-    <a key={n.route} href={"#/" + n.route} className={cls + (current === n.route ? " on" : "")} aria-current={current === n.route ? "page" : undefined}>
+    <a key={n.route} href={href(n.route)} className={cls + (current === n.route ? " on" : "")} aria-current={current === n.route ? "page" : undefined}>
       <Icon path={n.icon} />
       <span className="nav-name">{n.label}</span>
     </a>
@@ -76,6 +80,7 @@ export default function App() {
           <span className="side-title">Cadence</span>
           {chip}
         </div>
+        <StorylineSwitch page={current} />
         <nav>{NAV.map((n) => link(n, "nav-item"))}</nav>
         <div className="side-spacer" />
         <nav>
@@ -101,6 +106,7 @@ export default function App() {
       <main className="content">
         <div className="topbar">
           <span className="side-title">Cadence</span>
+          <StorylineSwitch page={current} />
           {chip}
           <button type="button" className="icon-btn sm" onClick={toggleTheme} aria-label="Toggle light / dark">
             <Icon path={mdiThemeLightDark} />

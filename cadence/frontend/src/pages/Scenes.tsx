@@ -1,6 +1,6 @@
 import { mdiContentCopy, mdiInformationOutline, mdiPaletteOutline, mdiPencilOutline, mdiPlay, mdiPlus, mdiTrashCanOutline } from "@mdi/js";
 import { useEffect, useState } from "react";
-import { api, decodeId, lampsApi, navigate, slug } from "../api";
+import { api, decodeId, href, lampsApi, navigate, newId } from "../api";
 import { SceneEditor } from "../components/SceneEditor";
 import { SceneInspect } from "../components/SceneInspect";
 import { Table } from "../components/Table";
@@ -10,7 +10,7 @@ import { describeSceneUse, sceneKept, sceneUses, whySceneKept } from "../sceneUs
 import type { SceneUses } from "../sceneUse";
 import type { CadenceScene, ChapterDef, LampScene, Settings, Template } from "../types";
 
-const BACK = { href: "#/scenes", label: "Scenes" };
+const BACK = { href: href("scenes"), label: "Scenes" };
 
 /** The Scenes page: `path` is "" for the table, "<id>" for a scene's page. */
 export function Scenes({ path }: { path: string }) {
@@ -74,15 +74,14 @@ export function Scenes({ path }: { path: string }) {
     if (!name) return;
     // The page's list may be stale and a PUT overwrites: choose the id against what is stored now.
     const current = await api.get<CadenceScene[]>("api/scenes");
-    let id = slug(name);
-    if (current.some((s) => s.id === id)) id += "_" + Date.now().toString(36);
+    const id = newId(name, current.map((s) => s.id));
     const s: CadenceScene = { id, name, description: "", color: COLORS[current.length % COLORS.length], ha_scenes: [], extra_actions: [], lamp_scene_ids: [] };
     await api.put(`api/scenes/${encodeURIComponent(id)}`, s);
     await reload();
     navigate("scenes/" + encodeURIComponent(id));
   };
   const duplicate = async (s: CadenceScene) => {
-    const id = slug(s.name + " copy") + "_" + Date.now().toString(36);
+    const id = newId(s.name + " copy", []) + "_" + Date.now().toString(36);
     await api.put(`api/scenes/${encodeURIComponent(id)}`, { ...s, id, name: s.name + " (copy)" });
     await reload();
     navigate("scenes/" + encodeURIComponent(id));
@@ -166,7 +165,7 @@ export function Scenes({ path }: { path: string }) {
         <Table
           rows={rows}
           rowKey={(s) => s.id}
-          rowHref={(s) => "#/scenes/" + encodeURIComponent(s.id)}
+          rowHref={(s) => href("scenes/" + encodeURIComponent(s.id))}
           onRowClick={(s) => navigate("scenes/" + encodeURIComponent(s.id))}
           menu={sceneMenu}
           menuLabel={(s) => `More for ${s.name}`}

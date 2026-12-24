@@ -1,7 +1,7 @@
 import { mdiBookmarkMultipleOutline, mdiBookOpenPageVariantOutline, mdiContentCopy, mdiPencilOutline, mdiPlus, mdiTrashCanOutline } from "@mdi/js";
 import { useEffect, useState } from "react";
-import { api, decodeId, describeStart, navigate } from "../api";
-import { blankChapter, byName, chapterUses, describeChapterUse, fmtFade, freshId, whyChapterKept } from "../chapterUse";
+import { api, decodeId, describeStart, href, navigate } from "../api";
+import { blankChapter, byName, chapterUses, describeChapterUse, fmtFade, newChapterId, whyChapterKept } from "../chapterUse";
 import type { ChapterUse } from "../chapterUse";
 import { ChapterEditor } from "../components/ChapterEditor";
 import { useSensorGroups } from "../components/SensorRef";
@@ -11,7 +11,7 @@ import { Btn, COLORS, Confirm, IconBtn, Loading, Page, Section, toast } from "..
 import type { DropItem } from "../components/ui";
 import type { CadenceScene, ChapterDef, Template } from "../types";
 
-const BACK = { href: "#/chapters", label: "Chapters" };
+const BACK = { href: href("chapters"), label: "Chapters" };
 
 /** The Chapters page: `path` is "" for the table, "<id>" for a chapter's page. */
 export function Chapters({ path }: { path: string }) {
@@ -55,14 +55,14 @@ export function Chapters({ path }: { path: string }) {
   const create = async () => {
     // The page's list may be stale and a PUT overwrites: choose the id against what is stored now.
     const current = await api.get<ChapterDef[]>("api/chapters");
-    const id = freshId(current);
+    const id = newChapterId(current);
     const c = blankChapter(id, "New chapter", COLORS[current.length % COLORS.length]);
     await api.put(`api/chapters/${encodeURIComponent(id)}`, c);
     await reload();
     navigate("chapters/" + encodeURIComponent(id));
   };
   const duplicate = async (c: ChapterDef) => {
-    const id = freshId(await api.get<ChapterDef[]>("api/chapters"));
+    const id = newChapterId(await api.get<ChapterDef[]>("api/chapters"));
     await api.put(`api/chapters/${encodeURIComponent(id)}`, { ...c, id, name: c.name + " (copy)" });
     await reload();
     navigate("chapters/" + encodeURIComponent(id));
@@ -152,7 +152,7 @@ export function Chapters({ path }: { path: string }) {
         <Table
           rows={rows}
           rowKey={(c) => c.id}
-          rowHref={(c) => "#/chapters/" + encodeURIComponent(c.id)}
+          rowHref={(c) => href("chapters/" + encodeURIComponent(c.id))}
           onRowClick={(c) => navigate("chapters/" + encodeURIComponent(c.id))}
           menu={chapterMenu}
           menuLabel={(c) => `More for ${c.name}`}
@@ -257,7 +257,7 @@ function ChapterPage(props: { chapter: ChapterDef; scenes: CadenceScene[]; uses:
             {props.uses.map((u) => (
               <div key={u.template.id} className="inline-text">
                 <span className="swatch" style={{ background: u.template.color ?? "#556" }} />
-                <a className="link" href={"#/templates/" + encodeURIComponent(u.template.id)}>
+                <a className="link" href={href("templates/" + encodeURIComponent(u.template.id))}>
                   {u.template.name}
                 </a>
                 <span>· {[...u.places.map((p) => describeStart(p.start, groups)), ...(u.beneath ? ["the default beneath the day"] : [])].join(", ")}</span>
