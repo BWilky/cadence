@@ -1,16 +1,16 @@
 import { mdiAlertCircleOutline, mdiInformationOutline, mdiLayersTripleOutline, mdiLightningBoltOutline, mdiPlus, mdiTrashCanOutline } from "@mdi/js";
 import { useEffect, useRef, useState } from "react";
-import { ApiError, STORYLINE, api, href, isLoadingAfresh, runningStorylines, useStorylines } from "../api";
+import { ApiError, SETTLE_MS, STORYLINE, api, href, isLoadingAfresh, loadStorylines, runningStorylines, useStorylines, useStorylinesSettled } from "../api";
 import { isStorylineField } from "../settingsSave";
 import type { Settings, Storyline, StorylineContents } from "../types";
 import { Btn, Chip, COLORS, ColorPicker, Confirm, Dialog, Field, Icon, Loading, Row, Section, Switch, toast } from "./ui";
 
 /** Whose a setting is, as a chip: "Whole site", or the name of the storyline shown when each has its own. `of` is the
- * setting, or whose it is where there is no setting to name. Nothing on a site with one storyline. */
-export function Whose({ of }: { of: keyof Settings | "site" | "storyline" }) {
+ * setting, or "site" where there is no setting to name. Nothing on a site with one storyline. */
+export function Whose({ of }: { of: keyof Settings | "site" }) {
   const list = runningStorylines(useStorylines());
   if (list.length < 2) return null;
-  const own = of === "storyline" || (of !== "site" && isStorylineField(of));
+  const own = of !== "site" && isStorylineField(of);
   return (
     <Chip sm className="whose">
       <span className="ell">{own ? list.find((s) => s.id === STORYLINE)?.name : "Whole site"}</span>
@@ -23,46 +23,33 @@ const at = (id: string) => `api/storylines/${encodeURIComponent(id)}`;
 /** What to change of a storyline. A colour of "" is none. */
 type Patch = { name?: string; color?: string; dry_run?: boolean };
 
+/** Why a request about a storyline failed, in words for a person. For one that is gone the server's words hold its id. */
+const words = (e: unknown) => (e instanceof ApiError && e.status === 404 ? "That storyline is no longer there" : (e as Error).message);
+
+/** Makes a change, then has the app's list read again. Answers why it was refused, or null when it was done. When the
+ * storyline shown is the one removed this never answers: reading the list sends the page to the first, which says so. */
+async function act(change: () => Promise<unknown>): Promise<string | null> {
+  let why: string | null = null;
+  try {
+    await change();
+  } catch (e) {
+    why = words(e);
+  }
+  await loadStorylines();
+  return why;
+}
+
 /** The site's storylines: add, name, colour, put in dry run and remove. Unlike the settings above it, every change here is
  * saved and takes effect at once, and the settings' draft is never touched. `siteDry` is the whole site's dry run as saved:
- * the list's own word for it (the first row's) is not told again when Settings changes it. */
-export function Storylines({ siteDry }: { siteDry: boolean }) {
-  const shared = useStorylines();
-  const [rows, setRows] = useState(shared); // the app's list, or a later one read here after a change made here
-  const [failed, setFailed] = useState<string | null>(null); // why there is no list
+ * the list's own word for it (the first row's) is not told again when Settings changes it. `unsaved`: that draft holds
+ * changes, which would be lost if the storyline shown were removed. */
+export function Storylines({ siteDry, unsaved }: { siteDry: boolean; unsaved: boolean }) {
+  const rows = useStorylines();
+  const settled = useStorylinesSettled();
   const [name, setName] = useState("");
   const [adding, setAdding] = useState(false);
   const [refused, setRefused] = useState<string | null>(null); // why the last one was not added
   const [added, setAdded] = useState<string | null>(null); // the id of the one just added
-
-  const reading = useRef(0); // the latest reading: an older one's answer that comes late is not taken
-  const read = async () => {
-    const mine = ++reading.current;
-    const list = await api.get<Storyline[]>("api/storylines");
-    if (mine === reading.current) setRows(list);
-  };
-  useEffect(() => {
-    if (!shared) return;
-    reading.current++;
-    setRows(shared);
-  }, [shared]);
-  useEffect(() => {
-    if (!shared) read().catch((e) => setFailed((e as Error).message));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  // A change, then the list as it is now. Answers why it was refused, in the server's words, or null when it was done.
-  // When the storyline shown is the one removed, reading the list is what sends the page to the first, which says so.
-  const act = async (change: () => Promise<unknown>): Promise<string | null> => {
-    let why: string | null = null;
-    try {
-      await change();
-    } catch (e) {
-      why = e instanceof ApiError && e.status === 404 ? "That storyline is no longer there" : (e as Error).message;
-    }
-    await read().catch((e) => console.warn("Could not load the storylines:", e));
-    return why;
-  };
 
   const add = async () => {
     if (adding || !name.trim()) return;
@@ -78,7 +65,7 @@ export function Storylines({ siteDry }: { siteDry: boolean }) {
     setName("");
   };
 
-  const fresh = rows?.find((s) => s.id === added && !s.problem);
+  const fresh = rows?.find((s) => s.id === added && s.dry_run && !s.problem); // what is said of it is true for as long
   return (
     <Section
       icon={mdiLayersTripleOutline}
@@ -88,8 +75,8 @@ export function Storylines({ siteDry }: { siteDry: boolean }) {
       intro="Each storyline is a set of lights with its own day: its own templates, scenes, rules and auto mode, running beside the others."
     >
       {!rows ? (
-        failed ? (
-          <p className="help warn-text">{`Could not load the storylines: ${failed}`}</p>
+        settled ? (
+          <p className="help warn-text">Could not load the storylines. Trying again.</p>
         ) : (
           <Loading />
         )
@@ -97,7 +84,7 @@ export function Storylines({ siteDry }: { siteDry: boolean }) {
         <div className="rows">
           {/* the server lists the first storyline first */}
           {rows.map((s) => (
-            <StorylineRow key={s.id} s={s} isFirst={s === rows[0]} siteDry={siteDry} act={act} />
+            <StorylineRow key={s.id} s={s} isFirst={s === rows[0]} siteDry={siteDry} unsaved={unsaved} />
           ))}
         </div>
       )}
@@ -150,18 +137,25 @@ function Open({ id }: { id: string }) {
   );
 }
 
-function StorylineRow({ s, isFirst, siteDry, act }: { s: Storyline; isFirst: boolean; siteDry: boolean; act: (change: () => Promise<unknown>) => Promise<string | null> }) {
+function StorylineRow({ s, isFirst, siteDry, unsaved }: { s: Storyline; isFirst: boolean; siteDry: boolean; unsaved: boolean }) {
   const [refused, setRefused] = useState<string | null>(null); // why the last change of its name was refused
   const [goingLive, setGoingLive] = useState(false);
+  const askedAt = useRef(0); // when "Go live?" opened
   const [busy, setBusy] = useState(false);
   const [removing, setRemoving] = useState(false);
   const put = (patch: Patch) => act(() => api.put<Storyline>(at(s.id), patch));
 
   const setDry = async (on: boolean) => {
+    setGoingLive(false);
     setBusy(true);
     const why = await put({ dry_run: on });
     setBusy(false);
     if (why) toast(why, true);
+  };
+
+  const askToGoLive = () => {
+    askedAt.current = performance.now();
+    setGoingLive(true);
   };
 
   const remove = (
@@ -169,12 +163,12 @@ function StorylineRow({ s, isFirst, siteDry, act }: { s: Storyline; isFirst: boo
       Remove
     </Btn>
   );
-  const removal = removing ? <RemoveStoryline s={s} act={act} onClose={() => setRemoving(false)} /> : null;
+  const removal = removing ? <RemoveStoryline s={s} heldUp={unsaved && s.id === STORYLINE} onClose={() => setRemoving(false)} /> : null;
 
   if (s.problem)
     return (
       <>
-        <Row compact icon={mdiAlertCircleOutline} tone="bad" className="wrap-anywhere" title={s.name} sub={`Not running: ${s.problem.trim().split("\n")[0]}`} right={remove} />
+        <Row compact icon={mdiAlertCircleOutline} tone="bad" className="wrap-anywhere" title={s.name} sub="Not running: its saved settings could not be read. Activity says more." right={remove} />
         {removal}
       </>
     );
@@ -190,7 +184,7 @@ function StorylineRow({ s, isFirst, siteDry, act }: { s: Storyline; isFirst: boo
         ) : (
           <span className="dry">
             Dry run
-            <Switch sm checked={s.dry_run} disabled={busy} color="warn" label={`Dry run: ${s.name}`} onChange={(on) => (on ? void setDry(true) : setGoingLive(true))} />
+            <Switch sm checked={s.dry_run} disabled={busy} color="warn" label={`Dry run: ${s.name}`} onChange={(on) => (on ? void setDry(true) : askToGoLive())} />
           </span>
         )}
         {s.id === STORYLINE ? null : <Open id={s.id} />}
@@ -212,8 +206,8 @@ function StorylineRow({ s, isFirst, siteDry, act }: { s: Storyline; isFirst: boo
             <Btn
               variant="primary"
               onClick={() => {
-                setGoingLive(false);
-                void setDry(false);
+                // The second press of a double-click on the switch can land here: it is no answer to a question just asked.
+                if (performance.now() - askedAt.current >= SETTLE_MS) void setDry(false);
               }}
             >
               Go live
@@ -315,18 +309,48 @@ function whatGoes(name: string, held: StorylineContents): string {
   return `${name} has ${parts.join(", ")}. ${single ? "That is" : "They are"} deleted with it and cannot be brought back. ${kept}`;
 }
 
-/** Asks twice before a storyline goes, and says first what goes with it. */
-function RemoveStoryline({ s, act, onClose }: { s: Storyline; act: (change: () => Promise<unknown>) => Promise<string | null>; onClose: () => void }) {
+const NO_ANSWER_MS = 10_000;
+
+/** Asks twice before a storyline goes, and says first what goes with it. That is read again at the first press of the two: if
+ * it has changed it is shown, and the question starts again. `heldUp`: it is the storyline shown, and the page has unsaved
+ * changes that would go with it. */
+function RemoveStoryline({ s, heldUp, onClose }: { s: Storyline; heldUp: boolean; onClose: () => void }) {
   const [held, setHeld] = useState<StorylineContents | null>(null);
+  const [changed, setChanged] = useState(false); // it holds something else than when the question was opened
   const [failed, setFailed] = useState<string | null>(null); // why it is not known what goes: then nothing can be removed
   const [busy, setBusy] = useState(false);
-  useEffect(() => {
-    api
-      .get<StorylineContents>(at(s.id) + "/contents")
-      .then(setHeld)
-      .catch((e) => setFailed((e as Error).message));
-  }, [s.id]);
+  const [late, setLate] = useState(false); // under way, and no answer for a while
 
+  const read = async (): Promise<StorylineContents | null> => {
+    try {
+      const now = await api.get<StorylineContents>(at(s.id) + "/contents");
+      setHeld(now);
+      return now;
+    } catch (e) {
+      setHeld(null);
+      setFailed(words(e));
+      return null;
+    }
+  };
+  useEffect(() => {
+    void read();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  useEffect(() => {
+    if (!busy) return;
+    const id = window.setTimeout(() => setLate(true), NO_ANSWER_MS);
+    return () => {
+      window.clearTimeout(id);
+      setLate(false);
+    };
+  }, [busy]);
+
+  const check = async () => {
+    const now = await read();
+    const same = !!now && whatGoes(s.name, now) === whatGoes(s.name, held!);
+    setChanged(!!now && !same);
+    return same;
+  };
   const remove = async () => {
     setBusy(true);
     const why = await act(() => api.del(at(s.id)));
@@ -337,26 +361,30 @@ function RemoveStoryline({ s, act, onClose }: { s: Storyline; act: (change: () =
     onClose();
     toast(`${s.name} was removed`);
   };
+  const canClose = !busy || late;
   return (
     <Dialog
       sm
       open
-      onClose={busy ? () => undefined : onClose}
+      onClose={canClose ? onClose : () => undefined}
       icon={mdiTrashCanOutline}
       title={`Remove ${s.name}?`}
       foot={
         <>
           <span className="flex-1" />
-          <Btn variant="ghost" disabled={busy} onClick={onClose}>
-            Cancel
+          <Btn variant="ghost" disabled={!canClose} onClick={onClose}>
+            {busy ? "Close" : "Cancel"}
           </Btn>
-          <Confirm settle text="Press again to remove it" disabled={!held || busy} onYes={() => void remove()}>
-            Remove
+          <Confirm check={check} text="Press again to remove it" disabled={!held || heldUp || busy} onYes={() => void remove()}>
+            {busy ? "Removing…" : "Remove"}
           </Confirm>
         </>
       }
     >
       {held ? <p className="help wrap-anywhere">{whatGoes(s.name, held)}</p> : failed ? <Refusal text={failed} /> : <Loading />}
+      {changed ? <p className="help warn-text mt-2">This has changed since you opened the question.</p> : null}
+      {heldUp ? <p className="help warn-text mt-2">Save or discard the changes on this page first.</p> : null}
+      {late ? <p className="help warn-text mt-2">No answer yet. You can close this; it may still be removed.</p> : null}
     </Dialog>
   );
 }

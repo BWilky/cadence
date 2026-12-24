@@ -194,7 +194,9 @@ let storylinesRetry: number | undefined;
 const STORYLINES_RETRY_MS = 10_000;
 const storylineListeners = new Set<() => void>();
 
-async function loadStorylines(): Promise<void> {
+/** Reads the app's one list of storylines again: for a page that has just changed one, which need not wait for the server's
+ * word of it (`useLive`). A failure is not thrown: the list stays as it was, and is asked for again a little later. */
+export async function loadStorylines(): Promise<void> {
   storylinesAsked = true;
   window.clearTimeout(storylinesRetry);
   const mine = ++storylinesRequest;

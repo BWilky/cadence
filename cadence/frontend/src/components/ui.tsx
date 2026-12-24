@@ -191,34 +191,41 @@ export function IconBtn(props: { icon: string; label: string; onClick?: () => vo
   );
 }
 
-/** Press once to arm, again (within 3.5 s) to run. With `settle`, a double-click or double-tap does not count as both presses:
- *  for what cannot be undone. */
-export function Confirm(props: { text: string; onYes: () => void; children: React.ReactNode; className?: string; icon?: string; iconOnly?: boolean; sm?: boolean; disabled?: boolean; settle?: boolean }) {
+/** Press once to arm, again (within 3.5 s) to run. With `check`, for what cannot be undone: the first press asks it and arms
+ *  only when it answers true, and the second press of a double-click or double-tap does not run. */
+export function Confirm(props: { text: string; onYes: () => void; children: React.ReactNode; className?: string; icon?: string; iconOnly?: boolean; sm?: boolean; disabled?: boolean; check?: () => Promise<boolean> }) {
   const [arm, setArm] = useState(false);
+  const [checking, setChecking] = useState(false);
   const armedAt = useRef(0);
   useEffect(() => {
     if (!arm) return;
     const id = window.setTimeout(() => setArm(false), 3500);
     return () => window.clearTimeout(id);
   }, [arm]);
-  const go = () => {
+  const go = async () => {
     if (arm) {
-      if (props.settle && performance.now() - armedAt.current < SETTLE_MS) return;
+      if (props.check && performance.now() - armedAt.current < SETTLE_MS) return;
       setArm(false);
       props.onYes();
-    } else {
-      armedAt.current = performance.now();
-      setArm(true);
+      return;
     }
+    if (props.check) {
+      setChecking(true);
+      const ok = await props.check();
+      setChecking(false);
+      if (!ok) return;
+    }
+    armedAt.current = performance.now();
+    setArm(true);
   };
   if (props.iconOnly && props.icon)
     return (
-      <button type="button" className={"icon-btn danger " + (props.sm ? "sm " : "") + (arm ? "armed " : "") + (props.className ?? "")} onClick={go} disabled={props.disabled} aria-label={arm ? props.text : String(props.children)} title={arm ? props.text : undefined}>
+      <button type="button" className={"icon-btn danger " + (props.sm ? "sm " : "") + (arm ? "armed " : "") + (props.className ?? "")} onClick={go} disabled={props.disabled || checking} aria-label={arm ? props.text : String(props.children)} title={arm ? props.text : undefined}>
         <Icon path={arm ? mdiCheck : props.icon} />
       </button>
     );
   return (
-    <button type="button" className={(props.className ?? "pill-btn danger") + (props.sm ? " sm" : "") + (arm ? " armed" : "")} onClick={go} disabled={props.disabled}>
+    <button type="button" className={(props.className ?? "pill-btn danger") + (props.sm ? " sm" : "") + (arm ? " armed" : "")} onClick={go} disabled={props.disabled || checking}>
       {props.icon && !arm ? <Icon path={props.icon} /> : null}
       {arm ? props.text : props.children}
     </button>

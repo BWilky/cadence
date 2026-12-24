@@ -453,7 +453,7 @@ export function SettingsPage({ live, path }: { live: ReturnType<typeof useLive>;
           </Section>
 
           {isFirstStoryline ? (
-            <Section icon={mdiPackageVariantClosed} title="Starter configurations" actions={<Whose of="storyline" />} intro='Import a ready-made set of scenes and a template. "Add missing" only creates what is absent; "Replace" overwrites scenes/templates with the same ids and resets settings to the seed.'>
+            <Section icon={mdiPackageVariantClosed} title="Starter configurations" actions={<Whose of="site" />} intro='Import a ready-made set of scenes and a template. "Add missing" only creates what is absent; "Replace" overwrites scenes/templates with the same ids and resets settings to the seed.'>
               <div className="rows">
                 {seeds.map((sd) => (
                   <Row
@@ -485,7 +485,7 @@ export function SettingsPage({ live, path }: { live: ReturnType<typeof useLive>;
             </div>
           </Section>
 
-          <Storylines siteDry={!!orig?.dry_run} />
+          <Storylines siteDry={!!orig?.dry_run} unsaved={dirty} />
         </>
       ) : null}
     </Page>
