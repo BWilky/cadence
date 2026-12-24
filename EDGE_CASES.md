@@ -183,6 +183,25 @@ Most entries are one of a few mistakes. Check a new feature against each.
   `::test_a_stored_light_start_that_breaks_the_rule_still_saves_unchanged`,
   `::test_the_mark_and_the_light_keys_are_kept_together`; `tests/test_old_documents.py::test_a_start_from_before_has_no_light_level`.
 
+### A page left open from before named conditions
+- **Scenario:** a Settings page, a Chapters page, a template's page or a Planner pane loaded before 0.26.0 stays open across
+  the update while a current page adds named conditions and uses them in a rule or a look. The old page then saves: the
+  settings with no `named_conditions` key, or a chapter whose looks have a `when` with no `conditions` key (or no `when`).
+- **Catch:** the settings and a chapter are stored whole, so the save would have wiped the list of conditions (and the rules
+  using them would then name conditions that no longer exist) and every look's conditions, and the save of a chapter in use
+  would have been refused as stale for a difference the page never made.
+- **Rule now:** a settings save without the key keeps the stored list (`model_fields_set`); a list sent, even empty, is taken
+  at its word. A look sent without `conditions`, or without `when`, keeps the stored look's conditions by its key
+  (`routes._keep_look_conditions` in `PUT /chapters/{id}`, `_keep_chapters_conditions` for the chapters written out in full in
+  template and day saves), and this happens before `_check_uses` compares a shared chapter, so an old page is not refused. A
+  look new to the chapter, or under another key, keeps nothing; `[]` sent clears. A document stored by 0.25.0 loads with
+  empty lists and is not rewritten at start.
+- **Guarded by:** `tests/test_named_conditions_api.py::test_a_save_without_the_list_keeps_it`,
+  `::test_a_chapter_save_without_a_looks_conditions_keeps_them`, `::test_a_new_look_and_a_look_with_another_key_keep_nothing`,
+  `::test_a_template_and_a_day_from_an_old_page_keep_a_looks_conditions`;
+  `tests/test_old_documents.py::test_a_document_from_before_named_conditions_loads_with_empty_lists`,
+  `::test_starting_on_a_0_25_document_does_not_rewrite_it`.
+
 ### Going back a version
 - **Scenario:** 0.19 cannot read templates saved by 0.20.
 - **Rule now:** none in code. The changelog says so, and an update is installed with a backup.
@@ -194,6 +213,15 @@ Most entries are one of a few mistakes. Check a new feature against each.
   chapter hold). A chapter running that started by light is not replayed by 0.24.0 (it replays `triggered` onto rows that wait,
   and this one does not), so 0.24.0 reads it as not started until its sun time: the chapter before it comes back, with its look sent
   once, until then (read from the code, not tried).
+- **0.26.0 to 0.25.0:** a rule that uses a named condition stops 0.25.0 from starting: its settings do not read (`kind:
+  "named"` is not a kind it knows), so the engine is not built. A template or a day whose chapter has a music choice using one
+  does not read either, and every tick fails while that template is the day's. A look's `conditions` are ignored, so the
+  look is chosen by the rest of its `when`, and one with only named conditions counts as a look with no condition (the
+  default, when it is the last such), and a chapter saved while on 0.25.0 loses them. The list of conditions,
+  `by_hand/main`, the runtime's `hand_seen` and a decision's `ahead` and `set` are ignored (the settings, the runtime record
+  and a day drop theirs when 0.25.0 next writes them; `by_hand/main` stays as it is). So take every named condition
+  out of rules and music choices before going back. Read from the code and tried on an export of 0.25.0 (a stored named rule
+  and a stored music choice), not on a building.
 
 ## Saving from the app
 
@@ -1766,6 +1794,36 @@ Most entries are one of a few mistakes. Check a new feature against each.
   (`configured`, and `sensor` "unknown" or "none", the rest null or false); it never names the entity.
 - **Guarded by:** `tests/test_shared_chapters_api.py::test_the_editor_can_read_the_light_now`.
 
+## Named conditions in Settings
+
+### A condition removed while a rule in another storyline uses it
+- **Scenario:** "Group in" is used by the main storyline's look "Breakfast: Dark" and by the rule "Lights up" of a second
+  storyline, Exterior. Someone removes it on the Settings page, or renames its id by hand in the settings.
+- **Catch:** the save would have left a rule, a look or a music choice naming a condition that no longer exists: it cannot
+  tell for good, so a rule above the winner would hold every day's decision back (rule 8) with nobody told why.
+- **Rule now:** the save is refused (409) and names every user, of every storyline, the shared chapters and the chapters
+  written out in full on templates and days: `condition "Group in" is used by rule(s): Lights up (Exterior); look(s):
+  Breakfast: Dark`. A changed id counts as a removal. The same for a calendar a condition names: `calendar
+  "calendar.north_hall" is read by condition(s): Group in`. A rename keeps the id, so it is not a removal.
+- **Guarded by:** `tests/test_named_conditions_api.py::test_a_condition_used_by_a_rule_of_the_main_storyline_cannot_be_removed`,
+  `::test_a_condition_used_by_a_second_storylines_rule_cannot_be_removed`,
+  `::test_a_condition_used_by_a_look_or_a_music_choice_cannot_be_removed`,
+  `::test_a_condition_used_in_a_second_storylines_chapter_is_named_with_it`,
+  `::test_a_condition_used_in_a_templates_or_days_own_chapter_cannot_be_removed`,
+  `::test_a_second_storylines_template_chapter_counts`, `::test_a_rename_keeps_the_id_and_a_changed_id_is_a_removal`,
+  `::test_removing_a_calendar_a_condition_reads_is_refused`.
+
+### A reference to a condition that does not exist
+- **Scenario:** a page, an import or a hand-made request saves a rule, a look or a music choice naming a condition id the
+  site does not have; or a document already stored names one since removed (an import, a store edited by hand).
+- **Rule now:** a new or changed reference is refused (400, `<what> uses a condition that does not exist: <id>`), in the
+  settings, a chapter, a template and a day. The same reference stored in the same place still loads and saves, so an old
+  document is not locked; it cannot tell ("the condition was removed") and the pages show "(missing condition)".
+- **Guarded by:** `tests/test_named_conditions_api.py::test_a_rule_naming_a_missing_condition_is_refused`,
+  `::test_a_look_and_a_music_choice_naming_a_missing_condition_are_refused`,
+  `::test_a_templates_and_a_days_own_chapter_are_checked_too`,
+  `::test_a_stored_reference_to_a_removed_condition_still_loads_and_saves`.
+
 ## Calendars that cannot be read
 
 ### A calendar left out of Home Assistant's answer
@@ -1793,8 +1851,10 @@ Most entries are one of a few mistakes. Check a new feature against each.
   engine's own clock (`RETRY_UNREAD_S`, counted from that engine's last call), each storyline's engine for itself. A calendar
   gone for good costs a call a minute; one that comes back is judged within the minute. A calendar not read that no judged
   condition reads, or one not read on a day outside the stretch, asks for nothing. The limit slows nothing else: a day never
-  read or past its 15 minutes, a new date, a failing call and the first tick after a reconnect are asked for at once, and
-  the Planner's and the preview's own calls are made as before. A site that judges no calendar condition is never asked for
+  read or past its 15 minutes, a new date and the first tick after a reconnect are asked for at once, and the Planner's and
+  the preview's own calls are made as before. A failing call caches nothing, so while some day of the stretch is stale it is
+  tried again on every tick; while every day is still fresh from an earlier read and only an unread calendar is the reason,
+  it is tried once a minute. A site that judges no calendar condition is never asked for
   again early.
 - **Guarded by:** `tests/test_calendar_read.py::test_a_calendar_not_read_is_asked_for_again_once_a_minute_until_it_answers`,
   `::test_a_calendar_not_read_that_no_condition_reads_is_not_asked_for_again`, `::test_once_a_minute_slows_nothing_else`,
@@ -1816,7 +1876,8 @@ Most entries are one of a few mistakes. Check a new feature against each.
 ### A failing call, every tick
 - **Scenario:** `calendar.get_events` fails for an hour.
 - **Catch:** the call is tried on every tick, and the warning was written on every tick.
-- **Rule now:** still tried on every tick; for a storyline that judges a calendar condition (an enabled rule's, or a music
+- **Rule now:** still tried on every tick while a day of the stretch is stale (once a minute when the days are fresh and only
+  a calendar not read asks for it, above); for a storyline that judges a calendar condition (an enabled rule's, or a music
   choice's) the warning `The calendars could not be read: <reason>` is said once per outage, by each storyline's engine, and
   `The calendars are being read again` once a call answers with at least one calendar set up read (not when every one came
   back unavailable or unknown). A storyline that judges none (a paused rule does not count) says the old line each time.
@@ -2082,8 +2143,9 @@ Most entries are one of a few mistakes. Check a new feature against each.
   later off again.
 - **Rule now:** with the old switches "Booked" would win, with the new ones "Group": the winners differ, so "Group" comes in
   as a replacement does. When a switch changes the winner, the day is brought up to date with everything as it is then:
-  switched off again, the day goes to "Booked", the booking included, not back to the decision made in the morning. The
-  same for a settled decision whose sensor has changed.
+  switched off again, the day goes to "Booked", the booking included, not back to the decision made in the morning, and the
+  Activity line gives the booking's reason (`calendar: wedding`), not the switch's. The same for a settled decision whose
+  sensor has changed.
 - **Guarded by:** `tests/test_condition_by_hand.py::test_a_switch_on_whose_rule_sits_above_a_booking_after_decide_by_brings_the_day_up_to_date`,
   `::test_a_settled_decision_is_left_by_a_switch_that_changes_no_winner`.
 
@@ -2179,6 +2241,26 @@ Most entries are one of a few mistakes. Check a new feature against each.
   `::test_the_default_beneath_a_chapter_judges_its_look_for_the_chapter_s_day`,
   `tests/test_chapter_music.py::test_a_chapter_marked_after_midnight_judges_its_music_for_its_own_day`.
 
+### A calendar outage longer than the cache, mid-chapter
+- **Scenario:** a chapter that changes look while it runs has "Group" on through a booking read at 09:00; at 10:00 the
+  calendar call starts failing and keeps failing past 10:15. Or Home Assistant restarts with the calendar unavailable.
+- **Rule now:** a failing call caches nothing, so once the day's read is 15 minutes old the condition cannot tell, the
+  look is passed over, and the chapter goes to its default look ("Variant change"); when the calendars are read again it
+  goes back ("Variant change" again). Both follow the rules ("cannot tell" for a calendar not read; a look that cannot be
+  told is passed over); a chapter that picks its look once is not moved.
+- **Guarded by:** no test of the outage itself; the parts by
+  `tests/test_named_looks.py::test_a_look_that_cannot_be_told_is_passed_over_and_taken_on_a_later_tick` and
+  `tests/test_calendar_read.py::test_a_failing_call_is_tried_each_tick_and_said_once_per_outage`.
+
+### A chapter with no default look
+- **Scenario:** every look of a chapter has a condition, and the first is "Group"; "Group in" cannot be told, or does not
+  hold, and no other look holds.
+- **Rule now:** as before for any chapter with no default look: the first look is used, "Group" included, even though its
+  own condition cannot tell or does not hold. Ruled to stay (it is the only behaviour such a chapter has, and the editor
+  says "No default look: when no look matches, the first one is used."); the manual says so. Give the chapter a look with no
+  condition to fall back to something else.
+- **Guarded by:** no test of this case with a named condition; the fallback itself is the last line of `choose_variant`.
+
 ### A condition removed while a look names it
 - **Scenario:** an import, or a save past the guard, leaves a look naming a condition the site no longer has.
 - **Rule now:** "cannot tell": the look is passed over, nothing is said, and the tick carries on.
@@ -2241,7 +2323,8 @@ Most entries are one of a few mistakes. Check a new feature against each.
 - **Catch:** judging the conditions through the engine's calendar helper would have left the "ask again" wish set, and the
   tick would have called once a minute for a calendar nothing that runs the building reads.
 - **Rule now:** a day's conditions are judged from the calendars as this storyline last read them (the Planner's own read
-  made just before, and the cache on the tick); the wish is left as it was. No call is added, for any site.
+  made just before, or, when that call fails, the read cached before it; and the cache on the tick); the wish is left as it
+  was. No call is added, for any site.
 - **Guarded by:** `tests/test_conditions_reported.py::test_conditions_are_judged_from_the_calendars_as_read_with_no_call_added`.
 
 ### Many conditions with long names on the days entity
@@ -2380,3 +2463,8 @@ Most entries are one of a few mistakes. Check a new feature against each.
 - `light_lux` takes `true` and `"40"` by pydantic's lax numbers, as the other numbers do, and `-0.0` is stored as `-0.0`.
 - The first-tick branch of "the chapter running started on this tick" in `_arm_light` (no previous tick) is covered by no test: a
   first tick never has a steady reading, so it never decides anything.
+- A booking added to today's calendar within the last 15 minutes before "decide by" can be read only after it, and then
+  changes nothing: the calendars are read every 15 minutes (a read at exactly the "decide by" time is already past it).
+  Found by the 0.26.0 simulation; the 15-minute read is as before.
+- A replaced decision's template waits for the new template's next chapter, while what the new rule sets beside it
+  (occupied, auto mode) changes at once. Found by the 0.26.0 simulation; as ruled.

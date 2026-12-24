@@ -1,5 +1,117 @@
 # Changelog
 
+## 0.26.0
+
+- **Conditions you name once.** **Settings → System** has a new list, **Conditions**: "A condition you
+  name once and use wherever Cadence chooses: a kind of day such as Group in, Wedding or Christmas."
+  Each has a **Name**, a **Description**, and either conditions that must all hold (anything a rule can
+  test: a calendar event, a day of the week, a date range, a sensor on or off, a number above or below;
+  never another named condition) or **By hand only**, which holds only on the dates it is switched on in
+  the Planner. The list starts empty, so nothing changes until you add one. A condition with no
+  conditions that is not by hand only cannot be saved ("No conditions yet: add one, or make it by hand
+  only."). Renaming one keeps every place it is used. The conditions are the whole site's: every
+  storyline sees the same list.
+- **Four ways to tell a kind of day.** Any event on a calendar that day (a **Calendar event** condition
+  with no words: "empty = any event"); an event whose title contains words you choose ("group, retreat");
+  a calendar of its own (pick only that calendar under **Calendars**); or by hand (**By hand only**).
+  They can be mixed: every condition listed must hold.
+- **Used in rules, looks and music choices.** A rule, a chapter's look and a music choice can each use a
+  condition by its name, or its opposite: "must not" in a rule, "does not hold" on a look, so a rule can
+  read "summary contains camp & Group in & not Sunday service". The add buttons and the pickers list
+  the conditions first, then the other kinds. On a look, **+ Condition** offers each condition with
+  **holds** and **does not hold**. A condition still used cannot be removed: the save is refused and
+  names every user, with its storyline when it is not the main one (`condition "Group in" is used by
+  rule(s): Camp days; look(s): Breakfast: Dark`). Nor can a calendar a condition reads be taken off the
+  calendars list (`calendar "calendar.north_hall" is read by condition(s): Group in`).
+- **Three answers: holds, does not hold, cannot tell.** A condition cannot tell when a calendar it reads
+  was not answered for by Home Assistant, is unavailable or unknown, or has not been read in the last 15
+  minutes, or when a sensor inside it is unavailable or unknown. While Home Assistant is not connected,
+  the rules that decide a day count every calendar as cannot tell. One that reads
+  several calendars holds as soon as one that was read has a matching event, and does not hold only
+  when every one was read. The opposite of "cannot tell" is "cannot tell". What it does:
+  - In a rule, a rule that cannot tell neither takes the day nor gives way. While a rule above the one
+    that would take the day cannot tell, the day's decision waits: one already made stays, and with none
+    the day runs the default template until it can be told.
+  - On a look, the look is passed over (the next look, or the default look, comes on). A chapter that
+    changes look while it runs takes it once it can be told; a chapter that picks its look once at its
+    start keeps the look it picked. A look is judged for its chapter's own day, so a chapter carried
+    past midnight judges the day it belongs to.
+  - A music choice is judged once, when the chapter comes on, as before: one that cannot tell is passed
+    over (the chapter's own music plays) and is not tried again during the chapter.
+  - A condition with a sensor in it can only be told on the day; one made of calendars, dates and days
+    of the week can be told for days ahead.
+- **Switched on or off by hand for a date.** In the Planner, each condition has **On for this day**,
+  **Off for this day** and **From its own rules**. A switch is for the whole site, every storyline, and
+  overrides the whole condition, sensors included. It can be made for any day ahead and up to seven days
+  back, and past dates are forgotten after a week. For today, each storyline whose rules use the
+  condition looks at its day again on its next tick, also after **Rules may take today until**,
+  because a person did it: the template changes only when the switch changes which rule takes the day,
+  from the new template's next chapter, or at once when it has none left to start today. A switch that
+  changes no winner changes nothing else either: it cannot let in a booking made after that time. A day
+  whose template was chosen by hand is never touched; **Back to automatic** then takes the switch into
+  account. Activity says `Group in: switched on by hand for Dec 25` (or `switched off by hand`, `back
+  to its own rules`). Automations can do the same with the new `condition` command, fired as the
+  `cadence_command` event (`name`, exactly, or `id`; `date`; `value` `on`, `off` or `auto`).
+- **What the Planner shows.** A day's pane has a **Conditions** section after **Template for this
+  day**: each condition with **holds**, **does not hold** or **cannot tell**, why ("calendar: Group
+  visit", "switched on by hand", "not switched on", "it reads a sensor, so it can only be told on the
+  day", or the calendar that could not be read), and the switch (a past day shows no switch). The week's
+  day heads carry a small ring when something is switched by hand for the date, and their tooltip says
+  what. While a day's decision may still change, the pane says "May still change until 12:00." under
+  the templates. `sensor.cadence_days` entries carry `holds`, the names of the conditions that hold that
+  day, only on a day where one does; it is the first thing cut when the attributes grow too large. A
+  site with no condition sees none of this: only the empty list in Settings.
+- **The two changes for a site with rules and no condition.**
+  - **A day decided from calendars and dates alone follows the calendar until "Rules may take today
+    until".** A decision made with no sensor in the rule that took the day, nor in any rule above it, is
+    looked at again each time the calendars are read, until that time. If another rule now takes the
+    day, or none does, the decision is replaced: what the old rule set beside the template (occupied,
+    auto mode, its note) is taken back where the day still holds it, the new rule's is applied, and
+    Activity says what changed and why (`2026-12-24: now 'Standard day' (Booked), was 'Vacant'
+    (Weekdays): calendar: Group visit, from the next chapter`). A booking added at 10:00 for today, with
+    the time at 12:00, changes the day; the same booking at 13:00 does not. A day planned by hand, and a
+    decision that read a sensor, stay as they are.
+  - **A calendar that cannot be read is "cannot tell", not "no event".** Before, a calendar Home
+    Assistant did not answer for read as an empty day, so a rule such as "nothing booked" took the day as
+    vacant on no evidence. Now such a rule cannot tell, and while a rule above the one that would take the
+    day cannot tell, the decision waits (one already made stays). In the Planner such a rule shows
+    under "May still become".
+- **Other things a site with rules will notice.**
+  - A replaced decision's template comes in from its next chapter today, or at once when it has no
+    chapter left to start today, rather than waiting for a chapter that will not come today.
+  - A rule edited before "Rules may take today until" applies today to a day decided from calendars and
+    dates, as do conditions or calendars saved changed. Before, a decision once made stayed whatever was
+    edited.
+  - A Planner day pane opened before a decision was replaced cannot put the old decision back when it
+    saves: the day's decision is Cadence's. What a person changed on that page (occupied, auto mode, the
+    notes) still saves.
+  - A first decision waits until Cadence knows where the building is (after a first start, until Home
+    Assistant first answers), so it is never made on the wrong clock. It still does not need the
+    connection: a date rule takes the day at 00:00 during an outage, while a calendar rule above it
+    holds the day.
+  - A calendar that did not answer is asked for again once a minute while a condition reads it, not
+    after 15 minutes, so a rule waiting on it is decided within a minute of the calendar answering.
+  - When the calendar call fails, a storyline with a calendar condition says `The calendars could not
+    be read: <reason>` once per outage, and `The calendars are being read again` when they are; a
+    storyline with none says the old line each time, as before.
+- **A site with a calendar and no rule** sends, posts and says the same as before. The one difference:
+  after an outage during which the Planner was opened, the first calendar read comes on the first tick
+  back, where it could wait up to 15 minutes before.
+- **A site with neither a rule nor a condition** behaves exactly as 0.25.0: the same is sent to Home
+  Assistant, posted, saved and said, byte for byte.
+- **A page left open from before the update** keeps what this version stores when it saves: a Settings
+  save that does not mention the conditions keeps the list, and a chapter, template or day saved from
+  such a page keeps each look's conditions.
+- **Going back to 0.25.0.** A site that has used a condition in a rule, a look or a music choice must
+  take it out first: 0.25.0 cannot read such a rule and will not start with one stored. It cannot read a
+  template or a day whose chapter has a music choice using one either: every tick fails while that
+  template runs, and nothing is sent. A look's conditions it ignores, so the look is chosen by the rest
+  of what it asks for, and one that asked only for conditions counts as a look with no condition; a
+  chapter saved while on 0.25.0 loses them. A site
+  that never made a condition can go back freely. 0.25.0 ignores the list of conditions and the new
+  marks on a day's decision, and drops them when it next saves the settings or that day; what is
+  switched by hand it neither reads nor removes. Take a backup before updating.
+
 ## 0.25.0
 
 - **A start by the sun can begin sooner, by light.** On a chapter that starts by the sun (sunset, dusk,

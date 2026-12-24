@@ -388,7 +388,12 @@ list of decisions: each new look has an **If** line with its conditions, and the
 with becomes the **Default**, used when no look above it matches. The looks with conditions are
 checked top to bottom and the first that matches wins. Conditions: the **light level** (any of the
 levels set under **Settings → Light levels**: Dark, Cloudy and Sunny to begin with), light/dark (*Light: dark*
-is the first level; *Light: light* is every other), motion/quiet, occupied/vacant, asleep/awake.
+is the first level; *Light: light* is every other), motion/quiet, occupied/vacant, asleep/awake, and
+any of the site's named conditions (see *Conditions* below): **+ Condition** lists each one with
+**holds** and **does not hold**, and on the look it reads as a choice of *Group in*, *not Group in*,
+or *Group in or not*, which takes it off the look. A look whose named condition cannot be told (a
+calendar that has not answered, say) is passed over, as if it did not match. A named condition that
+no longer exists shows as **(missing condition)**; press it to take it off.
 **Show as a flow** opens a picture of the whole chapter: its music and its looks, each as a question
 and what follows from it.
 
@@ -405,6 +410,11 @@ pop-up.
 The Default is the look with no conditions. It is the last resort wherever it sits in a template
 saved by an earlier version: a look with conditions is always tried first.
 
+A chapter whose looks all have conditions has no Default, and says so under its looks: "No default
+look: when no look matches, the first one is used." That holds for named conditions too: when no look
+holds, the first look comes on, even when it is a look whose own condition cannot be told or does not
+hold. Give such a chapter a look with no condition if it should fall back to something else.
+
 Templates made before 0.12 keep working as they are. A look with *Light: dark* matches the first
 level, and the Default takes every other level, so a building with only a dark look and a
 light look sees no change. Add looks for the levels in between whenever you like.
@@ -412,7 +422,12 @@ light look sees no change. Add looks for the levels in between whenever you like
 If **Change look while the chapter runs** is on, a change of light level or motion swaps the look
 while the chapter runs. The music is not touched by such a change: it belongs to the chapter and
 started when the chapter came on. Near the end of a chapter, and during a slow fade, a change of
-light level waits (see *Sky* below).
+light level waits (see *Sky* below). A named condition is followed the same way: a booking read, a
+calendar that answers at last, or a switch by hand in the Planner swaps the look on the next check.
+With the switch off, the chapter picks its look once, when it starts, and **keeps the look it picked**
+until its next start, whatever a named condition says meanwhile. A look's conditions are judged for
+the day the chapter belongs to: a chapter still running after midnight (carried over from the
+evening, or marked **After midnight**) judges the evening's day, not the new date.
 
 ### The Chapters page
 
@@ -509,11 +524,35 @@ day. A day no rule takes runs the default template; with none set, it runs nothi
 The row menu has **Edit**, **Move up**, **Move down**, **Pause** or **Resume**, and **Delete**
 (press again). Moving, pausing and deleting are saved at once.
 
+A rule's conditions are a calendar event, a day of the week, a date range, a sensor on or off, a number
+above or below, and any of the site's named conditions (see *Conditions* below), each with **must** or
+**must not**. The add buttons list the named conditions first, by name, then the other kinds; in a
+condition's kind list they are under **Conditions**, the rest under **Other kinds**. A named condition
+that no longer exists reads "(missing condition)", with "This condition no longer exists. Pick another,
+or remove this one."; the rules table then says "a condition that was removed".
+
 Under the rules table, **Rules may take today until** sets the time after which today's template is
-settled. Calendar and date rules are decided at the first check of the day; sensor rules can take
-over until this time. It is saved when you leave the field or press Enter with a new time (an emptied field goes
+settled (each storyline has its own). Until then the rules are checked on every tick, and the
+first rule that holds takes the day. A day taken by a rule made of calendars, dates and days of the
+week alone (no sensor in it, nor in any rule above it, nor in a named condition they use) still
+**follows the calendar until this time**: each time the calendars are read, and whenever the rules,
+the named conditions or the calendars are saved changed, the day is judged again, and if another rule
+now takes it, or none does, the decision is replaced. What the old rule set beside the template
+(occupied, auto mode, its note) is taken back where the day still holds it, the new rule's is applied,
+and Activity says what changed and why (`2026-12-24: now 'Standard day' (Booked), was 'Vacant'
+(Weekdays): calendar: Group visit, from the next chapter`). The new template comes in from its next
+chapter today, as **From the next chapter** does, or at once when it has no chapter left to start
+today. After this time nothing changes it. A day taken by a rule that reads a sensor (or with one
+above it) is settled as soon as it is taken, as before.
+
+While a rule above the one that would take the day cannot tell (a calendar it reads has not answered,
+or a named condition in it cannot be told), the day is not decided: a decision already made stays, and
+with none the day runs the default template until it can be told. A rule that waits only for a plain
+sensor's answer holds nothing back, as before.
+
+The time is saved when you leave the field or press Enter with a new time (an emptied field goes
 back to the time it had), and a message says "Saved". A template chosen by hand in the planner wins
-over any rule. With no default template set, a line under the templates table says that days no rule takes run nothing. A day counts as occupied (for variant conditions) when a template runs on it, unless a
+over any rule, and nothing above touches such a day. With no default template set, a line under the templates table says that days no rule takes run nothing. A day counts as occupied (for variant conditions) when a template runs on it, unless a
 rule or the planner says otherwise.
 
 **What Last ran means.** A template has run when one of its own chapters comes on while Cadence is
@@ -630,6 +669,35 @@ The message after the switch says what it did: for *From the next chapter*, whic
 template takes over and when; for a template that runs only when occupied, why the lights stayed as
 they were. A template picked for any other day is saved straight away, with no pop-up.
 
+**Conditions for the day.** On a site with named conditions (see *Conditions* below), the pane has a
+**Conditions** section after **Template for this day**. Each condition shows its name, whether it
+**holds**, **does not hold** or **cannot tell** for that day, and why: "calendar: Group visit",
+"switched on by hand", "not switched on" for one that is by hand only, "it reads a sensor, so it can
+only be told on the day" for a day other than today, or the calendar that has not been read. Under it,
+**On for this day**, **Off for this day** and **From its own rules** switch the condition by hand for
+that date (a past day shows no switch):
+
+- A switch is saved at once, for the whole site: every storyline sees it. A message says what was done
+  ("Group in: switched on by hand for Fri, Dec 25"), and so does Activity.
+- It overrides the whole condition, sensors included, for that date only. **From its own rules** takes
+  the switch away again.
+- A switch can be made for any day ahead and up to seven days back. Switches for dates more than a week
+  past are forgotten.
+- For today, the switch is taken into account on the next check, even after **Rules may take today
+  until**, because a person made it. The day's template changes only if the switch changes which rule
+  takes the day, from the new template's next chapter, or at once when it has no chapter left today.
+  A switch that changes no rule changes nothing at all, so it cannot bring in a booking made after that
+  time. While a rule above cannot tell, the switch waits until it can. A day whose template was chosen
+  by hand is not touched; **Back to automatic** then takes the switch into account at once.
+
+A day heading in the week, and a day in the month pop-up, carries a small hollow ring when a condition
+is switched by hand for that date; hover it to read which ("Group in switched off by hand, Wedding
+switched on by hand").
+
+While today's or a coming day's template was taken by a rule made of calendars and dates alone and
+**Rules may take today until** has not passed, a line under the templates says so: "May still change
+until 12:00." (see *The Templates page* above). It shows only on a site with named conditions.
+
 **Refining comes second.** The day's chapters, **Customise** and **Reset**, and the *Run only when
 occupied* switch of a day with its own chapters sit in a fold at the foot of the pane, **Refine this
 day's times and chapters**. It starts closed. It starts open when the day already has its own
@@ -687,25 +755,29 @@ A chapter's music has two halves:
 
 The pencil opens both halves in one pop-up.
 
-**Conditions** let a chapter play something else on some days. **Add a condition** adds an **If**
-line above the chapter's own music, which becomes the **Default**:
+**Music choices** let a chapter play something else on some days. The button is **Add a condition**;
+it adds an **If** line above the chapter's own music, which becomes the **Default**:
 
-- A condition has a name ("Christmas"), one or more tests that must all hold (a date range, a day of
-  the week, a calendar event, a sensor being on or off, a number above or below) and its own music.
-  A date range written as `MM-DD` repeats every year: `12-01` to `12-26`.
-- **What plays** is the condition's own unless *Same as the chapter* is on.
-- **Zones, fades and inputs** are the chapter's by default: the box on the condition's line stays
+- A music choice has a name ("Christmas"), one or more conditions that must all hold (a date range, a
+  day of the week, a calendar event, a sensor being on or off, a number above or below, or one of the
+  site's named conditions, or its opposite: see *Conditions* below) and its own music. A date range
+  written as `MM-DD` repeats every year: `12-01` to `12-26`. The pencil on its line (**Edit this
+  condition**) opens it.
+- **What plays** is the music choice's own unless *Same as the chapter* is on.
+- **Zones, fades and inputs** are the chapter's by default: the box on the music choice's line stays
   ticked. Untick it and the editor opens with a copy of the chapter's to change. Ticking it again
   goes back to the chapter's; the copy is kept in case you untick it later.
-- Conditions are checked top to bottom when the chapter comes on. The first that holds is used;
-  otherwise the Default. A sensor is read at that moment only: the music does not change part-way
-  through a chapter.
+- Music choices are checked top to bottom **once, when the chapter comes on**. The first that holds is
+  used; otherwise the Default. A sensor is read at that moment only: the music does not change
+  part-way through a chapter. A music choice that cannot tell at that moment (its named condition
+  reads a calendar that has not answered, say) is passed over, and is not tried again during the
+  chapter, even when the calendar answers a minute later.
 
 Each track shows a subtle strip along the bottom: a tinted band while something is playing (from a
 Spotify/play action to the next pause/stop), a line following the target zone volume (fades ramp
 it), and a dot at each chapter that changes the music. The strip and the dashboard cards show the
 music a day will get, so a December day shows the Christmas playlist. For a day other than today a
-condition on a sensor cannot be told in advance and is passed over.
+music choice on a sensor cannot be told in advance and is passed over.
 
 **Starting a chapter by hand** with no look chosen (*Apply now* or *Re-apply current chapter* on the
 Now page, a card's start button) starts its music again, which is also the way to retry music that
@@ -1418,6 +1490,84 @@ the look loses it. Every other way a hold ends (the next chapter, the minutes ru
 period, a template change, a look applied by hand) is as it was. Before 0.24.0 Resume only ended the
 hold and sent nothing.
 
+### Conditions
+
+A condition is "a condition you name once and use wherever Cadence chooses: a kind of day such as Group
+in, Wedding or Christmas." It is made once, under **Settings → System → Conditions**, and then picked
+by its name in a rule (see *The Templates page*), in a chapter's look (see *Chapters and variants*) and
+in a music choice (see *Music*), each time either as it is or as its opposite. Change it in one place
+and every rule, look and music choice that uses it follows. The list is the whole site's: every
+storyline sees the same conditions and the same switches by hand.
+
+**Making one.** **+ Condition** adds one, with **Name** ("Group in"), **Description** ("What this
+condition means", shown beside it wherever it is picked) and **Remove condition** (press again). It
+then either:
+
+- **holds when every condition below holds**: one or more of a calendar event, a day of the week, a
+  date range, a sensor on or off and a number above or below, as a rule has. A condition cannot use
+  another named condition. In the Planner it can also be switched on or off for a date; or
+- is **By hand only**: it "holds only on the dates it is switched on in the Planner". Turning **By hand
+  only** on takes its conditions away; turning it off starts again with one calendar event.
+
+A condition with no conditions that is not by hand only says "No conditions yet: add one, or make it by
+hand only." and the save is refused. Renaming a condition is safe: rules, looks and music choices hold
+on to it, not to its name. The new list is saved with **Save settings**.
+
+**Four ways to tell a kind of day**, all with a **Calendar event** condition or by hand:
+
+1. **Any event that day.** Leave the words empty ("empty = any event"): any event on the calendars
+   that day makes it hold.
+2. **Words in the event.** Fill in the words, for example "group, retreat", under the title, the
+   location or the description; **is exactly one of** and **matches regex** narrow it further.
+3. **A calendar of its own.** Keep a calendar just for this kind of day, and pick only it under
+   **Calendars** (shown when more than one calendar is set up). Any event on it makes the condition
+   hold, and the other calendars do not count for it.
+4. **By hand.** Make it **By hand only** and switch it on in the Planner for the dates it holds.
+
+They can be mixed: add a **Day of the week** to "Words in the event" for "a group in on a weekday".
+
+**Three answers.** For a given day a condition **holds**, **does not hold** or **cannot tell**. It
+cannot tell when something it needs is not known:
+
+- a calendar it reads has not answered: Home Assistant left it out of its answer, the calendar entity
+  is unavailable or unknown, the call failed, or the calendars have not been read in the last 15
+  minutes;
+- a sensor in it is unavailable or unknown;
+- for a day other than today, it reads a sensor at all: "it reads a sensor, so it can only be told on
+  the day".
+
+A condition that reads several calendars holds as soon as one calendar that answered has a matching
+event, so a booking on a calendar that answered is never lost because another one did not answer. A
+condition with several parts does not hold as soon as one part does not, whatever another cannot tell.
+The opposite of a condition that cannot tell cannot tell either. A switch by hand always answers.
+
+What "cannot tell" does depends on where the condition is used:
+
+- **In a rule**, a rule that cannot tell neither takes the day nor gives way to the rules below it.
+  While a rule above the one that would take the day cannot tell, Cadence does not decide: a decision
+  already made stays, and with none the day runs the default template until it can be told (see *The
+  Templates page*). While Home Assistant is not connected, every calendar counts as not answered for
+  this.
+- **On a look**, the look is passed over, and the next look (in the end the Default) comes on. A
+  chapter that changes look while it runs takes the look once the condition can be told; one that
+  picks its look once keeps what it picked.
+- **In a music choice**, it is passed over when the chapter comes on, and is not tried again during the
+  chapter (see *Music*).
+
+A calendar that has not answered is asked for again once a minute while a condition reads it, so
+"cannot tell" lasts about a minute after the calendar comes back.
+
+**Removing one.** A condition still used by a rule, a look or a music choice, in any storyline, cannot
+be removed: the save is refused and names each user, with the storyline where it is not the main one:
+`condition "Group in" is used by rule(s): Camp days (Exterior); look(s): Breakfast: Dark`. Take it out
+of those first. In the same way, a calendar a condition names cannot be taken off the calendars list:
+`calendar "calendar.north_hall" is read by condition(s): Group in`. A rule, look or music choice still
+naming one removed some other way (an imported configuration, say) shows **(missing condition)** and
+cannot tell ("the condition was removed").
+
+**From Home Assistant.** The `condition` command switches a condition by hand for a date, like the
+Planner's switch (see *Switching a condition from Home Assistant* below).
+
 ### The Settings page
 
 Settings has six tabs under the title: **General**, **Auto mode**, **Away**, **Light levels**,
@@ -1435,7 +1585,7 @@ message names the tab and takes you to it.
 A save writes only what you changed on this page, onto the settings as they are stored now. So a
 rule, a default template or a light level added elsewhere while Settings was open is kept, unless you
 changed that same setting here. A list changed here (the light levels, the quiet-time rows, the sensor
-groups, the calendars, the weekly schedule) is stored as you left it. Away periods are the one thing
+groups, the calendars, the weekly schedule, the conditions) is stored as you left it. Away periods are the one thing
 that does not wait for the button: they are saved as you add or remove them.
 
 - **General.** **Safety** has **Dry run**; the add-on's own Dry run option is a second guard, and while
@@ -1459,7 +1609,8 @@ that does not wait for the button: they are saved as you add or remove them.
   **Stale after**.
 - **Sensors.** **Sensor groups**, then **Building senses**: **Motion** and **Building asleep**.
 - **System.** **Connections** (the **Weather** entity shown on the Now page, the **SpotifyPlus
-  player** and the **Calendars**), **Starter configurations** and **Access**, which shows how you
+  player** and the **Calendars**), **Conditions** (see *Conditions*), **Starter configurations** and
+  **Access**, which shows how you
   are signed in and whether Google login is set up. **Add missing** and **Replace** reload the
   settings, so with changes not saved they ask "Discard the changes to Settings?" first; **Keep
   editing** cancels the import.
@@ -1538,7 +1689,7 @@ where they have one. It never changes with the light, only with the day.
 Each row of `timeline` is one of today's chapters, and its `music` lists the music actions that
 chapter runs: zones, fades and inputs first, then what plays (an empty list when it runs none), so a
 dashboard can show which chapters start music, what plays and how the zones fade. A row whose music
-comes from one of the chapter's music conditions also has `music_name`, the condition's name
+comes from one of the chapter's music choices also has `music_name`, the music choice's name
 ("Christmas"); the key is absent when the chapter's own music plays.
 
 | Key | On | Meaning |
@@ -1552,7 +1703,7 @@ comes from one of the chapter's music conditions also has `music_name`, the cond
 | `failed`, `error` | an action Home Assistant refused | `true`, and what Home Assistant answered (cut to 200 characters) |
 
 A key appears only when it is set. The list is the music the chapter gets on the day: its own, or
-that of the first music condition that holds. For the chapter running now it is the music that was
+that of the first music choice that holds. For the chapter running now it is the music that was
 started.
 `failed` appears on today's row of the chapter that ran the action, once it has run, and goes
 when that action works on a later try: the chapter is started again by hand, or the `template`
@@ -1685,7 +1836,7 @@ Automations can drive Cadence with the `cadence_command` event (or the script):
 ```yaml
 action: script.cadence_command
 data:
-  command: auto      # auto | resume | apply | template | away | recompute | show
+  command: auto      # auto | resume | apply | template | away | condition | recompute | show
   mode: "off"        # auto: on | off | schedule
 ```
 
@@ -1770,6 +1921,36 @@ chapters), and `day_detached` says when to ask before sending `replace_own`. Fro
 They change only when something they depend on does (a template, the settings, auto mode for today,
 a boundary of the schedule), not every minute.
 
+### Switching a condition from Home Assistant
+
+The `condition` command (from 0.26.0) switches a named condition by hand for a date, exactly as the
+Planner's **On for this day**, **Off for this day** and **From its own rules** do (see *The Planner*
+and *Conditions*):
+
+```yaml
+event: cadence_command   # an action that fires the event
+event_data:
+  command: condition
+  name: Group in       # the condition's name, exactly as in Settings
+  value: "on"          # on | off | auto
+  date: "2026-12-25"   # optional: today when left out
+```
+
+Fire the event itself, as above: `script.cadence_command`, as the card's README gives it, does not
+pass `name`, `id` or `value` on.
+
+| Field | Values | Default | Meaning |
+| --- | --- | --- | --- |
+| `name` | text | | The condition's name, matched exactly (capitals included). Refused when no condition has it, or when two have it ("send the id of the one you mean"). |
+| `id` | id | | Instead of `name`: the condition's id, as the settings store it. Used when both are sent. |
+| `value` | `on`, `off`, `auto` | required | `on` and `off` switch it for the date; `auto` puts it back to its own rules. Capitals do not matter, and `on` and `off` written without quotes (which YAML reads as true and false) are taken as on and off. |
+| `date` | `YYYY-MM-DD` | today | Any day ahead, or up to seven days back. Today is the building's today; sent without a date before Cadence knows where the building is, the command is refused ("send a date"). |
+
+It acts for the whole site: every storyline sees the switch. The outcome is in
+`last_command` ("Group in: switched on by hand for Dec 25", or why it was refused), and Activity says
+the same; a refused command adds a warning, "Condition command refused: …". Sending the same value
+again changes nothing.
+
 ### The coming days
 
 `sensor.cadence_days` (from 0.19.0) lists the four weeks after today, so a dashboard can show and
@@ -1786,14 +1967,16 @@ per day, tomorrow first:
 | `date` | `YYYY-MM-DD` |
 | `template`, `template_id` | The template the day is expected to run, as the Planner predicts it now. `null` on a day with its own chapters, or when nothing runs. |
 | `kind` | How it was decided: `custom` (chosen for that day), `rule`, `default`, `own` (the day's own chapters) or `none` (nothing runs). |
-| `pending` | `true` while a rule that can only be judged on the day (a sensor rule) may still take it. |
+| `pending` | `true` while a rule that cannot be judged yet may still take it: one that reads a sensor, so can only be judged on the day, or one that reads a calendar that has not answered. |
 | `away` | `true` when the day is inside an away period (and Away is set up). The entry still names the day's own template, which is what someone walking in gets. |
+| `holds` (from 0.26.0) | The names of the named conditions that hold that day, in the order of the list in Settings (one switched on by hand counts; one that cannot tell does not). The key is there only on a day where one holds, so a site with no named condition posts what it did before. |
 
 The list is worked out again whenever a plan, a template or the settings are saved, when the date
 changes, and otherwise once a minute, and it is posted only when it has changed. Calendar rules can
 decide days up to four weeks out, so Cadence keeps that whole stretch of calendar events fresh, not
 only today's. Its attributes are kept under the same limit as those of `sensor.cadence_status`;
-should they ever pass it, days are cut from the far end and `dropped` counts them.
+should they ever pass it, `holds` goes first, a day at a time from the far end, then days are cut from
+the far end and `dropped` counts them.
 
 ### Away periods from Home Assistant
 
@@ -1847,7 +2030,16 @@ triggers:
 Add the **Google Calendar** integration in Home Assistant, then pick its `calendar.*` entities in
 Cadence's **Settings → System → Connections → Calendars**. Events appear in the planner columns and pane. To make a template
 follow them, add a rule under **Templates → Rules** with a calendar condition ("title contains
-camp, retreat"); the rule editor's preview shows which upcoming days it would take.
+camp, retreat"); the rule editor's preview shows which upcoming days it would take. For a kind of day
+used in several places (a group in, a wedding), make a named condition once and use it in rules, looks
+and music choices (see *Conditions*).
+
+Cadence reads the calendars for yesterday to four weeks ahead, again once a read is 15 minutes old. A
+calendar Home Assistant did not answer for, or whose entity is unavailable or unknown, is not taken
+as an empty day: a calendar condition that reads it cannot tell, and while one does, Cadence asks for
+the calendars again once a minute. When the call itself fails, a storyline that uses a calendar
+condition says "The calendars could not be read: …" in Activity once, and "The calendars are being
+read again" when it works again.
 
 ## Local development
 
