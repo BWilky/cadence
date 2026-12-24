@@ -2010,9 +2010,10 @@ Most entries are one of a few mistakes. Check a new feature against each.
 - **Catch:** a switch that only counted at the next calendar read would never reach a day after "decide by", nor a site
   with no calendar.
 - **Rule now:** what is switched is the site's (`SwitchedByHand`, one document, read once and kept in memory). On its next
-  tick every storyline whose rules use a condition whose switch for today changed judges today once (`_switch_step`, then
-  `_judge_again` with `switched`), whatever the time; the new template comes in as a replaced decision's does (from its
-  next chapter, at once when it has none left today), with the rule line saying `switched on by hand`. The switch itself
+  tick every storyline whose enabled rules use a condition whose switch for today changed judges the switch by its own
+  effect (`_switch_step`, then `_judge_again` with `switched`), whatever the time: when it changes the winner, the new
+  template comes in as a replaced decision's does (from its next chapter, at once when it has none left today), with the
+  rule line saying `switched on by hand`. The switch itself
   sends nothing and says one line in the site's main log: `<name>: switched on by hand for <date>`, `switched off`, `back
   to its own rules`, the date as Away writes it ("Sep 22").
 - **Guarded by:** `tests/test_condition_by_hand.py::test_switched_on_off_and_back_for_today_through_the_route`,
@@ -2021,18 +2022,22 @@ Most entries are one of a few mistakes. Check a new feature against each.
 ### A decision that read a sensor, and a day no rule had taken
 - **Scenario:** a sensor rule above settled the decision (`ahead` False); or no rule took the day and it runs the default,
   past "decide by"; or a person switched a condition off, which put the day back on the default, and then on again.
-- **Rule now:** a person did it: the switch judges the day once whatever its decision, a settled one included, and a day
-  with no decision too, which a rule may then take (the line says `was '<default>' (the default)`). So a switch can always be
-  undone. A day that had no decision before "decide by" is judged by the switch first, so it comes in as a replacement does,
-  not at once as a first decision.
+- **Rule now:** a person did it: the switch is judged whatever the day's decision, a settled one included, and on a day
+  with no decision too, which a rule may then take after "decide by" (the line says `was '<default>' (the default)`). So a
+  switch can always be undone. Before "decide by" a day no rule has taken is left to the ordinary scan: a switch that makes
+  a rule hold is a first decision, made at once (`'Group' takes <date>: ...`), exactly as a booking making the same rule
+  hold is, not a replacement from the next chapter.
 - **Guarded by:** `tests/test_condition_by_hand.py::test_a_settled_decision_is_judged_again_by_a_switch`,
-  `::test_a_switch_takes_a_day_no_rule_had_taken`.
+  `::test_a_switch_takes_a_day_no_rule_had_taken`,
+  `::test_a_switch_on_an_undecided_day_before_decide_by_is_a_first_decision_at_once`.
 
 ### A rule above that cannot tell
 - **Scenario:** after "decide by" a calendar read by a rule above stops answering; "Group in" is switched on.
 - **Rule now:** the decision stays while that rule cannot tell (rule 8). The switch is not taken as judged: each tick
-  tries again until the rules above can tell, then judges once.
-- **Guarded by:** `tests/test_condition_by_hand.py::test_a_switch_waits_while_a_rule_above_cannot_tell`.
+  tries again until the rules above can tell, then judges once. The same while Home Assistant is not connected or has not
+  said where the building is. A restart meanwhile keeps it waiting (see "A restart").
+- **Guarded by:** `tests/test_condition_by_hand.py::test_a_switch_waits_while_a_rule_above_cannot_tell`,
+  `::test_a_switch_pending_while_a_rule_above_cannot_tell_survives_a_restart`.
 
 ### A date ahead
 - **Rule now:** nothing is stored for that day (decisions are only ever today's): the switch is there when the day is
@@ -2041,16 +2046,46 @@ Most entries are one of a few mistakes. Check a new feature against each.
 - **Guarded by:** `tests/test_condition_by_hand.py::test_a_switch_for_a_date_ahead_changes_nothing_stored_until_that_day`.
 
 ### A day planned by hand
-- **Rule now:** a day with a template chosen or chapters of its own is never touched by a switch.
-- **Guarded by:** `tests/test_condition_by_hand.py::test_a_day_planned_by_hand_is_never_touched`.
+- **Scenario:** "Group in" is switched on while today runs a template chosen by hand; hours later, after "decide by", the
+  day is put back to automatic.
+- **Catch:** left waiting, the switch judged the day on the first tick after "back to automatic": the answer named the
+  stored decision's template, and a moment later another came in at once.
+- **Rule now:** a day with a template chosen or chapters of its own is never touched by a switch, and nothing is tried on
+  later ticks. Putting it back to automatic judges the switches made meanwhile there and then, by their own effect, as the
+  tick would (`swap_template` calls `_switch_step` before the scan): the answer and its lines name the template that then
+  runs, and the tick after changes nothing. A day given back another way (put back on its template, or saved from the
+  Planner without its choice) is judged the same way on its next tick.
+- **Guarded by:** `tests/test_condition_by_hand.py::test_a_day_planned_by_hand_is_never_touched`,
+  `::test_back_to_automatic_after_a_switch_made_while_the_day_was_planned_by_hand`.
 
 ### A switch that changes nothing
-- **Scenario:** "Group in" switched off on a day it does not hold anyway; the same value sent twice; a condition no rule of
-  the storyline uses.
-- **Rule now:** only the switch's own line is said; the day is judged, the same rule wins, nothing is saved, sent or said
-  by the rules. The same value again writes and says nothing. A switch of a condition the storyline's rules do not use does
-  not judge its day at all (a switch must not let some other change, made after "decide by", in through the back door).
-- **Guarded by:** `tests/test_condition_by_hand.py::test_a_switch_that_changes_nothing_says_only_its_own_line`.
+- **Scenario:** "Group in" switched off on a day it does not hold anyway, while something else changed since the day was
+  decided: a booking read after "decide by" for a rule above, the sensor of a settled decision, or the day put back on its
+  template after "decide by" (no decision, on purpose). Also: the same value sent twice; a condition no rule of the
+  storyline uses, or only a disabled one.
+- **Catch:** judging the day live and comparing it with the stored decision let the booking, the sensor or a first decision
+  in through the switch: the back door the "decide by" time closes.
+- **Rule now:** a switch is judged by its own effect. The day is judged twice with everything else as it is now, once with
+  the switches as this storyline last saw them and once with the new ones; when the two winners are the same (rule,
+  template and what it sets beside it) only the switch's own line is said, and nothing is saved, sent or said by the rules.
+  The same value again writes and says nothing. A switch of a condition no enabled rule of the storyline uses does not
+  judge its day at all.
+- **Guarded by:** `tests/test_condition_by_hand.py::test_a_switch_that_changes_nothing_says_only_its_own_line`,
+  `::test_a_switch_that_changes_no_winner_lets_in_no_booking_after_decide_by`,
+  `::test_a_switch_that_changes_no_winner_makes_no_first_decision_after_decide_by`,
+  `::test_a_switch_on_whose_rule_sits_below_a_booking_after_decide_by_changes_nothing`,
+  `::test_a_settled_decision_is_left_by_a_switch_that_changes_no_winner`,
+  `::test_a_condition_used_only_by_a_disabled_rule_judges_nothing`.
+
+### A switch that changes the winner, after something else changed
+- **Scenario:** after "decide by" a booking is read for "Booked", a rule BELOW "Group"; then "Group in" is switched on, and
+  later off again.
+- **Rule now:** with the old switches "Booked" would win, with the new ones "Group": the winners differ, so "Group" comes in
+  as a replacement does. When a switch changes the winner, the day is brought up to date with everything as it is then:
+  switched off again, the day goes to "Booked", the booking included, not back to the decision made in the morning. The
+  same for a settled decision whose sensor has changed.
+- **Guarded by:** `tests/test_condition_by_hand.py::test_a_switch_on_whose_rule_sits_above_a_booking_after_decide_by_brings_the_day_up_to_date`,
+  `::test_a_settled_decision_is_left_by_a_switch_that_changes_no_winner`.
 
 ### A condition that is by hand only
 - **Rule now:** it does not hold ("not switched on") on every date it is not switched on for.
@@ -2073,23 +2108,38 @@ Most entries are one of a few mistakes. Check a new feature against each.
 
 ### The command from a Home Assistant script
 - **Scenario:** a script sends `value: on` without quotes: YAML makes it `true`.
-- **Rule now:** `true` and `false` are taken as on and off beside `on`, `off` and `auto`; a name is matched exactly; a bad
-  field is refused as other commands are (a warning line, and `last_command`).
+- **Rule now:** `true` and `false` are taken as on and off beside `on`, `off` and `auto`; a name is matched exactly, and a
+  name two conditions share is refused, asking for the id; with no date while Home Assistant has not yet said where the
+  building is, today cannot be told and the command is refused, asking for a date. A bad field is refused as other commands
+  are (a warning line, and `last_command`). The route is strict: `value` is true, false or null; "true", "on" or 1 are
+  refused (422), saying what was sent, and a missing value says it is missing.
 - **Guarded by:** `tests/test_condition_by_hand.py::test_the_condition_command`,
-  `::test_a_by_hand_only_condition_holds_only_when_switched_on`.
+  `::test_a_by_hand_only_condition_holds_only_when_switched_on`, `::test_the_command_refuses_a_name_two_conditions_share`,
+  `::test_the_command_with_no_date_waits_for_the_building_s_place`, `::test_the_route_takes_true_false_or_null_only`.
 
 ### A restart
-- **Rule now:** the switches are stored; after a restart the first tick takes them as judged, so nothing is judged twice
-  for one switch. Known: a restart between a switch for today and the next tick loses that switch's judging after "decide
-  by" (before it, the first tick judges a decision made from calendars and dates again anyway).
-- **Guarded by:** `tests/test_condition_by_hand.py::test_a_restart_keeps_the_switches_and_judges_nothing_twice`.
+- **Scenario:** Cadence restarts while a switch for today waits (a rule above cannot tell, Home Assistant is not
+  connected), or before the next tick has judged it (a settled decision, which the calendars never judge again).
+- **Catch:** taken as judged at the first tick after the restart, the switch was lost.
+- **Rule now:** the switches are stored; what each storyline has seen of today's switches is kept in its runtime record
+  (`hand_seen`), written when it changes and only while it holds a switch. After a restart a switch already judged is not
+  judged again, and one that was waiting, or not yet judged, is judged once it can be. With nothing kept, nothing was seen
+  switched: whatever is switched for today is judged. Known: a storyline made today, after something was switched for
+  today, judges that switch at its first tick.
+- **Guarded by:** `tests/test_condition_by_hand.py::test_a_restart_keeps_the_switches_and_judges_nothing_twice`,
+  `::test_a_switch_pending_while_a_rule_above_cannot_tell_survives_a_restart`,
+  `::test_a_switch_pending_while_home_assistant_is_away_survives_a_restart`,
+  `::test_a_switch_of_a_settled_day_before_decide_by_survives_a_restart_before_the_next_tick`,
+  `::test_what_was_seen_of_the_switches_is_written_only_when_it_changes`.
 
 ### A site with no named condition
 - **Rule now:** nothing can be switched, the switches are never read (`_switched_by_hand` answers nothing before reading,
   `_switch_step` returns first) and no document is written at start: the store reads over a hundred ticks are those of the
-  commit before.
+  commit before. The runtime record carries nothing of the switches until something is switched, on any site: the records
+  written over a day, two restarts and the next midnight are the same with named conditions (in rules or not) as without.
 - **Guarded by:** `tests/test_condition_by_hand.py::test_a_site_with_no_named_condition_reads_and_writes_nothing_more`,
-  `::test_a_site_with_no_named_condition_starts_with_no_new_document`.
+  `::test_a_site_with_no_named_condition_starts_with_no_new_document`,
+  `::test_a_site_that_switched_nothing_writes_no_more_runtime`.
 
 ## Looks and music by a named condition
 

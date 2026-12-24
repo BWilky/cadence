@@ -6,6 +6,7 @@ import math
 import re
 from collections.abc import Callable
 from datetime import date, timedelta
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.routing import APIRoute
@@ -534,11 +535,21 @@ class TemplateBody(BaseModel):
 
 
 class ByHandBody(BaseModel):
-    """A named condition switched by hand for a date: `value` true (on), false (off) or null (back to its own rules). Both
-    must be sent: a body without `value` is refused rather than taken as null."""
+    """A named condition switched by hand for a date: `value` true (on), false (off) or null (back to its own rules), and
+    nothing else ("true", "on" or 1 are refused). Both must be sent: a body without `value` is refused rather than taken as
+    null. `value` is checked by the route (`_by_hand_value`), so that the refusal says what was wrong in plain words."""
 
     date: str
-    value: bool | None
+    value: Any = None
+
+
+def _by_hand_value(body: ByHandBody) -> bool | None:
+    """The switch `body` asks for: true, false or null, strictly; 422 when `value` is missing or anything else."""
+    if "value" not in body.model_fields_set:
+        raise HTTPException(422, "value is missing")
+    if body.value is not None and not isinstance(body.value, bool):
+        raise HTTPException(422, f"value must be true, false or null, not {body.value!r}")
+    return body.value
 
 
 class CopyBody(BaseModel):
@@ -872,8 +883,9 @@ def build_router(host: Engine | Site) -> APIRouter:
         (`Engine.switch_condition`). Answers the day's switches after the change."""
         if condition_id not in {n.id for n in engine.settings().named_conditions}:
             raise HTTPException(404, f"unknown condition: {condition_id}")
+        value = _by_hand_value(body)
         d = _day(body.date)
-        ok, message = engine.switch_condition(condition_id, d, body.value)
+        ok, message = engine.switch_condition(condition_id, d, value)
         if not ok:
             raise HTTPException(400, message)
         return {"date": d.isoformat(), "by_hand": engine.switched_by_hand(d, d).get(d.isoformat(), {})}

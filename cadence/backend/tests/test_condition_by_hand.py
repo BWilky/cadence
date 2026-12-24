@@ -6,7 +6,11 @@ today it judges the day again in every storyline whose rules use it, on its next
 decision that read a sensor, and also a day no rule took; the new template comes in as a replaced decision's does. A day
 planned by hand is never touched. A date ahead changes nothing stored: it is there when that day is judged. Dates more
 than a week back are refused and dropped; a condition that no longer exists is ignored and dropped. A site with no named
-condition reads and writes nothing more."""
+condition reads and writes nothing more.
+
+A switch is judged by its own effect: the day judged with the switches as the storyline last saw them and with the new
+ones, everything else as it is now; only when the winners differ does the new one come in. Before "decide by" a day no
+rule took is left to the ordinary scan. What each storyline has seen of today's switches survives a restart."""
 
 from __future__ import annotations
 
@@ -24,8 +28,8 @@ from cadence.engine.site import Site
 from cadence.models import Chapter, ChapterStart, NamedCondition, Template, TemplateRule, Variant
 from cadence.seed import load_seed
 
-from .conftest import make_engine
-from .test_engine import _freeze
+from .conftest import FakeHA, make_engine
+from .test_engine import _freeze, _security_template
 from .test_rejudge import (
     DAY,
     EVERY_DAY,
@@ -33,6 +37,7 @@ from .test_rejudge import (
     SOUTH,
     WEEKDAYS,
     _at,
+    _booking,
     _cal,
     _client,
     _decision,
@@ -488,6 +493,11 @@ async def test_a_restart_keeps_the_switches_and_judges_nothing_twice(eng, fake_h
 
 # Store reads over a hundred ticks for a site with no named condition, recorded at f5069ed (the commit before this task)
 # with this test's own counting; the same at this task's commit.
+# To record them again (only for a change that is meant to read differently, and said in its report): export the commit
+# before the change with `git archive <commit> cadence/backend | tar -x -C <scratch dir>` (an export, not a worktree), copy
+# this file into its `tests/`, print `sorted(reads.items())` in the test below, and run it there with `PYTHONPATH` set to
+# that export's `cadence/backend` (check that `cadence.__file__` is the export's); paste the counts here and run the test in
+# both trees.
 READS_AS_BEFORE: dict[str, dict[str, int]] = {
     "starter": {"away": 200, "lamp_group": 6, "lamp_scene": 2, "plan": 5504, "scene": 104, "settings": 1606, "template": 5002},
     "rules": {"away": 200, "lamp_group": 3, "lamp_scene": 1, "plan": 5601, "scene": 102, "settings": 1705, "template": 5002},
@@ -529,3 +539,376 @@ async def test_a_site_with_no_named_condition_starts_with_no_new_document(store,
     site.main._on_connection(True)
     await _tick(site.main, DAY, 8, 0)
     assert "by_hand" not in puts and store.get("by_hand", "main") is None
+
+
+# ---------------------------------------------------------------------------------------------------- fix round 1: a switch judged by its own effect
+
+WEDDING_DAY = "wedding_day"
+BOOKED_SOUTH = TemplateRule(id="booked", name="Booked", template_id=WEDDING_DAY, conditions=[_cal("wedding", calendars=(SOUTH,))])
+
+
+def _wedding_site(eng, *rules: TemplateRule) -> None:
+    """`_site` with a third template, "Wedding day" (one chapter from 00:00), for the booking on the south calendar."""
+    _site(eng, *rules, named=(GROUP_IN,))
+    _security_template(eng, WEDDING_DAY, "Wedding day")
+
+
+async def _booked_after_decide_by(eng, fake_ha) -> None:
+    """Decided "Weekdays" at 00:05; a wedding booked on the south calendar and read at 13:00, after "decide by" (12:00): the
+    booking is kept out of the day (Task 4)."""
+    await _tick(eng, DAY, 0, 5)
+    await _tick(eng, DAY, 12, 30)
+    _booking(fake_ha, DAY, "wedding", calendar=SOUTH)
+    _stale(eng)
+    await _tick(eng, DAY, 13, 0)
+    assert _decision(eng)[:2] == ["weekdays", "vacant"] and len(_said(eng)) == 1
+
+
+async def test_a_switch_that_changes_no_winner_lets_in_no_booking_after_decide_by(eng, fake_ha):
+    """Important 1, first case: "Group in" switched off on a day it does not hold anyway. Judged with the switches as this
+    storyline last saw them and with the new ones, everything else as it is now, the day goes to "Booked" both times: the
+    switch changes nothing, so the booking made after "decide by" stays out. Nothing is saved, sent or said by the rules."""
+    _wedding_site(eng, BOOKED_SOUTH, GROUP, WEEKDAYS)
+    await _booked_after_decide_by(eng, fake_ha)
+    before = eng.plan(DAY).model_dump()
+    _put(_client(eng), "group_in", ISO, False)
+    n = len(fake_ha.calls)
+    for mm in (1, 2):
+        await _tick(eng, DAY, 13, mm)
+    assert eng.plan(DAY).model_dump() == before and len(_said(eng)) == 1 and _sent(fake_ha, n) == []
+    assert eng.last_status.template_id == "vacant"
+
+
+async def test_a_switch_that_changes_no_winner_makes_no_first_decision_after_decide_by(eng, fake_ha):
+    """Important 1, second case: the day put back on its template after "decide by" (no decision: on purpose). "Group in"
+    switched off, which no winner depends on: no decision is made and nothing is said by the rules."""
+    _site(eng, GROUP, WEEKDAYS, named=(GROUP_IN,))
+    await _tick(eng, DAY, 0, 5)
+    await _tick(eng, DAY, 13, 0)
+    eng.reset_day(DAY)
+    await _tick(eng, DAY, 13, 1)
+    assert _decision(eng) is None
+    _put(_client(eng), "group_in", ISO, False)
+    await _tick(eng, DAY, 13, 2)
+    await _tick(eng, DAY, 13, 3)
+    assert _decision(eng) is None and len(_said(eng)) == 1
+
+
+async def test_a_switch_on_whose_rule_sits_below_a_booking_after_decide_by_changes_nothing(eng, fake_ha):
+    """Switched on after "decide by", "Group in" makes "Group" win over "Weekdays". But a booking read at 13:00 makes
+    "Booked", a rule ABOVE "Group", hold: judged with everything as it is now, the day goes to "Booked" with the old switches
+    and with the new ones alike. The switch changes no winner, so the day stays as decided, and the booking, made after
+    "decide by", does not get in through the switch."""
+    _wedding_site(eng, BOOKED_SOUTH, GROUP, WEEKDAYS)
+    await _booked_after_decide_by(eng, fake_ha)
+    _put(_client(eng), "group_in", ISO, True)
+    await _tick(eng, DAY, 13, 1)
+    await _tick(eng, DAY, 13, 2)
+    assert _decision(eng)[:2] == ["weekdays", "vacant"] and len(_said(eng)) == 1
+
+
+async def test_a_switch_on_whose_rule_sits_above_a_booking_after_decide_by_brings_the_day_up_to_date(eng, fake_ha):
+    """The same, with the booking's rule BELOW "Group": with the old switches "Booked" would win, with the new ones "Group".
+    The winners differ, so the new one comes in as a replacement does. Switched off again, the winners differ again and the
+    day is what it would be now, everything counted: "Booked" (the booking included), not "Weekdays" as decided at 00:05."""
+    _wedding_site(eng, GROUP, BOOKED_SOUTH, WEEKDAYS)
+    await _booked_after_decide_by(eng, fake_ha)
+    c = _client(eng)
+    _put(c, "group_in", ISO, True)
+    await _tick(eng, DAY, 13, 1)
+    assert _decision(eng)[:2] == ["group", "standard_day"]
+    assert _said(eng)[1:] == ["2026-09-22: now 'Standard day' (Group), was 'Vacant' (Weekdays): switched on by hand, from the next chapter"]
+    _put(c, "group_in", ISO, False)
+    await _tick(eng, DAY, 13, 10)
+    assert _decision(eng)[:2] == ["booked", WEDDING_DAY]
+    assert _said(eng)[2:] == ["2026-09-22: now 'Wedding day' (Booked), was 'Standard day' (Group): calendar: wedding, at once"]
+    await _tick(eng, DAY, 13, 11)
+    assert len(_said(eng)) == 3
+
+
+async def test_a_settled_decision_is_left_by_a_switch_that_changes_no_winner(eng, fake_ha):
+    """A decision that read a sensor ("Guests", settled): the sensor goes off at 13:00. "Group in" switched off changes no
+    winner ("Weekdays" with the old switches and the new), so the settled decision stays: the sensor's change does not get
+    in through the switch. Switched on, "Group" wins where "Weekdays" did: the day is brought up to date, "Group"."""
+    _site(eng, GUESTS, GROUP, WEEKDAYS, named=(GROUP_IN,))
+    fake_ha.set("input_boolean.guests", "on", 3600)
+    await _tick(eng, DAY, 0, 5)
+    assert _decision(eng)[:3] == ["guests", "standard_day", False]
+    fake_ha.set("input_boolean.guests", "off", 3600)
+    await _tick(eng, DAY, 13, 0)
+    c = _client(eng)
+    _put(c, "group_in", ISO, False)
+    await _tick(eng, DAY, 13, 1)
+    assert _decision(eng)[:2] == ["guests", "standard_day"] and len(_said(eng)) == 1
+    _put(c, "group_in", ISO, True)
+    await _tick(eng, DAY, 13, 2)
+    assert _decision(eng)[:2] == ["group", "standard_day"]
+    assert _said(eng)[1:] == ["2026-09-22: now 'Standard day' (Group), was 'Standard day' (Guests): switched on by hand"]
+
+
+async def test_a_switch_that_tells_a_condition_that_could_not_be_told_lets_the_day_be_decided(eng, fake_ha):
+    """The condition "Wedding" reads the south calendar, which does not answer all day: the rule above "Weekdays" cannot tell, so the day
+    stays undecided (rule 8). After "decide by" "Wedding" is switched off: with the old switches the day could not be
+    decided, with the new ones "Weekdays" wins. That differs, so "Weekdays" takes the day."""
+    wedding = NamedCondition(id="wedding", name="Wedding", conditions=[_cal("wedding", calendars=(SOUTH,))])
+    wed = TemplateRule(id="wed", name="Wedding", template_id=WEDDING_DAY, conditions=[_named("wedding")])
+    _site(eng, wed, WEEKDAYS, named=(wedding,))
+    _security_template(eng, WEDDING_DAY, "Wedding day")
+    fake_ha.unanswered_calendars.add(SOUTH)
+    await _tick(eng, DAY, 0, 5)
+    await _tick(eng, DAY, 13, 0)
+    assert _decision(eng) is None
+    _put(_client(eng), "wedding", ISO, False)
+    await _tick(eng, DAY, 13, 1)
+    assert _decision(eng) == ["weekdays", "vacant", True, {"occupied": False, "note": "Quiet day"}]
+    assert _said(eng) == ["2026-09-22: now 'Vacant' (Weekdays), was 'Vacant' (the default): Tuesday"]
+
+
+@pytest.mark.parametrize("how", ["switch", "booking"])
+async def test_a_switch_on_an_undecided_day_before_decide_by_is_a_first_decision_at_once(eng, fake_ha, how):
+    """Ruling 2: before "decide by", a day no rule has taken. A switch that makes "Group" hold is a first decision, made at
+    once by the ordinary scan, exactly as a booking making "Group in" hold is: the same decision, the same line, the new
+    template's chapter applied at once (not deferred to its next chapter)."""
+    _site(eng, GROUP, default="vacant", named=(GROUP_IN,))
+    await _tick(eng, DAY, 0, 5)
+    await _tick(eng, DAY, 9, 0)
+    assert eng.plan(DAY) is None
+    if how == "switch":
+        _put(_client(eng), "group_in", ISO, True)
+        why = "switched on by hand"
+    else:
+        _booking(fake_ha, DAY, "anything")
+        _stale(eng)
+        why = "calendar: anything"
+    await _tick(eng, DAY, 9, 30)
+    assert _decision(eng) == ["group", "standard_day", True, {"occupied": True, "note": "Group in"}]
+    assert _said(eng) == [f"'Group' takes 2026-09-22: Standard day ({why})"]
+    assert eng.applied["chapter_id"] == "daytime_am" and not eng.applied.get("deferred")
+    await _tick(eng, DAY, 9, 31)
+    assert len(_said(eng)) == 1
+
+
+async def test_back_to_automatic_after_a_switch_made_while_the_day_was_planned_by_hand(eng, fake_ha):
+    """Ruling 4 (the reviewer's probe): "Group in" switched on while the day runs a template chosen by hand: the day is not
+    touched. Put back to automatic after "decide by", the day is judged then with the switches as they are: the answer and
+    the lines name "Standard day" (Group), and the tick after changes nothing (no late replacement "at once")."""
+    _site(eng, GROUP, WEEKDAYS, named=(GROUP_IN,))
+    await _tick(eng, DAY, 0, 5)
+    _freeze(eng, _at(DAY, 9, 0))
+    await eng.swap_template({"template_id": "vacant", "when": "now"}, source="the app")
+    _put(_client(eng), "group_in", ISO, True)
+    await _tick(eng, DAY, 9, 1)
+    assert eng.plan(DAY).template_id == "vacant" and _decision(eng)[:2] == ["weekdays", "vacant"] and len(_said(eng)) == 1
+    _freeze(eng, _at(DAY, 15, 0))
+    ok, answer = await eng.swap_template({"template_id": "default", "when": "now"}, source="the app")
+    assert ok and answer.startswith("Today switched to Standard day"), answer
+    assert _decision(eng)[:2] == ["group", "standard_day"]
+    assert _said(eng)[1:] == ["2026-09-22: now 'Standard day' (Group), was 'Vacant' (Weekdays): switched on by hand, at once"]
+    plan_lines = [e["entry"]["message"] for e in eng.events if e.get("type") == "log" and e["entry"]["kind"] == "plan"]
+    assert plan_lines[-1] == "2026-09-22 switched to 'Standard day' from the app"
+    applied = dict(eng.applied)
+    await _tick(eng, DAY, 15, 1)
+    assert len(_said(eng)) == 2 and eng.applied == applied and _decision(eng)[:2] == ["group", "standard_day"]
+
+
+async def test_a_condition_used_only_by_a_disabled_rule_judges_nothing(eng, fake_ha, monkeypatch):
+    """Ruling 8: a disabled rule does not count as using a condition."""
+    _site(eng, GROUP.model_copy(update={"enabled": False}), WEEKDAYS, named=(GROUP_IN,))
+    await _tick(eng, DAY, 0, 5)
+    taken: list = []
+    real_take = eng._take
+    monkeypatch.setattr(eng, "_take", lambda *a, **k: (taken.append(a), real_take(*a, **k))[1])
+    _put(_client(eng), "group_in", ISO, True)
+    await _tick(eng, DAY, 13, 0)
+    assert taken == [] and _decision(eng)[:2] == ["weekdays", "vacant"] and len(_said(eng)) == 1
+
+
+# ---------------------------------------------------------------------------------------------------- fix round 1: a pending switch and a restart
+
+
+async def test_a_switch_pending_while_a_rule_above_cannot_tell_survives_a_restart(eng, fake_ha, store, tmp_path):
+    """Ruling 3: switched while the south calendar cannot tell (a rule above waits on it); Cadence restarts; once the
+    calendar answers, the switch is judged, once."""
+    south = TemplateRule(id="south", name="South booked", template_id="standard_day", conditions=[_cal(calendars=(SOUTH,))])
+    _site(eng, south, GROUP, WEEKDAYS, named=(GROUP_IN,))
+    await _tick(eng, DAY, 0, 5)
+    fake_ha.unanswered_calendars.add(SOUTH)
+    _stale(eng)
+    await _tick(eng, DAY, 13, 0)
+    _put(_client(eng), "group_in", ISO, True)
+    await _tick(eng, DAY, 13, 1)
+    assert _decision(eng)[:2] == ["weekdays", "vacant"]
+    again = make_engine(store, fake_ha, tmp_path)
+    await _tick(again, DAY, 13, 10)
+    assert _decision(again)[:2] == ["weekdays", "vacant"] and _said(again) == []
+    fake_ha.unanswered_calendars.discard(SOUTH)
+    _stale(again)
+    await _tick(again, DAY, 13, 30)
+    assert _decision(again)[:2] == ["group", "standard_day"]
+    assert _said(again) == ["2026-09-22: now 'Standard day' (Group), was 'Vacant' (Weekdays): switched on by hand, from the next chapter"]
+    await _tick(again, DAY, 13, 31)
+    third = make_engine(store, fake_ha, tmp_path)
+    await _tick(third, DAY, 13, 40)
+    assert len(_said(again)) == 1 and _said(third) == []
+
+
+async def test_a_switch_pending_while_home_assistant_is_away_survives_a_restart(eng, fake_ha, store, tmp_path):
+    """Ruling 3: switched while Home Assistant is not connected (the switch waits); Cadence restarts; connected, the switch
+    is judged."""
+    _site(eng, GROUP, WEEKDAYS, named=(GROUP_IN,))
+    await _tick(eng, DAY, 0, 5)
+    fake_ha.connected.clear()
+    _put(_client(eng), "group_in", ISO, True)
+    await _tick(eng, DAY, 13, 0)
+    assert _decision(eng)[:2] == ["weekdays", "vacant"]
+    fake_ha.connected.set()
+    again = make_engine(store, fake_ha, tmp_path)
+    await _tick(again, DAY, 13, 5)
+    assert _decision(again)[:2] == ["group", "standard_day"]
+    assert _said(again) == ["2026-09-22: now 'Standard day' (Group), was 'Vacant' (Weekdays): switched on by hand, from the next chapter"]
+
+
+async def test_a_switch_of_a_settled_day_before_decide_by_survives_a_restart_before_the_next_tick(eng, fake_ha, store, tmp_path):
+    """Ruling 3: a settled decision (a sensor rule above), before "decide by": a switch, then a restart before any tick judged
+    it. The restarted engine judges it (the calendars would never judge a settled decision)."""
+    _site(eng, GUESTS, GROUP, WEEKDAYS, named=(GROUP_IN,))
+    await _tick(eng, DAY, 0, 5)
+    assert _decision(eng)[:3] == ["weekdays", "vacant", False]
+    assert await eng.handle_command({"command": "condition", "id": "group_in", "value": "on"})
+    again = make_engine(store, fake_ha, tmp_path)
+    await _tick(again, DAY, 9, 0)
+    assert _decision(again)[:2] == ["group", "standard_day"]
+    assert _said(again) == ["2026-09-22: now 'Standard day' (Group), was 'Vacant' (Weekdays): switched on by hand, from the next chapter"]
+
+
+@pytest.mark.parametrize("case", ["no_named", "named_unused", "named_in_rules"])
+async def test_a_site_that_switched_nothing_writes_no_more_runtime(store, tmp_path, monkeypatch, case):
+    """Ruling 3's runtime record is written only on a site that has switched something. Over ticks across a day, two
+    restarts and the next midnight, the runtime documents written are the same with named conditions as without, and none
+    carries what was seen of the switches."""
+
+    runs: list[str] = []
+
+    async def run(named: tuple, rules: tuple) -> list[dict]:
+        runs.append(case)
+        st = type(store)(tmp_path / f"run{len(runs)}.sqlite")
+        ha = FakeHA()  # each run its own Home Assistant and store
+        ha.config["time_zone"] = "Etc/GMT+7"
+        load_seed(st, "starter")
+        written: list[dict] = []
+        real_put = st.put
+        monkeypatch.setattr(
+            st, "put", lambda kind, id_, body: (written.append(body) if kind == "runtime" and id_ == "state" else None, real_put(kind, id_, body))
+        )
+        e = make_engine(st, ha, tmp_path)
+        _site(e, *rules, named=named)
+        for hh, mm in ((0, 5), (9, 0), (13, 0)):
+            await _tick(e, DAY, hh, mm)
+        for when in ((13, 30), (14, 0)):
+            e = make_engine(st, ha, tmp_path)
+            await _tick(e, DAY, *when)
+        await _tick(e, DAY + timedelta(days=1), 0, 5)
+        st.close()
+        return written
+
+    plain = await run((), (WEEKDAYS,))
+    named = await run(() if case == "no_named" else (GROUP_IN,), (GROUP, WEEKDAYS) if case == "named_in_rules" else (WEEKDAYS,))
+    assert all("hand_seen" not in body for body in plain + named)
+    assert len(named) == len(plain)
+
+
+async def test_what_was_seen_of_the_switches_is_written_only_when_it_changes(eng, fake_ha, store, monkeypatch):
+    """Ruling 3: once something is switched, the runtime record holds what this storyline has seen of today's switches; it
+    is written for that only when that changes (a tick that changes nothing writes nothing), and dropped when nothing is
+    switched any more."""
+    _site(eng, GROUP, WEEKDAYS, named=(GROUP_IN,))
+    await _tick(eng, DAY, 0, 5)
+    await _tick(eng, DAY, 12, 0)
+    assert "hand_seen" not in store.get("runtime", "state")
+    written: list = []
+    real_put = store.put
+
+    def put(kind, id_, body):
+        if kind == "runtime" and id_ == "state":
+            written.append(body.get("hand_seen"))
+        real_put(kind, id_, body)
+
+    monkeypatch.setattr(store, "put", put)
+    _put(_client(eng), "group_in", ISO, True)
+    await _tick(eng, DAY, 13, 0)
+    assert written and written[0] == [ISO, {"group_in": True}] and set(map(str, written)) == {str([ISO, {"group_in": True}])}
+    written.clear()
+    for mm in (1, 2, 3):
+        await _tick(eng, DAY, 13, mm)
+    assert written == []
+    _put(_client(eng), "group_in", ISO, None)
+    await _tick(eng, DAY, 13, 4)
+    assert written and written[0] is None and "hand_seen" not in store.get("runtime", "state")
+
+
+# ---------------------------------------------------------------------------------------------------- fix round 1: the route and the command
+
+
+async def test_the_route_takes_true_false_or_null_only(eng, fake_ha, store):
+    """Rulings 5 and 9: the value is true, false or null, strictly; a missing one says so; a wrong one names what was sent."""
+    _site(eng, GROUP, WEEKDAYS, named=(GROUP_IN,))
+    await _tick(eng, DAY, 9, 0)
+    c = _client(eng)
+    for wrong in ("true", "on", "off", "null", 1, 0, [], {}):
+        r = _put(c, "group_in", ISO, wrong)
+        assert r.status_code == 422 and r.json()["detail"] == f"value must be true, false or null, not {wrong!r}", (wrong, r.json())
+    r = c.put("/api/conditions/group_in/by-hand", json={"date": ISO})
+    assert r.status_code == 422 and r.json()["detail"] == "value is missing"
+    assert _doc(store) is None and _switch_lines(store) == []
+    assert [_put(c, "group_in", ISO, v).status_code for v in (True, False, None)] == [200, 200, 200]
+    assert _switch_lines(store) == [
+        "Group in: switched on by hand for Sep 22",
+        "Group in: switched off by hand for Sep 22",
+        "Group in: back to its own rules for Sep 22",
+    ]
+
+
+async def test_the_command_refuses_a_name_two_conditions_share(eng, fake_ha, store):
+    """Ruling 6."""
+    twin = NamedCondition(id="group_in_2", name="Group in", conditions=[_cal("twin")])
+    _site(eng, GROUP, WEEKDAYS, named=(GROUP_IN, twin))
+    await _tick(eng, DAY, 9, 0)
+    assert not await eng.handle_command({"command": "condition", "name": "Group in", "value": "on"})
+    assert eng.last_command["message"] == "Two conditions are called 'Group in': send the id of the one you mean"
+    assert _doc(store) is None
+    assert await eng.handle_command({"command": "condition", "id": "group_in_2", "value": "on"})
+
+
+async def test_the_command_with_no_date_waits_for_the_building_s_place(store, fake_ha, tmp_path):
+    """Ruling 7: before Home Assistant has said where the building is, today cannot be told: a command with no date is
+    refused, saying so; one with a date is taken."""
+    load_seed(store, "starter")
+    fake_ha.config["time_zone"] = "Etc/GMT+7"
+    eng = make_engine(store, fake_ha, tmp_path, connect=False)
+    _site(eng, GROUP, WEEKDAYS, named=(GROUP_IN,))
+    _freeze(eng, _at(DAY, 9, 0))
+    assert eng._place is None
+    assert not await eng.handle_command({"command": "condition", "id": "group_in", "value": "on"})
+    assert eng.last_command["message"] == "The building's place is not known yet, so today cannot be told: send a date"
+    assert _doc(store) is None
+    assert await eng.handle_command({"command": "condition", "id": "group_in", "value": "on", "date": ISO})
+    assert _doc(store) == {ISO: {"group_in": True}}
+
+
+def test_the_switches_are_the_site_s_one_document_in_every_storyline_s_view(store, fake_ha, tmp_path):
+    """Ruling 11, in `tests/test_storyline_store.py`'s spirit: the kind is neither kept per storyline nor tagged with one, so
+    every storyline's view reads and writes the same, unprefixed, document, and the site's engines share one set."""
+    from cadence import storylines
+
+    assert storylines.KIND_BY_HAND == "by_hand"
+    assert storylines.KIND_BY_HAND not in storylines._KEYED | storylines._TAGGED
+    store.put("storyline", "exterior", {"id": "exterior", "name": "Exterior"})
+    main, ext = storylines.scoped(store), storylines.scoped(store, "exterior")
+    ext.put("by_hand", "main", {ISO: {"group_in": True}})
+    assert store.get("by_hand", "main") == main.get("by_hand", "main") == ext.get("by_hand", "main") == {ISO: {"group_in": True}}
+    assert store.keyed("by_hand") == [("main", {ISO: {"group_in": True}})] and store.keyed("by_hand:exterior") == []
+    load_seed(store, "starter")
+    site = Site(fake_ha, store, Options(dry_run=False, data_dir=tmp_path), lambda e: None)  # type: ignore[arg-type]
+    engines = list(site.engines.values())
+    assert len(engines) == 2 and all(e.switches is site.switches for e in engines)
+    assert all(e.switches._store is store for e in engines)  # the plain store: outside every storyline's view
