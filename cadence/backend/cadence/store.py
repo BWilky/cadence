@@ -99,11 +99,20 @@ class Store:
             entry["storyline"] = storyline
         return entry
 
-    def recent_log(self, limit: int = 200, before: int | None = None) -> list[dict]:
+    def recent_log(self, limit: int = 200, before: int | None = None, *, only: bool = False, storyline: str | None = None) -> list[dict]:
+        """The newest `limit` lines, newest first, before the line `before` when it is given: the whole site's, or with
+        `only` those that name `storyline` (None: those that name none, the first storyline's and the site's own). `limit`
+        counts the lines it answers."""
+        where: list[str] = []
+        values: list[Any] = []
         if before:
-            rows = self._conn.execute("SELECT * FROM log WHERE seq<? ORDER BY seq DESC LIMIT ?", (before, limit)).fetchall()
-        else:
-            rows = self._conn.execute("SELECT * FROM log ORDER BY seq DESC LIMIT ?", (limit,)).fetchall()
+            where.append("seq<?")
+            values.append(before)
+        if only:
+            where.append("storyline IS ?")  # IS, as a line that names none holds NULL
+            values.append(storyline)
+        chosen = f"WHERE {' AND '.join(where)} " if where else ""
+        rows = self._conn.execute(f"SELECT * FROM log {chosen}ORDER BY seq DESC LIMIT ?", (*values, limit)).fetchall()
         out = []
         for r in rows:
             row = {

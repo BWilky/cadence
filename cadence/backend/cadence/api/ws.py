@@ -5,9 +5,12 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
-from typing import Any
+from collections.abc import Callable
 
 from fastapi import WebSocket, WebSocketDisconnect
+
+from ..engine.site import Site
+from ..storylines import MAIN
 
 log = logging.getLogger(__name__)
 
@@ -41,12 +44,25 @@ class Broadcaster:
         return len(self._queues)
 
 
-async def serve(ws: WebSocket, bc: Broadcaster, initial: Any) -> None:
+def first_messages(site: Site) -> list[dict]:
+    """What a page is told when it connects: each storyline's last status, the first storyline's first, in the shape its
+    later ones have (another storyline's says whose it is). One that has not looked at the building yet has none to tell."""
+    messages: list[dict] = []
+    for sid, eng in site.engines.items():
+        if eng.last_status is not None:
+            message = {"type": "status", "status": eng.last_status.model_dump()}
+            messages.append(message if sid == MAIN else {**message, "storyline": sid})
+    return messages
+
+
+async def serve(ws: WebSocket, bc: Broadcaster, first: Callable[[], list[dict]]) -> None:
+    """Send a page the `first` messages, then everything told until it goes. `first` is asked once the page is listening,
+    so that nothing told in between is missed."""
     await ws.accept()
     q = bc.subscribe()
     try:
-        if initial is not None:
-            await ws.send_json({"type": "status", "status": initial})
+        for message in first():
+            await ws.send_json(message)
 
         async def reader() -> None:
             while True:

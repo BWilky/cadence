@@ -75,8 +75,7 @@ async def websocket(sock: WebSocket) -> None:
     if user is None:
         await sock.close(code=4401)
         return
-    initial = site.main.last_status.model_dump() if site.main.last_status else None
-    await ws.serve(sock, broadcaster, initial)
+    await ws.serve(sock, broadcaster, lambda: ws.first_messages(site))
 
 
 # ------------------------------------------------------------------------- static UI

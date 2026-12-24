@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import contextlib
 import math
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from datetime import date, timedelta
 from typing import Any
 
@@ -556,6 +557,19 @@ def _by_hand_value(body: ByHandBody) -> bool | None:
     return body.value
 
 
+class NewStorylineBody(BaseModel):
+    name: str
+    color: str | None = None
+
+
+class StorylineBody(BaseModel):
+    """What to change of a storyline: a field that is null or not sent is left as it is."""
+
+    name: str | None = None
+    color: str | None = None
+    dry_run: bool | None = None
+
+
 class CopyBody(BaseModel):
     source: str
     targets: list[str]
@@ -583,6 +597,24 @@ def _day(s: str) -> date:
         return date.fromisoformat(s)
     except ValueError as exc:
         raise HTTPException(400, "expected YYYY-MM-DD") from exc
+
+
+def _check_resend(minutes: float | None) -> None:
+    """How long away makes the look be sent again: at least a minute, or none for never."""
+    if minutes is not None and not (math.isfinite(minutes) and minutes >= 1):
+        raise HTTPException(422, "Send the look again after an outage: 1 minute or more, or empty for never")
+
+
+@contextlib.contextmanager
+def _refusals() -> Iterator[None]:
+    """What the site refuses about a storyline, as an answer: one it does not know is a 404, and anything else a 400 with the
+    site's own words."""
+    try:
+        yield
+    except UnknownStoryline as exc:
+        raise HTTPException(404, f"unknown storyline '{exc.args[0]}'") from exc
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
 
 
 class ConflictRoute(APIRoute):
@@ -620,6 +652,18 @@ def build_router(host: Engine | Site) -> APIRouter:
     r = APIRouter(prefix="/api", tags=["api"], route_class=ConflictRoute)
     pick = picker(host)
 
+    def whole_site() -> Site:
+        """The site, for the routes that manage its storylines."""
+        if not isinstance(host, Site):
+            raise HTTPException(400, "This server runs one storyline")
+        return host
+
+    def storyline_row(s: Storyline) -> dict:
+        """A storyline as the app lists it. The first has no dry run of its own: its switch is the site's setting."""
+        first = host.main if isinstance(host, Site) else host
+        dry_run = first.settings().dry_run if s.id == MAIN else s.dry_run
+        return {"id": s.id, "name": s.name, "color": s.color, "order": s.order, "dry_run": dry_run}
+
     @r.get("/health")
     async def health(engine: Engine = Depends(pick)) -> dict:
         return {"ok": True, "ha_connected": engine.ha.connected.is_set(), "dry_run": engine.is_dry_run()}
@@ -635,7 +679,32 @@ def build_router(host: Engine | Site) -> APIRouter:
             found = host.storylines()
         else:
             found = [Storyline(id=host.storyline, name=host.storyline_name())]
-        return [{"id": s.id, "name": s.name, "color": s.color, "order": s.order} for s in found]
+        return [storyline_row(s) for s in found]
+
+    @r.post("/storylines")
+    async def add_storyline(body: NewStorylineBody, engine: Engine = Depends(pick)) -> dict:
+        """A new storyline, running from now on, with nothing in it yet and in a dry run of its own."""
+        with _refusals():
+            return storyline_row(await whole_site().add(body.name, body.color))
+
+    @r.put("/storylines/{storyline_id}")
+    async def change_storyline(storyline_id: str, body: StorylineBody, engine: Engine = Depends(pick)) -> dict:
+        """Change a storyline's name, colour or dry run. Of the first only the name can be: it is the site's."""
+        with _refusals():
+            return storyline_row(await whole_site().change(storyline_id, name=body.name, color=body.color, dry_run=body.dry_run))
+
+    @r.get("/storylines/{storyline_id}/contents")
+    async def storyline_contents(storyline_id: str, engine: Engine = Depends(pick)) -> dict[str, int]:
+        """How much of each kind a storyline holds: what goes when it is removed."""
+        with _refusals():
+            return whole_site().contents(storyline_id)
+
+    @r.delete("/storylines/{storyline_id}")
+    async def remove_storyline(storyline_id: str, engine: Engine = Depends(pick)) -> dict:
+        """Remove a storyline with everything it holds. Its lights stay as they are."""
+        with _refusals():
+            await whole_site().remove(storyline_id)
+        return {"deleted": True}
 
     @r.get("/status")
     async def status(engine: Engine = Depends(pick)) -> dict:
@@ -681,6 +750,10 @@ def build_router(host: Engine | Site) -> APIRouter:
             s.named_conditions = list(stored.named_conditions)
         else:
             _check_named_list(s.named_conditions, stored.named_conditions)
+        if "resend_after_minutes" not in s.model_fields_set:  # a page from before it: the stored choice stands
+            s.resend_after_minutes = stored.resend_after_minutes
+        else:
+            _check_resend(s.resend_after_minutes)
         rules = [r.model_dump() for r in s.rules]
         was = [(("rule", r.id), cid) for r in stored.rules for cid in _named_refs([c.model_dump() for c in r.conditions])]
         now = [(("rule", r.id), f'rule "{r.name or r.id}"', cid) for r in s.rules for cid in _named_refs([c.model_dump() for c in r.conditions])]
@@ -998,8 +1071,11 @@ def build_router(host: Engine | Site) -> APIRouter:
 
     # ---------------------------------------------------------------- log
     @r.get("/log")
-    async def get_log(limit: int = 200, before: int | None = None, engine: Engine = Depends(pick)) -> list[dict]:
-        return engine.store.recent_log(min(limit, 1000), before)
+    async def get_log(limit: int = 200, before: int | None = None, only: bool = False, engine: Engine = Depends(pick)) -> list[dict]:
+        """The whole site's log, whichever storyline is named; with `only`, that storyline's lines and no others. The first's
+        are those that name no storyline, the site's own among them."""
+        named = None if engine.storyline == MAIN else engine.storyline
+        return engine.store.recent_log(min(limit, 1000), before, only=only, storyline=named)
 
     # ---------------------------------------------------------------- HA lookups
     @r.get("/ha/entities")
@@ -1082,6 +1158,8 @@ def build_router(host: Engine | Site) -> APIRouter:
 
     @r.post("/seeds/import")
     async def seed_import(body: SeedBody, engine: Engine = Depends(pick)) -> dict:
+        if engine.storyline != MAIN:
+            raise HTTPException(400, "The starter set-up is for the first storyline")
         try:
             summary = load_seed(engine.store, body.name, replace=body.replace)
         except FileNotFoundError as exc:

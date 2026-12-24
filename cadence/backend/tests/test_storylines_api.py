@@ -1,7 +1,11 @@
-"""The API takes the engine from an optional `storyline` query parameter: none means main."""
+"""The API takes the engine from an optional `storyline` query parameter: none means main. And it manages the storylines
+themselves: the list, adding, changing and removing one."""
 
 from __future__ import annotations
 
+import json
+
+import pytest
 from fastapi import FastAPI
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
@@ -143,3 +147,216 @@ def test_days_and_plans_are_per_storyline(store, fake_ha, tmp_path):
     assert c.get("/api/plans/2026-12-20", params={"storyline": "exterior"}).json()["notes"] == "ext"
     assert c.get("/api/plans/2026-12-20").json() is None
     assert store.get("plan", "2026-12-20") is None and store.get("plan:exterior", "2026-12-20")["notes"] == "ext"
+
+
+# ----------------------------------------------------------------------------- the list, and adding, changing and removing one
+
+EXTERIOR = {"storyline": "exterior"}
+FIRST = {"id": "main", "name": "Cadence", "color": None, "order": 0, "dry_run": False}
+
+
+def test_the_list_says_each_storylines_own_dry_run(store, fake_ha, tmp_path):
+    site, c = _site_client(store, fake_ha, tmp_path)
+    second = {"id": "exterior", "name": "Exterior", "color": None, "order": 0, "dry_run": False}
+    first = {**FIRST, "name": site.main.settings().site_name}
+    assert c.get("/api/storylines").json() == [first, second]
+    store.put("storyline", "exterior", {**store.get("storyline", "exterior"), "color": "#336699", "order": 3, "dry_run": True})
+    assert c.get("/api/storylines").json() == [first, {**second, "color": "#336699", "order": 3, "dry_run": True}]
+    # The first's is the site's setting, and only its: another's own stays as it is, and the add-on's option is not shown.
+    store.put("storyline", "exterior", {**store.get("storyline", "exterior"), "dry_run": False})
+    site.opts.dry_run = True
+    assert [s["dry_run"] for s in c.get("/api/storylines").json()] == [False, False]
+    assert c.put("/api/settings", json={**c.get("/api/settings").json(), "dry_run": True}).status_code == 200
+    assert [s["dry_run"] for s in c.get("/api/storylines").json()] == [True, False]
+
+
+def test_a_storyline_is_added_and_starts_in_dry_run(store, fake_ha, tmp_path):
+    site, c = _site_client(store, fake_ha, tmp_path)
+    with c:
+        r = c.post("/api/storylines", json={"name": " Car park ", "color": "#336699", "dry_run": False})
+        assert r.status_code == 200
+        assert r.json() == {"id": "car_park", "name": "Car park", "color": "#336699", "order": 1, "dry_run": True}
+        assert c.get("/api/storylines").json()[-1] == r.json()
+        assert c.post("/api/storylines", json={"name": "Chapel"}).json()["color"] is None
+        assert list(site.engines) == ["main", "exterior", "car_park", "chapel"]
+
+
+def test_a_storyline_that_cannot_be_added_is_refused_in_words(store, fake_ha, tmp_path):
+    site, c = _site_client(store, fake_ha, tmp_path)
+    with c:
+        for name, said in (("  ", "A storyline needs a name"), ("exterior", 'There is already a storyline called "Exterior"')):
+            r = c.post("/api/storylines", json={"name": name})
+            assert (r.status_code, r.json()["detail"]) == (400, said)
+        assert c.post("/api/storylines", json={}).status_code == 422
+    assert list(site.engines) == ["main", "exterior"] and [d["id"] for d in store.list("storyline")] == ["exterior"]
+
+
+def test_a_storyline_added_takes_a_template_and_lays_out_its_days(store, fake_ha, tmp_path):
+    site, c = _site_client(store, fake_ha, tmp_path)
+    with c:
+        sid = c.post("/api/storylines", json={"name": "Car park"}).json()["id"]
+        mine = {"storyline": sid}
+        night = {"id": "night", "name": "Night", "start": {"kind": "clock", "time": "19:30"}, "variants": [{"key": "on", "label": "On"}]}
+        template = {"id": "car_park_day", "name": "Car park day", "chapters": [night]}
+        assert c.put("/api/templates/car_park_day", json=template, params=mine).status_code == 200
+        settings = c.get("/api/settings", params=mine).json()
+        assert settings["auto_source"] == "always" and settings["resend_after_minutes"] == 10
+        assert c.put("/api/settings", json={**settings, "default_template_id": "car_park_day"}, params=mine).status_code == 200
+        span = {"start": "2027-01-04", "end": "2027-01-05"}
+        days = c.get("/api/days", params={**span, **mine}).json()
+        assert [[ch["name"] for ch in d["chapters"]] for d in days] == [["Night"], ["Night"]]
+        assert "Night" not in [ch["name"] for d in c.get("/api/days", params=span).json() for ch in d["chapters"]]
+        assert "car_park_day" not in [t["id"] for t in c.get("/api/templates").json()]
+
+
+def test_a_storyline_is_changed_by_what_is_sent(store, fake_ha, tmp_path):
+    site, c = _site_client(store, fake_ha, tmp_path)
+    row = c.get("/api/storylines").json()[1]
+    with c:
+        for sent in ({"name": "Outside"}, {"color": "#336699"}, {"dry_run": True}, {"dry_run": False}, {}, {"name": None, "color": None}):
+            r = c.put("/api/storylines/exterior", json=sent)
+            row = {**row, **{k: v for k, v in sent.items() if v is not None}}
+            assert (r.status_code, r.json()) == (200, row), sent
+            assert c.get("/api/storylines").json()[1] == row, sent
+        # The first storyline's name is the site's; it has no colour and no dry run of its own.
+        r = c.put("/api/storylines/main", json={"name": "Example Hall"})
+        assert (r.status_code, r.json()) == (200, {**FIRST, "name": "Example Hall"})
+        assert c.get("/api/settings").json()["site_name"] == "Example Hall"
+        assert c.put("/api/storylines/main", json={"color": "#336699"}).status_code == 400
+        assert c.put("/api/settings", json={**c.get("/api/settings").json(), "dry_run": True}).status_code == 200
+        r = c.put("/api/storylines/main", json={"dry_run": False})
+        assert r.status_code == 400 and "the whole site's" in r.json()["detail"]
+        assert c.put("/api/storylines/main", json={"name": "Hall"}).json() == {**FIRST, "name": "Hall", "dry_run": True}
+        r = c.put("/api/storylines/exterior", json={"name": "hall"})
+        assert (r.status_code, r.json()["detail"]) == (400, 'There is already a storyline called "Hall"')
+
+
+def test_what_a_storyline_holds_is_counted(store, fake_ha, tmp_path):
+    site, c = _site_client(store, fake_ha, tmp_path)
+    assert c.put("/api/scenes/x_night", json={"id": "x_night", "name": "Night"}, params=EXTERIOR).status_code == 200
+    assert c.put("/api/plans/2026-12-20", json={"date": "2026-12-20"}, params=EXTERIOR).status_code == 200
+    r = c.get("/api/storylines/exterior/contents")
+    assert (r.status_code, r.json()) == (200, {"templates": 0, "chapters": 0, "scenes": 1, "lamp_groups": 0, "lamp_scenes": 0, "days": 1})
+    r = c.get("/api/storylines/main/contents")
+    assert (r.status_code, r.json()["detail"]) == (400, "The first storyline cannot be removed")
+
+
+def test_a_removed_storyline_is_unknown_to_every_route(store, fake_ha, tmp_path):
+    site, c = _site_client(store, fake_ha, tmp_path)
+    with c:
+        assert c.put("/api/scenes/x_night", json={"id": "x_night", "name": "Night"}, params=EXTERIOR).status_code == 200
+        r = c.delete("/api/storylines/exterior")
+        assert (r.status_code, r.json()) == (200, {"deleted": True})
+        assert [s["id"] for s in c.get("/api/storylines").json()] == ["main"]
+        assert store.get("scene", "x_night") is None
+        unknown = (404, {"detail": "unknown storyline 'exterior'"})
+        asked = 0
+        for router in (routes.build_router(site), lamps.build_lamp_router(site)):
+            for route in router.routes:
+                for method in route.methods:
+                    r = c.request(method, route.path, params=EXTERIOR)
+                    assert (r.status_code, r.json()) == unknown, (method, route.path)
+                    asked += 1
+        assert asked > 50
+        for method, path in (("PUT", ""), ("DELETE", ""), ("GET", "/contents")):  # and by its place in the address
+            r = c.request(method, f"/api/storylines/exterior{path}", json={} if method == "PUT" else None)
+            assert (r.status_code, r.json()) == unknown, method
+
+
+def test_the_first_storyline_cannot_be_removed(store, fake_ha, tmp_path):
+    site, c = _site_client(store, fake_ha, tmp_path)
+    r = c.delete("/api/storylines/main")
+    assert (r.status_code, r.json()["detail"]) == (400, "The first storyline cannot be removed")
+    assert list(site.engines) == ["main", "exterior"] and c.get("/api/templates").json()
+
+
+def test_a_server_of_one_engine_does_not_manage_storylines(engine):
+    app = FastAPI()
+    app.include_router(routes.build_router(engine))
+    c = TestClient(app)
+    engine.store.put("settings", "main", {**engine.settings().model_dump(), "dry_run": True})
+    assert c.get("/api/storylines").json() == [{**FIRST, "name": engine.settings().site_name, "dry_run": True}]
+    for method, path, body in (
+        ("POST", "", {"name": "Exterior"}),
+        ("PUT", "/main", {"name": "Example Hall"}),
+        ("GET", "/main/contents", None),
+        ("DELETE", "/main", None),
+    ):
+        r = c.request(method, f"/api/storylines{path}", json=body)
+        assert (r.status_code, r.json()["detail"]) == (400, "This server runs one storyline"), method
+    assert engine.store.base.list("storyline") == []
+
+
+# ----------------------------------------------------------------------------- the log, the seeds and the outage setting
+
+
+def test_the_log_can_be_one_storylines(store, fake_ha, tmp_path):
+    site, c = _site_client(store, fake_ha, tmp_path)
+    for n in range(4):  # taken in turns, so that a page of either's must pass over the other's
+        site.main._log("info", "system", f"first {n}")
+        site.engine("exterior")._log("info", "system", f"exterior {n}")
+
+    def said(**params) -> list[str]:
+        r = c.get("/api/log", params=params)
+        assert r.status_code == 200
+        return [row["message"] for row in r.json()]
+
+    mine = c.get("/api/log", params={"only": True, **EXTERIOR}).json()
+    assert [row["message"] for row in mine] == ["exterior 3", "exterior 2", "exterior 1", "exterior 0"]
+    assert {row["storyline"] for row in mine} == {"exterior"}
+    # `limit` and `before` count that storyline's lines.
+    assert said(only=True, limit=2, **EXTERIOR) == ["exterior 3", "exterior 2"]
+    assert said(only=True, limit=2, before=mine[1]["seq"], **EXTERIOR) == ["exterior 1", "exterior 0"]
+    first = c.get("/api/log", params={"only": True, "limit": 3}).json()
+    assert [row["message"] for row in first] == ["first 3", "first 2", "first 1"]
+    assert not any("storyline" in row for row in first)
+    assert said(only=True, limit=1, before=first[-1]["seq"], storyline="main") == ["first 0"]
+    # Without `only` it is the whole site's, whichever storyline is named.
+    whole = ["exterior 3", "first 3", "exterior 2", "first 2"]
+    assert said(limit=4) == said(limit=4, **EXTERIOR) == said(limit=4, only=False, **EXTERIOR) == whole
+    # The first's lines include the site's own; what a removed storyline wrote is only in the whole site's.
+    with c:
+        assert c.delete("/api/storylines/exterior").status_code == 200
+    assert said(only=True, limit=2) == ['Storyline "Exterior" removed', "first 3"]
+    assert said(limit=3) == ['Storyline "Exterior" removed', "exterior 3", "first 3"]
+
+
+def test_the_starter_set_up_is_for_the_first_storyline(store, fake_ha, tmp_path):
+    site, c = _site_client(store, fake_ha, tmp_path)
+    before = store._conn.execute("SELECT kind, id, body FROM docs ORDER BY kind, id").fetchall()
+    r = c.post("/api/seeds/import", json={"name": "starter", "replace": True}, params=EXTERIOR)
+    assert (r.status_code, r.json()["detail"]) == (400, "The starter set-up is for the first storyline")
+    assert [tuple(d) for d in store._conn.execute("SELECT kind, id, body FROM docs ORDER BY kind, id")] == [tuple(d) for d in before]
+    assert c.post("/api/seeds/import", json={"name": "starter", "replace": True}).status_code == 200
+
+
+@pytest.mark.parametrize("params", [{}, EXTERIOR])
+def test_an_old_page_keeps_when_the_look_is_sent_again(store, fake_ha, tmp_path, params):
+    site, c = _site_client(store, fake_ha, tmp_path)
+    other = EXTERIOR if not params else {}
+
+    def stored(who=params):
+        return c.get("/api/settings", params=who).json()["resend_after_minutes"]
+
+    body = c.get("/api/settings", params=params).json()
+    assert body["resend_after_minutes"] is None
+    r = c.put("/api/settings", json={**body, "resend_after_minutes": 12.5}, params=params)
+    assert r.status_code == 200 and r.json()["resend_after_minutes"] == stored() == 12.5
+    assert stored(other) is None  # each storyline's own
+    old = {k: v for k, v in body.items() if k != "resend_after_minutes"}
+    r = c.put("/api/settings", json={**old, "hold_timeout_minutes": 15}, params=params)
+    assert r.status_code == 200 and r.json()["resend_after_minutes"] == stored() == 12.5
+    assert c.get("/api/settings", params=params).json()["hold_timeout_minutes"] == 15
+    r = c.put("/api/settings", json={**body, "resend_after_minutes": None}, params=params)
+    assert r.status_code == 200 and stored() is None
+
+
+@pytest.mark.parametrize("sent", ["0.99", "0", "-5", "NaN", "Infinity", "-Infinity", "1e999"])
+def test_an_outage_shorter_than_a_minute_is_refused(store, fake_ha, tmp_path, sent):
+    site, c = _site_client(store, fake_ha, tmp_path)
+    body = {**c.get("/api/settings").json(), "resend_after_minutes": 1}
+    assert c.put("/api/settings", json=body).status_code == 200  # a minute is the least
+    text = json.dumps({**body, "site_name": "Example Hall", "resend_after_minutes": "@"}).replace('"@"', sent)
+    r = c.put("/api/settings", content=text, headers={"content-type": "application/json"})
+    assert (r.status_code, r.json()["detail"]) == (422, "Send the look again after an outage: 1 minute or more, or empty for never")
+    assert c.get("/api/settings").json() == body  # nothing of the save was kept
