@@ -299,6 +299,8 @@ class Engine:
         self.store = store
         self.storyline = storyline
         self.primary = storyline == MAIN  # says the lines about the whole site, and runs what is done once for it
+        self._removed = False  # its storyline was removed (`leave`): it sends, writes and says nothing any more
+        self._listening: list[Callable[[], Any]] = []  # takes each of its listeners off again
         self.opts = opts
         self.emit = emit
         music_notes: list[str] = []
@@ -359,13 +361,13 @@ class Engine:
         self.lamps.on_call = self.hands.note_own  # its sends are Cadence's own, as the executor's are
         self.lamps.judges_by_hand = self._puts_lamps_back
         # The lamp scenes mirrored as Home Assistant scenes. Written in the background, one change at a time and in
-        # order (the sync's `last` is the latest, which the next waits for). The engines of a site share one, as they
-        # share the lock; a lone engine has its own.
+        # order (each job waits for those in the sync's `tasks` before it). The engines of a site share one, as they
+        # share the lock; a lone engine has its own. `_mirror_own`: the jobs this engine asked for, not done yet.
         self.ha_scenes = scene_sync or HASceneSync(ha, lambda level, message, detail=None: self._log(level, "system", message, detail))
+        self._mirror_own: set[asyncio.Task] = set()
         # The named conditions switched by hand, by date: the site's, shared by its engines as the lock is (a lone engine has
         # its own). Read from the store once, when first asked for; a change made through any engine is in it at once.
         self.switches = switches if switches is not None else SwitchedByHand(self.store.base, self._log)
-        self.switches.heard.append(self.days_stale)
         self.tz = ZoneInfo("UTC")
         self.sun: Sun | None = None
         # The light level, on the saved level list: the level restored below is saved by its key and read against it.
@@ -502,14 +504,18 @@ class Engine:
         self.last_command: dict | None = None  # result of the latest cadence_command, mirrored on sensor.cadence_status
         self.show_request: dict | None = None  # last "show the card" request, mirrored on sensor.cadence_status
         self._command_tasks: set[asyncio.Task] = set()
-        self.ha.on_state(self._on_state)
-        self.ha.on_connection(self._on_connection)
-        self.ha.on_event(COMMAND_EVENT, self._on_command)
-        self.ha.on_event(LUTRON_FADE_FINISHED, lambda ev: self.exec.lutron_finished(ev.get("data") or {}))
-        self.ha.on_event(LUTRON_FADE_RELEASED, self._on_lutron_released)
-        self.ha.on_event(HAND_EVENTS[0], self.hands.note_call)  # call_service
-        for started in HAND_EVENTS[1:]:  # automation_triggered, script_started
-            self.ha.on_event(started, self.hands.note_started)
+        # Last, so that an engine that cannot be built leaves no listener behind.
+        self.switches.heard.append(self.days_stale)
+        self._listening += [
+            partial(self.switches.heard.remove, self.days_stale),
+            self.ha.on_state(self._on_state),
+            self.ha.on_connection(self._on_connection),
+            self.ha.on_event(COMMAND_EVENT, self._on_command),
+            self.ha.on_event(LUTRON_FADE_FINISHED, lambda ev: self.exec.lutron_finished(ev.get("data") or {})),
+            self.ha.on_event(LUTRON_FADE_RELEASED, self._on_lutron_released),
+            self.ha.on_event(HAND_EVENTS[0], self.hands.note_call),  # call_service
+            *(self.ha.on_event(started, self.hands.note_started) for started in HAND_EVENTS[1:]),  # automation_triggered, script_started
+        ]
         for note in music_notes:  # the upgrade that moved music from the looks to the chapters, said once
             self._log("info", "music", note)
 
@@ -559,6 +565,45 @@ class Engine:
                 await self._task
         await self.publisher.mark_unavailable()
 
+    async def leave(self) -> None:
+        """Stop this engine alone: its storyline is being removed while the site runs on (`Site.remove`, which holds the
+        site's lock). Unlike `stop`, it touches nothing the storylines share: of the site's mirror jobs only its own are
+        cancelled, and it stops listening to Home Assistant and to the switches by hand. Nothing is sent, so its lights
+        stay as they are, and nothing is said of what is dropped; its entities are taken out of Home Assistant.
+
+        Everything up to the first wait happens at once, so nothing else runs between the storyline's documents going and
+        the engine letting go. What still holds the engine afterwards (a web request that was waiting for the lock) finds
+        that it sends nothing (`is_dry_run`), writes nothing (the closed view) and tells the pages nothing."""
+        self._stop = self._removed = True
+        self.store.close()
+        self.emit = self.exec.emit = lambda message: None
+        while self._listening:
+            self._listening.pop()()
+        self._put_back = self._hand_pending = None  # a change waiting or being judged is dropped, and not said
+        under_way = self._under_way()
+        self.lamps.shutdown()
+        for task in under_way:
+            task.cancel()  # one waiting for the lock lets go of its place: nothing here waits for the lock's holder
+        await asyncio.gather(*under_way, return_exceptions=True)
+        await self.publisher.remove()
+
+    def _under_way(self) -> list[asyncio.Task]:
+        """Every task of this engine's own not done yet, whatever began it; none of another storyline's."""
+        loop = asyncio.get_running_loop()
+        tasks = [
+            self._task,
+            self._hand_task,
+            *self._look_tasks,
+            *self._put_back_tasks,
+            *self._lamp_judging,
+            *self._registry_tasks,
+            *self._command_tasks,
+            *self._mirror_own,
+            *self.exec.tasks(),
+            *self.lamps.tasks(),
+        ]
+        return [t for t in tasks if t is not None and not t.done() and t.get_loop() is loop]
+
     def wake(self) -> None:
         self._wake.set()
 
@@ -575,6 +620,13 @@ class Engine:
         except Exception:  # noqa: BLE001 — nothing saved yet, or not what was saved: Home Assistant will say
             return
         self.tz, self.sun, self._place = tz, sun, dict(place)
+
+    def take_place(self, other: Engine) -> None:
+        """The clock and the sun of another storyline's engine (the building is one), for an engine made while Home
+        Assistant is away, and kept for the next start as a connection keeps them. Nothing when that one has none yet."""
+        self._restore_place(other._place)
+        if self._place is not None:
+            self._persist_runtime()
 
     def _persist_runtime(self) -> None:
         ended = {"ended": self.ended} if self.ended else {}  # (none: the record is as 0.22.0 wrote it)
@@ -1029,14 +1081,15 @@ class Engine:
             asyncio.get_running_loop()
         except RuntimeError:
             return
-        task = asyncio.create_task(self._mirroring(job, what, self.ha_scenes.last))
-        self.ha_scenes.last = task
-        self._mirror_tasks.add(task)
-        task.add_done_callback(self._mirror_tasks.discard)
+        task = asyncio.create_task(self._mirroring(job, what, set(self._mirror_tasks)))
+        for tasks in (self._mirror_tasks, self._mirror_own):
+            tasks.add(task)
+            task.add_done_callback(tasks.discard)
 
-    async def _mirroring(self, job: Callable[[], Any], what: str, before: asyncio.Task | None) -> None:
-        if before is not None and not before.done() and before.get_loop() is asyncio.get_running_loop():
-            await asyncio.wait([before])  # one change at a time, in order: a save then a delete arrive in that order
+    async def _mirroring(self, job: Callable[[], Any], what: str, before: set[asyncio.Task]) -> None:
+        loop = asyncio.get_running_loop()
+        if waiting := [t for t in before if not t.done() and t.get_loop() is loop]:
+            await asyncio.wait(waiting)  # one change at a time, in order: a save then a delete arrive in that order
         try:
             await job()
         except Exception as exc:  # noqa: BLE001 — Home Assistant's scenes must never fail a save
@@ -1063,7 +1116,11 @@ class Engine:
         return DayPlan(**raw) if raw else None
 
     def is_dry_run(self) -> bool:
-        return bool(self.opts.dry_run or self.settings().dry_run)
+        """Whether nothing may be sent: the add-on's switch or the site's is on, or, for another storyline than the first
+        (which has none of its own), this storyline's. An engine whose storyline was removed never sends again."""
+        if self._removed or self.opts.dry_run or self.settings().dry_run:
+            return True
+        return not self.primary and bool((self.store.base.get(KIND_STORYLINE, self.storyline) or {}).get("dry_run"))
 
     def now(self) -> datetime:
         return datetime.now(self.tz)

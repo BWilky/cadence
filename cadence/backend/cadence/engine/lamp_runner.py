@@ -416,6 +416,10 @@ class LampRunner:
             await asyncio.gather(*self._tasks, *self._stopping(), return_exceptions=True)
             await asyncio.sleep(0)
 
+    def tasks(self) -> list[asyncio.Task]:
+        """Everything under way in the background: sends, checks, and a fade's stepping (one told to stop included)."""
+        return [*self._tasks, *self._steppers]
+
     def _stopping(self) -> list[asyncio.Task]:
         return [task for task in self._steppers if task is not self._stepper]
 

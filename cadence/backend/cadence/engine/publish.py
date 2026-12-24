@@ -378,12 +378,15 @@ class Publisher:
         self._last: dict[str, tuple[str, dict]] = {}
         self._want: dict[str, tuple[str, dict]] = {}
         self._task: asyncio.Task | None = None
+        self._removed = False  # its entities were taken out of Home Assistant: nothing is posted again
 
     def reset(self) -> None:
         """Forget what was posted (Home Assistant restarted or the connection dropped)."""
         self._last.clear()
 
     def update(self, entities: dict[str, tuple[str, dict]]) -> None:
+        if self._removed:
+            return
         self._want.update(entities)
         if any(self._last.get(k) != v for k, v in self._want.items()) and (self._task is None or self._task.done()):
             self._task = asyncio.create_task(self._flush(), name="cadence-publish")
@@ -402,11 +405,31 @@ class Publisher:
                     log.warning("could not publish %s: %s", eid, exc)
                     return
 
-    async def mark_unavailable(self) -> None:
+    async def _stop_posting(self) -> None:
         if self._task and not self._task.done():
             self._task.cancel()
             with contextlib.suppress(asyncio.CancelledError, Exception):
                 await self._task
+
+    async def remove(self) -> None:
+        """Take every entity posted (or about to be: a post under way may have arrived) out of Home Assistant, and post
+        nothing from here on: the storyline they told of was removed. One that Home Assistant does not have, or will not
+        remove, is passed over: such an entity is gone at Home Assistant's next restart anyway."""
+        self._removed = True
+        await self._stop_posting()
+
+        async def take_out(eid: str) -> None:
+            try:
+                await asyncio.wait_for(self.ha.rest("DELETE", f"/states/{eid}"), 3)
+            except Exception as exc:  # noqa: BLE001 — as above
+                log.debug("could not remove %s: %s", eid, exc)
+
+        await asyncio.gather(*(take_out(eid) for eid in self._want))
+        self._want.clear()
+        self._last.clear()
+
+    async def mark_unavailable(self) -> None:
+        await self._stop_posting()
         for eid, (_, attrs) in list(self._last.items()):
             with contextlib.suppress(Exception):
                 await asyncio.wait_for(self.ha.set_state(eid, "unavailable", {k: attrs.get(k) for k in ("friendly_name", "icon")}), 3)

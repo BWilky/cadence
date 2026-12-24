@@ -10,6 +10,7 @@ import asyncio
 import json
 import sqlite3
 import time
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
@@ -68,6 +69,19 @@ class Store:
         cur = self._conn.execute("DELETE FROM docs WHERE kind=? AND id=?", (kind, id_))
         self._conn.commit()
         return cur.rowcount > 0
+
+    def forget_storyline(self, sid: str, tagged: Iterable[str], keyed: Iterable[str]) -> None:
+        """Delete the storyline `sid`: its own document, every document of the `tagged` kinds that says it is the storyline's
+        (`storyline_id`), and every document of the kinds kept apart for it (`"<kind>:<sid>"` for each of `keyed`). In one
+        transaction: all of them go, or, when anything fails, none."""
+        with self._conn:  # commits at the end, or puts everything back
+            self._conn.execute("DELETE FROM docs WHERE kind='storyline' AND id=?", (sid,))
+            for kind in tagged:
+                for key, doc in self.keyed(kind):
+                    if isinstance(doc, dict) and doc.get("storyline_id") == sid:
+                        self._conn.execute("DELETE FROM docs WHERE kind=? AND id=?", (kind, key))
+            for kind in keyed:
+                self._conn.execute("DELETE FROM docs WHERE kind=?", (f"{kind}:{sid}",))
 
     # ---------------------------------------------------------------- log
     def log(self, level: str, kind: str, message: str, detail: Any = None, storyline: str | None = None) -> dict:

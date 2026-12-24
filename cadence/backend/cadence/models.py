@@ -734,6 +734,7 @@ STORYLINE_FIELDS: tuple[str, ...] = (
     "hold_mode",
     "hold_timeout_minutes",
     "override_grace_seconds",
+    "resend_after_minutes",
 )
 
 
@@ -744,6 +745,8 @@ class Storyline(BaseModel):
     name: str
     color: str | None = None
     order: int = 0
+    # The storyline's own dry run, beside the site's and the add-on's. The first storyline has none: its switch is the site's.
+    dry_run: bool = False
     settings: dict = Field(default_factory=dict)  # only STORYLINE_FIELDS keys are kept
 
     @field_validator("settings")
@@ -777,6 +780,7 @@ class Settings(BaseModel):
     # Behaviour
     dry_run: bool = False  # UI-side dry run; the add-on option is a second, stronger guard
     override_grace_seconds: int = 120  # LED changes this soon after our own apply are ours
+    resend_after_minutes: float | None = None  # send the look again after Cadence was away for longer than this; None = off
     away: AwayConfig = Field(default_factory=AwayConfig)
     lutron_fade: bool = True  # hand Lutron keypad scenes to the Lutron Scene Fade integration for the chapter's fade
     # How long a hold lasted, before each chapter chose (`Chapter.hold_minutes`). Read only by `migrate.migrate_hold_length`;

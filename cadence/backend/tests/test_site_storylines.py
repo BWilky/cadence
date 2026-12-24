@@ -1,0 +1,847 @@
+"""A storyline is added, changed and removed while Cadence runs: what appears, what goes, and what the storylines that
+remain never notice."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import time
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+
+import pytest
+
+from cadence.config import Options
+from cadence.engine import hands, lamp_runner
+from cadence.engine.hands import HandChange
+from cadence.engine.site import Site, UnknownStoryline
+from cadence.ha.client import HAError
+from cadence.models import STORYLINE_FIELDS, LampColour, LampGroup, LampLevel, LampScene, MusicAction, Settings, Storyline
+from cadence.seed import load_seed
+from cadence.store import Store
+from cadence.storylines import forget_storyline, new_storyline_id, scoped
+
+from .conftest import FakeHA
+from .test_engine import _configure, _freeze
+
+ZONE = "Etc/GMT+7"  # a fixed clock: no time here depends on the machine's time-zone data
+NINE = datetime(2026, 9, 22, 9, 0, tzinfo=ZoneInfo(ZONE))
+FIRST = ("sensor.cadence_status", "sensor.cadence_chapter", "sensor.cadence_days")
+EXTERIOR = ("sensor.cadence_exterior_status", "sensor.cadence_exterior_chapter", "sensor.cadence_exterior_days")
+X_NIGHT = ("scene", "turn_on", {"entity_id": "scene.x_night"}, None)
+
+
+@pytest.fixture(autouse=True)
+def _quick(monkeypatch):
+    monkeypatch.setattr(lamp_runner, "CHECK_AT", (0.05, 0.10, 0.15))
+    monkeypatch.setattr(lamp_runner, "FINAL_LOOK_S", 0.05)
+    monkeypatch.setattr(hands, "SETTLE_S", 0.05)
+    monkeypatch.setattr(hands, "BLIND_S", 0)
+
+
+# ----------------------------------------------------------------------------- the building
+
+
+def _home(fake_ha: FakeHA) -> FakeHA:
+    fake_ha.config["time_zone"] = ZONE
+    return fake_ha
+
+
+def _site(store, fake_ha, tmp_path, *, connect: bool = True, dry_run: bool = False) -> Site:
+    """A site with the starter set-up and one storyline, at nine in the morning, as the add-on builds it."""
+    _home(fake_ha)
+    if not connect:
+        fake_ha.connected.clear()
+    load_seed(store, "starter")
+    events: list[dict] = []
+    site = Site(fake_ha, store, Options(dry_run=dry_run, data_dir=tmp_path), events.append)  # type: ignore[arg-type]
+    site.events = events  # type: ignore[attr-defined]
+    _configure(site.main, fake_ha)
+    if connect:
+        _connect(fake_ha)
+    _at(site, NINE)
+    return site
+
+
+def _connect(fake_ha) -> None:
+    """Home Assistant answers: every listener is told, as the client tells them."""
+    fake_ha.connected.set()
+    for cb in list(fake_ha._conn):
+        cb(True)
+
+
+def _at(site, when: datetime) -> None:
+    for eng in site.engines.values():
+        _freeze(eng, when)
+
+
+async def _exterior(site, fake_ha, *, live: bool = True, **chapter):
+    """Add "Exterior" and give it a day: a chapter 'Night' from 00:00 whose look is the keypad scene scene.x_night (LED
+    switch.led_x_night) and the lamp scene 'x_glow' on light.x_porch. Live: its own dry run is switched off."""
+    made = await site.add("Exterior")
+    eng = site.engine(made.id)
+    fake_ha.lamp("light.x_porch")
+    fake_ha.set("switch.led_x_night", "off")
+    eng.save_lamp_group(LampGroup(id="x_lamps", name="Porch lamps", entities=["light.x_porch"]))
+    eng.save_lamp_scene(_glow("x_glow", "light.x_porch"))
+    links = [{"entity_id": "scene.x_night", "led_entity": "switch.led_x_night"}]
+    eng.store.put("scene", "x_night", {"id": "x_night", "name": "Night", "ha_scenes": links, "lamp_scene_ids": ["x_glow"]})
+    night = {
+        "id": "night",
+        "name": "Night",
+        "start": {"kind": "clock", "time": "00:00"},
+        "variants": [{"key": "on", "label": "On", "scene_ids": ["x_night"]}],
+        **chapter,
+    }
+    eng.store.put("template", "x_day", {"id": "x_day", "name": "Exterior day", "chapters": [night]})
+    s = eng.settings()
+    s.default_template_id = "x_day"
+    eng.save_settings(s)
+    if live:
+        await site.change(made.id, dry_run=False)
+    _at(site, NINE)
+    return eng
+
+
+def _glow(scene_id: str, lamp: str, brightness: int = 60) -> LampScene:
+    return LampScene(id=scene_id, name=scene_id, tone=LampColour(kelvin=2700), levels={lamp: LampLevel(brightness=brightness)})
+
+
+async def _pass(site, n: int = 1) -> None:
+    """`n` passes of the site's loop, and what they started in the background."""
+    for _ in range(n):
+        await site.tick_all()
+    await asyncio.sleep(0.02)
+
+
+def _posts(fake_ha, entities) -> list[str]:
+    return [json.dumps(p, sort_keys=True) for p in getattr(fake_ha, "posted", []) if p[0] in entities]
+
+
+def _held(store, sid: str) -> set[tuple[str, str]]:
+    """Every document of the storyline's, whatever its kind: found by reading the whole table."""
+    rows = store._conn.execute("SELECT kind, id, body FROM docs").fetchall()
+    return {
+        (r["kind"], r["id"])
+        for r in rows
+        if (r["kind"], r["id"]) == ("storyline", sid) or r["kind"].endswith(f":{sid}") or json.loads(r["body"]).get("storyline_id") == sid
+    }
+
+
+def _everything(store) -> list[tuple]:
+    return [tuple(r) for r in store._conn.execute("SELECT kind, id, body FROM docs ORDER BY kind, id").fetchall()]
+
+
+def _said(store, about: str = 'Storyline "') -> list[dict]:
+    return [row for row in reversed(store.recent_log(500)) if row["message"].startswith(about)]
+
+
+def _told(site) -> int:
+    """How often the open pages were told that the list of storylines changed."""
+    return sum(1 for m in site.events if m == {"type": "storylines"})
+
+
+# ----------------------------------------------------------------------------- ids
+
+
+@pytest.mark.parametrize(
+    ("name", "taken", "sid"),
+    [
+        ("Exterior", (), "exterior"),
+        ("Car park, north", (), "car_park_north"),
+        ("Main", (), "main_2"),  # never the first storyline's
+        ("Été!", (), "t"),
+        ("灯", (), "storyline"),
+        ("  ", (), "storyline"),
+        ("Exterior", ("exterior",), "exterior_2"),
+        ("Exterior", ("exterior", "exterior_2"), "exterior_3"),
+        ("x" * 50, (), "x" * 32),
+        ("x" * 50, ("x" * 32,), "x" * 30 + "_2"),
+        ("a" * 31 + " b", (), "a" * 31),  # cut at 32, and no underscore left hanging
+    ],
+)
+def test_an_id_is_made_from_the_name(name, taken, sid):
+    assert new_storyline_id(name, taken) == sid
+    assert Storyline(id=sid, name=name).id == sid
+
+
+# ----------------------------------------------------------------------------- adding
+
+
+async def test_a_storyline_is_added_while_the_site_runs(store, fake_ha, tmp_path):
+    site = _site(store, fake_ha, tmp_path)
+    await _pass(site)
+    made = await site.add("  Exterior ", "#123456")
+    assert (made.id, made.name, made.color, made.order, made.dry_run) == ("exterior", "Exterior", "#123456", 1, True)
+    assert made.settings == {"auto_source": "always", "resend_after_minutes": 10}
+    assert Storyline(**store.get("storyline", "exterior")) == made
+    assert list(site.engines) == ["main", "exterior"] and site.main.running == {"main", "exterior"}
+    assert [s.id for s in site.storylines()] == ["main", "exterior"]
+    ext = site.engine("exterior")
+    assert ext._lock is site.main._lock and ext._wake is site.main._wake and ext.ha_scenes is site.main.ha_scenes
+    assert ext.switches is site.switches
+    assert ext.templates() == {} and str(ext.tz) == ZONE and ext._place["time_zone"] == ZONE
+    assert ext.settings().auto_source == "always" and ext.settings().resend_after_minutes == 10
+    _at(site, NINE)
+    await _pass(site)
+    assert ext.last_status is not None and ext.last_status.chapter is None and ext.last_status.dry_run is True
+    assert {json.loads(p)[0] for p in _posts(fake_ha, EXTERIOR)} == set(EXTERIOR)
+    assert [(r["message"], r["level"], r["kind"], r.get("storyline")) for r in _said(store)] == [
+        ('Storyline "Exterior" added (dry run)', "info", "system", None)
+    ]
+    assert _told(site) == 1
+    assert (await site.add("Cabins")).order == 2
+
+
+async def test_a_new_storyline_changes_nothing_of_the_firsts(tmp_path):
+    """The same three hours, with and without a storyline added on the way: what the first posts, sends and stores is the same."""
+
+    async def morning(name: str, *, add: bool) -> tuple:
+        store, fake_ha = Store(tmp_path / f"{name}.db"), FakeHA()
+        fake_ha.set("sun.sun", "above_horizon", elevation=30.0)
+        fake_ha.set("sensor.lux", "500", device_class="illuminance")
+        site = _site(store, fake_ha, tmp_path)
+        for step in range(12):
+            _at(site, NINE + timedelta(minutes=15 * step))
+            await _pass(site)
+            if add and step == 3:
+                await site.add("Exterior")
+        if add:
+            assert _posts(fake_ha, EXTERIOR)
+        for eng in site.engines.values():
+            eng.lamps.stop_all()
+        kept = [(k, i, b) for k, i, b in _everything(store) if (k, i) not in _held(store, "exterior")]
+        store.close()
+        return _posts(fake_ha, FIRST), fake_ha.calls, kept
+
+    alone, beside = await morning("alone", add=False), await morning("beside", add=True)
+    assert len(alone[0]) > 3 and alone[1]
+    assert beside == alone
+
+
+async def test_a_storyline_added_while_home_assistant_is_away(store, fake_ha, tmp_path):
+    site = _site(store, fake_ha, tmp_path, connect=False)
+    site.main._restore_place({"time_zone": ZONE, "latitude": 49.0, "longitude": -123.0, "elevation": 20})  # saved before the restart
+    await site.add("Exterior")
+    ext = site.engine("exterior")
+    assert str(ext.tz) == ZONE and ext.sun is not None and ext._place == site.main._place
+    assert store.get("runtime:exterior", "state")["place"] == site.main._place  # for a restart before Home Assistant is back
+    assert not ext._journal_live
+    _at(site, NINE)
+    await _pass(site)
+    assert not _posts(fake_ha, EXTERIOR)
+    _connect(fake_ha)
+    assert ext._journal_live
+    await _pass(site)
+    assert {json.loads(p)[0] for p in _posts(fake_ha, EXTERIOR)} == set(EXTERIOR)
+
+
+async def test_a_storyline_added_on_a_first_start_waits_for_the_place(store, fake_ha, tmp_path):
+    site = _site(store, fake_ha, tmp_path, connect=False)
+    assert site.main._place is None
+    await site.add("Exterior")
+    ext = site.engine("exterior")
+    await _pass(site)
+    assert ext._place is None
+    _connect(fake_ha)
+    assert ext._place["time_zone"] == ZONE
+
+
+async def test_names_that_are_refused(store, fake_ha, tmp_path):
+    site = _site(store, fake_ha, tmp_path)
+    assert (await site.add("Main")).id == "main_2"
+    assert (await site.add("灯")).id == "storyline"
+    await site.add("Exterior")
+    for name in ("Exterior", " exterior", "EXTERIOR ", site.main.settings().site_name.upper()):
+        with pytest.raises(ValueError, match="already a storyline called"):
+            await site.add(name)
+    for name in ("", "   "):
+        with pytest.raises(ValueError, match="needs a name"):
+            await site.add(name)
+    assert list(site.engines) == ["main", "main_2", "storyline", "exterior"] and _told(site) == 3
+    assert (await site.add("Exterior!")).id == "exterior_2"  # another name, whose id is taken
+
+
+async def test_an_id_of_a_storyline_that_is_not_run_is_not_used_again(store, fake_ha, tmp_path):
+    store.put("storyline", "exterior", {"id": "exterior"})  # it has no name, so it is not run: it keeps its id
+    site = _site(store, fake_ha, tmp_path)
+    assert (await site.add("Exterior")).id == "exterior_2"
+    assert store.get("storyline", "exterior") == {"id": "exterior"}
+
+
+@pytest.mark.parametrize("fails", ["building", "connecting"])
+async def test_a_storyline_that_cannot_be_built_is_taken_out_again(store, fake_ha, tmp_path, monkeypatch, fails):
+    from cadence.engine import engine as engine_mod
+
+    site = _site(store, fake_ha, tmp_path)
+    before, heard, listening = _everything(store), len(site.switches.heard), _listening(fake_ha)
+
+    def broken(*_args):
+        raise RuntimeError("no")
+
+    with monkeypatch.context() as m:
+        if fails == "building":
+            m.setattr(engine_mod.Journal, "load", broken)
+        else:
+            m.setattr(engine_mod.Engine, "days_stale", broken)  # (the last thing a connection does)
+        with pytest.raises(RuntimeError, match="no"):
+            await site.add("Exterior")
+    assert _everything(store) == before and list(site.engines) == ["main"] and site.main.running == {"main"}
+    assert _said(store) == [] and _told(site) == 0 and not site._lock.locked()
+    assert len(site.switches.heard) == heard and _listening(fake_ha) == listening
+    assert (await site.add("Exterior")).id == "exterior"
+
+
+def _listening(fake_ha) -> tuple:
+    return len(fake_ha._listeners), len(fake_ha._conn), {k: len(v) for k, v in fake_ha._events.items()}
+
+
+# ----------------------------------------------------------------------------- changing
+
+
+async def test_the_first_storyline_is_renamed_as_the_site(store, fake_ha, tmp_path):
+    site = _site(store, fake_ha, tmp_path)
+    before = site.main.settings()
+    was = before.site_name
+    out = await site.change("main", name=" Lodge ")
+    assert (out.id, out.name) == ("main", "Lodge")
+    after = site.main.settings()
+    assert after.site_name == "Lodge" and after == before.model_copy(update={"site_name": "Lodge"})
+    assert store.list("storyline") == []
+    assert [r["message"] for r in _said(store)] == [f'Storyline "{was}" renamed to "Lodge"'] and _told(site) == 1
+    for asked in ({"color": "#fff"}, {"dry_run": True}, {"dry_run": False}, {"name": "Barn", "dry_run": True}):
+        with pytest.raises(ValueError, match="first storyline"):
+            await site.change("main", **asked)
+    with pytest.raises(ValueError, match="first storyline"):
+        await site.remove("main")
+    with pytest.raises(ValueError, match="first storyline"):
+        site.contents("main")
+    assert site.main.settings() == after and _told(site) == 1
+
+
+async def test_a_storyline_is_renamed_coloured_and_goes_live(store, fake_ha, tmp_path):
+    site = _site(store, fake_ha, tmp_path)
+    ext = await _exterior(site, fake_ha, live=False)
+    await _pass(site)
+    told, settings = _told(site), store.get("storyline", "exterior")["settings"]
+    site._wake.clear()
+    out = await site.change("exterior", name="Outside", color="#0a0", dry_run=False)
+    assert site._wake.is_set()  # the status says so at once, not at the next pass
+    assert (out.id, out.name, out.color, out.dry_run) == ("exterior", "Outside", "#0a0", False)
+    assert Storyline(**store.get("storyline", "exterior")) == out and out.settings == settings
+    assert _told(site) == told + 1
+    assert [r["message"] for r in _said(store)][1:] == ['Storyline "Exterior" renamed to "Outside"', 'Storyline "Outside": dry run off']
+    assert all("storyline" not in r for r in _said(store))  # in the first storyline's log
+    await _pass(site)
+    names = {eid: attrs["friendly_name"] for eid, _, attrs in fake_ha.posted}
+    assert [names[e] for e in EXTERIOR] == ["Cadence (Outside)", "Cadence chapter (Outside)", "Cadence days (Outside)"]
+    await site.change("exterior", dry_run=True)
+    assert _said(store)[-1]["message"] == 'Storyline "Outside": dry run on'
+    ext.save_settings(ext.settings())  # a Settings save keeps what is not a setting
+    assert Storyline(**store.get("storyline", "exterior")).dry_run is True
+    told, rows = _told(site), len(store.recent_log(500))
+    await site.change("exterior", color="#00a")  # a colour is not said in Activity
+    assert _told(site) == told + 1 and len(store.recent_log(500)) == rows
+    await site.change("exterior", name="Outside", color="#00a", dry_run=True)  # nothing changed: nothing said
+    assert _told(site) == told + 1 and len(store.recent_log(500)) == rows
+
+
+async def test_a_name_another_storyline_has_is_refused_on_a_change(store, fake_ha, tmp_path):
+    site = _site(store, fake_ha, tmp_path)
+    await site.add("Exterior")
+    await site.add("Cabins")
+    stored = _everything(store)
+    for sid, name in (("exterior", "CABINS"), ("main", "Exterior "), ("exterior", site.main.settings().site_name), ("exterior", " "), ("main", "")):
+        with pytest.raises(ValueError):
+            await site.change(sid, name=name, **({"dry_run": False} if sid != "main" else {}))
+    assert _everything(store) == stored
+    assert (await site.change("exterior", name="EXTERIOR")).name == "EXTERIOR"  # its own name, written another way
+    for asked in (site.change("nowhere", name="X"), site.remove("nowhere")):
+        with pytest.raises(UnknownStoryline):
+            await asked
+    with pytest.raises(UnknownStoryline):
+        site.contents("nowhere")
+
+
+async def test_a_storylines_own_dry_run_stops_it_alone(store, fake_ha, tmp_path):
+    site = _site(store, fake_ha, tmp_path)
+    ext = await _exterior(site, fake_ha, live=False)
+    assert ext.is_dry_run() and not site.main.is_dry_run() and not site.is_dry_run()
+    await _pass(site)
+    await ext.lamps.settle()
+    sent = {c[2]["entity_id"] for c in fake_ha.calls if c[:2] == ("scene", "turn_on")}
+    assert sent == {"scene.day_sunny"} and fake_ha.state("light.x_porch") == "off"  # the first's look goes out, the exterior's does not
+    said = [r["message"] for r in store.recent_log(500) if r.get("storyline") == "exterior"]
+    assert any("DRY RUN" in m and "scene.x_night" in m for m in said)
+    # Switched off, it sends nothing at that moment, nor on the ticks after: the look comes with the next chapter, or by hand.
+    fake_ha.calls.clear()
+    await site.change("exterior", dry_run=False)
+    assert not ext.is_dry_run()
+    await _pass(site, 3)
+    assert fake_ha.calls == []
+    assert await ext.manual_apply(None, None) is True
+    await ext.lamps.settle()
+    assert X_NIGHT in fake_ha.calls and fake_ha.is_on("light.x_porch")
+    # The site's own switch still stops both, and so does the add-on's.
+    s = site.main.settings()
+    s.dry_run = True
+    site.main.save_settings(s)
+    assert site.main.is_dry_run() and ext.is_dry_run()
+    s.dry_run = False
+    site.main.save_settings(s)
+    assert not site.main.is_dry_run() and not ext.is_dry_run()
+    ext.opts.dry_run = True
+    assert site.main.is_dry_run() and ext.is_dry_run()
+
+
+def test_the_first_storylines_document_is_never_asked_for_a_dry_run(store, fake_ha, tmp_path):
+    """A hand-written document for the first storyline is not used, its dry run no more than the rest."""
+    store.put("storyline", "main", {"id": "main", "name": "Mine", "dry_run": True})
+    assert not _site(store, fake_ha, tmp_path).main.is_dry_run()
+
+
+# ----------------------------------------------------------------------------- what a storyline holds, and removing it
+
+
+async def test_contents_counts_what_goes(store, fake_ha, tmp_path):
+    site = _site(store, fake_ha, tmp_path)
+    await site.add("Cabins")
+    assert site.contents("cabins") == {"templates": 0, "chapters": 0, "scenes": 0, "lamp_groups": 0, "lamp_scenes": 0, "days": 0}
+    ext = await _exterior(site, fake_ha)
+    ext.store.put("chapter", "x_late", {"id": "x_late", "name": "Late"})
+    ext.save_lamp_scene(_glow("x_dim", "light.x_porch", 10))
+    for day in ("2026-09-23", "2026-09-24", "2026-09-25"):
+        ext.store.put("plan", day, {"date": day, "template_id": "x_day"})
+    assert site.contents("exterior") == {"templates": 1, "chapters": 1, "scenes": 1, "lamp_groups": 1, "lamp_scenes": 2, "days": 3}
+
+
+async def test_a_removal_takes_every_document_of_that_storyline_and_none_of_anothers(store, fake_ha, tmp_path):
+    site = _site(store, fake_ha, tmp_path)
+    ext = await _exterior(site, fake_ha)
+    cabins = site.engine((await site.add("Cabins")).id)
+    for eng, sid in ((site.main, "m"), (ext, "x"), (cabins, "c")):
+        eng.store.put("chapter", f"{sid}_late", {"id": f"{sid}_late", "name": "Late"})
+        eng.store.put("plan", "2026-09-23", {"date": "2026-09-23", "notes": sid})
+        eng.store.put("template", f"{sid}_two", {"id": f"{sid}_two", "name": "Two", "chapters": []})
+    cabins.save_lamp_group(LampGroup(id="c_lamps", name="Cabin lamps", entities=["light.c_door"]))
+    _at(site, NINE)
+    await _pass(site)
+    await ext.mirrored()
+    kinds = {kind for kind, _ in _held(store, "exterior")}
+    assert kinds == {"storyline", "scene", "template", "lamp_group", "lamp_scene", "chapter", "plan:exterior", "runtime:exterior"}
+    going, before, lines = _held(store, "exterior"), _everything(store), len(store.recent_log(500))
+    posted, ticked = len(fake_ha.posted), ext.last_status
+    await site.remove("exterior")
+    assert _everything(store) == [row for row in before if row[:2] not in going]
+    assert _held(store, "exterior") == set() and _held(store, "cabins")
+    assert list(site.engines) == ["main", "cabins"] and site.main.running == {"main", "cabins"}
+    with pytest.raises(UnknownStoryline):
+        site.engine("exterior")
+    parts = "2 templates, 1 chapter, 1 scene, 1 lamp group, 1 lamp scene, 1 planned day"
+    assert _said(store)[-1]["message"] == f'Storyline "Exterior" removed, with {parts}'
+    assert "storyline" not in _said(store)[-1] and len(store.recent_log(500)) == lines + 1  # its own lines are kept
+    assert ticked is not None
+    # Its three entities are taken out of Home Assistant, not left there as unavailable.
+    assert [c[:2] for c in fake_ha.rest_calls if c[1].startswith("/states/")] == [("DELETE", f"/states/{e}") for e in EXTERIOR]
+    assert not [p for p in fake_ha.posted[posted:] if p[0] in EXTERIOR]
+    assert set(fake_ha.entities) & set(EXTERIOR) == set() and set(FIRST) <= set(fake_ha.entities)
+
+
+async def test_the_removal_line_leaves_out_what_was_not_there(store, fake_ha, tmp_path):
+    site = _site(store, fake_ha, tmp_path)
+    ext = site.engine((await site.add("Exterior")).id)
+    for n in (1, 2):
+        ext.store.put("template", f"x{n}", {"id": f"x{n}", "name": "T", "chapters": []})
+    told = _told(site)
+    await site.remove("exterior")
+    assert _said(store)[-1]["message"] == 'Storyline "Exterior" removed, with 2 templates' and _told(site) == told + 1
+    await site.add("Cabins")
+    await site.remove("cabins")
+    assert _said(store)[-1]["message"] == 'Storyline "Cabins" removed'
+
+
+async def test_a_removal_that_the_store_refuses_leaves_the_storyline_running(store, fake_ha, tmp_path):
+    site = _site(store, fake_ha, tmp_path)
+    ext = await _exterior(site, fake_ha)
+    await _pass(site)
+    store._conn.execute("CREATE TRIGGER full BEFORE DELETE ON docs WHEN OLD.kind = 'runtime:exterior' BEGIN SELECT RAISE(ABORT, 'disk full'); END")
+    before = _everything(store)
+    with pytest.raises(Exception, match="disk full"):
+        await site.remove("exterior")
+    assert _everything(store) == before and site.engine("exterior") is ext and site.main.running == {"main", "exterior"}
+    ext.set_auto_override("off")  # it still writes, and still hears
+    assert store.get("runtime:exterior", "state")["auto_override"] == "off"
+    assert ext._on_state in fake_ha._listeners and not site._lock.locked()
+
+
+async def test_an_activity_line_that_cannot_be_written_leaves_no_engine_behind(store, fake_ha, tmp_path):
+    """The documents go but the line saying so cannot be written (a full disk): the engine has left all the same."""
+    site = _site(store, fake_ha, tmp_path)
+    listening = _listening(fake_ha)
+    ext = await _exterior(site, fake_ha)
+    await _pass(site)
+    store._conn.execute("CREATE TRIGGER full BEFORE INSERT ON log BEGIN SELECT RAISE(ABORT, 'disk full'); END")
+    with pytest.raises(Exception, match="disk full"):
+        await site.remove("exterior")
+    ext._persist_runtime()
+    assert list(site.engines) == ["main"] and _held(store, "exterior") == set() and _listening(fake_ha) == listening
+    assert not site._lock.locked()
+
+
+def test_forgetting_a_storyline_is_all_or_nothing(store):
+    store.put("storyline", "exterior", {"id": "exterior", "name": "Exterior"})
+    for sid, prefix in (("main", "m"), ("exterior", "x")):
+        view = scoped(store, sid)
+        for kind in ("scene", "template", "lamp_group", "lamp_scene", "chapter"):
+            view.put(kind, f"{prefix}_{kind}", {"id": f"{prefix}_{kind}", "name": "N"})
+        view.put("plan", "2026-09-22", {"date": "2026-09-22"})
+        view.put("runtime", "state", {"applied": None})
+    before = _everything(store)
+
+    def kinds():
+        yield "plan"
+        raise RuntimeError("half-way")
+
+    with pytest.raises(RuntimeError, match="half-way"):
+        store.forget_storyline("exterior", ["scene", "template"], kinds())
+    assert _everything(store) == before
+    store.put("away", "a1", {"id": "a1"})  # (what is written next commits: nothing of the failed one goes with it)
+    assert _held(store, "exterior") == {(k, i) for k, i, _ in before} & _held(store, "exterior") and len(_held(store, "exterior")) == 8
+    forget_storyline(store, "exterior")
+    assert _held(store, "exterior") == set()
+    assert {(k, i) for k, i, _ in _everything(store)} == {(k, i) for k, i, _ in before if not (k, i)[1].startswith(("x_", "exterior"))} - {
+        ("plan:exterior", "2026-09-22"),
+        ("runtime:exterior", "state"),
+    } | {("away", "a1")}
+
+
+# ----------------------------------------------------------------------------- what was under way
+
+
+async def _busy(site, fake_ha, monkeypatch):
+    """The exterior's look landed, with its lamps in a slow fade that steps many times a second."""
+    monkeypatch.setattr(lamp_runner, "STEP_EVERY_S", 0.01)
+    monkeypatch.setattr(lamp_runner, "STEP_MIN_S", 0.0)
+    ext = await _exterior(site, fake_ha, fade_minutes=10, on_hand_change="put_back")
+    began = time.time()
+    ext.lamps.clock = lambda: began + (time.time() - began) * 200  # ten minutes in three seconds
+    await _pass(site)
+    await fake_ha.fire("switch.led_x_night", "on")  # the look landed
+    for led in list(ext.expected_leds):
+        ext.expected_leds[led] = (ext.expected_leds[led][0], time.time() - 1)
+    return ext
+
+
+async def test_a_removal_stops_everything_under_way(store, fake_ha, tmp_path, monkeypatch):
+    """The exterior goes in the middle of everything: a lamp fade stepping, a change by hand being judged, a restore's
+    landing check waiting, music about to start, a volume fade, and a command waiting for the lock."""
+    site = _site(store, fake_ha, tmp_path)
+    ext = await _busy(site, fake_ha, monkeypatch)
+    steps = len(fake_ha.calls)
+    await asyncio.sleep(0.2)
+    assert len(fake_ha.calls) > steps  # the lamp fade is stepping
+    await fake_ha.fire("switch.led_x_night", "off")  # at the wall
+    change = HandChange(lights=[("light.x_wall", "off")], scene=None, source="wall", by=None, known=True)
+    w = {"change": change, "names": {}, "look": ext._look_key(), "holds": ext._holds_begun, "lamps": set()}
+    ext._check_landing(w, {"switch.led_x_night"}, time.time() + 0.1)
+    ext.expected_leds["switch.led_x_night"] = ("on", time.time() + 0.1)
+    ext.exec.start_fade("media_player.porch", 0.0, 1.0, 5)
+    ext.exec.schedule_music(MusicAction(kind="play", entity_id="media_player.porch", delay_seconds=0.15))
+    await asyncio.sleep(0.01)
+    assert ext.lamps.fading and ext._hand_task and ext._landing and ext.exec._delayed and ext.exec.active_fades
+    await site._lock.acquire()  # a tick holds the lock, the removal waits for it, and a command waits behind the removal
+    removing = asyncio.create_task(site.remove("exterior"))
+    await asyncio.sleep(0)
+    await fake_ha.emit_event("cadence_command", {"command": "template", "template_id": "x_day", "storyline": "exterior"})
+    await asyncio.sleep(0)
+    dropped = [*ext._command_tasks, ext._hand_task, ext._landing, *ext.exec.tasks(), ext.lamps._stepper]
+    assert ext._command_tasks and len(dropped) >= 6
+    site._lock.release()
+    await asyncio.wait_for(removing, 2)  # it does not wait for what waits for its lock
+    assert all(t.cancelled() for t in dropped)
+    calls, posts, lines, said = len(fake_ha.calls), len(fake_ha.posted), store.recent_log(500), len(site.events)
+    assert asyncio.all_tasks() - {asyncio.current_task()} <= set(site.main._mirror_tasks) | {site.main.publisher._task}
+    ext._persist_runtime()  # a straggler: it writes nothing, says nothing and sends nothing
+    ext._log("info", "system", "still here")
+    for _ in range(10):
+        await site.tick_all()
+        await ext.tick()
+    ext._save_journal()
+    ext._save_runs()
+    ext.save_settings(ext.settings())
+    await ext.manual_apply(None, None)
+    await asyncio.sleep(0.4)
+    assert fake_ha.calls[calls:] == [] and not [p for p in fake_ha.posted[posts:] if p[0] in EXTERIOR]
+    assert _held(store, "exterior") == set() and store.recent_log(500) == lines
+    assert not [m for m in site.events[said:] if m.get("storyline") == "exterior"]
+    assert ext._under_way() == []  # and the ticks started nothing again (the lamp fade's stepping, say)
+    # Nothing of what was dropped was said: not the hold, not the restore, not the fades.
+    assert not [r for r in lines if r["kind"] == "override" and r.get("storyline") == "exterior"]
+    assert not [r for r in lines if "cancelled" in r["message"]]
+
+
+async def test_a_press_on_a_page_waiting_when_its_storyline_goes_sends_nothing(store, fake_ha, tmp_path):
+    """A web request already has its engine when the removal takes the lock: it goes on once the storyline is gone, with
+    the storyline's own dry run, on until then, no longer there to be read."""
+    site = _site(store, fake_ha, tmp_path)
+    ext = await _exterior(site, fake_ha, live=False)
+    await _pass(site)
+    await site._lock.acquire()
+    removing = asyncio.create_task(site.remove("exterior"))
+    await asyncio.sleep(0)
+    scene = ext.scenes()["x_night"]
+    pressing = asyncio.create_task(ext.manual_apply(None, None))
+    await asyncio.sleep(0)
+    fake_ha.calls.clear()
+    site._lock.release()
+    await asyncio.gather(removing, pressing)
+    await ext.test_scene(scene)
+    ext.save_lamp_group(LampGroup(id="x_more", name="More", entities=["light.x_more"]))
+    await asyncio.sleep(0.05)
+    assert fake_ha.calls == [] and _held(store, "exterior") == set() and ext.is_dry_run()
+
+
+async def test_a_pass_that_had_begun_does_not_tick_a_storyline_that_went(store, fake_ha, tmp_path):
+    site = _site(store, fake_ha, tmp_path)
+    ext = await _exterior(site, fake_ha)
+    ticked: list[str] = []
+    real = site.main.tick
+
+    async def slow() -> None:
+        await asyncio.sleep(0.02)
+        await real()
+
+    async def counted() -> None:
+        ticked.append("exterior")
+
+    site.main.tick, ext.tick = slow, counted  # type: ignore[method-assign]
+    passing = asyncio.create_task(site.tick_all())
+    await asyncio.sleep(0.005)
+    await asyncio.gather(site.remove("exterior"), passing)
+    assert ticked == [] and site.main.last_status is not None
+
+
+async def test_a_state_change_during_the_removal_raises_nothing(store, fake_ha, tmp_path):
+    site = _site(store, fake_ha, tmp_path)
+    ext = await _exterior(site, fake_ha)
+    await _pass(site)
+    await ext.lamps.settle()
+    before, plain = _listening(fake_ha), fake_ha.rest
+    heard: list[str] = []
+
+    async def rest(method, path, json=None):
+        heard.append(path)
+        await fake_ha.fire("switch.led_x_night", "on")
+        await fake_ha.fire("light.x_porch", "off")
+        await fake_ha.emit_event("lutron_scene_fade_finished", {"job_id": "1"})
+        await fake_ha.emit_event("cadence_command", {"command": "resume", "storyline": "cabins"})
+        for cb in list(fake_ha._conn):
+            cb(True)
+        return await plain(method, path, json)
+
+    fake_ha.rest = rest
+    n = len(fake_ha.calls)
+    await site.remove("exterior")
+    fake_ha.rest = plain
+    assert len([p for p in heard if p.startswith("/states/")]) == 3
+    await asyncio.sleep(0.1)
+    assert fake_ha.calls[n:] == [] and _held(store, "exterior") == set()
+    after = _listening(fake_ha)
+    assert after == (before[0] - 1, before[1] - 1, {k: n - 1 for k, n in before[2].items()})  # its listeners are off
+
+
+async def test_home_assistant_refusing_the_removal_of_an_entity_is_passed_over(store, fake_ha, tmp_path, caplog):
+    site = _site(store, fake_ha, tmp_path)
+    await _exterior(site, fake_ha)
+    await _pass(site)
+    plain, tried = fake_ha.rest, []
+
+    async def rest(method, path, json=None):
+        if path.startswith("/states/"):
+            tried.append(path)
+            raise HAError("no", status=500)
+        return await plain(method, path, json)
+
+    fake_ha.rest = rest
+    rows = len(store.recent_log(500))
+    await site.remove("exterior")
+    assert len(tried) == 3 and "exterior" not in site.engines
+    assert len(store.recent_log(500)) == rows + 1 and not [r for r in caplog.records if r.levelname in ("WARNING", "ERROR")]
+
+
+# ----------------------------------------------------------------------------- what the storylines share
+
+
+def _real_scenes(fake_ha, *, held: asyncio.Event | None = None, until: str = "") -> dict:
+    """Home Assistant's way with a posted scene configuration: it becomes a scene entity, a delete takes it away, and each
+    call takes a moment. The first POST of a path that ends in `until` waits for `held`. Counts the calls under way together."""
+    plain, seen = fake_ha.rest, {"now": 0, "most": 0, "waiting": asyncio.Event()}
+
+    async def rest(method, path, json=None):
+        if not path.startswith("/config/"):
+            return await plain(method, path, json)
+        seen["now"] += 1
+        seen["most"] = max(seen["most"], seen["now"])
+        try:
+            await asyncio.sleep(0.002)
+            if held is not None and method == "POST" and path.endswith(until):
+                seen["waiting"].set()
+                await held.wait()
+            answer = await plain(method, path, json)
+            if method == "POST":
+                fake_ha.set("scene." + json["id"], "2026-01-01T00:00:00+00:00", id=json["id"])
+            elif method == "DELETE":
+                fake_ha.states.pop("scene." + path.rsplit("/", 1)[1], None)
+            return answer
+        finally:
+            seen["now"] -= 1
+
+    fake_ha.rest = rest
+    return seen
+
+
+async def test_a_removal_leaves_the_firsts_mirror_jobs_and_clears_its_own_scenes(store, fake_ha, tmp_path):
+    held = asyncio.Event()
+    site = _site(store, fake_ha, tmp_path)
+    seen = _real_scenes(fake_ha, held=held, until="m_one")
+    ext = await _exterior(site, fake_ha)
+    await ext.mirrored()
+    assert "scene.cadence_lamps_x_glow" in fake_ha.states
+    fake_ha.lamp("light.m_lamp")
+    site.main.save_lamp_group(LampGroup(id="m_lamps", name="Lounge lamps", entities=["light.m_lamp"]))
+    await site.main.mirrored()
+    site.main.save_lamp_scene(_glow("m_one", "light.m_lamp"))  # being written: Home Assistant is slow to answer
+    await asyncio.wait_for(seen["waiting"].wait(), 1)
+    ext.save_lamp_scene(_glow("x_two", "light.x_porch"))  # waits for that one
+    site.main.save_lamp_scene(_glow("m_two", "light.m_lamp"))  # and waits for the exterior's
+    own = set(ext._mirror_own)
+    firsts = set(site.main._mirror_tasks) - own
+    assert len(own) == 1 and len(firsts) == 2
+    await site.remove("exterior")
+    assert all(t.cancelled() for t in own) and not any(t.done() for t in firsts)
+    await asyncio.sleep(0.02)
+    assert not any(t.done() for t in firsts)  # the later one still waits its turn behind the first
+    held.set()
+    await site.main.mirrored()
+    assert all(t.done() and not t.cancelled() and t.exception() is None for t in firsts) and seen["most"] == 1
+    mirrored = {e for e in fake_ha.states if e.startswith("scene.cadence_lamps_")}
+    assert mirrored == {"scene.cadence_lamps_m_one", "scene.cadence_lamps_m_two"}
+    assert set(fake_ha.scene_configs) == {f"/config/scene/config/cadence_lamps_{i}" for i in ("m_one", "m_two")}
+
+
+async def test_switches_by_hand_still_reach_the_storylines_that_remain(store, fake_ha, tmp_path):
+    site = _site(store, fake_ha, tmp_path)
+    ext = await _exterior(site, fake_ha)
+    cabins = site.engine((await site.add("Cabins")).id)
+    _at(site, NINE)
+    await _pass(site)
+    assert len(site.switches.heard) == 3
+    await site.remove("exterior")
+    gone_made = ext._days_made
+    assert site.main._days_made and cabins._days_made
+    assert site.switches.switch("2026-09-22", "group_in", True, oldest="2026-09-15", known={"group_in"}) is True
+    assert site.main._days_made is None and cabins._days_made is None and ext._days_made == gone_made
+    assert len(site.switches.heard) == 2
+
+
+async def test_a_removed_name_can_be_added_again_and_starts_empty(store, fake_ha, tmp_path):
+    site = _site(store, fake_ha, tmp_path)
+    first = await _exterior(site, fake_ha)
+    first.store.put("plan", "2026-09-22", {"date": "2026-09-22", "notes": "old"})
+    first.set_auto_override("off")
+    await _pass(site)
+    await site.remove("exterior")
+    made = await site.add("Exterior")
+    again = site.engine("exterior")
+    assert made.id == "exterior" and made.dry_run is True and again is not first
+    assert set(site.contents("exterior").values()) == {0} and again.auto_override == "none" and again.applied is None
+    _at(site, NINE)
+    first._persist_runtime()  # what is left of the old one cannot write into the new one's record
+    await _pass(site, 2)
+    assert store.get("runtime:exterior", "state")["auto_override"] == "none"
+    assert set(EXTERIOR) <= set(fake_ha.entities)
+    await _exterior_day_runs(site, again, fake_ha)
+
+
+async def _exterior_day_runs(site, eng, fake_ha) -> None:
+    """The storyline made again runs a day of its own."""
+    eng.store.put("scene", "x_late", {"id": "x_late", "name": "Late", "ha_scenes": [{"entity_id": "scene.x_late"}]})
+    looks = [{"key": "on", "label": "On", "scene_ids": ["x_late"]}]
+    late = {"id": "late", "name": "Late", "start": {"kind": "clock", "time": "00:00"}, "variants": looks}
+    eng.store.put("template", "x_day", {"id": "x_day", "name": "Day", "chapters": [late]})
+    s = eng.settings()
+    s.default_template_id = "x_day"
+    eng.save_settings(s)
+    await site.change("exterior", dry_run=False)
+    await _pass(site)
+    assert ("scene", "turn_on", {"entity_id": "scene.x_late"}, None) in fake_ha.calls
+
+
+async def test_a_command_for_a_removed_storyline_is_answered_by_the_first(store, fake_ha, tmp_path):
+    site = _site(store, fake_ha, tmp_path)
+    await site.add("Exterior")
+    await site.remove("exterior")
+    await fake_ha.emit_event("cadence_command", {"command": "auto", "mode": "off", "storyline": "exterior"})
+    await asyncio.gather(*site.main._command_tasks)
+    assert site.main.last_command["message"] == "Unknown storyline 'exterior'" and site.main.auto_override == "none"
+
+
+async def test_the_running_loop_takes_a_storyline_in_and_lets_it_go(store, fake_ha, tmp_path):
+    site = _site(store, fake_ha, tmp_path)
+    site.start()
+    await asyncio.sleep(0.05)
+    await site.add("Exterior")
+    await asyncio.sleep(0.1)  # it is woken: well inside the loop's five seconds
+    ext = site.engine("exterior")
+    assert ext.last_status is not None and set(EXTERIOR) <= set(fake_ha.entities)
+    await asyncio.wait_for(site.remove("exterior"), 2)
+    await asyncio.sleep(0.05)
+    assert not set(EXTERIOR) & set(fake_ha.entities)
+    await site.stop()
+
+
+async def test_stopping_the_site_is_as_before(store, fake_ha, tmp_path):
+    """Every storyline that runs says it is unavailable, none is taken out, and every mirror job is cancelled; the one removed
+    before is not heard of again."""
+    site = _site(store, fake_ha, tmp_path)
+    ext = await _exterior(site, fake_ha)
+    await site.add("Cabins")
+    _at(site, NINE)
+    await _pass(site)
+    await site.remove("exterior")
+    await site.main.mirrored()
+    started, plain = asyncio.Event(), fake_ha.rest
+
+    async def hang(method, path, json=None):
+        started.set()
+        await asyncio.sleep(3600)
+
+    fake_ha.rest = hang
+    cabins = site.engine("cabins")
+    fake_ha.lamp("light.c_door")
+    cabins.save_lamp_group(LampGroup(id="c_lamps", name="Cabin lamps", entities=["light.c_door"]))
+    cabins.save_lamp_scene(_glow("c_glow", "light.c_door"))
+    await asyncio.wait_for(started.wait(), 1)
+    fake_ha.rest_calls.clear()
+    posted = len(fake_ha.posted)
+    await asyncio.wait_for(site.stop(), 2)
+    fake_ha.rest = plain
+    gone = {eid for eid, state, _ in fake_ha.posted[posted:] if state == "unavailable"}
+    assert gone == set(FIRST) | {"sensor.cadence_cabins_status", "sensor.cadence_cabins_chapter", "sensor.cadence_cabins_days"}
+    assert fake_ha.rest_calls == [] and not site.main._mirror_tasks
+    assert store.get("storyline", "cabins") and store.get("runtime:cabins", "state") and _held(store, "exterior") == set()
+    assert ext.last_status is not None
+
+
+# ----------------------------------------------------------------------------- the settings
+
+
+def test_the_settings_gain_one_key_that_is_the_storylines_own(store):
+    assert Settings().resend_after_minutes is None and "resend_after_minutes" in STORYLINE_FIELDS
+    store.put("settings", "main", Settings(resend_after_minutes=5).model_dump())
+    store.put("storyline", "exterior", {"id": "exterior", "name": "Exterior", "settings": {"resend_after_minutes": 10}})
+    store.put("storyline", "cabins", {"id": "cabins", "name": "Cabins"})
+    assert scoped(store).get("settings", "main")["resend_after_minutes"] == 5
+    assert Settings(**scoped(store, "exterior").get("settings", "main")).resend_after_minutes == 10
+    assert Settings(**scoped(store, "cabins").get("settings", "main")).resend_after_minutes is None
+    assert Storyline(**store.get("storyline", "cabins")).dry_run is False  # a document of 0.26.0 has no key: it runs as it did

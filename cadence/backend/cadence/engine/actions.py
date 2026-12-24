@@ -339,6 +339,10 @@ class Executor:
         for eid in list(self._fades):
             self.cancel_fade(eid)
 
+    def tasks(self) -> list[asyncio.Task]:
+        """Everything under way in the background: volume fades, music waiting for its moment, and the rest."""
+        return [*self._fades.values(), *self._delayed, *self._tasks]
+
     @property
     def active_fades(self) -> list[str]:
         return [e for e, t in self._fades.items() if not t.done()]

@@ -9,7 +9,8 @@ them out when they are written (``chapters.py``): a reader sees whole chapters, 
 
 from __future__ import annotations
 
-from collections.abc import Callable
+import re
+from collections.abc import Callable, Iterable
 from typing import Any
 
 from pydantic import ValidationError
@@ -20,6 +21,7 @@ from .store import Store
 
 MAIN = "main"
 KIND_STORYLINE = "storyline"
+_ID_MAX = 32  # the longest id `models.STORYLINE_ID` takes
 
 _TAGGED = {"scene", "template", "lamp_group", "lamp_scene", KIND_CHAPTER}  # documents carrying a storyline_id
 _KEYED = {"plan", "runtime"}  # documents kept under a kind of their own per storyline
@@ -46,6 +48,12 @@ class StorylineStore:
     def __init__(self, base: Store, storyline: str) -> None:
         self.base = base
         self.storyline = storyline
+        self._closed = False
+
+    def close(self) -> None:
+        """The storyline was removed: from here on this view writes nothing and says nothing, whatever still holds it. A
+        `put`, a `delete` or a `log` is passed over without an error. (The store itself stays open: it is the site's.)"""
+        self._closed = True
 
     def __getattr__(self, name: str) -> Any:
         if name == "keyed":  # documents with their keys are read by `storylines.py` from the plain store, unfiltered
@@ -112,6 +120,8 @@ class StorylineStore:
         return self._joined(docs) if kind in _JOINED else docs
 
     def put(self, kind: str, id_: str, body: dict) -> None:
+        if self._closed:
+            return
         if kind == "settings" and id_ == "main" and self.storyline != MAIN:
             self._put_settings(body)
             return
@@ -137,6 +147,8 @@ class StorylineStore:
         self.base.put(KIND_STORYLINE, self.storyline, doc)
 
     def delete(self, kind: str, id_: str) -> bool:
+        if self._closed:
+            return False
         if kind in _TAGGED:
             existing = self.base.get(kind, id_)
             if existing is not None and not self._mine(existing):
@@ -145,6 +157,8 @@ class StorylineStore:
 
     # ------------------------------------------------------------------ log
     def log(self, level: str, kind: str, message: str, detail: Any = None) -> dict:
+        if self._closed:
+            return {}
         if self.storyline == MAIN:
             return self.base.log(level, kind, message, detail)
         return self.base.log(level, kind, message, detail, storyline=self.storyline)
@@ -257,14 +271,38 @@ def _read_storylines(base: Store) -> tuple[list[Storyline], dict[str, str]]:
     return used, unused
 
 
-def storyline_ids(base: Store) -> list[str]:
-    """``main`` first, then the valid stored storylines by (order, id): each once, and only a document stored under its
-    own id."""
+def stored_storylines(base: Store) -> list[Storyline]:
+    """The valid stored storylines by (order, id): each once, and only a document stored under its own id. ``main`` is not
+    among them: it has no document."""
     found, _ = _read_storylines(base)
-    found.sort(key=lambda s: (s.order, s.id))
-    return [MAIN] + [s.id for s in found]
+    return sorted(found, key=lambda s: (s.order, s.id))
+
+
+def storyline_ids(base: Store) -> list[str]:
+    """``main`` first, then the valid stored storylines by (order, id)."""
+    return [MAIN] + [s.id for s in stored_storylines(base)]
 
 
 def unused_storyline_documents(base: Store) -> dict[str, str]:
     """Each storyline document that is not run, by the key it is stored under, with why in a few words."""
     return _read_storylines(base)[1]
+
+
+def new_storyline_id(name: str, taken: Iterable[str]) -> str:
+    """The id a new storyline gets from its name: its letters a to z and digits, in lower case, with an underscore for
+    whatever stands between them, at most 32 long (a name with none of them gives ``storyline``). Never ``main`` nor one of
+    `taken`: one in use gets ``_2``, ``_3``, and so on."""
+    base = re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_")[:_ID_MAX].rstrip("_") or "storyline"
+    used = {MAIN, *taken}
+    sid, n = base, 1
+    while sid in used:
+        n += 1
+        tail = f"_{n}"
+        sid = base[: _ID_MAX - len(tail)].rstrip("_") + tail
+    return sid
+
+
+def forget_storyline(base: Store, sid: str) -> None:
+    """Delete a storyline and every document of its own, together or not at all. The site's documents, another storyline's
+    and the activity log are left."""
+    base.forget_storyline(sid, _TAGGED, _KEYED)

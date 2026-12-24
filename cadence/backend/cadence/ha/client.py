@@ -36,6 +36,17 @@ def context_id(result: Any) -> str | None:
     return cid if isinstance(cid, str) and cid else None
 
 
+def _listen(listeners: list, cb: Any) -> Callable[[], None]:
+    """Add a listener to its list, and return the function that takes it off."""
+    listeners.append(cb)
+
+    def off() -> None:
+        with contextlib.suppress(ValueError):  # off already
+            listeners.remove(cb)
+
+    return off
+
+
 class HAClient:
     def __init__(self, ws_url: str, token: str, http_url: str = "") -> None:
         self.ws_url = ws_url
@@ -74,15 +85,18 @@ class HAClient:
             await self._session.close()
             self._session = None
 
-    def on_state(self, cb: StateListener) -> None:
-        self._listeners.append(cb)
+    # Each of these returns a function that takes the listener off again (calling it a second time does nothing). The
+    # listeners are called over a copy of their list, so one can go while they are being called.
+    def on_state(self, cb: StateListener) -> Callable[[], None]:
+        return _listen(self._listeners, cb)
 
-    def on_connection(self, cb: Callable[[bool], Any]) -> None:
-        self._conn_listeners.append(cb)
+    def on_connection(self, cb: Callable[[bool], Any]) -> Callable[[], None]:
+        return _listen(self._conn_listeners, cb)
 
-    def on_event(self, event_type: str, cb: EventListener) -> None:
-        """Listen for a custom Home Assistant event (subscribed on every (re)connect)."""
-        self._event_listeners.setdefault(event_type, []).append(cb)
+    def on_event(self, event_type: str, cb: EventListener) -> Callable[[], None]:
+        """Listen for a custom Home Assistant event. Its type is subscribed at each (re)connect: a type first asked for
+        while connected is heard from the next one."""
+        return _listen(self._event_listeners.setdefault(event_type, []), cb)
 
     async def _run(self) -> None:
         backoff = 1.0
@@ -98,7 +112,7 @@ class HAClient:
             self.connected.clear()
             if was_connected:
                 # Only announce the transition, not every failed retry.
-                for cb in self._conn_listeners:
+                for cb in list(self._conn_listeners):
                     with contextlib.suppress(Exception):
                         cb(False)
             for fut in self._pending.values():
@@ -132,11 +146,11 @@ class HAClient:
                 states = await self._send("get_states")
                 self.states = {s["entity_id"]: s for s in states}
                 await self._send("subscribe_events", event_type="state_changed")
-                for event_type in self._event_listeners:
+                for event_type in list(self._event_listeners):
                     await self._send("subscribe_events", event_type=event_type)
                 self.connected.set()
                 self.last_event_at = time.time()
-                for cb in self._conn_listeners:
+                for cb in list(self._conn_listeners):
                     with contextlib.suppress(Exception):
                         cb(True)
                 await reader
@@ -170,7 +184,7 @@ class HAClient:
     async def _handle_event(self, event: dict) -> None:
         etype = event.get("event_type")
         if etype != "state_changed":
-            for cb in self._event_listeners.get(etype or "", []):
+            for cb in list(self._event_listeners.get(etype or "", [])):
                 try:
                     res = cb(event)
                     if asyncio.iscoroutine(res):
@@ -189,7 +203,7 @@ class HAClient:
             self.states.pop(entity_id, None)
         else:
             self.states[entity_id] = new
-        for cb in self._listeners:
+        for cb in list(self._listeners):
             try:
                 res = cb(entity_id, old, new)
                 if asyncio.iscoroutine(res):

@@ -250,3 +250,67 @@ async def test_a_call_answers_its_context_and_a_command_is_sent_once(fake_server
             await client.command("config/entity_registry/list")
     finally:
         await client.stop()
+
+
+async def test_a_listener_can_be_taken_off_again_even_while_it_is_being_called():
+    """Each registration gives back a function that takes that listener off, and only it. One may go, its own doing or
+    another's, in the middle of a round of calls: none of the others is passed over for it."""
+    client = HAClient("ws://nowhere", "secret")
+    heard: list[str] = []
+    offs: dict = {}
+
+    def listener(name: str, *, goes: bool = False):
+        def hear(*_args) -> None:
+            heard.append(name)
+            if goes:
+                offs[name]()
+
+        return hear
+
+    async def change() -> None:
+        await client._handle_event({"event_type": "state_changed", "data": {"entity_id": "light.a", "new_state": {"state": "on"}}})
+
+    async def event() -> None:
+        await client._handle_event({"event_type": "cadence_command", "data": {}})
+
+    for on, fires in ((client.on_state, change), (lambda cb: client.on_event("cadence_command", cb), event)):
+        heard.clear()
+        for name, goes in (("a", False), ("b", True), ("c", False), ("d", False)):
+            offs[name] = on(listener(name, goes=goes))
+        await fires()
+        await fires()
+        assert heard == ["a", "b", "c", "d", "a", "c", "d"]
+        offs["b"]()  # off already: nothing
+        offs["c"]()
+        heard.clear()
+        await fires()
+        assert heard == ["a", "d"]
+
+
+async def test_a_connection_listener_can_go_while_the_loss_is_told(fake_server):
+    app, port, _ = fake_server
+    client = HAClient(f"ws://127.0.0.1:{port}/api/websocket", "secret")
+    heard: list[tuple[str, bool]] = []
+    offs: dict = {}
+
+    def goes(up: bool) -> None:
+        heard.append(("goes", up))
+        if not up:
+            offs["goes"]()
+
+    offs["goes"] = client.on_connection(goes)
+    client.on_connection(lambda up: heard.append(("stays", up)))
+    once = client.on_connection(lambda up: heard.append(("never", up)))
+    once()
+    client.start()
+    try:
+        await asyncio.wait_for(client.connected.wait(), 5)
+        await app["sockets"][0].close()
+        for _ in range(100):
+            if ("stays", False) in heard:
+                break
+            await asyncio.sleep(0.02)
+        assert heard == [("goes", True), ("stays", True), ("goes", False), ("stays", False)]
+        assert len(client._conn_listeners) == 1
+    finally:
+        await client.stop()

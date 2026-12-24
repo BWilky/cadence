@@ -15,6 +15,16 @@ from cadence.seed import load_seed
 from cadence.store import Store
 
 
+def _listen(listeners: list, cb):
+    listeners.append(cb)
+
+    def off() -> None:
+        if cb in listeners:
+            listeners.remove(cb)
+
+    return off
+
+
 class FakeHA:
     """Stands in for HAClient: a states dict plus a record of service calls."""
 
@@ -41,6 +51,7 @@ class FakeHA:
         self.rest_calls: list[tuple] = []  # REST calls: (method, path, json)
         self.rest_refused: int | None = None  # the HTTP status every REST call is refused with; None = answered
         self.scene_configs: dict[str, dict] = {}  # REST path -> the scene configuration posted there
+        self.entities: dict[str, tuple[str, dict]] = {}  # the entities `set_state` made, as last posted: (state, attributes)
         self._job_ids = 0
         # Every call gets a context of its own, as in Home Assistant: its id is in the answer, and on the states of the
         # lamps that obey it. call_contexts: (the call as in `calls`, or in `queries`, its context id), in order.
@@ -53,27 +64,34 @@ class FakeHA:
         self._listeners = []
         self._conn = []
 
+    # As the client: each returns the function that takes the listener off again, and they are called over a copy.
     def on_state(self, cb):
-        self._listeners.append(cb)
+        return _listen(self._listeners, cb)
 
     def on_connection(self, cb):
-        self._conn.append(cb)
+        return _listen(self._conn, cb)
 
     def on_event(self, event_type, cb):
         self._events = getattr(self, "_events", {})
-        self._events.setdefault(event_type, []).append(cb)
+        return _listen(self._events.setdefault(event_type, []), cb)
 
     async def set_state(self, entity_id, state, attributes=None):
         self.posted = getattr(self, "posted", [])
         self.posted.append((entity_id, state, attributes or {}))
+        self.entities[entity_id] = (state, attributes or {})
 
     async def rest(self, method, path, json=None):
         """Home Assistant's REST API, as far as its scene configuration: a configuration posted is kept, and a GET
         answers it (404 for one it was never given); a DELETE of one it was never given is answered as Home Assistant
-        does, 400 "Resource not found"."""
+        does, 400 "Resource not found". And the DELETE of a state (`/states/<entity>`): an entity posted with `set_state`
+        goes from `entities`; one it does not have is a 404."""
         self.rest_calls.append((method, path, json))
         if self.rest_refused is not None:
             raise HAError(f"{method} {path}: HTTP {self.rest_refused}", status=self.rest_refused)
+        if method == "DELETE" and path.startswith("/states/"):
+            if self.entities.pop(path.removeprefix("/states/"), None) is None:
+                raise HAError(f"{method} {path}: HTTP 404 Entity not found.", status=404)
+            return {"message": "Entity removed."}
         if method == "GET":
             if path not in self.scene_configs:
                 raise HAError(f"{method} {path}: HTTP 404 Resource not found", status=404)
@@ -210,7 +228,7 @@ class FakeHA:
 
     async def emit_event(self, event_type: str, data: dict) -> None:
         """Deliver a Home Assistant bus event to whoever subscribed with on_event."""
-        for cb in getattr(self, "_events", {}).get(event_type, []):
+        for cb in list(getattr(self, "_events", {}).get(event_type, [])):
             res = cb({"event_type": event_type, "data": data})
             if asyncio.iscoroutine(res):
                 await res
@@ -265,7 +283,7 @@ class FakeHA:
         service = "turn_off" if state == "off" else "turn_on"
         data = {"domain": "light", "service": service, "service_data": {"entity_id": eid}}
         event = {"event_type": "call_service", "data": data, "context": context}
-        for cb in getattr(self, "_events", {}).get("call_service", []):
+        for cb in list(getattr(self, "_events", {}).get("call_service", [])):
             res = cb(event)
             if asyncio.iscoroutine(res):
                 await res
@@ -276,7 +294,7 @@ class FakeHA:
         a fresh one, as for a change no call made (a wall control)."""
         old, new = self.set(eid, state, **attrs)
         new["context"] = context or self.context()
-        for cb in self._listeners:
+        for cb in list(self._listeners):
             res = cb(eid, old, new)
             if asyncio.iscoroutine(res):
                 await res
