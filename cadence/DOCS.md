@@ -681,7 +681,8 @@ as the rules then cannot tell either). Under it,
 that date (a past day shows no switch):
 
 - A switch is saved at once, for the whole site: every storyline sees it. A message says what was done
-  ("Group in: switched on by hand for Fri, Dec 25"), and so does Activity.
+  ("Group in: switched on by hand for Fri, Dec 25"), and Activity says it too ("Group in: switched on
+  by hand for Dec 25").
 - It overrides the whole condition, sensors included, for that date only. **From its own rules** takes
   the switch away again.
 - A switch can be made for any day ahead and up to seven days back. Switches for dates more than a week
@@ -1532,9 +1533,10 @@ They can be mixed: add a **Day of the week** to "Words in the event" for "a grou
 **Three answers.** For a given day a condition **holds**, **does not hold** or **cannot tell**. It
 cannot tell when something it needs is not known:
 
-- a calendar it reads has not answered: Home Assistant left it out of its answer, the calendar entity
-  is unavailable or unknown, the call failed, or the calendars have not been read in the last 15
-  minutes;
+- a calendar it reads has not answered: Home Assistant left it out of its answer, or the calendar is
+  unavailable or unknown in Home Assistant;
+- the calendars have not been read in the last 15 minutes (a call that fails changes nothing at first:
+  the read before it counts until it is 15 minutes old);
 - a sensor in it is unavailable or unknown;
 - for a day other than today, it reads a sensor at all: "it reads a sensor, so it can only be told on
   the day".
@@ -1843,6 +1845,9 @@ data:
   mode: "off"        # auto: on | off | schedule
 ```
 
+The `condition` command needs the event form, not the script: see *Switching a condition from Home
+Assistant* below.
+
 The event returns nothing to whoever fired it, so the outcome of the latest command is published
 as `last_command` on `sensor.cadence_status`: `command`, `ok`, a `message` fit to show a person
 ("Today switched to Occupied Day", or the reason it was refused), `at` and `user_id`.
@@ -1945,7 +1950,7 @@ pass `name`, `id` or `value` on.
 | Field | Values | Default | Meaning |
 | --- | --- | --- | --- |
 | `name` | text | | The condition's name, matched exactly (capitals included). Refused when no condition has it, or when two have it ("send the id of the one you mean"). |
-| `id` | id | | Instead of `name`: the condition's id, as the settings store it. Used when both are sent. |
+| `id` | id | | Instead of `name`: the condition's id. It is made from the name when the condition is first saved, in lower case with underscores ("Group in" becomes `group_in`, or `group_in_2` when that is taken), and never changes, even when the condition is renamed. The pages do not show it; `/api/settings` lists it. Used when both are sent. |
 | `value` | `on`, `off`, `auto` | required | `on` and `off` switch it for the date; `auto` puts it back to its own rules. Capitals do not matter, and `on` and `off` written without quotes (which YAML reads as true and false) are taken as on and off. |
 | `date` | `YYYY-MM-DD` | today | Any day ahead, or up to seven days back. Today is the building's today; sent without a date before Cadence knows where the building is, the command is refused ("send a date"). |
 
@@ -2038,7 +2043,7 @@ used in several places (a group in, a wedding), make a named condition once and 
 and music choices (see *Conditions*).
 
 Cadence reads the calendars for yesterday to four weeks ahead, again once a read is 15 minutes old. A
-calendar Home Assistant did not answer for, or whose entity is unavailable or unknown, is not taken
+calendar Home Assistant did not answer for, or that is unavailable or unknown there, is not taken
 as an empty day: a calendar condition that reads it cannot tell, and while one does, Cadence asks for
 the calendars again once a minute. When the call itself fails, a storyline that uses a calendar
 condition says "The calendars could not be read: …" in Activity once, and "The calendars are being

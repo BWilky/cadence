@@ -21,7 +21,7 @@
   the conditions first, then the other kinds. On a look, **+ Condition** offers each condition with
   **holds** and **does not hold**. A condition still used cannot be removed: the save is refused and
   names every user, with its storyline when it is not the main one (`condition "Group in" is used by
-  rule(s): Camp days; look(s): Breakfast: Dark`). Nor can a calendar a condition reads be taken off the
+  rule(s): Camp days; look(s): Breakfast: Dark`). Nor can a calendar a condition names be taken off the
   calendars list (`calendar "calendar.north_hall" is read by condition(s): Group in`).
 - **Three answers: holds, does not hold, cannot tell.** A condition cannot tell when a calendar it reads
   was not answered for by Home Assistant, is unavailable or unknown, or has not been read in the last 15
@@ -96,11 +96,19 @@
     storyline with a calendar condition says `The calendars could not be read: <reason>` once, and `The
     calendars are being read again` when they are; a storyline with none says the old line each time, as
     before.
-- **A site with a calendar and no rule** sends, posts and says the same as before. The one difference:
-  after an outage during which the Planner was opened, the first calendar read comes on the first tick
-  back, where it could wait up to 15 minutes before.
-- **A site with neither a rule nor a condition** behaves exactly as 0.25.0: the same is sent to Home
-  Assistant, posted, saved and said, byte for byte.
+- **A music choice that reads a calendar, on any site.** A music choice on a calendar event (as 0.25.0
+  allowed) now follows the three answers too. When a calendar it reads has not answered, the choice
+  cannot tell and is passed over, so the chapter's own music plays; before, the day read as having no
+  event, so a choice such as "not on the calendar" was chosen. While that calendar stays unanswered,
+  Cadence asks for the calendars again once a minute. Once such a choice has been judged, a calendar
+  call that keeps failing is warned about once per outage (`The calendars could not be read: <reason>`,
+  then `The calendars are being read again`), not on every tick. This holds until the add-on restarts,
+  even if the choice is removed.
+- **A site with a calendar, no rule and no music choice that reads a calendar** sends, posts and says the
+  same as before. The one difference: after an outage during which the Planner was opened, the first
+  calendar read comes on the first tick back, where it could wait up to 15 minutes before.
+- **A site with neither a rule nor a condition, and no music choice that reads a calendar,** behaves
+  exactly as 0.25.0: the same is sent to Home Assistant, posted, saved and said, byte for byte.
 - **A page left open from before the update** keeps what this version stores when it saves: a Settings
   save that does not mention the conditions keeps the list, and a chapter, template or day saved from
   such a page keeps each look's conditions.
