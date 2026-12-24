@@ -598,6 +598,18 @@ export interface DayView {
   carry_over?: CarryOver | null;
   away?: boolean; // inside an away period: the Away template runs whenever the building is empty
   beneath?: Beneath | null; // the default the day's template (or the day itself, with its own chapters) picks
+  conditions?: DayCondition[]; // each of the site's named conditions as judged for the day, in the site's order (0.26.0)
+  open_until?: string | null; // "HH:MM": the "decide by" time while the day's decision may still change; else null (0.26.0)
+}
+
+/** One of the site's named conditions as judged for a day in the Planner: with the calendars as last read for that day,
+ * the switches for the date, and the sensors only for today. */
+export interface DayCondition {
+  id: string;
+  name: string;
+  answer: "holds" | "does not hold" | "cannot tell";
+  why: string;
+  by_hand: boolean | null; // switched on (true) or off (false) by hand for the date; null: from its own rules
 }
 
 /** The default beneath a day: the shared chapter that runs whenever the day's template runs and no chapter does. `id` is

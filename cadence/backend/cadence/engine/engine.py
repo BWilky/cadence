@@ -36,6 +36,7 @@ from ..models import (
     Chapter,
     ChapterDef,
     ChapterStart,
+    DayCondition,
     DayPlan,
     DayView,
     EngineStatus,
@@ -114,6 +115,9 @@ MAX_MUSIC_ERROR = 200  # characters of a refused music action's error kept for t
 DAYS_AHEAD = 28  # the coming days on sensor.cadence_days, from tomorrow
 RETRY_UNREAD_S = 60  # a calendar not read, that a condition reads, is asked for again at most this often (per engine)
 DAYS_EVERY = timedelta(minutes=1)  # how often the coming days are worked out again when nothing has asked for it sooner
+# Why a named condition that reads a sensor cannot be told on a day other than today (the Planner's days).
+ON_THE_DAY = "it reads a sensor, so it can only be told on the day"
+ANSWERS = {True: "holds", False: "does not hold", None: "cannot tell"}  # a judging's answer, in the Planner's words
 MIRROR_WAIT_S = 5.0  # how long a lamp route waits for Home Assistant's scenes to be written before it answers
 
 
@@ -2097,6 +2101,54 @@ class Engine:
                 out.extend(named[c.condition_id].conditions)
         return out
 
+    def _judge_named(self, day: date, s: Settings, *, live: bool) -> list[tuple[NamedCondition, bool | None, str, bool | None]]:
+        """Each of the site's named conditions judged for `day` with what is known now, in the site's order: (condition,
+        answer, why, switched by hand for the date or None). The calendars as this storyline last read them for the day
+        (no call, and no wish left to ask again: what is reported asks for nothing), the switches for the date, and the
+        sensors only when `live` (today). Not live, one that reads a sensor cannot be told: the why says it is told on the
+        day, or names a calendar it reads that could not be read, which is what can be put right. A site with no named
+        condition reads nothing."""
+        named = self._named_conditions(s)
+        if not named:
+            return []
+        asked = self._calendar_asked
+        events = self._calendar_answers(day, s, [c for n in s.named_conditions for c in n.conditions])
+        self._calendar_asked = asked
+        hand = self._switched_by_hand(day, named)
+        sensor = (lambda ref: self._sensor_state(ref, s)) if live else None
+        numeric = self.ha.numeric if live else None
+        out: list[tuple[NamedCondition, bool | None, str, bool | None]] = []
+        for n in s.named_conditions:
+            ref = RuleCondition(kind="named", condition_id=n.id)
+            ok, why = eval_condition(ref, day, events, sensor, numeric, named, hand)
+            if ok is None and not live and n.id not in hand:
+                calendars = (eval_condition(c, day, events, None, None) for c in n.conditions if c.kind == "calendar")
+                unread = next((w for o, w in calendars if o is None), None)
+                if unread is not None:
+                    why = unread
+                elif reads_sensor(ref, named) and not any(c.kind == "named" for c in n.conditions):
+                    why = ON_THE_DAY
+            out.append((n, ok, why, hand.get(n.id)))
+        return out
+
+    def _open_until(self, day: date, today: date, s: Settings, plan: DayPlan | None, dec: dict) -> str | None:
+        """The storyline's "decide by" time while the day's decision may still change (rule 11): today's decision as stored,
+        or the one predicted for a day ahead, was made from calendars and dates alone, and "decide by" has not passed. None
+        for a day planned by hand, a decision that read a sensor, a day with no decision, a past day, a site with no rule."""
+        if not s.rules or dec["kind"] != "rule" or day < today:
+            return None
+        if dec.get("decided"):
+            ahead = bool(plan and plan.decision and plan.decision.ahead)
+        else:
+            ahead = self._ahead(s, dec["rule_id"])
+        if not ahead or (day == today and not self._scan_open(s)):
+            return None
+        return s.rule_scan_until
+
+    def rule_reads_sensor(self, rule: TemplateRule) -> bool:
+        """Whether the rule reads a sensor, directly or through a named condition it uses: the rule preview's `live`."""
+        return reads_sensor(rule, self._named_conditions(self.settings()))
+
     def _match_rules(self, day: date, s: Settings, *, live: bool) -> tuple[list[RuleMatch], list[RuleMatch]]:
         """(matches, pending): enabled rules whose conditions hold on `day`, in priority order, and rules none of whose
         conditions is false but one cannot be told: when not judging live, one that reads sensors, so can only be settled
@@ -2491,8 +2543,9 @@ class Engine:
 
     async def preview_rule(self, rule: TemplateRule, start: date, end: date) -> list[dict]:
         """Days in [start, end] the rule would take on its calendar and date conditions alone (live sensor
-        conditions are reported as 'day-of', and so is a day whose calendar could not be read). Other rules are ignored:
-        this previews the rule by itself."""
+        conditions are reported as 'day-of', those read through a named condition too, and so is a day whose calendar
+        could not be read; a named condition switched by hand for the date is judged). Other rules are ignored: this
+        previews the rule by itself."""
         s = self.settings()
         named = self._named_conditions(s)
         conds = self._with_named(rule.conditions, named)
@@ -4414,7 +4467,8 @@ class Engine:
         """The DAYS_AHEAD days after `day` for sensor.cadence_days, in date order: the template each runs as the planner
         predicts it now, how that was decided (`_decide`'s kind), whether a rule judged only on the day may still take
         it, and whether it is inside an away period Away will run on. Inside one the day still names its own template,
-        what someone walking in gets (unlike `_tomorrow`, which names the Away template)."""
+        what someone walking in gets (unlike `_tomorrow`, which names the Away template). A day on which named conditions
+        hold also names them (`holds`)."""
         templates = self.templates()
         periods = self.away_periods() if self._away_setup(s)[0] else []  # only days Away will really run on
         out = []
@@ -4423,16 +4477,21 @@ class Engine:
             iso = d.isoformat()
             dec = self._decide(d, s, self.plan(d))
             t = templates.get(dec["template_id"]) if dec["template_id"] else None
-            out.append(
-                {
-                    "date": iso,
-                    "template": t.name if t else None,
-                    "template_id": t.id if t else None,
-                    "kind": dec["kind"],
-                    "pending": bool(dec.get("pending")),
-                    "away": any(p.start <= iso <= p.end for p in periods),
-                }
-            )
+            entry = {
+                "date": iso,
+                "template": t.name if t else None,
+                "template_id": t.id if t else None,
+                "kind": dec["kind"],
+                "pending": bool(dec.get("pending")),
+                "away": any(p.start <= iso <= p.end for p in periods),
+            }
+            # Only when some named condition holds on the day (switched on counts; one that cannot be told does not): their
+            # names, in the site's order. A site with none posts what it always did. Nothing is judged on a tick before
+            # Home Assistant has said where the building is (its first answer works the days out again).
+            holds = [n.name for n, ok, _, _ in self._judge_named(d, s, live=False) if ok is True] if self._place is not None else []
+            if holds:
+                entry["holds"] = holds
+            out.append(entry)
         return out
 
     def days_stale(self) -> None:
@@ -6566,6 +6625,10 @@ class Engine:
                 carry = None  # its default runs all day: nothing is carried into it
             occ, why = self._occupancy(d, s, plan)
             dec = self._decide(d, s, plan)
+            conditions = [
+                DayCondition(id=n.id, name=n.name, answer=ANSWERS[ok], why=w, by_hand=hand)  # type: ignore[arg-type]
+                for n, ok, w, hand in self._judge_named(d, s, live=d == today)
+            ]
             out.append(
                 DayView(
                     date=d.isoformat(),
@@ -6592,6 +6655,8 @@ class Engine:
                     carry_over=carry,
                     away=any(p.start <= d.isoformat() <= p.end for p in periods),
                     beneath=beneath,
+                    conditions=conditions,
+                    open_until=self._open_until(d, today, s, plan, dec),
                 )
             )
             d = add_days(d, 1)

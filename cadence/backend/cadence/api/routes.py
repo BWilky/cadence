@@ -899,7 +899,8 @@ def build_router(host: Engine | Site) -> APIRouter:
             raise HTTPException(400, "end before start")
         if (e - s) > timedelta(days=366):
             raise HTTPException(400, "range too large (max 366 days)")
-        return {"matches": await engine.preview_rule(body.rule, s, e), "live": body.rule.live}
+        # `live`: the rule reads a sensor, directly or through a named condition, so its days are told on the day itself.
+        return {"matches": await engine.preview_rule(body.rule, s, e), "live": engine.rule_reads_sensor(body.rule)}
 
     # ---------------------------------------------------------------- day plans
     @r.get("/plans/{day}")

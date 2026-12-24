@@ -873,6 +873,17 @@ class CarryOver(BaseModel):
         return out
 
 
+class DayCondition(BaseModel):
+    """One of the site's named conditions as judged for a day in the Planner (`DayView.conditions`), with what is known
+    now: the calendars as last read for that day, the switches for the date, and the sensors only for today."""
+
+    id: str
+    name: str
+    answer: Literal["holds", "does not hold", "cannot tell"]
+    why: str = ""  # the judging's own reason ("calendar: Group visit", "switched on by hand", a calendar that could not be read)
+    by_hand: bool | None = None  # switched on (True) or off (False) by hand for the date; None: from its own rules
+
+
 class DayView(BaseModel):
     date: str
     template_id: str | None
@@ -900,6 +911,11 @@ class DayView(BaseModel):
     # The default the day's template (or the day itself, with its own chapters) picks, when it can be read: {id (the shared
     # chapter's), name, color}. It runs whenever the day's template runs and no chapter does.
     beneath: dict | None = None
+    # Each of the site's named conditions, in the site's order, as judged for the day (none on a site that has none).
+    conditions: list[DayCondition] = Field(default_factory=list)
+    # The storyline's "decide by" time ("HH:MM") while the day's decision (today's as stored, or the one predicted for a day
+    # ahead) was made from calendars and dates alone and may still change; else None.
+    open_until: str | None = None
 
 
 class ManualHold(BaseModel):

@@ -2223,6 +2223,44 @@ Most entries are one of a few mistakes. Check a new feature against each.
 - **Guarded by:** `tests/test_named_looks.py::test_a_site_whose_looks_use_no_named_condition_chooses_as_before`,
   `::test_two_storylines_share_the_site_s_named_conditions`.
 
+## What is reported of named conditions
+
+### A condition with a sensor, on a day ahead
+- **Scenario:** "Guests in" reads a sensor; the Planner shows tomorrow; or the condition also reads a calendar that could
+  not be read.
+- **Rule now:** sensors are read only for today. On any other day the condition cannot be told, and the day says why: `it
+  reads a sensor, so it can only be told on the day` (`ON_THE_DAY`); when a calendar it reads could not be read either, that
+  calendar's reason instead, since it can be put right. A calendar or date in it that does not hold still makes it "does not
+  hold". Switched by hand for that date, it is what the switch says.
+- **Guarded by:** `tests/test_conditions_reported.py::test_each_day_says_which_conditions_hold_which_do_not_and_which_cannot_be_told`,
+  `::test_a_condition_with_a_calendar_not_read_and_a_sensor_says_the_calendar_ahead`.
+
+### The Planner and the days entity ask for no calendar
+- **Scenario:** the Planner is opened while a calendar that only a named condition reads (no rule, no look) is not
+  answered.
+- **Catch:** judging the conditions through the engine's calendar helper would have left the "ask again" wish set, and the
+  tick would have called once a minute for a calendar nothing that runs the building reads.
+- **Rule now:** a day's conditions are judged from the calendars as this storyline last read them (the Planner's own read
+  made just before, and the cache on the tick); the wish is left as it was. No call is added, for any site.
+- **Guarded by:** `tests/test_conditions_reported.py::test_conditions_are_judged_from_the_calendars_as_read_with_no_call_added`.
+
+### Many conditions with long names on the days entity
+- **Rule now:** `holds` is posted on a day only when a named condition holds there (switched on counts, "cannot tell" does
+  not), and is the first thing trimmed: day by day from the far end, before any day is cut. A site with no named condition
+  posts exactly what it posted before.
+- **Guarded by:** `tests/test_publish.py::test_a_long_list_of_names_goes_before_any_day_and_keeps_the_days_entity_under_the_limit`,
+  `::test_once_the_names_are_gone_the_days_are_cut_as_before`,
+  `tests/test_conditions_reported_as_before.py::test_a_site_with_no_named_condition_posts_and_answers_as_before`.
+
+### Until when a day's decision may change
+- **Rule now:** a day says its storyline's "decide by" time (`open_until`) only while its decision, today's as stored or the
+  one predicted for a day ahead, was made from calendars and dates alone, and "decide by" has not passed. A decision stored
+  by 0.25.0 is settled (read from the decision, not worked out again from the rules); a day planned by hand, a decision that
+  read a sensor, a day no rule takes, a past day and a site with no rule say nothing.
+- **Guarded by:** `tests/test_conditions_reported.py::test_open_until_while_a_decision_on_calendars_and_dates_may_still_change`,
+  `::test_no_open_until_for_a_decision_that_read_a_sensor`, `::test_no_open_until_for_a_decision_stored_before_this_release`,
+  `::test_no_open_until_for_a_day_planned_by_hand`, `::test_no_open_until_and_no_conditions_on_a_site_with_no_rule`.
+
 ## Known and accepted
 
 - A parentless, userless call on a light Cadence is fading, from something that is neither an automation nor a

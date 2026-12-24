@@ -749,3 +749,59 @@ def _untrimmed(st) -> dict:
         return publish.build_entities(st, version="0", auto_mode="windows", auto_windows=[], auto_source="always")[STATUS_ENTITY][1]
     finally:
         publish._TRIMS = saved
+
+
+# ----------------------------------------------------------------------------- the days entity's `holds` (0.26.0)
+
+
+def _coming(n: int = 28, holds: list[str] | None = None) -> list[dict]:
+    days = []
+    for i in range(n):
+        d = {"date": f"2026-10-{i + 1:02d}", "template": "Standard day", "template_id": "standard_day", "kind": "default"}
+        d |= {"pending": False, "away": False}
+        if holds is not None:
+            d["holds"] = list(holds)
+        days.append(d)
+    return days
+
+
+def test_the_days_entity_posts_holds_as_given_when_it_fits():
+    from cadence.engine.publish import DAYS_ENTITY, build_days
+
+    days = _coming(3)
+    days[1]["holds"] = ["Group in", "Wedding"]
+    state, attrs = build_days(days)[DAYS_ENTITY]
+    assert attrs["days"] == days and attrs["dropped"] == 0 and state == "0"
+    assert list(attrs["days"][1]) == ["date", "template", "template_id", "kind", "pending", "away", "holds"]
+
+
+def test_a_long_list_of_names_goes_before_any_day_and_keeps_the_days_entity_under_the_limit():
+    """Twenty-eight days, each naming many long conditions: the names go first, from the far end, until the entity is
+    under the limit; every day stays, with every key it had before 0.26.0. The days given are not changed."""
+    from cadence.engine.publish import DAYS_ENTITY, MAX_ATTR_BYTES, _size, build_days
+
+    names = [f"A condition with a rather long name, number {i}" for i in range(12)]
+    days = _coming(28, names)
+    assert _size({"days": days}) > MAX_ATTR_BYTES  # over the limit with the names
+    _, attrs = build_days(days)[DAYS_ENTITY]
+    assert _size(attrs) <= MAX_ATTR_BYTES and attrs["dropped"] == 0 and len(attrs["days"]) == 28
+    kept = [("holds" in d) for d in attrs["days"]]
+    assert kept[0] and not kept[-1] and kept == sorted(kept, reverse=True)  # the near days keep theirs
+    assert all(d["holds"] == names for d in attrs["days"] if "holds" in d)
+    assert [{k: v for k, v in d.items() if k != "holds"} for d in attrs["days"]] == _coming(28)
+    assert all(d["holds"] == names for d in days)  # (the engine's list is left alone)
+
+
+def test_once_the_names_are_gone_the_days_are_cut_as_before():
+    """Days too big even without the names: the names go, then days from the far end, exactly as without them."""
+    from cadence.engine.publish import DAYS_ENTITY, build_days
+
+    def heavy(holds):
+        days = _coming(28, holds)
+        for d in days:
+            d["template"] = "x" * 600
+        return days
+
+    _, with_names = build_days(heavy(["Group in"]))[DAYS_ENTITY]
+    _, without = build_days(heavy(None))[DAYS_ENTITY]
+    assert with_names == without and without["dropped"] > 0

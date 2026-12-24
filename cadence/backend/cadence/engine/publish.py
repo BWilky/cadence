@@ -207,10 +207,15 @@ def days_entity_id(storyline: str) -> str:
 
 def build_days(days: list[dict], *, storyline: str = MAIN, storyline_name: str | None = None) -> dict[str, tuple[str, dict]]:
     """{entity_id: (state, attributes)} for the coming days (Engine._coming_days). The state is how many of the days
-    published have a template chosen by hand. Days that would take the attributes past MAX_ATTR_BYTES are cut from the
-    far end, and `dropped` says how many."""
+    published have a template chosen by hand. While the attributes are past MAX_ATTR_BYTES, the names of the conditions
+    that hold (`holds`, 0.26.0) go first, a day at a time from the far end; then days are cut from the far end, and
+    `dropped` says how many."""
     suffix = "" if storyline == MAIN else f" ({storyline_name or storyline})"
     attrs: dict[str, Any] = {"friendly_name": f"Cadence days{suffix}", "icon": "mdi:calendar-range", "days": list(days), "dropped": 0}
+    named = [i for i, d in enumerate(attrs["days"]) if "holds" in d]
+    while named and _size(attrs) > MAX_ATTR_BYTES:
+        i = named.pop()
+        attrs["days"][i] = {k: v for k, v in attrs["days"][i].items() if k != "holds"}  # (a copy: the engine's list is its own)
     while attrs["days"] and _size(attrs) > MAX_ATTR_BYTES:
         attrs["days"].pop()
         attrs["dropped"] += 1
