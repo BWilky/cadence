@@ -5,18 +5,18 @@ import time
 
 import pytest
 
-from cadence.engine import lamp_runner
 from cadence.engine.lamp_runner import LampRunner
 from cadence.engine.lamps import LampTarget
 from cadence.models import LampColour, LampGroup
+
+from .conftest import quick_lamp_checks
 
 T = {"light.a": LampTarget(40, LampColour(kelvin=2700)), "light.b": LampTarget(40, LampColour(kelvin=2700)), "light.c": LampTarget(0, None)}
 
 
 @pytest.fixture(autouse=True)
 def _quick_checks(monkeypatch):
-    monkeypatch.setattr(lamp_runner, "CHECK_AT", (0.05, 0.10, 0.15))
-    monkeypatch.setattr(lamp_runner, "FINAL_LOOK_S", 0.05)
+    quick_lamp_checks(monkeypatch)
 
 
 def _runner(fake_ha, dry: bool = False) -> LampRunner:

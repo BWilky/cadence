@@ -9,14 +9,13 @@ from datetime import datetime, timedelta
 
 import pytest
 
-from cadence.engine import lamp_runner
 from cadence.engine.engine import KIND_RUNTIME, KIND_TEMPLATE
 from cadence.engine.site import Site
 from cadence.migrate import migrate_hold_length
 from cadence.models import ChapterDef, ChapterMusic, ManualHold, MusicAction, Settings, Storyline, Variant
 from cadence.storylines import scoped
 
-from .conftest import make_engine
+from .conftest import make_engine, quick_lamp_checks
 from .test_engine import TZ, _configure, _freeze
 from .test_lamps_engine import CT
 from .test_lamps_presence import START
@@ -169,8 +168,7 @@ async def test_nothing_fades_back_into_a_building_fading_off(engine, fake_ha):
 async def test_a_lamp_switched_on_in_an_empty_building_gets_no_fade_back(engine, fake_ha, monkeypatch):
     """The building is empty and dark, the look only noted; a lamp switched on at its own switch starts a hold by hand
     (timed, on this chapter). Nobody is ever seen: when the minutes are up the hold ends and nothing is sent."""
-    monkeypatch.setattr(lamp_runner, "CHECK_AT", (0.05, 0.10, 0.15))
-    monkeypatch.setattr(lamp_runner, "FINAL_LOOK_S", 0.05)
+    quick_lamp_checks(monkeypatch)
     _lamps_setup(engine, fake_ha, [START])
     _hold_for(engine, 30)
     try:

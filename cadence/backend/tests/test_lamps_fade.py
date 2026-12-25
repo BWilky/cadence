@@ -16,6 +16,7 @@ from cadence.engine.lamps import LampTarget, read_level
 from cadence.models import LampColour
 from cadence.seed import load_seed
 
+from .conftest import quick_lamp_checks
 from .test_engine import _freeze
 from .test_lamps_burst import _runner
 from .test_lamps_engine import CT, NINE, _lamps
@@ -25,8 +26,7 @@ WARM = LampColour(kelvin=2700)
 
 @pytest.fixture(autouse=True)
 def _quick_checks(monkeypatch):
-    monkeypatch.setattr(lamp_runner, "CHECK_AT", (0.05, 0.10, 0.15))
-    monkeypatch.setattr(lamp_runner, "FINAL_LOOK_S", 0.05)
+    quick_lamp_checks(monkeypatch)
 
 
 def _fading(fake_ha, now: list[float]) -> LampRunner:

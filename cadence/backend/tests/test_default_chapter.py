@@ -13,7 +13,7 @@ from datetime import timedelta
 import pytest
 
 from cadence.chapters import KIND_CHAPTER
-from cadence.engine import hands, lamp_runner
+from cadence.engine import hands
 from cadence.engine.engine import KIND_PLAN, KIND_SCENE, KIND_TEMPLATE, Engine
 from cadence.engine.lamp_runner import LampRunner
 from cadence.engine.lamps import LampTarget
@@ -36,7 +36,7 @@ from cadence.models import (
 )
 
 from . import test_chapter_ends as ends
-from .conftest import make_engine
+from .conftest import make_engine, quick_lamp_checks
 from .test_away import AWAY_DAY, AWAY_NIGHT
 from .test_away import _setup as _away_setup
 from .test_chapter_ends import CLOUDY, EVENING, SUNNY, D, _ch, _chapter, _journal, _logged, _tick, at, clock
@@ -822,8 +822,7 @@ async def test_a_default_first_found_after_a_day_that_started_nothing_is_dated_t
 @pytest.fixture
 def quick_checks(monkeypatch):
     """The lamp runner's checks a twentieth of a second apart, as the lamp tests have them, so a settle is quick."""
-    monkeypatch.setattr(lamp_runner, "CHECK_AT", (0.05, 0.10, 0.15))
-    monkeypatch.setattr(lamp_runner, "FINAL_LOOK_S", 0.05)
+    quick_lamp_checks(monkeypatch)
 
 
 def _grounds(engine, fake_ha) -> None:

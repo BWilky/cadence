@@ -17,6 +17,7 @@ from cadence.engine.engine import KIND_SCENE, KIND_TEMPLATE
 from cadence.engine.lamps import LampTarget
 from cadence.models import CadenceScene, LampColour, LampGroup, LampLevel, LampScene
 
+from .conftest import quick_lamp_checks
 from .test_engine import _freeze
 from .test_hand_changes import EVENING_LED, HALL, NAMES, NINE, PORCH, SUNNY_LED, _look_up, _said, _settle, _switch, _until
 from .test_hands import Clock, _hear, call, ctx
@@ -42,8 +43,7 @@ def quick(monkeypatch):
     monkeypatch.setattr(hands, "BLIND_S", 0)
     monkeypatch.setattr(engine_module, "STILL_S", STILL)
     monkeypatch.setattr(engine_module, "STILL_MAX_S", 3.0)
-    monkeypatch.setattr(lamp_runner, "CHECK_AT", (0.05, 0.10, 0.15))
-    monkeypatch.setattr(lamp_runner, "FINAL_LOOK_S", 0.05)
+    quick_lamp_checks(monkeypatch)
 
 
 @pytest.fixture(autouse=True)

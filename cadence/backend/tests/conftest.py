@@ -337,11 +337,34 @@ def _the_night_only_with_a_mark(monkeypatch):
         pytest.fail(f"the night's step was entered with no start marked after midnight in the store (days {unmarked})")
 
 
+class _LetsTheLoopCatchUp:
+    """`asyncio` as the lamp runner has it in `quick_lamp_checks`: after a wait everything that is ready to run gets its turns."""
+
+    TURNS = 50  # more than a call to the fake, its lamps' changes and what hears of them take
+
+    def __getattr__(self, name: str):
+        return getattr(asyncio, name)
+
+    async def sleep(self, delay: float) -> None:
+        await asyncio.sleep(delay)
+        for _ in range(self.TURNS):
+            await asyncio.sleep(0)
+
+
+def quick_lamp_checks(monkeypatch, at: tuple[float, ...] = (0.05, 0.10, 0.15), final: float = 0.05) -> None:
+    """The check that follows a lamp burst looks after hundredths of a second, not after seconds; and, whatever the machine's
+    speed, only once what was sent before has been answered. The times alone are not enough: every write to the store is done
+    in the loop, so on a slow disk two or three looks were due together, and a lamp was sent to again before it had been
+    asked the first time. (In the add-on the looks are seconds apart.)"""
+    monkeypatch.setattr(lamp_runner, "CHECK_AT", at)
+    monkeypatch.setattr(lamp_runner, "FINAL_LOOK_S", final)
+    monkeypatch.setattr(lamp_runner, "asyncio", _LetsTheLoopCatchUp())
+
+
 @pytest.fixture
 def slow_checks(monkeypatch):
     """Wider gaps, for a test that must act between two moments of a check whatever the machine's speed."""
-    monkeypatch.setattr(lamp_runner, "CHECK_AT", (0.2, 0.4, 0.6))
-    monkeypatch.setattr(lamp_runner, "FINAL_LOOK_S", 0.2)
+    quick_lamp_checks(monkeypatch, (0.2, 0.4, 0.6), 0.2)
 
 
 @pytest.fixture

@@ -5,20 +5,19 @@ from dataclasses import asdict
 
 import pytest
 
-from cadence.engine import lamp_runner
 from cadence.engine.engine import KIND_TEMPLATE
 from cadence.engine.lamp_runner import LampRunner
 from cadence.engine.lamps import SWITCH_CAPS, LampTarget, caps_for, command
 from cadence.models import LampColour, LampGroup, LampLevel, LampScene
 
+from .conftest import quick_lamp_checks
 from .test_engine import _configure, _freeze
 from .test_lamps_engine import NINE, _give
 
 
 @pytest.fixture(autouse=True)
 def _quick_checks(monkeypatch):
-    monkeypatch.setattr(lamp_runner, "CHECK_AT", (0.05, 0.10, 0.15))
-    monkeypatch.setattr(lamp_runner, "FINAL_LOOK_S", 0.05)
+    quick_lamp_checks(monkeypatch)
 
 
 def _runner(fake_ha, dry: bool = False) -> LampRunner:

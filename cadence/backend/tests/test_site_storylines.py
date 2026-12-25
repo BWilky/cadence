@@ -32,7 +32,7 @@ from cadence.seed import load_seed
 from cadence.store import Store
 from cadence.storylines import forget_storyline, new_storyline_id, scoped
 
-from .conftest import FakeHA
+from .conftest import FakeHA, quick_lamp_checks
 from .test_engine import _configure, _freeze
 
 ZONE = "Etc/GMT+7"  # a fixed clock: no time here depends on the machine's time-zone data
@@ -44,8 +44,7 @@ X_NIGHT = ("scene", "turn_on", {"entity_id": "scene.x_night"}, None)
 
 @pytest.fixture(autouse=True)
 def _quick(monkeypatch):
-    monkeypatch.setattr(lamp_runner, "CHECK_AT", (0.05, 0.10, 0.15))
-    monkeypatch.setattr(lamp_runner, "FINAL_LOOK_S", 0.05)
+    quick_lamp_checks(monkeypatch)
     monkeypatch.setattr(hands, "SETTLE_S", 0.05)
     monkeypatch.setattr(hands, "BLIND_S", 0)
 

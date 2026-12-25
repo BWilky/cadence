@@ -14,6 +14,7 @@ from cadence.engine.engine import KIND_LAMP_GROUP, KIND_RUNTIME, KIND_SCENE, KIN
 from cadence.engine.lamps import LampTarget
 from cadence.models import CadenceScene, LampColour, LampGroup, LampLevel, LampScene
 
+from .conftest import quick_lamp_checks
 from .test_engine import TZ, _configure, _freeze
 from .test_presence import _setup as presence_setup
 
@@ -23,8 +24,7 @@ CT = {"color_mode": "color_temp", "color_temp_kelvin": 2700}  # a tunable white 
 
 @pytest.fixture(autouse=True)
 def _quick_checks(monkeypatch):
-    monkeypatch.setattr(lamp_runner, "CHECK_AT", (0.05, 0.10, 0.15))
-    monkeypatch.setattr(lamp_runner, "FINAL_LOOK_S", 0.05)
+    quick_lamp_checks(monkeypatch)
 
 
 def _lamps(engine, fake_ha, fade: float = 0):

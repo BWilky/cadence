@@ -14,12 +14,12 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from cadence.api.routes import build_router
-from cadence.engine import hands, lamp_runner
+from cadence.engine import hands
 from cadence.engine.engine import KIND_SCENE
 from cadence.models import CadenceScene, SceneLink
 
 from . import test_chapter_ends as ends
-from .conftest import make_engine
+from .conftest import make_engine, quick_lamp_checks
 from .test_after_midnight import LATE_FADE, _night
 from .test_chapter_ends import CLOUDY, D, _ch, _journal, _tick, at, clock
 from .test_default_chapter import _evening_then_night, _grounds, _lamps
@@ -175,8 +175,7 @@ async def test_resume_sends_nothing_into_a_building_fading_off(engine, fake_ha):
 async def test_resume_sends_nothing_after_a_lamp_switched_on_in_an_empty_building(engine, fake_ha, monkeypatch):
     """The building is empty and dark, the look only noted; a lamp switched on at its own switch brings it into use under a
     hold. Resume: the look was never on, so there is nothing to go back to (as for a timed hold)."""
-    monkeypatch.setattr(lamp_runner, "CHECK_AT", (0.05, 0.10, 0.15))
-    monkeypatch.setattr(lamp_runner, "FINAL_LOOK_S", 0.05)
+    quick_lamp_checks(monkeypatch)
     _lamps_setup(engine, fake_ha, [START])
     try:
         await engine.tick()

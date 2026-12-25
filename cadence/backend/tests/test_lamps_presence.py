@@ -11,6 +11,7 @@ from cadence.engine import lamp_runner
 from cadence.engine.engine import KIND_PLAN, KIND_TEMPLATE, Engine
 from cadence.models import LampColour, LampGroup, LampLevel, LampScene
 
+from .conftest import quick_lamp_checks
 from .test_engine import _freeze
 from .test_lamps_engine import CT, _give
 from .test_presence import NINE, OFF, OFF_LED, SENSOR
@@ -22,8 +23,7 @@ FADE_S = 600  # "fade off over" 10 minutes
 
 @pytest.fixture(autouse=True)
 def _quick_checks(monkeypatch):
-    monkeypatch.setattr(lamp_runner, "CHECK_AT", (0.05, 0.10, 0.15))
-    monkeypatch.setattr(lamp_runner, "FINAL_LOOK_S", 0.05)
+    quick_lamp_checks(monkeypatch)
 
 
 @pytest.fixture

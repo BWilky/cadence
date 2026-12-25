@@ -12,11 +12,11 @@ import pytest
 
 from cadence.chapters import PLACE_FIELDS, SHARED_FIELDS
 from cadence.engine import engine as engine_module
-from cadence.engine import hands, lamp_runner
+from cadence.engine import hands
 from cadence.engine.engine import KIND_RUNTIME, KIND_TEMPLATE
 from cadence.models import Chapter, ChapterDef, LampColour, LampGroup, LampLevel, LampScene, Variant, leaves_on
 
-from .conftest import make_engine
+from .conftest import make_engine, quick_lamp_checks
 from .test_chapter_ends import _ch, clock
 from .test_default_chapter import _def, _tmpl
 from .test_engine import _freeze
@@ -40,8 +40,7 @@ def _quick(monkeypatch):
     monkeypatch.setattr(hands, "SETTLE_S", 0.03)
     monkeypatch.setattr(hands, "BLIND_S", 0)
     monkeypatch.setattr(engine_module, "STILL_S", 0.1)
-    monkeypatch.setattr(lamp_runner, "CHECK_AT", (0.05, 0.10, 0.15))
-    monkeypatch.setattr(lamp_runner, "FINAL_LOOK_S", 0.05)
+    quick_lamp_checks(monkeypatch)
 
 
 @pytest.fixture(autouse=True)

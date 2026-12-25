@@ -15,7 +15,7 @@ from cadence.engine.engine import Engine
 from cadence.models import CadenceScene, LampColour, LampGroup, LampLevel, LampScene
 from cadence.seed import load_seed
 
-from .conftest import make_engine
+from .conftest import make_engine, quick_lamp_checks
 from .test_engine import TZ, _configure, _freeze  # main at 09:00 on 2026-09-22 is in Day, sunny
 
 CT = {"color_mode": "color_temp", "color_temp_kelvin": 2700}  # a tunable white lamp's colour attributes
@@ -23,8 +23,7 @@ CT = {"color_mode": "color_temp", "color_temp_kelvin": 2700}  # a tunable white 
 
 @pytest.fixture(autouse=True)
 def _quick_checks(monkeypatch):
-    monkeypatch.setattr(lamp_runner, "CHECK_AT", (0.05, 0.10, 0.15))
-    monkeypatch.setattr(lamp_runner, "FINAL_LOOK_S", 0.05)
+    quick_lamp_checks(monkeypatch)
 
 
 def _storyline(store, fake_ha, tmp_path, sid="exterior", *, connect=True) -> Engine:

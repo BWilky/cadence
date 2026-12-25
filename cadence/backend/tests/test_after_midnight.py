@@ -11,14 +11,13 @@ from datetime import date
 import pytest
 
 from cadence.chapters import KIND_CHAPTER
-from cadence.engine import lamp_runner
 from cadence.engine.engine import KIND_RUNTIME, KIND_SCENE, KIND_TEMPLATE, Engine
 from cadence.engine.publish import CHAPTER_ENTITY, STATUS_ENTITY
 from cadence.models import CadenceScene, ChapterDef, ChapterHold, ChapterStart, SceneLink
 
 from . import test_chapter_ends as ends
 from . import test_engine
-from .conftest import make_engine
+from .conftest import make_engine, quick_lamp_checks
 from .test_away import AWAY_NIGHT
 from .test_away import _setup as _away_setup
 from .test_chapter_ends import (
@@ -479,8 +478,7 @@ LOUNGE = ChapterHold(entity_id="binary_sensor.lounge", latest="03:00")
 @pytest.fixture
 def quick(monkeypatch):
     """The lamp runner's checks a twentieth of a second apart, so a settle is quick."""
-    monkeypatch.setattr(lamp_runner, "CHECK_AT", (0.05, 0.10, 0.15))
-    monkeypatch.setattr(lamp_runner, "FINAL_LOOK_S", 0.05)
+    quick_lamp_checks(monkeypatch)
 
 
 async def _settled(engine, when) -> list:

@@ -14,7 +14,7 @@ from cadence.engine.lamp_runner import LampRunner
 from cadence.engine.lamps import LampTarget
 from cadence.models import CadenceScene, Chapter, ChapterDef, ChapterOverride, ChapterStart, LampColour, LampGroup, LampLevel, LampScene
 
-from .conftest import make_engine
+from .conftest import make_engine, quick_lamp_checks
 from .test_chapter_ends import _ch, _fresh, at, clock
 from .test_engine import TZ, _configure, _freeze
 from .test_lamps_engine import CT, NINE, _give
@@ -31,8 +31,7 @@ OFF = {"light.d1": LampTarget(0, None), "switch.d2": LampTarget(0, None), "light
 
 @pytest.fixture(autouse=True)
 def _quick_checks(monkeypatch):
-    monkeypatch.setattr(lamp_runner, "CHECK_AT", (0.05, 0.10, 0.15))
-    monkeypatch.setattr(lamp_runner, "FINAL_LOOK_S", 0.05)
+    quick_lamp_checks(monkeypatch)
 
 
 def _runner(fake_ha) -> LampRunner:

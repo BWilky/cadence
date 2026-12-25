@@ -11,13 +11,13 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from cadence.config import Options
-from cadence.engine import hands, lamp_runner
+from cadence.engine import hands
 from cadence.engine.engine import Engine
 from cadence.engine.site import Site
 from cadence.models import ChapterDef, ChapterMusic, LampColour, LampGroup, LampLevel, LampScene, Variant
 from cadence.seed import load_seed
 
-from .conftest import make_engine
+from .conftest import make_engine, quick_lamp_checks
 from .test_away import _setup as _away_setup
 from .test_engine import _configure, _freeze
 from .test_hold_for import FADE_BACK, HALL, SUNNY, _by_hand, _chapter, _hold_for, _logged, _settle, _touching
@@ -36,8 +36,7 @@ AT_ONCE = ("scene", "turn_on", {"entity_id": SUNNY}, None)
 
 @pytest.fixture(autouse=True)
 def _quick(monkeypatch):
-    monkeypatch.setattr(lamp_runner, "CHECK_AT", (0.05, 0.10, 0.15))
-    monkeypatch.setattr(lamp_runner, "FINAL_LOOK_S", 0.05)
+    quick_lamp_checks(monkeypatch)
 
 
 @pytest.fixture

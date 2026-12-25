@@ -12,9 +12,10 @@ from fastapi.testclient import TestClient
 
 from cadence.api.lamps import build_lamp_router
 from cadence.engine import engine as engine_module
-from cadence.engine import lamp_runner
 from cadence.engine.ha_scenes import CONFIG_PREFIX, HASceneSync, scene_config
 from cadence.models import LampColour, LampGroup, LampLevel, LampScene
+
+from .conftest import quick_lamp_checks
 
 CT = {"color_mode": "color_temp", "color_temp_kelvin": 2700}  # a tunable white lamp's colour attributes
 PATH = "/config/scene/config/cadence_lamps_evening"
@@ -28,8 +29,7 @@ EVENING = LampScene(
 
 @pytest.fixture(autouse=True)
 def _quick_checks(monkeypatch):
-    monkeypatch.setattr(lamp_runner, "CHECK_AT", (0.05, 0.10, 0.15))
-    monkeypatch.setattr(lamp_runner, "FINAL_LOOK_S", 0.05)
+    quick_lamp_checks(monkeypatch)
 
 
 def _evening(engine, fake_ha) -> None:

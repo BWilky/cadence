@@ -12,10 +12,10 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from cadence.api.lamps import build_lamp_router
-from cadence.engine import lamp_runner
 from cadence.engine.lamps import LampCaps, LampTarget, diff, grab
 from cadence.models import LampColour, LampGroup, LampLevel, LampScene
 
+from .conftest import quick_lamp_checks
 from .test_engine import _freeze
 from .test_lamps_engine import CT, NINE, _lamps, _sent_to
 from .test_lamps_presence import START, _fading
@@ -25,15 +25,7 @@ WARM = LampColour(kelvin=2700)
 
 @pytest.fixture(autouse=True)
 def _quick_checks(monkeypatch):
-    monkeypatch.setattr(lamp_runner, "CHECK_AT", (0.05, 0.10, 0.15))
-    monkeypatch.setattr(lamp_runner, "FINAL_LOOK_S", 0.05)
-
-
-@pytest.fixture
-def slow_checks(monkeypatch):
-    """Wider gaps, for a test that must act between two moments of a check whatever the machine's speed."""
-    monkeypatch.setattr(lamp_runner, "CHECK_AT", (0.2, 0.4, 0.6))
-    monkeypatch.setattr(lamp_runner, "FINAL_LOOK_S", 0.2)
+    quick_lamp_checks(monkeypatch)
 
 
 @pytest.fixture(autouse=True)
