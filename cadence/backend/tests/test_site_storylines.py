@@ -934,6 +934,32 @@ async def test_a_press_on_a_page_waiting_when_its_storyline_goes_sends_nothing(s
     assert fake_ha.calls == [] and _held(store, "exterior") == set() and ext.is_dry_run()
 
 
+@pytest.mark.parametrize("action", ["end", "add", "remove", "now", "nonsense"])
+async def test_an_away_request_waiting_when_its_storyline_goes_does_and_says_nothing(store, fake_ha, tmp_path, action):
+    """The period is the site's: a press on the page of the storyline being removed must neither end one, add one, nor say in
+    the first storyline's Activity that it did."""
+    site = _site(store, fake_ha, tmp_path)
+    ext = await _exterior(site, fake_ha)
+    await _pass(site)
+    today = ext.now().date().isoformat()
+    period = {"id": "p1", "start": today, "end": today, "note": "", "created_at": None, "created_by": None}
+    store.put("away", "p1", period)
+    await site._lock.acquire()
+    removing = asyncio.create_task(site.remove("exterior"))
+    await _until(lambda: site._lock._waiters, "the removal waiting for the lock")
+    sent = {"command": "away", "action": action, "period_id": "p1", "days": 2}
+    pressing = asyncio.create_task(ext.handle_command(sent))
+    await _until(lambda: len(site._lock._waiters) == 2, "the request waiting behind it")
+    before = len(store.recent_log(1000))
+    fake_ha.calls.clear()
+    site._lock.release()
+    _, ok = await asyncio.gather(removing, pressing)
+    assert ok is False and ext.last_command["message"] == "This storyline was removed"
+    assert store.list("away") == [period] and fake_ha.calls == []
+    said = [e["message"] for e in store.recent_log(1000)[: len(store.recent_log(1000)) - before]]
+    assert [m for m in said if not m.startswith('Storyline "')] == []
+
+
 async def test_a_pass_that_had_begun_does_not_tick_a_storyline_that_went(store, fake_ha, tmp_path):
     site = _site(store, fake_ha, tmp_path)
     ext = await _exterior(site, fake_ha)

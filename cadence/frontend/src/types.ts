@@ -198,6 +198,7 @@ export interface Chapter {
   music: ChapterMusic | null; // always sent, null included: a save without it keeps the stored music
   on_hand_change: HandChangeMode; // what a change made by hand does while the chapter runs
   hold_minutes: number; // how long a "hold_for" hold lasts
+  leave_on: boolean; // with "put_back": a lamp the look has off that somebody switches on is left on until the next look
   pace: ChapterPace | null; // its own times for following the sky; null: the building's. Always sent, as music is
 }
 
@@ -509,6 +510,7 @@ export interface Settings {
   away: AwayConfig;
   lutron_fade: boolean;
   resend_after_minutes: number | null; // send the look again after Cadence was away for longer than this; null: never
+  resend_left_alone: boolean; // ... and, after a power cut, to the lights left alone too; means nothing while the minutes are null
   hold_mode: "next_chapter" | "timeout"; // no longer used: each chapter says how long a hold lasts; kept as stored
   hold_timeout_minutes: number; // no longer used, as hold_mode
   tick_seconds: number;

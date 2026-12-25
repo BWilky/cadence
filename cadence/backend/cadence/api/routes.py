@@ -757,6 +757,8 @@ def build_router(host: Engine | Site) -> APIRouter:
             s.resend_after_minutes = stored.resend_after_minutes
         else:
             _check_resend(s.resend_after_minutes)
+        if "resend_left_alone" not in s.model_fields_set:  # likewise
+            s.resend_left_alone = stored.resend_left_alone
         rules = [r.model_dump() for r in s.rules]
         was = [(("rule", r.id), cid) for r in stored.rules for cid in _named_refs([c.model_dump() for c in r.conditions])]
         now = [(("rule", r.id), f'rule "{r.name or r.id}"', cid) for r in s.rules for cid in _named_refs([c.model_dump() for c in r.conditions])]

@@ -201,6 +201,7 @@ class FirstJudging:
     (`Engine._clock_put_forward`). The times are UTC, as the clock read them before that."""
 
     alive: datetime  # when Cadence was last there, as the start found it (the ticks since have written later times)
+    up: datetime  # when it last ran, connected or not, as the start found it (never before `alive`)
     since: datetime  # when the connection came (the latest, when it was lost again meanwhile)
     at: datetime  # the time of the tick that judged, the first connected to Home Assistant from its beginning
     mono: float  # ... and that moment by the monotonic clock, which nothing puts forward
@@ -546,7 +547,8 @@ class Engine:
         # older). `_back_at`: when the connection came back (UTC), after a start or a loss of it, until a tick has judged for how
         # long it was away; `_resend`: the look that is then to be sent again, until it is or something ends it. Neither is
         # saved: while one is there the time in the store stays the one from before the outage, for a restart to find.
-        self._alive: datetime | None = self._read_alive(store.get(KIND_RUNTIME, "alive"))
+        kept_alive = store.get(KIND_RUNTIME, "alive")
+        self._alive: datetime | None = self._read_alive(kept_alive)
         self._alive_saved = self._alive
         self._back_at: datetime | None = None
         self._resend: Resend | None = None
@@ -556,6 +558,13 @@ class Engine:
         self._began = self.monotonic()
         self._found_alive = self._alive
         self._first_judging: FirstJudging | None = None
+        # The lights left alone set right too after a power cut (`Settings.resend_left_alone`). `_found_up`: when Cadence last
+        # ran, connected or not, as the start found it: how long it was stopped counts from there. `_up`: when that was last
+        # written while Home Assistant was away (`_note_up`). `_left_too`: how long the outage was, from its judging until the
+        # look that comes up has set them right, or nothing is to come up.
+        self._found_up = self._read_alive(kept_alive, "up") or self._alive
+        self._up: datetime | None = None
+        self._left_too: timedelta | None = None
         self.running: set[str] | None = None  # the storylines the site built an engine for; None: not built by a site
         self.last_command: dict | None = None  # result of the latest cadence_command, mirrored on sensor.cadence_status
         self.show_request: dict | None = None  # last "show the card" request, mirrored on sensor.cadence_status
@@ -2159,7 +2168,7 @@ class Engine:
         if self.hold.active:
             return
         self._holds_begun += 1
-        self._resend = self._first_judging = None  # a look to be sent again after an outage: the lights are someone's now
+        self._resend = self._first_judging = self._left_too = None  # a look to be sent again after an outage: the lights are someone's now
         now = self.now()
         ch = self._hold_chapter
         timed = by_hand and hand_mode(ch) == "hold_for"
@@ -4577,6 +4586,8 @@ class Engine:
                     await self.apply(
                         chapter_obj, variant, current, entering_chapter=chapter_changed, ctx=ctx, src_day=src_day, of_the_night=of_night
                     )
+        if here and self._resend is None:
+            self._left_too = None  # (no look came up on the tick it was due: something stopped it, for good)
         if self._look_unwatched:
             look_on = (src_iso, current.chapter_id, vkey, chapter_obj.reevaluate) if current and chapter_obj else None
             self._watch_the_look_on(was_connected, look_on)
@@ -4584,6 +4595,7 @@ class Engine:
         self.lamps.running = can_apply and not self.hold.active and not judging and (presence is None or presence.state == "in_use")
         try:
             self.lamps.ensure_stepping()  # a fade resumed at start-up, before the event loop ran, steps from the first tick
+            self.lamps.catch_up()
         except Exception:  # noqa: BLE001 — the lamps must never stop the tick
             log.warning("the lamp fade could not be carried on", exc_info=True)
 
@@ -4646,6 +4658,8 @@ class Engine:
         self._publish(day, s, plan)
         if was_connected and self.ha.connected.is_set() and self._place is not None:
             self._note_alive(s)
+        elif not self.ha.connected.is_set():
+            self._note_up(s)
 
     async def first_status(self) -> EngineStatus | None:
         """The latest status. When nothing has looked at the building yet (a start, or a storyline just added) it is worked out
@@ -4658,10 +4672,11 @@ class Engine:
 
     # ------------------------------------------------------------------ after an outage
     @staticmethod
-    def _read_alive(raw: Any) -> datetime | None:
-        """The stored time Cadence was last there. One that cannot be read is none: nothing is judged against it."""
+    def _read_alive(raw: Any, key: str = "at") -> datetime | None:
+        """The stored time Cadence was last there (`up`: when it last ran, cut off). One that cannot be read is none: nothing is
+        judged against it."""
         try:
-            return datetime.fromisoformat(raw["at"]).astimezone(UTC)
+            return datetime.fromisoformat(raw[key]).astimezone(UTC)
         except (KeyError, TypeError, ValueError):
             return None
 
@@ -4680,6 +4695,20 @@ class Engine:
         saved = self._alive_saved
         if self._resend is None and (saved is None or not timedelta(0) <= self._alive - saved < ALIVE_EVERY):  # (a clock set back: written at once)
             self._write_alive()
+
+    def _note_up(self, s: Settings) -> None:
+        """A tick with Home Assistant away is over: Cadence runs, cut off. For a storyline that sets the lights left alone right
+        after a power cut that is kept beside the time it was last there (at most once a minute; a connected tick's time replaces
+        both), so that a restart meanwhile does not take a lost connection for a time without power. Not while this start's own
+        outage is still to be judged, or its look waits: a restart then is to find that one."""
+        if s.resend_after_minutes is None or not s.resend_left_alone or self._alive is None:
+            return
+        if self._found_alive is not None or self._resend is not None:
+            return
+        now = self.now().astimezone(UTC)
+        if self._up is None or not timedelta(0) <= now - self._up < ALIVE_EVERY:
+            self.store.put(KIND_RUNTIME, "alive", {"at": self._alive.isoformat(), "up": now.isoformat()})
+            self._up, self._alive_saved = now, self._alive
 
     def _write_alive(self) -> None:
         if self._alive is not None and self._alive != self._alive_saved:
@@ -4731,13 +4760,17 @@ class Engine:
 
         A host with no clock battery finds the right time only after a while. When the clock is put forward soon after a
         start, that judging is done once more, with the time that tick would have read by the clock as it now is
-        (`_clock_put_forward`; `mono`: the monotonic clock at `now`), unless one of the above has ended the matter since."""
+        (`_clock_put_forward`; `mono`: the monotonic clock at `now`), unless one of the above has ended the matter since.
+
+        Each judging of a start says too whether the lights left alone are to be set right with the look (`_judged_stopped`)."""
         now = now.astimezone(UTC)
         if here and self._back_at is not None:
             since, self._back_at = self._back_at, None
             self._judged_away(self._away_for(s, self._alive, now), since)
             if self._found_alive is not None:
-                self._first_judging, self._found_alive = FirstJudging(self._found_alive, since, now, mono), None
+                up = self._found_up or self._found_alive
+                self._judged_stopped(s, up, now)
+                self._first_judging, self._found_alive = FirstJudging(self._found_alive, up, since, now, mono), None
             elif self._first_judging is not None:
                 self._first_judging = replace(self._first_judging, since=since)
         again = self._clock_put_forward(now, mono) if here else None
@@ -4745,6 +4778,7 @@ class Engine:
             first, ahead = again
             # (the connection by the clock as it now is, never later than now: it may have come after the clock was put right)
             self._judged_away(self._away_for(s, first.alive, first.at + ahead), min(first.since + ahead, now))
+            self._judged_stopped(s, first.up, first.at + ahead)
         if ended or (self.applied or {}).get("noted") or s.resend_after_minutes is None:
             self._resend = self._first_judging = None
         if self._resend is None or not here:
@@ -4754,10 +4788,40 @@ class Engine:
             return None
         away, self._resend = self._resend.away, None
         self._first_judging = None  # asked once
+        return self._back_after(away)
+
+    @staticmethod
+    def _back_after(away: timedelta) -> str:
         minutes = int(away / timedelta(minutes=1) + 0.5)
         if minutes >= 120:
             return f"Back after {int(minutes / 60 + 0.5)} hours: "
         return f"Back after {minutes} minute{'' if minutes == 1 else 's'}: "
+
+    def _judged_stopped(self, s: Settings, up: datetime, now: datetime) -> None:
+        """An outage across a start was judged: with `resend_left_alone`, and Cadence itself stopped (it last ran at `up`) for
+        longer than the minutes, whatever look comes up now sets the lights left alone right too (`_left_alone_too`)."""
+        if s.resend_left_alone and self._resend is not None and self._away_for(s, up, now) is not None:
+            self._left_too = self._resend.away
+
+    def _left_alone_too(self, s: Settings) -> timedelta | None:
+        """Asked as a look goes out: how long the outage was, when that look sets the lights left alone right too, else None.
+        A look that goes out before any tick has judged the outage (one the tick that connected part-way brings up, or one
+        applied by hand) has it judged here: no tick will."""
+        if s.resend_after_minutes is None or not s.resend_left_alone or not self.ha.connected.is_set():
+            return None
+        if self._left_too is None and self._found_alive is not None:
+            now = self.now().astimezone(UTC)
+            if self._away_for(s, self._found_up, now) is not None:
+                return self._away_for(s, self._found_alive, now)
+        return self._left_too
+
+    def _set_left_right(self, away: timedelta) -> None:
+        """The look that comes up after a power cut, just before its lamps are sent: the marks of the lights left alone that are
+        nobody's since the start are forgotten, so the look takes them. Said once, by a storyline that leaves any alone."""
+        if any(g.leave_alone and g.entities for g in self.lamp_groups()):
+            did = "would be set right too (dry run)" if self.is_dry_run() else "are set right too"
+            self._log("info", "chapter", f"{self._back_after(away)}the lights left alone {did}")
+        self.lamps.set_right()
 
     def _judged_away(self, away: timedelta | None, since: datetime) -> None:
         """An outage was judged: `away` long, or none. The look waits from the connection at `since`; one that waits already
@@ -5112,7 +5176,12 @@ class Engine:
             targets = self._look_lamps(chapter, chosen, ctx, src_day)
             night = None if manual or default else applied_on
             send = self.lamps.apply if fade_left is None else self.lamps.apply_again
+            away = self._left_alone_too(s)
+            if away is not None:
+                self._set_left_right(away)
             lamp_fading = send(targets, fade_seconds, night=night)
+            if away is not None:
+                self.lamps.recover()  # (after the look: one of a later night ends an earlier recovery)
         except Exception as exc:  # noqa: BLE001 — the lamps must never stop the rest of the look
             self._lamps_broke(exc)
         for sc in chosen:
@@ -5154,7 +5223,7 @@ class Engine:
             self.applied["fade_ends"] = fade_ends.isoformat()  # for sending it again after an outage (`_look_fade_left`)
         if self.ha.connected.is_set():
             # A look has gone out since the connection: none is sent for the outage before it, however long that turns out to be.
-            self._back_at = self._resend = self._found_alive = self._first_judging = None
+            self._back_at = self._resend = self._found_alive = self._first_judging = self._left_too = None
         self._persist_runtime()
 
     def _watch(self, lights: Iterable[str]) -> None:
@@ -6255,6 +6324,8 @@ class Engine:
 
         action = str(given("action") or "add").strip().lower()
         async with self._lock:
+            if self._removed:  # its storyline went while this waited: the periods are the site's, and are left alone
+                return False, "This storyline was removed"
             today = self.now().date()
             if action == "add":
                 start, end = today, None

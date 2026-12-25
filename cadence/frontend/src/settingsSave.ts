@@ -26,6 +26,7 @@ const TAB_OF: Record<Exclude<keyof Settings, NotShown>, SettingsTab> = {
   dry_run: "general",
   lutron_fade: "general",
   resend_after_minutes: "general",
+  resend_left_alone: "general",
   override_grace_seconds: "general",
   tick_seconds: "general",
   auto_source: "auto",
@@ -58,6 +59,7 @@ const STORYLINE_FIELDS: readonly (keyof Settings)[] = [
   "hold_timeout_minutes",
   "override_grace_seconds",
   "resend_after_minutes",
+  "resend_left_alone",
 ];
 
 /** Whether a setting is each storyline's own rather than the whole site's. */

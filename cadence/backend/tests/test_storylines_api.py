@@ -422,6 +422,27 @@ def test_an_old_page_keeps_when_the_look_is_sent_again(store, fake_ha, tmp_path,
     assert r.status_code == 200 and stored() is None
 
 
+@pytest.mark.parametrize("params", [{}, EXTERIOR])
+def test_an_old_page_keeps_whether_the_lights_left_alone_are_set_right(store, fake_ha, tmp_path, params):
+    site, c = _site_client(store, fake_ha, tmp_path)
+    other = EXTERIOR if not params else {}
+
+    def stored(who=params):
+        return c.get("/api/settings", params=who).json()["resend_left_alone"]
+
+    body = c.get("/api/settings", params=params).json()
+    assert body["resend_left_alone"] is False and stored(other) is False
+    r = c.put("/api/settings", json={**body, "resend_left_alone": True}, params=params)
+    assert r.status_code == 200 and r.json()["resend_left_alone"] is stored() is True
+    assert stored(other) is False  # each storyline's own
+    old = {k: v for k, v in body.items() if k != "resend_left_alone"}  # a page of 0.27.0 sends the minutes and not this
+    r = c.put("/api/settings", json={**old, "resend_after_minutes": 20}, params=params)
+    assert r.status_code == 200 and r.json()["resend_left_alone"] is stored() is True
+    assert c.get("/api/settings", params=params).json()["resend_after_minutes"] == 20
+    r = c.put("/api/settings", json=body, params=params)
+    assert r.status_code == 200 and stored() is False
+
+
 @pytest.mark.parametrize("sent", ["0.99", "0", "-5", "NaN", "Infinity", "-Infinity", "1e999"])
 def test_an_outage_shorter_than_a_minute_is_refused(store, fake_ha, tmp_path, sent):
     site, c = _site_client(store, fake_ha, tmp_path)

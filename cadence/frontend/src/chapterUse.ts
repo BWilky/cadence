@@ -41,6 +41,7 @@ export function blankChapter(id: string, name: string, color: string): ChapterDe
     pace: null,
     on_hand_change: "hold",
     hold_minutes: 60,
+    leave_on: false,
   };
 }
 

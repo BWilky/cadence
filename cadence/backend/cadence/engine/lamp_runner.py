@@ -230,6 +230,15 @@ class LampRunner:
         # leaves `left` or `by_hand`, when it stops being left-alone, and when the night ends. Not saved: after a restart
         # rule 3 works for them again, and any change of level of a lamp marked by hand is someone's.
         self._pressed: dict[str, _Press] = {}
+        # After a power cut the lamps of a left-alone group come back at any level, which is nobody's doing (`set_right`).
+        # `_unsure`: the lamps in `left` whose mark tells of nobody since the start: loaded with the record, or made when the
+        # lamp was first seen, away from the look. A change of its level after that is somebody's, and takes it out.
+        # `_recovering`: the look has gone out after such a cut, and a lamp first seen since the start is taken as one that
+        # lost its level, until the night ends. `_behind`: such a lamp seen while Cadence did not run the look, still to be
+        # sent its level (`catch_up`). None of it is saved.
+        self._unsure: set[str] = set()
+        self._recovering = False
+        self._behind: set[str] = set()
         self.owed: set[str] = set()  # unreachable when sent; sent when they come back
         self.running = False  # set by the engine each tick: Cadence is running the look
         self.clock: Callable[[], float] = time.time
@@ -386,6 +395,7 @@ class LampRunner:
         self._end_fade()
         self.targets, self.by_hand, self.fade = targets, by_hand, fade
         self.left, self.night = left, night
+        self._unsure = set(left)
         on = raw.get("left_on")
         self.left_on = {e for e in on if isinstance(e, str)} & by_hand if isinstance(on, list) else set()
         self._pressed = {e: p for e, p in self._pressed.items() if e in left}
@@ -455,10 +465,13 @@ class LampRunner:
             if self.night is not None:
                 self.left.clear()
             self.night = night
+            self._recovering = False
         if self.left:
             alone = self._left_alone()  # a group no longer left alone: its lamps are the look's again
             self.left = {e: t for e, t in self.left.items() if e in alone}
         self._pressed = {e: p for e, p in self._pressed.items() if e in self.left}  # the look takes the rest back
+        self._unsure &= self.left.keys()
+        self._behind.clear()
         self.by_hand.clear()
         self.by_hand |= self.left.keys()
         self.left_on.clear()
@@ -561,9 +574,9 @@ class LampRunner:
         and not at its target is left alone until the night ends; unless it is as it was last seen before (it missed
         its send, or came back during the gap): that is nobody's doing, and it is taken as one that comes back as it
         went (`on_state`): sent its target if Cadence runs the look, else left, owed if it was. Not seen since the
-        start: left alone. In a dry run nothing is marked: Cadence has sent nothing, so a lamp away from the look was
-        not changed against anything it set. A lamp a press marked by hand until the next look only is looked at as
-        its report would have been (`_found_pressed`)."""
+        start: left alone, or, after a power cut (`_recovering`), as one that comes back as it went. In a dry run nothing
+        is marked: Cadence has sent nothing, so a lamp away from the look was not changed against anything it set. A lamp
+        a press marked by hand until the next look only is looked at as its report would have been (`_found_pressed`)."""
         alone = self._left_alone()
         dry = bool(alone) and self.is_dry_run()
         fade = self.fade
@@ -589,14 +602,17 @@ class LampRunner:
                 continue
             if is_there(live, target, caps):
                 continue
-            if before is not None and _same_level(before, live, caps):
+            lost = before is None and self._recovering
+            if lost or (before is not None and _same_level(before, live, caps)):
                 if self.running and self._loop_running():
                     if entity in self.owed:
                         self.owed.discard(entity)
                         changed = True
                     self._burst({entity: command(target, caps)}, {entity: target}, look=True)
+                elif lost:
+                    self._behind.add(entity)
                 continue
-            self._found(entity, live)
+            self._found(entity, live, first=before is None)
             changed = True
         if changed:
             self.on_change()
@@ -613,13 +629,14 @@ class LampRunner:
         if press is None or before is None or _same_level(before, live, caps) or is_there(live, press.target, caps):
             return False
         del self._pressed[entity]
-        self._found(entity, live)
+        self._found(entity, live, first=False)
         return True
 
-    def _found(self, entity: str, live: LampLevel) -> None:
+    def _found(self, entity: str, live: LampLevel, *, first: bool) -> None:
         """A lamp of a left-alone group found changed after Cadence was away: left alone until the night ends, keeping
-        the look's target for it (None: the look names no level for it), and said. The caller calls `on_change`."""
-        self.left[entity] = self.targets.get(entity)
+        the look's target for it (None: the look names no level for it), and said. `first`: it had not been seen since the
+        start. The caller calls `on_change`."""
+        self._leave_alone(entity, first)
         self.by_hand.add(entity)
         self.owed.discard(entity)
         detail = {"entity_id": entity, "reported": live.model_dump()}
@@ -887,11 +904,43 @@ class LampRunner:
     def end_night(self) -> None:
         """The night is over (the default takes over): the lamps left alone until then count as changed by hand no
         longer, and the next look takes them. Nothing is sent now."""
-        if self._shut or not self.left:
+        if self._shut:
+            return
+        self._recovering = False
+        if not self.left:
             return
         self.by_hand -= self.left.keys()
         self.left.clear()
+        self._unsure.clear()
         self._pressed.clear()
+        self.on_change()
+
+    def set_right(self) -> None:
+        """Called just before the look that comes up after a power cut is applied: the marks that tell of nobody since the
+        start (`_unsure`) are forgotten, so that the look takes those lamps. One somebody has changed since keeps its mark."""
+        if self._shut:
+            return
+        lost = self._unsure & self.left.keys()
+        for entity in lost:
+            del self.left[entity]
+        self.by_hand -= lost
+        self._forget_presses(lost)
+        self._unsure.clear()
+
+    def recover(self) -> None:
+        """... and just after it: from here to the end of the night a lamp of a left-alone group first seen since the start
+        is taken as one that lost its level with the power, and is sent the look's."""
+        self._recovering = not self._shut
+
+    def catch_up(self) -> None:
+        """Send the look's level to the lamps that came back after a power cut while Cadence did not run the look, once it
+        does (the engine calls it every tick)."""
+        if self._shut or not self._behind or not self.running or not self._connected():
+            return
+        lamps = {e: self.targets[e] for e in self._behind if e in self.targets and e not in self.by_hand}
+        self._behind.clear()
+        self.owed -= lamps.keys()
+        self._burst(self._commands(lamps), lamps, look=True)
         self.on_change()
 
     def preview(self, levels: dict[str, LampTarget]) -> set[str]:
@@ -930,6 +979,7 @@ class LampRunner:
         """Note what a press sent each lamp of a left-alone group (or one in `left`), and when (`_pressed`)."""
         noted = targets.keys() & (self._left_alone() | self.left.keys())
         if noted:
+            self._unsure -= noted  # set in the app since the start: somebody's
             now = self.clock()
             for entity in noted:
                 self._pressed[entity] = _Press(targets[entity], now)
@@ -1014,8 +1064,11 @@ class LampRunner:
         # a left-alone lamp is then marked as any lamp is, until the next look. Marks made before are kept and honoured.
         alone = alone and not self.is_dry_run()
         if entity_id in self.left:
-            self._left_report(entity_id, was, live, new)
+            self._left_report(entity_id, was, live, new, seen)
             return None
+        first = was is None and seen is None  # not seen since the start
+        if first and alone and self._recovering:
+            seen = live  # it lost its level with the power: as one that comes back as it went
         if entity_id in self.left_on and live is not None and live.brightness == 0:  # off again: where the look has it
             self._left_on_no_more({entity_id})
             return None
@@ -1046,6 +1099,8 @@ class LampRunner:
                         self.owed.discard(entity_id)
                         self.on_change()
                     self._burst({entity_id: command(target, caps)}, {entity_id: target}, look=True)
+                elif first:
+                    self._behind.add(entity_id)
                 return None
             if is_there(live, target, caps):
                 if entity_id in self.owed:
@@ -1065,15 +1120,25 @@ class LampRunner:
             # back on against an off target: someone asked for that light, so it is left on
         elif is_there(live, target, caps):
             return None
-        return self._mark(entity_id, command(target, caps), live, alone=alone, say=alone or came_back or not self.judges_by_hand())
+        return self._mark(entity_id, command(target, caps), live, alone=alone, say=alone or came_back or not self.judges_by_hand(), first=first)
 
-    def _mark(self, entity_id: str, sent: tuple[str, dict] | None, live: LampLevel, *, alone: bool, say: bool) -> str:
+    def _leave_alone(self, entity_id: str, first: bool) -> None:
+        """Mark a lamp left alone until the night ends, with the look's target for it now (None: the look gives it none).
+        `first`: it is seen for the first time since the start, so that it may have lost its level with the power."""
+        self.left[entity_id] = self.targets.get(entity_id)
+        if first:
+            self._unsure.add(entity_id)
+        else:
+            self._unsure.discard(entity_id)
+
+    def _mark(self, entity_id: str, sent: tuple[str, dict] | None, live: LampLevel, *, alone: bool, say: bool, first: bool = False) -> str:
         """A lamp's own report made it count as changed by hand: mark it, and one of a left-alone group is left alone
-        until the night ends, keeping the look's target for it now (always said by the runner). Said if `say`."""
+        until the night ends, keeping the look's target for it now (always said by the runner). Said if `say`. `first`: the
+        report is the first sight of it since the start."""
         self.by_hand.add(entity_id)
         self.owed.discard(entity_id)
         if alone:
-            self.left[entity_id] = self.targets.get(entity_id)
+            self._leave_alone(entity_id, first)
         self.on_change()
         if say:
             self._say_by_hand(entity_id, sent, live, left=alone)
@@ -1097,13 +1162,17 @@ class LampRunner:
             return None
         self._pressed.pop(entity_id, None)
         sent = press.target if press is not None else self.targets.get(entity_id)  # what Cadence last sent it
-        return self._mark(entity_id, command(sent, caps) if sent is not None else None, live, alone=True, say=True)
+        return self._mark(entity_id, command(sent, caps) if sent is not None else None, live, alone=True, say=True, first=before is None)
 
-    def _left_report(self, entity_id: str, was: LampLevel | None, live: LampLevel | None, new: dict | None) -> None:
+    def _left_report(self, entity_id: str, was: LampLevel | None, live: LampLevel | None, new: dict | None, seen: LampLevel | None) -> None:
         """A lamp left alone until the night ends reported. Put back by whoever changed it: a change of its level,
         outside any check's window, to the target it was marked with, while the look still has that target for it,
         makes it the look's again (sent nothing). Anything else leaves it as it is, and so does every report of a lamp
-        a preview, a Try or an activated scene has sent to since it was marked (`_pressed`)."""
+        a preview, a Try or an activated scene has sent to since it was marked (`_pressed`). A change of its level (for one
+        back from unreachable, from where it was last seen) makes the mark somebody's, whoever made it (`_unsure`)."""
+        before = was if was is not None else seen
+        if live is not None and before is not None and not _same_level(before, live, caps_for(entity_id, (new or {}).get("attributes") or {})):
+            self._unsure.discard(entity_id)
         kept = self.left[entity_id]
         if entity_id in self._pressed or kept is None or was is None or live is None:
             return
@@ -1130,7 +1199,7 @@ class LampRunner:
             return None
         self.by_hand.add(entity_id)
         self.owed.discard(entity_id)
-        self.left[entity_id] = None
+        self._leave_alone(entity_id, first=was is None and seen is None)
         self.on_change()
         switched = "on" if live.brightness > 0 else "off"
         detail = {"entity_id": entity_id, "reported": live.model_dump()}
@@ -1173,7 +1242,7 @@ class LampRunner:
                     self.owed.discard(entity_id)
                     self.on_change()
                     return None
-                return self._mark(entity_id, command(point(self.clock()), caps), live, alone=True, say=True)
+                return self._mark(entity_id, command(point(self.clock()), caps), live, alone=True, say=True, first=seen is None)
             if not self.is_dry_run():  # whatever `running` says: the fade's next pass would send it anyway
                 now = self.clock()
                 at = point(now)

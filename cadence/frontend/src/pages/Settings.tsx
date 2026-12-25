@@ -17,6 +17,7 @@ import {
   mdiMotionSensor,
   mdiPackageVariantClosed,
   mdiPlus,
+  mdiPowerPlugOutline,
   mdiRestoreAlert,
   mdiRobotOutline,
   mdiShieldCheckOutline,
@@ -240,13 +241,25 @@ export function SettingsPage({ live, path }: { live: ReturnType<typeof useLive>;
               icon={mdiRestoreAlert}
               tone={s.resend_after_minutes != null ? "on" : undefined}
               title="Send the look again after an outage"
-              sub="If Cadence was stopped or cut off from Home Assistant for longer than this, it sends the running chapter's look again when it is back. Lights left alone after a change by hand are not touched."
+              sub="If Cadence was stopped or cut off from Home Assistant for longer than this, it sends the running chapter's look again when it is back. Lights left alone after a change by hand are not touched, unless the switch below is on."
               right={
                 <span className="minutes">
                   <NumberInput value={s.resend_after_minutes} onChange={(v) => setS({ ...s, resend_after_minutes: v })} min={1} width={72} placeholder="off" label="Send the look again after an outage of more than this many minutes; empty is off" />
                   minutes
                 </span>
               }
+            />
+            <Toggle
+              checked={s.resend_left_alone ?? false}
+              onChange={(v) => setS({ ...s, resend_left_alone: v })}
+              disabled={s.resend_after_minutes == null}
+              label="And set right the lights that are left alone"
+              help={
+                s.resend_after_minutes == null
+                  ? "Give a number of minutes above first."
+                  : "For a power cut: when Cadence itself was stopped for longer than that, the lamps of a group that is left alone get the look too, however they come back. What somebody had set before the cut is forgotten; what they change afterwards is left alone again."
+              }
+              icon={mdiPowerPlugOutline}
             />
           </Section>
 

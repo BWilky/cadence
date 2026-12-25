@@ -105,6 +105,15 @@ export function ChapterEditor({ chapter: c, scenes, onChange }: { chapter: Chapt
           ) : null}
         </div>
         <p className="help">{HAND_HELP[c.on_hand_change ?? "hold"]}</p>
+        {c.on_hand_change === "put_back" ? (
+          <Toggle
+            icon={mdiLightbulbOnOutline}
+            checked={c.leave_on ?? false}
+            onChange={(v) => onChange({ leave_on: v })}
+            label="Leave on a light that somebody switches on"
+            help="A lamp this chapter's look has off, switched on at its own switch, stays on until the next look or until somebody switches it off. Every other change is put back. Lights that only a keypad scene sets are always put back."
+          />
+        ) : null}
       </Fold>
 
       <MusicSection chapter={c} onChange={onChange} />
