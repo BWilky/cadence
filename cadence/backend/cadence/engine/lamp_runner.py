@@ -979,7 +979,6 @@ class LampRunner:
         """Note what a press sent each lamp of a left-alone group (or one in `left`), and when (`_pressed`)."""
         noted = targets.keys() & (self._left_alone() | self.left.keys())
         if noted:
-            self._unsure -= noted  # set in the app since the start: somebody's
             now = self.clock()
             for entity in noted:
                 self._pressed[entity] = _Press(targets[entity], now)

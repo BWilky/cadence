@@ -152,6 +152,23 @@ async def test_the_next_look_takes_it(engine, fake_ha):
     assert not engine.lamps.by_hand and not engine.lamps.left_on
 
 
+async def test_a_look_that_has_it_on_takes_it_whole(engine, fake_ha):
+    """Left on, and then the chapter's other look has it on: from there it is a lamp of the look, put back when it is switched
+    off."""
+    await _up(engine, fake_ha)
+    await _set(fake_ha, CHANDELIER, 100)
+    await _over(engine)
+    engine.save_lamp_scene(LampScene(id="grey", name="Grey", tone=LampColour(kelvin=2700), levels={CHANDELIER: LampLevel(brightness=40)}))
+    engine.store.put("scene", "day_cloudy", {**engine.store.get("scene", "day_cloudy"), "lamp_scene_ids": ["grey"]})
+    assert await engine.manual_apply("daytime_am", "cloudy")
+    await engine.lamps.settle()
+    assert _percent(fake_ha, CHANDELIER) == 40 and not engine.lamps.by_hand
+    fake_ha.calls.clear()
+    await _set(fake_ha, CHANDELIER, 0)
+    await _over(engine)
+    assert len(_said(engine)) == 2 and _said(engine)[1].endswith("by hand: put back") and _percent(fake_ha, CHANDELIER) == 40
+
+
 async def test_switched_on_as_often_as_people_like(engine, fake_ha):
     """Twice, and more often than Cadence would put anything back. Switched off it is where the look has it, and no longer
     anyone's; each time on is said."""
@@ -292,6 +309,19 @@ async def test_a_lamp_the_look_has_on_is_put_back(engine, fake_ha, percent, said
     assert not engine.lamps.by_hand and len(engine._restores) == 1 and engine.hand_change["outcome"] == "put_back"
 
 
+async def test_a_lamp_the_look_has_on_that_stayed_off_is_put_back(engine, fake_ha):
+    """The desk lamp did not hear the look and is off; somebody switches it on, full. The look has it at 40%: put back to that."""
+    _group(engine, fake_ha, start={DESK: 0})
+    fake_ha.deaf.add(DESK)
+    await _look_up(engine, fake_ha, "put_back", leave_on=True)
+    await engine.lamps.settle()
+    fake_ha.deaf.clear()
+    fake_ha.calls.clear()
+    await _set(fake_ha, DESK, 100)
+    await _over(engine)
+    assert _said(engine) == ["Desk Lamp switched on by hand: put back"] and _sent(fake_ha, DESK) == [("turn_on", AT_40)]
+
+
 async def test_without_the_switch_it_is_put_back_and_counted(engine, fake_ha):
     await _up(engine, fake_ha, leave_on=False)
     for n in range(1, 4):
@@ -403,6 +433,14 @@ async def test_a_lamp_on_its_way_to_off_is_put_back_on_its_way(engine, fake_ha):
     await _set(fake_ha, CHANDELIER, 100)
     await _over(engine)
     assert _said(engine)[-1] == "Chandelier changed by hand: put back" and _percent(fake_ha, CHANDELIER) == 30
+    fake_ha.deaf.add(CHANDELIER)  # it does not hear the next put-back, stays off, and is switched on from there
+    await _set(fake_ha, CHANDELIER, 0)
+    await _over(engine)
+    fake_ha.deaf.clear()
+    engine._restores.clear()
+    await _set(fake_ha, CHANDELIER, 100)
+    await _over(engine)
+    assert not [m for m in _said(engine) if "left on" in m] and _percent(fake_ha, CHANDELIER) == 30
 
 
 async def test_a_lamp_that_is_off_all_along_is_left_on_during_the_fade(engine, fake_ha):

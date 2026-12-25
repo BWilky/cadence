@@ -403,7 +403,10 @@ async def test_a_lamp_back_after_the_last_resend_gets_its_level(engine, fake_ha,
     fake_ha.deaf = {"light.a"}
     _freeze(engine, NINE)
     await engine.tick()
-    await asyncio.sleep(0.7)  # past the third re-send (0.6), before the last look (0.8)
+    async with asyncio.timeout(20):
+        while not any(check.last_look for check in engine.lamps._checks.values()):  # past the third re-send, before the last look
+            await asyncio.sleep(0.005)
+    await asyncio.sleep(0.05)  # (that re-send answered)
     fake_ha.deaf = set()
     await fake_ha.fire("light.a", "unavailable")
     await fake_ha.fire("light.a", "on", **fake_ha.lamps["light.a"], brightness=255, **CT)

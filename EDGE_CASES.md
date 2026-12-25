@@ -656,6 +656,7 @@ Most entries are one of a few mistakes. Check a new feature against each.
 - **Guarded by:** `tests/test_leave_on.py::test_a_light_the_look_has_off_is_left_on`, `::test_the_next_look_takes_it`,
   `::test_a_light_only_the_default_beneath_has_off`, `::test_under_the_default_itself`,
   `::test_it_is_left_on_past_the_limits_too`, `::test_a_lamp_the_look_has_on_is_put_back`,
+  `::test_a_lamp_the_look_has_on_that_stayed_off_is_put_back`,
   `::test_dimmed_while_it_was_to_be_off_is_not_switched_on`, `::test_a_lamp_on_its_way_to_off_is_put_back_on_its_way`,
   `::test_a_lamp_that_is_off_all_along_is_left_on_during_the_fade`,
   `::test_without_the_switch_it_is_put_back_and_counted`.
@@ -665,8 +666,10 @@ Most entries are one of a few mistakes. Check a new feature against each.
   Activity would have said nothing.
 - **Rule now:** off, it is where the look has it, so its mark goes: at its report, when the change is judged (switched on and off
   within the two seconds: nothing is said), and at a reconnect. Which lamps were left on is saved, so a restart changes nothing.
-  A Try or a preview makes the mark the press's own.
+  A Try or a preview makes the mark the press's own, and the next look forgets which were left on: a lamp it has on is then
+  put back when somebody switches it off.
 - **Guarded by:** `tests/test_leave_on.py::test_switched_on_as_often_as_people_like`, `::test_on_and_off_again_at_once_is_nothing`,
+  `::test_a_look_that_has_it_on_takes_it_whole`,
   `::test_switched_off_again_while_cadence_could_not_hear`, `::test_across_a_restart`,
   `::test_a_press_in_the_app_makes_it_the_presss_own`.
 
@@ -2861,7 +2864,8 @@ Most entries are one of a few mistakes. Check a new feature against each.
 - **Guarded by:** `tests/test_after_outage.py::test_the_door_lights_are_right_after_a_power_cut`,
   `::test_what_is_said_of_a_power_cut`, `::test_what_stops_the_look_leaves_the_marks`,
   `::test_a_hold_begun_while_the_look_waits_leaves_the_marks`,
-  `::test_a_chapter_that_changed_meanwhile_sets_them_right`, `::test_door_lights_in_a_slow_fade`,
+  `::test_a_chapter_that_changed_meanwhile_sets_them_right`,
+  `::test_whatever_else_brings_the_look_up_sets_them_right`, `::test_door_lights_in_a_slow_fade`,
   `::test_a_door_light_the_look_does_not_name`, `::test_each_storyline_sets_its_own_lights_right`,
   `::test_the_clock_put_right_sets_them_right_too`, `::test_a_dry_run_says_what_would_be_set_right`,
   `::test_a_storyline_that_leaves_nothing_alone_says_nothing_of_it`.
@@ -2893,7 +2897,9 @@ Most entries are one of a few mistakes. Check a new feature against each.
   stopped counts from there. The start's own outage is judged first: two starts before Home Assistant answers are one power cut.
 - **Guarded by:** `tests/test_after_outage.py::test_a_restart_during_a_lost_connection_counts_from_the_stop`,
   `::test_two_starts_before_home_assistant_answers_are_one_power_cut`,
-  `::test_a_restart_while_the_look_waits_sets_them_right_then`.
+  `::test_a_restart_while_the_look_waits_sets_them_right_then`,
+  `::test_a_restart_after_the_connection_was_lost_while_the_look_waits`,
+  `::test_with_the_switch_off_no_time_is_kept_while_home_assistant_is_away`.
 
 ### A door light that comes back long after Cadence
 - **Scenario:** its circuit, or its hub, is back hours later the same night; or Home Assistant restarts once more and it is there
@@ -2904,7 +2910,8 @@ Most entries are one of a few mistakes. Check a new feature against each.
 - **Guarded by:** `tests/test_after_outage.py::test_a_door_light_that_comes_back_hours_later_the_same_night`,
   `::test_a_door_light_first_found_at_a_later_connection`,
   `::test_a_door_light_back_while_cadence_does_not_run_the_look`,
-  `::test_a_door_light_back_and_changed_while_cadence_does_not_run_the_look`, `::test_the_recovery_ends_with_the_night`.
+  `::test_a_door_light_back_and_changed_while_cadence_does_not_run_the_look`, `::test_the_recovery_ends_with_the_night`,
+  `::test_the_recovery_ends_when_the_default_takes_over`.
 
 ### A look picked in the app while Home Assistant was away
 - **Rule now:** it never reached the lights, so it is sent when the connection is back, as the look that is on.

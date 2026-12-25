@@ -1557,7 +1557,8 @@ is for that:
   alone until the night ends" is forgotten, and the look that comes up is sent to those lamps with the rest.
   That is the look sent again, the look of a chapter that has started meanwhile, or one somebody applies in
   the first minutes. Activity says so once: "Back after 42 minutes: the lights left alone are set right too".
-- What somebody had set before the power cut is forgotten with it.
+- What somebody had set before the power cut is forgotten with it. Cadence cannot tell a power cut from a long
+  stop of its own machine (an update that takes a quarter of an hour, say): give more minutes than that takes.
 - A lamp that comes back later than Cadence, the same night, is sent its level the first time it is seen,
   however it comes back. Once it has been seen, a change to it is somebody's again, and it is left alone as
   always.

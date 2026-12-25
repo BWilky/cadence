@@ -1749,6 +1749,45 @@ async def test_a_chapter_that_changed_meanwhile_sets_them_right(engine, fake_ha,
     assert _shows(fake_ha) == NIGHT and again.lamps.left == {}
 
 
+async def _a_timed_hold(engine) -> None:
+    engine._begin_hold("Held from the app")  # (for ten minutes: they are up when Cadence is back)
+    assert engine.hold.timed
+
+
+async def _a_resume(engine) -> None:
+    engine.resume_hold("released from the panel")
+
+
+async def _another_template(engine) -> None:
+    ok, _ = await engine.swap_template({"template_id": "cabins", "when": "now"})
+    assert ok
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "said"),
+    [
+        (_a_timed_hold, None, "Hold over after 10 minutes: fading back to 'Dusk' · On"),
+        (_holding, _a_resume, "Resumed: back to 'Dusk' · On"),
+        (_nothing_ends_it, _another_template, "Template change → 'Dusk' · On"),
+    ],
+    ids=["a timed hold over", "Resume", "a template change"],
+)
+async def test_whatever_else_brings_the_look_up_sets_them_right(engine, fake_ha, store, tmp_path, before, after, said):
+    await _cabins(engine, fake_ha, on_hand_change="hold_for", hold_minutes=10)
+    await _guest(fake_ha, SWITCH, 0)
+    await _nights_tick(engine, _night(20))
+    if before is _holding:  # (one that lasts until the next chapter)
+        engine._begin_hold("Held from the app", by_hand=False)
+    else:
+        await before(engine)
+    again = await _power_cut(engine, fake_ha, store, tmp_path, _night(20), levels={DOOR: 100})
+    if after is not None:
+        await after(again)
+    await _nights_tick(again, _night(20, 20))
+    assert _logged(again, said) and _logged(again, "Back after") == [TOO]
+    assert _shows(fake_ha) == EVENING and again.lamps.left == {}
+
+
 async def test_a_look_sent_by_the_tick_that_connected_part_way_sets_them_right(engine, fake_ha, store, tmp_path):
     """The connection comes during the first tick, which brings up the chapter that changed: no tick ever judges the outage."""
     await _cabins(engine, fake_ha, _night(23, 30))
@@ -1866,6 +1905,32 @@ async def test_a_restart_while_the_look_waits_sets_them_right_then(engine, fake_
     assert _logged(again, "set right too") == ["Back after 22 minutes: the lights left alone are set right too"]
 
 
+async def test_a_restart_after_the_connection_was_lost_while_the_look_waits(engine, fake_ha, store, tmp_path):
+    """Home Assistant restarts while the look waits, and Cadence with it, minutes later: still the one power cut."""
+    again = await _waiting_for_keypads(engine, fake_ha, store, tmp_path)
+    _lose(again, fake_ha)
+    for minute in (11, 13, 15):
+        await _nights_tick(again, _night(0, minute))
+    await again.stop()
+    fake_ha._listeners.clear()
+    fake_ha._conn.clear()
+    fake_ha.set(LED, "off")
+    again = await _start(fake_ha, store, tmp_path, _night(0, 16))
+    await _nights_tick(again, _night(0, 16))
+    assert _shows(fake_ha) == NIGHT and again.lamps.left == {} and len(_logged(again, "set right too")) == 1
+
+
+async def test_with_the_switch_off_no_time_is_kept_while_home_assistant_is_away(engine, fake_ha):
+    await _cabins(engine, fake_ha, too=False)
+    _lose(engine, fake_ha)
+    for minutes in (1, 5):
+        await _nights_tick(engine, SIX_PM + timedelta(minutes=minutes))
+    assert _stamp(engine) == {"at": SIX_PM.astimezone(UTC).isoformat()}
+    _left_too(engine)
+    await _nights_tick(engine, SIX_PM + timedelta(minutes=6))
+    assert _stamped(engine) == SIX_PM and datetime.fromisoformat(_stamp(engine)["up"]) == SIX_PM + timedelta(minutes=6)
+
+
 async def test_the_setting_switched_off_while_the_look_waits(engine, fake_ha, store, tmp_path):
     again = await _waiting_for_keypads(engine, fake_ha, store, tmp_path)
     _left_too(again, False)
@@ -1941,6 +2006,15 @@ async def test_the_recovery_ends_with_the_night(engine, fake_ha, store, tmp_path
     assert _shows(fake_ha, SWITCH) == {SWITCH: 100} and set(again.lamps.left) == {SWITCH}
 
 
+async def test_the_recovery_ends_when_the_default_takes_over(engine, fake_ha, store, tmp_path):
+    """The night ends then for lights left alone, so it does for this."""
+    again = await _right_at_ten_past(engine, fake_ha, store, tmp_path)
+    again.lamps.end_night()  # (what the tick calls as the default takes over: `test_default_chapter.py`)
+    await _guest(fake_ha, SWITCH, 100)
+    await again.lamps.settle()
+    assert _shows(fake_ha, SWITCH) == {SWITCH: 100} and set(again.lamps.left) == {SWITCH}
+
+
 @pytest.mark.parametrize("found", [100, 0])
 async def test_a_door_light_first_found_at_a_later_connection(engine, fake_ha, store, tmp_path, found):
     """Home Assistant restarts once more after the look was sent, and the door switch is there when it is back."""
@@ -1955,7 +2029,8 @@ async def test_a_door_light_first_found_at_a_later_connection(engine, fake_ha, s
     assert set(again.lamps.left) == {SWITCH}
 
 
-async def test_a_door_light_back_while_cadence_does_not_run_the_look(engine, fake_ha, store, tmp_path):
+@pytest.mark.parametrize("by", ["the tick", "a look"])
+async def test_a_door_light_back_while_cadence_does_not_run_the_look(engine, fake_ha, store, tmp_path, by):
     """Auto mode is off when it is seen again: nothing is sent, and it is nobody's. It gets its level when auto mode is on."""
     again = await _right_at_ten_past(engine, fake_ha, store, tmp_path)
     again.set_auto_override("off")
@@ -1963,6 +2038,9 @@ async def test_a_door_light_back_while_cadence_does_not_run_the_look(engine, fak
     await _guest(fake_ha, SWITCH, 100)
     await _nights_tick(again, _night(0, 13))
     assert _sent_to(fake_ha, *DOORS) == [] and again.lamps.left == {}
+    if by == "a look":
+        again.lamps.apply(dict(again.lamps.targets))  # one that goes out first takes it, and it is not sent to twice
+        await again.lamps.settle()
     again.set_auto_override("none")
     await _nights_tick(again, _night(0, 14))
     assert _shows(fake_ha, SWITCH) == {SWITCH: 0} and len(_sent_to(fake_ha, SWITCH)) == 1

@@ -2168,7 +2168,7 @@ class Engine:
         if self.hold.active:
             return
         self._holds_begun += 1
-        self._resend = self._first_judging = self._left_too = None  # a look to be sent again after an outage: the lights are someone's now
+        self._resend = self._first_judging = None  # a look to be sent again after an outage: the lights are someone's now
         now = self.now()
         ch = self._hold_chapter
         timed = by_hand and hand_mode(ch) == "hold_for"
@@ -6143,8 +6143,8 @@ class Engine:
             return False
         kept = self.lamps.leave_on(entity_id)
         if kept:
-            text = self._change_words(replace(change, lights=[(entity_id, "on")]), {})
-            self._log("info", "override", f"{text}: left on", {**self._change_detail(replace(change, lights=[(entity_id, "on")])), "outcome": None})
+            on = replace(change, lights=[(entity_id, "on")])  # (not "changed", for one Cadence switched off a moment before)
+            self._log("info", "override", f"{self._change_words(on, {})}: left on", {**self._change_detail(on), "outcome": None})
         return kept is not None
 
     def _touched(self, entity_id: str) -> None:
