@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.28.0
+
+- **A light somebody switches on can stay on.** A chapter that is set to **Put them back** has a new
+  switch, **Leave on a light that somebody switches on** (on the chapter's page, **Motion &
+  behaviour**). With it on, a lamp the chapter has off that somebody switches on at its own switch is
+  not put out again ten seconds later: it stays on until the next look or the next chapter, or until
+  somebody switches it off. Activity says "Chandelier switched on by hand: left on", and it does not
+  count toward the put-back limits. Everything else is put back as before: a lamp the chapter has on,
+  however it was changed, and a keypad scene. It is off in every chapter until you set it.
+- **Door lights set right after a power cut.** Under **Settings → General → Behaviour**, below **Send
+  the look again after an outage**, is a new switch: **And set right the lights that are left alone**.
+  The lamps of a group that is left alone once changed by hand come back from a power cut at whatever
+  their hardware decides, and Cadence took that for somebody's doing and left them so until the night
+  ended. With the switch on, when Cadence itself was stopped for longer than the minutes above, those
+  marks are forgotten, the ones from before the cut too, and these lamps get the look with the others,
+  also one that comes back only later that night. What somebody changes after that is left alone
+  again. Activity says "Back after 42 minutes: the lights left alone are set right too". A lost
+  connection to Home Assistant alone does none of this. It is off in every storyline until you set it,
+  and is greyed while the minutes are empty.
+- **With both switches off everything is as in 0.27.0.** A Chapters or Settings page left open from
+  before the update keeps them as they are when it saves.
+- **Smaller things.** An away period can no longer be reported as ended early by a press on the page of
+  a storyline that was being removed in that same moment.
+- **Going back to 0.27.0.** Everything loads. 0.27.0 does not know the two switches: a chapter puts out
+  again what somebody switches on, and lights left alone stay as a power cut left them. It forgets each
+  switch when it next saves that chapter or the settings, so look at them again when you come back to
+  0.28.0. A lamp that was left on when you went back stays on until the next look.
+
 ## 0.27.0
 
 - **Storylines in the app.** A building can have more than one storyline: a set of lights with its
