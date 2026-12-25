@@ -497,11 +497,12 @@ def _check_default(engine: Engine, body: Template | DayPlan, stored: dict) -> No
 
 def _keep_hand_choice(chapter: ChapterDef, stored: dict | None) -> None:
     """A Chapters page loaded before chapters chose what a change by hand does sends no `on_hand_change` or
-    `hold_minutes` (today's page always sends both). Each one not sent keeps what the stored chapter has, so an old page
-    left open cannot put the chapter back on "hold" for 60 minutes. A new chapter gets the defaults."""
+    `hold_minutes`, and one from before 0.28.0 no `leave_on` (today's page always sends all three). Each one not sent keeps
+    what the stored chapter has, so an old page left open cannot put the chapter back on "hold" for 60 minutes. A new chapter
+    gets the defaults."""
     if not isinstance(stored, dict):
         return
-    for field in ("on_hand_change", "hold_minutes"):
+    for field in ("on_hand_change", "hold_minutes", "leave_on"):
         if field in chapter.model_fields_set or field not in stored:
             continue
         try:  # checked as the model checks it

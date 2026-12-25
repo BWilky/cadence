@@ -373,6 +373,7 @@ class ChapterDef(BaseModel):
     pace: ChapterPace | None = None
     on_hand_change: HandChangeMode = "hold"
     hold_minutes: float = Field(default=60, gt=0)
+    leave_on: bool = False
 
 
 class Chapter(BaseModel):
@@ -398,6 +399,7 @@ class Chapter(BaseModel):
     pace: ChapterPace | None = None  # its own times for following the sky; None: the building's
     on_hand_change: HandChangeMode = "hold"  # what a change made by hand does while the chapter runs
     hold_minutes: float = Field(default=60, gt=0)  # how long a "hold_for" hold lasts
+    leave_on: bool = False  # with "put_back": a lamp the look has off that somebody switches on is left on until the next look
 
 
 class TimeoutBand(BaseModel):
@@ -735,6 +737,7 @@ STORYLINE_FIELDS: tuple[str, ...] = (
     "hold_timeout_minutes",
     "override_grace_seconds",
     "resend_after_minutes",
+    "resend_left_alone",
 )
 
 
@@ -781,6 +784,9 @@ class Settings(BaseModel):
     dry_run: bool = False  # UI-side dry run; the add-on option is a second, stronger guard
     override_grace_seconds: int = 120  # LED changes this soon after our own apply are ours
     resend_after_minutes: float | None = None  # send the look again after Cadence was away for longer than this; None = off
+    # ... and, when Cadence itself was stopped for that long (a power cut), to the lamps left alone too: every "left alone until
+    # the night ends" mark from before is forgotten. Means nothing while `resend_after_minutes` is None.
+    resend_left_alone: bool = False
     away: AwayConfig = Field(default_factory=AwayConfig)
     lutron_fade: bool = True  # hand Lutron keypad scenes to the Lutron Scene Fade integration for the chapter's fade
     # How long a hold lasted, before each chapter chose (`Chapter.hold_minutes`). Read only by `migrate.migrate_hold_length`;
@@ -795,6 +801,11 @@ class Settings(BaseModel):
 def hand_mode(chapter: Chapter | None) -> HandChangeMode:
     """What a change made by hand does now: the chapter's choice, or hold when there is no chapter."""
     return chapter.on_hand_change if chapter is not None else "hold"
+
+
+def leaves_on(chapter: Chapter | None) -> bool:
+    """Whether a lamp the look has off is left on when somebody switches it on, on a chapter that puts its lights back."""
+    return chapter is not None and hand_mode(chapter) == "put_back" and chapter.leave_on
 
 
 # ----------------------------------------------------------------------------- runtime views

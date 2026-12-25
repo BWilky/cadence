@@ -29,7 +29,7 @@ KIND_CHAPTER = "chapter"
 # What a chapter is wherever it runs (the ChapterDef's fields, but its id).
 SHARED_FIELDS = (
     "name", "note", "color", "fade_minutes", "variants", "motion_entity", "motion_hold_minutes", "reevaluate", "music", "pace",
-    "on_hand_change", "hold_minutes",
+    "on_hand_change", "hold_minutes", "leave_on",
 )
 # What a place on a template or a day holds of its own.
 PLACE_FIELDS = ("id", "ref", "enabled", "start", "hold", "end")

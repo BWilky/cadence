@@ -61,6 +61,7 @@ from ..models import (
     Variant,
     VariantCondition,
     hand_mode,
+    leaves_on,
 )
 from ..store import Store
 from ..storylines import (
@@ -1336,7 +1337,9 @@ class Engine:
             if entity_id.startswith(("light.", "switch.")) and entity_id in self._lamps_heard():  # the prefix first: this runs on every change
                 heard = self.lamps.on_state(entity_id, old, new)
                 if heard == "by_hand":
-                    self._lamp_by_hand(entity_id, reported=read_level(old) is not None)  # (not one coming back)
+                    was, live = read_level(old), read_level(new)
+                    on = was is not None and live is not None and was.brightness == 0 < live.brightness
+                    self._lamp_by_hand(entity_id, reported=was is not None, switched_on=on)  # (`reported`: not one coming back)
                 elif heard == "left":
                     self._lamp_by_hand(entity_id, reported=False)  # the fade-off hears of it; it is never judged for a put-back
                 if entity_id in self._off_lamps and ((old or {}).get("state") == "on") != ((new or {}).get("state") == "on"):
@@ -3792,6 +3795,7 @@ class Engine:
             pace=d.pace,
             on_hand_change=d.on_hand_change,
             hold_minutes=d.hold_minutes,
+            leave_on=d.leave_on,
         )
 
     def _start_cause(self, ch: Chapter, s: Settings) -> str:
@@ -5997,16 +6001,16 @@ class Engine:
             if target.brightness > 0 and entity in self.lamps.by_hand:
                 self._lamp_by_hand(entity)
 
-    def _lamp_by_hand(self, entity_id: str, *, reported: bool = False) -> None:
+    def _lamp_by_hand(self, entity_id: str, *, reported: bool = False, switched_on: bool = False) -> None:
         """A lamp was newly changed by hand. During the fade-off that counts as a light changed by hand. `reported`: the
         lamp's own report made it so (not a Try, a preview or an activated scene handing it over, nor a lamp coming back
         from unreachable): on a chapter that puts its lights back (`_puts_lamps_back`), where the change came from is
-        judged (`_lamp_changed`)."""
+        judged (`_lamp_changed`). `switched_on`: that report was of a lamp going from off to on."""
         p = self.presence
         if p and p.state == "fading_off" and entity_id in p.lamp_snapshot:
             self._touched(entity_id)
         if reported and self._puts_lamps_back():
-            self._lamp_changed(entity_id)
+            self._lamp_changed(entity_id, switched_on)
 
     def _puts_lamps_back(self) -> bool:
         """Whether a lamp of the look changed by hand now is judged, to be put back or left as set: the chapter puts its
@@ -6014,7 +6018,7 @@ class Engine:
         the next look, as on any chapter. The lamp runner asks it too, to leave the saying to the engine."""
         return hand_mode(self._hold_chapter) == "put_back" and not self.hold.active and self._running_the_look()
 
-    def _lamp_changed(self, entity_id: str) -> None:
+    def _lamp_changed(self, entity_id: str, switched_on: bool) -> None:
         """A lamp of the look was changed by hand on a chapter that puts its lights back: judged `hands.SETTLE_S` later
         (`_judge_lamp_change`), in a task, so that Cadence's own call just before it is known as its own by then. The lamp
         stays marked by hand meanwhile. Runs in the WebSocket reader: it never waits."""
@@ -6023,15 +6027,16 @@ class Engine:
         except RuntimeError:
             return  # (never so in a running add-on) nothing can be judged: the lamp is left as set
         at, when = self.hands.clock(), self.now().isoformat(timespec="seconds")
-        task = loop.create_task(self._judge_lamp_change(entity_id, at, when, self._look_key(), self._holds_begun))
+        task = loop.create_task(self._judge_lamp_change(entity_id, at, when, self._look_key(), self._holds_begun, switched_on))
         self._lamp_judging[task] = entity_id
         task.add_done_callback(lambda done: self._lamp_judging.pop(done, None))
 
-    async def _judge_lamp_change(self, entity_id: str, at: float, when: str, look: tuple | None, holds: int) -> None:
+    async def _judge_lamp_change(self, entity_id: str, at: float, when: str, look: tuple | None, holds: int, switched_on: bool) -> None:
         """Where a lamp's change seen at `at` came from (`HandWatch.judge` with the lamp alone). At its own switch, a
         remote or anything else with no Home Assistant call behind it: a wall change, put back with the look's lights in
-        the one wait (`_wall_change`). Through Home Assistant, or not known: left as set, marked by hand, with no hold
-        (lamps never begin one). A failure here leans towards "through Home Assistant"."""
+        the one wait (`_wall_change`), unless the chapter leaves on a lamp somebody switched on (`_lamp_left_on`). Through
+        Home Assistant, or not known: left as set, marked by hand, with no hold (lamps never begin one). A failure here
+        leans towards "through Home Assistant"."""
         try:
             await asyncio.sleep(hands.SETTLE_S)
             try:
@@ -6046,7 +6051,8 @@ class Engine:
                 self.lamps.say_by_hand(entity_id)
                 return
             if not change.through_ha:
-                self._wall_change(change, {}, at=at, when=when, look=look, holds=holds, lamps={entity_id}, keypad=False)
+                if not (switched_on and self._lamp_left_on(entity_id, change, look, holds)):
+                    self._wall_change(change, {}, at=at, when=when, look=look, holds=holds, lamps={entity_id}, keypad=False)
                 return
             if change.lights or change.known:
                 text = self._change_words(replace(change, lights=change.lights or [(entity_id, "changed")]), {})
@@ -6057,6 +6063,20 @@ class Engine:
             raise
         except Exception:  # noqa: BLE001 — a task's failure must not go unseen
             log.exception("a lamp's change could not be judged")
+
+    def _lamp_left_on(self, entity_id: str, change: HandChange, look: tuple | None, holds: int) -> bool:
+        """A lamp somebody switched on at its own switch, on a chapter that leaves such a lamp on (`leaves_on`): when the look
+        has it off it is not put back and counts toward no limit. It stays marked by hand, as a lamp changed on a chapter that
+        carries on, until the next look, or until it is switched off again (`LampRunner.leave_on`): off by now, there is
+        nothing to say either. False when it is to go by the wall change's own way: the chapter puts every lamp back, the look
+        has this one on, or something stops any put-back now, which is then said."""
+        if not leaves_on(self._hold_chapter) or self._put_back_stops(look, holds) is not None:
+            return False
+        kept = self.lamps.leave_on(entity_id)
+        if kept:
+            text = self._change_words(replace(change, lights=[(entity_id, "on")]), {})
+            self._log("info", "override", f"{text}: left on", {**self._change_detail(replace(change, lights=[(entity_id, "on")])), "outcome": None})
+        return kept is not None
 
     def _touched(self, entity_id: str) -> None:
         """A light or lamp was changed by hand during the fade-off. Others changed with it are gathered for two seconds;
