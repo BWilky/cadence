@@ -1098,7 +1098,8 @@ room. For a lamp in such a group:
   was last seen is sent its level when Cadence runs the look. A lamp that was away when Cadence
   started, or that comes back changed, is marked, unless it comes back at its level. The 30 seconds
   after a connection in which a lamp coming back is never counted as changed do not apply to these
-  lamps.
+  lamps. After a power cut that is not what you want, as every lamp comes back as its hardware decides:
+  a setting has these lamps set right with the others (see *Send the look again after an outage*).
 - In a dry run no lamp is left alone for the night: a change counts as by hand until the next look,
   as for any lamp. Activity then says where Cadence would have the lamp, as nothing was sent.
 - On a day that runs only when occupied, a marked lamp that is on does not stop the building counting
@@ -1459,6 +1460,15 @@ a look applied by hand, a template change) always work, whatever the chapter's c
 - On a day that runs only when occupied, the day's own off scene pressed at a wall keypad is left
   standing: it is how people leave. So is every light switched off one by one, because that lights
   the same button. Any other off button is put back.
+- **Leave on a light that somebody switches on** is a further switch, shown while the choice is **Put
+  them back**, and off until you set it. With it on, a lamp this chapter has off (its look names it at
+  0, or does not name it and the default beneath has it off) that somebody switches on at its own switch
+  stays on, as on a chapter set to **Carry on**: until the next look or chapter. Switched off again by
+  hand, it is where the chapter has it, and all is as before. It does not count toward the limits, and
+  it stays on whatever is put back beside it. A lamp the chapter has on is put back however it was
+  changed, one still fading out counts as on until its fade ends, and a light that only a keypad scene
+  sets is put back too: the switch is for lamps. A change through Home Assistant, and a lamp in a group
+  that is left alone, are as without it.
 - Lamps on a chapter that puts its lights back are put back too, by the same wait and the same
   limits. A lamp in a group that is left alone is never put back (see *Groups that are left alone*).
   A lamp changed with nothing in Home Assistant behind it reads "by hand" (not "at a wall control").
@@ -1481,7 +1491,8 @@ a look applied by hand, a template change) always work, whatever the chapter's c
 - "Hall Pots and Hall Pendant switched off by the automation Evening Routine"
 
 Then Activity says what Cadence did, after a colon: "holding until 23:00" (or "holding until the next
-chapter"), "carrying on", "put back", "left as set, holding until 23:00" (a change through Home
+chapter"), "carrying on", "put back", "left on" (a lamp somebody switched on, on a chapter that leaves
+such a lamp on), "left as set, holding until 23:00" (a change through Home
 Assistant to the keypad lights on a chapter that puts lights back; a lamp reads "left as set"),
 "could not be put back", or "keeps being changed, so Cadence has stopped putting it back". The hold card shows the first part: which lights, what
 happened, and who or what. On the Now page, a change that carried on, was put back, or was given up on gets one row under the chapter,
@@ -1531,10 +1542,31 @@ it; the least is 1 minute.
 - Nothing is sent under a manual hold, with auto mode off, into an empty building on a day that *runs only
   when occupied*, for a look that was never sent, or while a template change waits for the next chapter. It
   is asked once: what stops it then stops it for good.
-- A lamp of a left-alone group that somebody has changed stays as it is. Other lights changed by hand are
-  taken back, as by any new look: on a chapter set to carry on, for example, a light dimmed before the
-  outage comes back to the chapter's level.
+- A lamp of a left-alone group that somebody has changed stays as it is, unless the switch below is on.
+  Other lights changed by hand are taken back, as by any new look: on a chapter set to carry on, for
+  example, a light dimmed before the outage comes back to the chapter's level.
 - Only a stop of Cadence and a lost connection count as an outage.
+
+**And set right the lights that are left alone.** After a power cut the lamps of a group that is left alone
+(see *Groups that are left alone*) come back as their own hardware decides too. Cadence cannot tell that from
+somebody's doing, so it leaves each one that is away from its level alone, until the night ends: door lights
+full on all night, or dark on a night with guests. This switch, under the minutes and off until you set it,
+is for that:
+
+- When Cadence itself was stopped for longer than the minutes (as it is when the power goes), every "left
+  alone until the night ends" is forgotten, and the look that comes up is sent to those lamps with the rest.
+  That is the look sent again, the look of a chapter that has started meanwhile, or one somebody applies in
+  the first minutes. Activity says so once: "Back after 42 minutes: the lights left alone are set right too".
+- What somebody had set before the power cut is forgotten with it.
+- A lamp that comes back later than Cadence, the same night, is sent its level the first time it is seen,
+  however it comes back. Once it has been seen, a change to it is somebody's again, and it is left alone as
+  always.
+- Nothing is sent, and nothing is forgotten, where the look itself is not sent: under a manual hold, with
+  auto mode off, or into an empty building.
+- A connection to Home Assistant that was lost while Cadence ran is not a power cut: the marks stay, however
+  long it was. Nor does Cadence notice a power cut of the lights alone.
+- If Cadence is started again before such a lamp has come back, the lamp is taken as found changed, as
+  without the switch.
 
 ### Conditions
 
@@ -1644,7 +1676,8 @@ for the button: away periods and storylines are saved as you add, change or remo
   it is on, nothing is sent even if this is off. **Behaviour** has **Fade Lutron scenes and
   lamps over each chapter's fade time**, the switch described under *Slow fades for Lutron scenes*.
   What a change by hand does is on each chapter's page, not here. **Send the look again after an outage**
-  is a number of minutes, or empty for never (see *Send the look again after an outage*).
+  is a number of minutes, or empty for never, and **And set right the lights that are left alone**, below it,
+  works only with a number there (see *Send the look again after an outage*).
   Under **Fine tuning** are **LED grace (s)**, how soon after Cadence fires a scene a keypad LED change
   is counted as Cadence's own (each chapter's fade time is added to it), and **Tick (s)**, how often
   Cadence checks the building, at least 5 seconds.
@@ -1689,7 +1722,7 @@ dark morning, whatever the rooms inside are doing.
 | Auto mode (its schedule or entity, and today's on or off) and the manual hold | The sensor groups |
 | **Motion** and **Building asleep** | The away periods |
 | The Away set-up: template, sensor, quiet times | The weather entity, the SpotifyPlus player and **Tick** |
-| **Fade Lutron scenes and lamps**, **LED grace**, **Send the look again after an outage** | The whole site's dry run |
+| **Fade Lutron scenes and lamps**, **LED grace**, **Send the look again after an outage** and the switch below it | The whole site's dry run |
 
 One storyline that runs into trouble does not stop another.
 
@@ -1756,7 +1789,8 @@ A page left open on a storyline that is removed goes to the first and says "That
 ### After an outage
 
 Each storyline has its own number of minutes for sending its look again after an outage: 10 in a new one, off
-in the first until you set it (see *Send the look again after an outage*, before this chapter).
+in the first until you set it (see *Send the look again after an outage*, before this chapter). Whether the
+lights left alone are set right too is each storyline's own as well, and off in a new one.
 
 ### Away with several storylines
 

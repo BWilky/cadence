@@ -52,6 +52,10 @@ Most entries are one of a few mistakes. Check a new feature against each.
 12. **Something of a storyline that outlives it, or something of the site's that goes with it.** Since 0.27.0 a storyline is
     removed while the others run. Every task, listener, document and entity an engine makes must go with it, and nothing it
     shares with the others may (see "Storylines that come and go").
+13. **A test that goes by the machine's speed.** The checks of a lamp burst are timed, and the store writes in the loop: with
+    every write 20 ms slower two or three looks of a check came due together, a lamp was sent to again before its first send
+    had been answered, and a test that counts the calls failed, on a slow machine only. Shorten those checks with
+    `conftest.quick_lamp_checks` (or `slow_checks`), never with `CHECK_AT` alone, and wait for what happens, not for a time.
 
 ---
 
@@ -213,6 +217,14 @@ Most entries are one of a few mistakes. Check a new feature against each.
 - **Guarded by:** `tests/test_storylines_api.py::test_an_old_page_keeps_when_the_look_is_sent_again`,
   `::test_an_outage_shorter_than_a_minute_is_refused`.
 
+### A page left open from before a light could be left on, and door lights set right
+- **Scenario:** a Chapters or a Settings page loaded on 0.27.0 is still open after the update to 0.28.0 and saves, after somebody
+  has switched on **Leave on a light that somebody switches on** or **And set right the lights that are left alone**.
+- **Catch:** both are plain switches whose default is off, so a save that wrote the body as sent would have switched them off.
+- **Rule now:** a save without the key keeps what the chapter, or that storyline, has stored; a page that sends it changes it.
+- **Guarded by:** `tests/test_leave_on.py::test_a_page_from_before_the_switch_keeps_it`,
+  `tests/test_storylines_api.py::test_an_old_page_keeps_whether_the_lights_left_alone_are_set_right`.
+
 ### Going back a version
 - **Scenario:** 0.19 cannot read templates saved by 0.20.
 - **Rule now:** none in code. The changelog says so, and an update is installed with a backup.
@@ -238,6 +250,10 @@ Most entries are one of a few mistakes. Check a new feature against each.
   stays on the document, so coming forward again it is in dry run again.) `resend_after_minutes`, `runtime/alive` and
   `applied.fade_ends` are ignored, and the first is dropped when 0.26.0 next saves the settings. Tried on an export of
   0.26.0 with a storyline in dry run, with the site in dry run, and with the storyline removed; not on a building.
+- **0.28.0 to 0.27.0:** everything loads. `leave_on`, `resend_left_alone`, the lamps' `left_on` and `up` in `runtime/alive` are
+  ignored, and each is dropped when 0.27.0 next writes the document it is in. So after coming forward again the switch of every
+  chapter saved meanwhile, and that of the settings if they were saved, is off. A lamp that was left on stays changed by hand
+  until the next look. Tried on an export of 0.27.0, with two storylines; not on a building.
 
 ## Saving from the app
 
@@ -627,6 +643,43 @@ Most entries are one of a few mistakes. Check a new feature against each.
   restored does not change.
 - **Guarded by:** `tests/test_put_back.py::test_a_look_light_changed_alone_during_the_wait_is_named`,
   `tests/test_hands.py::test_at_a_wall_since`.
+
+### Somebody wants light where the look has none
+- **Scenario:** in the small hours somebody switches on a lamp the chapter has off, at its own switch, on a chapter that puts its
+  lights back.
+- **Catch:** it was put out ten seconds later, and again the next two times: they stood in the dark until Cadence gave up. The
+  put-backs were used up as well, so the next change to anything else was not put back.
+- **Rule now:** a switch on the chapter (`leave_on`, off by default). With it such a lamp is left on and marked as on a chapter
+  that carries on, until the next look; nothing is counted, also past the limits. Only a lamp that went from off to on, and
+  whose target is off: one the look has on is put back whatever was done to it, one that never went off when it was asked to
+  and is then dimmed is put back, and one still fading to off is put back on its way.
+- **Guarded by:** `tests/test_leave_on.py::test_a_light_the_look_has_off_is_left_on`, `::test_the_next_look_takes_it`,
+  `::test_a_light_only_the_default_beneath_has_off`, `::test_under_the_default_itself`,
+  `::test_it_is_left_on_past_the_limits_too`, `::test_a_lamp_the_look_has_on_is_put_back`,
+  `::test_dimmed_while_it_was_to_be_off_is_not_switched_on`, `::test_a_lamp_on_its_way_to_off_is_put_back_on_its_way`,
+  `::test_a_lamp_that_is_off_all_along_is_left_on_during_the_fade`,
+  `::test_without_the_switch_it_is_put_back_and_counted`.
+
+### A light left on, then switched off again
+- **Catch:** marked by hand until the next look, it would not have been looked at the next time somebody switched it on, and
+  Activity would have said nothing.
+- **Rule now:** off, it is where the look has it, so its mark goes: at its report, when the change is judged (switched on and off
+  within the two seconds: nothing is said), and at a reconnect. Which lamps were left on is saved, so a restart changes nothing.
+  A Try or a preview makes the mark the press's own.
+- **Guarded by:** `tests/test_leave_on.py::test_switched_on_as_often_as_people_like`, `::test_on_and_off_again_at_once_is_nothing`,
+  `::test_switched_off_again_while_cadence_could_not_hear`, `::test_across_a_restart`,
+  `::test_a_press_in_the_app_makes_it_the_presss_own`.
+
+### Switched on a moment after Cadence put it out
+- **Catch:** the judging looks at the three seconds before a change, and found Cadence's own switching off in them: from on, to
+  off, to on read "changed", which is not "switched on", and the lamp would have been put out again.
+- **Rule now:** the report that marks the lamp says whether it went from off to on, not the judging's summary of those seconds.
+- **Guarded by:** `tests/test_leave_on.py::test_switched_on_just_after_cadence_put_it_out`.
+
+### A light left on while another is put back
+- **Rule now:** it is in no wait, so no put-back sends to it, whichever came first, and it does not make the wait longer.
+- **Guarded by:** `tests/test_leave_on.py::test_another_lamps_put_back_does_not_touch_it`,
+  `::test_a_keypad_scene_is_put_back_as_before`.
 
 ### A restart during a wait
 - **Rule now:** nothing about a wait is stored; nothing is sent afterwards.
@@ -2531,6 +2584,14 @@ Most entries are one of a few mistakes. Check a new feature against each.
 - **Rule now:** an engine that has left counts as in dry run, whatever its document says.
 - **Guarded by:** `tests/test_site_storylines.py::test_a_press_on_a_page_waiting_when_its_storyline_goes_sends_nothing`.
 
+### An away request that was waiting when its storyline went
+- **Scenario:** "End away" is pressed on the page of a storyline while somebody removes it; the request waits for the lock.
+- **Catch:** the periods, and the line that one ended, are the site's: the removed storyline deleted nothing (its store view is
+  closed), yet the first storyline's Activity said "Away ended early".
+- **Rule now:** once it has the lock, an away request of a storyline that has gone does nothing, says nothing in any Activity, and
+  answers "This storyline was removed".
+- **Guarded by:** `tests/test_site_storylines.py::test_an_away_request_waiting_when_its_storyline_goes_does_and_says_nothing`.
+
 ### A pass of the loop that had already begun
 - **Scenario:** the site's pass has its list of engines and waits for the lock; the storyline later in the list is removed.
 - **Rule now:** the pass looks again once it has the lock, and skips an engine that has gone.
@@ -2782,8 +2843,68 @@ Most entries are one of a few mistakes. Check a new feature against each.
   `::test_a_clock_set_back_does_not_lengthen_the_wait`.
 
 ### A lamp left alone, changed during the outage
-- **Rule now:** it is not sent; its neighbours are. Other lamps changed by hand are taken back, as by any look.
-- **Guarded by:** `tests/test_after_outage.py::test_a_lamp_left_alone_is_not_sent_while_its_neighbours_are`.
+- **Rule now:** it is not sent; its neighbours are. Other lamps changed by hand are taken back, as by any look. With
+  `resend_left_alone` (0.28.0) a stop of Cadence is another matter: see the next entries.
+- **Guarded by:** `tests/test_after_outage.py::test_a_lamp_left_alone_is_not_sent_while_its_neighbours_are`,
+  `::test_without_the_switch_they_are_as_before`, `::test_a_lost_connection_is_no_power_cut`,
+  `::test_a_stop_shorter_than_the_minutes_is_as_before`.
+
+### Door lights after a power cut
+- **Scenario:** the power goes at 23:50 for twenty minutes. The door lights, left alone once changed by hand, come back full on,
+  or off, or as they were; with Cadence, or minutes after it.
+- **Catch:** nothing is known of a lamp after a start, so each one away from its level was taken for a guest's doing and left
+  until the night ended: on all night, or dark on a night with guests.
+- **Rule now:** a setting (`resend_left_alone`, off by default). After a stop of Cadence longer than the outage minutes every mark
+  that tells of nobody since the start is forgotten just before the look goes out, whichever way it comes up, and for the rest
+  of the night a left-alone lamp first seen since the start is sent its level however it comes back. A limit that stops the
+  look leaves every mark. It is said once.
+- **Guarded by:** `tests/test_after_outage.py::test_the_door_lights_are_right_after_a_power_cut`,
+  `::test_what_is_said_of_a_power_cut`, `::test_what_stops_the_look_leaves_the_marks`,
+  `::test_a_hold_begun_while_the_look_waits_leaves_the_marks`,
+  `::test_a_chapter_that_changed_meanwhile_sets_them_right`, `::test_door_lights_in_a_slow_fade`,
+  `::test_a_door_light_the_look_does_not_name`, `::test_each_storyline_sets_its_own_lights_right`,
+  `::test_the_clock_put_right_sets_them_right_too`, `::test_a_dry_run_says_what_would_be_set_right`,
+  `::test_a_storyline_that_leaves_nothing_alone_says_nothing_of_it`.
+
+### A guest at the door just after a power cut
+- **Scenario:** Cadence is back and has seen the door light on; before the look goes out (the first tick, or up to five minutes
+  while the keypads load, or until the clock is right) the guest switches it off.
+- **Catch:** forgetting every mark as the look goes out would have undone that.
+- **Rule now:** a change of level of a lamp that has been seen since the start makes its mark somebody's, also when it was marked
+  before the cut or found changed at the start. Only the other marks are forgotten.
+- **Guarded by:** `tests/test_after_outage.py::test_a_change_before_the_first_tick_is_a_guests`,
+  `::test_a_change_while_the_look_waits_is_a_guests`, `::test_a_guests_change_before_the_clock_is_right_stays`.
+
+### A power cut that no tick judges
+- **Scenario:** the connection comes during the first tick, which brings up the chapter that changed; or somebody presses
+  "Re-apply current chapter" before the first tick, or while the look waits for its keypads.
+- **Catch:** any look that goes out while connected ends the judging of the outage, so the door lights would have been left as
+  the power cut had them.
+- **Rule now:** a look that goes out before the start has been judged judges it itself, for these lamps.
+- **Guarded by:** `tests/test_after_outage.py::test_a_look_sent_by_the_tick_that_connected_part_way_sets_them_right`,
+  `::test_a_look_applied_by_hand_as_cadence_is_back_sets_them_right`,
+  `::test_a_chapter_that_changes_while_the_look_waits_and_the_connection_is_lost`.
+
+### An update while Home Assistant is away
+- **Scenario:** Home Assistant is away for an hour, the lights keep their power, and Cadence is restarted in that hour.
+- **Catch:** the time Cadence was last connected is an hour old, which reads as an hour's stop: a guest's change from before would
+  have been forgotten.
+- **Rule now:** with the setting on, a tick with Home Assistant away writes when Cadence last ran (`up`), and how long it was
+  stopped counts from there. The start's own outage is judged first: two starts before Home Assistant answers are one power cut.
+- **Guarded by:** `tests/test_after_outage.py::test_a_restart_during_a_lost_connection_counts_from_the_stop`,
+  `::test_two_starts_before_home_assistant_answers_are_one_power_cut`,
+  `::test_a_restart_while_the_look_waits_sets_them_right_then`.
+
+### A door light that comes back long after Cadence
+- **Scenario:** its circuit, or its hub, is back hours later the same night; or Home Assistant restarts once more and it is there
+  when that is over; or auto mode is off at that moment; or it is first seen the next day.
+- **Rule now:** the same night, its first sight since the start is taken as a lamp that comes back as it went: sent its level, or,
+  while Cadence does not run the look, once it does. A change after that is somebody's. From the next night on it is as before: a
+  lamp found changed.
+- **Guarded by:** `tests/test_after_outage.py::test_a_door_light_that_comes_back_hours_later_the_same_night`,
+  `::test_a_door_light_first_found_at_a_later_connection`,
+  `::test_a_door_light_back_while_cadence_does_not_run_the_look`,
+  `::test_a_door_light_back_and_changed_while_cadence_does_not_run_the_look`, `::test_the_recovery_ends_with_the_night`.
 
 ### A look picked in the app while Home Assistant was away
 - **Rule now:** it never reached the lights, so it is sent when the connection is back, as the look that is on.
@@ -3051,7 +3172,9 @@ in this repository. That is a debt. Go through these again when the router, the 
   under way, music that waits for its delay. A lamp fade begun before the dry run was switched on goes on too, if it has not
   ended. The site's own switch has always done this. Nothing is sent at the moment of switching.
 - On a chapter that puts its lights back, a change at a wall control that is still being judged, or still waits to be put back
-  (a minute at most), when a storyline's dry run goes off is put back for real. No test guards it.
+  (a minute at most), when a storyline's dry run goes off is put back for real. A change made through Home Assistant that is still
+  being judged then (two seconds) begins its hold just after the dry run has ended, so that hold is a real one, until the next
+  chapter. No test guards either.
 - A Lutron fade already handed to Home Assistant runs to its end when its storyline is removed, and the keypad button may not
   light: stopping it would mean sending.
 - The entities of a removed storyline stay in Home Assistant until it restarts when Home Assistant cannot be reached at the
@@ -3060,7 +3183,19 @@ in this repository. That is a debt. Go through these again when the router, the 
   may miss the outage or name it too short. The next chapter puts the lights right.
 - A host that is frozen for an hour and goes on without losing the connection is not seen as an outage: only a start or a lost
   connection is judged.
+- A host suspended (a virtual machine, say) within ten minutes of Cadence's start reads as a clock put forward: the clock that
+  nothing puts forward stands still meanwhile. The outage is judged once more, with that time in it. That is right: Cadence was
+  stopped.
 - After a power cut the outage can read up to a minute longer than it was: the time is written once a minute.
+- A power cut of the lights alone, or one shorter than the minutes, is not recognised: door lights that come back changed are
+  taken for somebody's, as before 0.28.0.
+- After a power cut a door light that is first seen at one level and reports another a moment later, before the look has gone
+  out (hardware that comes up in steps, an integration that shows an old state first), is taken for changed by somebody, and
+  left alone. Once the look has gone out its check covers that.
+- When Cadence is started again before a door light has come back after a power cut (and after the look went out), the light is
+  taken as found changed: that it was awaited is not saved.
+- When a look goes out in the minutes before a host's clock is right (a chapter that starts, or one applied by hand), the outage
+  is not judged again, and the door lights stay as the power cut left them, until the night ends.
 - On a chapter set to carry on, a light changed by hand before an outage is taken back when the look is sent again.
 - While a template change waits for the next chapter, nothing is sent after an outage.
 - The site's name saved through `PUT /api/settings` by hand could give two storylines one name: the app never sends one there.
