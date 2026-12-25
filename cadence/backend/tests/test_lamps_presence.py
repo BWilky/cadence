@@ -7,7 +7,6 @@ from datetime import timedelta
 
 import pytest
 
-from cadence.engine import lamp_runner
 from cadence.engine.engine import KIND_PLAN, KIND_TEMPLATE, Engine
 from cadence.models import LampColour, LampGroup, LampLevel, LampScene
 
@@ -258,7 +257,7 @@ async def test_a_lost_lamp_fade_is_backed_up_at_the_end(engine, fake_ha, now):
 
 async def test_the_backup_leaves_a_landing_fade_alone(engine, fake_ha, now, monkeypatch):
     await _fading(engine, fake_ha, now)
-    monkeypatch.setattr(lamp_runner, "CHECK_AT", (0.5, 1.0, 1.5))  # the landing's check is still to come at the tick
+    quick_lamp_checks(monkeypatch, (0.5, 1.0, 1.5))  # the landing's check is still to come at the tick
     now[0] = START + FADE_S + 1
     await engine.lamps.step(now[0])  # lands: the off burst goes out, and its check waits
     await asyncio.sleep(0.01)

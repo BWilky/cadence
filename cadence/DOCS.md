@@ -1555,15 +1555,19 @@ is for that:
 
 - When Cadence itself was stopped for longer than the minutes (as it is when the power goes), every "left
   alone until the night ends" is forgotten, and the look that comes up is sent to those lamps with the rest.
+  Only the stop counts: the time Home Assistant then takes to answer does not make a short restart a power cut.
   That is the look sent again, the look of a chapter that has started meanwhile, or one somebody applies in
   the first minutes. Activity says so once: "Back after 42 minutes: the lights left alone are set right too".
-- What somebody had set before the power cut is forgotten with it. Cadence cannot tell a power cut from a long
+- What somebody had set before the power cut is forgotten with it. So is a change made between the power coming
+  back and Cadence first seeing the light: nothing tells it from the light's own doing. Cadence cannot tell a power cut from a long
   stop of its own machine (an update that takes a quarter of an hour, say): give more minutes than that takes.
 - A lamp that comes back later than Cadence, the same night, is sent its level the first time it is seen,
   however it comes back. Once it has been seen, a change to it is somebody's again, and it is left alone as
   always.
 - Nothing is sent, and nothing is forgotten, where the look itself is not sent: under a manual hold, with
-  auto mode off, or into an empty building.
+  auto mode off, or into an empty building; nor in a dry run, where Activity says what would be done.
+- Activity does not first say of each of these lamps that it was found changed and is left alone: that is said
+  only once it is clear that they are not set right.
 - A connection to Home Assistant that was lost while Cadence ran is not a power cut: the marks stay, however
   long it was. Nor does Cadence notice a power cut of the lights alone.
 - If Cadence is started again before such a lamp has come back, the lamp is taken as found changed, as
@@ -1850,8 +1854,16 @@ event_data:
 Every command takes it. Without it, a command is for the first storyline. The answer is in `last_command` on
 the storyline's own status entity; for an id that no storyline has it is on `sensor.cadence_status`
 ("Unknown storyline 'extrior'"). Away periods and conditions are the whole site's, whichever storyline is
-named. Fire the event itself, as above: `script.cadence_command`, as the card's README gives it, does not
-pass `storyline` on. The dashboard cards show the first storyline, and their buttons are for it.
+named. `script.cadence_command` takes `storyline` too when it is the script in the card repository's README
+from `cadence-card` 1.4.0 on. An older one drops it, and the command then goes to the first storyline: put the
+newer script in, or fire the event itself, as above.
+
+The dashboard cards show the first storyline unless they are told otherwise. From these versions they can show
+another one, beside the first or alone, and send it commands: `cadence-card` 1.4.0, `station-cadence-view`
+1.14.0, `station-cadence-tablet` 1.2.0. How is in that README (*More than one storyline*). They need the newer
+script as well; with an older one they say so and send nothing to the other storyline. An older card file does
+not know `storyline:` or `storylines:`: it shows the first storyline, and its buttons are for that one. So put
+the script in first, then update the card files, and only then name a storyline on a dashboard.
 
 ## Helper sensors you will want
 
@@ -1889,7 +1901,8 @@ with a sheet (phones) or dialog (tablets) showing auto mode, the current chapter
 away mode, and controls for all of them; **station-cadence-view**, a phone view that wraps a
 dashboard's light zones and swaps the layout with auto mode; and **station-cadence-tablet**, the same
 for wall tablets. Installation, options and the
-`script.cadence_command` script they use are in that repository's README. They show the first storyline.
+`script.cadence_command` script they use are in that repository's README. They show the first storyline; newer
+versions can show another as well (see *In Home Assistant*, under *Storylines*).
 
 Cadence publishes three entities for it, and for your own automations:
 
@@ -2174,8 +2187,9 @@ event_data:
   date: "2026-12-25"   # optional: today when left out
 ```
 
-Fire the event itself, as above: `script.cadence_command`, as the card's README gives it, does not
-pass `name`, `id` or `value` on.
+`script.cadence_command` takes `name`, `id` and `value` too when it is the script in the card repository's
+README from `cadence-card` 1.4.0 on. An older one does not pass them on: put the newer one in, or fire the event
+itself, as above.
 
 | Field | Values | Default | Meaning |
 | --- | --- | --- | --- |

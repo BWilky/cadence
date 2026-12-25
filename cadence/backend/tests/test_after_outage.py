@@ -78,24 +78,34 @@ async def _lit(engine, fake_ha, minutes: float | None = 10, when: datetime = NIN
     fake_ha.calls.clear()
 
 
-async def _start(fake_ha, store, tmp_path, when: datetime) -> Engine:
-    """Cadence starts at `when`, as it really does: a first tick before Home Assistant answers, then the connection. Its
-    monotonic clock moves with the time the test gives it: the host's clock is right (`_behind`: when it is not)."""
+async def _started(fake_ha, store, tmp_path, when: datetime) -> Engine:
+    """Cadence starts at `when`, and Home Assistant has not answered yet: one tick. Its monotonic clock moves with the time the
+    test gives it: the host's clock is right (`_behind`: when it is not)."""
     fake_ha.connected.clear()
     again = make_engine(store, fake_ha, tmp_path, connect=False)
     again.lamps.clock = lambda: again.now().timestamp()
     again.monotonic, again._began = (lambda: again.now().timestamp()), when.timestamp()  # type: ignore[method-assign]
     await _tick(again, when)
+    return again
+
+
+async def _start(fake_ha, store, tmp_path, when: datetime) -> Engine:
+    """Cadence starts at `when`, as it really does: a first tick before Home Assistant answers, then the connection."""
+    again = await _started(fake_ha, store, tmp_path, when)
     _connect(again, fake_ha)
     return again
 
 
-async def _restart(engine, fake_ha, store, tmp_path, when: datetime) -> Engine:
-    """The add-on is stopped, and starts again at `when`: not ticked since the connection."""
+async def _stop(engine, fake_ha) -> None:
     await engine.stop()
     fake_ha._listeners.clear()
     fake_ha._conn.clear()
     fake_ha._events = {}
+
+
+async def _restart(engine, fake_ha, store, tmp_path, when: datetime) -> Engine:
+    """The add-on is stopped, and starts again at `when`: not ticked since the connection."""
+    await _stop(engine, fake_ha)
     return await _start(fake_ha, store, tmp_path, when)
 
 
@@ -1603,15 +1613,114 @@ async def test_without_the_switch_they_are_as_before(engine, fake_ha, store, tmp
 
 
 async def test_what_is_said_of_a_power_cut(engine, fake_ha, store, tmp_path):
-    """The lamps found away from the look are said as ever at the connection; the tick then says the look, and what it does
-    about them, once."""
+    """The look, and that the lights left alone are set right with it, once. None of them is first said to be left alone."""
     await _cabins(engine, fake_ha, _night(23, 30))
     again = await _power_cut(engine, fake_ha, store, tmp_path, _night(23, 50), levels=FULL)
-    assert _lines(again, DOOR)[-1] == f"{DOOR} was found changed after Cadence was away: left alone until the night ends"
-    await _nights_tick(again, _night(0, 10))
-    await _nights_tick(again, _night(0, 11))
+    for minute in (10, 11, 25):
+        await _nights_tick(again, _night(0, minute))
     assert _logged(again, "Back after") == ["Back after 20 minutes: 'Late' · On", TOO]
+    assert [m for eid in DOORS for m in _lines(again, eid)] == []
     assert len(_sent_to(fake_ha, DOOR)) == len(_sent_to(fake_ha, SWITCH)) == 1
+
+
+FOUND = "was found changed after Cadence was away: left alone until the night ends"
+
+
+async def test_nor_is_one_seen_while_the_look_waits(engine, fake_ha, store, tmp_path):
+    """A lamp found at the connection, one that reports for the first time meanwhile, and one the look does not name."""
+    await _cabins(engine, fake_ha, _night(23, 30))
+    fake_ha.lamp("light.cabin_side")
+    engine.save_lamp_group(LampGroup(id="doors", name="Doors", entities=[*DOORS, "light.cabin_side"], leave_alone=True))
+    scene = engine.store.get("scene", "c_night")
+    engine.store.put("scene", "c_night", {**scene, "ha_scenes": [{"entity_id": SUNNY, "led_entity": LED}]})
+    levels = {**FULL, LED: None, SWITCH: None, "light.cabin_side": None}
+    again = await _power_cut(engine, fake_ha, store, tmp_path, _night(23, 50), levels=levels)
+    await _nights_tick(again, _night(0, 10))
+    await _guest(fake_ha, SWITCH, 100)
+    await _guest(fake_ha, "light.cabin_side", 100)
+    assert set(again.lamps.left) == {*DOORS, "light.cabin_side"} and not _logged(again, "until the night ends")
+    fake_ha.set(LED, "off")
+    await _nights_tick(again, _night(0, 12))
+    await _nights_tick(again, _night(0, 25))
+    assert _logged(again, "Back after")[-1] == TOO and not _logged(again, "until the night ends") and again.lamps.left == {}
+
+
+@pytest.mark.parametrize("seen", ["at the connection", "later"])
+async def test_a_guests_change_before_the_look_goes_out_is_said(engine, fake_ha, store, tmp_path, seen):
+    """Its mark is the guest's then, and is said as it becomes so, once."""
+    again = await _waiting_for_keypads(engine, fake_ha, store, tmp_path, None if seen == "later" else 100)
+    if seen == "later":
+        await _guest(fake_ha, DOOR, 100)
+    assert not _lines(again, DOOR)
+    await _guest(fake_ha, DOOR, 25)
+    await _guest(fake_ha, DOOR, 50)
+    said = _lines(again, DOOR)
+    assert len(said) == 1 and said[0].endswith("left alone until the night ends")
+    fake_ha.set(LED, "off")
+    await _nights_tick(again, _night(0, 12))
+    assert _lines(again, DOOR) == said and set(again.lamps.left) == {DOOR} and _shows(fake_ha, DOOR) == {DOOR: 50}
+
+
+@pytest.mark.parametrize("why", ["the switch is off", "the stop was short", "a limit", "the switch goes off", "a hold begins"])
+async def test_where_they_are_not_set_right_the_lines_come(engine, fake_ha, store, tmp_path, why):
+    """At the connection, as ever, when it is known by then; else on the tick that finds nothing will set them right."""
+    await _cabins(engine, fake_ha, too=why != "the switch is off")
+    scene = engine.store.get("scene", "c_evening")
+    if why in ("the switch goes off", "a hold begins"):
+        engine.store.put("scene", "c_evening", {**scene, "ha_scenes": [{"entity_id": SUNNY, "led_entity": LED}]})
+    if why == "a limit":
+        engine.set_auto_override("off")
+    back = _night(20, 5) if why == "the stop was short" else _night(20, 20)
+    again = await _power_cut(engine, fake_ha, store, tmp_path, _night(20), back=back, levels={DOOR: 100, SWITCH: 0, LED: None})
+    lines = [f"{DOOR} {FOUND}", f"{SWITCH} {FOUND}"]
+    known = why in ("the switch is off", "the stop was short")
+    assert _logged(again, FOUND) == (lines if known else [])
+    await _nights_tick(again, back)
+    if why == "the switch goes off":
+        assert not _logged(again, FOUND)
+        _left_too(again, False)
+    if why == "a hold begins":
+        assert not _logged(again, FOUND)
+        again._begin_hold("Held from the app")
+    for minutes in (1, 2, 8):
+        await _nights_tick(again, back + timedelta(minutes=minutes))
+    assert _logged(again, FOUND) == lines and set(again.lamps.left) == set(DOORS) and not _logged(again, "set right too")
+
+
+@pytest.mark.parametrize("cut", [True, False])
+async def test_a_machine_that_has_just_booted_may_have_the_wrong_time(engine, fake_ha, store, tmp_path, cut):
+    """The clock starts at the minute the power went, so the stop reads as short at first. A machine up for two minutes only
+    keeps the lines back until the clock has been put right, or for ten minutes, when it takes the time as it is."""
+    await _cabins(engine, fake_ha, _night(23, 30))
+    await _nights_tick(engine, _night(23, 50))
+    await _stop(engine, fake_ha)
+    for eid in DOORS:
+        state, attrs = _put(fake_ha, eid, 100)
+        fake_ha.set(eid, state, **attrs)
+    fake_ha.connected.clear()
+    fresh = make_engine(store, fake_ha, tmp_path, connect=False)
+    fresh.lamps.clock = lambda: fresh.now().timestamp()
+    fresh._began = 120.0  # the machine had been up for two minutes
+
+    async def at(minutes: float, by: timedelta) -> None:
+        """A tick so long after the start, at ten past midnight, with the clock `by` behind."""
+        fresh.monotonic = lambda: 120.0 + minutes * 60  # type: ignore[method-assign]
+        await _nights_tick(fresh, _night(0, 10) + timedelta(minutes=minutes) - by)
+
+    await at(0, CUT)
+    _connect(fresh, fake_ha)
+    for minutes in (0.2, 1):
+        await at(minutes, CUT)
+    assert set(fresh.lamps.left) == set(DOORS) and not _logged(fresh, FOUND)
+    if cut:
+        await at(3, timedelta(0))
+        await at(12, timedelta(0))
+        assert _logged(fresh, TOO) and not _logged(fresh, FOUND) and fresh.lamps.left == {}
+    else:
+        await at(9, CUT)
+        assert not _logged(fresh, FOUND)
+        await at(10.5, CUT)
+        assert len(_logged(fresh, FOUND)) == 2 and set(fresh.lamps.left) == set(DOORS)
 
 
 async def test_a_storyline_that_leaves_nothing_alone_says_nothing_of_it(engine, fake_ha, store, tmp_path):
@@ -1630,6 +1739,24 @@ async def test_a_dry_run_says_what_would_be_set_right(engine, fake_ha, store, tm
     await _nights_tick(again, _night(0, 10))
     assert fake_ha.calls == []
     assert _logged(again, "left alone") == ["Back after 20 minutes: the lights left alone would be set right too (dry run)"]
+
+
+async def test_a_dry_run_forgets_no_mark(engine, fake_ha, store, tmp_path):
+    """A guest's from before the cut: nothing was sent, so nothing changes. Live again the same night, it is left as it was."""
+    await _cabins(engine, fake_ha, _night(23, 30))
+    await _guest(fake_ha, SWITCH, 100)
+    s = engine.settings()
+    s.dry_run = True
+    engine.save_settings(s)
+    again = await _power_cut(engine, fake_ha, store, tmp_path, _night(23, 50), levels={DOOR: None})
+    await _nights_tick(again, _night(0, 10))
+    assert len(_logged(again, "would be set right too")) == 1
+    assert set(again.lamps.left) == {SWITCH} == set(store.get("runtime", "state")["lamps"]["left"]) and SWITCH in again.lamps.by_hand
+    s.dry_run = False
+    again.save_settings(s)
+    await _guest(fake_ha, DOOR, 100)  # first seen now: no look has set anything right, so it is as before
+    await _nights_tick(again, _night(1))
+    assert set(again.lamps.left) == set(DOORS) and _shows(fake_ha, *DOORS) == {DOOR: 100, SWITCH: 100}
 
 
 async def test_a_stop_shorter_than_the_minutes_is_as_before(engine, fake_ha, store, tmp_path):
@@ -1681,6 +1808,55 @@ async def test_a_restart_during_a_lost_connection_counts_from_the_stop(engine, f
     assert _shows(fake_ha) == (EVENING if right else {**EVENING, SWITCH: 0}) and set(again.lamps.left) == (set() if right else {SWITCH})
     await _nights_tick(again, back + timedelta(minutes=2))
     assert set(_stamp(again)) == {"at"}  # connected again: the one time says it all
+
+
+@pytest.mark.parametrize("lost", [True, False], ids=["away at the stop", "there at the stop"])
+@pytest.mark.parametrize("starts", [1, 2])
+async def test_a_short_restart_is_no_power_cut_however_long_home_assistant_takes(engine, fake_ha, store, tmp_path, lost, starts):
+    """Cadence is stopped for a minute (once, or twice), and Home Assistant answers twenty minutes later. The look is sent again
+    for the whole outage; the lights left alone go by how long Cadence itself was stopped."""
+    await _cabins(engine, fake_ha)
+    await _guest(fake_ha, SWITCH, 0)
+    minute = 5
+    await _nights_tick(engine, SIX_PM + timedelta(minutes=minute))
+    if lost:
+        _lose(engine, fake_ha)
+        minute += 1
+        await _nights_tick(engine, SIX_PM + timedelta(minutes=minute))
+    again = engine
+    for _ in range(starts):
+        await _stop(again, fake_ha)
+        minute += 1
+        again = await _started(fake_ha, store, tmp_path, SIX_PM + timedelta(minutes=minute))
+        for _ in range(8):
+            minute += 1
+            await _nights_tick(again, SIX_PM + timedelta(minutes=minute))
+    minute += 3
+    _freeze(again, SIX_PM + timedelta(minutes=minute))
+    _connect(again, fake_ha)
+    fake_ha.calls.clear()
+    await _nights_tick(again, SIX_PM + timedelta(minutes=minute))
+    assert _logged(again, "Back after") == [f"Back after {minute - 5} minutes: 'Dusk' · On"]
+    assert set(again.lamps.left) == {SWITCH} and _shows(fake_ha) == {**EVENING, SWITCH: 0}
+
+
+@pytest.mark.parametrize(("stopped", "right"), [(9, False), (11, True)])
+async def test_a_short_cut_counts_by_the_stop_alone(engine, fake_ha, store, tmp_path, stopped, right):
+    """Without power for nine minutes or eleven; Home Assistant answers six minutes after Cadence has started."""
+    await _cabins(engine, fake_ha, _night(23, 30))
+    start = _night(23, 50) + timedelta(minutes=stopped)
+    await _nights_tick(engine, _night(23, 50))
+    await _stop(engine, fake_ha)
+    for eid in DOORS:
+        state, attrs = _put(fake_ha, eid, 100)
+        fake_ha.set(eid, state, **attrs)
+    again = await _started(fake_ha, store, tmp_path, start)
+    for minutes in (3, 6):
+        await _nights_tick(again, start + timedelta(minutes=minutes))
+    _connect(again, fake_ha)
+    await _nights_tick(again, start + timedelta(minutes=6))
+    assert _logged(again, "Back after")[0] == f"Back after {stopped + 6} minutes: 'Late' · On"
+    assert set(again.lamps.left) == (set() if right else set(DOORS)) and len(_logged(again, "set right too")) == int(right)
 
 
 async def test_two_starts_before_home_assistant_answers_are_one_power_cut(engine, fake_ha, store, tmp_path):
@@ -1832,14 +2008,15 @@ async def test_a_look_applied_by_hand_as_cadence_is_back_sets_them_right(engine,
     assert _logged(again, "Back after") == [TOO]
 
 
-async def _waiting_for_keypads(engine, fake_ha, store, tmp_path) -> Engine:
-    """Back at 00:10 with the door lights full on, and the look waiting for a keypad Home Assistant has not loaded."""
+async def _waiting_for_keypads(engine, fake_ha, store, tmp_path, door: int | None = 100) -> Engine:
+    """Back at 00:10 with the door dimmer full on (or at `door`; None: out of reach), the door switch out of reach, and the look
+    waiting for a keypad Home Assistant has not loaded."""
     await _cabins(engine, fake_ha, _night(23, 30))
     scene = engine.store.get("scene", "c_night")
     engine.store.put("scene", "c_night", {**scene, "ha_scenes": [{"entity_id": SUNNY, "led_entity": LED}]})
-    again = await _power_cut(engine, fake_ha, store, tmp_path, _night(23, 50), levels={**FULL, LED: None, SWITCH: None})
+    again = await _power_cut(engine, fake_ha, store, tmp_path, _night(23, 50), levels={**FULL, LED: None, SWITCH: None, DOOR: door})
     await _nights_tick(again, _night(0, 10))
-    assert not _logged(again, "Back after") and set(again.lamps.left) == {DOOR}
+    assert not _logged(again, "Back after") and set(again.lamps.left) == ({DOOR} if door else set())
     return again
 
 
@@ -1853,6 +2030,83 @@ async def test_a_change_while_the_look_waits_is_a_guests(engine, fake_ha, store,
     await _nights_tick(again, _night(0, 12))
     assert _logged(again, "Back after") == ["Back after 20 minutes: 'Late' · On", TOO]
     assert _shows(fake_ha) == {**NIGHT, DOOR: 25} and set(again.lamps.left) == {DOOR}
+
+
+@pytest.mark.parametrize("marked", ["found at the start", "before the cut"])
+async def test_a_change_nobody_heard_while_the_look_waits_is_a_guests(engine, fake_ha, store, tmp_path, marked):
+    """The door dimmer was seen full on at the start. Home Assistant is lost once more, and a guest sets it to a quarter
+    meanwhile: it is found so at the connection."""
+    await _cabins(engine, fake_ha, _night(23, 30))
+    scene = engine.store.get("scene", "c_night")
+    engine.store.put("scene", "c_night", {**scene, "ha_scenes": [{"entity_id": SUNNY, "led_entity": LED}]})
+    if marked == "before the cut":
+        await _guest(fake_ha, DOOR, 100)
+    again = await _power_cut(engine, fake_ha, store, tmp_path, _night(23, 50), levels={**FULL, LED: None})
+    await _nights_tick(again, _night(0, 10))
+    _lose(again, fake_ha)
+    await _nights_tick(again, _night(0, 11))
+    state, attrs = _put(fake_ha, DOOR, 25)
+    fake_ha.set(DOOR, state, **attrs)
+    fake_ha.set(LED, "off")
+    _connect(again, fake_ha)
+    for minute in (12, 13):
+        await _nights_tick(again, _night(0, minute))
+    assert _logged(again, "Back after") == ["Back after 20 minutes: 'Late' · On", TOO]
+    assert _shows(fake_ha) == {**NIGHT, DOOR: 25} and set(again.lamps.left) == {DOOR}
+
+
+@pytest.mark.parametrize("cut_again", [False, True], ids=["a restart", "a second cut"])
+async def test_a_guests_change_before_a_restart_while_the_look_waits(engine, fake_ha, store, tmp_path, cut_again):
+    """Seen at the start and set by a guest while the look waits; then Cadence is restarted, still in that wait: the light is the
+    guest's. Had the power gone a second time instead, for twenty minutes, it would be forgotten with the rest."""
+    again = await _waiting_for_keypads(engine, fake_ha, store, tmp_path)
+    await _guest(fake_ha, DOOR, 25)
+    await _nights_tick(again, _night(0, 11))
+    assert store.get("runtime", "state")["lamps"]["theirs"] == [DOOR]
+    await again.stop()
+    fake_ha._listeners.clear()
+    fake_ha._conn.clear()
+    fake_ha.set(LED, "off")
+    back = _night(0, 31) if cut_again else _night(0, 12)
+    again = await _start(fake_ha, store, tmp_path, back)
+    await _nights_tick(again, back)
+    assert len(_logged(again, "set right too")) == 1
+    assert _shows(fake_ha) == (NIGHT if cut_again else {**NIGHT, DOOR: 25}) and set(again.lamps.left) == (set() if cut_again else {DOOR})
+
+
+async def test_a_change_from_before_the_cut_is_forgotten_whatever_follows(engine, fake_ha, store, tmp_path):
+    """A guest's change at eleven, saved as theirs, and an update at a quarter past, which keeps it theirs. Then the power goes, and
+    after it Cadence starts twice before Home Assistant answers."""
+    await _cabins(engine, fake_ha)
+    await _guest(fake_ha, SWITCH, 0)
+    await _nights_tick(engine, _night(22, 50))
+    engine = await _restart(engine, fake_ha, store, tmp_path, _night(22, 51))
+    await _nights_tick(engine, _night(22, 51))
+    assert store.get("runtime", "state")["lamps"]["theirs"] == [SWITCH] and engine.lamps._unsure == set()
+    again = await _power_cut(engine, fake_ha, store, tmp_path, _night(22, 55))
+    _lose(again, fake_ha)
+    fake_ha._conn.clear()
+    for minute in (15, 17):
+        await _nights_tick(again, _night(23, minute))
+    assert store.get("runtime", "alive")["cut"] is True
+    await again.stop()
+    fake_ha._listeners.clear()
+    again = await _start(fake_ha, store, tmp_path, _night(23, 18))
+    await _nights_tick(again, _night(23, 18))
+    assert _shows(fake_ha) == EVENING and again.lamps.left == {} and len(_logged(again, "set right too")) == 1
+    assert set(_stamp(again)) == {"at"}
+
+
+async def test_whose_a_mark_is_is_stored_with_the_switch_on_only(engine, fake_ha, store):
+    await _cabins(engine, fake_ha, too=False)
+    await _guest(fake_ha, SWITCH, 0)
+    assert set(store.get("runtime", "state")["lamps"]) == {"targets", "by_hand", "fade", "left", "night"}
+    _left_too(engine)
+    await _guest(fake_ha, DOOR, 100)
+    assert store.get("runtime", "state")["lamps"]["theirs"] == sorted(DOORS)
+    for bad in (7, DOOR, {"a": 1}, [None, PATH]):
+        engine.lamps.load({**store.get("runtime", "state")["lamps"], "theirs": bad})
+        assert set(engine.lamps.left) == engine.lamps._unsure == set(DOORS), bad
 
 
 async def test_a_change_before_the_first_tick_is_a_guests(engine, fake_ha, store, tmp_path):
@@ -1920,6 +2174,28 @@ async def test_a_restart_after_the_connection_was_lost_while_the_look_waits(engi
     assert _shows(fake_ha) == NIGHT and again.lamps.left == {} and len(_logged(again, "set right too")) == 1
 
 
+async def test_a_short_stop_after_a_long_loss_while_the_look_waits(engine, fake_ha, store, tmp_path):
+    """Home Assistant was away for five minutes, Cadence running, and the look waits for its keypads for four when Cadence is
+    restarted for one; the minutes are three."""
+    await _cabins(engine, fake_ha)
+    scene = engine.store.get("scene", "c_evening")
+    engine.store.put("scene", "c_evening", {**scene, "ha_scenes": [{"entity_id": SUNNY, "led_entity": LED}]})
+    _resend(engine, 3)
+    await _guest(fake_ha, SWITCH, 0)
+    fake_ha.set(LED, "unavailable")
+    _lose(engine, fake_ha)
+    for minutes in (1, 3, 5):
+        await _nights_tick(engine, SIX_PM + timedelta(minutes=minutes))
+    _connect(engine, fake_ha)
+    for minutes in (5, 7, 9):
+        await _nights_tick(engine, SIX_PM + timedelta(minutes=minutes))
+    assert not _logged(engine, "Back after")
+    again = await _restart(engine, fake_ha, store, tmp_path, SIX_PM + timedelta(minutes=10))
+    fake_ha.set(LED, "off")
+    await _nights_tick(again, SIX_PM + timedelta(minutes=10))
+    assert _logged(again, "Back after") == ["Back after 10 minutes: 'Dusk' · On"] and set(again.lamps.left) == {SWITCH}
+
+
 async def test_with_the_switch_off_no_time_is_kept_while_home_assistant_is_away(engine, fake_ha):
     await _cabins(engine, fake_ha, too=False)
     _lose(engine, fake_ha)
@@ -1959,8 +2235,11 @@ async def test_the_clock_put_right_sets_them_right_too(engine, fake_ha, store, t
     assert _shows(fake_ha) == NIGHT and again.lamps.left == {}
 
 
-async def test_a_guests_change_before_the_clock_is_right_stays(engine, fake_ha, store, tmp_path):
+@pytest.mark.parametrize("touched", [False, True], ids=["found at the start", "a guest's before too"])
+async def test_a_guests_change_before_the_clock_is_right_stays(engine, fake_ha, store, tmp_path, touched):
     await _cabins(engine, fake_ha, _night(23, 30))
+    if touched:
+        await _guest(fake_ha, DOOR, 60)  # (saved as a guest's)
     back = _night(0, 10)
     again = await _power_cut(engine, fake_ha, store, tmp_path, _night(23, 50), back=back - CUT, levels=FULL)
     again.monotonic, again._began = (lambda: back.timestamp()), back.timestamp()  # type: ignore[method-assign]
@@ -1969,6 +2248,42 @@ async def test_a_guests_change_before_the_clock_is_right_stays(engine, fake_ha, 
     await _behind(again, back + timedelta(minutes=3), timedelta(0))
     await again.lamps.settle()
     assert _shows(fake_ha) == {**NIGHT, DOOR: 25} and set(again.lamps.left) == {DOOR}
+
+
+async def _host_restarted(engine, fake_ha, store, tmp_path) -> tuple[Engine, datetime]:
+    """The machine is restarted at eight, five minutes in all, with the lights on power and a guest's change among them. Its
+    clock starts five minutes behind, and Home Assistant answers seven minutes after Cadence."""
+    await _cabins(engine, fake_ha)
+    await _guest(fake_ha, SWITCH, 0)
+    await _nights_tick(engine, _night(20))
+    await _stop(engine, fake_ha)
+    start, behind = _night(20, 5), timedelta(minutes=5)
+    again = await _started(fake_ha, store, tmp_path, start - behind)
+    again._began = start.timestamp()
+    for minutes in (0, 3, 7):
+        await _behind(again, start + timedelta(minutes=minutes), behind)
+    _connect(again, fake_ha)
+    return again, start
+
+
+async def test_a_clock_put_right_makes_no_power_cut_of_a_slow_start(engine, fake_ha, store, tmp_path):
+    """Twelve minutes away by the right clock, five of them stopped."""
+    again, start = await _host_restarted(engine, fake_ha, store, tmp_path)
+    await _behind(again, start + timedelta(minutes=7), timedelta(minutes=5))
+    assert not _logged(again, "Back after")
+    for minutes in (8, 9):
+        await _behind(again, start + timedelta(minutes=minutes), timedelta(0))
+    assert _logged(again, "Back after") == ["Back after 12 minutes: 'Dusk' · On"]
+    assert set(again.lamps.left) == {SWITCH} and _shows(fake_ha) == {**EVENING, SWITCH: 0}
+
+
+async def test_nor_does_a_look_applied_by_hand_before_the_first_tick(engine, fake_ha, store, tmp_path):
+    again, start = await _host_restarted(engine, fake_ha, store, tmp_path)
+    again.monotonic = lambda: (start + timedelta(minutes=8)).timestamp()  # type: ignore[method-assign]
+    _freeze(again, start + timedelta(minutes=8))
+    assert await again.manual_apply(None, None)
+    await again.lamps.settle()
+    assert set(again.lamps.left) == {SWITCH} and _shows(fake_ha) == {**EVENING, SWITCH: 0} and not _logged(again, "set right too")
 
 
 # ---- the rest of that outage's recovery

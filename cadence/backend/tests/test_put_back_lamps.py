@@ -12,7 +12,7 @@ from datetime import timedelta
 import pytest
 
 from cadence.engine import engine as engine_module
-from cadence.engine import hands, lamp_runner
+from cadence.engine import hands
 from cadence.engine.engine import KIND_SCENE, KIND_TEMPLATE
 from cadence.engine.lamps import LampTarget
 from cadence.models import CadenceScene, LampColour, LampGroup, LampLevel, LampScene
@@ -720,7 +720,7 @@ async def test_stopping_ends_the_landing_check(engine, fake_ha):
 async def test_a_refused_lamp_stays_by_hand_and_is_not_sent_again(engine, fake_ha, monkeypatch):
     # The burst's check first looks half a second after the send (three seconds in the add-on), long after the refusal
     # is answered: with the fixture's 50 ms a slow machine let the check look first, and re-send.
-    monkeypatch.setattr(lamp_runner, "CHECK_AT", (0.5, 0.6, 0.7))
+    quick_lamp_checks(monkeypatch, (0.5, 0.6, 0.7))
     await _lamps_up(engine, fake_ha)
     tried: list = []
     fake_ha.failing[("light", "turn_on")] = lambda target, data: tried.append(target) or "refused"

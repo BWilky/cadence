@@ -250,7 +250,7 @@ Most entries are one of a few mistakes. Check a new feature against each.
   stays on the document, so coming forward again it is in dry run again.) `resend_after_minutes`, `runtime/alive` and
   `applied.fade_ends` are ignored, and the first is dropped when 0.26.0 next saves the settings. Tried on an export of
   0.26.0 with a storyline in dry run, with the site in dry run, and with the storyline removed; not on a building.
-- **0.28.0 to 0.27.0:** everything loads. `leave_on`, `resend_left_alone`, the lamps' `left_on` and `up` in `runtime/alive` are
+- **0.28.0 to 0.27.0:** everything loads. `leave_on`, `resend_left_alone`, the lamps' `left_on` and `theirs`, and `up` and `cut` in `runtime/alive`, are
   ignored, and each is dropped when 0.27.0 next writes the document it is in. So after coming forward again the switch of every
   chapter saved meanwhile, and that of the settings if they were saved, is off. A lamp that was left on stays changed by hand
   until the next look. Tried on an export of 0.27.0, with two storylines; not on a building.
@@ -2858,7 +2858,7 @@ Most entries are one of a few mistakes. Check a new feature against each.
 - **Catch:** nothing is known of a lamp after a start, so each one away from its level was taken for a guest's doing and left
   until the night ended: on all night, or dark on a night with guests.
 - **Rule now:** a setting (`resend_left_alone`, off by default). After a stop of Cadence longer than the outage minutes every mark
-  that tells of nobody since the start is forgotten just before the look goes out, whichever way it comes up, and for the rest
+  that tells of nobody since the cut is forgotten just before the look goes out, whichever way it comes up, and for the rest
   of the night a left-alone lamp first seen since the start is sent its level however it comes back. A limit that stops the
   look leaves every mark. It is said once.
 - **Guarded by:** `tests/test_after_outage.py::test_the_door_lights_are_right_after_a_power_cut`,
@@ -2873,11 +2873,37 @@ Most entries are one of a few mistakes. Check a new feature against each.
 ### A guest at the door just after a power cut
 - **Scenario:** Cadence is back and has seen the door light on; before the look goes out (the first tick, or up to five minutes
   while the keypads load, or until the clock is right) the guest switches it off.
-- **Catch:** forgetting every mark as the look goes out would have undone that.
+- **Catch:** forgetting every mark as the look goes out would have undone that. Two ways to it stayed open at first: the guest
+  switched it while Home Assistant was away a second time, which no report tells, and a lamp already marked was not compared at
+  the reconnect; and Cadence was restarted before the look went out, which made every mark one from before the start.
 - **Rule now:** a change of level of a lamp that has been seen since the start makes its mark somebody's, also when it was marked
-  before the cut or found changed at the start. Only the other marks are forgotten.
+  before the cut or found changed at the start, and also when it is only found so at a reconnect. Only the other marks are
+  forgotten. Which marks are somebody's is saved, and that a power cut is still to be dealt with: a restart in the middle goes on
+  where it was, and a later power cut forgets those marks with the rest.
 - **Guarded by:** `tests/test_after_outage.py::test_a_change_before_the_first_tick_is_a_guests`,
-  `::test_a_change_while_the_look_waits_is_a_guests`, `::test_a_guests_change_before_the_clock_is_right_stays`.
+  `::test_a_change_while_the_look_waits_is_a_guests`, `::test_a_guests_change_before_the_clock_is_right_stays`,
+  `::test_a_change_nobody_heard_while_the_look_waits_is_a_guests`,
+  `::test_a_guests_change_before_a_restart_while_the_look_waits`,
+  `::test_a_change_from_before_the_cut_is_forgotten_whatever_follows`,
+  `::test_whose_a_mark_is_is_stored_with_the_switch_on_only`.
+
+### Said to be left alone, and then set right
+- **Scenario:** eleven door lights are away from their level when Cadence is back after a power cut.
+- **Catch:** Activity said of each that it was found changed and is left alone until the night ends, and within a tick that the
+  lights left alone are set right: one of the two reads as untrue.
+- **Rule now:** a lamp marked at its first sight after a power cut is not said to be left alone while it may still be set right; the
+  one line for all of them says it. When it is clear that they are not (a limit, the switch off, a hold), the lines come then, and
+  after a short stop at once, as ever. A guest's change in between says that lamp's line there and then. On a machine that has
+  just booted, whose clock may be behind, the lines wait until the clock has been put right, or for ten minutes.
+- **Guarded by:** `tests/test_after_outage.py::test_what_is_said_of_a_power_cut`, `::test_nor_is_one_seen_while_the_look_waits`,
+  `::test_where_they_are_not_set_right_the_lines_come`, `::test_a_guests_change_before_the_look_goes_out_is_said`,
+  `::test_a_machine_that_has_just_booted_may_have_the_wrong_time`.
+
+### A dry run after a power cut
+- **Catch:** the marks were forgotten though nothing was sent, so that a guest's light was taken by the first look after going
+  live.
+- **Rule now:** in a dry run Activity says what would be set right, and no mark changes.
+- **Guarded by:** `tests/test_after_outage.py::test_a_dry_run_says_what_would_be_set_right`, `::test_a_dry_run_forgets_no_mark`.
 
 ### A power cut that no tick judges
 - **Scenario:** the connection comes during the first tick, which brings up the chapter that changed; or somebody presses
@@ -2890,12 +2916,20 @@ Most entries are one of a few mistakes. Check a new feature against each.
   `::test_a_chapter_that_changes_while_the_look_waits_and_the_connection_is_lost`.
 
 ### An update while Home Assistant is away
-- **Scenario:** Home Assistant is away for an hour, the lights keep their power, and Cadence is restarted in that hour.
-- **Catch:** the time Cadence was last connected is an hour old, which reads as an hour's stop: a guest's change from before would
-  have been forgotten.
-- **Rule now:** with the setting on, a tick with Home Assistant away writes when Cadence last ran (`up`), and how long it was
-  stopped counts from there. The start's own outage is judged first: two starts before Home Assistant answers are one power cut.
+- **Scenario:** Home Assistant is away for an hour, the lights keep their power, and Cadence is restarted in that hour; or Cadence
+  is restarted for a minute, and Home Assistant answers only a quarter of an hour later.
+- **Catch:** the time Cadence was last connected is long ago when it is connected again, which reads as a long stop: a guest's
+  change from before would have been forgotten. (The first rule took off only the time before the stop, not the time after the
+  start.)
+- **Rule now:** what counts is how long Cadence itself was stopped: from when it last ran to its start. With the setting on it
+  writes when it last ran (`up`) while the time it was last connected stands still, and the time this process has run is taken off
+  at every judging. Two short stops are two short stops; two starts in one power cut are one power cut, since the first says that
+  it found one (`cut`). The look itself is still sent by the whole outage.
 - **Guarded by:** `tests/test_after_outage.py::test_a_restart_during_a_lost_connection_counts_from_the_stop`,
+  `::test_a_short_restart_is_no_power_cut_however_long_home_assistant_takes`, `::test_a_short_cut_counts_by_the_stop_alone`,
+  `::test_a_short_stop_after_a_long_loss_while_the_look_waits`,
+  `::test_a_clock_put_right_makes_no_power_cut_of_a_slow_start`,
+  `::test_nor_does_a_look_applied_by_hand_before_the_first_tick`,
   `::test_two_starts_before_home_assistant_answers_are_one_power_cut`,
   `::test_a_restart_while_the_look_waits_sets_them_right_then`,
   `::test_a_restart_after_the_connection_was_lost_while_the_look_waits`,
@@ -3195,7 +3229,11 @@ in this repository. That is a debt. Go through these again when the router, the 
   stopped.
 - After a power cut the outage can read up to a minute longer than it was: the time is written once a minute.
 - A power cut of the lights alone, or one shorter than the minutes, is not recognised: door lights that come back changed are
-  taken for somebody's, as before 0.28.0.
+  taken for somebody's, as before 0.28.0. The minutes are those of the cut, not of the outage: nine minutes without power on a
+  machine where Home Assistant answers six minutes after Cadence are nine.
+- After a power cut a change made by hand before Cadence has seen the light for the first time is taken for the light's own doing.
+- When Cadence is stopped while it keeps back that door lights are left alone, and the next start finds that nothing sets them
+  right, those lines are never said; the lights are left alone all the same.
 - After a power cut a door light that is first seen at one level and reports another a moment later, before the look has gone
   out (hardware that comes up in steps, an integration that shows an old state first), is taken for changed by somebody, and
   left alone. Once the look has gone out its check covers that.

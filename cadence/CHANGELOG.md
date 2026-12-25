@@ -15,9 +15,10 @@
   their hardware decides, and Cadence took that for somebody's doing and left them so until the night
   ended. With the switch on, when Cadence itself was stopped for longer than the minutes above, those
   marks are forgotten, the ones from before the cut too, and these lamps get the look with the others,
-  also one that comes back only later that night. What somebody changes after that is left alone
-  again. Activity says "Back after 42 minutes: the lights left alone are set right too". A lost
-  connection to Home Assistant alone does none of this. It is off in every storyline until you set it,
+  also one that comes back only later that night. What somebody changes once Cadence has seen the
+  light again is left alone. Activity says "Back after 42 minutes: the lights left alone are set right too". A lost
+  connection to Home Assistant does none of this, nor does a short restart of Cadence, however long
+  Home Assistant then takes to answer. It is off in every storyline until you set it,
   and is greyed while the minutes are empty.
 - **With both switches off everything is as in 0.27.0.** A Chapters or Settings page left open from
   before the update keeps them as they are when it saves.

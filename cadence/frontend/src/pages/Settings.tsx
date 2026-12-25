@@ -257,7 +257,7 @@ export function SettingsPage({ live, path }: { live: ReturnType<typeof useLive>;
               help={
                 s.resend_after_minutes == null
                   ? "Give a number of minutes above first."
-                  : "For a power cut: when Cadence itself was stopped for longer than that, the lamps of a group that is left alone get the look too, however they come back. What somebody had set before the cut is forgotten; what they change afterwards is left alone again."
+                  : "For a power cut: when Cadence itself was stopped for longer than that, the lamps of a group that is left alone get the look too, however they come back. What somebody had set by then is forgotten; what they change once Cadence has seen the light again is left alone."
               }
               icon={mdiPowerPlugOutline}
             />
