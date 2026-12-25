@@ -22,7 +22,7 @@ from .conftest import make_engine
 from .test_rejudge import BOOKED, DAY, GUESTS, NORTH, SOUTH, WEEKDAYS, _booking, _cal, _client, _sensor, _site, _tick
 
 NEW_KEYS = ("conditions", "open_until")
-AS_BEFORE = {"posts": 7, "calls": 12, "lines": 7, "views": 23, "sha256": "0a4031a11f9b807edb1d6b0712cc407a866bdd9e902eb3bc9acc629a19011942"}
+AS_BEFORE = {"posts": 7, "calls": 12, "lines": 7, "views": 23, "sha256": "04b62259b362cc684466ab6a325d380a435028ea91f7dbddbc400943fc97fefb"}
 
 
 @pytest.fixture

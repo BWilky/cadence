@@ -696,7 +696,7 @@ def test_light_from_goes_with_the_other_optional_keys_in_the_trim():
     def attrs_of(st):
         return build_entities(st, version="0", auto_mode="windows", auto_windows=[], auto_source="always")[STATUS_ENTITY][1]
 
-    window = "2026-09-22T16:43:26-07:00"
+    window = "2026-09-22T16:43:20-07:00"
 
     def status(n: int, light: bool = True):
         """The heavy status with `n` of tomorrow's rows, today's two rows and a row after midnight, each by light when `light`."""
@@ -706,7 +706,7 @@ def test_light_from_goes_with_the_other_optional_keys_in_the_trim():
             r.light_from = window if light else None
         st.after_midnight = [
             ResolvedChapter(
-                chapter_id="late", name="Late", kind="sun", start=None, nominal="2026-09-23T06:29:00-07:00", tail=True, day="2026-09-22",
+                chapter_id="late", name="Late", kind="sun", start=None, nominal="2026-09-23T06:30:00-07:00", tail=True, day="2026-09-22",
                 light_from=window if light else None,
             )
         ]

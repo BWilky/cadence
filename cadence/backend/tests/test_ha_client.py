@@ -38,7 +38,7 @@ async def _fake_ha(app_calls: list) -> web.Application:
                         "id": mid,
                         "type": "result",
                         "success": True,
-                        "result": {"time_zone": "America/Vancouver", "latitude": 49.4, "longitude": -123.4},
+                        "result": {"time_zone": "America/Vancouver", "latitude": 49.0, "longitude": -123.5},
                     }
                 )
             elif mtype == "get_states":
@@ -249,7 +249,7 @@ async def test_a_call_answers_its_context_and_a_command_is_sent_once(fake_server
         res = await client.call_service("scene", "turn_on", target={"entity_id": "scene.x"})
         assert context_id(res) == "ctx"
         assert context_id(None) is None and context_id({}) is None and context_id({"context": "odd"}) is None
-        assert await client.command("get_config") == {"time_zone": "America/Vancouver", "latitude": 49.4, "longitude": -123.4}
+        assert await client.command("get_config") == {"time_zone": "America/Vancouver", "latitude": 49.0, "longitude": -123.5}
         with pytest.raises(HAError, match="unknown_command"):
             await client.command("config/entity_registry/list")
     finally:

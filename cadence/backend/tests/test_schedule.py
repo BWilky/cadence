@@ -28,7 +28,7 @@ from cadence.engine.suntimes import Sun
 from cadence.models import Chapter, ChapterOverride, ChapterStart, DayPlan, Settings, Template, TimeWindow, Variant, WeeklySchedule
 
 TZ = ZoneInfo("America/Vancouver")
-SUN = Sun(49.4078, -123.4509, "America/Vancouver")
+SUN = Sun(49.0, -123.5, "America/Vancouver")
 DAY = date(2026, 9, 22)
 
 

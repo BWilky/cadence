@@ -30,7 +30,7 @@ class FakeHA:
 
     def __init__(self, states: dict | None = None) -> None:
         self.states = states or {}
-        self.config = {"time_zone": "America/Vancouver", "latitude": 49.4078, "longitude": -123.4509, "elevation": 20}
+        self.config = {"time_zone": "America/Vancouver", "latitude": 49.0, "longitude": -123.5, "elevation": 20}
         self.connected = asyncio.Event()
         self.connected.set()
         self.calls: list[tuple] = []

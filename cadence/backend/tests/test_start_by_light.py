@@ -5,7 +5,7 @@ as a waiting start is (`triggered`, under its day), so a restart keeps it starte
 runs a line of the new step past its first test.
 
 The building's clock here is a fixed offset, UTC-7 (`Etc/GMT+7`), so no time below depends on a machine's time-zone data: on
-2026-09-22 its dusk is at 19:43 (the window opens at 16:43) and sunrise at 07:00; the next morning's dawn is at 06:29 (worked out
+2026-09-22 its dusk is at 19:43 (the window opens at 16:43) and sunrise at 07:01; the next morning's dawn is at 06:30 (worked out
 by the sun alone, and asserted from the schedule in `test_the_day_is_as_the_tests_say`)."""
 
 from __future__ import annotations
@@ -32,7 +32,7 @@ from .test_publish import CHAPTER_ENTITY, CHAPTER_KEYS_0_23, STATUS_ENTITY, STAT
 
 ZONE = "Etc/GMT+7"  # the building's time zone in these tests: UTC-7 all year, in every time-zone database
 FIXED = timezone(timedelta(hours=-7))
-SUN_TIME = "2026-09-22T19:43:26"  # Dusk's sun time, to the second, in the building (see `test_the_day_is_as_the_tests_say`)
+SUN_TIME = "2026-09-22T19:43:20"  # Dusk's sun time, to the second, in the building (see `test_the_day_is_as_the_tests_say`)
 DUSK_FADE = ("lutron_scene_fade", "fade_to_scene", None, {"scene": "scene.evening", "duration": 600})
 DUSK_ALT = ("lutron_scene_fade", "fade_to_scene", None, {"scene": "scene.day_cloudy", "duration": 600})
 NIGHT = CLOUDY  # Night, 22:00
@@ -149,8 +149,8 @@ async def test_the_day_is_as_the_tests_say(engine, fake_ha):
     assert datetime.fromisoformat(rows["dusk"].light_from) == sun - timedelta(hours=3)
     assert not rows["dusk"].pending_condition
     sun = engine.sun
-    assert sun.resolve(date(2026, 9, 22), "sunrise", None, "rising", 0).strftime("%H:%M") == "07:00"
-    assert sun.resolve(date(2026, 9, 23), "dawn", None, "rising", 0).strftime("%H:%M") == "06:29"
+    assert sun.resolve(date(2026, 9, 22), "sunrise", None, "rising", 0).strftime("%H:%M") == "07:01"
+    assert sun.resolve(date(2026, 9, 23), "dawn", None, "rising", 0).strftime("%H:%M") == "06:30"
 
 
 # ----------------------------------------------------------------------------------------------- the promise
@@ -432,9 +432,9 @@ async def test_a_restart_after_it_fired_keeps_it_started(engine, fake_ha, store,
     await again.stop()
 
 
-@pytest.mark.parametrize(("lux", "starts"), [(250, (5, 45)), (150, (7, 1))])
+@pytest.mark.parametrize(("lux", "starts"), [(250, (5, 45)), (150, (7, 2))])
 async def test_a_rising_start_begins_when_it_is_light_enough(engine, fake_ha, lux, starts):
-    """Morning by sunrise (07:00) with a light level of 200 lx, which it waits to RISE above: 250 lx from 05:30 starts it at
+    """Morning by sunrise (07:01) with a light level of 200 lx, which it waits to RISE above: 250 lx from 05:30 starts it at
     05:45, once trusted; 150 lx never does, and it starts at sunrise."""
     _configure(engine, fake_ha)
     _template(
@@ -445,10 +445,10 @@ async def test_a_rising_start_begins_when_it_is_light_enough(engine, fake_ha, lu
     )
     fake_ha.set("sun.sun", "below_horizon", elevation=-6.0)
     _lux(fake_ha, lux)
-    walked = await _chapters(engine, at(5, 30), at(7, 1))
+    walked = await _chapters(engine, at(5, 30), at(7, 2))
     assert _started_at(walked, "morning") == at(*starts)
     if lux > 200:
-        assert _by_light(engine) == ["'Morning' started by light: 250 lx (the sun time was 07:00)"]
+        assert _by_light(engine) == ["'Morning' started by light: 250 lx (the sun time was 07:01)"]
         assert engine.triggered == {f"{D}|morning": at(5, 45).isoformat()}
     else:
         assert _by_light(engine) == [] and engine.triggered == {}
@@ -457,8 +457,8 @@ async def test_a_rising_start_begins_when_it_is_light_enough(engine, fake_ha, lu
 
 @pytest.mark.parametrize("bound", [None, "05:00"])
 async def test_a_marked_dawn_chapter_starts_by_light_in_the_night(engine, fake_ha, store, tmp_path, bound):
-    """Late is marked after midnight at dawn (06:29 the next morning) with a light level of 200 lx: 250 lx from 03:00 starts
-    it when its window opens at 03:29, from the night's step, under its own day's key, and it runs, across a restart at 03:40
+    """Late is marked after midnight at dawn (06:30 the next morning) with a light level of 200 lx: 250 lx from 03:00 starts
+    it when its window opens at 03:30, from the night's step, under its own day's key, and it runs, across a restart at 03:40
     that sends nothing, until Morning (07:00).
     With the new date's own first chapter at 05:00 (the bound) and the light only coming at 05:10, the night is over: nothing
     starts by light, nothing is recorded."""
@@ -477,17 +477,17 @@ async def test_a_marked_dawn_chapter_starts_by_light_in_the_night(engine, fake_h
         return
     _lux(fake_ha, 250)
     walked = await _chapters(engine, at(3, 0, day=23), at(3, 35, day=23))
-    assert _started_at(walked, "late") == at(3, 30, day=23)
-    assert [sent for when, _, sent in walked if when == at(3, 30, day=23)] == [[LATE]]
-    assert engine.triggered == {f"{D}|late": at(3, 30, day=23).isoformat()}
-    assert engine.store.get(KIND_RUNTIME, "state")["triggered"] == {f"{D}|late": at(3, 30, day=23).isoformat()}
-    assert _by_light(engine) == ["'Late' started by light: 250 lx (the sun time was 06:29)"]
+    assert _started_at(walked, "late") == at(3, 31, day=23)
+    assert [sent for when, _, sent in walked if when == at(3, 31, day=23)] == [[LATE]]
+    assert engine.triggered == {f"{D}|late": at(3, 31, day=23).isoformat()}
+    assert engine.store.get(KIND_RUNTIME, "state")["triggered"] == {f"{D}|late": at(3, 31, day=23).isoformat()}
+    assert _by_light(engine) == ["'Late' started by light: 250 lx (the sun time was 06:30)"]
     assert engine.applied["date"] == D and _journal(engine, "chapter")[-1]["by"] == "light"
     applied = copy.deepcopy(engine.applied)
     await engine.stop()
     again = make_engine(store, fake_ha, tmp_path)
     assert await _tick(again, at(3, 40, day=23)) == [] and _chapter(again) == "late" and again.applied == applied
-    assert again.last_status.carry_over.since == at(3, 30, day=23).isoformat()  # (it began after 00:00: by light, at 03:30)
+    assert again.last_status.carry_over.since == at(3, 31, day=23).isoformat()  # (it began after 00:00: by light, at 03:31)
     walked = await _chapters(again, at(3, 50, day=23), at(7, 0, day=23), step=10)
     assert [sent for _, _, sent in walked if sent] == [[SUNNY]] and _chapter(again) == "morning"
     await again.stop()
@@ -506,7 +506,7 @@ async def test_a_chapter_started_by_light_can_be_held_and_ended_by_a_waiting_end
     _lux(fake_ha, 30)
     await _walk(engine, at(17, 30), at(17, 40))
     engine._begin_hold("The lights were changed by hand")
-    assert engine.hold.active and engine.hold.until.startswith("2026-09-22T19:43:26")  # until Dusk's sun time
+    assert engine.hold.active and engine.hold.until.startswith("2026-09-22T19:43:20")  # until Dusk's sun time
     assert await _walk(engine, at(17, 41), at(17, 44)) and engine.hold.active
     calls = await _tick(engine, at(17, 45))
     assert not engine.hold.active and _logged(engine, "released at chapter change")
@@ -666,8 +666,8 @@ async def test_two_chapters_by_light_in_a_row_start_one_after_the_other(engine, 
 
 
 async def test_a_marked_chapter_by_light_waits_for_the_nights_chapter_before_it(engine, fake_ha):
-    """The night's rows: Overnight 23:30, Owl marked after midnight at 04:00, and Late marked at dawn (06:29) by light above 200
-    lx. Light enough from 03:00 and Late's window open from 03:29, but Owl comes first: Owl starts at 04:00 and Late by light
+    """The night's rows: Overnight 23:30, Owl marked after midnight at 04:00, and Late marked at dawn (06:30) by light above 200
+    lx. Light enough from 03:00 and Late's window open from 03:30, but Owl comes first: Owl starts at 04:00 and Late by light
     on the next tick, under its own day's key."""
     from .test_after_midnight import OWL
 
@@ -738,7 +738,7 @@ async def test_a_light_start_publishes_when_its_window_opens(engine, fake_ha):
     sun = datetime.fromisoformat(row["start"])
     assert row["start"] == row["nominal"] and row["start"].startswith(SUN_TIME)
     assert tuple(row) == _with_light(TIMELINE_ROW_KEYS, "latest") and datetime.fromisoformat(row["light_from"]) == sun - timedelta(hours=3)
-    assert row["light_from"].startswith("2026-09-22T16:43:26") and row["pending"] is False
+    assert row["light_from"].startswith("2026-09-22T16:43:20") and row["pending"] is False
     assert [tuple(r) for r in attrs["timeline"] if r["id"] != "dusk"] == [TIMELINE_ROW_KEYS] * 2
     tomorrow = _row(attrs["tomorrow"]["chapters"], "dusk")
     assert tuple(tomorrow) == _with_light(TOMORROW_ROW_KEYS, "fade") and tomorrow["nominal"].startswith("2026-09-23T")
@@ -767,7 +767,7 @@ async def test_the_row_shows_the_time_it_started_by_light(engine, fake_ha, store
     attrs, chapter = await _posted(engine, fake_ha)
     row = _row(attrs["timeline"], "dusk")
     assert (row["start"], row["nominal"][:19], row["pending"]) == (at(17, 45).isoformat(), SUN_TIME, False)
-    assert tuple(row) == _with_light(TIMELINE_ROW_KEYS, "latest") and row["light_from"].startswith("2026-09-22T16:43:26")
+    assert tuple(row) == _with_light(TIMELINE_ROW_KEYS, "latest") and row["light_from"].startswith("2026-09-22T16:43:20")
     assert attrs["chapter"]["start"] == at(17, 45).isoformat() and (chapter["chapter_id"], chapter["since"]) == ("dusk", at(17, 45).isoformat())
     assert (attrs["next"]["id"], tuple(chapter)) == ("night", CHAPTER_KEYS_0_23)
     assert not any("by" in r for r in attrs["timeline"]) and "by" not in attrs["chapter"]
@@ -894,7 +894,7 @@ async def test_last_nights_waiting_chapter_is_waited_for_until_it_starts(engine,
 
 
 async def test_a_marked_start_by_light_keeps_todays_records(engine, fake_ha):
-    """Late, marked at dawn by light, starts at 03:30 from the night's step: the records are pruned as of today, so a key of
+    """Late, marked at dawn by light, starts at 03:31 from the night's step: the records are pruned as of today, so a key of
     today (a hold released) is kept."""
     _night(engine, fake_ha, marked(kind="sun", sun_event="dawn", direction="rising", light_lux=200))
     fake_ha.set("sun.sun", "below_horizon", elevation=-12.0)
@@ -902,8 +902,8 @@ async def test_a_marked_start_by_light_keeps_todays_records(engine, fake_ha):
     await _tick(engine, at(23, 35))
     await _tick(engine, at(3, 0, day=23))
     engine.released[f"{TOMORROW}|morning"] = at(3, 0, day=23).isoformat()
-    await _walk(engine, at(3, 1, day=23), at(3, 30, day=23))
-    assert engine.triggered == {f"{D}|late": at(3, 30, day=23).isoformat()}
+    await _walk(engine, at(3, 1, day=23), at(3, 31, day=23))
+    assert engine.triggered == {f"{D}|late": at(3, 31, day=23).isoformat()}
     assert f"{TOMORROW}|morning" in engine.released and f"{TOMORROW}|morning" in engine.store.get(KIND_RUNTIME, "state")["released"]
 
 
@@ -1156,7 +1156,7 @@ async def test_a_hold_of_a_chapter_after_it_does_not_keep_a_start_by_light_waiti
 
 
 async def test_yesterdays_chapter_holding_into_the_morning_keeps_a_start_by_light_waiting(engine, fake_ha):
-    """Morning by sunrise (07:00) above 200 lx is the day's first chapter; yesterday's Evening (18:00) holds while the meeting
+    """Morning by sunrise (07:01) above 200 lx is the day's first chapter; yesterday's Evening (18:00) holds while the meeting
     is on, and it is until 05:30: Morning does not start by light while it holds, and does when it lets go at 05:30 (the
     hold kept no chapter of today waiting)."""
     _configure(engine, fake_ha)
@@ -1179,7 +1179,7 @@ async def test_yesterdays_chapter_holding_into_the_morning_keeps_a_start_by_ligh
 
 
 async def test_last_nights_hold_keeps_a_marked_start_by_light_waiting(engine, fake_ha):
-    """Late is marked at dawn (06:29) by light above 200 lx, its window open from 03:29; Overnight holds while the meeting is
+    """Late is marked at dawn (06:30) by light above 200 lx, its window open from 03:30; Overnight holds while the meeting is
     on, until 04:00. Late does not start by light while Overnight holds, and does when it lets go at 04:00."""
     _night(engine, fake_ha, marked(kind="sun", sun_event="dawn", direction="rising", light_lux=200))
     _hold_on(engine, "overnight")
@@ -1269,7 +1269,7 @@ async def test_a_hold_pushed_with_its_chapter_keeps_a_start_by_light_waiting(eng
     walked = await _chapters(engine, at(17, 50), at(18, 49))
     assert {c for _, c, _ in walked} == {"afternoon"} and engine.triggered == {} and _by_light(engine) == []
     row = next(r for r in engine.last_status.timeline if r.chapter_id == "dusk")
-    assert row.by is None and row.start == "2026-09-22T19:43:26.654894-07:00"
+    assert row.by is None and row.start == "2026-09-22T19:43:20.073596-07:00"
     fake_ha.set("binary_sensor.b", "off")
     walked = await _chapters(engine, at(18, 50), at(18, 52))
     assert [c for _, c, _ in walked] == ["dusk"] * 3 and engine.triggered == {f"{D}|dusk": at(18, 50).isoformat()}
@@ -1457,8 +1457,8 @@ async def test_last_nights_own_chapter_its_hold_kept_waiting_runs_before_a_start
 
 
 async def test_last_nights_own_chapter_its_hold_kept_waiting_runs_before_a_marked_start_by_light(engine, fake_ha):
-    """Last night Dusk held Overnight waiting while the meeting was on, and it is until 04:00; Late is marked at dawn (06:29)
-    by light above 200 lx, its window open from 03:29. Late does not start by light over Overnight: Overnight starts at 04:00
+    """Last night Dusk held Overnight waiting while the meeting was on, and it is until 04:00; Late is marked at dawn (06:30)
+    by light above 200 lx, its window open from 03:30. Late does not start by light over Overnight: Overnight starts at 04:00
     when the hold lets go, Late by light at 04:01."""
     _night(engine, fake_ha, marked(kind="sun", sun_event="dawn", direction="rising", light_lux=200))
     _hold_on(engine, "dusk")

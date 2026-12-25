@@ -15,7 +15,7 @@ from tests.test_engine import _configure, _freeze
 
 CSV = Path(__file__).parent / "data" / "sensor-lux-2026-12-14-and-15.csv"
 TZ = timezone(timedelta(hours=-7))
-SUN = Sun(49.4078, -123.4509, "UTC")
+SUN = Sun(49.0, -123.5, "UTC")
 
 
 def changes(column: str, day: date) -> list[tuple[str, str]]:
