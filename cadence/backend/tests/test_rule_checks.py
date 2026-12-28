@@ -349,6 +349,22 @@ async def test_the_coming_picks_say_what_they_switched(eng, fake_ha):
     assert _events_of(coming) == {"group": [], "booked": [(_on(5), "Cadence: Vacant", True)]}
 
 
+async def test_a_pick_is_no_event_of_the_rule_whose_condition_it_switches(eng, fake_ha):
+    """As when it is tried alone. It is one for a rule that takes any event, and a booking on the same day is one for both."""
+    _site(eng, GROUP, BOOKED, named=(GROUP_IN,))
+    for n in (1, 2):
+        _booking(fake_ha, DAY + timedelta(days=n), "Cadence: Occupied")
+    _booking(fake_ha, DAY + timedelta(days=2), "Group visit")
+    await _tick(eng, DAY, 9, 0)
+    coming = _coming(eng)
+    assert [(p["date"], p["switches"][0]["used"]) for p in coming["picks"]] == [(_on(1), True), (_on(2), True)]
+    assert _events_of(coming) == {
+        "group": [(_on(2), "Group visit", True)],
+        "booked": [(_on(1), "Cadence: Occupied", False), (_on(2), "Cadence: Occupied", False), (_on(2), "Group visit", False)],
+    }
+    assert {r["id"]: r["counts"] for r in _try(eng, "Cadence: Occupied")["rules"]} == {"group": False, "booked": True}
+
+
 async def test_while_a_calendar_cannot_be_read_what_it_last_said_is_listed_and_marked(eng, fake_ha):
     """As the rules go by it: for 48 hours, and not a day longer. The other calendar's events carry no mark."""
     _site(eng, WEDDING, VISITS, named=(GROUP_IN,))
