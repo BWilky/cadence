@@ -286,15 +286,17 @@ async def test_a_booking_gone_below_a_sensor_rule_is_replaced_at_the_good_read(e
     assert _decision(eng, NEXT)[:2] == ["every_day", "vacant"] and not _marked(eng)
 
 
-async def test_a_condition_switched_on_by_hand_makes_a_last_known_day_certain(eng, fake_ha):
+@pytest.mark.parametrize("hh", [9, 13], ids=["open", "fixed"])
+async def test_a_condition_switched_on_by_hand_makes_a_last_known_day_certain(eng, fake_ha, hh):
     group = NamedCondition(id="group", name="Group", conditions=[_cal()])
     rule = GROUP_RULE.model_copy(update={"conditions": [_named("group")]})
     await _evening(eng, fake_ha, rule, EVERY_DAY, named=(group,))
     await _out(eng, fake_ha)
     await _tick(eng, NEXT, 0, 0)
     assert _decision(eng, NEXT) == TAKEN and _marked(eng)
+    fake_ha.unanswered_calendars.add(SOUTH)  # no calendar answers: nothing is read that could settle it
     assert eng.switch_condition("group", NEXT, True)[0]
-    await _tick(eng, NEXT, 13, 0)
+    await _tick(eng, NEXT, hh, 0)
     assert _decision(eng, NEXT) == TAKEN and not _marked(eng) and len(_said(eng)) == 2
 
 

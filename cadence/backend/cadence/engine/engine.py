@@ -2706,6 +2706,18 @@ class Engine:
         matches, _, cannot, whys = self._judge_rules(day, s, live=True, unread=not self.ha.connected.is_set(), hand=hand)
         return matches, self._held(s, matches, cannot), whys
 
+    def _take_as_known(
+        self, day: date, s: Settings, hand: dict[str, bool] | None = None, *, kept: bool
+    ) -> tuple[list[RuleMatch], bool, dict[str, str], bool]:
+        """`_take`, for a day judged again; and, with `kept`, where the day must wait, once more with what the calendars not read
+        last said (`_judge_rules`, `kept`), as `_rules_for_today` judges a day no rule has. The last: whether that settled it."""
+        matches, held, whys = self._take(day, s) if hand is None else self._take(day, s, hand)
+        if not held or not kept:
+            return matches, held, whys, False
+        matches, _, cannot, whys = self._judge_rules(day, s, live=True, hand=hand, kept=True)
+        held = self._held(s, matches, cannot)
+        return matches, held, whys, not held
+
     @staticmethod
     def _held(s: Settings, matches: list[RuleMatch], cannot: set[str]) -> bool:
         """Whether a rule above the first that holds (any rule, when none holds) is one that cannot tell."""
@@ -2851,17 +2863,21 @@ class Engine:
         it unedited) changes nothing, and nothing is saved or said. Another rule winning, none, or the same rule edited,
         replaces (or removes) the decision: what the old rule set is taken back where the day still holds it
         (`_take_back`), the new rule's extras are applied and recorded, and one Activity line says so and how the new template
-        comes in. While a rule above the one that would win cannot tell, the decision stays. Never a day with a template
-        chosen or chapters of its own, never before the building's place is known nor while Home Assistant is not connected.
-        A decision made as last known (`last_known`) is judged so too, one below a sensor rule included; the same rule
-        winning makes it an ordinary one (`_no_longer_last_known`).
+        comes in. While a rule above the one that would win cannot tell, also with what the calendars not read last said
+        (`_take_as_known`), the decision stays. Never a day with a template chosen or chapters of its own, never before the
+        building's place is known nor while Home Assistant is not connected.
+        A decision made as last known (`last_known`) is judged so too, one below a sensor rule included, but that one only on
+        what is read, or it would follow its sensor at every read. The same rule winning on what is read makes it an ordinary
+        one (`_no_longer_last_known`); on what was kept it changes nothing. A replacement that rests on what was kept is itself
+        as last known, and its line says so.
         Returns how the day's template changes, as a template changed by hand does: from its next chapter today, or at once
         ("now") when it has none still to start today; `when` is how a person asked for it, when one did. None when the
         template stays.
 
         `switched`: today's switches by hand, changed from `was`, the switches this storyline last judged the day with
         (`_switch_step`). A person did it, so the switch is judged by its own effect whatever the decision and the time: the
-        day is judged twice with everything else as it is now, once with `was` and once with `switched`, and only when the
+        day is judged twice with everything else as it is now (before "decide by" also with what the calendars not read last
+        said; after it a rule above that cannot tell holds the switch), once with `was` and once with `switched`, and only when the
         two winners differ (rule, template or what the rule sets beside it) does the new one come in, as a replacement does:
         the day is then brought up to date with everything as it is now. Otherwise nothing is saved or said. Also after
         "decide by", also a decision that read a sensor, and also a day with no decision. Before "decide by" a day no rule
@@ -2881,33 +2897,37 @@ class Engine:
             return None
         read, inputs = self._read_at(day), self._rule_inputs(s)
         if switched is not None:
-            if dec is None and self._scan_open(s, now):
-                if not self._take(day, s)[1]:
+            is_open = self._scan_open(s, now)
+            if dec is None and is_open:
+                if not self._take_as_known(day, s, kept=True)[1]:
                     self._see_hand(day.isoformat(), switched)
                 return None  # a first decision: the scan takes the day, at once; held, the switch waits unseen
-            before, held_before, _ = self._take(day, s, hand=was or {})
-            matches, held, whys = self._take(day, s)
+            before, held_before, _, known_before = self._take_as_known(day, s, was or {}, kept=is_open)
+            matches, held, whys, known = self._take_as_known(day, s, kept=is_open)
             if held:
                 return None
             self._see_hand(day.isoformat(), switched)
-            if not held_before and self._winner(before, s) == self._winner(matches, s):
-                return None  # the switch changes no winner: nothing else gets in through it
+            same = not held_before and self._winner(before, s) == self._winner(matches, s)
             new = matches[0] if matches else None
             if self._as_decided(dec, new, s, plan):
-                self._no_longer_last_known(plan)
+                if not known and (known_before or not same):  # (certain by the switch, where it was not without it)
+                    self._no_longer_last_known(plan)
                 return None  # the day already runs what the switch gives it
+            if same:
+                return None  # the switch changes no winner: nothing else gets in through it
         else:
             if s.calendars and (read is None or self._cached_events(day) is None):
                 return None  # the calendars not read yet: judged on their answers once they are
             if self._judged == (day.isoformat(), read, inputs):
                 return None  # the same answers and the same rules are never judged twice
             self._judged = (day.isoformat(), read, inputs)
-            matches, held, whys = self._take(day, s)
+            matches, held, whys, known = self._take_as_known(day, s, kept=dec.ahead)
             if held:
                 return None
             new = matches[0] if matches else None
             if self._as_decided(dec, new, s, plan):
-                self._no_longer_last_known(plan)
+                if not known:
+                    self._no_longer_last_known(plan)
                 return None  # the same rule, unedited: nothing to change
         self._judged = (day.isoformat(), read, inputs)  # brought up to date with everything as it is now
         plan = plan or DayPlan(date=day.isoformat())
@@ -2928,6 +2948,7 @@ class Engine:
                 at=now.isoformat(),
                 matched=[x.rule_id for x in matches],
                 ahead=self._ahead(s, new.rule_id),
+                last_known=known,
             )
             plan.decision.set = self._apply_rule_extras(plan, rule)
             now_tid, by, why = new.template_id, new.rule_name, new.why
@@ -2946,7 +2967,8 @@ class Engine:
             "when": when if changes else None,
         }
         comes = {"now": ", at once", "next_chapter": ", from the next chapter"}.get(when or "", "") if changes else ""
-        self._log("info", "rule", f"{plan.date}: now '{name(now_tid)}' ({by}), was '{name(was_tid)}' ({was_by}): {why}{comes}", detail)
+        line = f"{plan.date}: now '{name(now_tid)}' ({by}), was '{name(was_tid)}' ({was_by}): {why}{comes}"
+        self._log("info", "rule", line + (f", {LAST_KNOWN}" if known else ""), detail)
         return when if changes else None
 
     def _no_longer_last_known(self, plan: DayPlan | None) -> None:

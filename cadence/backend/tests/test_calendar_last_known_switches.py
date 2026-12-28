@@ -435,3 +435,161 @@ async def test_a_booking_cancelled_and_read_so_in_the_morning_does_not_come_back
     _booking(fake_ha, NEXT, "Rehearsal", SOUTH)
     await _read(eng, NEXT, 12)
     assert _decision(eng, NEXT) is None
+
+
+# ---------------------------------------------------------------------------------------------------- a day a rule already has
+
+MOVIE = NamedCondition(id="movie", name="Movie", by_hand=True)
+BY_MOVIE = TemplateRule(id="movie", name="Movie", template_id="standard_day", conditions=[_named("movie")])
+
+
+async def _taken(eng, fake_ha, *rules: TemplateRule, **site) -> None:
+    """Everything is read on DAY at 22:50, NORTH is out from 23:00, and NEXT is taken at 00:00 as last known."""
+    _site(eng, *rules, **site)
+    await _tick(eng, DAY, 22, 50)
+    await _out(eng, fake_ha)
+    await _tick(eng, NEXT, 0, 0)
+    assert _marked(eng)
+
+
+@pytest.mark.parametrize("what", ["made", "cancelled"])
+async def test_what_the_calendar_that_answers_says_on_the_day_counts_while_the_other_is_out(eng, fake_ha, what):
+    """"Wedding" (NORTH, out) stands above "Choir" (SOUTH, which answers): a booking for "Choir" made or cancelled by 08:00 replaces
+    the decision, and is what the day is fixed on at 12:00. "Wedding" is told by what NORTH last said, so the day says so."""
+    if what == "cancelled":
+        _booking(fake_ha, NEXT, "Rehearsal", SOUTH)
+    await _taken(eng, fake_ha, WEDDING, CHOIR, EVERY_DAY)
+    assert _decision(eng, NEXT)[0] == ("every_day" if what == "made" else "choir")
+    if what == "made":
+        _booking(fake_ha, NEXT, "Rehearsal", SOUTH)
+        now, line = "choir", "now 'Standard day' (Choir), was 'Vacant' (Every day): calendar: Rehearsal, from the next chapter"
+    else:
+        _cancel(fake_ha, "Rehearsal")
+        now, line = "every_day", "now 'Vacant' (Every day), was 'Standard day' (Choir): every day, at once"
+    for hh in (8, 9, 12):
+        await _read(eng, NEXT, hh)
+        assert _decision(eng, NEXT)[0] == now and _marked(eng)
+        assert _said(eng)[1:] == [f"2026-09-23: {line}, {WORDS}"]
+    assert eng.last_status.template_reason.endswith(WORDS)
+
+
+async def test_a_day_whose_booking_is_cancelled_while_the_other_calendar_is_out_goes_to_the_default(eng, fake_ha):
+    _booking(fake_ha, NEXT, "Rehearsal", SOUTH)
+    await _taken(eng, fake_ha, WEDDING, CHOIR)
+    _cancel(fake_ha, "Rehearsal")
+    for hh in (8, 9, 13):
+        await _read(eng, NEXT, hh)
+        assert _decision(eng, NEXT) is None and eng.last_status.template_kind == "default"
+    assert _said(eng)[1:] == [f"2026-09-23: now 'Vacant' (the default), was 'Standard day' (Choir): no matching event, at once, {WORDS}"]
+
+
+async def test_a_day_whose_booking_is_cancelled_while_the_other_calendar_is_out_goes_to_a_sensor_below(eng, fake_ha):
+    _booking(fake_ha, NEXT, "Rehearsal", SOUTH)
+    await _taken(eng, fake_ha, WEDDING, CHOIR, GUESTS, EVERY_DAY)
+    fake_ha.set("input_boolean.guests", "on")
+    _cancel(fake_ha, "Rehearsal")
+    await _read(eng, NEXT, 8)
+    assert _decision(eng, NEXT) == ["guests", "standard_day", False, {}] and _marked(eng)
+
+
+@pytest.mark.parametrize("above", ["an event", "a pick", "an event, and a sensor below"])
+async def test_a_switch_on_a_day_a_rule_has_counts_at_once_while_a_calendar_above_is_out(eng, fake_ha, above):
+    """The day is taken by "Every day" on a good read. NORTH, which the rule at the top reads, goes out; "Movie" is switched on in the
+    app, and off again: each changes the day on the next tick, as last known, also a day that is settled because a sensor was read
+    for it. NORTH answers, and that is certain."""
+    words = NamedCondition(id="words", name="Words", by_hand=True, on_words=["Occupied"])
+    top = WEDDING.model_copy(update={"conditions": [_named("words")]}) if above == "a pick" else WEDDING
+    sensor = [GUESTS] if above == "an event, and a sensor below" else []
+    _site(eng, top, BY_MOVIE, *sensor, EVERY_DAY, named=(words, MOVIE))
+    await _tick(eng, NEXT, 0, 5)
+    await _out(eng, fake_ha, 9, day=NEXT)
+    assert _decision(eng, NEXT)[0] == "every_day" and not _marked(eng)
+    _switch(eng, True, "movie")
+    await _tick(eng, NEXT, 9, 10)
+    assert _decision(eng, NEXT)[:2] == ["movie", "standard_day"] and _marked(eng)
+    line = "2026-09-23: now 'Standard day' (Movie), was 'Vacant' (Every day): switched on by hand, from the next chapter"
+    assert _said(eng)[1:] == [f"{line}, {WORDS}"]
+    _switch(eng, None, "movie")
+    await _tick(eng, NEXT, 9, 20)
+    assert _decision(eng, NEXT)[:2] == ["every_day", "vacant"] and _marked(eng) and len(_said(eng)) == 3
+    await _back(eng, fake_ha, NEXT, 9, 45)
+    assert _decision(eng, NEXT)[:2] == ["every_day", "vacant"] and not _marked(eng) and len(_said(eng)) == 3
+
+
+async def test_a_switch_that_changes_nothing_lets_nothing_else_in_while_its_calendar_is_out(eng, fake_ha):
+    """"Guests" took the day on its sensor, and is settled; the sensor is off by now. NORTH is out, with nothing booked when it last
+    answered: "Group" switched off is what it was, so the day stays."""
+    _site(eng, ON_IT, GUESTS, EVERY_DAY, named=(IN,))
+    fake_ha.set("input_boolean.guests", "on")
+    await _tick(eng, NEXT, 0, 5)
+    await _out(eng, fake_ha, 8, day=NEXT)
+    fake_ha.set("input_boolean.guests", "off")
+    _switch(eng, False)
+    await _tick(eng, NEXT, 8, 10)
+    assert _decision(eng, NEXT) == ["guests", "standard_day", False, {}] and len(_said(eng)) == 1
+
+
+async def test_the_mark_stays_until_the_calendar_that_was_out_answers(eng, fake_ha):
+    """Judged again on what NORTH last said, the same rule wins: by a new read of SOUTH, and by a switch of a condition below it."""
+    _booking(fake_ha, NEXT, "Youth group")
+    await _taken(eng, fake_ha, GROUP_RULE, BY_MOVIE, EVERY_DAY, named=(MOVIE,))
+    await _read(eng, NEXT, 8)
+    assert _decision(eng, NEXT) == TAKEN and _marked(eng)
+    _switch(eng, True, "movie")
+    await _tick(eng, NEXT, 8, 10)
+    assert _decision(eng, NEXT) == TAKEN and _marked(eng) and len(_said(eng)) == 1
+    await _back(eng, fake_ha, NEXT, 9)
+    assert _decision(eng, NEXT) == TAKEN and not _marked(eng) and len(_said(eng)) == 1
+
+
+async def test_a_fixed_day_keeps_its_mark_when_a_switch_changes_nothing(eng, fake_ha):
+    _booking(fake_ha, NEXT, "Youth group")
+    await _taken(eng, fake_ha, GROUP_RULE, BY_MOVIE, EVERY_DAY, named=(MOVIE,))
+    await _back(eng, fake_ha, NEXT, 13)
+    _switch(eng, True, "movie")
+    await _tick(eng, NEXT, 13, 10)
+    assert _decision(eng, NEXT) == TAKEN and _marked(eng) and len(_said(eng)) == 1
+
+
+async def test_a_switch_that_keeps_a_new_booking_out_leaves_the_day_and_its_mark(eng, fake_ha):
+    """"Choir" now asks for no "Movie" as well. Its booking is read on the tick that finds "Movie" switched on: without the switch the
+    day would change, with it "Every day" goes on, still as last known."""
+    choir = CHOIR.model_copy(update={"conditions": [*CHOIR.conditions, _named("movie", negate=True)]})
+    await _taken(eng, fake_ha, WEDDING, choir, EVERY_DAY, named=(MOVIE,))
+    _booking(fake_ha, NEXT, "Rehearsal", SOUTH)
+    _switch(eng, True, "movie")
+    await _read(eng, NEXT, 8)
+    assert _decision(eng, NEXT)[0] == "every_day" and _marked(eng) and len(_said(eng)) == 1
+
+
+async def test_a_last_known_day_a_sensor_gave_does_not_follow_the_sensor_during_the_outage(eng, fake_ha):
+    """A decision that read a sensor is settled; made as last known, it is judged once more when NORTH answers, not at every read of
+    SOUTH in between."""
+    _site(eng, WEDDING, GUESTS, EVERY_DAY)
+    await _tick(eng, DAY, 22, 50)
+    await _out(eng, fake_ha)
+    fake_ha.set("input_boolean.guests", "on")
+    await _tick(eng, NEXT, 0, 0)
+    assert _decision(eng, NEXT)[:3] == ["guests", "standard_day", False] and _marked(eng)
+    fake_ha.set("input_boolean.guests", "off")
+    for hh in (8, 9):
+        await _read(eng, NEXT, hh)
+        assert _decision(eng, NEXT)[0] == "guests" and _marked(eng) and len(_said(eng)) == 1
+    await _back(eng, fake_ha, NEXT, 10)
+    assert _decision(eng, NEXT)[0] == "every_day" and not _marked(eng)
+
+
+async def test_a_switch_judged_on_an_undecided_day_lets_nothing_in_once_the_day_is_fixed(eng, fake_ha):
+    """"Movie" and a booking on NORTH together make a rule. Switched on at 09:00, with NORTH out and nothing booked when it last
+    answered, no rule takes the day: the switch is judged. NORTH answers at 13:00 with a booking made since: too late, as any is."""
+    both = BY_MOVIE.model_copy(update={"conditions": [_named("movie"), _cal()]})
+    _site(eng, both, named=(MOVIE,))
+    await _tick(eng, DAY, 22, 50)
+    await _out(eng, fake_ha)
+    await _tick(eng, NEXT, 0, 0)
+    _switch(eng, True, "movie")
+    for hh in (9, 12):
+        await _read(eng, NEXT, hh)
+    _booking(fake_ha, NEXT, "Youth group")
+    await _back(eng, fake_ha, NEXT, 13)
+    assert _decision(eng, NEXT) is None and _said(eng) == []

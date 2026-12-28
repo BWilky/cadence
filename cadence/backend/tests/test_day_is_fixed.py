@@ -287,8 +287,8 @@ async def test_nothing_is_said_while_the_day_is_open(eng, fake_ha):
 
 async def test_a_day_opened_again_or_rules_that_read_no_calendar_end_it(eng, fake_ha, store):
     """At 14:00 "Rules may take today until" is moved to 18:00: the day follows the calendar again, and does not "stay as
-    decided" even while the calendar cannot be read. Fixed anew, the last rule that reads a calendar is paused: there is
-    nothing left to compare."""
+    decided" even while the calendar cannot be read: it goes by what that last said. Fixed anew, the last rule that reads a
+    calendar is paused: there is nothing left to compare."""
     await _fixed(eng, BOOKED, WEEKDAYS)
     _booking(fake_ha, DAY, "Group visit")
     await _read(eng, 13)
@@ -296,10 +296,10 @@ async def test_a_day_opened_again_or_rules_that_read_no_calendar_end_it(eng, fak
     _edit(eng, rule_scan_until="18:00")
     fake_ha.unanswered_calendars.add(NORTH)
     await _read(eng, 14)
-    assert _decision(eng)[:2] == ["weekdays", "vacant"] and _says(eng) is None
+    assert _decision(eng)[:2] == ["booked", "standard_day"] and eng.plan(DAY).decision.last_known and _says(eng) is None
     fake_ha.unanswered_calendars.clear()
     await _read(eng, 14, 1)
-    assert _decision(eng)[:2] == ["booked", "standard_day"] and _says(eng) is None
+    assert _decision(eng)[:2] == ["booked", "standard_day"] and not eng.plan(DAY).decision.last_known and _says(eng) is None
     _cancel(fake_ha, "Group visit")
     await _read(eng, 18)
     assert _says(eng) == VACANT
