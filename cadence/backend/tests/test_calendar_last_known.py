@@ -647,6 +647,21 @@ async def test_today_on_the_default_with_nothing_kept_does_not_say_so(eng, fake_
     assert eng.last_status.template_reason == "default" and _decision(eng) is None
 
 
+async def test_today_is_judged_once_more_for_its_words_only_where_a_rule_waits_on_a_calendar(eng, fake_ha, monkeypatch):
+    """A rule that waits on its sensor costs a storyline nothing for them, nor does a calendar that is read."""
+    _site(eng, GUESTS, GROUP_RULE)
+    del fake_ha.states["input_boolean.guests"]
+    await _tick(eng, DAY, 0, 5)
+    judged: list = []
+    judge = eng._judge_day
+    monkeypatch.setattr(eng, "_judge_day", lambda *a, **kw: (judged.append(a[0]), judge(*a, **kw))[1])
+    today = eng._decide(DAY, eng.settings(), None)
+    assert [p.rule_id for p in today["pending"]] == ["guests"] and today["reason"] == "default" and judged == []
+    await _out(eng, fake_ha, 1)
+    judged.clear()
+    assert eng._decide(DAY, eng.settings(), None)["reason"] == f"default · {WORDS}" and judged == [DAY]
+
+
 async def test_a_coming_day_goes_with_a_booking_read_on_the_calendar_that_answers(eng, fake_ha):
     """"Choir" (SOUTH, which answers) is booked during the outage, below "Wedding" on NORTH, which is told by what NORTH last said."""
     await _evening(eng, fake_ha, WEDDING, CHOIR, GROUP_RULE, EVERY_DAY)

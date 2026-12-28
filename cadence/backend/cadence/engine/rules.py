@@ -152,21 +152,25 @@ def _calendar(cond: RuleCondition, events: Events) -> tuple[bool | None, str]:
 
 def rule_events(rule: TemplateRule, events: Events, named: Mapping[str, NamedCondition]) -> list[dict]:
     """The events of the day that count for the rule: those a calendar condition matches, one of its own or one of a named
-    condition it uses (one not in `named` has none). Each event is there once, however many conditions match it. A condition
-    that asks for no matching event is left out, and so is a named condition that the rule asks not to hold. Whether the rule
-    holds is not said here: `match_rule` says that."""
-    asked_for: list[RuleCondition] = []
+    condition it uses (one not in `named` has none). An event that switches the named condition, as a calendar pick, is none of
+    that condition's: its own conditions do not count then. Each event is there once, however many conditions match it. A
+    condition that asks for no matching event is left out, and so is a named condition that the rule asks not to hold. Whether
+    the rule holds is not said here: `match_rule` says that."""
+    asked_for: list[tuple[RuleCondition, NamedCondition | None]] = []  # each condition, and the named one it is of
     for cond in rule.conditions:
         if not cond.negate:
             used = named.get(cond.condition_id or "") if cond.kind == "named" else None
-            asked_for += [cond] if used is None else used.conditions
-    found: list[dict] = []
-    for cond in asked_for:
+            asked_for += [(cond, None)] if used is None else [(inner, used) for inner in used.conditions]
+    matched: list[dict] = []
+    counts: set[int] = set()
+    for cond, of in asked_for:
         if cond.kind == "calendar" and not cond.negate:
             for ev, _ in matching_events(cond, events):
-                if not any(ev is seen for seen in found):  # (two events alike are two events)
-                    found.append(ev)
-    return found
+                if not any(ev is seen for seen in matched):  # (two events alike are two events)
+                    matched.append(ev)
+                if of is None or not condition_picks(of, {ev["calendar"]: [ev["summary"]]}):
+                    counts.add(id(ev))
+    return [ev for ev in matched if id(ev) in counts]
 
 
 def describe_condition(c: RuleCondition, named: Mapping[str, NamedCondition] | None = None) -> str:

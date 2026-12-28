@@ -2553,8 +2553,9 @@ class Engine:
         pending: list[RuleMatch] = []
         reason = "default"
         if details and self._scan_open(s):
-            _, pending = self._match_rules(day, s, live=False)
-            if pending:  # (only a rule not told now can have been told by what a calendar last said)
+            now = self._judge_rules(day, s, live=False)
+            pending = now.pending
+            if now.waits:  # (only a rule that waits on a calendar can have been told by what one last said)
                 judged = self._judge_day(day, s, live=True)
                 if judged.first is None and judged.last_known:
                     reason = f"default · {LAST_KNOWN}"
@@ -3103,8 +3104,8 @@ class Engine:
         """What the rules as saved make of an event: each judged on a `day` with that event alone, on `calendar` or on every one
         set up, with no switch in the app and no sensor read. A paused rule is judged as if it were on, and never wins. `pick`:
         what the title switches as a calendar pick (None when it is none); it is an event for the rules all the same. `counts`:
-        whether it counts for the rule as one (`_counts`), whatever the rule's other conditions say. Nothing is decided, stored
-        or sent."""
+        whether it counts for the rule as one (`rules.rule_events`), whatever the rule's other conditions say. Nothing is
+        decided, stored or sent."""
         s = self.settings()
         named, names = self._named_conditions(s), {tid: t.name for tid, t in self.templates().items()}
         event = {"summary": title, "all_day": all_day, "location": location, "description": description}
@@ -3118,7 +3119,7 @@ class Engine:
         for r in s.rules:
             ok = answers.get(r.id, False)
             why = ON_THE_DAY if ok is None and reads_sensor(r, named) else judged.whys[r.id]
-            told = {"answer": ANSWERS[ok], "why": why, "counts": any(self._counts(r, ev, named) for evs in said.values() for ev in evs)}
+            told = {"answer": ANSWERS[ok], "why": why, "counts": bool(rule_events(r, said, named))}
             rules.append({"id": r.id, "name": r.name, "enabled": r.enabled, "template": names.get(r.template_id), **told})
         winner = next((r for r in s.rules if r.enabled and answers.get(r.id)), None)
         switches = [{"id": n.id, "name": n.name, "on": switched[n.id].on} for n in s.named_conditions if n.id in switched]
@@ -3130,16 +3131,9 @@ class Engine:
             "runs": names.get(winner.template_id if winner else s.default_template_id),
         }
 
-    @staticmethod
-    def _counts(rule: TemplateRule, ev: dict, named: dict[str, NamedCondition]) -> bool:
-        """Whether an event counts for a rule: a calendar condition matches it (`rules.rule_events`), one of the rule's own or of a
-        named condition it uses. Not of one the event itself switches as a calendar pick: its own conditions do not count then."""
-        switched = picked(named, {ev["calendar"]: [ev["summary"]]})
-        return bool(rule_events(rule, [ev], {cid: n for cid, n in named.items() if cid not in switched}))
-
     def coming_matches(self) -> dict:
         """What each rule made of the calendars, from today to the last of the coming days: the events that count for it
-        (`rules.rule_events`, `_counts`) on the days it does not fail, and whether it has the day (`takes`: `_decide`); and every
+        (`rules.rule_events`) on the days it does not fail, and whether it has the day (`takes`: `_decide`); and every
         calendar pick with what it switched. A paused rule is judged as if it were on; it takes no day to come, but has today when
         it took it before it was paused. The days are those of `_day_read`, a calendar that cannot be read as it last said
         (`as_last_known` on what comes from there); `unread`: the calendars of which nothing is known for one of the days. No
@@ -3163,9 +3157,8 @@ class Engine:
             on_day = self._events(known, s, [])
             for r in s.rules:
                 for ev in rule_events(r, on_day, named) if r.id in stands else []:
-                    if self._counts(r, ev, named):
-                        entry = {"date": iso, "calendar": ev["calendar"], "title": ev["summary"], "all_day": ev["all_day"], "takes": r.id == has_day}
-                        events[r.id].append({**entry, **kept.get(ev["calendar"], {})})
+                    entry = {"date": iso, "calendar": ev["calendar"], "title": ev["summary"], "all_day": ev["all_day"], "takes": r.id == has_day}
+                    events[r.id].append({**entry, **kept.get(ev["calendar"], {})})
             picks += [{"date": iso, **p, **kept.get(p["calendar"], {})} for p in self._picks_on(d, self._pick_titles(read.known, s), s)]
         self._calendar_asked = asked
         return {
