@@ -1,10 +1,10 @@
 """A rule that takes, part-way through the morning, a day no rule had.
 
 Such a first decision changes the template at once, with nothing said to the tick: the look goes out because another chapter
-is current. When the new template's chapter has the id of the one that counts as on (a duplicated template keeps the ids),
-that is not enough: a chapter only noted in an empty building, and one that uses another shared chapter under the same id,
-were taken for the chapter already on, and nothing was sent. Then, and only then, the tick makes the template change a
-replaced decision makes, at once."""
+is current. When the new template's current chapter has the id of the one that counts as on (a duplicated template keeps the
+ids), that is not enough: a chapter only noted in an empty building, one sent before the building emptied, and one that uses
+another shared chapter under the same id were taken for the chapter already on, and nothing was sent. Then, and only then,
+the tick makes the template change a replaced decision makes, at once."""
 
 from __future__ import annotations
 
@@ -36,9 +36,9 @@ def eng(store, fake_ha, tmp_path):
     return make_engine(store, fake_ha, tmp_path)
 
 
-def _template(eng, tid: str, name: str, *, coffee: str = "coffee", evening: str = "evening", coffee_at: str = "06:00") -> None:
+def _template(eng, tid: str, name: str, *, coffee="coffee", evening="evening", coffee_at="06:00", evening_at="18:00") -> None:
     """A template whose two places are called `coffee` and `evening`, whatever shared chapters they use."""
-    places = [("coffee", coffee, coffee_at), ("evening", evening, "18:00")]
+    places = [("coffee", coffee, coffee_at), ("evening", evening, evening_at)]
     chapters = [Chapter(id=i, ref=ref, start=ChapterStart(time=start)) for i, ref, start in places]
     eng.store.put(KIND_TEMPLATE, tid, Template(id=tid, name=name, chapters=chapters).model_dump())
 
@@ -103,6 +103,66 @@ async def test_the_same_by_a_sensor_rule(eng, fake_ha):
     assert _sent(fake_ha, n) == [QUIET] and not eng.applied.get("noted")
 
 
+async def _used_then_empty(eng, fake_ha) -> None:
+    """Somebody is in for Coffee at 06:05; the building is quiet from 06:10, fades off an hour later and is dark by 08:00."""
+    _vacant_mode(eng, fake_ha)
+    fake_ha.set("binary_sensor.motion", "on")
+    fake_ha.set("switch.led_all_off", "off")
+    await _tick(eng, DAY, 6, 5)
+    fake_ha.set("binary_sensor.motion", "off")
+    for hh, mm in ((6, 10), (7, 20)):
+        await _tick(eng, DAY, hh, mm)
+    fake_ha.set("switch.led_all_off", "on")
+    await _tick(eng, DAY, 8, 0)
+    assert eng.presence.state == "empty" and eng.applied["chapter_id"] == "coffee" and not eng.applied.get("noted")
+
+
+async def test_a_building_used_earlier_in_the_chapter_and_empty_again_is_lit(eng, fake_ha):
+    """Coffee was sent this morning, so it is not only noted; but everybody left and the building is dark. The booking's day,
+    lit whoever is there, brings the same Coffee up."""
+    _two_days(eng, BOOKING)
+    await _used_then_empty(eng, fake_ha)
+    _booking(fake_ha, DAY, "Group visit")
+    n = len(fake_ha.calls)
+    await _read(eng, 8, 15)
+    assert _sent(fake_ha, n) == [QUIET] and eng.presence is None
+    await _tick(eng, DAY, 8, 16)
+    assert _sent(fake_ha, n) == [QUIET]
+
+
+async def test_lights_switched_on_by_hand_give_way_to_the_new_day(eng, fake_ha):
+    """In the empty building somebody switched a light on: Coffee is still only noted, under their hold. The booking's day comes
+    in as one with another chapter would: the hold ends and its look is sent."""
+    _two_days(eng, BOOKING)
+    _vacant_mode(eng, fake_ha)
+    await _tick(eng, DAY, 8, 0)
+    fake_ha.set("switch.led_all_off", "off")
+    await _tick(eng, DAY, 8, 5)
+    assert eng.presence.state == "in_use" and eng.hold.active and eng.applied["noted"]
+    _booking(fake_ha, DAY, "Group visit")
+    n = len(fake_ha.calls)
+    await _read(eng, 8, 15)
+    assert _sent(fake_ha, n) == [QUIET] and not eng.hold.active
+
+
+async def test_a_building_that_is_fading_off_gets_its_look_back(eng, fake_ha):
+    """The same, read while the lights are still on their way down: they are not left part-way."""
+    _two_days(eng, BOOKING)
+    _vacant_mode(eng, fake_ha)
+    fake_ha.lutron_scenes = {"scene.all_off": ["light.bar"]}
+    fake_ha.set("switch.led_all_off", "off")
+    fake_ha.set("light.bar", "on", brightness=200)
+    await fake_ha.fire("binary_sensor.motion", "on")
+    await _tick(eng, DAY, 7, 0)
+    await fake_ha.fire("binary_sensor.motion", "off")
+    await _tick(eng, DAY, 8, 10)
+    assert eng.presence.state == "fading_off" and not eng.applied.get("noted")
+    _booking(fake_ha, DAY, "Group visit")
+    n = len(fake_ha.calls)
+    await _read(eng, 8, 15)
+    assert _sent(fake_ha, n)[-1] == QUIET and eng.presence is None
+
+
 async def test_the_same_id_with_another_chapter_sends_the_new_look(eng, fake_ha):
     """Both days are lit. Under the id `coffee` the rule's template uses another shared chapter, whose look has the same key."""
     _two_days(eng, BOOKING, coffee="coffee_group")
@@ -130,16 +190,90 @@ async def test_a_booking_read_on_the_first_tick_after_a_restart_sends_the_new_lo
 # ---------------------------------------------------------------------------------------------------- what stays as it was
 
 
-async def test_the_same_chapter_already_on_is_not_sent_again(eng, fake_ha, monkeypatch):
-    """Both days are lit and use the same shared chapter: its look is on, and a hold on it is not given up."""
+@pytest.mark.parametrize("occupied_only", [False, True], ids=["lit whoever is there", "lit for somebody there"])
+async def test_the_same_chapter_already_on_is_not_sent_again(eng, fake_ha, monkeypatch, occupied_only):
+    """Both days are lit and use the same shared chapter: its look is on, and a hold on it is not given up. So too when the
+    default is lit because somebody is there."""
     _two_days(eng, BOOKING)
+    if occupied_only:
+        _vacant_mode(eng, fake_ha)
+        fake_ha.set("binary_sensor.motion", "on")
     await _tick(eng, DAY, 8, 0)
+    assert _sent(fake_ha, 0) == [QUIET]
     eng._begin_hold("The lights were changed by hand")
     _booking(fake_ha, DAY, "Group visit")
     n, changes = len(fake_ha.calls), _changes(eng, monkeypatch)
     await _read(eng, 8, 15)
     assert _decision(eng)[:2] == ["booked", "group"] and eng.last_status.template_id == "group"
     assert _sent(fake_ha, n) == [] and eng.hold.active and changes == []
+
+
+async def test_a_day_that_also_runs_only_when_occupied_leaves_an_emptied_building_alone(eng, fake_ha, monkeypatch):
+    """Both days run only when occupied and use the same Coffee: the building stays dark, and the record of what was sent (its
+    music with it) stays, so whoever comes in gets the look as before."""
+    _two_days(eng, BOOKING)
+    await _used_then_empty(eng, fake_ha)
+    group = eng.store.get(KIND_TEMPLATE, "group")
+    group["presence"] = eng.store.get(KIND_TEMPLATE, "standard_day")["presence"]
+    eng.store.put(KIND_TEMPLATE, "group", group)
+    _booking(fake_ha, DAY, "Group visit")
+    n, changes, was = len(fake_ha.calls), _changes(eng, monkeypatch), dict(eng.applied)
+    await _read(eng, 8, 15)
+    assert _decision(eng)[:2] == ["booked", "group"] and eng.presence.state == "empty"
+    assert _sent(fake_ha, n) == [] and changes == [] and eng.applied == was
+    fake_ha.set("binary_sensor.motion", "on")
+    await _tick(eng, DAY, 8, 20)
+    assert _sent(fake_ha, n) == [QUIET]
+
+
+@pytest.mark.parametrize("step", [True, False], ids=["with the step", "without it"])
+@pytest.mark.parametrize("empty", [False, True], ids=["lit", "empty and dark"])
+async def test_a_chapter_with_the_id_that_has_not_started_changes_nothing(eng, fake_ha, monkeypatch, empty, step):
+    """The rule's Coffee, another chapter, starts at 09:00 only: at 08:15 yesterday's last chapter runs, as on any day before
+    its first. It is sent as it was before there was a step for a first decision, and Coffee comes at its time."""
+    _two_days(eng, BOOKING, coffee="coffee_group", coffee_at="09:00")
+    if empty:
+        _vacant_mode(eng, fake_ha)
+    if not step:
+        monkeypatch.setattr(eng, "_passes_for_the_one_on", lambda *a, **kw: False)
+    await _tick(eng, DAY - timedelta(days=1), 18, 30)
+    await _tick(eng, DAY, 0, 5)
+    await _tick(eng, DAY, 8, 0)
+    assert (eng.applied["date"], eng.applied["chapter_id"], bool(eng.applied.get("noted"))) == (DAY.isoformat(), "coffee", empty)
+    _booking(fake_ha, DAY, "Group visit")
+    n, changes = len(fake_ha.calls), _changes(eng, monkeypatch)
+    await _read(eng, 8, 15)
+    assert _decision(eng)[:2] == ["booked", "group"]
+    assert _sent(fake_ha, n) == [EVENING] and changes == [] and not eng.applied.get("deferred")
+    n = len(fake_ha.calls)
+    await _tick(eng, DAY, 9, 0)
+    assert _sent(fake_ha, n) == [BRIGHT] and changes == []
+
+
+async def test_yesterdays_chapter_under_the_id_that_is_on_comes_in_as_before(eng, fake_ha, monkeypatch):
+    """The default's Evening is on since 07:00; the rule's day has begun nothing at 08:15, so what runs is yesterday's last
+    chapter, which has the same id: it is another day's, and comes in as a chapter does."""
+    _two_days(eng, BOOKING, coffee_at="09:00", evening="evening_group")
+    _template(eng, "standard_day", "Standard day", evening_at="07:00")
+    await _tick(eng, DAY - timedelta(days=1), 18, 30)
+    await _tick(eng, DAY, 8, 0)
+    assert (eng.applied["date"], eng.applied["chapter_id"]) == (DAY.isoformat(), "evening")
+    _booking(fake_ha, DAY, "Group visit")
+    n, changes = len(fake_ha.calls), _changes(eng, monkeypatch)
+    await _read(eng, 8, 15)
+    assert eng.applied["date"] == (DAY - timedelta(days=1)).isoformat() and not eng.applied.get("deferred")
+    assert _sent(fake_ha, n) == [EVENING] and changes == []
+
+
+async def test_a_day_already_at_its_next_chapter_comes_in_as_before(eng, fake_ha, monkeypatch):
+    """The rule's day has a Coffee too, another one, but is past it at 08:15: the chapter it is in has another id than the one
+    on, and comes in as a chapter does, with no template change made of it."""
+    _two_days(eng, BOOKING, coffee="coffee_group", evening="evening_group", evening_at="08:10")
+    await _tick(eng, DAY, 8, 0)
+    _booking(fake_ha, DAY, "Group visit")
+    n, changes = len(fake_ha.calls), _changes(eng, monkeypatch)
+    await _read(eng, 8, 15)
+    assert _sent(fake_ha, n) == [BRIGHT] and eng.applied["chapter_id"] == "evening" and changes == []
 
 
 async def test_the_first_decision_at_midnight_is_as_before(eng, fake_ha, monkeypatch):
@@ -156,6 +290,18 @@ async def test_the_first_decision_at_midnight_is_as_before(eng, fake_ha, monkeyp
     assert _decision(eng)[:2] == ["booked", "group"] and changes == []
     assert _sent(fake_ha, n) == [] and (eng.applied["date"], eng.applied["chapter_id"]) == (eve.isoformat(), "evening")
     await _tick(eng, DAY, 6, 0)
+    assert _sent(fake_ha, n) == [BRIGHT] and changes == []
+
+
+async def test_a_chapter_that_starts_at_midnight_under_yesterdays_id_is_as_before(eng, fake_ha, monkeypatch):
+    """The day taken at 00:00 starts its Evening then, another one than yesterday's, which is on: a new day's chapter is sent
+    as a chapter that starts, with no template change made of it."""
+    _two_days(eng, BOOKING, evening="evening_group", evening_at="00:00")
+    _booking(fake_ha, DAY, "Group visit")
+    await _tick(eng, DAY - timedelta(days=1), 18, 30)
+    n, changes = len(fake_ha.calls), _changes(eng, monkeypatch)
+    await _tick(eng, DAY, 0, 0)
+    assert _decision(eng)[:2] == ["booked", "group"] and (eng.applied["date"], eng.applied["chapter_id"]) == (DAY.isoformat(), "evening")
     assert _sent(fake_ha, n) == [BRIGHT] and changes == []
 
 
@@ -204,11 +350,12 @@ async def test_a_person_s_change_on_the_same_tick_comes_in_as_they_asked(eng, fa
     assert [when for _, when in changes] == ["next_chapter"]
 
 
-async def test_the_away_lights_stay_when_a_rule_takes_the_day(eng, fake_ha, monkeypatch):
+@pytest.mark.parametrize("restart", [False, True], ids=["running", "just started"])
+async def test_the_away_lights_stay_when_a_rule_takes_the_day(eng, fake_ha, store, tmp_path, monkeypatch, restart):
     """On away lights the look that is on is the Away template's, not one of the day's: a day taken meanwhile changes nothing
     and is not said as a template change, though the ids are the same."""
     _two_days(eng, BOOKING, coffee="coffee_group")
-    _template(eng, "away", "Away")
+    _template(eng, "away", "Away", coffee="coffee_group")
     s = eng.settings()
     s.away = AwayConfig(template_id="away", sensor="binary_sensor.station", timeouts=[{"start": "00:00", "minutes": 15}], fade_back_minutes=0)
     eng.save_settings(s)
@@ -218,6 +365,8 @@ async def test_the_away_lights_stay_when_a_rule_takes_the_day(eng, fake_ha, monk
     assert ok, message
     await _tick(eng, DAY, 8, 0)
     assert eng.last_status.template_id == "away" and eng.applied["chapter_id"] == "coffee"
+    if restart:
+        eng = make_engine(store, fake_ha, tmp_path)
     _booking(fake_ha, DAY, "Group visit")
     n, changes = len(fake_ha.calls), _changes(eng, monkeypatch)
     await _read(eng, 8, 15)

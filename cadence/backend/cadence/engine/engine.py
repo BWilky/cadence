@@ -2544,27 +2544,25 @@ class Engine:
             self._log("warning", "rule", f"{plan.date}: {len(matches)} rules matched; '{rule.name}' wins. Also: {others}", detail)
         return True
 
-    def _passes_for_the_one_on(self, day: date) -> bool:
-        """Whether the template a rule has just given today, where none had, would not show without a template change: it is
-        another than the day ran, and has a chapter with the id of the one that counts as on, which the tick would take for
-        that one and send nothing. That one was only noted (an empty building, never sent), or uses another shared chapter
-        (a duplicated template keeps the ids of its places). The same shared chapter already on is left on, and so is
-        yesterday's last chapter when the day is taken at midnight.
+    def _passes_for_the_one_on(self, day: date, tmpl: Template | None, current: ResolvedChapter, *, lit_when_empty: bool) -> bool:
+        """Whether the chapter that is current today, of a template a rule has just given the day where none had, would be
+        taken for the one that counts as on though its look is not: nothing would be sent. It has that one's id, the template
+        is another than the day ran, and that one was only noted (an empty building, never sent), or was sent and the
+        building has emptied since, or uses another shared chapter (a duplicated template keeps the ids of its places). The
+        same shared chapter already on is left on. The default beneath is no chapter of the template, and is left as it was.
 
         What the day ran is what the last tick ran, not always the default: after the Planner's Reset the same rule takes the
-        day again. (No tick since a start: the default, as for any day no rule has.) On away lights the look on is the Away
-        template's, and none of the day's."""
+        day again. (No tick since a start: the default, as for any day no rule has.) `lit_when_empty`: the new day does not
+        run only when occupied. One that does leaves an emptied building dark, and whoever comes in gets the look."""
         on = self.applied or {}
-        if on.get("date") != day.isoformat() or self._away_look() is not None:
+        if tmpl is None or (on.get("date"), on.get("chapter_id")) != (day.isoformat(), current.chapter_id):
             return False
         ran = self.last_status.template_id if self.last_status is not None else self.settings().default_template_id
-        new = self._template_for(day)
-        if new is None or new.id == ran:
+        chapter = next((c for c in tmpl.chapters if c.id == current.chapter_id), None)
+        if tmpl.id == ran or chapter is None:
             return False
-        chapter = next((c for c in new.chapters if c.id == on.get("chapter_id")), None)
-        if chapter is None:
-            return False
-        if on.get("noted"):
+        emptied = self.presence is not None and self.presence.state != "in_use"  # (as the last tick left it: empty, or fading off)
+        if on.get("noted") or (emptied and lit_when_empty):
             return True
         raw = self.store.get(KIND_TEMPLATE, ran) if ran else None
         before = next((c for c in Template(**raw).chapters if c.id == chapter.id), None) if raw else None
@@ -4355,18 +4353,17 @@ class Engine:
         await self._refresh_calendar(day)
         # A named condition switched by hand for today judges the day first, whatever the time (rule 15).
         comes = self._switch_step(day, s, now, swap["when"] if swap else None)
+        taken = False  # a rule takes the day on this tick, where none had
         if comes is None:
-            if self._scan_rules(day, s, now):
+            taken = self._scan_rules(day, s, now)
+            if taken:
                 self.exec.cancel_all_fades()
-                if self._passes_for_the_one_on(day):
-                    comes = "now"
             else:
                 comes = self._judge_again(day, s, now, swap["when"] if swap else None)
         if comes and swap is None:
             # Today's decision was replaced: the new template comes in as a template changed by hand does (`swap_template`),
             # from its next chapter today, or at once when it has none still to start today; a person's own change on this
-            # tick keeps what they asked for. A first decision needs no such change, its chapter being another than the one
-            # on, but for one the tick could not tell from it (`_passes_for_the_one_on`), which comes in at once.
+            # tick keeps what they asked for.
             swap = {"when": comes, "music": "auto", "fade_seconds": None, "changed": True}
             self._say_template(self._template_for(day), comes)
         # Away mode: step the period first. It decides which template the building runs on right now.
@@ -4475,6 +4472,12 @@ class Engine:
         self._presence_members = self._sensor_members(pcfg.sensor, s) | self._sensor_members(pcfg.keep_awake, s) if pcfg else set()
         auto_active, auto_reason = self._auto_state(day, s, plan, now, presence=pcfg is not None, away=self._away_on)
         self._presence_off = pcfg.off_scene_id if pcfg and auto_active else None  # its press is never put back
+        if taken and swap is None and not on_away and current and not carried:
+            # A first decision needs no template change: its chapter comes on because it is another than the one on. One the
+            # tick could not tell from that comes in at once, by the change a replaced decision with nothing left to start makes.
+            if self._passes_for_the_one_on(day, tmpl, current, lit_when_empty=pcfg is None):
+                swap = {"when": "now", "music": "auto", "fade_seconds": None, "changed": True}
+                self._say_template(tmpl, "now")
         try:
             if self._journal_live:
                 self._journal_detect(day, tmpl, current, src_day, auto_active, auto_reason)
