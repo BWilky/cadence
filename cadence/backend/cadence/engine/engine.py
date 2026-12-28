@@ -3459,8 +3459,8 @@ class Engine:
 
     def _say_calendars_out(self, s: Settings, silent: set[str]) -> None:
         """Once an outage each, in Activity: the calendars that a call which answered left out (`silent`), by a storyline that
-        judges a calendar condition, and those that are back. All of them back from a call that failed is said as one; one that is
-        still out then is said only when it is back too."""
+        judges a calendar condition, and those that are back. When every one was out, by a call that failed or each said by itself,
+        and some are back, that is said as one line; one that is still out then is said only when it is back too."""
         out = self._calendars_out.intersection(s.calendars)  # (one no longer set up is not back)
         if out and out == set(s.calendars) and silent < out:
             self._log("info", "calendar", "The calendars are being read again")
