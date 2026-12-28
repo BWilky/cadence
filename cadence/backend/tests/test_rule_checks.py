@@ -91,13 +91,14 @@ def _pause(rule: TemplateRule) -> TemplateRule:
 async def test_each_rule_says_what_it_makes_of_an_event(eng, fake_ha):
     _site(eng, GUESTS, BOOKED, WEEKDAYS)
     fake_ha.set("input_boolean.guests", "on")  # (never read here: the rule on it is told on the day)
+    standard = {"enabled": True, "template": "Standard day"}
     assert _try(eng, "Group visit") == {
         "date": "2026-09-22",
         "pick": None,
         "rules": [
-            {"id": "guests", "name": "Guests", "enabled": True, "template": "Standard day", "answer": "cannot tell", "why": ON_THE_DAY},
-            {"id": "booked", "name": "Booked", "enabled": True, "template": "Standard day", "answer": "holds", "why": "calendar: Group visit"},
-            {"id": "weekdays", "name": "Weekdays", "enabled": True, "template": "Vacant", "answer": "holds", "why": "Tuesday"},
+            {"id": "guests", "name": "Guests", **standard, "answer": "cannot tell", "why": ON_THE_DAY, "counts": False},
+            {"id": "booked", "name": "Booked", **standard, "answer": "holds", "why": "calendar: Group visit", "counts": True},
+            {"id": "weekdays", "name": "Weekdays", "enabled": True, "template": "Vacant", "answer": "holds", "why": "Tuesday", "counts": False},
         ],
         "winner": "booked",
         "runs": "Standard day",
@@ -175,6 +176,24 @@ async def test_a_pick_is_an_event_too_and_both_are_said(eng, fake_ha):
         "booked": ("holds", "calendar: Cadence: Vacant"),
     }
     assert tried["winner"] == "booked"
+
+
+async def test_a_rule_says_whether_the_event_counts_for_it(eng, fake_ha):
+    """By a calendar condition of its own, or of a named condition; not of one a pick switches, which is not told by its own
+    conditions then. Whether the rule holds is another matter."""
+    booked_in = GROUP_IN.model_copy(update={"id": "booked_in", "name": "Booked in", "on_words": [], "off_words": []})
+    by_name = TemplateRule(id="by_name", name="By name", template_id="vacant", conditions=[_named("booked_in")])
+    empty = TemplateRule(id="empty", name="Empty", template_id="vacant", conditions=[_cal(negate=True)])
+    sunday = TemplateRule(id="sunday", name="Sunday", template_id="vacant", conditions=[_cal(), _weekdays(6)])
+    _site(eng, GROUP, by_name, BOOKED, empty, sunday, WEEKDAYS, named=(GROUP_IN, booked_in))
+
+    def counts(title: str, **body) -> dict[str, tuple[str, bool]]:
+        return {r["id"]: (r["answer"], r["counts"]) for r in _try(eng, title, **body)["rules"]}
+
+    beside = {"by_name": ("holds", True), "booked": ("holds", True), "empty": ("does not hold", False), "sunday": ("does not hold", True)}
+    assert counts("Group visit") == {"group": ("holds", True), **beside, "weekdays": ("holds", False)}
+    assert counts("Cadence: Occupied") == {"group": ("holds", False), **beside, "weekdays": ("holds", False)}
+    assert not any(c for _, c in counts("Group visit", calendar=SOUTH).values())
 
 
 async def test_a_pick_whose_word_no_condition_has_is_shown_as_switching_nothing(eng, fake_ha):

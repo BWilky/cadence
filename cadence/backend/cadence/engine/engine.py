@@ -3100,8 +3100,9 @@ class Engine:
     ) -> dict:
         """What the rules as saved make of an event: each judged on a `day` with that event alone, on `calendar` or on every one
         set up, with no switch in the app and no sensor read. A paused rule is judged as if it were on, and never wins. `pick`:
-        what the title switches as a calendar pick (None when it is none); it is an event for the rules all the same. Nothing is
-        decided, stored or sent."""
+        what the title switches as a calendar pick (None when it is none); it is an event for the rules all the same. `counts`:
+        whether a rule has the event counted by a calendar condition (`rules.rule_events`), its own or of a named condition that
+        no pick switches, whatever the rule's other conditions say. Nothing is decided, stored or sent."""
         s = self.settings()
         named, names = self._named_conditions(s), {tid: t.name for tid, t in self.templates().items()}
         event = {"summary": title, "all_day": all_day, "location": location, "description": description}
@@ -3109,14 +3110,16 @@ class Engine:
         asked = self._calendar_asked
         judged = self._judge_rules(day, self._none_paused(s), live=False, hand={}, names=False, read=DayRead(said, said))
         self._calendar_asked = asked
+        word, switched = pick_word(title), picked(named, self._pick_titles(said, s))
+        own_say = {cid: n for cid, n in named.items() if cid not in switched}
         answers = {**{m.rule_id: True for m in judged.matches}, **{m.rule_id: None for m in judged.pending}}
         rules = []
         for r in s.rules:
             ok = answers.get(r.id, False)
             why = ON_THE_DAY if ok is None and reads_sensor(r, named) else judged.whys[r.id]
-            rules.append({"id": r.id, "name": r.name, "enabled": r.enabled, "template": names.get(r.template_id), "answer": ANSWERS[ok], "why": why})
+            told = {"answer": ANSWERS[ok], "why": why, "counts": bool(rule_events(r, said, own_say))}
+            rules.append({"id": r.id, "name": r.name, "enabled": r.enabled, "template": names.get(r.template_id), **told})
         winner = next((r for r in s.rules if r.enabled and answers.get(r.id)), None)
-        word, switched = pick_word(title), picked(named, self._pick_titles(said, s))
         switches = [{"id": n.id, "name": n.name, "on": switched[n.id].on} for n in s.named_conditions if n.id in switched]
         return {
             "date": day.isoformat(),

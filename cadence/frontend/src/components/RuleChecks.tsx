@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { calendarName, fmtDate, href, rulesApi, todayISO } from "../api";
-import type { ComingEvent, ComingMatches, ComingPick, EventToTry, NamedCondition, PickSwitch, RuleCondition, Settings, TemplateRule, TriedEvent } from "../types";
+import type { ComingEvent, ComingMatches, ComingPick, EventToTry, NamedCondition, PickSwitch, Settings, TemplateRule, TriedEvent } from "../types";
 import { readsSensor } from "./RuleEditor";
 import { Btn, Chip, Disclosure, Field, Loading, Switch, toast } from "./ui";
 
@@ -98,7 +98,7 @@ function TryEvent({ settings }: { settings: Settings }) {
 function Answer({ answer, rules, named }: { answer: TriedEvent; rules: TemplateRule[]; named: NamedCondition[] }) {
   const { pick } = answer;
   const ruleOf = (id: string) => rules.find((r) => r.id === id);
-  const alsoEvent = !!pick && answer.rules.some((r) => r.answer !== "does not hold" && countsEvent(ruleOf(r.id), named, pick.switches));
+  const alsoEvent = !!pick && answer.rules.some((r) => r.answer !== "does not hold" && r.counts);
   // The rules above the one that would take the day (all of them, when none would) that may still take it on the day itself.
   const first = answer.rules.findIndex((r) => r.id === answer.winner);
   const may = answer.rules.filter((r, i) => (first < 0 || i < first) && r.enabled && r.answer === "cannot tell" && ruleOf(r.id)?.conditions.some((c) => readsSensor(c, named)));
@@ -134,14 +134,6 @@ function Answer({ answer, rules, named }: { answer: TriedEvent; rules: TemplateR
 }
 
 const onOff = (s: PickSwitch) => (s.on ? "on" : "off");
-
-/** Whether a rule that has not failed on a calendar pick counts it as an event: by a calendar condition of its own, or of a
- * named condition the pick does not switch (`switches`). None of a rule's conditions fails then, so each of those matched. */
-function countsEvent(rule: TemplateRule | undefined, named: NamedCondition[], switches: PickSwitch[]): boolean {
-  const asks = (c: RuleCondition) => c.kind === "calendar" && !c.negate;
-  const inside = (c: RuleCondition) => c.kind === "named" && !c.negate && !switches.some((s) => s.id === c.condition_id) && !!named.find((n) => n.id === c.condition_id)?.conditions.some(asks);
-  return !!rule?.conditions.some((c) => asks(c) || inside(c));
-}
 
 function RuleName({ rule }: { rule: { name: string; enabled: boolean } }) {
   return (

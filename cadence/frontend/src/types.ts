@@ -410,11 +410,23 @@ export interface PickSwitch {
   on: boolean;
 }
 
+/** What one rule makes of the event. `counts`: a calendar condition matches it, one of the rule's own or of a named condition
+ * that no pick switches; the rule may fail all the same, on another condition. */
+export interface TriedRule {
+  id: string;
+  name: string;
+  enabled: boolean;
+  template: string | null;
+  answer: DayCondition["answer"];
+  why: string;
+  counts: boolean;
+}
+
 /** What the saved rules make of an event, on a day with that event alone. A paused rule is judged as if it were on, and never wins. */
 export interface TriedEvent {
   date: string;
   pick: { word: string; switches: PickSwitch[] } | null; // null: the title is not a calendar pick. A pick is an event for the rules too
-  rules: { id: string; name: string; enabled: boolean; template: string | null; answer: DayCondition["answer"]; why: string }[]; // in the rules' order
+  rules: TriedRule[]; // in the rules' order
   winner: string | null; // the id of the rule that would take the day; null: none
   runs: string | null; // the name of the template the day would run, by that rule or as the default; null: nothing runs
 }
