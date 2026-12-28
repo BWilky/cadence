@@ -1,5 +1,77 @@
 # Changelog
 
+## 0.29.0
+
+- **The calendar can switch a condition.** Under **Settings → System → Conditions** each condition has
+  two new fields, **Calendar words that switch it on** and **… that switch it off** (words separated by
+  commas). An event titled `Cadence: Occupied`, on any calendar set up in Cadence, then switches the
+  condition that has the word "Occupied" on for the dates of the event, and `Cadence: Vacant` switches it
+  off. This is a **calendar pick**. A switch in the Planner wins over it, and of two picks on one day "on"
+  wins; where they disagree, the Planner's day shows both and says which wins. A pick is also an event: a
+  rule for any event on that calendar takes `Cadence: Vacant` for a booking, so keep picks on a calendar
+  that no such rule reads, or give the rule words to look for (*Conditions* in the manual).
+- **When today is decided has not changed, and a fixed day now says what it leaves out.** Today follows the
+  calendar and the rules until **Rules may take today until**; after that a booking made, moved or
+  cancelled does not change it. New is that Cadence tells you: when the calendar and the rules would now
+  give another template, today in the Planner says "The calendar and the rules now give 'Vacant'
+  (Weekdays); today stays as decided. To change today, choose a template here.", the week shows a ⚠, and
+  Activity says it once.
+- **A calendar that cannot be read no longer empties a booked day.** Cadence keeps what each calendar
+  last said of each day, and goes by that for up to 48 hours while the calendar cannot be read. Before,
+  the next day ran the default template until the calendar answered. A day that rests on it says so in
+  its reason: "as last known: the calendar could not be read". It is kept in memory only, so a restart
+  of Cadence forgets it, and nothing of a booking is stored for it (the title that took a day stays in
+  that day's reason, as before). A day already decided keeps its decision over a restart.
+- **Two ways to check the rules,** closed folds on the Templates page. **Try an event**: type a title
+  and see what each rule makes of it, which template the day would run, and what a calendar pick would
+  switch. **On the calendar, the coming 28 days**: the events each rule matched, and the calendar picks,
+  a misspelt one ("switches nothing: no condition has this word") among them. A paused rule is listed
+  too, as if it were on, so a new rule can be checked before it takes a day. Both only read.
+- **A booking until midnight no longer takes the next day.** An event counts for the dates it covers on the
+  building's clock, and one that ends at 00:00 does not count for the day that begins there.
+- **Fixed: a day taken part-way through a chapter could leave the lights as they were.** When a rule took a
+  day that no rule had, and its template had been made from the default with **Duplicate**, Cadence could
+  take the chapter that is now due for the one already on, and send nothing until the next chapter: a
+  building that was empty stayed dark, although the new day lights it whoever is there. The new look now
+  comes up at once.
+
+**Changed from 0.28.0**
+
+- **While a calendar cannot be read:**
+  - Rules, looks, music choices, the conditions in the Planner, the coming days and `sensor.cadence_days` go
+    by what it last said, for 48 hours. In 0.28.0 all of them read "cannot tell" once the last read was 15
+    minutes old: a look by a booking went back to the default look, for example, and now it stays.
+  - On a day a rule already has, while the day may still change, a booking on another calendar that does
+    answer, and a condition switched in the Planner, count at once. In 0.28.0 they waited while a rule
+    above them read the calendar that was out. Rules saved changed count too, also while no calendar
+    answers.
+  - A **Reset** of today judges the day on what the calendars last said, where it gave the default.
+- **A day that nobody could judge while it was open,** because the calendar, Home Assistant or Cadence
+  itself was away the whole time, is judged once when Home Assistant is back, by the calendar and dates.
+  In 0.28.0 it stayed on the default. This is for a storyline with a rule that reads the calendar.
+- **A day no rule took stays on the default after midnight.** In 0.28.0 its rules were judged again once
+  it was yesterday, so a night still running could change to another template after midnight, for a
+  booking made in the afternoon, say. Now that night runs on as it was, and the Planner shows the past
+  day as "default". The same goes for a storyline's first day when it was added after **Rules may take
+  today until**, and, where no rule reads a calendar, for a day that Cadence was stopped through until
+  then. With that time at 00:00 no rule ever takes a day, so nights no longer change to a rule's
+  template after midnight there either.
+- **Activity names a calendar that is out while others answer:** `The calendar "calendar.north_hall" could
+  not be read`, once, and `… is being read again` when it is back. In 0.28.0 only a failure of them all
+  was said. Only a storyline that uses a calendar says it.
+- **A storyline in which nothing reads a calendar** (no rule, no look and no music choice) sends, posts,
+  says and answers what 0.28.0 did, but for three things above: the fault put right, a past day no rule
+  took, and an event until midnight, which the Planner no longer lists on the next day. One where only a
+  look or a music choice reads a calendar has the 48 hours for those as well, and the new lines in
+  Activity. Each condition is stored with two more lists, empty, once the settings are saved.
+- **A Settings page left open from before the update** keeps the calendar words when it saves.
+- **Going back to 0.28.0.** Everything loads. 0.28.0 does not know the calendar words: `Cadence:
+  Occupied` is an event like any other there. It forgets the words when it next saves the settings (from
+  any page: a rule moved is enough), so write them down first, and type them again when you come back to
+  0.29.0. A day that a calendar pick had taken goes back to its rules if it may still change, and stays
+  as it is if it is fixed. The note on a fixed day, the words "as last known" and what the calendars
+  last said are not there.
+
 ## 0.28.0
 
 - **A light somebody switches on can stay on.** A chapter that is set to **Put them back** has a new
