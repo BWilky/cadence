@@ -26,6 +26,7 @@ from .test_chapter_music import _group_music, _started
 from .test_engine import _freeze
 from .test_rejudge import (
     DAY,
+    EVERY_DAY,
     NORTH,
     SOUTH,
     TZ,
@@ -44,6 +45,7 @@ from .test_rejudge import (
     _site,
     _stale,
     _tick,
+    _weekdays,
 )
 
 ISO = DAY.isoformat()
@@ -51,6 +53,7 @@ GROUP_IN = NamedCondition(id="group_in", name="Group in", by_hand=True, on_words
 BOOKED_IN = GROUP_IN.model_copy(update={"by_hand": False, "conditions": [_cal()]})  # the same words, and any event on NORTH
 QUIET_WEEK = NamedCondition(id="quiet_week", name="Quiet week", by_hand=True)
 GROUP = TemplateRule(id="group", name="Group", template_id="standard_day", conditions=[_named("group_in")])
+SCHOOL_DAY = NamedCondition(id="school_day", name="School day", conditions=[_weekdays()], on_words=["School"], off_words=["No school"])
 QUIET = TemplateRule(id="quiet", name="Quiet", template_id="vacant", conditions=[_named("quiet_week")])
 SOUTH_UNREAD = f'the calendar "{SOUTH}" could not be read'
 TAKEN = "'Group' takes 2026-09-22: Standard day (switched on by the calendar: Cadence: Occupied)"
@@ -355,15 +358,102 @@ async def test_on_still_wins_while_its_calendar_cannot_be_read(eng, fake_ha):
     assert _conditions(eng, after)[0]["why"] == "switched off by the calendar: Cadence: Vacant"
 
 
-def test_off_is_untold_while_a_calendar_not_read_last_said_on():
+async def _no_school(eng, fake_ha, negate: bool) -> list:
+    """A school day, Monday to Friday, that "No school" on SOUTH switches off for DAY and the day after. "School" runs on one, or
+    with `negate` on a day that is none, above "Every day". Read at 00:05; the decision made."""
+    rule = TemplateRule(id="school", name="School", template_id="standard_day", conditions=[_named("school_day", negate)])
+    _site(eng, rule, EVERY_DAY, named=(SCHOOL_DAY,))
+    _pick(fake_ha, DAY, "No school", days=2)
+    await _tick(eng, DAY, 0, 5)
+    decided = _decision(eng)
+    assert decided[:2] == (["school", "standard_day"] if negate else ["every_day", "vacant"])
+    return decided
+
+
+def _south_out(eng, fake_ha) -> None:
+    fake_ha.unanswered_calendars.add(SOUTH)
+    _stale(eng)
+
+
+@pytest.mark.parametrize("negate", [False, True])
+async def test_a_condition_switched_off_stays_off_while_its_calendar_cannot_be_read(eng, fake_ha, negate):
+    """Its own conditions hold all the while: they do not come back in because the pick cannot be read."""
+    decided = await _no_school(eng, fake_ha, negate)
+    await _tick(eng, DAY, 8, 45)
+    n, said = len(fake_ha.calls), _said(eng)
+    _south_out(eng, fake_ha)
+    await _tick(eng, DAY, 9, 0)
+    assert eng.calendar_cache[ISO][1][SOUTH] is None  # read, without the south calendar
+    assert _decision(eng) == decided and _said(eng) == said and _sent(fake_ha, n) == []
+    c = _conditions(eng)[0]
+    assert (c["answer"], c["why"]) == ("does not hold", "switched off by the calendar: Cadence: No school")
+    nxt = DAY + timedelta(days=1)
+    assert eng._decide(nxt, eng.settings(), None)["reason"].endswith(LAST_KNOWN)
+    fake_ha.unanswered_calendars.clear()  # it answers again, the pick still there
+    _stale(eng)
+    await _tick(eng, DAY, 9, 20)
+    assert _decision(eng) == decided and _said(eng) == said and _sent(fake_ha, n) == []
+    _south_out(eng, fake_ha)
+    await _tick(eng, nxt, 0, 0)  # and a day that begins while it is out
+    assert _decision(eng, nxt) == decided and eng.plan(nxt).decision.last_known
+
+
+@pytest.mark.parametrize("negate", [False, True])
+async def test_a_fixed_day_says_nothing_of_a_pick_whose_calendar_cannot_be_read(eng, fake_ha, negate):
+    decided = await _no_school(eng, fake_ha, negate)
+    said = _said(eng)
+    _south_out(eng, fake_ha)
+    await _tick(eng, DAY, 12, 30)
+    day = _client(eng).get("/api/days", params={"start": ISO, "end": ISO}).json()[0]
+    assert "calendar_says" not in day and _decision(eng) == decided and _said(eng) == said
+
+
+@pytest.mark.parametrize("back_at", [(0, 10), (13, 0)])
+@pytest.mark.parametrize("negate", [False, True])
+async def test_a_condition_switched_off_waits_for_home_assistant(eng, fake_ha, negate, back_at):
+    """Home Assistant away as the day begins: a pick last read leaves its condition untold, as an event does, and the day waits;
+    also to after "decide by", when a day taken on the condition's own conditions would have stayed."""
+    decided = await _no_school(eng, fake_ha, negate)
+    nxt = DAY + timedelta(days=1)
+    fake_ha.connected.clear()
+    await _tick(eng, nxt, 0, 0)
+    assert _decision(eng, nxt) is None
+    fake_ha.connected.set()
+    _stale(eng)
+    await _tick(eng, nxt, *back_at)
+    assert _decision(eng, nxt) == decided and not eng.plan(nxt).decision.last_known
+
+
+async def test_while_home_assistant_is_away_a_pick_s_row_says_what_an_event_s_does(eng, fake_ha):
+    """Today's rows go by the read the tick judges with: neither calendar can tell, and the day waits."""
+    booked = NamedCondition(id="booked", name="Booked", conditions=[_cal()])
+    _site(eng, GROUP, named=(GROUP_IN, SCHOOL_DAY, booked))
+    nxt = DAY + timedelta(days=1)
+    for word in ("Occupied", "No school"):
+        _pick(fake_ha, nxt, word, NORTH)
+    await _tick(eng, DAY, 22, 50)
+    assert [c["answer"] for c in _conditions(eng, nxt)] == ["holds", "does not hold", "holds"]
+    fake_ha.connected.clear()
+    await _tick(eng, nxt, 0, 0)
+    assert _decision(eng, nxt) is None
+    rows = _conditions(eng, nxt)
+    assert [c["answer"] for c in rows] == ["cannot tell"] * 3 and not any("picks" in c for c in rows)
+    fake_ha.connected.set()
+    await _tick(eng, nxt, 0, 10)
+    assert [c["answer"] for c in _conditions(eng, nxt)] == ["holds", "does not hold", "holds"]
+
+
+def test_a_pick_is_untold_while_a_calendar_not_read_last_said_otherwise():
     named = {"group_in": GROUP_IN}
     off, on = ["Cadence: Vacant"], ["Cadence: Occupied"]
-    untold = {"group_in": Switch(None, 'the calendar "b" could not be read')}
+    untold = {"group_in": Switch(None, 'the calendar "b" could not be read', was_picked=True)}
     assert picked(named, {"a": off, "b": None}, {"a": off, "b": on}) == untold
     assert picked(named, {"a": off, "b": None}, {"a": off, "b": off}) == {"group_in": Switch(False, off[0])}
     assert picked(named, {"a": off, "b": None}, {"a": off, "b": None}) == {"group_in": Switch(False, off[0])}
     assert picked(named, {"a": on, "b": None}, {"a": on, "b": off}) == {"group_in": Switch(True, on[0])}
     assert picked(named, {"a": [], "b": None}, {"a": [], "b": off}) == untold
+    assert picked(named, {"a": [], "b": None}, {"a": [], "b": on}) == untold
+    assert picked(named, {"a": [], "b": None}, {"a": [], "b": []}) == {"group_in": Switch(None, 'the calendar "b" could not be read')}
     assert picked(named, {"a": off}, {"a": on}) == {"group_in": Switch(False, off[0])}  # read, and no longer on
 
 

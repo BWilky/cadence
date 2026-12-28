@@ -25,8 +25,9 @@ PICK_TITLE = re.compile(r"^\s*cadence\s*:\s*(.*?)\s*$", re.IGNORECASE)  # the ti
 class Switch(NamedTuple):
     """What switches a named condition for one day, in place of its own conditions."""
 
-    on: bool | None  # None: no pick was seen, but one could be on a calendar with no read that counts (none, or too old)
+    on: bool | None  # None: it cannot be told whether a pick switches it, for a calendar that was not read
     by: str | None = None  # None: switched in the app; the event's title: a calendar pick; with on=None: why it cannot be told
+    was_picked: bool = False  # with on=None: a calendar not read last held a pick that counts, so its own conditions do not
 
 
 class ConditionPick(NamedTuple):
@@ -208,19 +209,21 @@ def winning_pick(picks: list[ConditionPick]) -> ConditionPick | None:
 def picked(
     named: Mapping[str, NamedCondition], titles: Mapping[str, list[str] | None], last: Mapping[str, list[str] | None] | None = None
 ) -> dict[str, Switch]:
-    """What the calendar picks make of each condition that has words, by its id: of two picks on one day "on" wins, and with
-    none seen a calendar that was not read could still hold one, so it cannot be told. A condition no pick switches is absent.
-    `last`: the titles as each calendar last said them. A calendar not read that last said "on" leaves an "off" elsewhere
-    untold too."""
+    """What the calendar picks make of each condition that has words, by its id: of two picks on one day "on" wins. A condition
+    no pick switches is absent. `last`: the titles as each calendar last said them, for a calendar not read. Where what it last
+    said would switch the condition otherwise than what was read does (on, off or not at all), the condition cannot be told,
+    whatever its own conditions say (`was_picked`). Where it last held no pick, or nothing is known of it, it could still hold
+    one: with none seen, the condition is told by its own conditions only while they hold (`_named`)."""
     unread = [calendar for calendar, listed in titles.items() if listed is None]
+    with_last = {calendar: (last or {}).get(calendar) if listed is None else listed for calendar, listed in titles.items()}
     switches: dict[str, Switch] = {}
     for cid, cond in named.items():
         if not (cond.on_words or cond.off_words):
             continue
-        pick = winning_pick(condition_picks(cond, titles))
-        if pick is not None and not pick.on and unread and any(p.on for p in condition_picks(cond, last or {})):
-            pick = None
-        if pick is not None:
+        pick, known = winning_pick(condition_picks(cond, titles)), winning_pick(condition_picks(cond, with_last))
+        if known is not None and (pick is None or pick.on != known.on):
+            switches[cid] = Switch(None, _not_read(unread), was_picked=True)
+        elif pick is not None:
             switches[cid] = Switch(pick.on, pick.title)
         elif unread:
             switches[cid] = Switch(None, _not_read(unread))
@@ -237,7 +240,8 @@ def _named(
     by_hand: Switches | None,
 ) -> tuple[bool | None, str]:
     """A named condition's answer before the outer `negate`: its switch first (in the app or by a calendar pick), then its
-    own conditions. Where a pick cannot be ruled out, "does not hold" cannot be told either."""
+    own conditions. Where a calendar not read could hold a pick, "does not hold" cannot be told either, and where it last held one
+    that counts, nor can "holds"."""
     found = (named or {}).get(cond.condition_id or "")
     if found is None:
         return None, "the condition was removed"
@@ -247,7 +251,7 @@ def _named(
         by = "by hand" if switch.by is None else f"by the calendar: {switch.by}"
         return switch.on, f"switched {'on' if switch.on else 'off'} {by}"
     ok, why = _own_conditions(found, day, events, sensor_state, numeric)
-    if ok is False and switch is not None:
+    if switch is not None and (ok is False or switch.was_picked):
         return None, switch.by or _not_read([])
     return ok, why
 
