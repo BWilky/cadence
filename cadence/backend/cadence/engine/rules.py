@@ -27,7 +27,7 @@ class Switch(NamedTuple):
 
     on: bool | None  # None: it cannot be told whether a pick switches it, for a calendar that was not read
     by: str | None = None  # None: switched in the app; the event's title: a calendar pick; with on=None: why it cannot be told
-    was_picked: bool = False  # with on=None: a calendar not read last held a pick that counts, so its own conditions do not
+    was_picked: bool = False  # with on=None: a calendar not read last held a pick that counts, so its own conditions do not count
 
 
 class ConditionPick(NamedTuple):
@@ -151,9 +151,10 @@ def _calendar(cond: RuleCondition, events: Events) -> tuple[bool | None, str]:
 
 
 def rule_events(rule: TemplateRule, events: Events, named: Mapping[str, NamedCondition]) -> list[dict]:
-    """The day's events matched by the rule's calendar conditions, its own and those of the named conditions it uses, each
-    event once. What must not be on the calendar ("no matching event") is no match, nor is what a condition the rule must not
-    have is made of. Whether the rule holds is `match_rule`'s to say."""
+    """The events of the day that count for the rule: those a calendar condition matches, one of its own or one of a named
+    condition it uses (one not in `named` has none). Each event is there once, however many conditions match it. A condition
+    that asks for no matching event is left out, and so is a named condition that the rule asks not to hold. Whether the rule
+    holds is not said here: `match_rule` says that."""
     asked_for: list[RuleCondition] = []
     for cond in rule.conditions:
         if not cond.negate:
@@ -481,5 +482,5 @@ def _untold_by_calendar(
     if found is None:
         return False
     if isinstance((by_hand or {}).get(found.id), Switch):
-        return True  # (one that is on or off would have answered: no pick can be ruled out)
+        return True  # (one that is on or off would have answered: a calendar not read could hold a pick)
     return any(_untold_by_calendar(c, day, events, None, None) for c in found.conditions)

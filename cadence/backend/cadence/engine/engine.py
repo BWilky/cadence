@@ -2357,10 +2357,10 @@ class Engine:
     ) -> dict[str, bool | Switch]:
         """What switches the site's named conditions for `day`, by id: what every call that judges one takes. The calendar
         picks on what was read now, or with `known` on that and what the calendars not read last said (as `_events`), and over them
-        the app's switches (a plain bool): `app`, or the day's own. On what was read now, a condition that a calendar not read
-        last held a pick for, on or off, cannot be told where that pick would change its answer (`read.last`, `picked`). A pick is
-        part of what the calendar says, as an event is, never a person's switch: `_switch_step` and what it keeps as seen read
-        `_switched_by_hand`."""
+        the app's switches (a plain bool): `app`, or the day's own. On what was read now, what a calendar not read last said is
+        looked at too (`read.last`): where it would switch a condition otherwise than what was read does (on, off or not at all),
+        the condition cannot be told, whatever its own conditions say (`picked`). A pick is part of what the calendar says, as an
+        event is, never a person's switch: `_switch_step` and what it keeps as seen read `_switched_by_hand`."""
         if app is None:
             app = self._switched_by_hand(day, named)
         picks = picked(named, self._pick_titles(read.known if known else read.now, s), self._pick_titles(read.last, s))
@@ -2380,18 +2380,18 @@ class Engine:
                     out.append(RuleCondition(kind="calendar"))
         return out
 
-    def _judge_named(self, day: date, s: Settings, *, live: bool) -> list[tuple[NamedCondition, bool | None, str, bool | None]]:
+    def _judge_named(self, day: date, s: Settings, read: DayRead, *, live: bool) -> list[tuple[NamedCondition, bool | None, str, bool | None]]:
         """Each of the site's named conditions judged for `day` with what is known now, in the site's order: (condition,
-        answer, why, switched by hand for the date or None). The calendars, events and picks alike, as this storyline last read
-        them for the day, one that cannot be read as it last said (no call, and no wish left to ask again: what is reported asks
-        for nothing); today (`live`) in the one read the tick judges with, so that none can tell while Home Assistant is away. The
-        switches for the date, and the sensors only when `live`. Not live, one that reads a sensor cannot be told: the why says it
-        is told on the day, or names a calendar it reads (for a pick too) that could not be read, which is what can be put right.
-        A site with no named condition reads nothing."""
+        answer, why, switched by hand for the date or None). The calendars, events and picks alike, as `read` has them
+        (`_day_read`), one that cannot be read as it last said (no call, and no wish left to ask again: what is reported asks for
+        nothing); today (`live`) in the one read the tick judges with (`connected_only`), so that none can tell while Home
+        Assistant is away. The switches for the date, and the sensors only when `live`. Not live, one that reads a sensor cannot be
+        told: the why says it is told on the day, or names a calendar it reads (for a pick too) that could not be read, which is
+        what can be put right. A site with no named condition reads nothing."""
         named = self._named_conditions(s)
         if not named:
             return []
-        asked, read = self._calendar_asked, self._day_read(day, s, connected_only=live)
+        asked = self._calendar_asked
         events = self._events(read, s, [c for n in s.named_conditions for c in n.conditions], known=True)
         self._calendar_asked = asked
         hand = self._switched_by_hand(day, named)
@@ -2404,7 +2404,7 @@ class Engine:
             ok, why = eval_condition(ref, day, events, sensor, numeric, named, switches)
             if ok is None and not live and n.id not in hand:
                 calendars = (eval_condition(c, day, events, None, None) for c in n.conditions if c.kind == "calendar")
-                switch = switches.get(n.id)  # a `Switch` here says why no pick can be ruled out: a calendar with no read that counts
+                switch = switches.get(n.id)  # a `Switch` here names the calendar that could hold a pick: one with no read that counts
                 unread = next((w for o, w in calendars if o is None), switch.by if isinstance(switch, Switch) else None)
                 if unread is not None:
                     why = unread
@@ -2435,16 +2435,18 @@ class Engine:
     def _match_rules(self, day: date, s: Settings, *, live: bool) -> tuple[list[RuleMatch], list[RuleMatch]]:
         """(matches, pending): enabled rules whose conditions hold on `day`, in priority order, and rules none of whose
         conditions is false but one cannot be told: when not judging live, one that reads sensors, so can only be settled
-        on the day itself; or one that reads a calendar that was not read for `day`."""
+        on the day itself; or one that a calendar not read for `day` leaves to be told, by an event or a pick, whatever that
+        calendar last said (`_judge_rules`)."""
         judged = self._judge_rules(day, s, live=live)
         return judged.matches, judged.pending
 
     def _judge_day(self, day: date, s: Settings, *, live: bool, hand: dict[str, bool] | None = None) -> Judging:
         """The one judging of a day's rules, today's and a coming day's: on what the calendars are read to say now; and where a
         calendar not read keeps a rule above the first that holds (any rule, when none holds) from being told, once more with
-        what it last said, exactly as if that were the read (`DayRead.known`). `last_known` says whether that told the first
-        rule, or one above it. A rule that still cannot tell (a calendar with no read that counts, a named condition's sensor
-        with no answer) holds the day: `held`. A rule that waits only on a plain sensor never does, as before.
+        what it last said, its events and its picks, exactly as if that were the read (`DayRead.known`: while it counts,
+        `LAST_KNOWN_HOURS`). `last_known` says whether that told the first rule, or one above it. A rule that still cannot tell (a
+        calendar with no read that counts, a named condition's sensor with no answer) holds the day: `held`. A rule that waits
+        only on a plain sensor never does, as before.
         `live`: today as it stands, sensors read now. `hand`: other switches by hand than the day's own (a switch judged by its
         own effect); the calendar picks are the same either way."""
         read = self._day_read(day, s, connected_only=live)
@@ -2465,11 +2467,11 @@ class Engine:
         read: DayRead | None = None,
     ) -> Judging:
         """The rules judged once for `day`, on what was read now (`read.now`; the day's own read, when none is given). What the
-        calendars not read last said decides nothing here; it is looked at (`read.last`) only for the picks that would change a
-        condition's answer, which then cannot be told (`_switches`). When not live, no sensor is read, and only a calendar not
-        read holds the day (`waits`). `names`: false leaves the matches without their template's name, and the templates unread.
-        For `_judge_day`; by itself only where what was last said must not count, or to check the rules on a read given as the
-        day's (`try_event`, `coming_matches`)."""
+        calendars not read last said decides nothing here; it is looked at (`read.last`) only for the picks that would switch a
+        condition otherwise than what was read does, which then cannot be told (`_switches`). When not live, no sensor is read,
+        and only a calendar not read holds the day (`waits`). `names`: false leaves the matches without their template's name, and
+        the templates unread. For `_judge_day`; by itself only where what was last said must not count, or to check the rules on a
+        read given as the day's (`try_event`, `coming_matches`)."""
         read = read or self._day_read(day, s)
         named = self._named_conditions(s)
         switches = self._switches(day, s, named, read, hand)
@@ -2586,8 +2588,8 @@ class Engine:
         """Day-of rule check. When the building's place is known and today's rules give the day, which no rule has yet, to one
         (`_rules_for_today`), record the decision on the day plan, with whether it was made from calendars and dates alone
         (`ahead`) and as last known, and apply the rule's extras, recording what they set (`set`). Home Assistant need not be
-        connected, as before: while it is not, the calendars cannot tell (a calendar rule above holds the day), and the sensors
-        read as they last did. Returns True when a rule took the day."""
+        connected, as before: while it is not, no calendar is taken as read, nor as it last read (a rule above that is left to be
+        told by one holds the day), and the sensors read as they last did. Returns True when a rule took the day."""
         plan = self.plan(day)
         if self._place is None:
             return False  # the clock may not be the building's yet
@@ -2661,9 +2663,10 @@ class Engine:
 
     def _day_read(self, day: date, s: Settings, now: Calendars = None, *, connected_only: bool = False) -> DayRead:
         """The one reader of a day's calendars: whatever judges by them or shows them takes them from here, the events and the
-        calendar picks among them alike. `now`: a read just made, in place of the cached one. `connected_only`: the calendars
-        cannot tell while Home Assistant is away, to say how today stands by its rules and conditions: what was read may no longer
-        be so, nothing can be sent, and the first connected tick asks for them.
+        calendar picks among them alike. A calendar not read is taken as it last read, for `LAST_KNOWN_HOURS` (`known`). `now`: a
+        read just made, in place of the cached one. `connected_only`: while Home Assistant is away no calendar is taken as read,
+        nor as it last read, to say how today stands by its rules and conditions: what was read may no longer be so, nothing can
+        be sent, and the first connected tick asks for them.
         On purpose the rule preview (`preview_rule`) goes by `now` for events: a day whose calendar cannot be read is shown so."""
         last = self._last_read.get(day.isoformat(), {})
         said = {cal: x.events for cal, x in last.items() if cal in s.calendars and self._still_counts(x.when)}  # (a read of now is in it)
@@ -2992,9 +2995,10 @@ class Engine:
         another rule changes no light, so nothing is said. Compared only when something is new since it last was: the
         calendars' read, the rules, named conditions and calendars as set up, what stands, or the app's switches for the day.
         While a rule above the one that holds waits on a calendar not read (all are unread once the last read has run out),
-        and while Home Assistant is not connected, the text stays as it is. A day planned by hand and a decision that read a
-        sensor, which the calendar alone cannot be held against, say nothing; so does a day that is open again, and a
-        storyline none of whose rules reads a calendar. The text goes with its date.
+        and while Home Assistant is not connected, the text stays as it is. What a calendar last said, which decides an open day,
+        tells nothing here; a pick it held only keeps a condition it would switch otherwise from being told (`_judge_rules`). A
+        day planned by hand and a decision that read a sensor, which the calendar alone cannot be held against, say nothing; so
+        does a day that is open again, and a storyline none of whose rules reads a calendar. The text goes with its date.
 
         `plan`: the day's plan as this tick read it. With it, and with no template read before there is a name to write, a
         day whose calendar agrees with it costs no store read."""
@@ -3018,7 +3022,7 @@ class Engine:
         self._compared = new
         judged = self._judge_rules(day, s, live=False, names=False)
         if judged.held:
-            return  # (also when the last read has run out: every rule with a calendar condition waits then)
+            return  # (also when the last read has run out: a rule that is left to be told by a calendar waits then)
         first = judged.first
         gives = first.template_id if first else s.default_template_id
         stands = dec.template_id if dec else s.default_template_id
@@ -4620,8 +4624,7 @@ class Engine:
             # Today's decision was replaced: the new template comes in as a template changed by hand does (`swap_template`),
             # from its next chapter today, or at once when it has none still to start today; a person's own change on this
             # tick keeps what they asked for.
-            swap = {"when": comes, "music": "auto", "fade_seconds": None, "changed": True}
-            self._say_template(self._template_for(day), comes)
+            swap = self._rules_change(self._template_for(day), comes)
         # Away mode: step the period first. It decides which template the building runs on right now.
         move = await self._away_step(s, now, day)
         on_away = self._away_look() is not None
@@ -4732,8 +4735,7 @@ class Engine:
             # A first decision needs no template change: its chapter comes on because it is another than the one on. One the
             # tick could not tell from that comes in at once, by the change a replaced decision with nothing left to start makes.
             if self._passes_for_the_one_on(day, tmpl, current, lit_when_empty=pcfg is None):
-                swap = {"when": "now", "music": "auto", "fade_seconds": None, "changed": True}
-                self._say_template(tmpl, "now")
+                swap = self._rules_change(tmpl, "now")
         try:
             if self._journal_live:
                 self._journal_detect(day, tmpl, current, src_day, auto_active, auto_reason)
@@ -5377,7 +5379,8 @@ class Engine:
             # Only when some named condition holds on the day (switched on counts; one that cannot be told does not): their
             # names, in the site's order. A site with none posts what it always did. Nothing is judged on a tick before
             # Home Assistant has said where the building is (its first answer works the days out again).
-            holds = [n.name for n, ok, _, _ in self._judge_named(d, s, live=False) if ok is True] if self._place is not None else []
+            named = self._judge_named(d, s, self._day_read(d, s), live=False) if self._place is not None else []
+            holds = [n.name for n, ok, _, _ in named if ok is True]
             if holds:
                 entry["holds"] = holds
             out.append(entry)
@@ -6025,11 +6028,15 @@ class Engine:
             return True, (f"Today already runs {name}" if unchanged else f"Today switched to {name}") + tail
 
     def _say_template(self, after: Template | None, when: str) -> None:
-        """A template change asked for, recorded in the day journal with how it comes in; the mark keeps the tick from
-        recording it again."""
+        """A template change, recorded in the day journal with how it comes in; the mark keeps the tick from recording it again."""
         if after and self._journal_live:
             self._event("template", name=after.name, when=when)
             self.journal.marks["template"] = after.id
+
+    def _rules_change(self, after: Template | None, when: str) -> dict:
+        """A template change the rules make on this tick, said, as the tick carries out one a person asks for (`_swap`)."""
+        self._say_template(after, when)
+        return {"when": when, "music": "auto", "fade_seconds": None, "changed": True}
 
     def _save_plan(self, plan: DayPlan) -> None:
         if self._plan_is_empty(plan):
@@ -7579,10 +7586,11 @@ class Engine:
                 carry = None  # its default runs all day: nothing is carried into it
             occ, why = self._occupancy(d, s, plan)
             dec = self._decide(d, s, plan)
-            titles = self._pick_titles(self._day_read(d, s, connected_only=d == today).known, s)  # (as `_judge_named` reads it)
+            read = self._day_read(d, s, connected_only=d == today)
+            titles = self._pick_titles(read.known, s)
             conditions = [
                 DayCondition(id=n.id, name=n.name, answer=ANSWERS[ok], why=w, by_hand=hand, picks=self._day_picks(n, titles, hand))  # type: ignore[arg-type]
-                for n, ok, w, hand in self._judge_named(d, s, live=d == today)
+                for n, ok, w, hand in self._judge_named(d, s, read, live=d == today)
             ]
             says = self._calendar_says if d == today and dec["kind"] not in ("own", "custom") else None
             out.append(
