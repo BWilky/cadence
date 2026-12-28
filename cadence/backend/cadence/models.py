@@ -588,7 +588,7 @@ class TemplateDecision(BaseModel):
     # What the rule set beside the template, as `Engine._apply_rule_extras` wrote it ("occupied", "auto", "note"): what a
     # replaced decision takes back, where the field still holds it.
     set: dict = Field(default_factory=dict)
-    # Made from what the day was last known to be (`Engine._known`), for a calendar that could not be read. The next good read
+    # Made on what a calendar that could not be read last said of the day (`Engine._last_read`). The next good read
     # while the day is open judges it, and clears this when the same rule wins. Dumped only when true.
     last_known: bool = False
 
