@@ -1,12 +1,12 @@
 """A day whose calendar cannot be read stays as it was last known.
 
-What each calendar last said of each day is kept (`Engine._last_read`, the document `runtime` / `last_known`), and where a
-calendar was not read the rules are judged on that, for 48 hours. The coming days keep their template; a day that begins during an
-outage is taken at once; and one nobody could judge while it was open is judged once "decide by" has passed, on the first tick
-Home Assistant is connected. A decision or prediction that rests on what was kept says "as last known", and while the day is
-open the next good read judges it again. Switches in the app are never kept: they count as they stand. A calendar never read
-for the day, or last read more than 48 hours ago, a day put back by hand, and a storyline whose rules read no calendar are as
-before.
+What each calendar last said of each day is kept in memory (`Engine._last_read`), and where a calendar was not read the rules
+are judged on that, for 48 hours. A restart forgets it: nothing of a calendar's events is stored. The coming days keep their
+template; a day that begins during an outage is taken at once; and one nobody could judge while it was open is judged once
+"decide by" has passed, on the first tick Home Assistant is connected. A decision or prediction that rests on what was kept says
+"as last known", and while the day is open the next good read judges it again. Switches in the app are never kept: they count as
+they stand. A calendar never read for the day, last read more than 48 hours ago or before a restart, a day put back by hand, and
+a storyline whose rules read no calendar are as before.
 
 Throughout: "Group in" (any event on NORTH) above "Every day", the default Vacant, and "Youth group" on DAY and NEXT."""
 
@@ -16,6 +16,7 @@ from datetime import date, timedelta
 
 import pytest
 
+from cadence.engine.engine import LastRead
 from cadence.models import NamedCondition, TemplateRule
 from cadence.seed import load_seed
 
@@ -149,40 +150,49 @@ async def test_the_same_when_every_read_fails(eng, fake_ha):
     assert _decision(eng, NEXT) == TAKEN and not _marked(eng) and len(_said(eng)) == 2
 
 
-async def test_a_restart_during_the_outage_keeps_the_last_known_night(eng, fake_ha, store, tmp_path):
+async def test_a_restart_during_the_outage_keeps_the_last_known_night_once_it_is_decided(eng, fake_ha, store, tmp_path):
+    await _evening(eng, fake_ha)
+    await _out(eng, fake_ha)
+    await _tick(eng, NEXT, 0, 0)
+    before = eng.plan(NEXT).model_dump()
+    again = make_engine(store, fake_ha, tmp_path)  # the day keeps its decision and its mark
+    await _tick(again, NEXT, 0, 30)
+    assert again.plan(NEXT).model_dump() == before and _marked(again) and _said(again) == []
+    assert again.last_status.template_reason == f"Group in · calendar: Youth group · {WORDS}"
+    await _back(again, fake_ha, NEXT, 0, 45)
+    assert _decision(again, NEXT) == TAKEN and not _marked(again) and _said(again) == []
+
+
+async def test_a_restart_during_the_outage_before_the_night_is_decided_is_as_before(eng, fake_ha, store, tmp_path):
+    """Nothing of a calendar is stored: after a restart it cannot be told until it answers, and the night runs the default."""
     await _evening(eng, fake_ha)
     await _out(eng, fake_ha)
     again = make_engine(store, fake_ha, tmp_path)
     await _tick(again, DAY, 23, 30)
-    assert _ahead(again, NEXT)["reason"] == f"Group in · calendar: Youth group · {WORDS}"
+    nxt = _ahead(again, NEXT)
+    assert nxt["reason"] == "Every day · every day" and [r.rule_id for r in nxt["pending"]] == ["group_in"]
     await _tick(again, NEXT, 0, 0)
-    assert _decision(again, NEXT) == TAKEN and _marked(again)
-    third = make_engine(store, fake_ha, tmp_path)  # and once more: the day keeps its decision and its mark
-    await _tick(third, NEXT, 0, 30)
-    assert _decision(third, NEXT) == TAKEN and _marked(third) and _said(third) == []
+    assert _decision(again, NEXT) is None and again.last_status.template_kind == "default"
+    await _back(again, fake_ha, NEXT, 0, 45)
+    assert _decision(again, NEXT) == TAKEN and not _marked(again) and _said(again) == [TAKES]
 
 
-async def test_a_calendar_pick_stands_through_an_outage_and_a_restart(eng, fake_ha, store, tmp_path):
-    """While Cadence runs, a pick stands as it was last read, and the day is certain. A restart forgets it, and any calendar could
-    then hold one: the day is what it was last known to be."""
+async def test_a_calendar_pick_is_kept_as_an_event_is(eng, fake_ha):
     group = NamedCondition(id="group", name="Group", by_hand=True, on_words=["Occupied"])
     _site(eng, GROUP_RULE.model_copy(update={"conditions": [_named("group")]}), EVERY_DAY, named=(group,))
     _booking(fake_ha, NEXT, "Cadence: Occupied", days=2)
     await _tick(eng, DAY, 22, 50)
     await _out(eng, fake_ha)
     why = "switched on by the calendar: Cadence: Occupied"
-    assert _ahead(eng, NEXT)["reason"] == f"Group in · {why}"
-    again = make_engine(store, fake_ha, tmp_path)
-    await _tick(again, DAY, 23, 30)
-    await _tick(again, NEXT, 0, 0)
-    assert _decision(again, NEXT) == TAKEN and _marked(again)
-    assert _said(again) == [f"'Group in' takes 2026-09-23: Standard day ({why}), {WORDS}"]
-    assert _ahead(again, AFTER)["reason"] == f"Group in · {why} · {WORDS}"
+    assert _ahead(eng, NEXT)["reason"] == f"Group in · {why} · {WORDS}"
+    await _tick(eng, NEXT, 0, 0)
+    assert _decision(eng, NEXT) == TAKEN and _marked(eng)
+    assert _said(eng)[-1] == f"'Group in' takes 2026-09-23: Standard day ({why}), {WORDS}"
+    assert _ahead(eng, AFTER)["reason"] == f"Group in · {why} · {WORDS}"
 
 
-@pytest.mark.parametrize("restart", [False, True], ids=["running", "restarted"])
 @pytest.mark.parametrize("hours", [47, 49])
-async def test_what_a_calendar_said_counts_for_48_hours(eng, fake_ha, store, tmp_path, hours, restart):
+async def test_what_a_calendar_said_counts_for_48_hours(eng, fake_ha, hours):
     """Three booked days; NORTH is last read on the first at 02:30, and is out from then. The day two days on begins 45 and a half
     hours later, and is judged 47 or 49 hours after that read (Home Assistant is away until then)."""
     _site(eng, GROUP_RULE, EVERY_DAY)
@@ -191,8 +201,6 @@ async def test_what_a_calendar_said_counts_for_48_hours(eng, fake_ha, store, tmp
     await _out(eng, fake_ha, 2, 45)
     assert _ahead(eng, AFTER)["reason"] == f"Group in · calendar: Youth group · {WORDS}"
     fake_ha.connected.clear()
-    if restart:
-        eng = make_engine(store, fake_ha, tmp_path, connect=False)
     await _read(eng, AFTER, 0, 30)
     fake_ha.connected.set()
     await _read(eng, AFTER, hours - 48 + 2, 30)
@@ -203,7 +211,7 @@ async def test_what_a_calendar_said_counts_for_48_hours(eng, fake_ha, store, tmp
         return
     assert _decision(eng, AFTER) is None and eng.last_status.template_kind == "default"  # as before: "Group in" cannot be told
     assert _ahead(eng, nxt)["reason"] == "Every day · every day"
-    assert all(set(read) == {SOUTH} for read in store.get("runtime", "last_known")["days"].values())  # let go of
+    assert all(set(read) == {SOUTH} for read in eng._last_read.values())  # let go of
     await _tick(eng, AFTER, 12, 0)
     assert _decision(eng, AFTER) is None
     await _back(eng, fake_ha, AFTER + timedelta(days=1), 0, 0)  # and read again, it counts again
@@ -242,22 +250,6 @@ async def test_what_was_read_under_a_clock_far_ahead_does_not_count_for_ever(eng
     assert _ahead(eng, later)["rule_id"] == "group_in"
     await _out(eng, fake_ha, 9)
     assert _ahead(eng, later)["reason"] == "Every day · every day"
-
-
-async def test_a_pick_kept_over_a_restart_counts_for_48_hours_too(eng, fake_ha, store, tmp_path):
-    group = NamedCondition(id="group", name="Group", by_hand=True, on_words=["Occupied"])
-    _site(eng, GROUP_RULE.model_copy(update={"conditions": [_named("group")]}), EVERY_DAY, named=(group,))
-    _booking(fake_ha, AFTER, "Cadence: Occupied")
-    await _tick(eng, DAY, 2, 30)
-    fake_ha.unanswered_calendars |= {NORTH, SOUTH}
-    again = make_engine(store, fake_ha, tmp_path)
-    await _tick(again, AFTER, 1, 0)
-    assert _ahead(again, AFTER + timedelta(days=1))["reason"] == f"Every day · every day · {WORDS}"
-    assert _decision(again, AFTER) == TAKEN and _marked(again, AFTER)
-    again.reset_day(AFTER)
-    third = make_engine(store, fake_ha, tmp_path)
-    await _tick(third, AFTER, 5, 0)
-    assert _ahead(third, AFTER + timedelta(days=1))["reason"] == "Every day · every day"
 
 
 async def test_a_sensor_rule_above_does_not_settle_a_last_known_day(eng, fake_ha):
@@ -395,7 +387,7 @@ async def test_a_day_that_closed_before_anything_was_kept_is_as_before(eng, fake
         await _tick(eng, DAY, 9, 0)
         _edit(eng, rules=[GROUP_RULE.model_copy(update={"enabled": False})])
         await _tick(eng, DAY, 9, 10)
-        assert store.get("runtime", "last_known") is None
+        assert "judged_on" not in store.get("runtime", "state")
         await _tick(eng, NEXT, 9, 0)
         _edit(eng, rules=[GROUP_RULE])
     for hh in (14, 15):
@@ -413,15 +405,23 @@ async def test_a_clock_that_was_ahead_makes_no_day_a_missed_one(eng, fake_ha):
 
 
 @pytest.mark.parametrize("out", [False, True], ids=["read", "not read"])
-async def test_a_sensor_takes_no_day_that_nobody_could_judge(eng, fake_ha, store, tmp_path, out):
-    """Cadence is stopped until after "decide by"; the guests' sensor is on by then. "Guests" can no longer take the day."""
+async def test_a_sensor_takes_no_day_that_nobody_could_judge(eng, fake_ha, out):
+    """Home Assistant is away until after "decide by"; the guests' sensor is on by then. "Guests" can no longer take the day."""
     await _evening(eng, fake_ha, GUESTS, GROUP_RULE, EVERY_DAY)
+    fake_ha.connected.clear()
+    await _read(eng, NEXT, 0, 0)
     fake_ha.set("input_boolean.guests", "on")
     if out:
         fake_ha.unanswered_calendars.add(NORTH)
-    again = make_engine(store, fake_ha, tmp_path)
-    await _tick(again, NEXT, 13, 0)
-    assert _decision(again, NEXT)[:2] == ["group_in", "standard_day"] and _marked(again) is out
+    fake_ha.connected.set()
+    await _tick(eng, NEXT, 13, 0)
+    assert _decision(eng, NEXT)[:2] == ["group_in", "standard_day"] and _marked(eng) is out
+
+
+@pytest.mark.parametrize("kept", ["yesterday", 5, None, "20260922"])
+def test_a_date_that_does_not_read_is_none(eng, store, fake_ha, tmp_path, kept):
+    store.put("runtime", "state", {**(store.get("runtime", "state") or {}), "judged_on": kept})
+    assert make_engine(store, fake_ha, tmp_path)._judged_on is None
 
 
 async def test_a_day_a_rule_had_and_that_was_emptied_after_decide_by_stays_empty(eng, fake_ha):
@@ -437,15 +437,15 @@ async def test_a_day_a_rule_had_and_that_was_emptied_after_decide_by_stays_empty
 
 async def test_rules_that_read_no_calendar_any_more_are_as_before(eng, fake_ha, store, tmp_path):
     """The rule is given Wednesdays in place of its calendar, and Cadence is stopped until after "decide by": no rule takes a day
-    then, as before, and nothing is kept any more."""
+    then, as before."""
     await _evening(eng, fake_ha, GROUP_RULE)
-    assert store.get("runtime", "last_known")
+    assert store.get("runtime", "state")["judged_on"] == DAY.isoformat()
     _edit(eng, rules=[GROUP_RULE.model_copy(update={"conditions": [_weekdays(2)]})])
     again = make_engine(store, fake_ha, tmp_path)
     for day, hh in ((NEXT, 13), (NEXT, 14), (AFTER, 9)):
         await _tick(again, day, hh, 0)
         assert _decision(again, day) is None and again.last_status.template_kind == "default"
-    assert _said(again) == [] and store.get("runtime", "last_known") is None
+    assert _said(again) == [] and "judged_on" not in store.get("runtime", "state")
 
 
 async def test_a_day_planned_by_hand_only_after_it_closed_is_what_was_last_known_once_put_back(eng, fake_ha):
@@ -589,8 +589,7 @@ def _switch(eng, value: bool | None, cid: str = "group", day: date = NEXT) -> No
 
 
 @pytest.mark.parametrize("value", [True, False], ids=["on", "off"])
-@pytest.mark.parametrize("restart", [False, True], ids=["running", "restarted"])
-async def test_a_switch_taken_back_during_the_outage_no_longer_decides_the_day(eng, fake_ha, store, tmp_path, value, restart):
+async def test_a_switch_taken_back_during_the_outage_no_longer_decides_the_day(eng, fake_ha, value):
     """"Group" switched on for a day with no booking, or off for a booked one, while the calendar is read; the calendar goes out and
     the switch is taken back. The day goes by what the calendar last said: the booked night is booked."""
     _site(eng, ON_IT, EVERY_DAY, named=(IN,))
@@ -601,9 +600,6 @@ async def test_a_switch_taken_back_during_the_outage_no_longer_decides_the_day(e
     await _read(eng, DAY, 22, 50)
     assert _ahead(eng, NEXT)["rule_id"] == ("group_in" if value else "every_day")
     await _out(eng, fake_ha)
-    if restart:
-        eng = make_engine(store, fake_ha, tmp_path)
-        await _tick(eng, DAY, 23, 5)
     _switch(eng, None)
     await _tick(eng, DAY, 23, 10)
     now = "every_day" if value else "group_in"
@@ -784,32 +780,31 @@ async def test_a_night_switched_on_with_its_calendar_never_read_stays_on(eng, fa
     assert _decision(eng, NEXT) == TAKEN and _marked(eng)
 
 
-async def test_a_booked_night_switched_off_stays_off_and_is_booked_again_once_taken_back(eng, fake_ha, store, tmp_path):
-    """Across a restart."""
+async def test_a_booked_night_switched_off_stays_off_and_is_booked_again_once_taken_back(eng, fake_ha):
     _booking(fake_ha, NEXT, "Youth group")
     await _north_out(eng, fake_ha, CHOIR, ON_IT, EVERY_DAY, value=False)
     await _read(eng, DAY, 21, 0)
     fake_ha.unanswered_calendars.add(SOUTH)
     await _read(eng, DAY, 23, 0)
     assert _ahead(eng, NEXT)["reason"] == f"Every day · every day · {WORDS}"
-    again = make_engine(store, fake_ha, tmp_path)
-    await _tick(again, DAY, 23, 5)
-    _switch(again, None)
-    await _tick(again, DAY, 23, 10)
-    assert _ahead(again, NEXT)["reason"] == f"Group in · calendar: Youth group · {WORDS}"
-    await _tick(again, NEXT, 0, 0)
-    assert _decision(again, NEXT) == TAKEN and _marked(again)
+    _switch(eng, None)
+    await _tick(eng, DAY, 23, 10)
+    assert _ahead(eng, NEXT)["reason"] == f"Group in · calendar: Youth group · {WORDS}"
+    await _tick(eng, NEXT, 0, 0)
+    assert _decision(eng, NEXT) == TAKEN and _marked(eng)
 
 
-async def test_a_night_switched_on_that_nobody_could_judge_stays_on(eng, fake_ha, store, tmp_path):
-    """Nothing booked before NORTH went out; "Group" switched on since. Cadence is stopped through the whole open time, and
+async def test_a_night_switched_on_that_nobody_could_judge_stays_on(eng, fake_ha):
+    """Nothing booked before NORTH went out; "Group" switched on since. Home Assistant is away through the whole open time, and
     neither calendar answers when it is back."""
     await _north_out(eng, fake_ha, CHOIR, ON_IT, EVERY_DAY, value=True, decide_by="00:30")
     await _read(eng, DAY, 21, 0)
+    fake_ha.connected.clear()
+    await _read(eng, NEXT, 0, 0)
     fake_ha.unanswered_calendars.add(SOUTH)
-    again = make_engine(store, fake_ha, tmp_path)
-    await _tick(again, NEXT, 0, 45)
-    assert _decision(again, NEXT) == TAKEN and _marked(again)
+    fake_ha.connected.set()
+    await _tick(eng, NEXT, 0, 45)
+    assert _decision(eng, NEXT) == TAKEN and _marked(eng)
 
 
 async def test_one_switch_taken_back_and_another_that_stands(eng, fake_ha):
@@ -969,7 +964,7 @@ async def test_a_booking_cancelled_and_read_so_in_the_morning_does_not_come_back
 # ---------------------------------------------------------------------------------------------------- when nothing is known
 
 
-async def test_a_day_never_read_is_as_before(eng, fake_ha, store):
+async def test_a_day_never_read_is_as_before(eng, fake_ha):
     _site(eng, GROUP_RULE, EVERY_DAY)
     _booking(fake_ha, DAY, "Youth group", days=2)
     fake_ha.unanswered_calendars.add(NORTH)
@@ -979,7 +974,7 @@ async def test_a_day_never_read_is_as_before(eng, fake_ha, store):
         await _tick(eng, NEXT, hh, 0)
         assert eng.plan(NEXT) is None and eng.last_status.template_kind == "default"
     assert _said(eng) == []
-    assert all(set(read) == {SOUTH} for read in store.get("runtime", "last_known")["days"].values())  # never "no events" for NORTH
+    assert all(set(read) == {SOUTH} for read in eng._last_read.values())  # never "no events" for NORTH
 
 
 @pytest.mark.parametrize("edit", ["paused", "removed", "over"])
@@ -1058,6 +1053,16 @@ async def test_a_reset_during_the_outage_is_as_before(eng, fake_ha):
         assert _decision(eng, NEXT) is None and eng.last_status.template_kind == "default"
     await _back(eng, fake_ha, NEXT, 9)
     assert _decision(eng, NEXT)[:2] == ["group_in", "standard_day"] and not _marked(eng) and _said(eng)[2:] == [TAKES]
+
+
+async def test_what_is_read_after_a_reset_counts_again(eng, fake_ha):
+    await _evening(eng, fake_ha, WEDDING, CHOIR)
+    await _tick(eng, NEXT, 0, 0)
+    eng.reset_day(NEXT)
+    await _read(eng, NEXT, 8)
+    _booking(fake_ha, NEXT, "Rehearsal", SOUTH)
+    await _out(eng, fake_ha, 9, day=NEXT)  # "Wedding" is told by what NORTH said at 08:00
+    assert _decision(eng, NEXT)[:2] == ["choir", "standard_day"] and _marked(eng)
 
 
 async def test_a_reset_before_the_day_is_taken_drops_what_was_known_too(eng, fake_ha):
@@ -1164,138 +1169,131 @@ async def test_a_last_known_day_taken_part_way_through_lights_an_emptied_buildin
 # ---------------------------------------------------------------------------------------------------- what is kept
 
 
-async def test_nothing_is_kept_for_rules_that_read_no_calendar(eng, fake_ha, store):
-    """Dates, and a condition by hand with no words, on a site whose calendars are read and then are not."""
+async def test_nothing_is_stored_for_rules_that_read_no_calendar(eng, fake_ha, store, monkeypatch):
+    """Dates, and a condition by hand with no words, on a site whose calendars are read and then are not; a Reset, and a template
+    chosen for today."""
+    states: list[dict] = []
+    put = store.put
+    monkeypatch.setattr(store, "put", lambda kind, key, body: (key == "state" and states.append(body), put(kind, key, body))[1])
     hand = NamedCondition(id="hand", name="Group in", by_hand=True)
     group = TemplateRule(id="group", name="Group", template_id="standard_day", conditions=[_named("hand")])
     _site(eng, group, WEEKDAYS, named=(hand,))
-    for hh in range(0, 24, 3):
+    await _read(eng, DAY, 0)
+    _switch(eng, True, "hand", DAY)  # a day of several chapters: the record is written as each comes on
+    for hh in range(3, 24, 3):
         await _read(eng, DAY, hh)
     fake_ha.unanswered_calendars.add(NORTH)
     for hh in (0, 12, 15):
         await _read(eng, NEXT, hh)
     assert _decision(eng, NEXT)[:2] == ["weekdays", "vacant"] and not _marked(eng)
+    eng.reset_day(NEXT)
+    eng._persist_runtime()  # (as a change by hand writes it, between two ticks)
+    await _read(eng, NEXT, 16)
+    await eng.swap_template({"template_id": "standard_day"}, source="the app")
     await _read(eng, date(2026, 9, 26), 9)  # a Saturday: no rule takes it
-    assert store.get("runtime", "last_known") is None
+    assert len(states) > 5 and not any("judged_on" in body for body in states) and store.get("runtime", "last_known") is None
 
 
-def _kept(store, kind: str = "runtime") -> dict:
-    return store.get(kind, "last_known")
+async def test_no_booking_is_ever_stored(eng, fake_ha, store, monkeypatch):
+    """A day of ticks with bookings, a pick, a look at the Planner, an outage and a restart. Nothing written, to a document or to
+    Activity, holds a word of an event but one: the title that took a day, in that day's reason, as in 0.28.0."""
+    written: list[tuple] = []
+    put, log = store.put, store.log
+    monkeypatch.setattr(store, "put", lambda kind, key, body: (written.append((kind, key, str(body))), put(kind, key, body))[1])
+    monkeypatch.setattr(store, "log", lambda *a, **k: (written.append(("log", "", str((a, k)))), log(*a, **k))[1])
+    group = NamedCondition(id="group", name="Group", conditions=[_cal()], on_words=["Occupied"])
+    _site(eng, ON_IT, EVERY_DAY, named=(group,))
+    _booking(fake_ha, DAY, "Youth group", days=2)
+    _booking(fake_ha, DAY + timedelta(days=5), "Hillside retreat")
+    _booking(fake_ha, DAY + timedelta(days=6), "Cadence: Occupied", SOUTH)
+    fake_ha.calendar_events[1].update(location="Upper meadow", description="Forty chairs")
+    for hh in (0, 6, 12, 18):
+        await _read(eng, DAY, hh, 5)
+        await eng.day_views(DAY, DAY + timedelta(days=20))
+    await _out(eng, fake_ha)
+    await _tick(eng, NEXT, 0, 0)
+    assert _ahead(eng, DAY + timedelta(days=5))["reason"] == f"Group in · calendar: Hillside retreat · {WORDS}"  # known all the same
+    assert eng._last_read and store.get("runtime", "last_known") is None
+    texts = ("Hillside", "Cadence: Occupied", "Upper meadow", "Forty chairs")
+    assert [w for w in written if any(x in w[2] for x in texts)] == []
+    assert {w[:2] for w in written if "Youth group" in w[2]} == {
+        ("plan", DAY.isoformat()),
+        ("plan", NEXT.isoformat()),
+        ("runtime", "template_runs"),
+        ("log", ""),
+    }
+    assert {e["kind"] for e in store.recent_log(1000) if "Youth group" in str(e)} == {"rule"}
 
 
-def _titles(kept: dict, day: date) -> dict[str, list[str]]:
-    return {cal: [ev["summary"] for ev in read["events"]] for cal, read in kept["days"][day.isoformat()].items()}
+async def test_a_document_of_an_earlier_build_is_left_alone(eng, fake_ha, store, tmp_path):
+    """It is not read, not written and not migrated."""
+    event = {"calendar": NORTH, "summary": "Youth group", "all_day": True, "location": None, "description": None}
+    old = {"judged": DAY.isoformat(), "days": {NEXT.isoformat(): {NORTH: {"at": "2026-09-23T06:00:00+00:00", "events": [event]}}}}
+    _site(eng, GROUP_RULE, EVERY_DAY)
+    store.put("runtime", "last_known", old)
+    fake_ha.unanswered_calendars.add(NORTH)
+    again = make_engine(store, fake_ha, tmp_path)
+    assert again._last_read == {} and again._judged_on is None
+    await _tick(again, NEXT, 0, 0)
+    assert _decision(again, NEXT) is None and store.get("runtime", "last_known") == old
 
 
-async def test_the_record_is_written_only_when_it_changes_and_each_storyline_has_its_own(store, fake_ha, tmp_path, monkeypatch):
+async def test_the_date_judged_is_written_once_a_day_and_each_storyline_has_its_own(store, fake_ha, tmp_path, monkeypatch):
+    """The one thing that is stored, in the record of what the storyline runs."""
     site = two._two(store, fake_ha, tmp_path)
     main, ext = site.main, site.engine("exterior")
-    _booking(fake_ha, NEXT, "Youth group")
-    puts: list = []
+    dates: list = []
     put = store.put
-    monkeypatch.setattr(store, "put", lambda kind, key, body: (puts.append((kind, key)), put(kind, key, body))[1])
 
-    def written() -> list:
-        out = [kind for kind, key in puts if key == "last_known"]
-        puts.clear()
-        return out
+    def spy(kind, key, body):
+        if key == "state" and (not dates or dates[-1] != (kind, body.get("judged_on"))):
+            dates.append((kind, body.get("judged_on")))
+        return put(kind, key, body)
 
-    for e in (main, ext):
-        await _tick(e, DAY, 0, 5)
-    assert written() == ["runtime", "runtime:exterior"]
-    kept = _kept(store)
-    assert kept["judged"] == DAY.isoformat() and kept == _kept(store, "runtime:exterior")
-    assert kept["days"][NEXT.isoformat()][SOUTH] == {"at": "2026-09-22T07:00:00+00:00", "events": []}  # (to the hour)
-    assert _titles(kept, NEXT) == {NORTH: ["Youth group"], SOUTH: []} and _titles(kept, AFTER) == {NORTH: [], SOUTH: []}
-    assert list(kept["days"]) == [(DAY + timedelta(days=n)).isoformat() for n in range(29)]  # today to the last of the coming days
-    for mm in (15, 30, 45, 59):  # the same said again within the hour
-        for e in (main, ext):
-            await _read(e, DAY, 0, mm)
-    assert written() == []
-    await _read(main, DAY, 15, 10)
-    assert written() == ["runtime"]  # when it was said, once an hour at most
-    await main.day_views(DAY - timedelta(days=3), DAY + timedelta(days=60))  # a month in the Planner
-    await _tick(main, DAY, 15, 20)
-    assert written() == []
-    _cancel(fake_ha, "Youth group")
-    await _read(main, DAY, 15, 30)
-    assert written() == ["runtime"] and _titles(_kept(store), NEXT) == {NORTH: [], SOUTH: []}
-    fake_ha.unanswered_calendars |= {NORTH, SOUTH}
-    for hh in (17, 20):
-        await _read(main, DAY, hh)
-    assert written() == []  # nothing new was said
-    await _read(main, NEXT, 0, 0)
-    assert written() == ["runtime"] and min(_kept(store)["days"]) == NEXT.isoformat()
+    await _tick(main, DAY, 0, 5)
+    await _tick(ext, DAY, 0, 5)
+    monkeypatch.setattr(store, "put", spy)
+    for e, kind in ((main, "runtime"), (ext, "runtime:exterior")):
+        assert store.get(kind, "state")["judged_on"] == DAY.isoformat()
+        for hh in (6, 11, 13):
+            await _read(e, DAY, hh)
+        await _tick(e, NEXT, 0, 5)
+        await _tick(e, NEXT, 0, 6)
+        monkeypatch.setattr(e, "_persist_runtime", lambda: pytest.fail("written with nothing new"))
+        await _tick(e, NEXT, 0, 7)
+        assert store.get(kind, "state")["judged_on"] == NEXT.isoformat()
+        assert [d for k, d in dates if k == kind and d != DAY.isoformat()] == [NEXT.isoformat()]
 
 
-async def test_a_calendar_no_longer_set_up_is_not_kept(eng, fake_ha, store):
-    """What it last said counts no more either: a condition on it reads no event, as before."""
+async def test_what_is_kept_is_of_today_and_the_days_after(eng, fake_ha):
+    await _evening(eng, fake_ha)
+    await eng.day_views(DAY - timedelta(days=30), DAY + timedelta(days=60))  # two months in the Planner
+    assert DAY - timedelta(days=30) < DAY and (DAY - timedelta(days=30)).isoformat() in eng._last_read
+    await _tick(eng, DAY, 23, 0)
+    assert min(eng._last_read) == DAY.isoformat()
+    await _read(eng, NEXT, 0, 0)
+    assert min(eng._last_read) == NEXT.isoformat()
+
+
+async def test_a_calendar_no_longer_set_up_counts_no_more(eng, fake_ha):
+    """A condition on it reads no event, as before."""
     await _evening(eng, fake_ha, CHOIR, GROUP_RULE, EVERY_DAY)
     _edit(eng, calendars=[SOUTH])
     fake_ha.unanswered_calendars.add(SOUTH)
     await _read(eng, DAY, 22, 55)
-    assert _titles(_kept(store), NEXT) == {SOUTH: []}
     assert _ahead(eng, NEXT)["reason"] == f"Every day · every day · {WORDS}"
 
 
-async def test_nothing_is_kept_before_the_building_is_placed(store, fake_ha, tmp_path):
+async def test_nothing_is_kept_or_dropped_before_the_building_is_placed(store, fake_ha, tmp_path):
     load_seed(store, "starter")
     fake_ha.config["time_zone"] = "Etc/GMT+7"
     eng = make_engine(store, fake_ha, tmp_path, connect=False)
     _site(eng, GROUP_RULE, EVERY_DAY)
     await _tick(eng, DAY, 0, 5)
-    assert _kept(store) is None and eng._last_read == {}
-    eng._last_read = {DAY.isoformat(): {NORTH: (_at(DAY, 0), [])}}  # kept before a restart that lost the place: the date may not be the building's
+    assert eng._last_read == {} and eng._judged_on is None
+    eng._last_read = {DAY.isoformat(): {NORTH: LastRead(_at(DAY, 0), [])}}  # (the date may not be the building's yet)
     await _tick(eng, NEXT, 1, 0)
     assert DAY.isoformat() in eng._last_read and _decision(eng, NEXT) is None
-
-
-DATES = {"start": "2026-09-23", "end": "2026-09-24", "all_day": True}
-EVENT = {"calendar": NORTH, "summary": "Youth group", **DATES, "location": None, "description": None}
-AT = "2026-09-22T07:00:00+00:00"
-
-
-def _said_by(*events, calendar: str = NORTH, **more) -> dict:
-    return {calendar: {"at": AT, "events": list(events), **more}}
-
-
-GOOD = {"2026-09-24": {**_said_by(EVENT), **_said_by(calendar=SOUTH)}}
-
-
-@pytest.mark.parametrize(
-    "days",
-    [
-        "text",
-        {"2026-09-23": [EVENT]},
-        {"2026-09-23": {NORTH: "text"}},
-        {"2026-09-23": {NORTH: [EVENT]}},
-        {"2026-09-23": {NORTH: {"at": AT, "events": None}}},
-        {"2026-09-23": {NORTH: {"events": [EVENT]}}},  # said at a time nobody knows
-        {"2026-09-23": _said_by(EVENT, at="yesterday")},
-        {"2026-09-23": _said_by(EVENT, at=5)},
-        {"2026-09-23": _said_by(EVENT, "text")},  # not "one event less"
-        {"2026-09-23": _said_by({**EVENT, "summary": 5})},
-        {"2026-09-23": _said_by({key: value for key, value in EVENT.items() if key != "summary"})},
-        {"2026-09-23": _said_by({**EVENT, "location": 5})},
-        {"2026-09-23": _said_by({**EVENT, "description": []})},
-        {"2026-09-23": _said_by({**EVENT, "all_day": "yes"})},
-        {"2026-09-23": _said_by({**EVENT, "calendar": SOUTH})},
-        {"tomorrow": _said_by(EVENT)},
-        {"20260923": _said_by(EVENT)},
-    ],
-)
-def test_what_does_not_read_is_left_out(eng, store, fake_ha, tmp_path, days):
-    store.put("runtime", "last_known", {"judged": "2026-09-22", "days": days if isinstance(days, str) else {**days, **GOOD}})
-    again = make_engine(store, fake_ha, tmp_path)
-    good = {"2026-09-24": {NORTH: (_at(DAY, 0), [EVENT]), SOUTH: (_at(DAY, 0), [])}}
-    assert again._last_read == ({} if isinstance(days, str) else good) and again._judged_on == "2026-09-22"
-
-
-@pytest.mark.parametrize("raw", ["text", [], {"judged": "yesterday"}, {"judged": 5, "days": {}}, {"2026-09-23": {"rule": "group_in"}}])
-def test_a_document_that_does_not_read_is_nothing_kept(eng, store, fake_ha, tmp_path, raw):
-    store.put("runtime", "last_known", raw)
-    again = make_engine(store, fake_ha, tmp_path)
-    assert again._last_read == {} and again._judged_on is None
 
 
 async def test_a_page_from_before_this_release_keeps_the_mark(eng, fake_ha):

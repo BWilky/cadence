@@ -3,9 +3,10 @@
 A pick is read with the calendars and merged with the app's switches in one place (`Engine._switches`), which every judging
 call takes: the rules, their preview, a look's conditions, a music choice's, and what the Planner reports. The app's switch
 wins over a pick; of two picks "on" wins. A pick reaches today as any other event does: while the day is open, never after
-"decide by", and never as a person's switch does. What was last read of a calendar stands while it cannot be read; one never
-read leaves the condition untold, never "no pick". Words on no condition: nothing changes. What a title says as a pick, and
-which of two wins, is in `test_rules_named.py`."""
+"decide by", and never as a person's switch does. While a calendar cannot be read, what it last said counts for picks as it does
+for events, for 48 hours, and a day that rests on it says "as last known" (`test_calendar_last_known.py`); one never read, or not
+for longer, leaves the condition untold, never "no pick". Words on no condition: nothing changes. What a title says as a pick,
+and which of two wins, is in `test_rules_named.py`."""
 
 from __future__ import annotations
 
@@ -13,9 +14,9 @@ from datetime import UTC, date, datetime, timedelta
 
 import pytest
 
-from cadence.engine.engine import ON_THE_DAY
-from cadence.engine.rules import event_days
-from cadence.models import NamedCondition, RuleCondition, TemplateRule
+from cadence.engine.engine import LAST_KNOWN, ON_THE_DAY
+from cadence.engine.rules import Switch, event_days, picked
+from cadence.models import DayPlan, NamedCondition, RuleCondition, TemplateRule
 from cadence.seed import load_seed
 
 from . import test_condition_by_hand as two
@@ -281,8 +282,9 @@ async def test_of_the_same_pick_twice_one_is_used(eng, fake_ha):
 
 
 async def test_a_pick_stays_while_its_calendar_cannot_be_read(eng, fake_ha):
+    """The day it took keeps its decision, as made; the next one, which rests on what the calendar last said, says so."""
     _site(eng, GROUP, named=(GROUP_IN,))
-    _pick(fake_ha, DAY, "Occupied")
+    _pick(fake_ha, DAY, "Occupied", days=2)
     await _tick(eng, DAY, 0, 5)
     assert _decision(eng)[:2] == ["group", "standard_day"]
     fake_ha.unanswered_calendars.add(SOUTH)
@@ -291,6 +293,9 @@ async def test_a_pick_stays_while_its_calendar_cannot_be_read(eng, fake_ha):
     assert eng.calendar_cache[ISO][1][SOUTH] is None  # read, without the south calendar
     assert _decision(eng)[:2] == ["group", "standard_day"] and len(_said(eng)) == 1
     assert _conditions(eng)[0]["why"] == "switched on by the calendar: Cadence: Occupied"
+    nxt = eng._decide(DAY + timedelta(days=1), eng.settings(), None)
+    assert nxt["reason"] == f"Group · switched on by the calendar: Cadence: Occupied · {LAST_KNOWN}"
+    assert not eng.plan(DAY).decision.last_known
     fake_ha.failing[("calendar", "get_events")] = "no answer"
     _stale(eng)
     await _tick(eng, DAY, 9, 20)
@@ -302,6 +307,91 @@ async def test_a_pick_stays_while_its_calendar_cannot_be_read(eng, fake_ha):
     await _tick(eng, DAY, 9, 40)
     assert eng.plan(DAY) is None
     assert _said(eng)[1:] == ["2026-09-22: now 'Vacant' (the default), was 'Standard day' (Group): not switched on, at once"]
+
+
+async def _hours_later(eng, fake_ha, hours: int, *, day: date = DAY + timedelta(days=2)) -> None:
+    """Home Assistant away over the nights since the read at 02:30 on DAY, and back `hours` after it, on the day two days on."""
+    fake_ha.connected.clear()
+    _stale(eng)
+    await _tick(eng, day, 0, 0)
+    fake_ha.connected.set()
+    await _tick(eng, day, hours - 48 + 2, 30)
+
+
+@pytest.mark.parametrize("hours", [47, 49])
+async def test_a_pick_counts_for_48_hours_while_its_calendar_cannot_be_read(eng, fake_ha, hours):
+    _site(eng, GROUP, named=(GROUP_IN,))
+    _pick(fake_ha, DAY, "Occupied", days=3)
+    await _tick(eng, DAY, 2, 30)
+    fake_ha.unanswered_calendars.add(SOUTH)
+    after = DAY + timedelta(days=2)
+    await _hours_later(eng, fake_ha, hours)
+    c = _conditions(eng, after)[0]
+    if hours == 47:
+        assert _decision(eng, after)[:2] == ["group", "standard_day"] and eng.plan(after).decision.last_known
+        assert _said(eng)[1:] == [f"'Group' takes 2026-09-24: Standard day (switched on by the calendar: Cadence: Occupied), {LAST_KNOWN}"]
+        assert c["answer"] == "holds" and [p["used"] for p in c["picks"]] == [True]
+    else:
+        assert _decision(eng, after) is None and len(_said(eng)) == 1
+        assert (c["answer"], c["why"]) == ("cannot tell", SOUTH_UNREAD) and "picks" not in c
+
+
+async def test_on_still_wins_while_its_calendar_cannot_be_read(eng, fake_ha):
+    """"Vacant" on NORTH, "Occupied" on SOUTH, which goes out: "off" is then all that is read, and the day must not turn vacant."""
+    _site(eng, GROUP, WEEKDAYS, named=(GROUP_IN,))
+    _pick(fake_ha, DAY, "Vacant", NORTH, days=3)
+    _pick(fake_ha, DAY, "Occupied", SOUTH, days=3)
+    await _tick(eng, DAY, 2, 30)
+    fake_ha.unanswered_calendars.add(SOUTH)
+    _stale(eng)
+    await _tick(eng, DAY, 9, 0)
+    assert _decision(eng)[:2] == ["group", "standard_day"] and _conditions(eng)[0]["answer"] == "holds"
+    nxt = DAY + timedelta(days=1)
+    await _tick(eng, nxt, 0, 0)
+    assert _decision(eng, nxt)[:2] == ["group", "standard_day"] and eng.plan(nxt).decision.last_known
+    await _hours_later(eng, fake_ha, 49)  # SOUTH's word no longer counts: "off" is what is left
+    after = DAY + timedelta(days=2)
+    assert _decision(eng, after)[:2] == ["weekdays", "vacant"] and not eng.plan(after).decision.last_known
+    assert _conditions(eng, after)[0]["why"] == "switched off by the calendar: Cadence: Vacant"
+
+
+def test_off_is_untold_while_a_calendar_not_read_last_said_on():
+    named = {"group_in": GROUP_IN}
+    off, on = ["Cadence: Vacant"], ["Cadence: Occupied"]
+    untold = {"group_in": Switch(None, 'the calendar "b" could not be read')}
+    assert picked(named, {"a": off, "b": None}, {"a": off, "b": on}) == untold
+    assert picked(named, {"a": off, "b": None}, {"a": off, "b": off}) == {"group_in": Switch(False, off[0])}
+    assert picked(named, {"a": off, "b": None}, {"a": off, "b": None}) == {"group_in": Switch(False, off[0])}
+    assert picked(named, {"a": on, "b": None}, {"a": on, "b": off}) == {"group_in": Switch(True, on[0])}
+    assert picked(named, {"a": [], "b": None}, {"a": [], "b": off}) == untold
+    assert picked(named, {"a": off}, {"a": on}) == {"group_in": Switch(False, off[0])}  # read, and no longer on
+
+
+async def test_a_pick_waits_for_home_assistant_as_an_event_does(eng, fake_ha):
+    """Home Assistant away from before midnight: the day waits, and the first connected tick takes it on what it reads."""
+    _site(eng, GROUP, named=(GROUP_IN,))
+    nxt = DAY + timedelta(days=1)
+    _pick(fake_ha, nxt, "Occupied")
+    await _tick(eng, DAY, 22, 50)
+    fake_ha.connected.clear()
+    await _tick(eng, nxt, 0, 0)
+    assert _decision(eng, nxt) is None
+    fake_ha.connected.set()
+    await _tick(eng, nxt, 0, 10)
+    assert _decision(eng, nxt)[:2] == ["group", "standard_day"] and not eng.plan(nxt).decision.last_known
+
+
+async def test_the_app_s_switch_taken_back_leaves_the_pick_last_read(eng, fake_ha):
+    _site(eng, GROUP, named=(GROUP_IN,))
+    nxt = DAY + timedelta(days=1)
+    _pick(fake_ha, nxt, "Occupied")
+    await _tick(eng, DAY, 9, 0)
+    fake_ha.unanswered_calendars.add(SOUTH)
+    _stale(eng)
+    for value, kind in ((False, "default"), (None, "rule")):
+        assert eng.switch_condition("group_in", nxt, value)[0]
+        await _tick(eng, DAY, 9, 20)
+        assert eng._decide(nxt, eng.settings(), None)["kind"] == kind
 
 
 async def test_a_calendar_never_read_leaves_the_condition_untold(eng, fake_ha):
@@ -384,6 +474,53 @@ async def test_a_look_and_a_music_choice_follow_a_pick(eng, fake_ha):
     eng.exec.cancel_all_fades()
 
 
+async def _look_by_a_pick(eng, fake_ha) -> None:
+    """One chapter all day with the look "Group" by "Group in", a pick on three days, and SOUTH out after the read at 02:30."""
+    nl._site(eng, nl._chapter("hall", "Hall", "00:00", nl._look(nl._named("group_in"))), named=(GROUP_IN,))
+    _pick(fake_ha, DAY, "Occupied", days=3)
+    await nl._tick(eng, DAY, 2, 30)
+    assert eng.applied["variant_key"] == "group"
+    fake_ha.unanswered_calendars.add(SOUTH)
+
+
+async def test_a_look_follows_a_pick_for_48_hours_while_its_calendar_cannot_be_read(eng, fake_ha):
+    await _look_by_a_pick(eng, fake_ha)
+    after = DAY + timedelta(days=2)
+    for hh, look in ((1, "group"), (3, "plain")):
+        _stale(eng)
+        await nl._tick(eng, after, hh, 30)
+        assert eng.applied["variant_key"] == look, hh
+
+
+async def test_music_follows_a_pick_while_its_calendar_cannot_be_read(eng, fake_ha):
+    nl._site(eng, nl._chapter("noon", "Noon", "12:00", music=_group_music()), named=(GROUP_IN,))
+    _pick(fake_ha, DAY, "Occupied")
+    await nl._tick(eng, DAY, 11)
+    fake_ha.unanswered_calendars.add(SOUTH)
+    _stale(eng)
+    await nl._tick(eng, DAY, 12)
+    assert _started(fake_ha) == ["coffee", "xmas"]  # (yesterday's Noon at 11:00, with no pick)
+    eng.exec.cancel_all_fades()
+
+
+async def test_a_day_a_person_has_in_hand_keeps_its_looks_during_an_outage(eng, fake_ha):
+    """A Reset, or a template chosen for today, sets aside for the rules what was kept of today. A look goes on by it: nothing is
+    sent, and no light changes."""
+    await _look_by_a_pick(eng, fake_ha)
+    _stale(eng)
+    await nl._tick(eng, DAY, 9, 0)
+    n = len(fake_ha.calls)
+    eng.reset_day(DAY)
+    _stale(eng)
+    await nl._tick(eng, DAY, 9, 20)
+    plan = DayPlan(date=ISO, template_id="hall_day")
+    eng.store.put("plan", ISO, plan.model_dump())
+    for mm in (40, 59):
+        _stale(eng)
+        await nl._tick(eng, DAY, 9, mm)
+        assert eng.applied["variant_key"] == "group" and _sent(fake_ha, n) == []
+
+
 async def test_the_preview_of_a_rule_follows_a_pick(eng, fake_ha):
     _site(eng, named=(GROUP_IN,))
     _pick(fake_ha, DAY + timedelta(days=1), "Occupied", days=2)
@@ -391,6 +528,9 @@ async def test_the_preview_of_a_rule_follows_a_pick(eng, fake_ha):
     why = "switched on by the calendar: Cadence: Occupied"
     got = await eng.preview_rule(GROUP, DAY, DAY + timedelta(days=4))
     assert got == [{"date": (DAY + timedelta(days=n)).isoformat(), "why": why, "day_of": False} for n in (1, 2)]
+    fake_ha.unanswered_calendars.add(SOUTH)  # read again, without it: the picks it last said, and on the other days one cannot be ruled out
+    got = await eng.preview_rule(GROUP, DAY, DAY + timedelta(days=4))
+    assert [g["date"] for g in got if g["why"] == why and not g["day_of"]] == [(DAY + timedelta(days=n)).isoformat() for n in (1, 2)]
 
 
 # ---------------------------------------------------------------------------------------------------- the dates an event covers

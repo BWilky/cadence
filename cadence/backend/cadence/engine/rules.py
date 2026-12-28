@@ -204,15 +204,21 @@ def winning_pick(picks: list[ConditionPick]) -> ConditionPick | None:
     return next((p for p in picks if p.on), picks[0] if picks else None)
 
 
-def picked(named: Mapping[str, NamedCondition], titles: Mapping[str, list[str] | None]) -> dict[str, Switch]:
+def picked(
+    named: Mapping[str, NamedCondition], titles: Mapping[str, list[str] | None], last: Mapping[str, list[str] | None] | None = None
+) -> dict[str, Switch]:
     """What the calendar picks make of each condition that has words, by its id: of two picks on one day "on" wins, and with
-    none seen a calendar that was not read could still hold one, so it cannot be told. A condition no pick switches is absent."""
+    none seen a calendar that was not read could still hold one, so it cannot be told. A condition no pick switches is absent.
+    `last`: the titles as each calendar last said them. A calendar not read that last said "on" leaves an "off" elsewhere
+    untold too."""
     unread = [calendar for calendar, listed in titles.items() if listed is None]
     switches: dict[str, Switch] = {}
     for cid, cond in named.items():
         if not (cond.on_words or cond.off_words):
             continue
         pick = winning_pick(condition_picks(cond, titles))
+        if pick is not None and not pick.on and unread and any(p.on for p in condition_picks(cond, last or {})):
+            pick = None
         if pick is not None:
             switches[cid] = Switch(pick.on, pick.title)
         elif unread:
