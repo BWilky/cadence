@@ -6,8 +6,7 @@ template; a day that begins during an outage is taken at once; and one nobody co
 "decide by" has passed, on the first tick Home Assistant is connected. A decision or prediction that rests on what was kept says
 "as last known", and while the day is open the next good read judges it again. Switches in the app are never kept: they count as
 they stand (`test_calendar_last_known_switches.py`, which also has two calendars, one or both out). A calendar never read for
-the day, last read more than 48 hours ago or before a restart, a day put back by hand, and a storyline whose rules read no
-calendar are as before.
+the day, last read more than 48 hours ago or before a restart, and a storyline whose rules read no calendar are as before.
 
 Throughout: "Group in" (any event on NORTH) above "Every day", the default Vacant, and "Youth group" on DAY and NEXT."""
 
@@ -460,7 +459,7 @@ async def test_rules_that_read_no_calendar_any_more_are_as_before(eng, fake_ha, 
 
 async def test_a_day_planned_by_hand_only_after_it_closed_is_what_was_last_known_once_put_back(eng, fake_ha):
     """Home Assistant is away over the whole open time. After "decide by" a template is chosen in the app, and taken back: the day
-    is still one nobody could judge while it was open. (One found planned by hand while it was open runs the default, below.)"""
+    is still one nobody could judge while it was open. (One found planned by hand while it was open is not, below.)"""
     await _evening(eng, fake_ha)
     fake_ha.connected.clear()
     for hh in (0, 12):
@@ -668,17 +667,17 @@ async def test_a_booking_seen_on_a_day_no_rule_had_takes_it(eng, fake_ha):
     assert _decision(eng, NEXT)[:2] == ["choir", "standard_day"] and _marked(eng)
 
 
-async def test_a_reset_during_the_outage_is_as_before(eng, fake_ha):
-    """The Planner's Reset drops the decision and what was known of today: the default until the calendar answers."""
+async def test_a_reset_during_the_outage_leaves_the_day_as_last_known(eng, fake_ha):
+    """The Planner's Reset drops the decision; the open day is then judged as any is, on what the calendars last said."""
     await _evening(eng, fake_ha)
     await _out(eng, fake_ha)
     await _tick(eng, NEXT, 0, 0)
     eng.reset_day(NEXT)
     for mm in (10, 20):
         await _tick(eng, NEXT, 8, mm)
-        assert _decision(eng, NEXT) is None and eng.last_status.template_kind == "default"
+        assert _decision(eng, NEXT) == TAKEN and _marked(eng) and _said(eng)[2:] == [f"{TAKES}, {WORDS}"]
     await _back(eng, fake_ha, NEXT, 9)
-    assert _decision(eng, NEXT)[:2] == ["group_in", "standard_day"] and not _marked(eng) and _said(eng)[2:] == [TAKES]
+    assert _decision(eng, NEXT) == TAKEN and not _marked(eng) and len(_said(eng)) == 3
 
 
 async def test_what_is_read_after_a_reset_counts_again(eng, fake_ha):
@@ -691,8 +690,8 @@ async def test_what_is_read_after_a_reset_counts_again(eng, fake_ha):
     assert _decision(eng, NEXT)[:2] == ["choir", "standard_day"] and _marked(eng)
 
 
-async def test_a_reset_before_the_day_is_taken_drops_what_was_known_too(eng, fake_ha):
-    """While Home Assistant is away the open day waits, with nothing stored for it: a Reset still means what it says."""
+async def test_a_reset_before_the_day_is_taken_leaves_what_was_known(eng, fake_ha):
+    """While Home Assistant is away the open day waits, with nothing stored for it: there is nothing for a Reset to drop."""
     await _evening(eng, fake_ha)
     fake_ha.connected.clear()
     await _read(eng, NEXT, 0, 0)
@@ -700,15 +699,13 @@ async def test_a_reset_before_the_day_is_taken_drops_what_was_known_too(eng, fak
     fake_ha.connected.set()
     fake_ha.unanswered_calendars.add(NORTH)
     await _tick(eng, NEXT, 0, 20)
-    assert _decision(eng, NEXT) is None
-    await _back(eng, fake_ha, NEXT, 12)  # the calendar answers once "decide by" has passed: too late, as before
-    assert _decision(eng, NEXT) is None and len(_said(eng)) == 1
+    assert _decision(eng, NEXT) == TAKEN and _marked(eng)
 
 
 @pytest.mark.parametrize("back_at", [8, 13])
-async def test_a_day_planned_by_hand_and_put_back_during_the_outage_is_as_before(eng, fake_ha, back_at):
+async def test_a_day_planned_by_hand_and_put_back_during_the_outage(eng, fake_ha, back_at):
     """The evening before, a template is chosen for the next day; the day begins with it. Put back to automatic while the day is
-    open, or after "decide by": the default, as before."""
+    open it is judged as any open day is, on what the calendars last said; after "decide by" it is the default, as before."""
     await _evening(eng, fake_ha)
     await _out(eng, fake_ha)
     await eng.swap_template({"template_id": "standard_day", "date": NEXT.isoformat()}, source="the app")
@@ -716,9 +713,12 @@ async def test_a_day_planned_by_hand_and_put_back_during_the_outage_is_as_before
     assert eng.last_status.template_kind == "custom"
     _freeze(eng, _at(NEXT, back_at, 0))
     await eng.swap_template({"template_id": "default"}, source="the app")
-    assert _decision(eng, NEXT) is None and eng.last_status.template_id == "vacant"
-    await _tick(eng, NEXT, back_at, 10)
-    assert _decision(eng, NEXT) is None and len(_said(eng)) == 1
+    for mm in (0, 10):
+        await _tick(eng, NEXT, back_at, mm)
+        if back_at == 8:
+            assert _decision(eng, NEXT) == TAKEN and _marked(eng) and _said(eng)[1:] == [f"{TAKES}, {WORDS}"]
+        else:
+            assert _decision(eng, NEXT) is None and len(_said(eng)) == 1 and eng.last_status.template_id == "vacant"
 
 
 async def test_a_named_condition_whose_sensor_does_not_answer_still_holds_the_day(eng, fake_ha):

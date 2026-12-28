@@ -540,8 +540,8 @@ async def test_music_that_starts_after_midnight_follows_a_pick_on_its_own_day(en
 
 
 async def test_a_day_a_person_has_in_hand_keeps_its_looks_during_an_outage(eng, fake_ha):
-    """A Reset, or a template chosen for today, sets aside for the rules what was kept of today. A look goes on by it: nothing is
-    sent, and no light changes."""
+    """A Reset, or a template chosen for today, drops nothing of what the calendars last said of today. A look goes on by it:
+    nothing is sent, and no light changes."""
     await _look_by_a_pick(eng, fake_ha)
     _stale(eng)
     await nl._tick(eng, DAY, 9, 0)

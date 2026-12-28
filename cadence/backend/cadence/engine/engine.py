@@ -161,7 +161,6 @@ class LastRead(NamedTuple):
 
     when: datetime
     events: list[dict]  # []: read, with none
-    aside: bool = False  # a person has had the day in hand since: the rules no longer go by it (`Engine._forget_today`)
 
 
 def _minutes(m: float | None) -> float | int | None:
@@ -2434,7 +2433,7 @@ class Engine:
         and the templates unread. `kept`: a calendar not read for the day is taken as it was last read (`_as_last_read`), its
         picks too."""
         named = self._named_conditions(s)
-        read = None if unread else self._as_last_read(day, s, rules=True) if kept else self._cached_events(day)
+        read = None if unread else self._as_last_read(day, s) if kept else self._cached_events(day)
         switches = self._switches(day, s, named, read, hand)
         conds = self._with_named((c for r in s.rules if r.enabled for c in r.conditions), named)
         events: Events = self._answers(read, s, conds) if s.calendars else []
@@ -2552,16 +2551,14 @@ class Engine:
         as before: while it is not, the calendars cannot tell (a calendar rule above holds the day), and the sensors read as
         they last did. Where a calendar not read holds the day, and on a day nobody could judge while it was open, what the
         calendars last said counts (`_rules_for_today`); the decision and its line say so. A day found planned by hand while it
-        is open is that person's: put back to automatic it waits for the calendars, as before (`_forget_today`). Returns True
-        when a rule took the day."""
+        is open needs no late judging: put back to automatic after "decide by" it is the default, as before. Returns True when a
+        rule took the day."""
         plan = self.plan(day)
         is_open = self._scan_open(s, now)
         by_hand = plan is not None and (plan.chapters is not None or bool(plan.template_id))
         if self._place is None:
             return False  # the clock may not be the building's yet
-        if by_hand and is_open:
-            self._forget_today(day, s)
-        elif plan and plan.decision and self._rules_read_calendar(s):
+        if ((by_hand and is_open) or (plan and plan.decision)) and self._rules_read_calendar(s):
             self._judged_on = day.isoformat()
         if by_hand or (plan and plan.decision) or not s.rules:
             return False
@@ -2626,26 +2623,15 @@ class Engine:
         matches, _, cannot, _ = self._judge_rules(day, s, live=is_open, kept=True)
         return ([] if self._held(s, matches, cannot) else matches), True
 
-    def _forget_today(self, day: date, s: Settings) -> None:
-        """A person has today in hand (a Reset, a template chosen, chapters of its own): the rules no longer go by what the
-        calendars last said of it, so that while one cannot be read today runs the default, and it is not judged late. A look
-        by a calendar pick still goes by it: a Reset changes no light by itself."""
-        iso = day.isoformat()
-        if iso in self._last_read:
-            self._last_read[iso] = {cal: said._replace(aside=True) for cal, said in self._last_read[iso].items()}
-        if self._rules_read_calendar(s):
-            self._judged_on = iso
-
     def _still_counts(self, when: datetime) -> bool:
         """Whether what a calendar said at `when` still counts now. (Either way: the host's clock may have been put right since.)"""
         return abs(self.now() - when) <= timedelta(hours=LAST_KNOWN_HOURS)
 
-    def _as_last_read(self, day: date, s: Settings, *, rules: bool = False) -> DayRead:
+    def _as_last_read(self, day: date, s: Settings) -> DayRead:
         """What each calendar set up last said of the day (what it says now, where it was read), as long as that counts; one not
-        there cannot be told. `rules`: without what was set aside for them (`_forget_today`)."""
+        there cannot be told."""
         read = self._last_read.get(day.isoformat(), {}).items()
-        counts = {cal: said for cal, said in read if cal in s.calendars and self._still_counts(said.when)}
-        return {cal: said.events for cal, said in counts.items() if not (rules and said.aside)} or None
+        return {cal: said.events for cal, said in read if cal in s.calendars and self._still_counts(said.when)} or None
 
     @staticmethod
     def _read_date(raw: Any) -> str | None:
@@ -7298,10 +7284,7 @@ class Engine:
         """Drop a day's own chapters, tweaks and any rule decision so rules and the default decide it again.
         Keeps occupancy, auto, notes; but what today's dropped decision set is remembered (`_reset_set`): when the scan takes
         the day again, it takes that back where the day still holds it (`_take_back`) before it applies its own rule's, so a
-        later replacement can take that back. When no rule takes the day again, they stay, as before. What the calendars last
-        said of today goes too (`_forget_today`): while one cannot be read, today then runs the default."""
-        if day == self.now().date():
-            self._forget_today(day, self.settings())
+        later replacement can take that back. When no rule takes the day again, they stay, as before."""
         plan = self.plan(day)
         if not plan:
             return None
