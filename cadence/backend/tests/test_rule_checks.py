@@ -31,6 +31,7 @@ from .test_rejudge import (
     _at,
     _booking,
     _cal,
+    _cancel,
     _client,
     _decision,
     _named,
@@ -363,6 +364,37 @@ async def test_a_pick_is_no_event_of_the_rule_whose_condition_it_switches(eng, f
         "booked": [(_on(1), "Cadence: Occupied", False), (_on(2), "Cadence: Occupied", False), (_on(2), "Group visit", False)],
     }
     assert {r["id"]: r["counts"] for r in _try(eng, "Cadence: Occupied")["rules"]} == {"group": False, "booked": True}
+
+
+async def test_a_day_a_rule_has_through_a_pick_alone_is_said(eng, fake_ha):
+    """Not where an event of the rule is listed for the day, where it does not have the day, where the app's switch wins over the
+    pick, or where a pick only left the day to it: "Weekdays" has the day "Group" was switched off for. By a pick that switches
+    off too, for a rule that wants just that."""
+    empty = TemplateRule(id="empty", name="Empty", template_id="vacant", conditions=[_named("group_in", negate=True), _weekdays(6)])
+    _site(eng, empty, GROUP, WEEKDAYS, named=(GROUP_IN,))
+    for n, title in ((1, "Cadence: Occupied"), (2, "Cadence: Occupied"), (2, "Group visit"), (3, "Cadence: Vacant"), (5, "Cadence: Vacant")):
+        _booking(fake_ha, DAY + timedelta(days=n), title, SOUTH if "Cadence" in title else NORTH)
+    _booking(fake_ha, DAY + timedelta(days=6), "Cadence: Occupied", SOUTH, days=2)
+    await _tick(eng, DAY, 9, 0)
+    assert _client(eng).put(f"/api/plans/{_on(6)}", json={"date": _on(6), "template_id": "vacant"}).status_code == 200
+    assert eng.switch_condition("group_in", DAY + timedelta(days=7), True)[0]
+    assert eng._decide(DAY + timedelta(days=7), eng.settings(), None)["rule_id"] == "group"
+    coming = _coming(eng)
+    assert {r["id"]: r["by_pick"] for r in coming["rules"]} == {"empty": [_on(5)], "group": [_on(1)], "weekdays": []}
+    assert _events_of(coming) == {"empty": [], "group": [(_on(2), "Group visit", True)], "weekdays": []}
+
+
+async def test_a_pick_turned_round_once_today_is_fixed_is_not_how_a_rule_has_it(eng, fake_ha):
+    """"Group" took today through "Cadence: Occupied". That becomes "Cadence: Vacant" too late to change the day."""
+    _site(eng, GROUP, named=(GROUP_IN,))
+    _booking(fake_ha, DAY, "Cadence: Occupied", SOUTH)
+    await _tick(eng, DAY, 9, 0)
+    assert _coming(eng)["rules"][0]["by_pick"] == [ISO]
+    _cancel(fake_ha, "Cadence: Occupied")
+    _booking(fake_ha, DAY, "Cadence: Vacant", SOUTH)
+    _stale(eng)
+    await _tick(eng, DAY, 13, 0)
+    assert _decision(eng)[0] == "group" and _coming(eng)["rules"][0]["by_pick"] == []
 
 
 async def test_while_a_calendar_cannot_be_read_what_it_last_said_is_listed_and_marked(eng, fake_ha):

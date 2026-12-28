@@ -454,7 +454,8 @@ export interface ComingMatches {
   from: string;
   to: string;
   unread: string[]; // the calendars of which nothing is known for one of the days or more
-  rules: { id: string; name: string; enabled: boolean; events: ComingEvent[] }[]; // in the rules' order, a paused one's as if it were on
+  // In the rules' order, a paused one's as if it were on. `by_pick`: the dates a rule has through a calendar pick, with none of its events.
+  rules: { id: string; name: string; enabled: boolean; events: ComingEvent[]; by_pick: string[] }[];
   picks: ComingPick[];
 }
 

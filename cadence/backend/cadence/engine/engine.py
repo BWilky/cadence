@@ -3133,7 +3133,8 @@ class Engine:
 
     def coming_matches(self) -> dict:
         """What each rule made of the calendars, from today to the last of the coming days: the events that count for it
-        (`rules.rule_events`) on the days it does not fail, and whether it has the day (`takes`: `_decide`); and every
+        (`rules.rule_events`) on the days it does not fail, and whether it has the day (`takes`: `_decide`); the days it has
+        through a calendar pick, with no event that counts for it (`by_pick`: a condition it uses goes by the pick); and every
         calendar pick with what it switched. A paused rule is judged as if it were on; it takes no day to come, but has today when
         it took it before it was paused. The days are those of `_day_read`, a calendar that cannot be read as it last said
         (`as_last_known` on what comes from there); `unread`: the calendars of which nothing is known for one of the days. No
@@ -3143,6 +3144,7 @@ class Engine:
         today = self.now().date()
         days = [add_days(today, n) for n in range(DAYS_AHEAD + 1)]
         events: dict[str, list[dict]] = {r.id: [] for r in s.rules}
+        by_pick: dict[str, list[str]] = {r.id: [] for r in s.rules}
         picks: list[dict] = []
         unread: set[str] = set()
         asked = self._calendar_asked
@@ -3155,17 +3157,22 @@ class Engine:
             stands = {m.rule_id for m in (*judged.matches, *judged.pending)}
             has_day = self._decide(d, s, self.plan(d), details=False).get("rule_id")
             on_day = self._events(known, s, [])
-            for r in s.rules:
-                for ev in rule_events(r, on_day, named) if r.id in stands else []:
+            day_picks = self._picks_on(d, self._pick_titles(read.known, s), s)
+            goes_by = {x["id"] for p in day_picks for x in p["switches"] if x["used"]}  # the conditions that go by a pick
+            for r in (r for r in s.rules if r.id in stands):
+                found = rule_events(r, on_day, named)
+                if r.id == has_day and not found and any(c.kind == "named" and c.condition_id in goes_by for c in r.conditions):
+                    by_pick[r.id].append(iso)
+                for ev in found:
                     entry = {"date": iso, "calendar": ev["calendar"], "title": ev["summary"], "all_day": ev["all_day"], "takes": r.id == has_day}
                     events[r.id].append({**entry, **kept.get(ev["calendar"], {})})
-            picks += [{"date": iso, **p, **kept.get(p["calendar"], {})} for p in self._picks_on(d, self._pick_titles(read.known, s), s)]
+            picks += [{"date": iso, **p, **kept.get(p["calendar"], {})} for p in day_picks]
         self._calendar_asked = asked
         return {
             "from": days[0].isoformat(),
             "to": days[-1].isoformat(),
             "unread": [cal for cal in s.calendars if cal in unread],
-            "rules": [{"id": r.id, "name": r.name, "enabled": r.enabled, "events": events[r.id]} for r in s.rules],
+            "rules": [{"id": r.id, "name": r.name, "enabled": r.enabled, "events": events[r.id], "by_pick": by_pick[r.id]} for r in s.rules],
             "picks": picks,
         }
 

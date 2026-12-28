@@ -172,6 +172,8 @@ function Coming({ settings }: { settings: Settings }) {
   const { rules, picks, unread } = coming;
   const where = unread.length ? " on what could be read" : "";
   const notTaken = rules.some((r) => r.enabled && r.events.some((e) => !e.takes && !takenByAnother(e, coming)));
+  // The events of a rule and the days it has through a calendar pick, by date.
+  const days = (r: ComingMatches["rules"][number]) => [...r.events, ...r.by_pick.map((date) => ({ date }))].sort((a, b) => a.date.localeCompare(b.date));
   return (
     <>
       {rules.map((r) => (
@@ -180,7 +182,7 @@ function Coming({ settings }: { settings: Settings }) {
             <RuleName rule={r} />
             {r.enabled ? null : <span className="help">What it would match if it were on.</span>}
           </div>
-          {r.events.length ? <Lines of={r.events} note={(e) => dayNote(r, e, coming)} /> : <p className="help">No event matched{where}.</p>}
+          {days(r).length ? <Lines of={days(r)} note={(d) => dayNote(r, d, coming)} /> : <p className="help">No event matched{where}.</p>}
         </div>
       ))}
       {notTaken ? (
@@ -195,30 +197,39 @@ function Coming({ settings }: { settings: Settings }) {
   );
 }
 
-/** Events or picks, a line each: the date, the calendar, the title and what there is to say of it. */
-function Lines<T extends ComingEvent | ComingPick>({ of, note }: { of: T[]; note: (x: T) => string | null }) {
+/** A day a rule has with no event of its own: a date alone. */
+type DayAlone = { date: string };
+
+/** Events or picks, a line each: the date, the calendar, the title and what there is to say of it; of a day alone, the first and the last. */
+function Lines<T extends ComingEvent | ComingPick | DayAlone>({ of, note }: { of: T[]; note: (x: T) => string | null }) {
   return (
     <div className="grid max-h-64 gap-1 overflow-auto text-xs">
       {of.map((x, i) => (
         <div key={i} className="flex flex-wrap items-baseline gap-x-2">
           <span className="tnum">{fmtDate(x.date)}</span>
-          <span className="muted">{calendarName(x.calendar)}</span>
-          <span>{x.title || "(no title)"}</span>
-          <span className="muted">{[note(x), x.as_last_known ? "as last known" : null].filter(Boolean).join(" · ")}</span>
+          {"calendar" in x ? (
+            <>
+              <span className="muted">{calendarName(x.calendar)}</span>
+              <span>{x.title || "(no title)"}</span>
+            </>
+          ) : null}
+          <span className="muted">{[note(x), "calendar" in x && x.as_last_known ? "as last known" : null].filter(Boolean).join(" · ")}</span>
         </div>
       ))}
     </div>
   );
 }
 
-const takenByAnother = (e: ComingEvent, coming: ComingMatches) => coming.rules.some((r) => r.events.some((x) => x.takes && x.date === e.date));
+const takenByAnother = (e: ComingEvent, coming: ComingMatches) => coming.rules.some((r) => r.by_pick.includes(e.date) || r.events.some((x) => x.takes && x.date === e.date));
 
-/** Whether the rule has the event's day, where that needs saying. That another rule has it is known only when that rule
- * matched an event of the day too; a paused rule can still have today, taken before it was paused. */
-function dayNote(rule: { enabled: boolean }, e: ComingEvent, coming: ComingMatches): string | null {
-  if (!rule.enabled) return e.takes ? "it took this day before it was paused" : null;
-  if (e.takes) return null;
-  return takenByAnother(e, coming) ? "another rule has this day" : "this rule does not have this day";
+/** Whether the rule has the day, where that needs saying. That another rule has it is known only when that rule matched an
+ * event of the day too, or has it through a calendar pick; a paused rule can still have today, taken before it was paused. */
+function dayNote(rule: { enabled: boolean }, d: ComingEvent | DayAlone, coming: ComingMatches): string | null {
+  const event = "takes" in d ? d : null;
+  if (!rule.enabled) return !event || event.takes ? "it took this day before it was paused" : null;
+  if (!event) return "this rule has this day through a calendar pick";
+  if (event.takes) return null;
+  return takenByAnother(event, coming) ? "another rule has this day" : "this rule does not have this day";
 }
 
 /** What a pick switched, condition by condition. One a condition does not go by is overruled by the switch in the app, or by
