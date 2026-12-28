@@ -562,9 +562,10 @@ class Engine:
         self._compared: tuple | None = None
         # What each day from today on that no rule has taken was last judged to be, with no rule above the winner waiting on a
         # calendar not read: {date: {"rule": its id or None, "why", "on": the date it was judged on}}, and "hand", only when
-        # there are any: the switches in the app the answer rests on (`_keep_known`). What such a day is while a calendar cannot
-        # be read (`_known_of`, `_last_known`). Kept by `_coming_days` and `_scan_rules`, only while a rule of this storyline
-        # reads a calendar; written at the end of a tick that changed it (`_save_known`), so it survives a restart.
+        # there are any: the switches in the app the answer rests on; and "before", an earlier answer for when one of them is
+        # taken back (`_keep_known`). What such a day is while a calendar cannot be read (`_known_of`, `_last_known`). Kept by
+        # `_coming_days` and `_scan_rules`, only while a rule of this storyline reads a calendar; written at the end of a tick
+        # that changed it (`_save_known`), so it survives a restart.
         self._known: dict[str, dict] = self._read_known(store.get(KIND_RUNTIME, "last_known"))
         self._known_saved = dict(self._known)
         # What today's decision dropped by the Planner's Reset had set (`reset_day`): the scan's next decision for that day
@@ -2611,15 +2612,16 @@ class Engine:
         """Today, with no rule and "decide by" passed, answered as `_open_day` does: the rule it was last known for, when nobody
         could judge it while it was open (a calendar not read, Home Assistant away, Cadence stopped). That is seen from the
         date it was last judged on, an earlier one. Asked once, on the first tick connected to Home Assistant, which has asked
-        for the calendars (nothing could be sent before it): from then on today is fixed, on the default when that rule is gone
-        or fails on what is read now. A storyline that leaves its days no open time takes none."""
+        for the calendars (nothing could be sent before it): from then on today is fixed and nothing more is known of it, on the
+        default when it was judged today, or when that rule is gone or fails on what is read now. A storyline that leaves its
+        days no open time takes none."""
         iso = day.isoformat()
-        known = self._known.get(iso)
-        if known is None or known["on"] == iso or not self.ha.connected.is_set():
+        if iso not in self._known or not self.ha.connected.is_set():
             return [], False
         if not self._rules_read_calendar(s) or not self._scan_open(s, at(day, "00:00", self.tz)):
             return [], False
-        m = self._last_known(day, s)
+        known = self._known_of(day, s)
+        m = self._last_known(day, s) if known is not None and known["on"] != iso else None
         del self._known[iso]
         return ([m] if m else []), True
 
@@ -2635,41 +2637,65 @@ class Engine:
         return m.model_copy(update={"why": known["why"]}) if m else None
 
     def _known_of(self, day: date, s: Settings) -> dict | None:
-        """What is known of the day (`_known`). Nothing while a switch in the app it rests on is another than then, or taken back:
-        the app is where a person changes a day, and what the calendar says without that switch was not kept."""
+        """What is known of the day (`_known`), with the app's switches as they are. An answer that rests on a switch counts only
+        while that switch stands: once it is another or taken back, what was known before it does, or nothing."""
         known = self._known.get(day.isoformat())
-        if known is not None and "hand" in known:
-            hand = self._switched_by_hand(day, self._named_conditions(s))
-            if any(hand.get(cid) != on for cid, on in known["hand"].items()):
-                return None
+        if known is None or "hand" not in known:
+            return known
+        hand = self._switched_by_hand(day, self._named_conditions(s))
+        while known is not None and not known.get("hand", {}).items() <= hand.items():
+            known = known.get("before")
         return known
 
     def _keep_known(self, day: date, s: Settings, rule_id: str | None, why: str, on: date) -> None:
         """Keep what `day` was judged to be on `on` (no rule: None), with the switches in the app that the answer rests on: those
-        of conditions used by the rule that won or an enabled one above it (by any enabled rule, when none won). An answer
-        that only such a switch makes certain, while a calendar is not read, says nothing new of the calendar: what was known
-        before stays, for when the switch is taken back."""
-        named = self._named_conditions(s)
+        of conditions used by the rule that won or an enabled one above it (by any enabled rule, when none won). And, for when
+        one of these is taken back, what was known before them, while that holds good (`_known_before`)."""
         used: set[str | None] = set()
         for r in s.rules:
             if r.enabled:
                 used.update(c.condition_id for c in r.conditions if c.kind == "named")
             if r.id == rule_id:
                 break
-        hand = {cid: v for cid, v in self._switched_by_hand(day, named).items() if cid in used}
-        if hand and self._waits_without_switches(day, s):
-            return
-        self._known[day.isoformat()] = {"rule": rule_id, "why": why, "on": on.isoformat(), **({"hand": hand} if hand else {})}
+        switched = self._switched_by_hand(day, self._named_conditions(s))
+        hand = {cid: v for cid, v in switched.items() if cid in used}
+        before = self._known_before(day, s, switched, hand)
+        self._known[day.isoformat()] = {
+            "rule": rule_id,
+            "why": why,
+            "on": on.isoformat(),
+            **({"hand": hand} if hand else {}),
+            **({"before": before} if before else {}),
+        }
 
-    def _waits_without_switches(self, day: date, s: Settings) -> bool:
-        """Whether, with nothing switched in the app for the day, a rule above the first that holds would wait on a calendar not
-        read (today: judged with the sensors, as `_open_day` judges it)."""
+    def _known_before(self, day: date, s: Settings, switched: dict[str, bool], hand: dict[str, bool]) -> dict | None:
+        """What was known of the day before the switches `hand`, on which its answer now rests (`switched`: all the day's): the
+        latest answer kept that rests on fewer of them and still holds good without the others, itself with what was known
+        before it."""
+        known = self._known.get(day.isoformat())
+        while known is not None:
+            rests = known.get("hand", {})
+            if rests.items() < hand.items():
+                without = {cid: v for cid, v in switched.items() if cid not in hand or cid in rests}
+                if self._holds_good(known["rule"], day, s, without):
+                    before = self._known_before(day, s, without, rests)
+                    return {**{key: value for key, value in known.items() if key != "before"}, **({"before": before} if before else {})}
+            known = known.get("before")
+        return None
+
+    def _holds_good(self, rule_id: str | None, day: date, s: Settings, hand: dict[str, bool]) -> bool:
+        """Whether an earlier answer (no rule: None) is still the last known one for the day with only these switches: a rule then
+        cannot be told (else the day is judged afresh), and nothing that is read says otherwise: the answer's rule does not fail
+        and none that holds stands above it; for no rule, none holds."""
         live = day == self.now().date()
         unread = live and not self.ha.connected.is_set()
-        matches, _, cannot, _ = self._judge_rules(day, s, live=live, unread=unread, hand={}, names=False)
-        if live and cannot:
-            cannot = cannot & self._judge_rules(day, s, live=False, unread=unread, hand={}, names=False)[2]
-        return self._held(s, matches, cannot)
+        matches, pending, cannot, _ = self._judge_rules(day, s, live=live, unread=unread, hand=hand, names=False)
+        if not self._held(s, matches, cannot):
+            return False
+        first = matches[0].rule_id if matches else None
+        if rule_id is None or rule_id not in {m.rule_id for m in [*matches, *pending]}:
+            return rule_id is None and first is None
+        return next(r.id for r in s.rules if r.id in (rule_id, first)) == rule_id
 
     @staticmethod
     def _read_known(raw: Any) -> dict[str, dict]:
@@ -2684,14 +2710,17 @@ class Engine:
         def are_switches(x: Any) -> bool:
             return isinstance(x, dict) and all(isinstance(cid, str) and isinstance(on, bool) for cid, on in x.items())
 
-        known: dict[str, dict] = {}
-        for iso, kept in raw.items() if isinstance(raw, dict) else ():
-            if not isinstance(kept, dict):
-                continue
-            rule, why, on, hand = kept.get("rule"), kept.get("why"), kept.get("on"), kept.get("hand", {})
-            if is_date(iso) and is_date(on) and isinstance(why, str) and (rule is None or isinstance(rule, str)) and are_switches(hand):
-                known[iso] = {"rule": rule, "why": why, "on": on, **({"hand": dict(hand)} if hand else {})}
-        return known
+        def reads(kept: Any) -> bool:
+            return (
+                isinstance(kept, dict)
+                and isinstance(kept.get("rule", 0), str | None)
+                and isinstance(kept.get("why"), str)
+                and is_date(kept.get("on"))
+                and are_switches(kept.get("hand", {}))
+                and ("before" not in kept or reads(kept["before"]))
+            )
+
+        return {iso: kept for iso, kept in raw.items() if is_date(iso) and reads(kept)} if isinstance(raw, dict) else {}
 
     def _save_known(self, day: date, s: Settings) -> None:
         """At the end of a tick: the last known answers without the dates gone by, written when that or the tick changed them.
