@@ -2,6 +2,7 @@ import { mdiAlertCircleOutline, mdiArrowDown, mdiArrowUp, mdiBookOpenPageVariant
 import { useEffect, useRef, useState } from "react";
 import { api, decodeId, describeRunWhen, describeVia, href, navigate, newCopyId, newId, slug } from "../api";
 import { withPlaces } from "../chapterUse";
+import { RuleChecks } from "../components/RuleChecks";
 import { RuleEditor, conditionsLine, emptyRule } from "../components/RuleEditor";
 import { Table } from "../components/Table";
 import { TemplateEditor } from "../components/TemplateEditor";
@@ -365,10 +366,11 @@ export function Templates({ path }: { path: string }) {
             { key: "when", head: "When", cell: (r) => (r.conditions.length ? conditionsLine(r.conditions, settings.named_conditions ?? [], " & ") : "every day") },
           ]}
         />
-        <Field label="Rules may take today until" help="After this time today's template is settled. Calendar and date rules are decided at the first check of the day; sensor rules can take over until this cut-off.">
+        <Field label="Rules may take today until" help="Until this time today follows the calendar and the rules. After it today is fixed, and only a person changes it, in the app. 00:00 leaves no time at all: no rule would take any day.">
           <CutoffInput stored={settings.rule_scan_until} onSave={saveCutoff} onFail={fail} />
         </Field>
       </Section>
+      <RuleChecks settings={settings} />
 
       {inspected ? (
         <TemplateInspect

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import type { AwayResult, AwayStatus, Boot, EngineStatus, LampDiff, LampGroup, LampLevel, LampLive, LampOverlap, LampScene, LogEntry, SetTemplateAnswer, SetTemplateBody, Storyline, TemplateOutlook, TemplateRun } from "./types";
+import type { AwayResult, AwayStatus, Boot, ComingMatches, EngineStatus, EventToTry, LampDiff, LampGroup, LampLevel, LampLive, LampOverlap, LampScene, LogEntry, SetTemplateAnswer, SetTemplateBody, Storyline, TemplateOutlook, TemplateRun, TriedEvent } from "./types";
 
 declare global {
   interface Window {
@@ -188,6 +188,12 @@ export const planApi = {
  * Answers that date's switches; a refusal (an unknown condition, a date more than a week past) throws with the server's words. */
 export const conditionsApi = {
   switch: (id: string, date: string, value: boolean | null) => api.put<{ date: string; by_hand: Record<string, boolean> }>(`api/conditions/${encodeURIComponent(id)}/by-hand`, { date, value }),
+};
+
+/** Two ways to check the saved rules against the calendar. Both only read: nothing is decided, saved or sent. */
+export const rulesApi = {
+  tryEvent: (event: EventToTry) => api.post<TriedEvent>("api/rules/try-event", event),
+  coming: () => api.get<ComingMatches>("api/rules/coming"),
 };
 
 let storylines: Storyline[] | null = null; // null until they are known
@@ -472,6 +478,9 @@ export function fmtDate(iso: string): string {
   const d = new Date(iso + (iso.length === 10 ? "T12:00:00" : ""));
   return d.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" });
 }
+
+/** A calendar's id as the pages write it, without "calendar.". */
+export const calendarName = (id: string): string => id.replace(/^calendar\./, "");
 
 export function minutesOfDay(iso: string): number {
   const w = wallClock(iso);

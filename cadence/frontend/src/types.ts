@@ -393,6 +393,59 @@ export interface RuleMatch {
   why: string;
 }
 
+/** A calendar event as typed under Templates → Rules, to try the saved rules on. */
+export interface EventToTry {
+  title: string;
+  location: string;
+  description: string;
+  calendar: string | null; // null: on every calendar set up
+  all_day: boolean;
+  date: string; // YYYY-MM-DD
+}
+
+/** What a calendar pick does to one of the site's named conditions. */
+export interface PickSwitch {
+  id: string;
+  name: string;
+  on: boolean;
+}
+
+/** What the saved rules make of an event, on a day with that event alone. A paused rule is judged as if it were on, and never wins. */
+export interface TriedEvent {
+  date: string;
+  pick: { word: string; switches: PickSwitch[] } | null; // null: the title is not a calendar pick. A pick is an event for the rules too
+  rules: { id: string; name: string; enabled: boolean; template: string | null; answer: DayCondition["answer"]; why: string }[]; // in the rules' order
+  winner: string | null; // the id of the rule that would take the day; null: none
+  runs: string | null; // the name of the template the day would run, by that rule or as the default; null: nothing runs
+}
+
+/** An event on the calendar on one of the coming days: one that lasts several days is there once for each. */
+interface OnCalendar {
+  date: string;
+  calendar: string;
+  title: string | null;
+  as_last_known?: boolean; // from what the calendar last said, not from a fresh read
+}
+
+export interface ComingEvent extends OnCalendar {
+  all_day: boolean;
+  takes: boolean; // the rule has this day. False says only that it does not: not that another rule does
+}
+
+export interface ComingPick extends OnCalendar {
+  word: string;
+  switches: (PickSwitch & { used: boolean })[]; // `used`: the condition goes by this pick on the day; none: no condition has the word
+}
+
+/** The events the rules matched and the calendar picks, from today to the last of the coming days. */
+export interface ComingMatches {
+  from: string;
+  to: string;
+  unread: string[]; // the calendars of which nothing is known for one of the days or more
+  rules: { id: string; name: string; enabled: boolean; events: ComingEvent[] }[]; // in the rules' order, a paused one's as if it were on
+  picks: ComingPick[];
+}
+
 export interface TimeWindow {
   start: string;
   end: string;
@@ -487,8 +540,8 @@ export interface NamedCondition {
   description: string;
   conditions: RuleCondition[]; // all must hold; none is itself a named one
   by_hand: boolean; // may have no conditions: it then holds only where it is switched on by hand
-  on_words?: string[]; // an event titled "Cadence: <word>" switches it on for its dates; not there: the server keeps its own
-  off_words?: string[]; // ... and off; one word cannot be in both
+  on_words: string[]; // an event titled "Cadence: <word>" (a calendar pick) switches it on for its dates
+  off_words: string[]; // ... and off; one word cannot be in both
 }
 
 export interface Settings {
@@ -605,6 +658,7 @@ export interface DayView {
   beneath?: Beneath | null; // the default the day's template (or the day itself, with its own chapters) picks
   conditions?: DayCondition[]; // each of the site's named conditions as judged for the day, in the site's order (0.26.0)
   open_until?: string | null; // "HH:MM": the "decide by" time while the day's decision may still change; else null (0.26.0)
+  calendar_says?: string; // today, once it is fixed: what the calendar and the rules would now give it instead; there only then (0.29.0)
 }
 
 /** One of the site's named conditions as judged for a day in the Planner: with the calendars as last read for that day,
@@ -614,7 +668,16 @@ export interface DayCondition {
   name: string;
   answer: "holds" | "does not hold" | "cannot tell";
   why: string;
-  by_hand: boolean | null; // switched on (true) or off (false) by hand for the date; null: from its own rules
+  by_hand: boolean | null; // switched on (true) or off (false) by hand for the date; null: not switched in the app
+  picks?: DayPick[]; // the calendar picks for the date, those that do not count too; there only when there are any (0.29.0)
+}
+
+/** A calendar pick for a named condition on a day: an event titled "Cadence: <word>" that switches it. */
+export interface DayPick {
+  on: boolean;
+  title: string;
+  calendar: string;
+  used: boolean; // the condition goes by it: it is not switched in the app for the date, and no other pick wins
 }
 
 /** The default beneath a day: the shared chapter that runs whenever the day's template runs and no chapter does. `id` is

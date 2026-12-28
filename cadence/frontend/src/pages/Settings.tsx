@@ -455,6 +455,7 @@ export function SettingsPage({ live, path }: { live: ReturnType<typeof useLive>;
                     </div>
                   ) : null}
                   <EntityPicker value={null} domain="calendar" placeholder="Add a calendar…" onChange={(v) => v && !s.calendars.includes(v) && setS({ ...s, calendars: [...s.calendars, v] })} />
+                  <p className="help">If a calendar cannot be reached, Cadence goes by what it last said for up to 48 hours. This is kept in memory only, so a restart forgets it.</p>
                 </div>
               </Field>
               <p className="help self-end">Add the Google Calendar integration in Home Assistant first; its calendar.* entities appear here. Events appear in the planner. To make a template follow them, add a rule under Templates → Rules with a calendar condition.</p>
@@ -586,8 +587,36 @@ function withConditionIds(draft: Settings, stored: Settings): Settings {
   };
 }
 
-/** The site's named conditions: each a name, a description, and either conditions that must all hold (any kind a rule
- * has, never another named condition) or "by hand only". Removing one that is still used is refused by the save. */
+/** Words, comma separated. The text stays as typed, so that a comma or a space can be; `onChange` gets the words in it. */
+function WordsInput({ words, placeholder, onChange }: { words: string[]; placeholder: string; onChange: (words: string[]) => void }) {
+  const [text, setText] = useState(words.join(", "));
+  const read = (t: string) => t.split(",").map((w) => w.trim()).filter(Boolean);
+  // Saved, discarded or loaded again, the words may be others than those in the text.
+  useEffect(() => setText((t) => (read(t).join() === words.join() ? t : words.join(", "))), [words]);
+  return (
+    <input
+      type="text"
+      className="input sm w-full"
+      value={text}
+      placeholder={placeholder}
+      onChange={(e) => {
+        setText(e.target.value);
+        onChange(read(e.target.value));
+      }}
+    />
+  );
+}
+
+/** What the calendar words do, with the condition's own first word; before there is one, with an example. */
+function wordsHelp(n: NamedCondition): string {
+  const on = n.on_words.length > 0 || !n.off_words.length;
+  const word = (on ? n.on_words[0] : n.off_words[0]) ?? "Occupied";
+  return `An event titled "Cadence: ${word}", on any calendar set up here, switches this condition ${on ? "on" : "off"} for the event's dates. A switch in the Planner wins over it.`;
+}
+
+/** The site's named conditions: each a name, a description, the calendar words that switch it, and either conditions that
+ * must all hold (any kind a rule has, never another named condition) or "by hand only". Removing one that is still used is
+ * refused by the save. */
 function NamedConditionsEditor({ list, calendars, saved, discards, onChange }: { list: NamedCondition[]; calendars: string[]; saved: Settings | null; discards: number; onChange: (l: NamedCondition[]) => void }) {
   const setN = (i: number, patch: Partial<NamedCondition>) => onChange(list.map((n, j) => (j === i ? { ...n, ...patch } : n)));
   // A condition's own conditions while "By hand only" is on, so that turning it off again brings them back; until the
@@ -616,12 +645,21 @@ function NamedConditionsEditor({ list, calendars, saved, discards, onChange }: {
             </Confirm>
           </div>
           {sameName(n) ? <p className="help warn-text">Another condition has this name. The pickers show conditions by name: give each its own.</p> : null}
+          <div className="fields">
+            <Field label="Calendar words that switch it on" className="min-w-48 flex-1">
+              <WordsInput words={n.on_words} placeholder="Occupied" onChange={(on_words) => setN(i, { on_words })} />
+            </Field>
+            <Field label="… that switch it off" className="min-w-48 flex-1">
+              <WordsInput words={n.off_words} placeholder="Vacant" onChange={(off_words) => setN(i, { off_words })} />
+            </Field>
+          </div>
+          <p className="help">{wordsHelp(n)}</p>
           <Toggle
             icon={mdiHandBackRightOutline}
             checked={n.by_hand && !n.conditions.length}
             onChange={(v) => byHand(i, n, v)}
             label="By hand only"
-            help={n.by_hand && !n.conditions.length ? "Holds only on the dates it is switched on in the Planner." : "Holds when every condition below holds. In the Planner it can also be switched on or off for a date."}
+            help={n.by_hand && !n.conditions.length ? `Holds only on the dates it is switched on in the Planner${n.on_words.length ? " or by the calendar" : ""}.` : "Holds when every condition below holds. In the Planner it can also be switched on or off for a date."}
           />
           {n.by_hand && !n.conditions.length ? null : (
             <>
@@ -640,7 +678,7 @@ function NamedConditionsEditor({ list, calendars, saved, discards, onChange }: {
           )}
         </div>
       ))}
-      <button type="button" className="add-tile" onClick={() => onChange([...list, { id: NEW_CONDITION + Date.now().toString(36), name: "", description: "", conditions: [emptyCondition()], by_hand: false }])}>
+      <button type="button" className="add-tile" onClick={() => onChange([...list, { id: NEW_CONDITION + Date.now().toString(36), name: "", description: "", conditions: [emptyCondition()], by_hand: false, on_words: [], off_words: [] }])}>
         <Icon path={mdiPlus} /> Condition
       </button>
     </div>

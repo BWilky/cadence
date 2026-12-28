@@ -1,6 +1,6 @@
 import { mdiAccountGroupOutline, mdiCalendar, mdiCalendarMonthOutline, mdiChevronLeft, mdiChevronRight, mdiClose, mdiLoading, mdiPlus } from "@mdi/js";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { addDays, api, conditionsApi, describeStart, fmtTime, hhmm, hhmmAt, minutesOfDay, navigate, planApi, todayISO, type useLive } from "../api";
+import { addDays, api, calendarName, conditionsApi, describeStart, fmtTime, hhmm, hhmmAt, minutesOfDay, navigate, planApi, todayISO, type useLive } from "../api";
 import { byName, fmtFade, freshId, useOf, withPlaces } from "../chapterUse";
 import { ContextMenu, type MenuItem, type MenuState } from "../components/ContextMenu";
 import { DayColumn, firstOwnChapter, firstOwnStart, nightExtra, nightStopsAt } from "../components/DayColumn";
@@ -405,8 +405,8 @@ export function Planner({ live }: { live: ReturnType<typeof useLive> }) {
                 {...(d && !d.detached && d.chapters.length ? doubleTapHandlers("tl:" + date, () => toggleReveal(date)) : {})}
               >
                 <span className="truncate">{d ? templateLine(d) : ""}</span>
-                {d && d.conflicts.length ? (
-                  <span style={{ color: "var(--warn)" }} title={"Also matched: " + d.conflicts.map((c) => c.rule_name).join(", ") + ". The first rule wins."}>
+                {d && warnings(d).length ? (
+                  <span style={{ color: "var(--warn)" }} title={warnings(d).join("\n")}>
                     ⚠
                   </span>
                 ) : null}
@@ -543,20 +543,50 @@ function kindDot(d: DayView): string | null {
   return d.template_kind === "rule" ? "rule" : d.template_kind === "custom" ? "chosen" : null;
 }
 
-/** The day's named conditions that are switched by hand, in words ("Group in switched on by hand"); empty when none is. */
-function switchedByHand(d: DayView): string[] {
-  return (d.conditions ?? []).filter((c) => c.by_hand != null).map((c) => `${c.name} switched ${c.by_hand ? "on" : "off"} by hand`);
+/** The day's named conditions that are switched, by hand or by a calendar pick, in words ("Group in switched on by hand",
+ * "Group in switched off by the calendar"); empty when none is. */
+function switchedConditions(d: DayView): string[] {
+  return (d.conditions ?? []).flatMap((c) => {
+    if (c.by_hand != null) return [`${c.name} switched ${c.by_hand ? "on" : "off"} by hand`];
+    const pick = c.picks?.find((p) => p.used);
+    return pick ? [`${c.name} switched ${pick.on ? "on" : "off"} by the calendar`] : [];
+  });
+}
+
+/** Where a condition's switch in the app and a calendar pick, or two calendar picks, say different things: which of them
+ * wins, in words; null where nothing disagrees. */
+function disagreement(c: DayCondition): string | null {
+  const picks = c.picks ?? [];
+  if (c.by_hand != null) {
+    const other = picks.find((p) => p.on !== c.by_hand);
+    return other ? `The calendar says otherwise: "${other.title}" (${calendarName(other.calendar)}). The switch here wins.` : null;
+  }
+  const on = picks.find((p) => p.on);
+  const off = picks.find((p) => !p.on);
+  return on && off ? `Two calendar entries disagree: "${on.title}" and "${off.title}". On wins.` : null;
+}
+
+/** What today's fixed decision leaves out (`calendar_says`), as a sentence; null when there is nothing to say. */
+function calendarSays(d: DayView): string | null {
+  const says = d.calendar_says;
+  return says ? `${says[0].toUpperCase()}${says.slice(1)}.` : null;
+}
+
+/** What the ⚠ in the week's head stands for, a line each; empty: no ⚠. */
+function warnings(d: DayView): string[] {
+  const says = calendarSays(d);
+  return [...(says ? [says] : []), ...(d.conflicts.length ? [`Also matched: ${d.conflicts.map((c) => c.rule_name).join(", ")}. The first rule wins.`] : [])];
 }
 
 function OccDots({ d }: { d: DayView }) {
   const dot = kindDot(d);
-  const hand = switchedByHand(d);
+  const switched = switchedConditions(d);
   return (
-    <span className="flex items-center gap-0.5" title={`${d.template_reason}${d.detached ? " · own chapters" : ""}${hand.length ? " · " + hand.join(", ") : ""}`}>
+    <span className="flex items-center gap-0.5" title={`${d.template_reason}${d.detached ? " · own chapters" : ""}${switched.length ? " · " + switched.join(", ") : ""}`}>
       {dot ? <span className={"occ-dot " + dot + (d.predicted ? " opacity-50" : "")} /> : null}
       {d.detached ? <span className="occ-dot own" /> : null}
       {d.conflicts.length ? <span className="occ-dot clash" /> : null}
-      {hand.length ? <span className="occ-dot hand" /> : null}
+      {switched.length ? <span className="occ-dot hand" /> : null}
     </span>
   );
 }
@@ -606,7 +636,7 @@ function MonthPopover(props: { month: string; today: string; cache: Record<strin
                 {occ ? <span className={"occ-dot " + occ} /> : null}
                 {d?.detached ? <span className="occ-dot own" /> : null}
                 {d?.conflicts.length ? <span className="occ-dot clash" /> : null}
-                {d && switchedByHand(d).length ? <span className="occ-dot hand" /> : null}
+                {d && switchedConditions(d).length ? <span className="occ-dot hand" /> : null}
               </span>
             </button>
           );
@@ -790,6 +820,9 @@ function DayPane(props: { view: DayView; templates: Template[]; defaultId: strin
   // again. Today's decision is made again on the engine's next tick, so today is fetched once more a moment later.
   const conds = view.conditions ?? [];
   const pending = pendingReasons(view.pending_rules);
+  const says = calendarSays(view);
+  // With the day's template chosen here, or its own chapters, no pick decides it: the day says which there are.
+  const pickedTitles = view.detached || view.template_kind === "custom" ? [...new Set(conds.flatMap((c) => c.picks ?? []).map((p) => `"${p.title}"`))] : [];
   const today = props.statusDate ?? todayISO();
   const pastDay = view.date < today;
   const switchCondition = async (c: DayCondition, value: boolean | null) => {
@@ -869,6 +902,8 @@ function DayPane(props: { view: DayView; templates: Template[]; defaultId: strin
               />
             ) : null}
             {view.away ? <p className="help">Away period: the Away template runs whenever the building is empty. Someone arriving gets this day's template.</p> : null}
+            {says ? <p className="help warn-text">{says} To change today, choose a template here.</p> : null}
+            {pickedTitles.length ? <p className="help">The calendar has {pickedTitles.join(" and ")} for this day; what is chosen here wins.</p> : null}
             {view.conflicts.length ? (
               <p className="help" style={{ color: "var(--warn)" }}>
                 Also matched: {view.conflicts.map((c) => c.rule_name).join(", ")}. The first rule in the list wins; reorder them under Templates → Rules.
@@ -908,6 +943,7 @@ function DayPane(props: { view: DayView; templates: Template[]; defaultId: strin
                     </Chip>
                     {c.why ? <span className="help">{c.why}</span> : null}
                   </div>
+                  {disagreement(c) ? <p className="help warn-text">{disagreement(c)}</p> : null}
                   {pastDay ? null : (
                     <Segmented
                       sm
