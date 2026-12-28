@@ -197,6 +197,20 @@ def _inline(chapters) -> list[dict]:
     return [ch.model_dump() for ch in chapters or [] if not ch.ref]
 
 
+def _keep_condition_words(sent: list[NamedCondition], stored: list[NamedCondition]) -> None:
+    """A page loaded before the words sends conditions without them: each list not sent stays as the stored condition with
+    its id has it. `[]` sent clears, and a condition new to the list keeps nothing."""
+    had = {n.id: n for n in stored}
+    for n in sent:
+        before = had.get(n.id)
+        if before is None:
+            continue
+        if "on_words" not in n.model_fields_set:
+            n.on_words = list(before.on_words)
+        if "off_words" not in n.model_fields_set:
+            n.off_words = list(before.off_words)
+
+
 def _check_named_list(sent: list[NamedCondition], stored: list[NamedCondition]) -> None:
     """The list of named conditions on a settings save. A condition sent exactly as stored is not looked at again, so that
     what an earlier release or a hand edit left still saves."""
@@ -219,6 +233,10 @@ def _check_named_list(sent: list[NamedCondition], stored: list[NamedCondition]) 
             raise HTTPException(400, f'"{n.name}" needs at least one condition, or to be set by hand only')
         if any(c.kind == "named" for c in n.conditions):
             raise HTTPException(400, f'"{n.name}" cannot use another named condition')
+        off = {w.casefold() for w in n.off_words}
+        for word in n.on_words:
+            if word.casefold() in off:
+                raise HTTPException(400, f'"{n.name}": "{word}" is in both lists')
 
 
 def _users_of_conditions(base, ids: set[str], own: str, own_rules: list[dict]) -> dict[str, dict[str, list[str]]]:
@@ -752,6 +770,7 @@ def build_router(host: Engine | Site) -> APIRouter:
         if "named_conditions" not in s.model_fields_set:
             s.named_conditions = list(stored.named_conditions)
         else:
+            _keep_condition_words(s.named_conditions, stored.named_conditions)
             _check_named_list(s.named_conditions, stored.named_conditions)
         if "resend_after_minutes" not in s.model_fields_set:  # a page from before it: the stored choice stands
             s.resend_after_minutes = stored.resend_after_minutes

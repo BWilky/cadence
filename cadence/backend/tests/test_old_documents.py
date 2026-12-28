@@ -138,3 +138,13 @@ async def test_starting_on_a_0_25_document_does_not_rewrite_it(engine, store, fa
 
     assert engine.settings().named_conditions == []
     assert (store.get(KIND_SETTINGS, "main"), store.get("template", "standard_day")) == before
+
+
+def test_a_named_condition_from_before_the_words_loads_with_none(store, engine):
+    settings = store.get(KIND_SETTINGS, "main")
+    old = {"id": "group_in", "name": "Group in", "description": "", "conditions": [{"kind": "calendar", "terms": ["group"]}], "by_hand": False}
+    settings["named_conditions"] = [old]  # as 0.28.0 wrote it
+    store.put(KIND_SETTINGS, "main", settings)
+    (loaded,) = engine.settings().named_conditions
+    assert (loaded.on_words, loaded.off_words) == ([], [])
+    assert store.get(KIND_SETTINGS, "main")["named_conditions"] == [old]

@@ -6,7 +6,19 @@ from datetime import date
 
 import pytest
 
-from cadence.engine.rules import describe_condition, eval_condition, match_rule, reads_sensor
+from cadence.engine.rules import (
+    ConditionPick,
+    Switch,
+    cannot_tell,
+    condition_picks,
+    describe_condition,
+    eval_condition,
+    match_rule,
+    pick_word,
+    picked,
+    reads_calendar,
+    reads_sensor,
+)
 from cadence.models import NamedCondition, RuleCondition, TemplateRule
 
 DAY = date(2026, 6, 14)  # a Sunday
@@ -287,6 +299,124 @@ def test_describe_named_kind_and_existing_kinds():
     assert describe_condition(_ref("hand")) == "a named condition"
     assert describe_condition(CAMP, NAMED) == describe_condition(CAMP) == "calendar summary contains camp"
     assert describe_condition(SUN, NAMED) == "Sun"
+
+
+# ------------------------------------------------------------------------- calendar picks
+
+IN = NamedCondition(id="g", name="Group in", by_hand=True, on_words=["Occupied"], off_words=["Vacant"])
+UNREAD_B = 'the calendar "b" could not be read'
+
+
+@pytest.mark.parametrize(
+    ("title", "word"),
+    [
+        ("Cadence: Vacant", "Vacant"),
+        ("  cadence :  occupied ", "occupied"),
+        ("CADENCE:Group  in", "Group in"),
+        ("Cadence:", None),
+        ("Cadence:   ", None),
+        ("Cadence Vacant", None),
+        ("Re: Cadence: Vacant", None),
+        ("", None),
+        (None, None),
+    ],
+)
+def test_what_a_title_says_as_a_pick(title, word):
+    assert pick_word(title) == word
+
+
+def test_a_condition_s_words_are_tidied():
+    n = NamedCondition(id="g", name="Group in", on_words=[" Occupied ", "", "occupied", "Group \t in", "  "], off_words=["GROUP IN", "group  in"])
+    assert (n.on_words, n.off_words) == (["Occupied", "Group in"], ["GROUP IN"])  # one word in both lists still loads
+    assert (IN.on_words, NamedCondition(id="g", name="G").on_words, NamedCondition(id="g", name="G").off_words) == (["Occupied"], [], [])
+
+
+def test_picks_switch_on_and_off_and_on_wins():
+    assert picked({"g": IN}, {"a": ["Cadence: vacant"], "b": []}) == {"g": Switch(False, "Cadence: vacant")}
+    both = {"a": ["Cadence: Vacant"], "b": ["Cadence: Occupied"]}
+    assert picked({"g": IN}, both) == {"g": Switch(True, "Cadence: Occupied")}
+    assert condition_picks(IN, both) == [ConditionPick(False, "Cadence: Vacant", "a"), ConditionPick(True, "Cadence: Occupied", "b")]
+    assert picked({"g": IN}, {"a": ["Vacant", "Cadence: Other"]}) == {}
+    assert picked({"g": IN}, {"a": [], "b": None}) == {"g": Switch(None, UNREAD_B)}
+    assert picked({"g": IN}, {"a": ["Cadence: Vacant"], "b": None}) == {"g": Switch(False, "Cadence: Vacant")}
+    assert picked({"g": IN.model_copy(update={"on_words": [], "off_words": []})}, {"a": None}) == {}
+
+
+def test_which_pick_is_named_and_which_conditions_it_switches():
+    # the first in the order of the calendars, then of the events
+    titles = {"b": ["cadence: OCCUPIED", "Cadence: Occupied"], "a": ["Cadence:  Occupied"]}
+    assert picked({"g": IN}, titles) == {"g": Switch(True, "cadence: OCCUPIED")}
+    # two calendars not read: no single name, in the words a calendar condition has
+    assert picked({"g": IN}, {"a": None, "b": None}) == {"g": Switch(None, "the calendar could not be read")}
+    assert condition_picks(IN, {"a": None, "b": []}) == []
+    # nothing set up, nothing to say
+    assert picked({"g": IN}, {}) == {}
+    # one event switches every condition that has its word, each its own way; one with no words is never switched
+    wedding = NamedCondition(id="w", name="Wedding", conditions=[SUN], on_words=["Vacant"])
+    named = {"g": IN, "w": wedding, "holds": NAMED["holds"]}
+    assert picked(named, {"a": ["Cadence: Vacant"]}) == {"g": Switch(False, "Cadence: Vacant"), "w": Switch(True, "Cadence: Vacant")}
+    # a list that has one word both ways (a hand-edited store): on wins
+    odd = NamedCondition(id="o", name="Odd", by_hand=True, on_words=["Vacant"], off_words=["vacant"])
+    assert picked({"o": odd}, {"a": ["Cadence: Vacant"]}) == {"o": Switch(True, "Cadence: Vacant")}
+
+
+def _switched(value, *conditions, events=(), by_hand=True, negate=False):
+    named = {"g": _nc("g", "Group in", conditions, by_hand=by_hand)}
+    return eval_condition(_ref("g", negate=negate), DAY, list(events), None, None, named, {"g": value})
+
+
+def test_a_picked_condition_says_the_calendar_s_event():
+    assert _switched(Switch(True, "Cadence: Occupied")) == (True, "switched on by the calendar: Cadence: Occupied")
+    assert _switched(Switch(False, "Cadence: Vacant")) == (False, "switched off by the calendar: Cadence: Vacant")
+    assert _switched(True) == (True, "switched on by hand")
+    assert _switched(False) == (False, "switched off by hand")
+    assert _switched(Switch(True)) == (True, "switched on by hand")  # a switch with no event is the app's
+    assert _switched(Switch(False)) == (False, "switched off by hand")
+    # a pick is the condition's whole answer, as a switch in the app is
+    assert _switched(Switch(False, "Cadence: Vacant"), CAMP, events=[_ev("Camp")], by_hand=False)[0] is False
+    assert _switched(Switch(False, "Cadence: Vacant"), negate=True) == (
+        True,
+        "Group in does not hold: switched off by the calendar: Cadence: Vacant",
+    )
+
+
+def test_a_pick_that_cannot_be_ruled_out():
+    unread = Switch(None, UNREAD_B)
+    assert _switched(unread) == (None, UNREAD_B)  # by hand only
+    assert _switched(unread, negate=True) == (None, UNREAD_B)
+    # its own conditions are judged: holds stays, does not hold cannot be told, cannot tell keeps its own reason
+    assert _switched(unread, CAMP, events=[_ev("Camp")], by_hand=False) == (True, "calendar: Camp")
+    assert _switched(unread, CAMP, by_hand=False) == (None, UNREAD_B)
+    door = RuleCondition(kind="entity", entity_id="input_boolean.door")  # judged ahead: no sensor to ask
+    assert _switched(unread, door, by_hand=False) == (None, "input_boolean.door is on")
+
+
+def test_a_rule_on_a_picked_condition():
+    rule = TemplateRule(id="r", name="r", conditions=[SUN, _ref("g")])
+    named = {"g": IN}
+
+    def judged(value):
+        by_hand = {"g": value}
+        return match_rule(rule, DAY, [], None, None, named, by_hand), cannot_tell(rule, DAY, [], None, None, named, by_hand)
+
+    assert judged(Switch(True, "Cadence: Occupied")) == ((True, "Sunday; switched on by the calendar: Cadence: Occupied"), False)
+    assert judged(Switch(False, "Cadence: Vacant")) == ((False, "switched off by the calendar: Cadence: Vacant"), False)
+    assert judged(Switch(None, UNREAD_B)) == ((None, f"Sunday; {UNREAD_B}"), True)
+
+
+def test_reads_calendar():
+    words = NamedCondition(id="words", name="Words", conditions=[SUN], off_words=["Vacant"])
+    named = {**NAMED, "g": IN, "words": words}
+    assert reads_calendar(CAMP) and reads_calendar(RuleCondition(kind="calendar", negate=True), named)
+    for plain in (SUN, RuleCondition(kind="date_range", start="06-01"), RuleCondition(kind="entity", entity_id="input_boolean.door")):
+        assert not reads_calendar(plain, named)
+    assert reads_calendar(_ref("tells"), named) and reads_calendar(_ref("both", negate=True), named)  # it holds a calendar condition
+    assert reads_calendar(_ref("g"), named) and reads_calendar(_ref("words"), named)  # it has words
+    assert not reads_calendar(_ref("holds"), named) and not reads_calendar(_ref("hand"), named) and not reads_calendar(_ref("nowhere"), named)
+    assert not reads_calendar(_ref("tells"), None) and not reads_calendar(_ref("tells"), {})
+    assert reads_calendar(TemplateRule(id="r", name="r", conditions=[SUN, _ref("g")]), named)
+    assert not reads_calendar(TemplateRule(id="r", name="r", conditions=[SUN, _ref("hand")]), named)
+    assert not reads_calendar(TemplateRule(id="r", name="r"), named)
 
 
 # ------------------------------------------------------------------------- nothing changes without the new arguments

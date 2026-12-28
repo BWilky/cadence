@@ -487,6 +487,8 @@ export interface NamedCondition {
   description: string;
   conditions: RuleCondition[]; // all must hold; none is itself a named one
   by_hand: boolean; // may have no conditions: it then holds only where it is switched on by hand
+  on_words?: string[]; // an event titled "Cadence: <word>" switches it on for its dates; not there: the server keeps its own
+  off_words?: string[]; // ... and off; one word cannot be in both
 }
 
 export interface Settings {

@@ -117,6 +117,68 @@ def test_a_rename_keeps_the_id_and_a_changed_id_is_a_removal(store, fake_ha, tmp
     assert r.status_code == 409 and _detail(r) == 'condition "Group arriving" is used by rule(s): Group day'
 
 
+# ----------------------------------------------------------------------------- the words a calendar event switches it by
+
+
+def _words(c) -> dict[str, tuple[list[str], list[str]]]:
+    return {n["id"]: (n["on_words"], n["off_words"]) for n in _stored_list(c)}
+
+
+def test_the_words_round_trip_trimmed(store, fake_ha, tmp_path):
+    _, c = _site_client(store, fake_ha, tmp_path)
+    r = _save(c, [{**GROUP, "on_words": [" Occupied ", "", "occupied"], "off_words": ["Nobody  in"]}, WEDDING])
+    assert r.status_code == 200
+    assert r.json()["named_conditions"][0]["on_words"] == ["Occupied"]
+    assert _words(c) == {"group_in": (["Occupied"], ["Nobody in"]), "wedding": ([], [])}
+    stored = store.get("settings", "main")["named_conditions"][0]
+    assert (stored["on_words"], stored["off_words"]) == (["Occupied"], ["Nobody in"])
+
+
+def test_a_word_in_both_lists_is_refused(store, fake_ha, tmp_path):
+    _, c = _site_client(store, fake_ha, tmp_path)
+    both = {**GROUP, "on_words": ["Camp", "Occupied"], "off_words": ["Vacant", " occupied"]}
+    r = _save(c, [both])
+    assert r.status_code == 400 and _detail(r) == '"Group in": "Occupied" is in both lists'
+    assert _stored_list(c) == []
+    # two conditions may share a word: one event then switches both
+    shared = [{**GROUP, "on_words": ["Occupied"]}, {**WEDDING, "off_words": ["Occupied"]}]
+    assert _save(c, shared).status_code == 200
+
+
+def test_a_stored_word_in_both_lists_still_loads_and_saves(store, fake_ha, tmp_path):
+    _, c = _site_client(store, fake_ha, tmp_path)
+    settings = store.get("settings", "main")
+    settings["named_conditions"] = [{**GROUP, "on_words": ["Occupied"], "off_words": ["occupied"]}]  # a hand edit
+    store.put("settings", "main", settings)
+    assert _words(c) == {"group_in": (["Occupied"], ["occupied"])}
+    assert _save(c).status_code == 200
+    # once the condition is changed it is looked at
+    r = _save(c, [{**_stored_list(c)[0], "name": "Group"}])
+    assert r.status_code == 400 and _detail(r) == '"Group": "Occupied" is in both lists'
+
+
+def test_a_page_from_before_the_words_keeps_them(store, fake_ha, tmp_path):
+    _, c = _site_client(store, fake_ha, tmp_path)
+    assert _save(c, [{**GROUP, "on_words": ["Occupied"], "off_words": ["Vacant"]}, WEDDING]).status_code == 200
+    kept = {"group_in": (["Occupied"], ["Vacant"]), "wedding": ([], [])}
+    # neither key, in another order and with another name: kept by id
+    r = _save(c, [WEDDING, {**GROUP, "name": "Group arriving"}])
+    assert r.status_code == 200 and r.json()["named_conditions"][1]["on_words"] == ["Occupied"]
+    assert _words(c) == kept and _stored_list(c)[1]["name"] == "Group arriving"
+    # a condition that is new keeps nothing
+    assert _save(c, [GROUP, WEDDING, {**WEDDING, "id": "other", "name": "Other"}]).status_code == 200
+    assert _words(c) == {**kept, "other": ([], [])}
+    # one list sent: the other is kept
+    assert _save(c, [{**GROUP, "on_words": ["Camp"]}, WEDDING]).status_code == 200
+    assert _words(c)["group_in"] == (["Camp"], ["Vacant"])
+    # what is kept is checked with what is sent
+    r = _save(c, [{**GROUP, "on_words": ["Vacant"]}, WEDDING])
+    assert r.status_code == 400 and _detail(r) == '"Group in": "Vacant" is in both lists'
+    # sent empty, they go
+    assert _save(c, [{**GROUP, "on_words": [], "off_words": []}, WEDDING]).status_code == 200
+    assert _words(c) == {"group_in": ([], []), "wedding": ([], [])}
+
+
 # ----------------------------------------------------------------------------- a reference must name a condition
 
 

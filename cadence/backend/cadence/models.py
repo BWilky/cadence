@@ -202,16 +202,32 @@ class RuleCondition(BaseModel):
         return self.kind in ("entity", "numeric")
 
 
+def _tidy_words(words: list[str]) -> list[str]:
+    """Each word trimmed, with its inner spaces joined to one; blanks and repeats (capitals aside) are dropped."""
+    tidy: dict[str, str] = {}
+    for w in words:
+        word = " ".join(w.split())
+        if word:
+            tidy.setdefault(word.casefold(), word)
+    return list(tidy.values())
+
+
 class NamedCondition(BaseModel):
     """A condition the site defines once and uses by name in rules, looks and music choices ("Group in", "Wedding").
     Its `conditions` must all hold, and none of them is itself a named one. With `by_hand` it may have none: it then holds
-    only where it is switched on by hand. The `id` is made once and never changed by a save; the `name` is free."""
+    only where it is switched on by hand. The `id` is made once and never changed by a save; the `name` is free.
+    A calendar event titled `Cadence: <word>` switches the condition for the event's dates: on by one of `on_words`, off by
+    one of `off_words` (a calendar pick, `rules.picked`). A stored word in both lists still loads: the save refuses it."""
 
     id: str
     name: str
     description: str = ""
     conditions: list[RuleCondition] = Field(default_factory=list)
     by_hand: bool = False
+    on_words: list[str] = Field(default_factory=list)
+    off_words: list[str] = Field(default_factory=list)
+
+    _v_words = field_validator("on_words", "off_words")(classmethod(lambda cls, v: _tidy_words(v)))
 
 
 # ----------------------------------------------------------------------------- chapter music
