@@ -606,6 +606,15 @@ class RulePreviewBody(BaseModel):
     end: str
 
 
+class TryEventBody(BaseModel):
+    title: str
+    location: str = ""
+    description: str = ""
+    calendar: str | None = None  # none: on every calendar set up
+    all_day: bool = True
+    date: str | None = None  # YYYY-MM-DD; none means today
+
+
 class TemplatePreviewBody(BaseModel):
     template: Template
     day: str | None = None  # YYYY-MM-DD; none means today
@@ -1002,6 +1011,21 @@ def build_router(host: Engine | Site) -> APIRouter:
             raise HTTPException(400, "range too large (max 366 days)")
         # `live`: the rule reads a sensor, directly or through a named condition, so its days are told on the day itself.
         return {"matches": await engine.preview_rule(body.rule, s, e), "live": engine.rule_reads_sensor(body.rule)}
+
+    @r.post("/rules/try-event")
+    async def try_event(body: TryEventBody, engine: Engine = Depends(pick)) -> dict:
+        """What the rules as saved make of an event, on a day with that event alone (`Engine.try_event`). Writes nothing."""
+        if body.calendar is not None and body.calendar not in engine.settings().calendars:
+            raise HTTPException(400, f"unknown calendar: {body.calendar}")
+        d = _day(body.date) if body.date is not None else engine.now().date()
+        return engine.try_event(
+            body.title, d, location=body.location, description=body.description, calendar=body.calendar, all_day=body.all_day
+        )
+
+    @r.get("/rules/coming")
+    async def coming_matches(engine: Engine = Depends(pick)) -> dict:
+        """The coming events each rule matched, and the calendar picks (`Engine.coming_matches`). Asks the calendars nothing."""
+        return engine.coming_matches()
 
     # ---------------------------------------------------------------- day plans
     @r.get("/plans/{day}")

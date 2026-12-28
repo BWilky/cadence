@@ -8,7 +8,7 @@ apply right now?" in the engine tick.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from datetime import date, datetime, time, timedelta, tzinfo
 from typing import NamedTuple
 
@@ -128,30 +128,44 @@ def _not_read(calendars: list[str]) -> str:
     return f'the calendar "{calendars[0]}" could not be read' if len(calendars) == 1 else "the calendar could not be read"
 
 
-def _calendar(cond: RuleCondition, events: Events) -> tuple[bool | None, str]:
-    """True with the matching event, False with no match, None when the calendars it looks at were not all read."""
+def matching_events(cond: RuleCondition, events: Events) -> Iterator[tuple[dict, str]]:
+    """Each of the day's events the calendar condition matches, with the reason, in the order looked at: the list's, or, per
+    calendar, the condition's order of calendars (the read's, when it names none). A calendar not read has none to match."""
     if isinstance(events, Mapping):
-        looked_at = list(cond.calendars) if cond.calendars else list(events)
-        unread: list[str] = []
-        for cal in looked_at:
-            evs = events.get(cal)
-            if evs is None:
-                unread.append(cal)
-                continue
-            for ev in evs:
-                why = _event_matches(cond, ev)
-                if why is not None:
-                    return True, why
-        if unread:
-            return None, _not_read(unread)
-        return False, "no matching event"
-    for ev in events or []:
-        if cond.calendars and ev.get("calendar") not in cond.calendars:
-            continue
+        looked_at = [ev for cal in cond.calendars or events for ev in events.get(cal) or []]
+    else:
+        looked_at = [ev for ev in events or [] if not cond.calendars or ev.get("calendar") in cond.calendars]
+    for ev in looked_at:
         why = _event_matches(cond, ev)
         if why is not None:
-            return True, why
-    return False, "no matching event"
+            yield ev, why
+
+
+def _calendar(cond: RuleCondition, events: Events) -> tuple[bool | None, str]:
+    """True with the first matching event, False with no match, None when the calendars it looks at were not all read."""
+    first = next(matching_events(cond, events), None)
+    if first is not None:
+        return True, first[1]
+    unread = [cal for cal in cond.calendars or events if events.get(cal) is None] if isinstance(events, Mapping) else []
+    return (None, _not_read(unread)) if unread else (False, "no matching event")
+
+
+def rule_events(rule: TemplateRule, events: Events, named: Mapping[str, NamedCondition]) -> list[dict]:
+    """The day's events matched by the rule's calendar conditions, its own and those of the named conditions it uses, each
+    event once. What must not be on the calendar ("no matching event") is no match, nor is what a condition the rule must not
+    have is made of. Whether the rule holds is `match_rule`'s to say."""
+    asked_for: list[RuleCondition] = []
+    for cond in rule.conditions:
+        if not cond.negate:
+            used = named.get(cond.condition_id or "") if cond.kind == "named" else None
+            asked_for += [cond] if used is None else used.conditions
+    found: list[dict] = []
+    for cond in asked_for:
+        if cond.kind == "calendar" and not cond.negate:
+            for ev, _ in matching_events(cond, events):
+                if not any(ev is seen for seen in found):  # (two events alike are two events)
+                    found.append(ev)
+    return found
 
 
 def describe_condition(c: RuleCondition, named: Mapping[str, NamedCondition] | None = None) -> str:
@@ -185,6 +199,11 @@ def pick_word(title: str | None) -> str | None:
     """The word of an event titled `Cadence: <word>`, its inner spaces joined to one; None for any other title."""
     found = PICK_TITLE.match(title or "")
     return " ".join(found[1].split()) or None if found else None
+
+
+def spelt(word: str, conditions: Iterable[NamedCondition]) -> str:
+    """A pick's word as the first of the conditions that has it spells it (capitals do not count), or as it is when none has."""
+    return next((w for c in conditions for w in (*c.on_words, *c.off_words) if w.casefold() == word.casefold()), word)
 
 
 def condition_picks(cond: NamedCondition, titles: Mapping[str, list[str] | None]) -> list[ConditionPick]:

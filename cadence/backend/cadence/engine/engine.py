@@ -93,9 +93,12 @@ from .rules import (
     eval_condition,
     event_days,
     match_rule,
+    pick_word,
     picked,
     reads_calendar,
     reads_sensor,
+    rule_events,
+    spelt,
     waits_on_calendar,
     winning_pick,
 )
@@ -2345,7 +2348,7 @@ class Engine:
     @staticmethod
     def _pick_titles(read: Calendars, s: Settings) -> dict[str, list[str] | None]:
         """The titles of a day's events by calendar set up, for the calendar picks among them; None for one that was not read.
-        For `_switches`, and for showing the picks (`day_views`): nothing else judges by them."""
+        For `_switches`, and for showing the picks (`day_views`, `try_event`, `coming_matches`): nothing else judges by them."""
         said = {cal: (read or {}).get(cal) for cal in s.calendars}
         return {cal: None if evs is None else [ev["summary"] for ev in evs] for cal, evs in said.items()}
 
@@ -2465,7 +2468,8 @@ class Engine:
         calendars not read last said decides nothing here; it is looked at (`read.last`) only for the picks that would change a
         condition's answer, which then cannot be told (`_switches`). When not live, no sensor is read, and only a calendar not
         read holds the day (`waits`). `names`: false leaves the matches without their template's name, and the templates unread.
-        For `_judge_day`; by itself only where what was last said must not count."""
+        For `_judge_day`; by itself only where what was last said must not count, or to check the rules on a read given as the
+        day's (`try_event`, `coming_matches`)."""
         read = read or self._day_read(day, s)
         named = self._named_conditions(s)
         switches = self._switches(day, s, named, read, hand)
@@ -3077,6 +3081,98 @@ class Engine:
             if ok is not False:
                 out.append({"date": d.isoformat(), "why": why, "day_of": ok is None})
             d = add_days(d, 1)
+        return out
+
+    @staticmethod
+    def _none_paused(s: Settings) -> Settings:
+        """The settings with every rule on: what the two checking tools judge, so that a paused rule can be checked first."""
+        return s.model_copy(update={"rules": [r.model_copy(update={"enabled": True}) for r in s.rules]})
+
+    def try_event(
+        self, title: str, day: date, *, location: str = "", description: str = "", calendar: str | None = None, all_day: bool = True
+    ) -> dict:
+        """What the rules as saved make of an event: each judged on a `day` with that event alone, on `calendar` or on every one
+        set up, with no switch in the app and no sensor read. A paused rule is judged as if it were on, and never wins. `pick`:
+        what the title switches as a calendar pick (None when it is none); it is an event for the rules all the same. Nothing is
+        decided, stored or sent."""
+        s = self.settings()
+        named, names = self._named_conditions(s), {tid: t.name for tid, t in self.templates().items()}
+        event = {"summary": title, "all_day": all_day, "location": location, "description": description}
+        said = {cal: [{**event, "calendar": cal}] if calendar in (None, cal) else [] for cal in s.calendars}
+        asked = self._calendar_asked
+        judged = self._judge_rules(day, self._none_paused(s), live=False, hand={}, names=False, read=DayRead(said, said))
+        self._calendar_asked = asked
+        answers = {**{m.rule_id: True for m in judged.matches}, **{m.rule_id: None for m in judged.pending}}
+        rules = []
+        for r in s.rules:
+            ok = answers.get(r.id, False)
+            why = ON_THE_DAY if ok is None and reads_sensor(r, named) else judged.whys[r.id]
+            rules.append({"id": r.id, "name": r.name, "enabled": r.enabled, "template": names.get(r.template_id), "answer": ANSWERS[ok], "why": why})
+        winner = next((r for r in s.rules if r.enabled and answers.get(r.id)), None)
+        word, switched = pick_word(title), picked(named, self._pick_titles(said, s))
+        switches = [{"id": n.id, "name": n.name, "on": switched[n.id].on} for n in s.named_conditions if n.id in switched]
+        return {
+            "date": day.isoformat(),
+            "pick": {"word": spelt(word, s.named_conditions), "switches": switches} if word is not None else None,
+            "rules": rules,
+            "winner": winner.id if winner else None,
+            "runs": names.get(winner.template_id if winner else s.default_template_id),
+        }
+
+    def coming_matches(self) -> dict:
+        """What each rule made of the calendars, from today to the last of the coming days: the events its conditions matched
+        (`rules.rule_events`) on the days it does not fail, and whether it has the day (`takes`: `_decide`); and every calendar
+        pick with what it switched. A paused rule is judged as if it were on. The days are those of `_day_read`, a calendar that
+        cannot be read as it last said (`as_last_known` on what comes from there); `unread`: the calendars of which nothing is
+        known for one of the days. No sensor is read, no calendar asked for, now or by the next tick, and nothing is stored."""
+        s = self.settings()
+        named, tried = self._named_conditions(s), self._none_paused(s)
+        today = self.now().date()
+        days = [add_days(today, n) for n in range(DAYS_AHEAD + 1)]
+        events: dict[str, list[dict]] = {r.id: [] for r in s.rules}
+        picks: list[dict] = []
+        unread: set[str] = set()
+        asked = self._calendar_asked
+        for d in days:
+            iso, read = d.isoformat(), self._day_read(d, s)
+            unread |= self._unread(read.known or {}, s)
+            kept = {cal: {"as_last_known": True} for cal in self._unread(read.now or {}, s)}
+            known = DayRead(read.known, read.known)
+            judged = self._judge_rules(d, tried, live=False, names=False, read=known)
+            stands = {m.rule_id for m in (*judged.matches, *judged.pending)}
+            has_day = self._decide(d, s, self.plan(d), details=False).get("rule_id")
+            on_day = self._events(known, s, [])
+            for r in s.rules:
+                for ev in rule_events(r, on_day, named) if r.id in stands else []:
+                    entry = {"date": iso, "calendar": ev["calendar"], "title": ev["summary"], "all_day": ev["all_day"], "takes": r.id == has_day}
+                    events[r.id].append({**entry, **kept.get(ev["calendar"], {})})
+            picks += [{"date": iso, **p, **kept.get(p["calendar"], {})} for p in self._picks_on(d, self._pick_titles(read.known, s), s)]
+        self._calendar_asked = asked
+        return {
+            "from": days[0].isoformat(),
+            "to": days[-1].isoformat(),
+            "unread": [cal for cal in s.calendars if cal in unread],
+            "rules": [{"id": r.id, "name": r.name, "enabled": r.enabled, "events": events[r.id]} for r in s.rules],
+            "picks": picks,
+        }
+
+    def _picks_on(self, day: date, titles: Mapping[str, list[str] | None], s: Settings) -> list[dict]:
+        """Every calendar pick among a day's titles (`_pick_titles`), one twice on a calendar said once, with each condition it
+        switches and whether that goes by it (`_day_picks`). One whose word no condition has switches nothing, and is there."""
+        hand = self._switched_by_hand(day, self._named_conditions(s))
+        of = [(n, self._day_picks(n, titles, hand.get(n.id))) for n in s.named_conditions]
+        out: list[dict] = []
+        for calendar, listed in titles.items():
+            for title in dict.fromkeys(listed or []):
+                word = pick_word(title)
+                if word is None:
+                    continue
+                switches = []
+                for n, picks in of:
+                    pick = next((p for p in picks if (p.calendar, p.title) == (calendar, title)), None)  # (of two alike, the first is gone by)
+                    if pick is not None:
+                        switches.append({"id": n.id, "name": n.name, "on": pick.on, "used": pick.used})
+                out.append({"calendar": calendar, "title": title, "word": spelt(word, s.named_conditions), "switches": switches})
         return out
 
     def _lux(self, s: Settings) -> tuple[float | None, float | None]:
