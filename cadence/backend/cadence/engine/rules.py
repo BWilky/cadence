@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Mapping
-from datetime import date
+from datetime import date, datetime, time, timedelta, tzinfo
 from typing import NamedTuple
 
 from ..models import NamedCondition, RuleCondition, TemplateRule
@@ -71,6 +71,30 @@ def in_window(day: date, start: str | None, end: str | None) -> bool:
         elif md > (e[1], e[2]):
             return False
     return True
+
+
+def event_days(start: str, end: str, tz: tzinfo) -> tuple[date, date] | None:
+    """The first and last local date an event covers, from its start and end as Home Assistant writes them; None when one
+    does not read. All day (a date alone): the end is exclusive. Timed: both in `tz` (one with no offset is local already),
+    and an end at midnight does not count the date that begins there."""
+    try:
+        if len(start) == 10:
+            first = date.fromisoformat(start)
+            last = date.fromisoformat(end[:10]) if end else first
+            before = last > first
+        else:
+            begins = _local(start, tz)
+            ends = _local(end, tz) if end else begins
+            first, last = begins.date(), ends.date()
+            before = ends > begins and ends.time() == time(0)
+        return first, last - timedelta(days=1) if before else last
+    except (ValueError, OverflowError):  # (overflow: a date the zone takes past the first or last year there is)
+        return None
+
+
+def _local(when: str, tz: tzinfo) -> datetime:
+    at = datetime.fromisoformat(when)
+    return at.replace(tzinfo=tz) if at.tzinfo is None else at.astimezone(tz)
 
 
 def _text_matches(cond: RuleCondition, text: str) -> bool:
@@ -175,6 +199,11 @@ def condition_picks(cond: NamedCondition, titles: Mapping[str, list[str] | None]
     return picks
 
 
+def winning_pick(picks: list[ConditionPick]) -> ConditionPick | None:
+    """The one a condition goes by, of its picks on one day: the first that switches it on, else the first. None of none."""
+    return next((p for p in picks if p.on), picks[0] if picks else None)
+
+
 def picked(named: Mapping[str, NamedCondition], titles: Mapping[str, list[str] | None]) -> dict[str, Switch]:
     """What the calendar picks make of each condition that has words, by its id: of two picks on one day "on" wins, and with
     none seen a calendar that was not read could still hold one, so it cannot be told. A condition no pick switches is absent."""
@@ -183,10 +212,9 @@ def picked(named: Mapping[str, NamedCondition], titles: Mapping[str, list[str] |
     for cid, cond in named.items():
         if not (cond.on_words or cond.off_words):
             continue
-        picks = condition_picks(cond, titles)
-        if picks:
-            first = next((p for p in picks if p.on), picks[0])
-            switches[cid] = Switch(first.on, first.title)
+        pick = winning_pick(condition_picks(cond, titles))
+        if pick is not None:
+            switches[cid] = Switch(pick.on, pick.title)
         elif unread:
             switches[cid] = Switch(None, _not_read(unread))
     return switches

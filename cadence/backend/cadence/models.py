@@ -904,6 +904,15 @@ class CarryOver(BaseModel):
         return out
 
 
+class DayPick(BaseModel):
+    """A calendar pick for a named condition on a day: an event whose title switches it (`Cadence: <word>`)."""
+
+    on: bool
+    title: str
+    calendar: str
+    used: bool  # the condition goes by it: it is not switched in the app for the date, and no other pick wins
+
+
 class DayCondition(BaseModel):
     """One of the site's named conditions as judged for a day in the Planner (`DayView.conditions`), with what is known
     now: the calendars as last read for that day, the switches for the date, and the sensors only for today."""
@@ -912,7 +921,15 @@ class DayCondition(BaseModel):
     name: str
     answer: Literal["holds", "does not hold", "cannot tell"]
     why: str = ""  # the judging's own reason ("calendar: Group visit", "switched on by hand", a calendar that could not be read)
-    by_hand: bool | None = None  # switched on (True) or off (False) by hand for the date; None: from its own rules
+    by_hand: bool | None = None  # switched on (True) or off (False) by hand, in the app, for the date; None: not switched there
+    picks: list[DayPick] = Field(default_factory=list)  # the calendar picks for the date, overruled ones too; dumped only when there are any
+
+    @model_serializer(mode="wrap")
+    def _without_an_empty_picks(self, handler):
+        out = handler(self)
+        if not out.get("picks"):
+            out.pop("picks", None)
+        return out
 
 
 class DayView(BaseModel):

@@ -12,7 +12,7 @@ import math
 import time
 import uuid
 from collections import deque
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from functools import partial
@@ -37,6 +37,7 @@ from ..models import (
     ChapterDef,
     ChapterStart,
     DayCondition,
+    DayPick,
     DayPlan,
     DayView,
     EngineStatus,
@@ -84,7 +85,19 @@ from .lamp_runner import LampRunner, _night_of
 from .lamps import LampCaps, LampTarget, caps_for, diff, grab, read_level, resolve
 from .presence import timeout_minutes
 from .publish import COMMAND_EVENT, Publisher, build_days, build_entities
-from .rules import Events, cannot_tell, eval_condition, match_rule, reads_sensor
+from .rules import (
+    Events,
+    Switch,
+    cannot_tell,
+    condition_picks,
+    eval_condition,
+    event_days,
+    match_rule,
+    pick_word,
+    picked,
+    reads_sensor,
+    winning_pick,
+)
 from .schedule import (
     add_days,
     apply_overrides,
@@ -527,6 +540,9 @@ class Engine:
         self.last_status: EngineStatus | None = None
         # The calendars as last read, by day (YYYY-MM-DD): (when, {calendar: its events that day, or None when it was not read}).
         self.calendar_cache: dict[str, tuple[float, dict[str, list[dict] | None]]] = {}
+        # The titles of the calendar picks (`Cadence: <word>`), by day and calendar, from the last read that calendar answered,
+        # however old ([]: read, with none; no key: never read). In memory only, and taken through `_switches`.
+        self._picks_read: dict[str, dict[str, list[str]]] = {}
         self._calendar_asked = False  # a condition that reads a calendar was judged on a day that calendar was not read for
         self._calendar_tried_at: datetime | None = None  # when the tick last asked for the calendars (`self.now()`)
         self._calendar_outage = False  # a failed call was said once (a storyline with a calendar condition): say when it is back
@@ -1441,7 +1457,7 @@ class Engine:
         if not ch or not ch.music or not ch.music.choices:
             return None
         named = self._named_conditions(s)
-        hand = self._switched_by_hand(day, named)
+        switches = self._switches(day, s, named)
         conds = self._with_named((c for choice in ch.music.choices for c in choice.when), named)
         if any(c.kind == "calendar" for c in conds):
             self._music_reads_calendar = True
@@ -1449,7 +1465,7 @@ class Engine:
         sensor = (lambda ref: self._sensor_state(ref, s)) if live else None
         numeric = self.ha.numeric if live else None
         for choice in ch.music.choices:
-            if all(eval_condition(c, day, events, sensor, numeric, named, hand)[0] is True for c in choice.when):
+            if all(eval_condition(c, day, events, sensor, numeric, named, switches)[0] is True for c in choice.when):
                 return choice
         return None
 
@@ -2266,29 +2282,51 @@ class Engine:
         return {n.id: n for n in s.named_conditions}
 
     def _switched_by_hand(self, day: date, named: dict[str, NamedCondition]) -> dict[str, bool]:
-        """The site's named conditions switched on or off by hand for `day`, by id: what every judging call takes. One that
-        no longer exists (not in `named`) is left out. A site with no named condition never reads the switches."""
+        """The site's named conditions switched on or off by hand, in the app, for `day`, by id: a person's switches alone. What
+        judges a condition takes `_switches`. One that no longer exists (not in `named`) is left out. A site with no named
+        condition never reads the switches."""
         if not named:
             return {}
         return {cid: v for cid, v in self.switches.on(day.isoformat()).items() if cid in named}
 
+    def _pick_titles(self, day: date, s: Settings) -> dict[str, list[str] | None]:
+        """The titles of the day's calendar picks by calendar set up, as each was last read; None for one never read for the
+        day. For `_switches`, and for showing the picks (`day_views`): nothing else judges by them."""
+        read = self._picks_read.get(day.isoformat(), {})
+        return {cal: read.get(cal) for cal in s.calendars}
+
+    def _switches(
+        self, day: date, s: Settings, named: dict[str, NamedCondition], app: Mapping[str, bool] | None = None
+    ) -> dict[str, bool | Switch]:
+        """What switches the site's named conditions for `day`, by id: what every call that judges one takes. The calendar
+        picks, as each calendar was last read however long ago, and over them the app's switches (a plain bool): `app`, or the
+        day's own. A pick is part of what the calendar says, as an event is, never a person's switch: `_switch_step` and what
+        it keeps as seen read `_switched_by_hand`."""
+        if app is None:
+            app = self._switched_by_hand(day, named)
+        return {**picked(named, self._pick_titles(day, s)), **{cid: on for cid, on in app.items() if cid in named}}
+
     @staticmethod
     def _with_named(conds: Iterable[RuleCondition], named: dict[str, NamedCondition]) -> list[RuleCondition]:
-        """`conds` and, after each named condition, the conditions it is made of: what reads a calendar, for asking."""
+        """`conds` and, after each named condition, the conditions it is made of: what reads a calendar, for asking. One with
+        words reads every calendar set up, as a plain calendar condition does: a pick could be on any."""
         out: list[RuleCondition] = []
         for c in conds:
             out.append(c)
-            if c.kind == "named" and c.condition_id in named:
-                out.extend(named[c.condition_id].conditions)
+            found = named.get(c.condition_id or "") if c.kind == "named" else None
+            if found is not None:
+                out.extend(found.conditions)
+                if found.on_words or found.off_words:
+                    out.append(RuleCondition(kind="calendar"))
         return out
 
     def _judge_named(self, day: date, s: Settings, *, live: bool) -> list[tuple[NamedCondition, bool | None, str, bool | None]]:
         """Each of the site's named conditions judged for `day` with what is known now, in the site's order: (condition,
         answer, why, switched by hand for the date or None). The calendars as this storyline last read them for the day
-        (no call, and no wish left to ask again: what is reported asks for nothing), the switches for the date, and the
-        sensors only when `live` (today). Not live, one that reads a sensor cannot be told: the why says it is told on the
-        day, or names a calendar it reads that could not be read, which is what can be put right. A site with no named
-        condition reads nothing."""
+        (no call, and no wish left to ask again: what is reported asks for nothing), the switches and the calendar picks for
+        the date, and the sensors only when `live` (today). Not live, one that reads a sensor cannot be told: the why says it
+        is told on the day, or names a calendar it reads (for a pick too) that could not be read, which is what can be put
+        right. A site with no named condition reads nothing."""
         named = self._named_conditions(s)
         if not named:
             return []
@@ -2299,15 +2337,17 @@ class Engine:
             events = self._calendar_answers(day, s, [c for n in s.named_conditions for c in n.conditions])
             self._calendar_asked = asked
         hand = self._switched_by_hand(day, named)
+        switches = self._switches(day, s, named, hand)
         sensor = (lambda ref: self._sensor_state(ref, s)) if live else None
         numeric = self.ha.numeric if live else None
         out: list[tuple[NamedCondition, bool | None, str, bool | None]] = []
         for n in s.named_conditions:
             ref = RuleCondition(kind="named", condition_id=n.id)
-            ok, why = eval_condition(ref, day, events, sensor, numeric, named, hand)
+            ok, why = eval_condition(ref, day, events, sensor, numeric, named, switches)
             if ok is None and not live and n.id not in hand:
                 calendars = (eval_condition(c, day, events, None, None) for c in n.conditions if c.kind == "calendar")
-                unread = next((w for o, w in calendars if o is None), None)
+                switch = switches.get(n.id)  # a `Switch` here says why no pick can be ruled out: a calendar never read
+                unread = next((w for o, w in calendars if o is None), switch.by if isinstance(switch, Switch) else None)
                 if unread is not None:
                     why = unread
                 elif reads_sensor(ref, named) and not any(c.kind == "named" for c in n.conditions):
@@ -2347,9 +2387,9 @@ class Engine:
         named condition that cannot be told: not a plain sensor with no answer, which is "pending" as it always was); and
         each rule's reason, the ones that do not hold included. `unread`: the calendars set up are taken as not read (Home
         Assistant is not connected: what is cached may no longer be what they say). `hand`: the switches by hand to judge
-        with instead of the day's own (a switch judged by its own effect)."""
+        with instead of the day's own (a switch judged by its own effect); the calendar picks are the same either way."""
         named = self._named_conditions(s)
-        hand = self._switched_by_hand(day, named) if hand is None else {cid: v for cid, v in hand.items() if cid in named}
+        switches = self._switches(day, s, named, hand)
         if unread and s.calendars:
             events: Events = None
         else:
@@ -2362,14 +2402,14 @@ class Engine:
         cannot: set[str] = set()
         whys: dict[str, str] = {}
         for rule in s.rules:
-            ok, why = match_rule(rule, day, events, sensor, numeric, named=named, by_hand=hand)
+            ok, why = match_rule(rule, day, events, sensor, numeric, named=named, by_hand=switches)
             whys[rule.id] = why
             if ok is False:
                 continue
             t = templates.get(rule.template_id) if rule.template_id else None
             m = RuleMatch(rule_id=rule.id, rule_name=rule.name, template_id=rule.template_id, template_name=t.name if t else None, why=why)
             (matches if ok else pending).append(m)
-            if ok is None and live and cannot_tell(rule, day, events, sensor, numeric, named, hand):
+            if ok is None and live and cannot_tell(rule, day, events, sensor, numeric, named, switches):
                 cannot.add(rule.id)
         return matches, pending, cannot, whys
 
@@ -2766,8 +2806,8 @@ class Engine:
     async def preview_rule(self, rule: TemplateRule, start: date, end: date) -> list[dict]:
         """Days in [start, end] the rule would take on its calendar and date conditions alone (live sensor
         conditions are reported as 'day-of', those read through a named condition too, and so is a day whose calendar
-        could not be read; a named condition switched by hand for the date is judged). Other rules are ignored: this
-        previews the rule by itself."""
+        could not be read; a named condition switched for the date, by hand or by a calendar pick, is judged). Other rules
+        are ignored: this previews the rule by itself."""
         s = self.settings()
         named = self._named_conditions(s)
         conds = self._with_named(rule.conditions, named)
@@ -2776,7 +2816,7 @@ class Engine:
         d = start
         while d <= end:
             events = self._answers(per_day[d.isoformat()], s, conds)
-            ok, why = match_rule(rule, d, events, named=named, by_hand=self._switched_by_hand(d, named))
+            ok, why = match_rule(rule, d, events, named=named, by_hand=self._switches(d, s, named))
             if ok is not False:
                 out.append({"date": d.isoformat(), "why": why, "day_of": ok is None})
             d = add_days(d, 1)
@@ -2969,8 +3009,9 @@ class Engine:
     async def fetch_events(self, start: date, end: date) -> dict[str, dict[str, list[dict] | None]]:
         """Pull events for [start, end] from every configured HA calendar: for each day, each calendar's events, or None
         for one that was not read (Home Assistant not connected, the call failed, the calendar left out of the answer, or
-        its state unavailable or unknown). Each day is cached as read; nothing is cached while Home Assistant is not
-        connected, nor when the call fails."""
+        its state unavailable or unknown). An event is on every local date it covers (`rules.event_days`). Each day is cached
+        as read, and the titles of its calendar picks kept for each calendar that answered (`_picks_read`); nothing is cached
+        nor kept while Home Assistant is not connected, nor when the call fails."""
         s = self.settings()
         days: list[str] = []
         d = start
@@ -3009,16 +3050,11 @@ class Engine:
             for ev in body.get("events") or []:
                 st = ev.get("start") or ""
                 en = ev.get("end") or ""
-                all_day = len(st) == 10
-                try:
-                    sd = date.fromisoformat(st[:10])
-                    ed = date.fromisoformat(en[:10]) if en else sd
-                except ValueError:
+                covers = event_days(st, en, self.tz)
+                if covers is None:
                     continue
-                if all_day and ed > sd:
-                    ed = add_days(ed, -1)  # all-day end is exclusive
-                d = sd
-                while d <= ed:
+                d, last = covers
+                while d <= last:
                     k = d.isoformat()
                     if k in got:
                         got[k][cal_id].append(
@@ -3027,7 +3063,7 @@ class Engine:
                                 "summary": ev.get("summary"),
                                 "start": st,
                                 "end": en,
-                                "all_day": all_day,
+                                "all_day": len(st) == 10,
                                 "location": ev.get("location"),
                                 "description": ev.get("description"),
                             }
@@ -3046,6 +3082,8 @@ class Engine:
                 per.setdefault(cal, None)
             out[k] = per
             self.calendar_cache[k] = (time.time(), per)
+            titles = {cal: [ev["summary"] for ev in evs if pick_word(ev["summary"])] for cal, evs in per.items() if evs is not None}
+            self._picks_read.setdefault(k, {}).update(titles)
         return out
 
     # ------------------------------------------------------------------ variant selection
@@ -3089,10 +3127,10 @@ class Engine:
 
     def _look_holds(self, conds: list[RuleCondition], day: date | None, s: Settings | None) -> bool:
         """Whether a look's own conditions (`VariantCondition.conditions`: named conditions above all) all hold. Judged as a
-        music choice's are: for `day`, the chapter's own day, with the site's named conditions, what is switched by hand
-        for that day, the calendars as read for that day (one not read is asked for again, as for a rule), and sensors as
-        they are now. One that cannot be told (a calendar not read, a condition since removed, no day, the building not
-        placed yet) does not hold: the look is passed over. With none, True, and nothing is read."""
+        music choice's are: for `day`, the chapter's own day, with the site's named conditions, what is switched by hand or
+        by a calendar pick for that day, the calendars as read for that day (one not read is asked for again, as for a
+        rule), and sensors as they are now. One that cannot be told (a calendar not read, a condition since removed, no day,
+        the building not placed yet) does not hold: the look is passed over. With none, True, and nothing is read."""
         if not conds:
             return True
         if day is None or self._place is None:
@@ -3103,8 +3141,8 @@ class Engine:
         if any(c.kind == "calendar" for c in every):
             self._look_reads_calendar = True
         events = self._calendar_answers(day, s, every)
-        hand = self._switched_by_hand(day, named)
-        return all(eval_condition(c, day, events, lambda ref: self._sensor_state(ref, s), self.ha.numeric, named, hand)[0] is True for c in conds)
+        switches = self._switches(day, s, named)
+        return all(eval_condition(c, day, events, lambda ref: self._sensor_state(ref, s), self.ha.numeric, named, switches)[0] is True for c in conds)
 
     # ------------------------------------------------------------------ main loop
     async def run(self) -> None:
@@ -7115,6 +7153,14 @@ class Engine:
             return None  # it ended last night: nothing runs on into this day
         return CarryOver(chapter_id=yl.chapter_id, name=yl.name, color=yl.color, until=until.isoformat() if until else None)
 
+    @staticmethod
+    def _day_picks(cond: NamedCondition, titles: Mapping[str, list[str] | None], by_hand: bool | None) -> list[DayPick]:
+        """The calendar picks for a condition on one day (`titles`: `_pick_titles`), each with whether the condition goes by it:
+        none while it is switched in the app (`by_hand`)."""
+        picks = condition_picks(cond, titles)
+        goes_by = winning_pick(picks) if by_hand is None else None
+        return [DayPick(on=p.on, title=p.title, calendar=p.calendar, used=p is goes_by) for p in picks]
+
     async def day_views(self, start: date, end: date) -> list[DayView]:
         s = self.settings()
         per_day = await self.fetch_events(start, end)  # each calendar's events by day; a calendar not read shows none
@@ -7156,8 +7202,9 @@ class Engine:
                 carry = None  # its default runs all day: nothing is carried into it
             occ, why = self._occupancy(d, s, plan)
             dec = self._decide(d, s, plan)
+            titles = self._pick_titles(d, s)
             conditions = [
-                DayCondition(id=n.id, name=n.name, answer=ANSWERS[ok], why=w, by_hand=hand)  # type: ignore[arg-type]
+                DayCondition(id=n.id, name=n.name, answer=ANSWERS[ok], why=w, by_hand=hand, picks=self._day_picks(n, titles, hand))  # type: ignore[arg-type]
                 for n, ok, w, hand in self._judge_named(d, s, live=d == today)
             ]
             out.append(
