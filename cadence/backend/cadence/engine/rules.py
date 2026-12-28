@@ -25,7 +25,7 @@ PICK_TITLE = re.compile(r"^\s*cadence\s*:\s*(.*?)\s*$", re.IGNORECASE)  # the ti
 class Switch(NamedTuple):
     """What switches a named condition for one day, in place of its own conditions."""
 
-    on: bool | None  # None: no pick was seen, and a calendar one could be on has never been read for the day
+    on: bool | None  # None: no pick was seen, but one could be on a calendar with no read that counts (none, or too old)
     by: str | None = None  # None: switched in the app; the event's title: a calendar pick; with on=None: why it cannot be told
 
 
@@ -188,7 +188,8 @@ def pick_word(title: str | None) -> str | None:
 
 def condition_picks(cond: NamedCondition, titles: Mapping[str, list[str] | None]) -> list[ConditionPick]:
     """The calendar picks that switch the condition on one day, in the order of the calendars and then of their events.
-    `titles` is, per calendar set up, the titles of the day's events, or None when it was never read for the day."""
+    `titles` is, per calendar set up, the titles of the day's events, or None for one with no read the caller goes by: none
+    for the day, not now, or too long ago."""
     on, off = {w.casefold() for w in cond.on_words}, {w.casefold() for w in cond.off_words}
     picks: list[ConditionPick] = []
     for calendar, listed in titles.items():

@@ -2379,7 +2379,7 @@ class Engine:
             ok, why = eval_condition(ref, day, events, sensor, numeric, named, switches)
             if ok is None and not live and n.id not in hand:
                 calendars = (eval_condition(c, day, events, None, None) for c in n.conditions if c.kind == "calendar")
-                switch = switches.get(n.id)  # a `Switch` here says why no pick can be ruled out: a calendar never read
+                switch = switches.get(n.id)  # a `Switch` here says why no pick can be ruled out: a calendar with no read that counts
                 unread = next((w for o, w in calendars if o is None), switch.by if isinstance(switch, Switch) else None)
                 if unread is not None:
                     why = unread
@@ -2600,7 +2600,7 @@ class Engine:
         And whether that rests on what a calendar last said.
 
         While the day is open: judged as `_take` judges it. Where a rule above the first that holds cannot tell, it is judged
-        once more with what the calendars not read last said; a rule that still cannot (a calendar never read for today, a named
+        once more with what the calendars not read last said; a rule that still cannot (a calendar with no read that counts, a named
         condition's sensor with no answer) holds the day as before. While Home Assistant is not connected the day waits:
         nothing can be sent, and the first connected tick asks for the calendars.
 
