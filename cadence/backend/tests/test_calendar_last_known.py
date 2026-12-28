@@ -625,6 +625,28 @@ async def test_a_coming_day_no_rule_takes_says_it_too(eng, fake_ha):
     assert (nxt["kind"], nxt["template_id"], nxt["reason"], nxt["pending"]) == ("default", "vacant", f"default · {WORDS}", [])
 
 
+async def test_today_on_the_default_says_it_too(eng, fake_ha):
+    """While the day is open, and only while its default rests on what the calendar last said."""
+    _site(eng, GROUP_RULE)
+    await _tick(eng, DAY, 22, 50)
+    await _out(eng, fake_ha)
+    await _tick(eng, NEXT, 0, 0)
+    st = eng.last_status
+    assert (_decision(eng, NEXT), st.template_kind, st.template_reason) == (None, "default", f"default · {WORDS}")
+    view = (await eng.day_views(NEXT, NEXT))[0]
+    assert view.template_reason == f"default · {WORDS}" and [r.rule_id for r in view.pending_rules] == ["group_in"]
+    await _back(eng, fake_ha, NEXT, 0, 45)
+    assert eng.last_status.template_reason == "default"
+
+
+async def test_today_on_the_default_with_nothing_kept_does_not_say_so(eng, fake_ha):
+    """NORTH has never answered: the day waits, and what it runs meanwhile is known from nothing."""
+    _site(eng, GROUP_RULE)
+    fake_ha.unanswered_calendars.add(NORTH)
+    await _tick(eng, DAY, 0, 5)
+    assert eng.last_status.template_reason == "default" and _decision(eng) is None
+
+
 async def test_a_coming_day_goes_with_a_booking_read_on_the_calendar_that_answers(eng, fake_ha):
     """"Choir" (SOUTH, which answers) is booked during the outage, below "Wedding" on NORTH, which is told by what NORTH last said."""
     await _evening(eng, fake_ha, WEDDING, CHOIR, GROUP_RULE, EVERY_DAY)

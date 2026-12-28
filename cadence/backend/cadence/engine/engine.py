@@ -2502,7 +2502,8 @@ class Engine:
         takes it; other days: a prediction from calendar and date rules) > the default template.
 
         A day ahead that a calendar not read leaves to be told is judged on what that calendar last said of it, and the reason
-        says so (`LAST_KNOWN`) when that told a rule, the winner or one above it. Nothing is written here."""
+        says so (`LAST_KNOWN`) when that told a rule, the winner or one above it. So does today's while the day is open and
+        the default stands; once it is fixed nothing judges it, and the reason is "default". Nothing is written here."""
         if plan and plan.chapters is not None:
             return {"kind": "own", "template_id": None, "reason": "own chapters"}
         if plan and plan.template_id:
@@ -2550,11 +2551,16 @@ class Engine:
             return out
         # Today: the default is provisional while rules may still take the day.
         pending: list[RuleMatch] = []
+        reason = "default"
         if details and self._scan_open(s):
             _, pending = self._match_rules(day, s, live=False)
+            if pending:  # (only a rule not told now can have been told by what a calendar last said)
+                judged = self._judge_day(day, s, live=True)
+                if judged.first is None and judged.last_known:
+                    reason = f"default · {LAST_KNOWN}"
             matches, _ = self._match_rules(day, s, live=True)
             pending = [p for p in pending if p.rule_id not in {m.rule_id for m in matches}] + matches
-        return {"kind": "default" if s.default_template_id else "none", "template_id": s.default_template_id, "reason": "default", "pending": pending}
+        return {"kind": "default" if s.default_template_id else "none", "template_id": s.default_template_id, "reason": reason, "pending": pending}
 
     def _scan_open(self, s: Settings, now: datetime | None = None) -> bool:
         now = now or self.now()
