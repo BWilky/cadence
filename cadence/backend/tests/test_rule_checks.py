@@ -309,6 +309,19 @@ async def test_a_paused_rule_lists_what_it_would_match_and_takes_no_day(eng, fak
     assert _events_of(coming) == {"booked": [(_on(1), "Group visit", False)], "visits": [(_on(1), "Group visit", True)]}
 
 
+async def test_a_rule_paused_after_it_took_today_still_has_it(eng, fake_ha):
+    _site(eng, BOOKED)
+    _booking(fake_ha, DAY, "Group visit", days=2)
+    await _tick(eng, DAY, 9, 0)
+    s = eng.settings()
+    s.rules = [_pause(BOOKED)]
+    eng.save_settings(s)
+    await _tick(eng, DAY, 13, 0)  # fixed: a rule paused now changes only the days to come
+    coming = _coming(eng)
+    assert not coming["rules"][0]["enabled"]
+    assert _events_of(coming) == {"booked": [(ISO, "Group visit", True), (_on(1), "Group visit", False)]}
+
+
 async def test_the_coming_picks_say_what_they_switched(eng, fake_ha):
     _site(eng, GROUP, BOOKED, named=(GROUP_IN,))
     for n, word in ((1, "Occupied"), (2, "Occupied"), (3, "Occupied"), (3, "vacant"), (4, "Vacant"), (4, "Vacant")):

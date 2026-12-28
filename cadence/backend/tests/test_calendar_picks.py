@@ -27,6 +27,7 @@ from .test_engine import _freeze
 from .test_rejudge import (
     DAY,
     EVERY_DAY,
+    GUESTS,
     NORTH,
     SOUTH,
     TZ,
@@ -482,6 +483,51 @@ async def test_the_app_s_switch_taken_back_leaves_the_pick_last_read(eng, fake_h
         assert eng.switch_condition("group_in", nxt, value)[0]
         await _tick(eng, DAY, 9, 20)
         assert eng._decide(nxt, eng.settings(), None)["kind"] == kind
+
+
+@pytest.mark.parametrize(("word", "rule"), [("Occupied", "group"), ("Vacant", "weekdays"), (None, "weekdays")])
+async def test_a_rule_that_reads_the_calendar_only_through_picks_goes_by_the_last_read_and_does_not_wait(eng, fake_ha, word, rule):
+    """SOUTH is out from before midnight. What it last said of the day, a pick or none, tells "Group in", and the day is taken as
+    it begins, as last known."""
+    _site(eng, GROUP, WEEKDAYS, named=(GROUP_IN,))
+    nxt = DAY + timedelta(days=1)
+    if word:
+        _pick(fake_ha, nxt, word)
+    await _tick(eng, DAY, 22, 50)
+    fake_ha.unanswered_calendars.add(SOUTH)
+    _stale(eng)
+    await _tick(eng, nxt, 0, 0)
+    assert not eng._take(nxt, eng.settings()).held
+    assert _decision(eng, nxt)[0] == rule and eng.plan(nxt).decision.last_known
+
+
+@pytest.mark.parametrize("below", ["a sensor", "a weekday"])
+async def test_a_day_decided_on_no_pick_is_judged_again_when_the_calendar_answers(eng, fake_ha, below):
+    """SOUTH last held no pick for the day, and is out as it begins: the rule beneath takes it, as last known. The first good read
+    judges it again, also where that rule reads a sensor. Borne out, a decision by a sensor is then settled; one made from
+    dates and calendars goes on following the calendar while the day is open."""
+    rule = GUESTS.model_copy(update={"template_id": "vacant"}) if below == "a sensor" else WEEKDAYS
+    _site(eng, GROUP, rule, named=(GROUP_IN,), default="standard_day")
+    fake_ha.set("input_boolean.guests", "on")
+    nxt = DAY + timedelta(days=1)
+    days = (nxt, nxt + timedelta(days=1))
+    for day, made_during_the_outage in zip(days, (True, False), strict=True):
+        await _tick(eng, day - timedelta(days=1), 22, 50)
+        fake_ha.unanswered_calendars.add(SOUTH)
+        _stale(eng)
+        await _tick(eng, day, 0, 0)
+        assert _decision(eng, day)[0] == rule.id and eng.plan(day).decision.last_known
+        if made_during_the_outage:
+            _pick(fake_ha, day, "Occupied")
+        fake_ha.unanswered_calendars.clear()
+        _stale(eng)
+        await _tick(eng, day, 9, 0)
+        assert _decision(eng, day)[0] == ("group" if made_during_the_outage else rule.id)
+        assert not eng.plan(day).decision.last_known
+    _pick(fake_ha, days[1], "Occupied")
+    _stale(eng)
+    await _tick(eng, days[1], 10, 0)
+    assert _decision(eng, days[1])[0] == ("guests" if below == "a sensor" else "group")
 
 
 async def test_a_calendar_never_read_leaves_the_condition_untold(eng, fake_ha):

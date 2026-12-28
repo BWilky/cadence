@@ -143,7 +143,7 @@ async def test_a_day_on_the_default_says_it_too(eng, fake_ha):
     await _read(eng, 14)
     assert _says(eng) == STANDARD and _warned(eng) == ["2026-09-22: " + STANDARD]
     assert eng.plan(DAY) is None and _said(eng) == [] and eng.last_status.template_kind == "default"
-    assert [c for c in _sent(fake_ha, n) if "standard" in str(c)] == []
+    assert _sent(fake_ha, n) == []
 
 
 async def test_with_no_default_it_is_nothing(eng, fake_ha):

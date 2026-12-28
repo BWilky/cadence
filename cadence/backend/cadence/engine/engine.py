@@ -3132,9 +3132,10 @@ class Engine:
     def coming_matches(self) -> dict:
         """What each rule made of the calendars, from today to the last of the coming days: the events its conditions matched
         (`rules.rule_events`) on the days it does not fail, and whether it has the day (`takes`: `_decide`); and every calendar
-        pick with what it switched. A paused rule is judged as if it were on. The days are those of `_day_read`, a calendar that
-        cannot be read as it last said (`as_last_known` on what comes from there); `unread`: the calendars of which nothing is
-        known for one of the days. No sensor is read, no calendar asked for, now or by the next tick, and nothing is stored."""
+        pick with what it switched. A paused rule is judged as if it were on; it takes no day to come, but has today when it
+        took it before it was paused. The days are those of `_day_read`, a calendar that cannot be read as it last said
+        (`as_last_known` on what comes from there); `unread`: the calendars of which nothing is known for one of the days. No
+        sensor is read, no calendar asked for, now or by the next tick, and nothing is stored."""
         s = self.settings()
         named, tried = self._named_conditions(s), self._none_paused(s)
         today = self.now().date()
