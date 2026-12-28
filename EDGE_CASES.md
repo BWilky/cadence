@@ -56,6 +56,9 @@ Most entries are one of a few mistakes. Check a new feature against each.
     every write 20 ms slower two or three looks of a check came due together, a lamp was sent to again before its first send
     had been answered, and a test that counts the calls failed, on a slow machine only. Shorten those checks with
     `conftest.quick_lamp_checks` (or `slow_checks`), never with `CHECK_AT` alone, and wait for what happens, not for a time.
+14. **An answer kept where the question should have been.** The first build of "as last known" (0.29.0) kept what the rules had
+    made of a day, and each round of review found one more case it lost: a switch taken back, a second calendar, two rules.
+    What a calendar said is now kept, and the rules are judged on it afresh. Keep what was observed, not what was concluded.
 
 ---
 
@@ -225,6 +228,21 @@ Most entries are one of a few mistakes. Check a new feature against each.
 - **Guarded by:** `tests/test_leave_on.py::test_a_page_from_before_the_switch_keeps_it`,
   `tests/test_storylines_api.py::test_an_old_page_keeps_whether_the_lights_left_alone_are_set_right`.
 
+### A page left open from before the calendar words, and from before "as last known"
+- **Scenario:** a Settings page loaded on 0.28.0 is still open after the update to 0.29.0 and saves, after somebody has given
+  "Group in" its calendar words. Or a Planner pane from before saves a day that was taken as last known.
+- **Catch:** the conditions are stored whole, so the save would have emptied both lists of words, and `Cadence: Vacant` would
+  have switched nothing from then on, with nobody told. The day would have lost the mark that it is still to be judged again.
+- **Rule now:** a condition sent without `on_words` or `off_words` keeps what is stored under its id, each list on its own
+  (`routes._keep_condition_words`); `[]` sent clears, and a condition new to the list keeps nothing. This comes before the list
+  is checked, so a word kept in one list and sent in the other is refused like any other (400, `"Group in": "Occupied" is in
+  both lists`). A stored word in both lists still loads and saves. The day's decision is the server's (below), its mark with it.
+  A condition stored by 0.28.0 loads with no words, and is not rewritten at start.
+- **Guarded by:** `tests/test_named_conditions_api.py::test_a_page_from_before_the_words_keeps_them`,
+  `::test_a_word_in_both_lists_is_refused`, `::test_a_stored_word_in_both_lists_still_loads_and_saves`,
+  `tests/test_calendar_last_known.py::test_a_page_from_before_this_release_keeps_the_mark`,
+  `tests/test_old_documents.py::test_a_named_condition_from_before_the_words_loads_with_none`.
+
 ### Going back a version
 - **Scenario:** 0.19 cannot read templates saved by 0.20.
 - **Rule now:** none in code. The changelog says so, and an update is installed with a backup.
@@ -254,6 +272,14 @@ Most entries are one of a few mistakes. Check a new feature against each.
   ignored, and each is dropped when 0.27.0 next writes the document it is in. So after coming forward again the switch of every
   chapter saved meanwhile, and that of the settings if they were saved, is off. A lamp that was left on stays changed by hand
   until the next look. Tried on an export of 0.27.0, with two storylines; not on a building.
+- **0.29.0 to 0.28.0:** everything loads. The calendar words are ignored: `Cadence: Occupied` is an event like any other, and a
+  condition by hand only goes by its switch alone. They are **gone** once 0.28.0 saves the settings, from whatever page (a rule
+  moved is enough), so after coming forward again they have to be typed again. A day a calendar pick had taken is judged again
+  on 0.28.0's first tick when it is still open, and goes to what its rules say without the pick (Activity says so); when it is
+  fixed it stays, its reason still naming the pick. A day taken as last known stays until the calendar answers, without the
+  words. `calendar_says` and `judged_on` are dropped when 0.28.0 next writes the runtime record, a decision's `last_known` when
+  it next writes that day. Tried on an export of 0.28.0 with the tests' Home Assistant, a day open and fixed, with and without a
+  save of the settings; not on a building.
 
 ## Saving from the app
 
@@ -1912,14 +1938,83 @@ Most entries are one of a few mistakes. Check a new feature against each.
   vacant, and a music choice "not on the calendar" was chosen.
 - **Rule now:** the cache keeps, per day, each calendar's events or that it was not read. A calendar left out, or whose state
   is `unavailable` or `unknown` (whatever it answered), is not read; a condition that reads it cannot tell (a rule goes
-  pending; a music choice is passed over). A condition that reads several calendars holds as soon as one that was read
-  has a match, and does not hold only when every one it reads was read with no match. Negated ("no matching event"), it is
+  pending; a music choice is passed over). A condition that reads several calendars holds as soon as one that was read has a
+  match, and does not hold only when every one it reads was read with no match. Since 0.29.0 a calendar not read first counts
+  as it last said (the next entry); this is what is left where nothing it said counts. Negated ("no matching event"), it is
   the other way round: it does not hold as soon as a calendar that was read has a match, and holds only when every one it
   reads was read with none; with no match yet and a calendar not read, it cannot tell.
 - **Guarded by:** `tests/test_calendar_read.py::test_a_calendar_left_out_of_the_answer_is_not_read`,
   `::test_a_calendar_unavailable_or_unknown_is_not_read`,
   `::test_a_rule_that_cannot_tell_does_not_take_the_day_until_the_calendar_answers`,
   `::test_a_music_choice_that_cannot_be_told_is_passed_over`.
+
+### What a calendar last said, for 48 hours
+- **Scenario:** a group is in tonight and tomorrow night. The calendar stops answering at 23:00 and is back at 00:45.
+- **Catch:** at 00:00 nothing could be told, so the booked day began on the default (vacant), and the lights of a building that
+  runs only when occupied then went off at 00:15. With an early "decide by" the day stayed so.
+- **Rule now:** what each calendar said of each day is kept when it is read (`Engine._last_read`), and counts in its place while
+  it cannot be read, for 48 hours (`LAST_KNOWN_HOURS`, each calendar and each day for itself), then it cannot be told, as before.
+  One reader gives it to everything that judges or shows (`Engine._day_read`): the rules, looks, music, the coming days, the
+  Planner's conditions. The day is taken at 00:00 and says "as last known: the calendar could not be read"; the first good read
+  while it is open clears the words, saying nothing, or replaces the decision. What is kept is what the calendars said, never
+  what the rules made of it, so a switch in the app, a rule edited and what another calendar says count as they stand. One
+  failed read just as a day begins is enough for the words. A coming day of which nothing is kept is as in 0.28.0.
+- **Guarded by:** `tests/test_calendar_last_known.py::test_a_booked_night_that_begins_during_an_outage_stays_booked`,
+  `::test_a_booking_gone_when_the_calendar_answers_while_the_day_is_open_is_replaced`, `::test_the_same_when_every_read_fails`,
+  `::test_what_a_calendar_said_counts_for_48_hours`, `::test_the_48_hours_are_each_calendar_s_own`,
+  `::test_the_coming_days_keep_what_was_known`, `::test_a_coming_day_no_rule_takes_says_it_too`,
+  `::test_a_coming_day_of_which_nothing_is_kept_names_the_calendar`, `::test_a_day_never_read_is_as_before`,
+  `::test_a_calendar_no_longer_set_up_counts_no_more`;
+  `tests/test_calendar_last_known_switches.py::test_what_one_calendar_says_while_the_other_is_out_is_kept`.
+
+### The 48 hours run out on a day that is open
+- **Scenario:** the calendar has been out for two days. At 10:05 on the third what it last said no longer counts, and today may
+  change until 12:00. Today was taken by a pick on that calendar.
+- **Rule now:** the two directions differ, because with nothing kept a condition is told by its own conditions only while they
+  hold (`rules.picked`). "Group in", switched on by the pick and not holding by itself, can no longer be told: the decision
+  stays. "School day" (Monday to Friday), switched off by `Cadence: No school`, holds again by its weekdays: the day goes to the
+  school day's template, with a line in Activity. This is while another calendar goes on answering, since each answer judges the
+  day again. When every call fails there is no new read: a day a rule has stays until one is answered or the rules are saved.
+  **Known:** the 48 hours are the limit the owner chose.
+- **Guarded by:** the limit itself by
+  `tests/test_calendar_picks.py::test_a_pick_counts_for_48_hours_while_its_calendar_cannot_be_read` and
+  `::test_on_still_wins_while_its_calendar_cannot_be_read`; no test of the limit reached on a day already taken (tried by
+  hand, both directions, with one calendar out and with every call failing).
+
+### A restart during an outage
+- **Scenario:** a group is in for two nights; the calendar cannot be read from 23:30, and Cadence restarts at 23:50 or at 00:10.
+- **Rule now:** what a calendar last said is in memory only (the owner's ruling: no booking in the database or its backups), so
+  after a restart nothing is known of it until it answers. After 00:00 the day was decided and stored: it keeps its decision and
+  its words. Before 00:00 it was not: the day runs the default, as in 0.28.0, until the calendar answers. **Known:** with an
+  early "decide by" (00:30, and the calendar back at 00:45) the booked day stays on the default all day; the page then says what
+  the calendar would give. A later "decide by" lets the morning put it right; the manual says so.
+- **Guarded by:**
+  `tests/test_calendar_last_known.py::test_a_restart_during_the_outage_keeps_the_last_known_night_once_it_is_decided`,
+  `::test_a_restart_during_the_outage_before_the_night_is_decided_is_as_before`, `::test_no_booking_is_ever_stored`,
+  `::test_a_restart_while_no_calendar_answers_lets_no_sensor_in`.
+
+### The clock put back, or put right, after a read
+- **Scenario:** the calendars were read while the host's clock was some hours, or days, ahead; the clock is then put right.
+- **Catch:** a read from a time still to come would have counted as fresh, or as within the 48 hours, until that time came.
+- **Rule now:** a read stamped later than the clock now says is neither fresh (`_cached_events`) nor within the 48 hours
+  (`_still_counts`): how long ago it was cannot be told. The calendars are read again at once. **Known:** a clock put back by some
+  hours drops what the calendars said in those hours, so one that is out at that moment cannot be told until it answers. A clock
+  that was ahead makes no day one that nobody could judge (below).
+- **Guarded by:** `tests/test_calendar_last_known.py::test_what_was_read_under_a_clock_far_ahead_does_not_count_for_ever`,
+  `::test_what_was_read_later_than_the_clock_now_says_does_not_count`,
+  `::test_a_read_from_later_than_the_clock_now_says_is_not_fresh`, `::test_a_clock_that_was_ahead_makes_no_day_a_missed_one`.
+
+### A booking that ends at midnight, or is written in another time zone
+- **Scenario:** a group is in from 18:00 to 00:00. Or the calendar writes its times in another zone: 02:00 to 04:00 UTC is an
+  evening here.
+- **Catch:** the dates were taken as written, the end's included, so the empty day after the booking counted as booked, and an
+  evening could count for the wrong date.
+- **Rule now:** an event covers the local dates it touches and no other (`rules.event_days`): timed, both ends in the building's
+  zone, and an end at midnight does not count the date that begins there; all day, the end is exclusive, as before. An event
+  whose dates do not read covers none. This holds for rules, picks, looks, music and the events the Planner lists.
+- **Guarded by:** `tests/test_calendar_picks.py::test_the_local_dates_an_event_covers`,
+  `::test_the_first_and_last_date_of_an_event`, `::test_an_event_whose_dates_do_not_read_covers_none`,
+  `::test_a_date_past_the_calendar_s_end_does_not_read`.
 
 ### "Cannot tell" that lasts, and a calendar gone for good
 - **Scenario:** a calendar comes back a minute after it was left out; or it is gone for good and a rule reads it.
@@ -1928,7 +2023,8 @@ Most entries are one of a few mistakes. Check a new feature against each.
 - **Rule now:** while a condition that reads a calendar (one it lists, or any when it lists none) has been judged on a day of
   the stretch (yesterday to the 28th day) that calendar was not read for, the tick asks again at most once a minute, on the
   engine's own clock (`RETRY_UNREAD_S`, counted from that engine's last call), each storyline's engine for itself. A calendar
-  gone for good costs a call a minute; one that comes back is judged within the minute. A calendar not read that no judged
+  gone for good costs a call a minute; one that comes back is judged within the minute. That holds as well while what it last
+  said is what the condition goes by (0.29.0). A calendar not read that no judged
   condition reads, or one not read on a day outside the stretch, asks for nothing. The limit slows nothing else: a day never
   read or past its 15 minutes, a new date and the first tick after a reconnect are asked for at once, and the Planner's and
   the preview's own calls are made as before. A failing call caches nothing, so while some day of the stretch is stale it is
@@ -1939,22 +2035,26 @@ Most entries are one of a few mistakes. Check a new feature against each.
   `::test_a_calendar_not_read_that_no_condition_reads_is_not_asked_for_again`, `::test_once_a_minute_slows_nothing_else`,
   `::test_each_storyline_keeps_its_own_minute`, `::test_a_day_beyond_the_coming_days_is_not_a_reason_to_ask`,
   `::test_nothing_is_asked_early_before_the_building_is_placed`,
-  `::test_a_site_with_no_calendar_condition_calls_and_says_as_before`.
+  `::test_a_site_with_no_calendar_condition_calls_and_says_as_before`;
+  `tests/test_calendar_picks.py::test_a_look_by_a_calendar_that_cannot_be_read_goes_on_asking_for_it`,
+  `::test_an_unread_calendar_is_asked_for_once_a_minute_and_an_outage_said_once` (a condition by hand only that has words).
 
 ### Home Assistant not connected
 - **Scenario:** the Planner or a rule preview asks for days while Home Assistant is not connected.
 - **Catch:** every day asked for was cached as empty for 15 minutes, so rules read "no event" until it expired.
 - **Rule now:** no call, nothing cached: every calendar is not read in the answer, and a day read before the connection was
-  lost keeps what it read until its 15 minutes are up. A day never read is "calendar not loaded", as before.
+  lost keeps what it read until its 15 minutes are up, and after them counts as the calendars last said (above). A day never
+  read is "calendar not loaded", as before.
   Accepted, the one difference for a site with no rule: before, the Planner's month view opened while Home Assistant was away
   cached its days as empty, so the first call after it came back could wait up to 15 minutes; now that call is made on the
   first tick back. The number of calls, what is posted and Activity are the same.
 - **Guarded by:** `tests/test_calendar_read.py::test_while_not_connected_nothing_is_asked_nor_kept_as_empty`,
   `::test_a_day_read_before_home_assistant_went_away_is_kept`.
 
-### A failing call, every tick
-- **Scenario:** `calendar.get_events` fails for an hour.
-- **Catch:** the call is tried on every tick, and the warning was written on every tick.
+### A failing call, every tick, and one calendar out among several
+- **Scenario:** `calendar.get_events` fails for an hour. Or the call answers, and one of two calendars is left out of it.
+- **Catch:** the call is tried on every tick, and the warning was written on every tick. Of the one calendar nothing was said at
+  all: with bookings on a calendar of its own, an outage of just that one was silent.
 - **Rule now:** still tried on every tick while a day of the stretch is stale (once a minute when the days are fresh and only
   a calendar not read asks for it, above); for a storyline that judges a calendar condition (an enabled rule's, or a music
   choice's) the warning `The calendars could not be read: <reason>` is said once per outage, by each storyline's engine, and
@@ -1962,10 +2062,17 @@ Most entries are one of a few mistakes. Check a new feature against each.
   back unavailable or unknown). A storyline that judges none (a paused rule does not count) says the old line each time.
   Known: a music choice counts from the first time this engine judges it until the add-on restarts, even if it is removed
   meanwhile (reading every chapter's music afresh would read the store on every tick of an outage); such a storyline then
-  says the new lines, once per outage, instead of the old one each time.
+  says the new lines, once per outage, instead of the old one each time. Since 0.29.0 the same storylines name a calendar that a
+  call which answered left out, or whose state is unavailable or unknown: `The calendar "calendar.north_hall" could not be read`,
+  once an outage, and `… is being read again` (`_say_calendars_out`). After an outage of all of them with only some back, one
+  line is said, `The calendars are being read again`, and the calendar still out is said only when it is back too. One taken out
+  of Settings meanwhile is not "back". **Known:** that one line is said as well when no call failed and each calendar had been
+  named as out on a line of its own (one back, the other still out). A restart of Home Assistant may write such a pair of lines
+  while its calendars load (reasoned from the code, not seen).
 - **Guarded by:** `tests/test_calendar_read.py::test_a_failing_call_is_tried_each_tick_and_said_once_per_outage`,
   `::test_two_storylines_each_read_and_say_their_own`, `::test_a_site_with_no_calendar_condition_calls_and_says_as_before`,
-  `::test_a_disabled_rule_is_no_calendar_condition`, `::test_back_is_said_only_once_a_calendar_is_read`.
+  `::test_a_disabled_rule_is_no_calendar_condition`, `::test_back_is_said_only_once_a_calendar_is_read`,
+  `::test_a_calendar_out_beside_one_that_answers_is_said_once_an_outage`.
 
 ### Calendars set up or removed since a day was read
 - **Scenario:** a calendar is added in Settings within the 15 minutes; or a rule names a calendar no longer set up.
@@ -1995,7 +2102,8 @@ Most entries are one of a few mistakes. Check a new feature against each.
   On the day itself the new template comes in as a template changed by hand "from the next chapter" does (the tick's
   `swap`): nothing is sent then, a manual hold stays until the next chapter, and the journal records the change with
   `when: next_chapter`. The replacement is a decision of its own, with its own time (`at`). The same booking added after
-  "decide by" changes nothing.
+  "decide by" changes nothing, and today says what it would have given ("A day that is fixed, and what the calendar would now
+  give it", below).
 - **Guarded by:** `tests/test_rejudge.py::test_a_booking_added_before_decide_by_replaces_the_decision_from_the_next_chapter`,
   `::test_a_booking_added_after_decide_by_changes_nothing`.
 
@@ -2024,7 +2132,8 @@ Most entries are one of a few mistakes. Check a new feature against each.
 - **Scenario:** the booking that took the day is deleted at 09:00, or at 13:00.
 - **Rule now:** before "decide by", with no rule holding now, the decision is removed (and the plan with it when nothing
   else is on the day); Activity says `now '<default>' (the default), was …: <why the old rule no longer holds>`, and the
-  default comes in from its next chapter (at once when it has none left today). After "decide by" the decision stays. A rule that then takes the undecided day
+  default comes in from its next chapter (at once when it has none left today). After "decide by" the decision stays, and today
+  says so (below). A rule that then takes the undecided day
   again before "decide by" (the booking made again) makes a first decision, as before: it comes in at once; only a decision
   replaced or removed waits for the next chapter.
 - **Guarded by:** `tests/test_rejudge.py::test_an_event_removed_before_decide_by_puts_the_day_back_on_the_default`,
@@ -2047,27 +2156,195 @@ Most entries are one of a few mistakes. Check a new feature against each.
   template chosen and left so, no rule left) leaves them as before; a day with a template chosen that is put back to
   automatic is taken again by the scan, which takes them back then. Only today's Reset is remembered, and only for today:
   a Reset of a past day does not replace it, and the next day's decision takes back nothing. A restart between the Reset
-  and the next tick (which the Reset wakes at once) forgets it, and the day is as before this fix.
+  and the next tick (which the Reset wakes at once) forgets it, and the day is as before this fix. A Reset while the calendar
+  cannot be read drops the decision too; the open day is then judged as any open day is, on what the calendars last said, and is
+  as last known again (0.29.0; in 0.28.0 it ran the default until the calendar answered). The same for a template chosen for
+  today and put back to automatic while the day is open; put back after "decide by" it is the default.
 - **Guarded by:** `tests/test_rejudge.py::test_a_reset_before_decide_by_takes_back_what_the_rule_set_so_a_cancelled_booking_leaves_nothing`,
   `::test_a_reset_keeps_a_field_a_person_changed_since_the_decision`, `::test_a_reset_after_decide_by_keeps_what_the_rule_set`,
   `::test_a_reset_on_a_day_with_no_decision_keeps_occupancy_and_notes`,
   `::test_a_reset_of_a_day_with_a_template_chosen_is_taken_back_when_a_rule_takes_the_day_again`,
   `::test_a_reset_of_a_past_day_leaves_today_s_reset_to_be_taken_back`; the day still occupied straight after a Reset, until
-  the tick: `tests/test_engine.py::test_detach_day_then_refine_and_copy`.
+  the tick: `tests/test_engine.py::test_detach_day_then_refine_and_copy`; during an outage:
+  `tests/test_calendar_last_known.py::test_a_reset_during_the_outage_leaves_the_day_as_last_known`,
+  `::test_what_is_read_after_a_reset_counts_again`, `::test_a_reset_before_the_day_is_taken_leaves_what_was_known`,
+  `::test_a_day_planned_by_hand_and_put_back_during_the_outage`.
 
 ### A calendar that cannot be read on the evening of an occupied night
 - **Scenario:** "Group in" (a calendar) above "Every day" (vacant); the night was decided "Group in"; in the evening, before
   a late "decide by", the calendar stops answering; or it is already unread at 00:05 the next night.
 - **Catch:** the rule beneath would take the night as vacant, on no evidence.
-- **Rule now:** while a rule above the one that would win (any rule, when none would) cannot tell, because a calendar it
+- **Rule now:** since 0.29.0 the rules are judged on what the calendar last said (above): the decision of the evening stays,
+  and the next night is taken by "Group in" at 00:00, as last known. In 0.28.0 the next night ran the default until the calendar
+  answered. What is below is for a calendar of which nothing it said counts (never read since the start, or not for 48 hours).
+  While a rule above the one that would win (any rule, when none would) cannot tell, because a calendar it
   reads was not read or a named condition in it cannot be told, no decision is made and one already made stays; with none,
   the day runs the default. A rule that waits only on a plain sensor with no answer is today's "pending" and holds nothing
   back, as before. The two are told apart by the kind of condition that cannot tell (`rules.cannot_tell`), never by the
-  wording of a reason.
-- **Guarded by:** `tests/test_rejudge.py::test_a_calendar_that_cannot_be_read_holds_an_occupied_night`,
+  wording of a reason. A named condition above whose sensor does not answer goes on holding the day whether a calendar is out or
+  not; once "decide by" has passed no sensor can take the day, and it is what the calendars last said if nobody could judge it.
+- **Guarded by:** `tests/test_rejudge.py::test_a_calendar_that_cannot_be_read_holds_an_occupied_night` (both nights),
   `::test_a_named_condition_that_cannot_be_told_holds_the_day`, `::test_a_sensor_waiting_above_does_not_hold_the_day`,
   `::test_a_rule_below_the_winner_that_cannot_tell_does_not_hold_the_day`,
-  `::test_cannot_tell_is_a_calendar_not_read_or_a_named_condition_not_told_never_a_plain_sensor`.
+  `::test_cannot_tell_is_a_calendar_not_read_or_a_named_condition_not_told_never_a_plain_sensor`,
+  `tests/test_calendar_last_known.py::test_a_day_never_read_is_as_before`,
+  `::test_a_named_condition_whose_sensor_does_not_answer_still_holds_the_day`,
+  `::test_such_a_sensor_that_answers_leaves_the_day_to_what_was_known`,
+  `::test_a_day_held_by_both_is_what_was_last_known_once_decide_by_has_passed`.
+
+### A day a rule has, while one calendar is out
+- **Scenario:** "Wedding" (the north calendar, which is out) stands above "Choir" (the south calendar, which answers). Today was
+  taken at 00:00. At 08:00 a booking for "Choir" is made, or cancelled; or a rule is paused; or "Movie" is switched on in the app.
+- **Catch:** "Wedding" could not be told, so everything below it waited for the north calendar, all day if need be: the booking
+  read on a calendar that answers, and the switch, changed nothing.
+- **Rule now:** while the day is open "Wedding" is told by what its calendar last said, so the rest counts on the next tick: the
+  decision is replaced, as last known, and its Activity line ends with the words. The words stay until the calendar that was out
+  answers and the same rule still wins; nothing is said then. Rules (or conditions, or the calendars list) saved changed count
+  also while no call is answered at all, once; nothing else is judged again without a read. A rule paused during the outage
+  loses the day it has. After "decide by" nothing of this changes the day but a switch, which then waits (see "A rule above that
+  cannot tell").
+- **Guarded by:**
+  `tests/test_calendar_last_known_switches.py::test_what_the_calendar_that_answers_says_on_the_day_counts_while_the_other_is_out`,
+  `::test_a_day_whose_booking_is_cancelled_while_the_other_calendar_is_out_goes_to_the_default`,
+  `::test_a_day_whose_booking_is_cancelled_while_the_other_calendar_is_out_goes_to_a_sensor_below`,
+  `::test_a_switch_on_a_day_a_rule_has_counts_at_once_while_a_calendar_above_is_out`,
+  `::test_an_edit_to_the_rules_counts_on_a_day_a_rule_has_while_the_calendars_are_out`,
+  `::test_a_rule_paused_while_no_calendar_answers_loses_the_day_it_has`,
+  `::test_the_mark_stays_until_the_calendar_that_was_out_answers`;
+  `tests/test_calendar_last_known.py::test_a_booking_seen_on_another_calendar_still_counts`,
+  `::test_a_rule_paused_during_the_outage_is_not_brought_back`,
+  `::test_a_rule_edited_during_the_outage_counts_as_it_now_stands`.
+
+### A decision as last known that read a sensor
+- **Scenario:** "Wedding" (its calendar out) above "Guests" (a sensor). At 00:00 "Guests" takes the day, as last known. The sensor
+  goes off at 08:00, and the other calendar is read every quarter of an hour.
+- **Catch:** a decision that read a sensor is settled as soon as it is made. Judged again at every read on what the calendar last
+  said, the day would have followed its sensor all morning.
+- **Rule now:** such a decision is judged again once only, on the first good read while the day is open, since it was made without
+  one; what a calendar last said does not judge it again. Then it is settled. The Planner says "May still change until 12:00."
+  until then. A switch in the app counts on it at once, as on any decision.
+- **Guarded by:**
+  `tests/test_calendar_last_known_switches.py::test_a_last_known_day_a_sensor_gave_does_not_follow_the_sensor_during_the_outage`,
+  `tests/test_calendar_last_known.py::test_a_sensor_rule_above_does_not_settle_a_last_known_day`,
+  `::test_a_booking_gone_below_a_sensor_rule_is_replaced_at_the_good_read`.
+
+### Nobody could judge the day while it was open
+- **Scenario:** "decide by" is 00:30. From 23:30 to 00:45 the calendar is down, or Home Assistant is away, or Cadence is
+  stopped. The earlier the owner sets that time, the likelier this is.
+- **Catch:** once "decide by" had passed no rule was judged at all, so a booked day ran the default to its end though everything
+  was back at 00:45.
+- **Rule now:** the day is judged once more, on the first tick connected to Home Assistant after "decide by" (`_rules_for_today`),
+  by calendars and dates alone: a sensor can no longer take today. With the calendar down the day has been taken as last known
+  already, at 00:00. While Home Assistant is away an open day waits, since nothing can be sent and the first connected tick reads
+  the calendars. What tells such a day is one stored date (`judged_on`). A day that was judged while it was open is never judged
+  so, also after a restart: a booking made at 13:00 stays out. Nor is a day whose time had passed before the storyline had a rule
+  that reads a calendar, a storyline with "decide by" at 00:00, or one whose rules read no calendar: there the day stays on the
+  default. A booking cancelled meanwhile is gone, and made again later it changes nothing.
+- **Guarded by:**
+  `tests/test_calendar_last_known.py::test_a_day_that_nobody_could_judge_while_it_was_open_is_what_was_last_known`,
+  `::test_a_calendar_that_first_answers_as_the_day_closes_still_decides_it`,
+  `::test_home_assistant_back_while_the_day_is_open_reads_the_calendar_first`,
+  `::test_a_booking_gone_by_the_first_tick_after_decide_by_stays_gone`,
+  `::test_a_day_judged_while_open_is_not_judged_again_after_a_restart`,
+  `::test_a_day_judged_while_open_and_taken_by_none_stays_on_the_default`,
+  `::test_a_day_that_closed_before_anything_was_kept_is_as_before`, `::test_a_sensor_takes_no_day_that_nobody_could_judge`,
+  `::test_a_storyline_that_leaves_no_time_to_decide_takes_no_day`,
+  `::test_rules_that_read_no_calendar_any_more_are_as_before`,
+  `::test_a_day_a_rule_had_and_that_was_emptied_after_decide_by_stays_empty`,
+  `::test_the_date_judged_is_written_once_a_day_and_each_storyline_has_its_own`, `::test_a_date_that_does_not_read_is_none`.
+
+### A power cut through the whole open time
+- **Scenario:** "decide by" is 00:30; the power is off from 23:00 to 02:00. Home Assistant and Cadence start together, and Home
+  Assistant answers before its calendars are loaded.
+- **Rule now, known, not fixed:** the missed day is judged once, on the first connected tick. Nothing is kept of a calendar over
+  the restart, so a calendar rule cannot be told on that tick, no rule takes the day, and it is fixed on the default, though the
+  calendar may answer a minute later; the page then says what it would give. As in 0.28.0. A later "decide by" makes it unlikely.
+- **Guarded by:** no test of this order; tried by hand. The parts by the entry above.
+
+### A day that is fixed, and what the calendar would now give it
+- **Scenario:** today is fixed at 12:00 on "Weekdays" (Vacant). A booking is made at 13:00; or the booking that took the day is
+  cancelled at 14:00; or `Cadence: Vacant` is put on the calendar.
+- **Catch:** nothing changed, rightly, and nothing said so: the page showed a booking on a day that ran as empty, with no word on
+  what a person could do.
+- **Rule now:** the day is held against what the calendar and the rules would now give it (`_compare_fixed`). When that is another
+  template, today in the Planner says "The calendar and the rules now give 'Standard day' (Booked); today stays as decided. To
+  change today, choose a template here.", the week shows a ⚠, and Activity says it once for each change of that text. Nothing is
+  decided, changed or sent. The same template by another rule says nothing. A rule edited after "decide by" shows too, in a
+  storyline with a calendar rule, and so does another default. Sensors are not read: a sensor rule can no longer take today. A
+  rule below the one that holds that waits on a calendar keeps nothing back; one above does, and then, and while Home Assistant is
+  away, the text stays as it was. It goes when the calendar agrees again, when a person plans the day, when the day is opened
+  again ("decide by" moved later), when no rule reads a calendar any more, and with the date. A restart neither loses it nor says
+  it again. Said again when it went and came back, also after a day planned by hand was given back.
+- **Guarded by:** `tests/test_day_is_fixed.py::test_a_booking_made_after_the_day_is_fixed_is_said_and_changes_nothing`,
+  `::test_a_booking_cancelled_after_the_day_is_fixed_is_said_and_changes_nothing`,
+  `::test_a_vacant_pick_at_13_00_changes_nothing_and_at_09_00_changes_the_day`, `::test_a_day_on_the_default_says_it_too`,
+  `::test_the_same_template_by_another_rule_says_nothing`, `::test_a_rule_edited_after_the_day_is_fixed_shows_too`,
+  `::test_one_line_for_each_change_of_what_it_would_give`, `::test_it_is_judged_once_for_each_read`,
+  `::test_while_the_calendar_cannot_be_read_the_text_stays_as_it_was`,
+  `::test_a_rule_below_that_waits_on_a_calendar_keeps_nothing_back`, `::test_a_sensor_rule_above_keeps_nothing_back`,
+  `::test_nothing_is_said_while_the_day_is_open`, `::test_a_day_opened_again_or_rules_that_read_no_calendar_end_it`,
+  `::test_nothing_is_said_of_a_day_planned_by_hand_or_decided_by_a_sensor`,
+  `::test_nothing_is_said_of_a_decision_that_read_a_sensor`,
+  `::test_a_day_put_back_on_the_default_is_compared_with_the_default`, `::test_it_goes_with_the_day`,
+  `::test_nothing_is_compared_before_the_building_is_placed`, `::test_a_record_that_does_not_read_is_no_text`,
+  `::test_a_storyline_whose_rules_read_no_calendar_is_never_compared`, `::test_each_storyline_says_its_own`.
+
+### The night of a day that stays as decided
+- **Scenario:** no rule took today, so it runs the default. A booking is made at 14:00, and the page says that today stays as
+  decided. The default's last chapter runs on past midnight.
+- **Catch:** a day a rule took is stored; one left on the default is not. Once it was yesterday its rules were judged again,
+  on the calendar as it was by then, so at 00:00 the running night changed to the other template and its lights with it.
+  0.28.0 did the same, but promised nothing. Found by the simulation of 0.29.0.
+- **Rule now:** a past day with no decision, no template chosen and no chapters of its own is the default, and no rule is judged
+  for it (`Engine._decide`): the night runs on as it was, and the Planner shows the day as "default". A day a rule took keeps its
+  decision, as before.
+- **Guarded by:** `tests/test_day_is_fixed.py::test_the_night_of_a_day_that_stays_as_decided_runs_on_as_it_was`,
+  `::test_a_past_day_no_rule_took_is_judged_by_nothing`.
+
+### A day nobody decided at all
+- **Scenario:** a storyline with rules on dates alone is added at 14:00, or Cadence was stopped through its whole open time; or
+  "decide by" is 00:00, where no rule ever takes a day.
+- **Rule now:** the same rule: the day ran the default, so it is the default, also for the night past midnight and in the Planner
+  afterwards. 0.28.0 changed the night to the rule's template at midnight, and showed the past day by a rule that never had it.
+  Ruled so for 0.29.0. The day before a site's first tick reads "default" too.
+- **Guarded by:** `tests/test_day_is_fixed.py::test_a_past_day_no_rule_took_is_judged_by_nothing`, and the recorded Planner
+  answers of `tests/test_conditions_reported_as_before.py::test_a_site_with_no_named_condition_posts_and_answers_as_before`.
+
+### A first decision part-way through a chapter, with the same chapter ids
+- **Scenario:** the default runs only when occupied; at 08:00 the building is empty and dark. At 08:15 a booking is read and
+  "Booked" takes the day, whose template was made from the default with **Duplicate** and is lit whoever is there.
+- **Catch:** a first decision makes no template change: its look goes out because its chapter is another than the one on. A
+  duplicate keeps the ids of its places, so Coffee (`coffee`) was taken for the Coffee already on, though it had only been noted
+  in the empty building, or sent before everybody left, or was another shared chapter under the same id. Nothing was sent, and the
+  booked building stayed dark until the next chapter.
+- **Rule now:** then, and only then, the tick makes the template change a replaced decision makes, at once
+  (`_passes_for_the_one_on`): when the new template's current chapter has the id of the one on for today, the template is
+  another than the last tick ran, and that chapter was only noted, or the building has emptied (or is fading off) and the new
+  day does not itself run only when occupied, or the two places use different shared chapters. The same shared chapter already
+  on is not sent again and a hold on it stays. A chapter not started yet, yesterday's under the same id, and one under another
+  id come in as they did. A light switched on by hand in the empty building gives way: its hold ends and the new look is sent.
+  A chapter waiting "from the next chapter" goes on waiting, a person's change on the same tick wins, away lights stay, and
+  with auto mode off or Home Assistant away nothing is sent until Cadence can act again. **Known:** when what counts as on is
+  the default beneath, only noted in an empty building, and both templates have the same default, nothing is sent until the
+  next chapter, also when somebody comes in meanwhile (on a new day that runs only when occupied, whoever comes in gets the
+  look). Left for the rework of the default.
+- **Guarded by:** `tests/test_first_decision.py::test_a_booking_read_in_an_empty_building_lights_the_new_day`,
+  `::test_the_same_by_a_sensor_rule`, `::test_a_building_used_earlier_in_the_chapter_and_empty_again_is_lit`,
+  `::test_a_building_that_is_fading_off_gets_its_look_back`, `::test_the_same_id_with_another_chapter_sends_the_new_look`,
+  `::test_a_booking_read_on_the_first_tick_after_a_restart_sends_the_new_look`,
+  `::test_lights_switched_on_by_hand_give_way_to_the_new_day`,
+  `::test_they_give_way_to_a_new_day_that_runs_only_when_occupied_too`,
+  `::test_a_day_taken_while_auto_mode_is_off_comes_up_when_it_is_on_again`,
+  `::test_a_day_taken_while_home_assistant_is_away_comes_up_when_it_is_back`,
+  `::test_the_same_chapter_already_on_is_not_sent_again`,
+  `::test_a_day_that_also_runs_only_when_occupied_leaves_an_emptied_building_alone`,
+  `::test_a_chapter_with_the_id_that_has_not_started_changes_nothing`,
+  `::test_yesterdays_chapter_under_the_id_that_is_on_comes_in_as_before`,
+  `::test_a_reset_that_gives_the_day_back_to_its_rule_changes_nothing`,
+  `::test_a_day_waiting_for_its_next_chapter_goes_on_waiting`,
+  `::test_a_person_s_change_on_the_same_tick_comes_in_as_they_asked`, `::test_the_away_lights_stay_when_a_rule_takes_the_day`;
+  `tests/test_calendar_last_known.py::test_a_last_known_day_taken_part_way_through_lights_an_emptied_building`. No test of the
+  default beneath (tried by hand).
 
 ### A Planner page opened before a replacement saves the day
 - **Scenario:** the page was loaded at 09:00 with the day decided "Weekdays"; at 10:00 a booking replaces it with
@@ -2136,8 +2413,9 @@ Most entries are one of a few mistakes. Check a new feature against each.
 - **Rule now:** nothing is decided, judged again or replaced before the building's place is known: Home Assistant says it
   at the first connection, and it is saved, so after a restart it is known from the start (`_restore_place`). A first start
   with no saved place decides nothing until the first connection. A first decision needs the place, not the connection, as
-  before: while Home Assistant is away the calendars cannot tell (what was read before may no longer be so: a calendar rule
-  above the winner holds the day, and the day runs the default), and sensors read as they last did, as before; a rule on
+  before: while Home Assistant is away the calendars cannot tell, nor does what they last said count (it may no longer be so, and
+  nothing can be sent: a rule above the winner that reads one, for an event or a calendar pick, holds the day, and the day runs
+  the default until the first connected tick), and sensors read as they last did, as before; a rule on
   dates alone with nothing uncertain above it takes the day at 00:00 during an outage. Judging a decision again needs the
   connection (fresh answers): a read made just before Home Assistant went away is judged once it is back.
 - **Guarded by:** `tests/test_rejudge.py::test_nothing_is_decided_or_judged_again_before_the_building_is_placed`,
@@ -2152,7 +2430,8 @@ Most entries are one of a few mistakes. Check a new feature against each.
   counted on one site and not on another.
 - **Rule now:** one rule for every site: a decision with `ahead` is judged again until "decide by" when the calendars are
   read afresh, and when this storyline's rules, the site's named conditions or its calendars differ from what it was last
-  judged with (`Engine._rule_inputs`, compared on the Settings the tick reads anyway: no store read of its own). So a save
+  judged with (`Engine._judged_by`, compared on the Settings the tick reads anyway: no store read of its own), also while no
+  calendar can be read (0.29.0: see "A day a rule has, while one calendar is out"). So a save
   that changes them judges the day once on the next tick, through the same path; a save that changes nothing else, or an
   edit that leaves the same rule winning as it decided, saves and says nothing (the winning rule's own edits: the next
   entry). Another storyline's rules saved judge only that storyline. A decision that read a sensor stays settled. After "decide by", nothing.
@@ -2199,7 +2478,7 @@ Most entries are one of a few mistakes. Check a new feature against each.
   with no calendar.
 - **Rule now:** what is switched is the site's (`SwitchedByHand`, one document, read once and kept in memory). On its next
   tick every storyline whose enabled rules use a condition whose switch for today changed judges the switch by its own
-  effect (`_switch_step`, then `_judge_again` with `switched`), whatever the time: when it changes the winner, the new
+  effect (`_switch_step`, then `_judge_switch`), whatever the time: when it changes the winner, the new
   template comes in as a replaced decision's does (from its next chapter, at once when it has none left today), with the
   rule line saying `switched on by hand`. The switch itself
   sends nothing and says one line in the site's main log: `<name>: switched on by hand for <date>`, `switched off`, `back
@@ -2223,15 +2502,43 @@ Most entries are one of a few mistakes. Check a new feature against each.
 - **Scenario:** after "decide by" a calendar read by a rule above stops answering; "Group in" is switched on.
 - **Rule now:** the decision stays while that rule cannot tell (rule 8). The switch is not taken as judged: each tick
   tries again until the rules above can tell, then judges once. The same while Home Assistant is not connected or has not
-  said where the building is. A restart meanwhile keeps it waiting (see "A restart").
+  said where the building is. A restart meanwhile keeps it waiting (see "A restart"). Since 0.29.0 this is so only after
+  "decide by": while the day is open the rule above is told by what its calendar last said, and the switch counts on the next
+  tick. A fixed day goes by no calendar, so what one last said does not count for it either.
 - **Guarded by:** `tests/test_condition_by_hand.py::test_a_switch_waits_while_a_rule_above_cannot_tell`,
-  `::test_a_switch_pending_while_a_rule_above_cannot_tell_survives_a_restart`.
+  `::test_a_switch_pending_while_a_rule_above_cannot_tell_survives_a_restart`; while the day is open
+  `tests/test_calendar_last_known_switches.py::test_a_switch_on_a_day_a_rule_has_counts_at_once_while_a_calendar_above_is_out`.
+
+### A switch made or taken back while the calendar is out
+- **Scenario:** a night is booked, and "Group in" is switched off for it in the app. The calendar goes out, and the switch is
+  taken back. Or the switch is made and taken back during the outage. Or there are two calendars and two switches.
+- **Catch:** the first builds of 0.29.0 kept what the rules had made of the day, the switch in it: taken back, the booked night
+  stayed vacant, or ran the default until the calendar answered.
+- **Rule now:** only what the calendars said is kept, never a switch. A switch counts as it stands when the day is judged;
+  taken back, the day goes by what the calendar last said: the booked night is booked. (After a restart, with nothing kept, it
+  waits for the calendar like any day.) A switch that alone made a day certain while Home Assistant was away is no judging of
+  that day. A day as last known that a switch makes certain loses the words; a switch that changes nothing leaves them, and
+  lets nothing else in.
+- **Guarded by:**
+  `tests/test_calendar_last_known_switches.py::test_a_switch_taken_back_during_the_outage_no_longer_decides_the_day`,
+  `::test_a_booked_night_switched_off_stays_off_and_is_booked_again_once_taken_back`,
+  `::test_a_switch_made_and_taken_back_during_the_outage_leaves_a_booked_night`,
+  `::test_a_switch_made_and_taken_back_on_the_day_leaves_a_booked_day`,
+  `::test_a_switch_made_and_taken_back_while_home_assistant_was_away_all_morning`,
+  `::test_a_switch_taken_back_after_decide_by_brings_no_old_answer_back`,
+  `::test_a_booking_read_on_one_calendar_while_a_switch_stands_for_the_other_is_kept`,
+  `::test_a_booking_cancelled_on_one_calendar_while_a_switch_stands_for_the_other_stays_gone`,
+  `::test_two_switches_for_two_calendars_taken_back_one_after_the_other`,
+  `::test_a_night_switched_on_with_its_calendar_never_read_stays_on`,
+  `::test_a_fixed_day_keeps_its_mark_when_a_switch_changes_nothing`,
+  `::test_a_switch_that_changes_nothing_lets_nothing_else_in_while_its_calendar_is_out`,
+  `tests/test_calendar_last_known.py::test_a_condition_switched_on_by_hand_makes_a_last_known_day_certain`.
 
 ### A switch on an undecided day that is held past "decide by"
-- **Scenario:** "South booked" (its calendar unread all morning) above "Group" (uses "Group in"); decide by 12:00. At 09:00
-  "Group in" is switched on; the calendar answers at 13:40 with no booking. Also: "Group in" switched on two days ahead for
-  a day held the same way; and Cadence off overnight, first ticking today at 14:00, with yesterday's switches the last it
-  kept and a switch for today.
+- **Scenario:** "South booked" (its calendar unread all morning, and never read since the start, so that nothing it said
+  counts) above "Group" (uses "Group in"); decide by 12:00. At 09:00 "Group in" is switched on; the calendar answers at 13:40
+  with no booking. Also: "Group in" switched on two days ahead for a day held the same way; and Cadence off overnight, first
+  ticking today at 14:00, with yesterday's switches the last it kept and a switch for today.
 - **Catch:** before "decide by" a switch on a day no rule had taken was taken as seen at once, leaving the day to the scan,
   even while the scan was held; once "decide by" passed the scan never ran, so the switch was never judged: no decision,
   no Activity line, the day on the default, while the Planner showed "Group in" switched on by hand. The same switch made
@@ -2242,12 +2549,15 @@ Most entries are one of a few mistakes. Check a new feature against each.
   it waits unseen, and after "decide by" it is judged by its own effect once the rules above can tell. Switches seen on
   another day count for nothing today: today's are new until judged (a day with nothing switched is as before). Answered
   before "decide by" with no booking, the scan makes an ordinary first decision at once; answered with a booking, the rule
-  above wins and the switch changes nothing and is then seen.
+  above wins and the switch changes nothing and is then seen. Since 0.29.0 a calendar that was read within the 48 hours holds no
+  open day: the rule above is told by what it last said, the switch is judged at once, and a booking read after "decide by" does
+  not come in through it.
 - **Guarded by:** `tests/test_condition_by_hand.py::test_a_switch_on_an_undecided_day_held_past_decide_by_is_judged_once_the_rule_above_can_tell`,
   `::test_a_switch_held_before_decide_by_is_a_first_decision_once_the_rule_above_can_tell`,
   `::test_a_switch_held_by_a_rule_above_that_then_holds_changes_nothing_and_is_seen`,
   `::test_a_switch_set_days_ahead_waits_out_a_day_held_past_decide_by`,
-  `::test_a_first_tick_after_decide_by_judges_today_s_switch_with_yesterday_s_kept`.
+  `::test_a_first_tick_after_decide_by_judges_today_s_switch_with_yesterday_s_kept`;
+  `tests/test_calendar_last_known_switches.py::test_a_switch_judged_on_an_undecided_day_lets_nothing_in_once_the_day_is_fixed`.
 
 ### A date ahead
 - **Rule now:** nothing is stored for that day (decisions are only ever today's): the switch is there when the day is
@@ -2369,6 +2679,158 @@ Most entries are one of a few mistakes. Check a new feature against each.
   `::test_a_site_with_no_named_condition_starts_with_no_new_document`,
   `::test_a_site_that_switched_nothing_writes_no_more_runtime`.
 
+## Calendar picks
+
+An event titled `Cadence: <word>` switches a named condition for its dates (`on_words`, `off_words`, 0.29.0). It is part of
+what the calendar says: read, kept and fixed with the day as any event, never a person's switch.
+
+### The app's switch, a pick and the condition's own conditions
+- **Scenario:** `Cadence: Vacant` is on the calendar for Friday; somebody switches "Group in" on in the Planner; a group is
+  booked too. Or two calendars have `Cadence: Vacant` and `Cadence: Occupied` for the same day; or the same pick is there
+  twice.
+- **Rule now:** the app wins over a pick, a pick over the condition's own conditions, and of two picks "on" wins (an occupied
+  building is not to go dark by a slip). All are shown: the day lists every pick for the condition with whether it is the one
+  gone by (`DayCondition.picks`, `used`), the page says which wins where they disagree, and of two alike one is used. Above
+  them stand a template chosen for the day and chapters of its own; the page then names the picks and says that what is chosen
+  wins. Taken back, a switch leaves the pick. One pick reaches every storyline, each by its own rules.
+- **Guarded by:** `tests/test_calendar_picks.py::test_the_app_s_switch_wins_and_both_are_shown`,
+  `::test_two_picks_that_disagree_on_wins_and_both_are_shown`, `::test_of_the_same_pick_twice_one_is_used`,
+  `::test_the_app_s_switch_taken_back_leaves_the_pick_last_read`, `::test_a_day_planned_by_hand_is_not_touched_by_a_pick`,
+  `::test_one_pick_reaches_every_storyline_each_by_its_own_rules`;
+  `tests/test_rules_named.py::test_picks_switch_on_and_off_and_on_wins`,
+  `::test_which_pick_is_named_and_which_conditions_it_switches`; the pages were looked at in a browser.
+
+### A pick read after "decide by"
+- **Scenario:** `Cadence: Vacant` is put on the calendar at 13:00 for today, which is booked and fixed. Then somebody switches
+  another condition in the app, or "Group in" itself off.
+- **Catch:** taken for a switch, a pick would have changed a fixed day, or come in by the back door with the next switch.
+- **Rule now:** a pick counts for today as an event does: until "decide by". After it the day stays, and says what the
+  calendar would give. What a person switched is read apart from the picks (`_switched_by_hand`), and a switch is judged with
+  the same picks before and after it. "Group in" switched off is then what the pick says already: no winner changes, so the
+  day stays, as after a booking cancelled too late; choosing a template is what changes it. The record of the switches seen
+  holds no pick, also over a restart.
+- **Guarded by:** `tests/test_calendar_picks.py::test_a_pick_read_after_decide_by_is_not_taken_for_a_switch`,
+  `::test_an_app_switch_with_no_effect_lets_no_pick_in_after_decide_by`,
+  `::test_an_app_switch_to_what_a_late_pick_already_says_changes_nothing`, `::test_a_pick_is_judged_once_over_a_restart`,
+  `::test_a_pick_read_while_the_day_is_open_takes_it_as_an_event_does`,
+  `::test_a_pick_read_while_the_day_is_open_puts_a_booked_day_on_vacant`,
+  `tests/test_day_is_fixed.py::test_a_vacant_pick_at_13_00_changes_nothing_and_at_09_00_changes_the_day`.
+
+### A pick whose calendar cannot be read
+- **Scenario:** "School day" (Monday to Friday) is switched off for Wednesday by `Cadence: No school`; the calendar goes out
+  on Wednesday at 09:00, or before midnight, or Home Assistant itself goes away. Or `Cadence: Occupied` is on the calendar
+  that is out and `Cadence: Vacant` on the one that answers.
+- **Catch:** nothing could be told of the pick, but the condition's own conditions could be: Wednesday is a weekday, so the school
+  day came back at 09:00. The other way round, "off" was all that was left to read, and an occupied day turned vacant.
+- **Rule now:** one rule for both directions (`rules.picked`): where what an unread calendar last said would switch the condition
+  otherwise than what is read now does (on, off or not at all), the condition cannot be told on what is read now, whatever its own
+  conditions say, and the judging goes on to what the calendars last said. So the pick stays, on or off, for the 48 hours, and a
+  pick read now that says the same counts at once. A fixed day says nothing of a pick that cannot be read. While Home Assistant is
+  away the new day waits, as it does for an event, and is judged on the first connected tick; the Planner's row for today then
+  cannot tell either, and lists no pick.
+- **Guarded by:** `tests/test_calendar_picks.py::test_a_condition_switched_off_stays_off_while_its_calendar_cannot_be_read`,
+  `::test_on_still_wins_while_its_calendar_cannot_be_read`,
+  `::test_a_pick_is_untold_while_a_calendar_not_read_last_said_otherwise`,
+  `::test_a_pick_stays_while_its_calendar_cannot_be_read`,
+  `::test_a_pick_counts_for_48_hours_while_its_calendar_cannot_be_read`,
+  `::test_a_fixed_day_says_nothing_of_a_pick_whose_calendar_cannot_be_read`,
+  `::test_a_condition_switched_off_waits_for_home_assistant`, `::test_a_pick_waits_for_home_assistant_as_an_event_does`,
+  `::test_while_home_assistant_is_away_a_pick_s_row_says_what_an_event_s_does`;
+  `tests/test_calendar_last_known.py::test_a_calendar_pick_is_kept_as_an_event_is`.
+
+### One calendar gone for good while another holds the bookings
+- **Scenario:** "Group in" has words and looks for a booking on the north calendar. The south calendar was removed in Home
+  Assistant and is still set up in Cadence, so it has never been read. A group is booked on the north one.
+- **Catch:** a pick could be on any calendar set up, so taken strictly the condition could never be told again.
+- **Rule now:** with no pick seen on what is read, and none known on what is not, the condition holds by its own conditions
+  when they hold: the booking counts. Only "does not hold" becomes "cannot tell", naming the calendar, since a pick there
+  could switch it on; then a rule on it holds the day back until the calendar answers or is taken out of Settings. The app's
+  switch always answers.
+- **Guarded by:** `tests/test_calendar_picks.py::test_a_calendar_never_read_does_not_hide_a_booking_on_another`,
+  `::test_a_calendar_never_read_leaves_the_condition_untold`, `::test_a_day_ahead_names_the_calendar_a_pick_could_be_on`,
+  `tests/test_rules_named.py::test_a_pick_that_cannot_be_ruled_out`.
+
+### A day decided on "no pick" while the calendar is out
+- **Scenario:** the south calendar held no pick for tomorrow when it was last read, and is out at midnight. `Cadence:
+  Occupied` is put on it meanwhile. "Group" reads the calendar through its picks alone; below it stands a weekday rule, or a
+  sensor's.
+- **Rule now:** "no pick" is what the calendar last said, so "Group" does not hold, and does not wait: the rule below takes
+  the day at 00:00, as last known. The first good read while the day is open judges it again, also when the rule that has it
+  reads a sensor, and "Group" takes it. Borne out, a decision by a sensor is then settled; one from dates goes on following
+  the calendar.
+- **Guarded by:** `tests/test_calendar_picks.py::test_a_day_decided_on_no_pick_is_judged_again_when_the_calendar_answers`,
+  `::test_a_rule_that_reads_the_calendar_only_through_picks_goes_by_the_last_read_and_does_not_wait`.
+
+### A misspelt pick, and a title that only mentions one
+- **Scenario:** `Cadence: Vacnt`; "Re: Cadence: Occupied"; "Occupied" alone; `Cadence: Occupied` in an event's description.
+- **Rule now:** only the whole title counts (capitals and spaces aside), and a word no condition has switches nothing. It is
+  found on the Templates page: **Try an event** says that no condition has the word, and the coming 28 days list the pick with
+  "switches nothing". The day's conditions in the Planner do not mention it.
+- **Guarded by:** `tests/test_rule_checks.py::test_a_pick_whose_word_no_condition_has_is_shown_as_switching_nothing`,
+  `tests/test_calendar_picks.py::test_a_plain_event_is_no_pick`, `tests/test_rules_named.py::test_what_a_title_says_as_a_pick`,
+  `::test_a_condition_s_words_are_tidied`.
+
+### A pick is also an event
+- **Scenario:** "Booked" takes any event on the north calendar, and `Cadence: Vacant` is put on that same calendar.
+- **Rule now, as ruled:** the pick switches off the conditions that have the word, and is an event for every other rule and
+  condition: "Booked" takes the day as a booking. A condition a pick switches is not told by its own conditions, so it is safe
+  from its own pick. The manual advises a calendar no such rule reads, or words for the rule; **Try an event** says it when it
+  is so. The coming list has such an event under the rule that takes it, and not under the rule whose condition it switches.
+- **Guarded by:** `tests/test_rule_checks.py::test_a_pick_is_an_event_too_and_both_are_said`,
+  `::test_a_pick_is_no_event_of_the_rule_whose_condition_it_switches`, `::test_a_rule_says_whether_the_event_counts_for_it`.
+
+### A look, or music, by a pick, past midnight and through an outage
+- **Scenario:** Late runs from 20:00 until past midnight with a look by "Group in", which a pick on its own day switched on.
+  At 00:01 the calendars were last read for the new date.
+- **Catch:** what was kept of yesterday was dropped at midnight, so the look went plain one tick after it.
+- **Rule now:** what the calendars said of yesterday is kept as long as of any day: its last chapter may still run, or start
+  after midnight, and is judged for its own day. A look and the music go by a pick, or an event, for the 48 hours of an
+  outage, also on a day with a template chosen or after a Reset, and the calendar is asked for again meanwhile.
+- **Guarded by:** `tests/test_calendar_picks.py::test_a_look_by_a_pick_runs_on_past_midnight`,
+  `::test_music_that_starts_after_midnight_follows_a_pick_on_its_own_day`, `::test_a_look_and_a_music_choice_follow_a_pick`,
+  `::test_a_look_follows_the_calendar_for_48_hours_while_it_cannot_be_read`,
+  `::test_music_follows_the_calendar_while_it_cannot_be_read`,
+  `::test_a_day_a_person_has_in_hand_keeps_its_looks_during_an_outage`,
+  `tests/test_calendar_last_known.py::test_what_is_kept_is_of_yesterday_and_the_days_after`.
+
+### A pick taken off the calendar, and a condition with no words
+- **Rule now:** a pick deleted a week ahead leaves nothing behind: it was never stored. A pick over several days counts on
+  each. A site whose conditions have no words reads, asks, keeps and says what it did, `Cadence: …` on its calendar or not.
+- **Guarded by:** `tests/test_calendar_picks.py::test_a_pick_taken_off_the_calendar_a_week_ahead_leaves_nothing`,
+  `::test_a_pick_counts_on_every_date_of_its_event`, `::test_with_no_words_nothing_new_is_read_kept_or_said`,
+  `::test_a_condition_with_words_reads_every_calendar`.
+
+## Checking the rules on the Templates page
+
+### The two tools go by the rules, and leave nothing behind
+- **Scenario:** a rule is tried on an event, or the coming days are listed, during an outage, with a paused rule, with a rule
+  that reads a sensor, while a condition is switched in the app.
+- **Catch:** a second way of judging would sooner or later say something else than the day does; and judging the rules sets
+  the wish to ask a calendar again, which the tick would have acted on.
+- **Rule now:** both judge with the engine's own judging and matcher (`_judge_rules`, `rules.rule_events`), read no sensor,
+  ask the calendars nothing, and put the wish back as it was. A trial is a day with that event alone: no switch in the app,
+  nothing that is really on the calendar. The list goes by what the calendars last said, marked "as last known", and names a
+  calendar of which nothing counts. A paused rule is judged as if it were on, so that it can be checked first; it never wins,
+  but one paused after it took today still has today. A rule that has a day through a pick alone says so (`by_pick`), but not
+  a day the app's switch gave it, one a person planned, one a pick only left to it, or today when the pick was turned round
+  after the day was fixed.
+- **Known:** a rule a pick makes hold but that does not have the day (a higher rule has it, or it is paused) reads "No event
+  matched." when no event of its own is there; the pick itself is under "Calendar picks". Today while Home Assistant is away
+  is listed by what the calendars last said, where the Planner's row for today cannot tell.
+- **Guarded by:** `tests/test_rule_checks.py::test_nothing_is_asked_written_or_left_to_ask`,
+  `::test_the_app_s_switches_do_not_colour_a_trial`, `::test_a_paused_rule_is_shown_and_never_wins`,
+  `::test_a_paused_rule_lists_what_it_would_match_and_takes_no_day`, `::test_a_rule_paused_after_it_took_today_still_has_it`,
+  `::test_a_day_a_rule_has_through_a_pick_alone_is_said`,
+  `::test_a_pick_turned_round_once_today_is_fixed_is_not_how_a_rule_has_it`,
+  `::test_a_rule_that_reads_a_sensor_says_so_only_while_it_cannot_be_told`,
+  `::test_while_a_calendar_cannot_be_read_what_it_last_said_is_listed_and_marked`,
+  `::test_while_home_assistant_is_away_every_calendar_is_as_it_last_said`,
+  `::test_before_anything_was_read_every_calendar_is_unread`,
+  `::test_today_while_no_rule_has_it_yet_is_listed_with_no_sensor_read`,
+  `::test_the_first_match_and_its_reason_are_as_before`, `::test_each_storyline_answers_with_its_own_rules`. The page itself
+  was looked at in headless Chrome only: nobody has seen it on a real phone, in Safari or Firefox, through Home Assistant's
+  ingress, or with a long calendar.
+
 ## Looks and music by a named condition
 
 ### A look whose named condition cannot be told
@@ -2377,7 +2839,8 @@ Most entries are one of a few mistakes. Check a new feature against each.
 - **Catch:** until 0.26.0 a look's `conditions` were stored and not judged: a look with only them always matched. Judged as
   "no event", the look would be decided on a guess.
 - **Rule now:** a look's `conditions` must all hold, beside the rest of its `when` (`Engine._look_holds`, called by
-  `choose_variant`). "Cannot tell" does not hold: the look is passed over, the next is tried, the chapter's default is the
+  `choose_variant`). A calendar not read counts as it last said, for 48 hours (0.29.0); only where nothing it said counts can the
+  condition not be told. "Cannot tell" does not hold: the look is passed over, the next is tried, the chapter's default is the
   fallback. Judged as a rule's calendars are, a look whose condition reads a calendar that was not read asks for the
   calendars again once a minute. A chapter that changes look while it runs takes the look on the tick the calendar answers,
   with the usual "Variant change" line and fade; nothing new is said about why.
@@ -2412,13 +2875,13 @@ Most entries are one of a few mistakes. Check a new feature against each.
 ### A calendar outage longer than the cache, mid-chapter
 - **Scenario:** a chapter that changes look while it runs has "Group" on through a booking read at 09:00; at 10:00 the
   calendar call starts failing and keeps failing past 10:15. Or Home Assistant restarts with the calendar unavailable.
-- **Rule now:** a failing call caches nothing, so once the day's read is 15 minutes old the condition cannot tell, the
-  look is passed over, and the chapter goes to its default look ("Variant change"); when the calendars are read again it
-  goes back ("Variant change" again). Both follow the rules ("cannot tell" for a calendar not read; a look that cannot be
-  told is passed over); a chapter that picks its look once is not moved.
-- **Guarded by:** no test of the outage itself; the parts by
-  `tests/test_named_looks.py::test_a_look_that_cannot_be_told_is_passed_over_and_taken_on_a_later_tick` and
-  `tests/test_calendar_read.py::test_a_failing_call_is_tried_each_tick_and_said_once_per_outage`.
+- **Catch:** in 0.28.0, once the day's read was 15 minutes old the condition could not be told, the look was passed over, and the
+  chapter went to its default look and back again when the calendars were read.
+- **Rule now:** the look goes by what the calendar last said, for 48 hours, and nothing is sent. After that, or after a restart of
+  Cadence during the outage, the condition cannot be told: the look is passed over, the chapter goes to its default look ("Variant
+  change"), and goes back when the calendars are read again. A chapter that picks its look once is not moved.
+- **Guarded by:** `tests/test_calendar_picks.py::test_a_look_follows_the_calendar_for_48_hours_while_it_cannot_be_read` (by an
+  event and by a pick); a restart during it is not tested for a look.
 
 ### A chapter with no default look
 - **Scenario:** every look of a chapter has a condition, and the first is "Group"; "Group in" cannot be told, or does not
@@ -2460,7 +2923,8 @@ Most entries are one of a few mistakes. Check a new feature against each.
 ### A music choice by a named condition
 - **Scenario:** "Group music" asks for "Group in"; the calendar is not answered when the chapter's music is due, then
   answers; or the condition is switched on by hand mid-chapter.
-- **Rule now:** judged once, when the chapter's music is due, with the switches and the calendars for the chapter's day;
+- **Rule now:** judged once, when the chapter's music is due, with the switches and the calendars for the chapter's day (one not
+  read as it last said, for 48 hours: `tests/test_calendar_picks.py::test_music_follows_the_calendar_while_it_cannot_be_read`);
   "cannot tell" passes the choice over and the chapter's own music plays. Nothing judges it again while the chapter runs.
   The Planner's days ahead name the choice from the calendars read ahead and the switches for that day.
 - **Guarded by:** `tests/test_chapter_music.py::test_a_music_choice_that_cannot_be_told_is_passed_over_and_not_judged_again`,
@@ -2497,10 +2961,15 @@ Most entries are one of a few mistakes. Check a new feature against each.
   answered.
 - **Catch:** judging the conditions through the engine's calendar helper would have left the "ask again" wish set, and the
   tick would have called once a minute for a calendar nothing that runs the building reads.
-- **Rule now:** a day's conditions are judged from the calendars as this storyline last read them (the Planner's own read
-  made just before, or, when that call fails, the read cached before it; and the cache on the tick; today while Home
-  Assistant is away, with none: see the next entry); the wish is left as it was. No call is added, for any site.
-- **Guarded by:** `tests/test_conditions_reported.py::test_conditions_are_judged_from_the_calendars_as_read_with_no_call_added`.
+- **Rule now:** a day's conditions are judged from the calendars as this storyline last read them (the Planner's own read made
+  just before, or, when that call fails, the read cached before it; and the cache on the tick; today while Home Assistant is
+  away, with none: see the next entry); the wish is left as it was. No call is added, for any site. Since 0.29.0 a calendar
+  not read counts there as it last said, as it does for the rules: a day was taken "as last known" by a condition whose row
+  said "cannot tell". **Known:** the row names the event it goes by and does not say "as last known"; the day's reason does.
+  And while a calendar is out a day's reason can name an event that is not in the day's list of events, which is what was read
+  now.
+- **Guarded by:** `tests/test_conditions_reported.py::test_conditions_are_judged_from_the_calendars_as_read_with_no_call_added`,
+  `tests/test_calendar_last_known.py::test_the_planner_s_word_on_a_condition_goes_by_what_was_kept_too`; no test of the last two.
 
 ### Today's conditions while Home Assistant is away
 - **Scenario:** the calendars were read at 09:00 with a booking for "Group in"; Home Assistant goes away and the Planner is
@@ -2508,9 +2977,11 @@ Most entries are one of a few mistakes. Check a new feature against each.
 - **Catch:** today's chip said "holds" from the cached read while the tick's own judging (`_take`) said the day cannot be
   told: the page and the building disagreed.
 - **Rule now:** today, while Home Assistant is not connected and calendars are set up, the conditions are judged with no
-  calendar answer, as `_take` judges the rules: one that reads a calendar cannot tell (`calendar not loaded`); a switch, a
+  calendar answer, as `_take` judges the rules: one that reads a calendar cannot tell (`calendar not loaded`, or `the calendar
+  could not be read` where a calendar pick is what cannot be told); a switch, a
   date and a sensor still answer. Days ahead stay on the calendars as read, in step with the day predictions.
-- **Guarded by:** `tests/test_named_wave.py::test_today_s_calendar_conditions_cannot_tell_while_home_assistant_is_away`.
+- **Guarded by:** `tests/test_named_wave.py::test_today_s_calendar_conditions_cannot_tell_while_home_assistant_is_away`,
+  `tests/test_calendar_picks.py::test_while_home_assistant_is_away_a_pick_s_row_says_what_an_event_s_does`.
 
 ### Many conditions with long names on the days entity
 - **Rule now:** `holds` is posted on a day only when a named condition holds there (switched on counts, "cannot tell" does
@@ -2524,10 +2995,28 @@ Most entries are one of a few mistakes. Check a new feature against each.
 - **Rule now:** a day says its storyline's "decide by" time (`open_until`) only while its decision, today's as stored or the
   one predicted for a day ahead, was made from calendars and dates alone, and "decide by" has not passed. A decision stored
   by 0.25.0 is settled (read from the decision, not worked out again from the rules); a day planned by hand, a decision that
-  read a sensor, a day no rule takes, a past day and a site with no rule say nothing.
+  read a sensor, a day no rule takes, a past day and a site with no rule say nothing. Today's decision as last known says it too,
+  one that read a sensor included, until a good read has settled it (0.29.0).
 - **Guarded by:** `tests/test_conditions_reported.py::test_open_until_while_a_decision_on_calendars_and_dates_may_still_change`,
   `::test_no_open_until_for_a_decision_that_read_a_sensor`, `::test_no_open_until_for_a_decision_stored_before_this_release`,
-  `::test_no_open_until_for_a_day_planned_by_hand`, `::test_no_open_until_and_no_conditions_on_a_site_with_no_rule`.
+  `::test_no_open_until_for_a_day_planned_by_hand`, `::test_no_open_until_and_no_conditions_on_a_site_with_no_rule`,
+  `tests/test_calendar_last_known.py::test_a_sensor_rule_above_does_not_settle_a_last_known_day`.
+
+### Where "as last known" is said
+- **Scenario:** a day rests on what a calendar last said: a rule's day, a coming day, or a day on the default.
+- **Rule now:** the reason of the day ends with "as last known: the calendar could not be read" when what a calendar not read
+  last said told the rule that has the day or one above it, and only then; the Activity line that gives a day to a rule does
+  so too. Today on the default says it while the day is open (it costs a storyline no extra judging unless a rule waits on a
+  calendar). **Known:** once today is fixed, a default that rested on it reads only "default": nothing judges the day any
+  more, and nothing keeps it. The other way round, the words stay on a rule's day that is fixed, also after the calendar has
+  answered and agreed (with an early "decide by", all day). When the default takes over because nothing is known, nothing is
+  said at that moment: the line that the calendar could not be read came when the outage began.
+- **Guarded by:** `tests/test_calendar_last_known.py::test_today_on_the_default_says_it_too`,
+  `::test_today_on_the_default_with_nothing_kept_does_not_say_so`,
+  `::test_today_is_judged_once_more_for_its_words_only_where_a_rule_waits_on_a_calendar`,
+  `::test_a_coming_day_no_rule_takes_says_it_too`, `::test_a_coming_day_that_does_not_rest_on_what_was_kept_does_not_say_so`,
+  `::test_a_day_that_is_certain_names_no_rule_by_what_was_kept`, `::test_a_last_known_day_that_is_fixed_stays_and_says_so`,
+  `::test_the_mark_is_a_key_only_when_it_is_there`; no test of the default once it is fixed (tried by hand).
 
 ### A rule that cannot be told yet, in the Planner's day
 - **Scenario:** a calendar rule above the default during a calendar outage (or Home Assistant away), or a rule using a
@@ -3204,6 +3693,23 @@ in this repository. That is a debt. Go through these again when the router, the 
 - A booking added to today's calendar within the last 15 minutes before "decide by" can be read only after it, and then
   changes nothing: the calendars are read every 15 minutes (a read at exactly the "decide by" time is already past it).
   Found by the 0.26.0 simulation; the 15-minute read is as before.
+- A look or a music choice by a condition reads the calendar and the calendar picks as they are when it is judged, also after
+  today's template is fixed: `Cadence: Occupied` read at 14:00 changes the look of a chapter that changes look while it runs,
+  though the day stays as decided. As in 0.28.0.
+- A switch in the app after "decide by" that changes which rule wins brings the day up to date with everything as it is then,
+  a late booking or calendar pick included. As in 0.28.0 (see "A switch that changes the winner, after something else
+  changed").
+- After "decide by", switching a condition in the app to what the calendar already says changes nothing: a booking cancelled
+  at 13:00, then "Group in" switched off. The switch has no effect of its own (`_judge_switch`). As in 0.28.0; choosing the
+  template does it, and the page says so. Guarded, for a late pick, by
+  `tests/test_calendar_picks.py::test_an_app_switch_to_what_a_late_pick_already_says_changes_nothing`.
+- A fixed day whose decision read a sensor says nothing of the calendar: the calendar alone cannot be held against it. Guarded by
+  `tests/test_day_is_fixed.py::test_nothing_is_said_of_a_decision_that_read_a_sensor`.
+- A template's default that runs for days with no chapter above it is dated by the day it began on. That day is no longer read
+  once it is before yesterday, so its look by a calendar event or a calendar pick is lost on the third day, with every
+  calendar answering (tried by hand). An event's was lost so in 0.28.0. Left for the rework of the default.
+- With "decide by" at 00:00 the coming days still show what the rules would give, though no rule ever takes a day; and with a
+  rule that reads a calendar, today says on every such day that the calendar and the rules would give something else.
 - A replaced decision's looks wait for the new template's next chapter, while the rest of the day changes at once: the new
   template's "run only when occupied" is taken on that tick, as for a template changed by hand "from the next chapter",
   and what the new rule sets beside the template (occupancy, auto mode, its note) is written to the day when the decision
