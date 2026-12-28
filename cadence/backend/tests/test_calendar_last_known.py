@@ -278,6 +278,25 @@ async def test_what_was_read_under_a_clock_far_ahead_does_not_count_for_ever(eng
     assert _ahead(eng, later)["reason"] == "Every day · every day"
 
 
+async def test_what_was_read_later_than_the_clock_now_says_does_not_count(eng, fake_ha):
+    """The clock was a few hours ahead when NORTH was last read, and is put back: how long ago that was cannot be told."""
+    await _evening(eng, fake_ha)
+    assert _ahead(eng, NEXT)["rule_id"] == "group_in"
+    await _out(eng, fake_ha, 19)
+    assert _ahead(eng, NEXT)["reason"] == "Every day · every day"
+
+
+async def test_a_read_from_later_than_the_clock_now_says_is_not_fresh(eng, fake_ha):
+    """The calendars were read under a clock 50 hours ahead: put back, they are read again at once, not in 50 hours."""
+    await _evening(eng, fake_ha)
+    for k, (t, v) in list(eng.calendar_cache.items()):
+        eng.calendar_cache[k] = (t + 50 * 3600, v)
+    assert eng._cached_events(NEXT) is None
+    _cancel(fake_ha, "Youth group")
+    await _tick(eng, DAY, 22, 51)
+    assert _ahead(eng, NEXT)["reason"] == "Every day · every day"
+
+
 async def test_a_sensor_rule_above_does_not_settle_a_last_known_day(eng, fake_ha):
     """A decision below a sensor rule is settled as soon as it is made; one made as last known is not: until "decide by" the next
     good read judges it, and the Planner says until when it may change. The same rule: from then on it is settled."""

@@ -2640,8 +2640,9 @@ class Engine:
         return judged
 
     def _still_counts(self, when: datetime) -> bool:
-        """Whether what a calendar said at `when` still counts now. (Either way: the host's clock may have been put right since.)"""
-        return abs(self.now() - when) <= timedelta(hours=LAST_KNOWN_HOURS)
+        """Whether what a calendar said at `when` still counts now. Not when that is still to come: the host's clock has been put
+        back since, and how long ago it was cannot be told."""
+        return timedelta(0) <= self.now() - when <= timedelta(hours=LAST_KNOWN_HOURS)
 
     def _day_read(self, day: date, s: Settings, now: Calendars = None, *, live: bool = False) -> DayRead:
         """The one reader of a day's calendars: whatever judges by them or shows them takes them from here, the events and the
@@ -3209,9 +3210,9 @@ class Engine:
 
     def _cached_events(self, day: date) -> dict[str, list[dict] | None] | None:
         """The day's calendars as last read (each one's events, or None when it was not read), or None when the day was
-        not read in the last 15 minutes."""
+        not read in the last 15 minutes. (A stamp still to come, the host's clock having been put back since, is not fresh.)"""
         c = self.calendar_cache.get(day.isoformat())
-        if c and time.time() - c[0] < 900:
+        if c and 0 <= time.time() - c[0] < 900:
             return c[1]
         return None
 
