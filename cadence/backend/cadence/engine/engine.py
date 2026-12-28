@@ -2568,25 +2568,15 @@ class Engine:
         return Template(**raw) if raw else None
 
     def _scan_rules(self, day: date, s: Settings, now: datetime) -> bool:
-        """Day-of rule check. If the day is still open (no own chapters, no manual choice, not yet taken by a
-        rule, before the scan cutoff), the building's place is known, and a rule matches right now with no rule above it
-        that cannot tell (`_judge_day`), record the decision on the day plan, with whether it was made from calendars and dates
-        alone (`ahead`), and apply the rule's extras, recording what they set (`set`). Home Assistant need not be connected,
-        as before: while it is not, the calendars cannot tell (a calendar rule above holds the day), and the sensors read as
-        they last did. Where a calendar not read holds the day, and on a day nobody could judge while it was open, what the
-        calendars last said counts (`_rules_for_today`); the decision and its line say so. A day found planned by hand while it
-        is open needs no late judging: put back to automatic after "decide by" it is the default, as before. Returns True when a
-        rule took the day."""
+        """Day-of rule check. When the building's place is known and today's rules give the day, which no rule has yet, to one
+        (`_rules_for_today`), record the decision on the day plan, with whether it was made from calendars and dates alone
+        (`ahead`) and as last known, and apply the rule's extras, recording what they set (`set`). Home Assistant need not be
+        connected, as before: while it is not, the calendars cannot tell (a calendar rule above holds the day), and the sensors
+        read as they last did. Returns True when a rule took the day."""
         plan = self.plan(day)
-        is_open = self._scan_open(s, now)
-        by_hand = plan is not None and (plan.chapters is not None or bool(plan.template_id))
         if self._place is None:
             return False  # the clock may not be the building's yet
-        if ((by_hand and is_open) or (plan and plan.decision)) and self._rules_read_calendar(s):
-            self._judged_on = day.isoformat()
-        if by_hand or (plan and plan.decision) or not s.rules:
-            return False
-        judged = self._rules_for_today(day, s, is_open=is_open)
+        judged = self._rules_for_today(day, s, now, plan)
         if judged is None or judged.held or not judged.matches:
             return False
         matches = judged.matches
@@ -2621,25 +2611,32 @@ class Engine:
         )
         plan.decision.set = self._apply_rule_extras(plan, next(r for r in s.rules if r.id == m.rule_id))
 
-    def _rules_for_today(self, day: date, s: Settings, *, is_open: bool) -> Judging | None:
-        """Today, which no rule has yet, judged by its rules (`_judge_day`); None when it is not to be judged any more. While the
-        day is open, on every tick. While Home Assistant is not connected it waits where a calendar rule stands above: nothing can
-        be sent, and the first connected tick asks for the calendars.
+    def _rules_for_today(self, day: date, s: Settings, now: datetime, plan: DayPlan | None) -> Judging | None:
+        """Today's rules judged, for a day that is still to be given to one; None when it is not: a rule has it, a person has it
+        in hand (own chapters, a template chosen), or its time has passed.
 
-        Once "decide by" has passed: once more, on the first connected tick, for a day nobody could judge while it was
+        While the day is open it is judged on every tick (`_judge_day`). While Home Assistant is not connected it waits where a
+        calendar rule stands above: nothing can be sent, and the first connected tick asks for the calendars.
+
+        Once "decide by" has passed it is judged once more, on the first connected tick, when nobody could judge it while it was
         open (the calendars not read, Home Assistant away, Cadence stopped). Only calendars and dates count then: a sensor can
-        no longer take today. `_judged_on` tells such a day: an earlier date. Never when nothing is known of the days before,
-        nor for a storyline that leaves its days no open time, nor for one whose rules read no calendar."""
-        iso, connected, reads = day.isoformat(), self.ha.connected.is_set(), self._rules_read_calendar(s)
-        if not is_open:
-            if not reads or not connected or self._judged_on == iso:
-                return None
-            before, self._judged_on = self._judged_on, iso
-            if before is None or before > iso or not self._scan_open(s, at(day, "00:00", self.tz)):
-                return None
-        judged = self._judge_day(day, s, live=is_open)
-        if reads and connected and not judged.last_known and not self._reaches(s, judged.matches, judged.waits):
-            self._judged_on = iso  # no calendar is waited for
+        no longer take today. `_judged_on`, set here alone, tells such a day: an earlier date. Never when nothing is known of the
+        days before, nor for a storyline that leaves its days no open time, nor for one whose rules read no calendar."""
+        if not s.rules:
+            return None
+        iso, before, judged = day.isoformat(), self._judged_on, None
+        reads, connected, is_open = self._rules_read_calendar(s), self.ha.connected.is_set(), self._scan_open(s, now)
+        if plan is not None and (plan.decision or plan.chapters is not None or plan.template_id):
+            done = is_open or plan.decision is not None
+        elif is_open:
+            judged = self._judge_day(day, s, live=True)
+            done = connected and not judged.last_known and not self._reaches(s, judged.matches, judged.waits)  # no calendar is waited for
+        else:
+            done = connected
+            if reads and connected and before is not None and before < iso and self._scan_open(s, at(day, "00:00", self.tz)):
+                judged = self._judge_day(day, s, live=False)
+        if reads and done:
+            self._judged_on = iso
         return judged
 
     def _still_counts(self, when: datetime) -> bool:
@@ -2666,13 +2663,9 @@ class Engine:
         except ValueError:
             return None
 
-    def _tidy_last_read(self, day: date, s: Settings) -> None:
-        """At the end of a tick: the days before yesterday, and what no longer counts, are dropped from `_last_read`; and the last
-        date judged is written when it is new (none for a storyline whose rules read no calendar). Yesterday stays: its last
-        chapter runs on past midnight, or starts after it, and its looks and music are judged for that day. Not before Home
-        Assistant has said where the building is."""
-        if self._place is None:
-            return
+    def _tidy_last_read(self, day: date) -> None:
+        """At the end of a tick: the days before yesterday, and what no longer counts, are dropped from `_last_read`. Yesterday
+        stays: its last chapter runs on past midnight, or starts after it, and its looks and music are judged for that day."""
         first = add_days(day, -1).isoformat()
         counts = {
             iso: {cal: said for cal, said in read.items() if self._still_counts(said.when)}
@@ -2680,6 +2673,10 @@ class Engine:
             if iso >= first
         }
         self._last_read = {iso: read for iso, read in counts.items() if read}
+
+    def _keep_judged_on(self, s: Settings) -> None:
+        """At the end of a tick: the last date judged is written when it is new; none is kept for a storyline whose rules read no
+        calendar."""
         if not self._rules_read_calendar(s):
             self._judged_on = None
         if self._judged_on != self._judged_saved:
@@ -4969,7 +4966,9 @@ class Engine:
             self._note_alive(s)
         if not self.ha.connected.is_set() or self._resend is not None:
             self._note_up(s)
-        self._tidy_last_read(day, s)
+        if self._place is not None:  # (else the date may not be the building's yet)
+            self._tidy_last_read(day)
+            self._keep_judged_on(s)
 
     async def first_status(self) -> EngineStatus | None:
         """The latest status. When nothing has looked at the building yet (a start, or a storyline just added) it is worked out
