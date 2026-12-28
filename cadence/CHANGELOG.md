@@ -54,8 +54,8 @@
   booking made in the afternoon, say. Now that night runs on as it was, and the Planner shows the past
   day as "default". The same goes for a storyline's first day when it was added after **Rules may take
   today until**, and, where no rule reads a calendar, for a day that Cadence was stopped through until
-  then. With that time at 00:00 no rule ever takes a day, so nights no longer change to a rule's
-  template after midnight there either.
+  then. With that time at 00:00 no rule takes a day by itself (only when a condition is switched in the
+  Planner), so nights no longer change to a rule's template after midnight there either.
 - **Activity names a calendar that is out while others answer:** `The calendar "calendar.north_hall" could
   not be read`, once, and `… is being read again` when it is back. In 0.28.0 only a failure of them all
   was said. Only a storyline that uses a calendar says it.
@@ -68,9 +68,10 @@
 - **Going back to 0.28.0.** Everything loads. 0.28.0 does not know the calendar words: `Cadence:
   Occupied` is an event like any other there. It forgets the words when it next saves the settings (from
   any page: a rule moved is enough), so write them down first, and type them again when you come back to
-  0.29.0. A day that a calendar pick had taken goes back to its rules if it may still change, and stays
-  as it is if it is fixed. The note on a fixed day, the words "as last known" and what the calendars
-  last said are not there.
+  0.29.0. Today, when a calendar pick had taken it and it may still change, goes back to its rules as soon
+  as 0.28.0 runs and has read the calendars: the lights follow from the next chapter, or at once when no
+  chapter is left to start today. A day that is fixed stays as it is. The note on a fixed day, the words
+  "as last known" and what the calendars last said are not there.
 
 ## 0.28.0
 

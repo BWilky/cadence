@@ -1142,7 +1142,7 @@ Found while writing this file, and true of 0.14.0; some were found while 0.19.0 
 - **A chapter with no default look uses its first look when no look holds** (0.26.0), even when that look's own named condition cannot tell or does not hold (`choose_variant`'s last line). Ruled to stay; the editor and the manual say so.
 - **A removed storyline's entities can stay in Home Assistant until it restarts** (0.27.0): when Home Assistant cannot be reached at the removal, and for one that was left out, which has no engine to take them out.
 - **A dashboard card shows the first storyline unless its configuration names another by id** (which the cards can from the versions in section 15). Another storyline's entities are not named on `sensor.cadence_status`, so a card cannot find them by itself.
-- **With "decide by" at 00:00 the coming days still show what the rules would give** (the Planner and `sensor.cadence_days`), though no rule ever takes a day there; and a storyline with a calendar rule then says on every day what the calendar and the rules would give instead (`_compare_fixed`).
+- **With "decide by" at 00:00 the coming days still show what the rules would give** (the Planner and `sensor.cadence_days`), though no rule takes a day there by itself, by a calendar, a date or a sensor (`_scan_open` is never true): only a switch in the app gives a day to a rule, when it changes which one wins (`_judge_switch`, whatever the time); and a storyline with a calendar rule then says on every day what the calendar and the rules would give instead (`_compare_fixed`).
 - **The rule editor's "Words" field drops a comma as it is typed**, since it writes the words back on every key. The calendar words in Settings do not.
 
 ## 22. Further reading

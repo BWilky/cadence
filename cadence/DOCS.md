@@ -577,8 +577,12 @@ it was.
   calendar that day is only said, and a person changes today. It also leaves little room to recover.
   If the calendar cannot be read at midnight and Cadence was restarted in the meantime, the day is fixed
   on the default template at 00:30, and stays on it when the calendar answers at 00:45.
-- **00:00** leaves no time at all: no rule takes any day, and every day runs the default template unless you
-  choose one. (For the days ahead the Planner still shows what the rules would give.)
+- **00:00** leaves no time at all: no rule takes a day by itself, whether it goes by the calendar, a date or
+  a sensor, and every day runs the default template unless you choose one. A condition switched in the
+  Planner still counts, on the day or set ahead, when it changes which rule would have the day: "Group in"
+  switched on for tomorrow, with nothing booked, gives tomorrow to its rule as the day begins. With a group
+  booked already it changes nothing, and the day stays on the default: choose the template then. (For the
+  days ahead the Planner still shows what the rules would give.)
 
 **When a calendar cannot be read,** the rules go by what it last said, for up to 48 hours, and the day
 says "as last known: the calendar could not be read" (see *Conditions* below). A day that nobody could
@@ -1725,6 +1729,16 @@ with nothing booked.
   pick has not. The condition the pick switches is safe: its own conditions do not count that day. **Try
   an event** (see *The Templates page*) says "It is also an event: a rule that takes any event on this
   calendar counts it as one." when that is so.
+- **Every calendar in Settings counts.** A pick could be on any calendar set up in Cadence, so a condition
+  with words needs them all, also one that has nothing to do with it. When one of them cannot be read and
+  nothing it said before counts (it has been out for more than 48 hours, or Cadence was restarted while it
+  was out), the condition **cannot tell**, unless it holds by its own conditions, a pick on another calendar
+  switches it, or you switch it in the Planner. A rule that uses it then keeps the day open and the rules
+  beneath it wait: a day that no rule has yet runs the default template, and stays on it when the calendar
+  has not answered by **Rules may take today until**. You see it in the Planner, where the condition reads
+  **cannot tell** and names the calendar, and in Activity: `The calendar "calendar.south_rooms" could not be
+  read`. So before you give a condition words, take a calendar that no longer answers off the list under
+  **Settings → System → Connections**.
 - **A misspelt word switches nothing,** and the day's **Conditions** in the Planner do not mention it.
   **On the calendar, the coming 28 days** on the Templates page does: "switches nothing: no condition
   has this word".
@@ -2428,8 +2442,9 @@ for.
 
 **Which days an event counts for.** The dates it covers on the building's own clock. An all-day event
 from Friday to Sunday counts for the three days. A booking from 18:00 to 23:00 counts for that day, one
-from 22:00 to 01:00 for both days, and one that ends at midnight for the day it ends, not for the day
-that begins then. One written in another time zone counts for the dates it has here.
+from 22:00 to 01:00 for both days, and one that ends at midnight only for the day before that midnight:
+from 18:00 on Friday to 00:00 is a booking for Friday, not for Saturday. One written in another time zone
+counts for the dates it has here.
 
 **How often.** Cadence reads the calendars for yesterday to four weeks ahead, again once a read is 15
 minutes old. So a change made on the calendar shows in Cadence within about a quarter of an hour, and

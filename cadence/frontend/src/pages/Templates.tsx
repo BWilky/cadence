@@ -366,7 +366,7 @@ export function Templates({ path }: { path: string }) {
             { key: "when", head: "When", cell: (r) => (r.conditions.length ? conditionsLine(r.conditions, settings.named_conditions ?? [], " & ") : "every day") },
           ]}
         />
-        <Field label="Rules may take today until" help="Until this time today follows the calendar and the rules. After it today is fixed, and only a person changes it, in the app. 00:00 leaves no time at all: no rule would take any day.">
+        <Field label="Rules may take today until" help="Until this time today follows the calendar and the rules. After it today is fixed, and only a person changes it, in the app. 00:00 leaves no time at all: no rule takes a day by itself, only when a condition is switched in the Planner.">
           <CutoffInput stored={settings.rule_scan_until} onSave={saveCutoff} onFail={fail} />
         </Field>
       </Section>

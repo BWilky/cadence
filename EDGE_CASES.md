@@ -2303,7 +2303,7 @@ Most entries are one of a few mistakes. Check a new feature against each.
 
 ### A day nobody decided at all
 - **Scenario:** a storyline with rules on dates alone is added at 14:00, or Cadence was stopped through its whole open time; or
-  "decide by" is 00:00, where no rule ever takes a day.
+  "decide by" is 00:00, where no rule takes a day by itself (only a switch in the app gives it one: see "Known and accepted").
 - **Rule now:** the same rule: the day ran the default, so it is the default, also for the night past midnight and in the Planner
   afterwards. 0.28.0 changed the night to the rule's template at midnight, and showed the past day by a rule that never had it.
   Ruled so for 0.29.0. The day before a site's first tick reads "default" too.
@@ -2327,7 +2327,8 @@ Most entries are one of a few mistakes. Check a new feature against each.
   with auto mode off or Home Assistant away nothing is sent until Cadence can act again. **Known:** when what counts as on is
   the default beneath, only noted in an empty building, and both templates have the same default, nothing is sent until the
   next chapter, also when somebody comes in meanwhile (on a new day that runs only when occupied, whoever comes in gets the
-  look). Left for the rework of the default.
+  look). As in 0.28.0. Another default in the new template is another chapter, and its look is sent. Left for the rework of the
+  default.
 - **Guarded by:** `tests/test_first_decision.py::test_a_booking_read_in_an_empty_building_lights_the_new_day`,
   `::test_the_same_by_a_sensor_rule`, `::test_a_building_used_earlier_in_the_chapter_and_empty_again_is_lit`,
   `::test_a_building_that_is_fading_off_gets_its_look_back`, `::test_the_same_id_with_another_chapter_sends_the_new_look`,
@@ -3004,19 +3005,23 @@ what the calendar says: read, kept and fixed with the day as any event, never a 
 
 ### Where "as last known" is said
 - **Scenario:** a day rests on what a calendar last said: a rule's day, a coming day, or a day on the default.
-- **Rule now:** the reason of the day ends with "as last known: the calendar could not be read" when what a calendar not read
-  last said told the rule that has the day or one above it, and only then; the Activity line that gives a day to a rule does
-  so too. Today on the default says it while the day is open (it costs a storyline no extra judging unless a rule waits on a
-  calendar). **Known:** once today is fixed, a default that rested on it reads only "default": nothing judges the day any
-  more, and nothing keeps it. The other way round, the words stay on a rule's day that is fixed, also after the calendar has
-  answered and agreed (with an early "decide by", all day). When the default takes over because nothing is known, nothing is
-  said at that moment: the line that the calendar could not be read came when the outage began.
+- **Rule now:** the reason ends with "as last known: the calendar could not be read" when what a calendar not read last said
+  told the rule that has the day or one above it. A coming day is judged for it each time, and so is today on the default
+  while it is open (it costs a storyline no extra judging unless a rule waits on a calendar). On a rule's day the words are
+  put on when the decision is made or replaced, with the Activity line that says so. **Known:** a decision made on a good read
+  whose calendar goes out afterwards stays without them, though it too is then judged again on what the calendar last said.
+  And once today is fixed, a default that rested on it reads only "default": nothing judges the day any more, and nothing
+  keeps it. The other way round, the words stay on a rule's day that is fixed, also after the calendar has answered and agreed
+  (with an early "decide by", all day). When the default takes over because nothing is known, nothing is said at that moment:
+  the line that the calendar could not be read came when the outage began.
 - **Guarded by:** `tests/test_calendar_last_known.py::test_today_on_the_default_says_it_too`,
   `::test_today_on_the_default_with_nothing_kept_does_not_say_so`,
   `::test_today_is_judged_once_more_for_its_words_only_where_a_rule_waits_on_a_calendar`,
   `::test_a_coming_day_no_rule_takes_says_it_too`, `::test_a_coming_day_that_does_not_rest_on_what_was_kept_does_not_say_so`,
   `::test_a_day_that_is_certain_names_no_rule_by_what_was_kept`, `::test_a_last_known_day_that_is_fixed_stays_and_says_so`,
-  `::test_the_mark_is_a_key_only_when_it_is_there`; no test of the default once it is fixed (tried by hand).
+  `::test_the_mark_is_a_key_only_when_it_is_there`,
+  `tests/test_calendar_picks.py::test_a_pick_stays_while_its_calendar_cannot_be_read` (decided on a good read: no words); no
+  test of the default once it is fixed (tried by hand).
 
 ### A rule that cannot be told yet, in the Planner's day
 - **Scenario:** a calendar rule above the default during a calendar outage (or Home Assistant away), or a rule using a
@@ -3708,8 +3713,12 @@ in this repository. That is a debt. Go through these again when the router, the 
 - A template's default that runs for days with no chapter above it is dated by the day it began on. That day is no longer read
   once it is before yesterday, so its look by a calendar event or a calendar pick is lost on the third day, with every
   calendar answering (tried by hand). An event's was lost so in 0.28.0. Left for the rework of the default.
-- With "decide by" at 00:00 the coming days still show what the rules would give, though no rule ever takes a day; and with a
-  rule that reads a calendar, today says on every such day that the calendar and the rules would give something else.
+- With "decide by" at 00:00 no rule takes a day by itself, by a calendar, a date or a sensor. A switch in the app still does
+  what it does after any "decide by" (`_judge_switch`), made for today or days ahead: when it changes which rule wins, the day
+  goes to the rule that then wins, as the day begins or on the next tick. "Group in" switched on with nothing booked gives the
+  day to "Group"; with a group booked already it changes no winner, and the day stays on the default. As in 0.28.0 (tried by
+  hand on both). The coming days still show what the rules would give; and with a rule that reads a calendar, today says on
+  every such day that the calendar and the rules would give something else.
 - A replaced decision's looks wait for the new template's next chapter, while the rest of the day changes at once: the new
   template's "run only when occupied" is taken on that tick, as for a template changed by hand "from the next chapter",
   and what the new rule sets beside the template (occupancy, auto mode, its note) is written to the day when the decision
