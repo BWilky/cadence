@@ -516,6 +516,40 @@ async def test_a_switch_on_a_day_a_rule_has_counts_at_once_while_a_calendar_abov
     assert _decision(eng, NEXT)[:2] == ["every_day", "vacant"] and not _marked(eng) and len(_said(eng)) == 3
 
 
+@pytest.mark.parametrize("restart", [False, True], ids=["running", "after a restart"])
+@pytest.mark.parametrize("out", ["one", "all"])
+async def test_an_edit_to_the_rules_counts_on_a_day_a_rule_has_while_the_calendars_are_out(eng, fake_ha, store, tmp_path, out, restart):
+    """"Wednesday", put above "Every day" at 09:20, replaces it on the next tick, whether one calendar is out or no call is answered; and
+    nothing is judged again for it on the ticks after."""
+    _site(eng, EVERY_DAY)
+    await _tick(eng, NEXT, 0, 5)
+    if out == "all":
+        fake_ha.failing[("calendar", "get_events")] = "no answer"
+    await _out(eng, fake_ha, 9, day=NEXT)
+    if restart:
+        eng = make_engine(store, fake_ha, tmp_path)
+        await _tick(eng, NEXT, 9, 10)
+    said = len(_said(eng))
+    _edit(eng, rules=[TemplateRule(id="wed", name="Wednesday", template_id="standard_day", conditions=[_weekdays(2)]), EVERY_DAY])
+    for mm in (20, 21, 40):
+        await _tick(eng, NEXT, 9, mm)
+        assert _decision(eng, NEXT) == ["wed", "standard_day", True, {}] and not _marked(eng)
+        assert _said(eng)[said:] == ["2026-09-23: now 'Standard day' (Wednesday), was 'Vacant' (Every day): Wednesday, from the next chapter"]
+
+
+async def test_a_rule_paused_while_no_calendar_answers_loses_the_day_it_has(eng, fake_ha):
+    """"Group in" has the day as last known; with it paused, what the calendars last said gives the day to "Choir"."""
+    _booking(fake_ha, NEXT, "Youth group")
+    _booking(fake_ha, NEXT, "Rehearsal", SOUTH)
+    await _taken(eng, fake_ha, GROUP_RULE, CHOIR, EVERY_DAY)
+    fake_ha.failing[("calendar", "get_events")] = "no answer"
+    await _read(eng, NEXT, 9)
+    assert _decision(eng, NEXT) == TAKEN and _marked(eng)
+    _edit(eng, rules=[GROUP_RULE.model_copy(update={"enabled": False}), CHOIR, EVERY_DAY])
+    await _tick(eng, NEXT, 9, 1)
+    assert _decision(eng, NEXT)[:2] == ["choir", "standard_day"] and _marked(eng) and len(_said(eng)) == 2
+
+
 async def test_a_switch_that_changes_nothing_lets_nothing_else_in_while_its_calendar_is_out(eng, fake_ha):
     """"Guests" took the day on its sensor, and is settled; the sensor is off by now. NORTH is out, with nothing booked when it last
     answered: "Group" switched off is what it was, so the day stays."""
