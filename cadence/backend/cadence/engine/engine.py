@@ -595,7 +595,7 @@ class Engine:
         self._last_read: dict[str, dict[str, LastRead]] = {}
         self._calendar_asked = False  # a condition that reads a calendar was judged on a day that calendar was not read for
         self._calendar_tried_at: datetime | None = None  # when the tick last asked for the calendars (`self.now()`)
-        self._calendar_outage = False  # a failed call was said once (a storyline with a calendar condition): say when it is back
+        self._calendars_out: set[str] = set()  # the calendars said to be out (a storyline with a calendar condition): say when they are back
         self._music_reads_calendar = False  # a music choice with a calendar condition was judged by this engine
         self._look_reads_calendar = False  # a look whose conditions read a calendar was judged by this engine
         # What today's decision was last judged on (`_judged_by`): judged again only when some of it is new (`_judge_again`).
@@ -3403,8 +3403,8 @@ class Engine:
         except Exception as exc:  # noqa: BLE001
             if not self._reads_calendars(s):
                 self._log("warning", "calendar", f"calendar.get_events failed: {exc}")  # each time, as before
-            elif not self._calendar_outage:
-                self._calendar_outage = True
+            elif not self._calendars_out.issuperset(s.calendars):
+                self._calendars_out = set(s.calendars)
                 self._log("warning", "calendar", f"The calendars could not be read: {exc}")
             return unread
         got: dict[str, dict[str, list[dict]]] = {k: {} for k in days}
@@ -3437,9 +3437,7 @@ class Engine:
         # Not read: a calendar Home Assistant left out of its answer (it leaves out one that is unavailable or missing),
         # and one whose state is unavailable or unknown, whatever it answered.
         silent = {cal for cal in s.calendars if cal not in resp or self.ha.state(cal) in ("unavailable", "unknown")}
-        if self._calendar_outage and len(silent) < len(set(s.calendars)):  # back only once a calendar set up was read
-            self._calendar_outage = False
-            self._log("info", "calendar", "The calendars are being read again")
+        self._say_calendars_out(s, silent)
         out: dict[str, dict[str, list[dict] | None]] = {}
         when = self.now().astimezone(UTC)
         for k, read in got.items():
@@ -3451,6 +3449,21 @@ class Engine:
             if self._place is not None:  # (else the dates may not be the building's yet)
                 self._last_read.setdefault(k, {}).update({cal: LastRead(when, evs) for cal, evs in per.items() if evs is not None})
         return out
+
+    def _say_calendars_out(self, s: Settings, silent: set[str]) -> None:
+        """Once an outage each, in Activity: the calendars that a call which answered left out (`silent`), by a storyline that
+        judges a calendar condition, and those that are back. All of them back from a call that failed is said as one; one that is
+        still out then is said only when it is back too."""
+        out = self._calendars_out.intersection(s.calendars)  # (one no longer set up is not back)
+        if out and out == set(s.calendars) and silent < out:
+            self._log("info", "calendar", "The calendars are being read again")
+        else:
+            for cal in sorted(out - silent):
+                self._log("info", "calendar", f'The calendar "{cal}" is being read again')
+        new = silent - out if self._reads_calendars(s) else set()
+        for cal in sorted(new):
+            self._log("warning", "calendar", f'The calendar "{cal}" could not be read')
+        self._calendars_out = (out & silent) | new
 
     # ------------------------------------------------------------------ variant selection
     def choose_variant(

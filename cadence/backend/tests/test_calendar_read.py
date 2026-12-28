@@ -312,6 +312,8 @@ RETREAT = TemplateRule(id="retreat", name="Retreat", template_id="vacant", condi
 CHOIR = TemplateRule(id="choir", name="Choir", template_id="vacant", conditions=[_cal(calendars=(BETA,))])
 QUIET = TemplateRule(id="quiet", name="Nothing booked", template_id="vacant", conditions=[_cal(negate=True)])
 BETA_UNREAD = f'the calendar "{BETA}" could not be read'
+BETA_OUT = f'The calendar "{BETA}" could not be read'
+BETA_BACK = f'The calendar "{BETA}" is being read again'
 
 
 async def test_a_calendar_left_out_of_the_answer_is_not_read(eng, fake_ha, monkeypatch):
@@ -390,7 +392,7 @@ async def test_a_calendar_not_read_is_asked_for_again_once_a_minute_until_it_ans
     called = await _tick_every(eng, fake_ha, _at(DAY, 0, 15), 180)
     assert called == [0]  # the minute since the last call was up: asked at once, then not again
     assert eng.plan(DAY).decision.rule_id == "choir"
-    assert _activity(eng, "calendar") == []
+    assert _activity(eng, "calendar") == [("warning", "calendar", BETA_OUT), ("info", "calendar", BETA_BACK)]  # once an outage
 
 
 async def test_a_calendar_not_read_that_no_condition_reads_is_not_asked_for_again(eng, fake_ha):
@@ -502,6 +504,39 @@ async def test_a_failing_call_is_tried_each_tick_and_said_once_per_outage(eng, f
     _freeze(eng, _at(DAY, 0, 30))
     await eng.tick()
     assert _activity(eng, "calendar")[2:] == [("warning", "calendar", "The calendars could not be read: down again")]
+
+
+async def test_a_calendar_out_beside_one_that_answers_is_said_once_an_outage(eng, fake_ha):
+    """Left out of the answer, or answered for with its state unknown. A call that then fails is another outage, of them all;
+    once one is read again, the other is said only when it is back too. One taken out of Settings meanwhile is not back."""
+
+    async def read(minute: int) -> list[str]:
+        _age(eng, 901)
+        _freeze(eng, _at(DAY, 9, minute))
+        before = len(_activity(eng, "calendar"))
+        await eng.tick()
+        return [message for _, _, message in _activity(eng, "calendar")[before:]]
+
+    _site(eng, CHOIR)
+    assert await read(0) == []
+    fake_ha.unanswered_calendars.add(BETA)
+    assert [await read(m) for m in (1, 2, 3)] == [[BETA_OUT], [], []]
+    fake_ha.unanswered_calendars.clear()
+    assert [await read(m) for m in (4, 5)] == [[BETA_BACK], []]
+    fake_ha.set(BETA, "unknown")
+    assert await read(6) == [BETA_OUT]
+    fake_ha.failing[("calendar", "get_events")] = "boom"
+    assert [await read(m) for m in (7, 8)] == [["The calendars could not be read: boom"], []]
+    fake_ha.failing.clear()
+    assert [await read(m) for m in (9, 10)] == [["The calendars are being read again"], []]
+    fake_ha.set(BETA, "off")
+    assert await read(11) == [BETA_BACK]
+    fake_ha.set(BETA, "unknown")
+    assert await read(12) == [BETA_OUT]
+    s = eng.settings()
+    s.calendars = [ALPHA]
+    eng.save_settings(s)
+    assert await read(13) == []
 
 
 async def test_a_site_with_no_calendar_condition_calls_and_says_as_before(eng, fake_ha):

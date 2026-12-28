@@ -7,7 +7,8 @@ Planner's days (`GET /api/days`, without the two keys this release adds, which a
 previews, every Activity line and the number of calendar calls. `AS_BEFORE` was recorded by running `_trace` in a
 `git archive 8ad565f cadence/backend` export with this file copied in, `PYTHONPATH` set to the export's backend. Since 0.29.0
 one of the Planner's days differs: the Monday before the site's first tick, which no rule took, is "default" there, no longer
-what the rules would say of it now ("Weekdays · Monday")."""
+what the rules would say of it now ("Weekdays · Monday"); and Activity has two lines more, for the one calendar of two that is
+left out: that it could not be read, and that it is being read again."""
 
 from __future__ import annotations
 
@@ -24,7 +25,7 @@ from .conftest import make_engine
 from .test_rejudge import BOOKED, DAY, GUESTS, NORTH, SOUTH, WEEKDAYS, _booking, _cal, _client, _sensor, _site, _tick
 
 NEW_KEYS = ("conditions", "open_until")
-AS_BEFORE = {"posts": 7, "calls": 12, "lines": 7, "views": 23, "sha256": "5659c5226db79e68482ce1dedc0f1217622d42eb1083ecf5c5dff0e66db05836"}
+AS_BEFORE = {"posts": 7, "calls": 12, "lines": 9, "views": 23, "sha256": "5aa67e882914667880899625dfe34ef7711b425fb86ac14233e606a839d25f7f"}
 
 
 @pytest.fixture

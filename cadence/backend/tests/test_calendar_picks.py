@@ -582,10 +582,10 @@ async def test_an_unread_calendar_is_asked_for_once_a_minute_and_an_outage_said_
     _stale(eng)
     for mm in (10, 11, 12):
         await _tick(eng, DAY, 9, mm)
-    assert _calendar_lines(eng) == ["The calendars could not be read: no answer"]
+    assert _calendar_lines(eng) == [f'The calendar "{SOUTH}" could not be read', "The calendars could not be read: no answer"]
     fake_ha.failing.clear()
     await _tick(eng, DAY, 9, 13)
-    assert _calendar_lines(eng)[1:] == ["The calendars are being read again"]
+    assert _calendar_lines(eng)[2:] == ["The calendars are being read again"]
 
 
 # ---------------------------------------------------------------------------------------------------- the other judgings
