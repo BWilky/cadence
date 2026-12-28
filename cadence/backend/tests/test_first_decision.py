@@ -52,6 +52,13 @@ def _two_days(eng, *rules, **group) -> None:
     _template(eng, "group", "Group day", **group)
 
 
+def _occupied_only(eng) -> None:
+    """The rules' template runs only when occupied, as the default does (`_vacant_mode`)."""
+    group = eng.store.get(KIND_TEMPLATE, "group")
+    group["presence"] = eng.store.get(KIND_TEMPLATE, "standard_day")["presence"]
+    eng.store.put(KIND_TEMPLATE, "group", group)
+
+
 async def _read(eng, hh: int, mm: int = 0, day: date = DAY) -> None:
     """A tick that reads the calendars again."""
     _stale(eng)
@@ -145,6 +152,21 @@ async def test_lights_switched_on_by_hand_give_way_to_the_new_day(eng, fake_ha):
     assert _sent(fake_ha, n) == [QUIET] and not eng.hold.active
 
 
+async def test_they_give_way_to_a_new_day_that_runs_only_when_occupied_too(eng, fake_ha):
+    """Somebody is in, by the light they switched on: the new day's look is for them."""
+    _two_days(eng, BOOKING)
+    _vacant_mode(eng, fake_ha)
+    _occupied_only(eng)
+    await _tick(eng, DAY, 8, 0)
+    fake_ha.set("switch.led_all_off", "off")
+    await _tick(eng, DAY, 8, 5)
+    assert eng.presence.state == "in_use" and eng.hold.active and eng.applied["noted"]
+    _booking(fake_ha, DAY, "Group visit")
+    n = len(fake_ha.calls)
+    await _read(eng, 8, 15)
+    assert _sent(fake_ha, n) == [QUIET] and not eng.hold.active and eng.presence.state == "in_use"
+
+
 async def test_a_building_that_is_fading_off_gets_its_look_back(eng, fake_ha):
     """The same, read while the lights are still on their way down: they are not left part-way."""
     _two_days(eng, BOOKING)
@@ -187,6 +209,34 @@ async def test_a_booking_read_on_the_first_tick_after_a_restart_sends_the_new_lo
     assert _decision(again)[:2] == ["booked", "group"] and _sent(fake_ha, n) == [BRIGHT]
 
 
+async def test_a_day_taken_while_auto_mode_is_off_comes_up_when_it_is_on_again(eng, fake_ha):
+    """Under the same id, another chapter: nothing is sent while auto mode is off, and it is not taken for the one on after."""
+    _two_days(eng, BOOKING, coffee="coffee_group")
+    await _tick(eng, DAY, 8, 0)
+    eng.set_auto_override("off")
+    _booking(fake_ha, DAY, "Group visit")
+    n = len(fake_ha.calls)
+    await _read(eng, 8, 15)
+    assert _decision(eng)[:2] == ["booked", "group"] and _sent(fake_ha, n) == []
+    eng.set_auto_override("on")
+    await _tick(eng, DAY, 8, 30)
+    assert _sent(fake_ha, n) == [BRIGHT]
+
+
+async def test_a_day_taken_while_home_assistant_is_away_comes_up_when_it_is_back(eng, fake_ha):
+    """By a sensor as it last read: a calendar cannot be told then."""
+    _two_days(eng, GUESTS_IN, coffee="coffee_group")
+    await _tick(eng, DAY, 8, 0)
+    fake_ha.set("input_boolean.guests", "on")
+    fake_ha.connected.clear()
+    n = len(fake_ha.calls)
+    await _tick(eng, DAY, 8, 15)
+    assert _decision(eng)[:2] == ["guests", "group"] and _sent(fake_ha, n) == []
+    fake_ha.connected.set()
+    await _tick(eng, DAY, 8, 16)
+    assert _sent(fake_ha, n) == [BRIGHT]
+
+
 # ---------------------------------------------------------------------------------------------------- what stays as it was
 
 
@@ -213,9 +263,7 @@ async def test_a_day_that_also_runs_only_when_occupied_leaves_an_emptied_buildin
     music with it) stays, so whoever comes in gets the look as before."""
     _two_days(eng, BOOKING)
     await _used_then_empty(eng, fake_ha)
-    group = eng.store.get(KIND_TEMPLATE, "group")
-    group["presence"] = eng.store.get(KIND_TEMPLATE, "standard_day")["presence"]
-    eng.store.put(KIND_TEMPLATE, "group", group)
+    _occupied_only(eng)
     _booking(fake_ha, DAY, "Group visit")
     n, changes, was = len(fake_ha.calls), _changes(eng, monkeypatch), dict(eng.applied)
     await _read(eng, 8, 15)
@@ -348,6 +396,26 @@ async def test_a_person_s_change_on_the_same_tick_comes_in_as_they_asked(eng, fa
     assert _decision(eng)[:2] == ["booked", "group"]
     assert _sent(fake_ha, n) == [] and eng.applied["deferred"]
     assert [when for _, when in changes] == ["next_chapter"]
+
+
+async def test_a_day_waiting_for_its_next_chapter_goes_on_waiting(eng, fake_ha, monkeypatch):
+    """A template chosen by hand was put back to automatic, from the next chapter; no rule had the day. The booking read a
+    quarter of an hour later gives it to a rule: the lights still change at the next chapter, as the person asked."""
+    _two_days(eng, BOOKING, coffee="coffee_group")
+    _template(eng, "chosen", "Chosen day")
+    await _tick(eng, DAY, 7, 59)
+    _freeze(eng, _at(DAY, 8, 0))
+    await eng.swap_template({"template_id": "chosen"}, source="the app")
+    _freeze(eng, _at(DAY, 8, 1))
+    await eng.swap_template({"template_id": "default", "when": "next_chapter"}, source="the app")
+    assert _decision(eng) is None and eng.applied["deferred"]
+    _booking(fake_ha, DAY, "Group visit")
+    n, changes = len(fake_ha.calls), _changes(eng, monkeypatch)
+    await _read(eng, 8, 15)
+    assert _decision(eng)[:2] == ["booked", "group"] and eng.applied["deferred"]
+    assert _sent(fake_ha, n) == [] and changes == []
+    await _tick(eng, DAY, 18, 0)
+    assert _sent(fake_ha, n) == [EVENING] and not eng.applied.get("deferred")
 
 
 @pytest.mark.parametrize("restart", [False, True], ids=["running", "just started"])

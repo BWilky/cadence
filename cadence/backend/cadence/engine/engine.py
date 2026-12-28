@@ -2699,12 +2699,13 @@ class Engine:
         is another than the day ran, and that one was only noted (an empty building, never sent), or was sent and the
         building has emptied since, or uses another shared chapter (a duplicated template keeps the ids of its places). The
         same shared chapter already on is left on. The default beneath is no chapter of the template, and is left as it was.
+        A chapter that waits for the next one (`deferred`: a template change "from the next chapter") goes on waiting.
 
         What the day ran is what the last tick ran, not always the default: after the Planner's Reset the same rule takes the
         day again. (No tick since a start: the default, as for any day no rule has.) `lit_when_empty`: the new day does not
         run only when occupied. One that does leaves an emptied building dark, and whoever comes in gets the look."""
         on = self.applied or {}
-        if tmpl is None or (on.get("date"), on.get("chapter_id")) != (day.isoformat(), current.chapter_id):
+        if tmpl is None or on.get("deferred") or (on.get("date"), on.get("chapter_id")) != (day.isoformat(), current.chapter_id):
             return False
         ran = self.last_status.template_id if self.last_status is not None else self.settings().default_template_id
         chapter = next((c for c in tmpl.chapters if c.id == current.chapter_id), None)
