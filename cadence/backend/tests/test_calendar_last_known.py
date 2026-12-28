@@ -869,7 +869,7 @@ async def test_a_named_condition_whose_sensor_does_not_answer_still_holds_the_da
     await _out(eng, fake_ha, 9, day=NEXT)
     assert _decision(eng, NEXT) is None
     _freeze(eng, _at(AFTER, 0, 0))
-    assert _ahead(eng, NEXT)["reason"] == "Every day · every day"  # seen from the day after, a day gone by: as before
+    assert _ahead(eng, NEXT)["reason"] == "default"  # seen from the day after: no rule took it
     await _tick(eng, NEXT, 12, 0)
     assert _decision(eng, NEXT) is None and _said(eng) == []
 

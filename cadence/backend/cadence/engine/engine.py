@@ -2501,7 +2501,10 @@ class Engine:
     def _decide(self, day: date, s: Settings, plan: DayPlan | None, *, details: bool = True) -> dict:
         """How a day's template is chosen. Precedence: the day's own chapters > a manual template choice >
         the rule that already took the day > (today: nothing more, the default is provisional until a rule
-        takes it; other days: a prediction from calendar and date rules) > the default template.
+        takes it; a day ahead: a prediction from calendar and date rules) > the default template.
+
+        A past day no rule took ran on the default, and that is what it is: its rules are not judged again, so that a booking
+        added after the day was fixed does not change the night that runs on from it past midnight.
 
         A day ahead that a calendar not read leaves to be told is judged on what that calendar last said of it, and the reason
         says so (`LAST_KNOWN`) when that told a rule, the winner or one above it. So does today's while the day is open and
@@ -2526,31 +2529,26 @@ class Engine:
                 ],
             }
         today = self.now().date()
-        if day != today:
-            judged = self._judge_day(day, s, live=False) if day > today else self._judge_rules(day, s, live=False)
-            matches = judged.matches
-            pending = judged.pending if day > today else []  # a past day's sensors are history; nothing can still take it
-            as_known = f" · {LAST_KNOWN}" if judged.last_known else ""
-            if matches:
-                m = matches[0]
-                order = [r.id for r in s.rules]
-                pending = [p for p in pending if order.index(p.rule_id) < order.index(m.rule_id)]  # only a higher rule can still win
-                return {
-                    "kind": "rule",
-                    "template_id": m.template_id,
-                    "reason": f"{m.rule_name} · {m.why}{as_known}",
-                    "rule_id": m.rule_id,
-                    "rule_name": m.rule_name,
-                    "predicted": day > today,
-                    "conflicts": matches[1:],
-                    "pending": pending,
-                }
-            kind = "default" if s.default_template_id else "none"
-            out = {"kind": kind, "template_id": s.default_template_id, "reason": f"default{as_known}"}
-            out["pending"] = pending
-            if day > today:
-                out["predicted"] = True
+        out = {"kind": "default" if s.default_template_id else "none", "template_id": s.default_template_id, "reason": "default"}
+        if day < today:
             return out
+        if day > today:
+            judged = self._judge_day(day, s, live=False)
+            as_known = f" · {LAST_KNOWN}" if judged.last_known else ""
+            m = judged.first
+            if m is None:
+                return {**out, "reason": f"default{as_known}", "pending": judged.pending, "predicted": True}
+            order = [r.id for r in s.rules]
+            return {
+                "kind": "rule",
+                "template_id": m.template_id,
+                "reason": f"{m.rule_name} · {m.why}{as_known}",
+                "rule_id": m.rule_id,
+                "rule_name": m.rule_name,
+                "predicted": True,
+                "conflicts": judged.matches[1:],
+                "pending": [p for p in judged.pending if order.index(p.rule_id) < order.index(m.rule_id)],  # only a higher rule can still win
+            }
         # Today: the default is provisional while rules may still take the day.
         pending: list[RuleMatch] = []
         reason = "default"
@@ -2562,7 +2560,7 @@ class Engine:
                     reason = f"default · {LAST_KNOWN}"
             matches, _ = self._match_rules(day, s, live=True)
             pending = [p for p in pending if p.rule_id not in {m.rule_id for m in matches}] + matches
-        return {"kind": "default" if s.default_template_id else "none", "template_id": s.default_template_id, "reason": reason, "pending": pending}
+        return {**out, "reason": reason, "pending": pending}
 
     def _scan_open(self, s: Settings, now: datetime | None = None) -> bool:
         now = now or self.now()

@@ -5,7 +5,9 @@ the sensor changing and a calendar left out of Home Assistant's answer for a whi
 every entity posted (the status, the chapter and the days; the status's `version` left out, it names the release), the
 Planner's days (`GET /api/days`, without the two keys this release adds, which are asserted on their own), three rule
 previews, every Activity line and the number of calendar calls. `AS_BEFORE` was recorded by running `_trace` in a
-`git archive 8ad565f cadence/backend` export with this file copied in, `PYTHONPATH` set to the export's backend."""
+`git archive 8ad565f cadence/backend` export with this file copied in, `PYTHONPATH` set to the export's backend. Since 0.29.0
+one of the Planner's days differs: the Monday before the site's first tick, which no rule took, is "default" there, no longer
+what the rules would say of it now ("Weekdays · Monday")."""
 
 from __future__ import annotations
 
@@ -22,7 +24,7 @@ from .conftest import make_engine
 from .test_rejudge import BOOKED, DAY, GUESTS, NORTH, SOUTH, WEEKDAYS, _booking, _cal, _client, _sensor, _site, _tick
 
 NEW_KEYS = ("conditions", "open_until")
-AS_BEFORE = {"posts": 7, "calls": 12, "lines": 7, "views": 23, "sha256": "04b62259b362cc684466ab6a325d380a435028ea91f7dbddbc400943fc97fefb"}
+AS_BEFORE = {"posts": 7, "calls": 12, "lines": 7, "views": 23, "sha256": "5659c5226db79e68482ce1dedc0f1217622d42eb1083ecf5c5dff0e66db05836"}
 
 
 @pytest.fixture

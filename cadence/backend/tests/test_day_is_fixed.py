@@ -13,12 +13,13 @@ from datetime import date, timedelta
 import pytest
 
 from cadence.engine.rules import Switch, waits_on_calendar
-from cadence.models import NamedCondition, TemplateRule
+from cadence.models import Chapter, ChapterStart, NamedCondition, TemplateRule
 from cadence.seed import load_seed
 
 from . import test_condition_by_hand as two
 from .conftest import make_engine
 from .test_calendar_picks import BOOKED_IN, GROUP, GROUP_IN, _pick, _vacant_after_decide_by
+from .test_default_chapter import _def, _tmpl
 from .test_engine import _freeze
 from .test_rejudge import (
     BOOKED,
@@ -44,6 +45,7 @@ from .test_rejudge import (
 )
 
 ISO = DAY.isoformat()
+NEXT = DAY + timedelta(days=1)
 TEXT = "the calendar and the rules now give {}; today stays as decided"
 STANDARD = TEXT.format("'Standard day' (Booked)")
 VACANT = TEXT.format("'Vacant' (Weekdays)")
@@ -105,7 +107,7 @@ async def test_a_booking_made_after_the_day_is_fixed_is_said_and_changes_nothing
     assert _decision(eng)[:2] == ["weekdays", "vacant"] and _sent(fake_ha, n) == [] and len(_said(eng)) == 1
     assert _warned(eng) == ["2026-09-22: " + STANDARD]
     assert eng.plan(DAY).model_dump() == before and eng.last_status.template_id == "vacant"
-    assert _says(eng, DAY + timedelta(days=1)) is None and _says(eng, DAY - timedelta(days=1)) is None  # today's alone
+    assert _says(eng, NEXT) is None and _says(eng, DAY - timedelta(days=1)) is None  # today's alone
 
 
 async def test_a_booking_cancelled_after_the_day_is_fixed_is_said_and_changes_nothing(eng, fake_ha):
@@ -144,6 +146,45 @@ async def test_a_day_on_the_default_says_it_too(eng, fake_ha):
     assert _says(eng) == STANDARD and _warned(eng) == ["2026-09-22: " + STANDARD]
     assert eng.plan(DAY) is None and _said(eng) == [] and eng.last_status.template_kind == "default"
     assert _sent(fake_ha, n) == []
+
+
+async def test_the_night_of_a_day_that_stays_as_decided_runs_on_as_it_was(eng, fake_ha):
+    """No rule took the day, and a booking is read at 14:00: "today stays as decided". The default's Late, on from 22:00,
+    runs on past midnight: at 01:00 the day, now yesterday, is still the default's, and the rule's template sends nothing."""
+    for cid, scene in (("late", "evening_dark"), ("late_group", "day_sunny")):
+        _def(eng, cid, cid, scene)
+    _site(eng, BOOKED)
+    for tid, cid in (("vacant", "late"), ("standard_day", "late_group")):
+        starts = (("morning", "07:00"), (cid, "22:00"))
+        _tmpl(eng, *(Chapter(id=ref, ref=cid, start=ChapterStart(time=at)) for ref, at in starts), default=None, tid=tid, name=tid)
+    await _tick(eng, DAY, 0, 5)
+    await _tick(eng, DAY, 12, 59)
+    _booking(fake_ha, DAY, "Group visit")
+    await _read(eng, 14)
+    assert _says(eng) == TEXT.format("'standard_day' (Booked)")
+    await _tick(eng, DAY, 22)
+    assert eng.applied["chapter_id"] == "late"
+    n = len(fake_ha.calls)
+    await _tick(eng, NEXT, 1)
+    assert eng.last_status.chapter["id"] == "late" and eng.applied["chapter_id"] == "late" and _sent(fake_ha, n) == []
+    view = _client(eng).get("/api/days", params={"start": ISO, "end": ISO}).json()[0]
+    assert (view["template_kind"], view["template_id"], view["template_reason"], view["pending_rules"]) == ("default", "vacant", "default", [])
+
+
+@pytest.mark.parametrize("default", ["vacant", None])
+async def test_a_past_day_no_rule_took_is_judged_by_nothing(eng, fake_ha, monkeypatch, default):
+    """It ran on the default, or on nothing. One that a rule took, or a person planned, is what it was."""
+    _booking(fake_ha, DAY, "Group visit")
+    await _fixed(eng, BOOKED, default=default)
+    await _tick(eng, NEXT, 9)
+    s, untaken = eng.settings(), {"kind": "default" if default else "none", "template_id": default, "reason": "default"}
+    judged: list = []
+    monkeypatch.setattr(eng, "_judge_rules", lambda *a, **kw: judged.append(a))
+    assert eng._decide(DAY, s, None) == untaken and eng._decide(DAY - timedelta(days=40), s, None) == untaken
+    plan = eng.plan(DAY)
+    assert (eng._decide(DAY, s, plan)["kind"], eng._decide(DAY, s, plan)["template_id"]) == ("rule", "standard_day")
+    plan.template_id = "vacant"
+    assert eng._decide(DAY, s, plan)["kind"] == "custom" and judged == []
 
 
 async def test_with_no_default_it_is_nothing(eng, fake_ha):
@@ -398,12 +439,11 @@ async def test_it_goes_with_the_day(eng, fake_ha, store, tmp_path):
     _booking(fake_ha, DAY, "Group visit")
     await _read(eng, 13)
     assert store.get("runtime", "state")["calendar_says"] == [ISO, STANDARD]
-    nxt = DAY + timedelta(days=1)
     for e in (make_engine(store, fake_ha, tmp_path), eng):  # after a restart during the night too
         e._persist_runtime()  # (what each engine holds of it is in the record again)
         assert "calendar_says" in store.get("runtime", "state")
-        await _tick(e, nxt, 0, 5)
-        assert _says(e, nxt) is None and _says(e, DAY) is None
+        await _tick(e, NEXT, 0, 5)
+        assert _says(e, NEXT) is None and _says(e, DAY) is None
         assert "calendar_says" not in store.get("runtime", "state")
 
 
