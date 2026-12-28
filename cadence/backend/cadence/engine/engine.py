@@ -95,7 +95,9 @@ from .rules import (
     match_rule,
     pick_word,
     picked,
+    reads_calendar,
     reads_sensor,
+    waits_on_calendar,
     winning_pick,
 )
 from .schedule import (
@@ -460,6 +462,9 @@ class Engine:
         # yet judged is still judged after a restart; with none kept, nothing was seen switched.
         self._hand_seen: tuple[str, dict[str, bool]] | None = self._read_hand_seen(rt.get("hand_seen"))
         self._hand_saved = self._hand_kept()  # what the runtime record holds of it
+        # What today, once it is fixed, says of the calendar (`_compare_fixed`): (its date, the text). None: nothing to say.
+        # Kept in the runtime record while there is one, so a restart neither loses it nor says it again.
+        self._calendar_says: tuple[str, str] | None = self._read_calendar_says(rt.get("calendar_says"))
         # The building's time zone and position, as Home Assistant last gave them. The first tick after a start runs
         # before Home Assistant answers: with these the clock and the sun are the building's from the start. Read in
         # UTC, that tick saw another chapter or another day, and let go of a manual hold.
@@ -552,6 +557,8 @@ class Engine:
         # conditions and calendars as they were set up (`_rule_inputs`). Judged again only when one of them is new
         # (`_judge_again`). In memory: after a restart the first tick judges it once more.
         self._judged: tuple[str, float | None, tuple] | None = None
+        # What a fixed day was last compared on (`_compare_fixed`), compared again only when some of it is new. In memory too.
+        self._compared: tuple | None = None
         # What today's decision dropped by the Planner's Reset had set (`reset_day`): the scan's next decision for that day
         # takes it back first (`_scan_rules`). In memory only.
         self._reset_set: tuple[str, dict] | None = None
@@ -739,6 +746,7 @@ class Engine:
         ended = {"ended": self.ended} if self.ended else {}  # (none: the record is as 0.22.0 wrote it)
         self._hand_saved = self._hand_kept()
         seen = {"hand_seen": self._hand_saved} if self._hand_saved else {}  # (none: nothing seen switched, as before)
+        says = {"calendar_says": list(self._calendar_says)} if self._calendar_says else {}  # (none: nothing to say, as before)
         dry = {"dry_hold": self._dry_hold} if self._held_in_dry_run() else {}
         self.store.put(
             KIND_RUNTIME,
@@ -753,6 +761,7 @@ class Engine:
                 "released": self.released,
                 **ended,
                 **seen,
+                **says,
                 **dry,
                 "music_failed": self.music_failed,
                 "presence": self.presence.model_dump() if self.presence else None,
@@ -2381,20 +2390,22 @@ class Engine:
         return matches, pending
 
     def _judge_rules(
-        self, day: date, s: Settings, *, live: bool, unread: bool = False, hand: dict[str, bool] | None = None
+        self, day: date, s: Settings, *, live: bool, unread: bool = False, hand: dict[str, bool] | None = None, names: bool = True
     ) -> tuple[list[RuleMatch], list[RuleMatch], set[str], dict[str, str]]:
-        """`_match_rules`' answer, and beside it: when judging live, the rules that cannot tell (a calendar not read, or a
-        named condition that cannot be told: not a plain sensor with no answer, which is "pending" as it always was); and
-        each rule's reason, the ones that do not hold included. `unread`: the calendars set up are taken as not read (Home
-        Assistant is not connected: what is cached may no longer be what they say). `hand`: the switches by hand to judge
-        with instead of the day's own (a switch judged by its own effect); the calendar picks are the same either way."""
+        """`_match_rules`' answer, and beside it: the rules that cannot tell (when judging live, for a calendar not read or a
+        named condition that cannot be told: not a plain sensor with no answer, which is "pending" as it always was; when not,
+        for a calendar not read, `rules.waits_on_calendar`); and each rule's reason, the ones that do not hold included.
+        `unread`: the calendars set up are taken as not read (Home Assistant is not connected: what is cached may no longer be
+        what they say). `hand`: the switches by hand to judge with instead of the day's own (a switch judged by its own
+        effect); the calendar picks are the same either way. `names`: false leaves the matches without their template's name,
+        and the templates unread."""
         named = self._named_conditions(s)
         switches = self._switches(day, s, named, hand)
         if unread and s.calendars:
             events: Events = None
         else:
             events = self._calendar_answers(day, s, self._with_named((c for r in s.rules if r.enabled for c in r.conditions), named))
-        templates = self.templates()
+        templates = self.templates() if names else {}
         sensor = (lambda ref: self._sensor_state(ref, s)) if live else None
         numeric = self.ha.numeric if live else None
         matches: list[RuleMatch] = []
@@ -2409,7 +2420,9 @@ class Engine:
             t = templates.get(rule.template_id) if rule.template_id else None
             m = RuleMatch(rule_id=rule.id, rule_name=rule.name, template_id=rule.template_id, template_name=t.name if t else None, why=why)
             (matches if ok else pending).append(m)
-            if ok is None and live and cannot_tell(rule, day, events, sensor, numeric, named, switches):
+            if ok is None and (
+                cannot_tell(rule, day, events, sensor, numeric, named, switches) if live else waits_on_calendar(rule, day, events, named, switches)
+            ):
                 cannot.add(rule.id)
         return matches, pending, cannot, whys
 
@@ -2537,13 +2550,18 @@ class Engine:
         A rule that waits only on a plain sensor never holds the day back, as before. While Home Assistant is not connected
         the calendars cannot tell. `hand`: other switches by hand than the day's own (`_judge_rules`)."""
         matches, _, cannot, whys = self._judge_rules(day, s, live=True, unread=not self.ha.connected.is_set(), hand=hand)
+        return matches, self._held(s, matches, cannot), whys
+
+    @staticmethod
+    def _held(s: Settings, matches: list[RuleMatch], cannot: set[str]) -> bool:
+        """Whether a rule above the first that holds (any rule, when none holds) is one that cannot tell."""
         first = matches[0].rule_id if matches else None
         for rule in s.rules:
             if rule.id == first:
-                break
+                return False
             if rule.id in cannot:
-                return matches, True, whys
-        return matches, False, whys
+                return True
+        return False
 
     def _ahead(self, s: Settings, rule_id: str) -> bool:
         """Whether a decision for `rule_id` is made from calendars and dates alone: no sensor read in that rule nor in any
@@ -2759,12 +2777,7 @@ class Engine:
         changes = now_tid != was_tid
         if changes and when is None:
             when = "next_chapter" if self._still_to_start(day, s, now) else "now"
-        templates = self.templates()
-
-        def name(tid: str | None) -> str:
-            t = templates.get(tid) if tid else None
-            return t.name if t else (tid or "nothing")
-
+        name = partial(self._name_in, self.templates())
         detail = {
             "date": plan.date,
             "rule": new.rule_id if new else None,
@@ -2777,6 +2790,76 @@ class Engine:
         comes = {"now": ", at once", "next_chapter": ", from the next chapter"}.get(when or "", "") if changes else ""
         self._log("info", "rule", f"{plan.date}: now '{name(now_tid)}' ({by}), was '{name(was_tid)}' ({was_by}): {why}{comes}", detail)
         return when if changes else None
+
+    @staticmethod
+    def _name_in(templates: dict[str, Template], tid: str | None) -> str:
+        """A template's name as the rule lines write it: "nothing" for none."""
+        t = templates.get(tid) if tid else None
+        return t.name if t else (tid or "nothing")
+
+    def _compare_fixed(self, day: date, s: Settings, now: datetime, plan: DayPlan | None) -> None:
+        """Today, once "decide by" has passed, held against what the calendar and the rules would now give it: when that is
+        another template, the Planner's today says so (`DayView.calendar_says`) and Activity says it once. It decides,
+        changes and sends nothing.
+
+        What they give is the first rule that holds with the sensors not read (a sensor rule can no longer take today), else
+        the default. What stands is the decision's template, or the default on a day no rule took. The same template by
+        another rule changes no light, so nothing is said. Compared only when something is new since it last was: the
+        calendars' read, the rules, named conditions and calendars as set up, what stands, or the app's switches for the day.
+        While a rule above the one that holds waits on a calendar not read (all are unread once the last read has run out),
+        and while Home Assistant is not connected, the text stays as it is. A day planned by hand and a decision that read a
+        sensor, which the calendar alone cannot be held against, say nothing; so does a day that is open again, and a
+        storyline none of whose rules reads a calendar. The text goes with its date.
+
+        `plan`: the day's plan as this tick read it. With it, and with no template read before there is a name to write, a
+        day whose calendar agrees with it costs no store read."""
+        if self._place is None:
+            return  # the date may not be the building's yet
+        iso = day.isoformat()
+        fixed = not self._scan_open(s, now) and self._rules_read_calendar(s)
+        if not fixed or (self._calendar_says is not None and self._calendar_says[0] != iso):
+            self._say_of_fixed(iso, "")
+        if not fixed or not self.ha.connected.is_set():
+            return
+        dec = plan.decision if plan else None
+        if (plan is not None and (plan.chapters is not None or plan.template_id)) or (dec is not None and not dec.ahead):
+            self._compared = None  # given back to its rules, it is compared again
+            self._say_of_fixed(iso, "")
+            return
+        hand = self._switched_by_hand(day, self._named_conditions(s))
+        new = (iso, self._read_at(day), self._rule_inputs(s), s.default_template_id, dec, hand)
+        if self._compared == new:
+            return
+        self._compared = new
+        matches, _, waiting, _ = self._judge_rules(day, s, live=False, names=False)
+        if self._held(s, matches, waiting):
+            return  # (also when the last read has run out: every rule with a calendar condition waits then)
+        first = matches[0] if matches else None
+        gives = first.template_id if first else s.default_template_id
+        stands = dec.template_id if dec else s.default_template_id
+        if gives == stands:
+            self._say_of_fixed(iso, "")
+            return
+        by = first.rule_name if first else "the default"
+        text = f"the calendar and the rules now give '{self._name_in(self.templates(), gives)}' ({by}); today stays as decided"
+        self._say_of_fixed(iso, text, {"date": iso, "rule": first.rule_id if first else None, "template": gives, "stands": stands})
+
+    def _say_of_fixed(self, iso: str, text: str, detail: dict | None = None) -> None:
+        """Keep what the fixed day says of the calendar ("": nothing), and say it in Activity when it becomes another text."""
+        says = (iso, text) if text else None
+        if says == self._calendar_says:
+            return
+        self._calendar_says = says
+        self._persist_runtime()
+        if says is not None:
+            self._log("warning", "rule", f"{iso}: {text}", detail)
+
+    @staticmethod
+    def _read_calendar_says(raw: Any) -> tuple[str, str] | None:
+        """What the runtime record kept of it (`[date, text]`), or None when it kept none or not that."""
+        if isinstance(raw, list) and len(raw) == 2 and all(isinstance(x, str) for x in raw):
+            return raw[0], raw[1]
+        return None
 
     @staticmethod
     def _apply_rule_extras(plan: DayPlan, rule: TemplateRule) -> dict:
@@ -3001,10 +3084,12 @@ class Engine:
     def _reads_calendars(self, s: Settings) -> bool:
         """Whether this storyline judges a calendar condition: in an enabled rule (directly or in a named condition it uses),
         or in a music choice or a look it has judged."""
-        if self._music_reads_calendar or self._look_reads_calendar:
-            return True
-        conds = self._with_named((c for r in s.rules if r.enabled for c in r.conditions), self._named_conditions(s))
-        return any(c.kind == "calendar" for c in conds)
+        return self._music_reads_calendar or self._look_reads_calendar or self._rules_read_calendar(s)
+
+    def _rules_read_calendar(self, s: Settings) -> bool:
+        """Whether an enabled rule of this storyline reads a calendar, directly or through a named condition it uses."""
+        named = self._named_conditions(s)
+        return any(r.enabled and reads_calendar(r, named) for r in s.rules)
 
     async def fetch_events(self, start: date, end: date) -> dict[str, dict[str, list[dict] | None]]:
         """Pull events for [start, end] from every configured HA calendar: for each day, each calendar's events, or None
@@ -4266,6 +4351,7 @@ class Engine:
             swap["outcome"] = "away"  # the choice is saved; the away lights stay until someone is there
             swap = None
         tmpl, plan, chapters = self._resolve(day, s, with_music=True, live=True)
+        self._compare_fixed(day, s, now, plan)  # (what the day runs is settled: what the calendar would now give is only said)
 
         # Senses
         if self.ha.connected.is_set():
@@ -7207,6 +7293,7 @@ class Engine:
                 DayCondition(id=n.id, name=n.name, answer=ANSWERS[ok], why=w, by_hand=hand, picks=self._day_picks(n, titles, hand))  # type: ignore[arg-type]
                 for n, ok, w, hand in self._judge_named(d, s, live=d == today)
             ]
+            says = self._calendar_says if d == today and dec["kind"] not in ("own", "custom") else None
             out.append(
                 DayView(
                     date=d.isoformat(),
@@ -7235,6 +7322,7 @@ class Engine:
                     beneath=beneath,
                     conditions=conditions,
                     open_until=self._open_until(d, today, s, plan, dec),
+                    calendar_says=says[1] if says is not None and says[0] == d.isoformat() else "",
                 )
             )
             d = add_days(d, 1)

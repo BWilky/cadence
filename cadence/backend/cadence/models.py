@@ -964,6 +964,17 @@ class DayView(BaseModel):
     # The storyline's "decide by" time ("HH:MM") while the day's decision (today's as stored, or the one predicted for a day
     # ahead) was made from calendars and dates alone and may still change; else None.
     open_until: str | None = None
+    # Today only, once "decide by" has passed: what the calendar and the rules would now give it, when that is another
+    # template than the one it has ("the calendar and the rules now give 'Vacant' (Weekdays); today stays as decided").
+    # Dumped only when there is something to say.
+    calendar_says: str = ""
+
+    @model_serializer(mode="wrap")
+    def _without_an_empty_calendar_says(self, handler):
+        out = handler(self)
+        if not out.get("calendar_says"):
+            out.pop("calendar_says", None)
+        return out
 
 
 class ManualHold(BaseModel):

@@ -422,3 +422,34 @@ def cannot_tell(
         c.kind in ("calendar", "named") and eval_condition(c, day, events, sensor_state, numeric, named, by_hand)[0] is None
         for c in rule.conditions
     )
+
+
+def waits_on_calendar(
+    rule: TemplateRule,
+    day: date,
+    events: Events,
+    named: Mapping[str, NamedCondition] | None = None,
+    by_hand: Switches | None = None,
+) -> bool:
+    """Whether the rule, judged without sensors, neither holds nor fails, and a calendar not read is a reason: one that a
+    calendar condition of its own or of a named condition in it reads, or that a calendar pick could be on. A rule that waits
+    on a sensor alone does not."""
+    if match_rule(rule, day, events, named=named, by_hand=by_hand)[0] is not None:
+        return False
+    return any(_untold_by_calendar(c, day, events, named, by_hand) for c in rule.conditions)
+
+
+def _untold_by_calendar(
+    cond: RuleCondition, day: date, events: Events, named: Mapping[str, NamedCondition] | None, by_hand: Switches | None
+) -> bool:
+    """Whether the condition, judged without sensors, cannot be told and a calendar not read is a reason."""
+    if eval_condition(cond, day, events, None, None, named, by_hand)[0] is not None:
+        return False
+    if cond.kind != "named":
+        return cond.kind == "calendar"
+    found = (named or {}).get(cond.condition_id or "")
+    if found is None:
+        return False
+    if isinstance((by_hand or {}).get(found.id), Switch):
+        return True  # (one that is on or off would have answered: no pick can be ruled out)
+    return any(_untold_by_calendar(c, day, events, None, None) for c in found.conditions)
