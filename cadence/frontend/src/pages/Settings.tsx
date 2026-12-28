@@ -609,9 +609,10 @@ function WordsInput({ words, placeholder, onChange }: { words: string[]; placeho
 
 /** What the calendar words do, with the condition's own first word; before there is one, with an example. */
 function wordsHelp(n: NamedCondition): string {
-  const on = n.on_words.length > 0 || !n.off_words.length;
-  const word = (on ? n.on_words[0] : n.off_words[0]) ?? "Occupied";
-  return `An event titled "Cadence: ${word}", on any calendar set up here, switches this condition ${on ? "on" : "off"} for the event's dates. A switch in the Planner wins over it.`;
+  const own = n.on_words[0] ?? n.off_words[0];
+  const word = own ?? "Occupied";
+  const event = own ? "An event" : `For example, with the word ${word}, an event`;
+  return `${event} titled "Cadence: ${word}", on any calendar set up here, switches this condition ${n.on_words.length || !own ? "on" : "off"} for the event's dates. A switch in the Planner wins over it. Separate words with commas.`;
 }
 
 /** The site's named conditions: each a name, a description, the calendar words that switch it, and either conditions that

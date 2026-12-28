@@ -18,7 +18,7 @@ export function RuleChecks({ settings }: { settings: Settings }) {
   );
   return (
     <>
-      <Disclosure title="Try an event" note="See what the rules, as they are saved, make of it. Nothing is saved or sent.">
+      <Disclosure title="Try an event" note="See what the rules, as they are saved, make of it. Nothing is saved or sent. Switches and choices made in the Planner are not counted.">
         {settings.calendars.length ? <TryEvent settings={settings} /> : none}
       </Disclosure>
       <Disclosure title="On the calendar, the coming 28 days" note="The events each rule matched, and the calendar picks.">
@@ -190,7 +190,7 @@ function Coming({ settings }: { settings: Settings }) {
         <span className="text-sm font-semibold">Calendar picks</span>
         {picks.length ? <Lines of={picks} note={(p) => pickNote(p, picks)} /> : <p className="help">No calendar pick{where}.</p>}
       </div>
-      {unread.length ? <p className="help warn-text">Could not be read for all of these days: {unread.map(calendarName).join(", ")}. Events may be missing here.</p> : null}
+      {unread.length ? <p className="help warn-text">Not known for one or more of these days: {unread.map(calendarName).join(", ")}. Events may be missing here.</p> : null}
     </>
   );
 }

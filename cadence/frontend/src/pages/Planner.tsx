@@ -566,6 +566,9 @@ function disagreement(c: DayCondition): string | null {
   return on && off ? `Two calendar entries disagree: "${on.title}" and "${off.title}". On wins.` : null;
 }
 
+/** What a condition goes by with no switch in the app: a calendar pick, where there is one for the day, else its own rules. */
+const goesByPick = (c: DayCondition) => !!c.picks?.length;
+
 /** What today's fixed decision leaves out (`calendar_says`), as a sentence; null when there is nothing to say. */
 function calendarSays(d: DayView): string | null {
   const says = d.calendar_says;
@@ -830,7 +833,7 @@ function DayPane(props: { view: DayView; templates: Template[]; defaultId: strin
     setSaving(true);
     try {
       await conditionsApi.switch(c.id, view.date, value);
-      toast(`${c.name}: ${value === null ? "back to its own rules" : `switched ${value ? "on" : "off"} by hand`} for ${fmtDay(view.date)}`);
+      toast(`${c.name}: ${value === null ? (goesByPick(c) ? "not switched here" : "back to its own rules") : `switched ${value ? "on" : "off"} by hand`} for ${fmtDay(view.date)}`);
     } catch (e) {
       toast((e as Error).message, true);
     } finally {
@@ -954,7 +957,7 @@ function DayPane(props: { view: DayView; templates: Template[]; defaultId: strin
                       options={[
                         { value: "on", label: "On for this day" },
                         { value: "off", label: "Off for this day" },
-                        { value: "rules", label: "From its own rules" },
+                        { value: "rules", label: goesByPick(c) ? "Not switched here" : "From its own rules" },
                       ]}
                     />
                   )}
