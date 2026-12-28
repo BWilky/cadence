@@ -2544,6 +2544,32 @@ class Engine:
             self._log("warning", "rule", f"{plan.date}: {len(matches)} rules matched; '{rule.name}' wins. Also: {others}", detail)
         return True
 
+    def _passes_for_the_one_on(self, day: date) -> bool:
+        """Whether the template a rule has just given today, where none had, would not show without a template change: it is
+        another than the day ran, and has a chapter with the id of the one that counts as on, which the tick would take for
+        that one and send nothing. That one was only noted (an empty building, never sent), or uses another shared chapter
+        (a duplicated template keeps the ids of its places). The same shared chapter already on is left on, and so is
+        yesterday's last chapter when the day is taken at midnight.
+
+        What the day ran is what the last tick ran, not always the default: after the Planner's Reset the same rule takes the
+        day again. (No tick since a start: the default, as for any day no rule has.) On away lights the look on is the Away
+        template's, and none of the day's."""
+        on = self.applied or {}
+        if on.get("date") != day.isoformat() or self._away_look() is not None:
+            return False
+        ran = self.last_status.template_id if self.last_status is not None else self.settings().default_template_id
+        new = self._template_for(day)
+        if new is None or new.id == ran:
+            return False
+        chapter = next((c for c in new.chapters if c.id == on.get("chapter_id")), None)
+        if chapter is None:
+            return False
+        if on.get("noted"):
+            return True
+        raw = self.store.get(KIND_TEMPLATE, ran) if ran else None
+        before = next((c for c in Template(**raw).chapters if c.id == chapter.id), None) if raw else None
+        return before is not None and before.ref != chapter.ref
+
     def _take(self, day: date, s: Settings, hand: dict[str, bool] | None = None) -> tuple[list[RuleMatch], bool, dict[str, str]]:
         """Today's rules judged live: those that hold, in priority order (the first takes the day); whether the day must wait
         instead, because a rule above the first that holds (any rule, when none holds) cannot tell; and each rule's reason.
@@ -4332,12 +4358,15 @@ class Engine:
         if comes is None:
             if self._scan_rules(day, s, now):
                 self.exec.cancel_all_fades()
+                if self._passes_for_the_one_on(day):
+                    comes = "now"
             else:
                 comes = self._judge_again(day, s, now, swap["when"] if swap else None)
         if comes and swap is None:
             # Today's decision was replaced: the new template comes in as a template changed by hand does (`swap_template`),
             # from its next chapter today, or at once when it has none still to start today; a person's own change on this
-            # tick keeps what they asked for.
+            # tick keeps what they asked for. A first decision needs no such change, its chapter being another than the one
+            # on, but for one the tick could not tell from it (`_passes_for_the_one_on`), which comes in at once.
             swap = {"when": comes, "music": "auto", "fade_seconds": None, "changed": True}
             self._say_template(self._template_for(day), comes)
         # Away mode: step the period first. It decides which template the building runs on right now.
