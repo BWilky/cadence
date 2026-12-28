@@ -186,13 +186,12 @@ async def test_each_storyline_judges_with_its_own_read_and_the_site_s_switches(s
         s.named_conditions = [GROUP_IN, SOUTH_LET, QUIET_WEEK]
         e.save_settings(s)
     _booking(fake_ha, DAY, "Hall let", calendar=SOUTH)
-    for e in (main, ext):
-        await _tick(e, DAY, 9, 0)
     c = _site_client(site)
-    fake_ha.unanswered_calendars.add(SOUTH)
-    main.calendar_cache.clear()
+    fake_ha.unanswered_calendars.add(SOUTH)  # main has never read it: nothing is kept of what it said
+    await _tick(main, DAY, 9, 0)
     on_main = _days(c, DAY, DAY)[ISO]["conditions"]
     fake_ha.unanswered_calendars.discard(SOUTH)
+    await _tick(ext, DAY, 9, 0)
     on_ext = _days(c, DAY, DAY, storyline="exterior")[ISO]["conditions"]
     assert on_main[1] == _entry("south_let", "South let", "cannot tell", 'the calendar "calendar.south_rooms" could not be read')
     assert on_ext[1] == _entry("south_let", "South let", "holds", "calendar: Hall let")

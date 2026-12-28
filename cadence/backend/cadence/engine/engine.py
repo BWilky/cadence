@@ -2376,16 +2376,16 @@ class Engine:
 
     def _judge_named(self, day: date, s: Settings, *, live: bool) -> list[tuple[NamedCondition, bool | None, str, bool | None]]:
         """Each of the site's named conditions judged for `day` with what is known now, in the site's order: (condition,
-        answer, why, switched by hand for the date or None). The calendars as this storyline last read them for the day
-        (no call, and no wish left to ask again: what is reported asks for nothing), the switches and the calendar picks for
-        the date, and the sensors only when `live` (today). Not live, one that reads a sensor cannot be told: the why says it
-        is told on the day, or names a calendar it reads (for a pick too) that could not be read, which is what can be put
-        right. A site with no named condition reads nothing."""
+        answer, why, switched by hand for the date or None). The calendars as this storyline last read them for the day, one that
+        cannot be read as it last said (no call, and no wish left to ask again: what is reported asks for nothing), the switches
+        and the calendar picks for the date, and the sensors only when `live` (today). Not live, one that reads a sensor cannot be
+        told: the why says it is told on the day, or names a calendar it reads (for a pick too) that could not be read, which is
+        what can be put right. A site with no named condition reads nothing."""
         named = self._named_conditions(s)
         if not named:
             return []
         asked = self._calendar_asked
-        events = self._events(self._day_read(day, s, live=live), s, [c for n in s.named_conditions for c in n.conditions])
+        events = self._events(self._day_read(day, s, live=live), s, [c for n in s.named_conditions for c in n.conditions], known=True)
         self._calendar_asked = asked
         hand = self._switched_by_hand(day, named)
         switches = self._switches(day, s, named, self._day_read(day, s), hand, known=True)  # (picks as last said, also while it is away)
@@ -2647,7 +2647,8 @@ class Engine:
         """The one reader of a day's calendars: whatever judges by them or shows them takes them from here, the events and the
         calendar picks among them alike. `now`: a read just made, in place of the cached one. `live`: to say how today stands by
         its rules and conditions; while Home Assistant is away its calendars then cannot tell: what was read may no longer be so,
-        nothing can be sent, and the first connected tick asks for them."""
+        nothing can be sent, and the first connected tick asks for them.
+        On purpose the rule preview (`preview_rule`) goes by `now` for events: a day whose calendar cannot be read is shown so."""
         if live and not self.ha.connected.is_set():
             return DayRead(None, None)
         now = self._cached_events(day) if now is None else now

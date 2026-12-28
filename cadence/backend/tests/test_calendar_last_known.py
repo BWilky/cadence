@@ -583,6 +583,20 @@ async def test_the_coming_days_keep_what_was_known(eng, fake_ha):
     assert view["template_id"] == "standard_day" and view["template_reason"].endswith(WORDS) and view["occupied"]
 
 
+async def test_the_planner_s_word_on_a_condition_goes_by_what_was_kept_too(eng, fake_ha):
+    """A night is not taken by a condition the Planner says cannot be told; after 48 hours it cannot be."""
+    await _evening(eng, fake_ha, ON_IT, EVERY_DAY, named=(IN,))
+    await _out(eng, fake_ha)
+    await _tick(eng, NEXT, 0, 0)
+    assert _decision(eng, NEXT) == TAKEN and _marked(eng)
+    row = (await eng.day_views(NEXT, NEXT))[0].conditions[0]
+    assert (row.answer, row.why) == ("holds", "calendar: Youth group")
+    for day, hh in ((NEXT, 12), (AFTER, 0), (AFTER, 23)):
+        await _read(eng, day, hh)
+    row = (await eng.day_views(AFTER, AFTER))[0].conditions[0]
+    assert (row.answer, row.why) == ("cannot tell", f'the calendar "{NORTH}" could not be read')
+
+
 async def test_a_coming_day_no_rule_takes_says_it_too(eng, fake_ha):
     _site(eng, GROUP_RULE)
     await _tick(eng, DAY, 22, 50)
