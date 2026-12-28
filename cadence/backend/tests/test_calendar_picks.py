@@ -398,8 +398,8 @@ async def test_a_calendar_never_read_leaves_the_condition_untold(eng, fake_ha):
     _site(eng, GROUP, named=(GROUP_IN,))
     fake_ha.unanswered_calendars.add(SOUTH)
     await _tick(eng, DAY, 0, 5)
-    _, held, whys = eng._take(DAY, eng.settings())
-    assert held and whys["group"] == SOUTH_UNREAD
+    judged = eng._take(DAY, eng.settings())
+    assert judged.held and judged.whys["group"] == SOUTH_UNREAD
     assert _decision(eng) is None
     c = _conditions(eng)[0]
     assert (c["answer"], c["why"]) == ("cannot tell", SOUTH_UNREAD) and "picks" not in c
@@ -474,17 +474,26 @@ async def test_a_look_and_a_music_choice_follow_a_pick(eng, fake_ha):
     eng.exec.cancel_all_fades()
 
 
-async def _look_by_a_pick(eng, fake_ha) -> None:
-    """One chapter all day with the look "Group" by "Group in", a pick on three days, and SOUTH out after the read at 02:30."""
-    nl._site(eng, nl._chapter("hall", "Hall", "00:00", nl._look(nl._named("group_in"))), named=(GROUP_IN,))
-    _pick(fake_ha, DAY, "Occupied", days=3)
+BY = {"a pick": GROUP_IN, "an event": GROUP_IN.model_copy(update={"by_hand": False, "conditions": [_cal(calendars=(SOUTH,))]})}
+
+
+def _say_in(fake_ha, by: str, days: int = 1) -> None:
+    """"Group in" on SOUTH from DAY on, by a pick or by any event there."""
+    _booking(fake_ha, DAY, "Cadence: Occupied" if by == "a pick" else "Youth group", SOUTH, days)
+
+
+async def _look_by(eng, fake_ha, by: str = "a pick") -> None:
+    """One chapter all day with the look "Group" by "Group in", which holds on three days, and SOUTH out after the read at 02:30."""
+    nl._site(eng, nl._chapter("hall", "Hall", "00:00", nl._look(nl._named("group_in"))), named=(BY[by],))
+    _say_in(fake_ha, by, days=3)
     await nl._tick(eng, DAY, 2, 30)
     assert eng.applied["variant_key"] == "group"
     fake_ha.unanswered_calendars.add(SOUTH)
 
 
-async def test_a_look_follows_a_pick_for_48_hours_while_its_calendar_cannot_be_read(eng, fake_ha):
-    await _look_by_a_pick(eng, fake_ha)
+@pytest.mark.parametrize("by", BY)
+async def test_a_look_follows_the_calendar_for_48_hours_while_it_cannot_be_read(eng, fake_ha, by):
+    await _look_by(eng, fake_ha, by)
     after = DAY + timedelta(days=2)
     for hh, look in ((1, "group"), (3, "plain")):
         _stale(eng)
@@ -492,9 +501,10 @@ async def test_a_look_follows_a_pick_for_48_hours_while_its_calendar_cannot_be_r
         assert eng.applied["variant_key"] == look, hh
 
 
-async def test_music_follows_a_pick_while_its_calendar_cannot_be_read(eng, fake_ha):
-    nl._site(eng, nl._chapter("noon", "Noon", "12:00", music=_group_music()), named=(GROUP_IN,))
-    _pick(fake_ha, DAY, "Occupied")
+@pytest.mark.parametrize("by", BY)
+async def test_music_follows_the_calendar_while_it_cannot_be_read(eng, fake_ha, by):
+    nl._site(eng, nl._chapter("noon", "Noon", "12:00", music=_group_music()), named=(BY[by],))
+    _say_in(fake_ha, by)
     await nl._tick(eng, DAY, 11)
     fake_ha.unanswered_calendars.add(SOUTH)
     _stale(eng)
@@ -539,10 +549,21 @@ async def test_music_that_starts_after_midnight_follows_a_pick_on_its_own_day(en
     eng.exec.cancel_all_fades()
 
 
+async def test_a_look_by_a_calendar_that_cannot_be_read_goes_on_asking_for_it(eng, fake_ha):
+    """What it last said counts, and the calendar is asked for again once a minute all the same."""
+    await _look_by(eng, fake_ha, "an event")
+    _stale(eng)
+    n = _reads(fake_ha)
+    for mm in (0, 1, 2):
+        await nl._tick(eng, DAY, 9, mm)
+        assert eng.applied["variant_key"] == "group"
+    assert _reads(fake_ha) == n + 3
+
+
 async def test_a_day_a_person_has_in_hand_keeps_its_looks_during_an_outage(eng, fake_ha):
     """A Reset, or a template chosen for today, drops nothing of what the calendars last said of today. A look goes on by it:
     nothing is sent, and no light changes."""
-    await _look_by_a_pick(eng, fake_ha)
+    await _look_by(eng, fake_ha)
     _stale(eng)
     await nl._tick(eng, DAY, 9, 0)
     n = len(fake_ha.calls)

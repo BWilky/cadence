@@ -248,6 +248,25 @@ async def test_the_48_hours_are_each_calendar_s_own(eng, fake_ha):
     assert _decision(eng, AFTER)[:2] == ["choir", "standard_day"] and _marked(eng, AFTER)
 
 
+@pytest.mark.parametrize("out", ["a call that fails", "no calendar answers"])
+async def test_a_coming_day_of_which_nothing_is_kept_names_the_calendar(eng, fake_ha, store, tmp_path, out):
+    """After a restart during the outage nothing is known of the coming days: which calendar is the reason is said, as before,
+    and a rule on a calendar no longer set up still reads no event."""
+    gone = TemplateRule(id="gone", name="Gone", template_id="vacant", conditions=[_cal(calendars=("calendar.old_hall",))])
+    await _evening(eng, fake_ha, GROUP_RULE, gone)
+    if out == "a call that fails":
+        fake_ha.failing[("calendar", "get_events")] = "no answer"
+    else:
+        for cal in (NORTH, SOUTH):
+            fake_ha.set(cal, "unknown")
+    again = make_engine(store, fake_ha, tmp_path)
+    await _tick(again, DAY, 23, 0)
+    want = {"group_in": "calendar not loaded", "gone": "calendar not loaded"}
+    if out == "no calendar answers":
+        want = {"group_in": f'the calendar "{NORTH}" could not be read'}
+    assert {p.rule_id: p.why for p in _ahead(again, NEXT)["pending"]} == want
+
+
 async def test_what_was_read_under_a_clock_far_ahead_does_not_count_for_ever(eng, fake_ha):
     """The host's clock was five days ahead when the calendars were read; put right, NORTH is out."""
     _site(eng, GROUP_RULE, EVERY_DAY)
@@ -302,6 +321,33 @@ async def test_a_condition_switched_on_by_hand_makes_a_last_known_day_certain(en
 # ---------------------------------------------------------------------------------------------------- after "decide by"
 
 
+@pytest.mark.parametrize("hh", [9, 13], ids=["open", "fixed"])
+async def test_a_condition_switched_on_by_hand_after_a_restart_makes_a_last_known_day_certain(eng, fake_ha, store, tmp_path, hh):
+    """Nothing is kept over the restart: without the switch the day could not be told at all."""
+    await _evening(eng, fake_ha, ON_IT, EVERY_DAY, named=(IN,))
+    await _out(eng, fake_ha)
+    await _tick(eng, NEXT, 0, 0)
+    again = make_engine(store, fake_ha, tmp_path)
+    await _tick(again, NEXT, hh, 0)
+    assert _decision(again, NEXT) == TAKEN and _marked(again)
+    _switch(again, True)
+    await _tick(again, NEXT, hh, 1)
+    assert _decision(again, NEXT) == TAKEN and not _marked(again) and _said(again) == []
+
+
+async def test_a_restart_while_no_calendar_answers_lets_no_sensor_in(eng, fake_ha, store, tmp_path):
+    """"Guests" (a sensor) stands above "Group in", which has the day as last known: the day is judged again once a calendar answers."""
+    await _evening(eng, fake_ha, GUESTS, GROUP_RULE, EVERY_DAY)
+    await _out(eng, fake_ha)
+    await _tick(eng, NEXT, 0, 0)
+    fake_ha.failing[("calendar", "get_events")] = "no answer"
+    fake_ha.set("input_boolean.guests", "on")
+    again = make_engine(store, fake_ha, tmp_path)
+    for mm in (30, 31):
+        await _tick(again, NEXT, 0, mm)
+        assert _decision(again, NEXT)[0] == "group_in" and _marked(again) and _said(again) == []
+
+
 async def test_a_last_known_day_that_is_fixed_stays_and_says_so(eng, fake_ha):
     await _evening(eng, fake_ha, decide_by="00:30")
     await _out(eng, fake_ha)
@@ -341,6 +387,20 @@ async def test_a_day_that_nobody_could_judge_while_it_was_open_is_what_was_last_
     assert _said(eng)[-1] == TAKES + (f", {WORDS}" if marked else "")
     assert eng.last_status.template_id == "standard_day" and _sent(fake_ha, n) == []
     assert (await eng.day_views(NEXT, NEXT))[0].model_dump().get("calendar_says") is None
+
+
+async def test_a_calendar_that_first_answers_as_the_day_closes_still_decides_it(eng, fake_ha):
+    """NORTH was never read of the day: nobody could judge it while it was open, and the first tick after "decide by" can."""
+    _site(eng, GROUP_RULE, EVERY_DAY)
+    _booking(fake_ha, NEXT, "Youth group")
+    await _tick(eng, DAY, 0, 5)
+    eng._last_read.clear()
+    await _out(eng, fake_ha)
+    for hh in (0, 11):
+        await _read(eng, NEXT, hh)
+        assert _decision(eng, NEXT) is None
+    await _back(eng, fake_ha, NEXT, 12)
+    assert _decision(eng, NEXT) == TAKEN and not _marked(eng)
 
 
 async def test_home_assistant_back_while_the_day_is_open_reads_the_calendar_first(eng, fake_ha):
@@ -558,6 +618,18 @@ async def test_a_coming_day_with_one_calendar_never_read_leans_on_what_the_other
     assert _decision(eng, NEXT) is None  # a rule above cannot be told: the day waits, as before
 
 
+async def test_a_coming_day_that_does_not_rest_on_what_was_kept_does_not_say_so(eng, fake_ha):
+    """NORTH has never answered, and SOUTH, which only the rule below "Every day" reads, goes out: what it last said decides nothing."""
+    _site(eng, GROUP_RULE, EVERY_DAY, CHOIR)
+    _booking(fake_ha, NEXT, "Rehearsal", SOUTH)
+    fake_ha.unanswered_calendars.add(NORTH)
+    await _tick(eng, DAY, 22, 50)
+    fake_ha.unanswered_calendars.add(SOUTH)
+    await _read(eng, DAY, 23, 0)
+    nxt = _ahead(eng, NEXT)
+    assert nxt["reason"] == "Every day · every day" and [r.rule_id for r in nxt["pending"]] == ["group_in"]
+
+
 @pytest.mark.parametrize("own", [False, True], ids=["a template chosen", "its own chapters"])
 @pytest.mark.parametrize("cancelled", [False, True], ids=["still booked", "cancelled meanwhile"])
 async def test_a_coming_day_planned_by_hand_and_given_back_goes_by_what_the_calendars_last_said(eng, fake_ha, own, cancelled):
@@ -656,6 +728,15 @@ async def test_a_booking_seen_on_another_calendar_with_nothing_above_it_is_certa
     _booking(fake_ha, NEXT, "Rehearsal", SOUTH)
     await _read(eng, NEXT, 0, 20)  # NORTH still out: "Choir" does not wait for it, and replaces the last known answer
     assert _decision(eng, NEXT)[:2] == ["choir", "standard_day"] and not _marked(eng)
+
+
+async def test_a_day_that_is_certain_names_no_rule_by_what_was_kept(eng, fake_ha):
+    """"Choir" is read, and has the day. "Group in" below it could only match by what NORTH last said: it is not listed as matching."""
+    await _evening(eng, fake_ha, CHOIR, GROUP_RULE, EVERY_DAY)
+    _booking(fake_ha, NEXT, "Rehearsal", SOUTH)
+    await _out(eng, fake_ha)
+    await _tick(eng, NEXT, 0, 0)
+    assert eng.plan(NEXT).decision.matched == ["choir", "every_day"] and not _marked(eng)
 
 
 async def test_a_booking_seen_on_a_day_no_rule_had_takes_it(eng, fake_ha):
