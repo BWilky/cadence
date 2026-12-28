@@ -1265,14 +1265,15 @@ async def test_the_date_judged_is_written_once_a_day_and_each_storyline_has_its_
         assert [d for k, d in dates if k == kind and d != DAY.isoformat()] == [NEXT.isoformat()]
 
 
-async def test_what_is_kept_is_of_today_and_the_days_after(eng, fake_ha):
+async def test_what_is_kept_is_of_yesterday_and_the_days_after(eng, fake_ha):
+    """Yesterday's too: its last chapter may still be running, and is judged for its own day."""
     await _evening(eng, fake_ha)
     await eng.day_views(DAY - timedelta(days=30), DAY + timedelta(days=60))  # two months in the Planner
-    assert DAY - timedelta(days=30) < DAY and (DAY - timedelta(days=30)).isoformat() in eng._last_read
+    assert (DAY - timedelta(days=30)).isoformat() in eng._last_read
     await _tick(eng, DAY, 23, 0)
-    assert min(eng._last_read) == DAY.isoformat()
+    assert min(eng._last_read) == (DAY - timedelta(days=1)).isoformat()
     await _read(eng, NEXT, 0, 0)
-    assert min(eng._last_read) == NEXT.isoformat()
+    assert min(eng._last_read) == DAY.isoformat()
 
 
 async def test_a_calendar_no_longer_set_up_counts_no_more(eng, fake_ha):

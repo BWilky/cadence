@@ -503,6 +503,42 @@ async def test_music_follows_a_pick_while_its_calendar_cannot_be_read(eng, fake_
     eng.exec.cancel_all_fades()
 
 
+@pytest.mark.parametrize("how", ["a pick", "a pick, its calendar out since", "no pick, and a look for that"])
+async def test_a_look_by_a_pick_runs_on_past_midnight(eng, fake_ha, how):
+    """Late runs from 20:00 until past midnight, with a look by "Group in" on its own day (the last: by "not Group in"). It is
+    judged for that day on every tick, the ones between two reads of the calendars too: the look stays, and nothing is sent."""
+    picked_on = how != "no pick, and a look for that"
+    nl._site(eng, nl._chapter("late", "Late", "20:00", nl._look(nl._named("group_in", negate=not picked_on))), named=(GROUP_IN,))
+    if picked_on:
+        _pick(fake_ha, DAY, "Occupied")
+    await nl._tick(eng, DAY, 20)
+    assert eng.applied["variant_key"] == "group"
+    if how == "a pick, its calendar out since":
+        fake_ha.unanswered_calendars.add(SOUTH)
+        _stale(eng)
+    n = len(fake_ha.calls)
+    nxt = DAY + timedelta(days=1)
+    looks = []
+    for day, hh, mm in ((DAY, 23, 58), (nxt, 0, 0), (nxt, 0, 1), (nxt, 0, 2), (nxt, 0, 15), (nxt, 0, 16), (nxt, 6, 0)):
+        if mm == 15:
+            _stale(eng)
+        await nl._tick(eng, day, hh, mm)
+        looks.append(eng.applied["variant_key"])
+    assert looks == ["group"] * 7 and _sent(fake_ha, n) == []
+
+
+async def test_music_that_starts_after_midnight_follows_a_pick_on_its_own_day(eng, fake_ha):
+    """The calendars are read at 00:00, for the new date; the chapter marked after midnight starts at 00:30, between two reads."""
+    late = nl._chapter("late", "Late", "00:30", after_midnight=True, music=_group_music())
+    nl._site(eng, nl._chapter("evening", "Evening", "18:00"), late, named=(GROUP_IN,))
+    _pick(fake_ha, DAY, "Occupied")
+    nxt = DAY + timedelta(days=1)
+    for day, hh, mm in ((DAY, 23, 0), (nxt, 0, 0), (nxt, 0, 20), (nxt, 0, 30)):
+        await nl._tick(eng, day, hh, mm)
+    assert eng.applied["chapter_id"] == "late" and _started(fake_ha) == ["xmas"]
+    eng.exec.cancel_all_fades()
+
+
 async def test_a_day_a_person_has_in_hand_keeps_its_looks_during_an_outage(eng, fake_ha):
     """A Reset, or a template chosen for today, sets aside for the rules what was kept of today. A look goes on by it: nothing is
     sent, and no light changes."""

@@ -2656,16 +2656,17 @@ class Engine:
             return None
 
     def _tidy_last_read(self, day: date, s: Settings) -> None:
-        """At the end of a tick: past days, and what no longer counts, are dropped from `_last_read`; and the last date judged is
-        written when it is new (none for a storyline whose rules read no calendar). Not before Home Assistant has said where
-        the building is."""
+        """At the end of a tick: the days before yesterday, and what no longer counts, are dropped from `_last_read`; and the last
+        date judged is written when it is new (none for a storyline whose rules read no calendar). Yesterday stays: its last
+        chapter runs on past midnight, or starts after it, and its looks and music are judged for that day. Not before Home
+        Assistant has said where the building is."""
         if self._place is None:
             return
-        today = day.isoformat()
+        first = add_days(day, -1).isoformat()
         counts = {
             iso: {cal: said for cal, said in read.items() if self._still_counts(said.when)}
             for iso, read in self._last_read.items()
-            if iso >= today
+            if iso >= first
         }
         self._last_read = {iso: read for iso, read in counts.items() if read}
         if not self._rules_read_calendar(s):
