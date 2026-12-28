@@ -5,7 +5,8 @@ the document `runtime` / `last_known`). Where a rule cannot be told because a ca
 coming days keep their template, a day that begins during an outage is taken at once by the rule it was known for, and one
 nobody could judge while it was open is taken once "decide by" has passed. The decision carries a mark and its reason says
 "as last known"; while the day is open the next good read judges it again. A day never read, a rule paused or failing since,
-a day put back by hand, and a storyline whose rules read no calendar are as before.
+a switch in the app the answer rested on and that is taken back, a day planned by hand, and a storyline whose rules read no
+calendar are as before.
 
 Throughout: "Group in" (any event on NORTH) above "Every day", the default Vacant, and "Youth group" on DAY and NEXT."""
 
@@ -249,7 +250,7 @@ async def test_a_day_that_nobody_could_judge_while_it_was_open_is_what_was_last_
             await _tick(eng, NEXT, 0, mm)
             assert _decision(eng, NEXT) is None  # open: nothing can be sent, and the first connected tick reads first
         await _tick(eng, NEXT, 0, 30)
-        assert _decision(eng, NEXT) == TAKEN
+        assert _decision(eng, NEXT) is None  # fixed only once Home Assistant is back, on what can be read then
         fake_ha.connected.set()
     else:
         eng = make_engine(store, fake_ha, tmp_path)
@@ -273,12 +274,18 @@ async def test_home_assistant_back_while_the_day_is_open_reads_the_calendar_firs
 
 
 async def test_a_booking_gone_by_the_first_tick_after_decide_by_stays_gone(eng, fake_ha, store, tmp_path):
-    """Cadence is stopped over the whole open time and the booking is cancelled meanwhile: the day is on the default, and is
-    fixed there. The booking made again later that day changes nothing."""
+    """Cadence is stopped over the whole open time and the booking is cancelled meanwhile. The first tick runs before Home
+    Assistant answers, and decides nothing; the first after it reads the calendar: the day is on the default, and is fixed
+    there. The booking made again later that day changes nothing."""
     await _evening(eng, fake_ha, decide_by="00:30")
     _cancel(fake_ha, "Youth group")
-    again = make_engine(store, fake_ha, tmp_path)
+    fake_ha.connected.clear()
+    again = make_engine(store, fake_ha, tmp_path, connect=False)
     await _tick(again, NEXT, 0, 45)
+    assert _decision(again, NEXT) is None and NEXT.isoformat() in again._known
+    fake_ha.connected.set()
+    again._on_connection(True)
+    await _tick(again, NEXT, 0, 46)
     assert _decision(again, NEXT) is None and _said(again) == [] and again.last_status.template_kind == "default"
     _booking(fake_ha, NEXT, "Youth group")
     await _read(again, NEXT, 2)
@@ -299,16 +306,20 @@ async def test_rules_that_read_no_calendar_any_more_are_as_before(eng, fake_ha, 
     assert _said(again) == [] and store.get("runtime", "last_known") == kept
 
 
-async def test_a_day_planned_by_hand_that_nobody_saw_open_is_what_was_last_known_once_put_back(eng, fake_ha, store, tmp_path):
-    """A template is chosen for the next day; Cadence is stopped until after "decide by". Put back to automatic, the day is one
-    nobody could judge while it was open. (One a tick found planned by hand while it was open runs the default, below.)"""
+async def test_a_day_planned_by_hand_only_after_it_closed_is_what_was_last_known_once_put_back(eng, fake_ha):
+    """Home Assistant is away over the whole open time. After "decide by" a template is chosen in the app, and taken back: the day
+    is still one nobody could judge while it was open. (One found planned by hand while it was open runs the default, below.)"""
     await _evening(eng, fake_ha)
-    await eng.swap_template({"template_id": "vacant", "date": NEXT.isoformat()}, source="the app")
-    again = make_engine(store, fake_ha, tmp_path)
-    await _tick(again, NEXT, 13, 0)
-    assert again.last_status.template_kind == "custom"
-    await again.swap_template({"template_id": "default"}, source="the app")
-    assert _decision(again, NEXT) == TAKEN and _marked(again)
+    fake_ha.connected.clear()
+    for hh in (0, 12):
+        await _read(eng, NEXT, hh)
+    for tid in ("vacant", "default"):
+        await eng.swap_template({"template_id": tid}, source="the app")
+        assert _decision(eng, NEXT) is None
+    fake_ha.unanswered_calendars.add(NORTH)
+    fake_ha.connected.set()
+    await _tick(eng, NEXT, 13, 0)
+    assert _decision(eng, NEXT) == TAKEN and _marked(eng)
 
 
 async def test_a_storyline_that_leaves_no_time_to_decide_takes_no_day(eng, fake_ha):
@@ -372,15 +383,193 @@ async def test_a_coming_day_goes_with_a_rule_that_holds_now_above_the_known_one(
     assert [r.rule_id for r in nxt["pending"]] == ["wedding"] and [r.rule_id for r in nxt["conflicts"]] == ["every_day"]
 
 
-async def test_a_coming_day_planned_by_hand_and_given_back_is_what_it_was_known_to_be(eng, fake_ha):
+@pytest.mark.parametrize("own", [False, True], ids=["a template chosen", "its own chapters"])
+async def test_a_coming_day_planned_by_hand_is_known_for_nothing(eng, fake_ha, store, own):
+    """What it was known for before goes stale unseen: here its booking is cancelled while it is planned by hand. Put back to
+    automatic during an outage, it is as a day never read."""
+    await _evening(eng, fake_ha)
+    if own:
+        eng.detach_day(NEXT)
+    else:
+        await eng.swap_template({"template_id": "standard_day", "date": NEXT.isoformat()}, source="the app")
+    await _tick(eng, DAY, 22, 51)
+    assert NEXT.isoformat() not in store.get("runtime", "last_known")
+    _cancel(fake_ha, "Youth group")
+    await _read(eng, DAY, 22, 55)
+    await _out(eng, fake_ha)
+    await eng.swap_template({"template_id": "default", "date": NEXT.isoformat(), "replace_own": True}, source="the app")
+    await _tick(eng, DAY, 23, 10)
+    assert _ahead(eng, NEXT)["reason"] == "Every day · every day"
+    await _tick(eng, NEXT, 0, 0)
+    assert _decision(eng, NEXT) is None and eng.last_status.template_kind == "default"
+
+
+async def test_a_reset_of_a_coming_day_keeps_what_was_known(eng, fake_ha):
     await _evening(eng, fake_ha)
     await _out(eng, fake_ha)
-    for tid in ("vacant", "default"):
-        await eng.swap_template({"template_id": tid, "date": NEXT.isoformat()}, source="the app")
-        await _tick(eng, DAY, 23, 10 if tid == "vacant" else 20)
-        assert _ahead(eng, NEXT)["template_id"] == ("vacant" if tid == "vacant" else "standard_day")
-    eng.reset_day(NEXT)  # (a Reset of today alone drops what was known)
-    assert _ahead(eng, NEXT)["template_id"] == "standard_day"
+    eng.reset_day(NEXT)
+    assert _ahead(eng, NEXT)["reason"].endswith(WORDS)
+
+
+# ---------------------------------------------------------------------------------------------------- switched in the app
+
+IN = NamedCondition(id="group", name="Group", conditions=[_cal()])
+ON_IT = GROUP_RULE.model_copy(update={"conditions": [_named("group")]})
+
+
+def _switch(eng, value: bool | None, cid: str = "group", day: date = NEXT) -> None:
+    ok, message = eng.switch_condition(cid, day, value)
+    assert ok, message
+
+
+@pytest.mark.parametrize("value", [True, False], ids=["on", "off"])
+@pytest.mark.parametrize("restart", [False, True], ids=["running", "restarted"])
+async def test_a_switch_taken_back_during_the_outage_no_longer_decides_the_day(eng, fake_ha, store, tmp_path, value, restart):
+    """"Group" switched on for a day with no booking, or off for a booked one, while the calendar is read; the calendar goes out and
+    the switch is taken back. What was known rested on the switch: nothing is known, and the day waits on the default."""
+    _site(eng, ON_IT, EVERY_DAY, named=(IN,))
+    if not value:
+        _booking(fake_ha, NEXT, "Youth group")
+    await _tick(eng, DAY, 22, 40)
+    _switch(eng, value)
+    await _read(eng, DAY, 22, 50)
+    assert _ahead(eng, NEXT)["rule_id"] == ("group_in" if value else "every_day")
+    assert store.get("runtime", "last_known")[NEXT.isoformat()]["hand"] == {"group": value}
+    await _out(eng, fake_ha)
+    if restart:
+        eng = make_engine(store, fake_ha, tmp_path)
+        await _tick(eng, DAY, 23, 5)
+    _switch(eng, None)
+    await _tick(eng, DAY, 23, 10)
+    assert _ahead(eng, NEXT)["reason"] == "Every day · every day"  # as before: predicted, with "Group in" still to be told
+    await _tick(eng, NEXT, 0, 0)
+    assert _decision(eng, NEXT) is None and _said(eng) == [] and eng.last_status.template_kind == "default"
+    await _back(eng, fake_ha, NEXT, 0, 45)
+    assert _decision(eng, NEXT)[0] == ("every_day" if value else "group_in") and not _marked(eng)
+
+
+async def test_a_switch_taken_back_before_the_first_tick_back_does_not_decide_a_day_nobody_could_judge(eng, fake_ha):
+    _site(eng, ON_IT, named=(IN,), decide_by="00:30")
+    await _tick(eng, DAY, 22, 40)
+    _switch(eng, True)
+    await _tick(eng, DAY, 22, 50)
+    fake_ha.connected.clear()
+    await _read(eng, DAY, 23, 30)
+    _switch(eng, None)
+    await _tick(eng, NEXT, 0, 40)
+    fake_ha.unanswered_calendars.add(NORTH)
+    fake_ha.connected.set()
+    await _tick(eng, NEXT, 0, 45)
+    assert _decision(eng, NEXT) is None and _said(eng) == []
+
+
+async def test_a_switch_that_still_stands_is_part_of_what_was_known(eng, fake_ha):
+    """"Choir" (SOUTH) stands above and cannot be told; "Group" is still switched on for the day. Another switch is made during the
+    outage: what was known does not rest on it."""
+    quiet = NamedCondition(id="quiet", name="Quiet", by_hand=True)
+    _site(eng, CHOIR, ON_IT, EVERY_DAY, named=(IN, quiet))
+    await _tick(eng, DAY, 22, 40)
+    _switch(eng, True)
+    await _tick(eng, DAY, 22, 50)
+    fake_ha.unanswered_calendars.add(SOUTH)
+    _switch(eng, True, "quiet")
+    await _read(eng, DAY, 23, 0)
+    assert _ahead(eng, NEXT)["reason"] == f"Group in · switched on by hand · {WORDS}"
+    await _tick(eng, NEXT, 0, 0)
+    assert _decision(eng, NEXT) == TAKEN and _marked(eng)
+
+
+@pytest.mark.parametrize("value", [None, True], ids=["taken back", "changed"])
+async def test_a_day_known_through_a_switch_that_is_another_now_waits(eng, fake_ha, value):
+    """"Group" was switched off for the day, which was known for "Every day". Taken back, or switched on, during the outage: a rule
+    that holds now is not held against what was known then either, and the day waits for the calendar above it."""
+    rules = (ON_IT, CHOIR, EVERY_DAY) if value is None else (WEDDING, ON_IT, EVERY_DAY)
+    _site(eng, *rules, named=(IN,))
+    await _tick(eng, DAY, 22, 40)
+    _switch(eng, False)
+    await _tick(eng, DAY, 22, 50)
+    await _out(eng, fake_ha)
+    _switch(eng, value)
+    _booking(fake_ha, NEXT, "Rehearsal", SOUTH)
+    await _read(eng, NEXT, 0, 0)
+    assert _decision(eng, NEXT) is None and _said(eng) == []
+
+
+@pytest.mark.parametrize("away", [False, True], ids=["the calendar out", "home assistant away"])
+async def test_a_switch_made_and_taken_back_on_the_day_leaves_a_booked_day(eng, fake_ha, away):
+    """Home Assistant is away over midnight, so the day is open and undecided. "Group" is switched off for it, and the switch taken
+    back, before Home Assistant is back or after, the calendar still out: the booked day is what it was known to be."""
+    await _evening(eng, fake_ha, ON_IT, named=(IN,))
+    fake_ha.connected.clear()
+    await _tick(eng, NEXT, 0, 0)
+    fake_ha.unanswered_calendars.add(NORTH)
+    _switch(eng, False)
+    if not away:
+        fake_ha.connected.set()
+        _stale(eng)
+    await _tick(eng, NEXT, 8, 0)
+    assert _decision(eng, NEXT) is None
+    fake_ha.connected.set()
+    _switch(eng, None)
+    await _read(eng, NEXT, 8, 30)
+    assert _decision(eng, NEXT) == TAKEN and _marked(eng)
+
+
+@pytest.mark.parametrize("where", ["in a rule below", "in no rule", "in a paused rule"])
+async def test_another_switch_taken_back_leaves_a_booked_night(eng, fake_ha, where):
+    quiet = NamedCondition(id="quiet", name="Quiet", by_hand=True)
+    rule = TemplateRule(id="quiet", name="Quiet", template_id="vacant", conditions=[_named("quiet")], enabled=where == "in a rule below")
+    rules = {"in a rule below": (ON_IT, rule, EVERY_DAY), "in no rule": (ON_IT, EVERY_DAY), "in a paused rule": (rule, ON_IT, EVERY_DAY)}
+    _site(eng, *rules[where], named=(IN, quiet))
+    _booking(fake_ha, NEXT, "Youth group")
+    await _tick(eng, DAY, 22, 40)
+    _switch(eng, True, "quiet")
+    await _tick(eng, DAY, 22, 50)
+    await _out(eng, fake_ha)
+    _switch(eng, None, "quiet")
+    await _tick(eng, DAY, 23, 10)
+    await _tick(eng, NEXT, 0, 0)
+    assert _decision(eng, NEXT) == TAKEN and _marked(eng)
+
+
+@pytest.mark.parametrize("value", [True, False], ids=["on", "off"])
+async def test_a_switch_made_and_taken_back_during_the_outage_leaves_a_booked_night(eng, fake_ha, value):
+    """While the switch stands the day is certain, but it says nothing new of the calendar: what was known before it is kept."""
+    await _evening(eng, fake_ha, ON_IT, EVERY_DAY, named=(IN,))
+    await _out(eng, fake_ha)
+    _switch(eng, value)
+    await _tick(eng, DAY, 23, 10)
+    assert _ahead(eng, NEXT)["reason"] == ("Group in · switched on by hand" if value else "Every day · every day")
+    _switch(eng, None)
+    await _tick(eng, DAY, 23, 20)
+    assert _ahead(eng, NEXT)["reason"] == f"Group in · calendar: Youth group · {WORDS}"
+    await _tick(eng, NEXT, 0, 0)
+    assert _decision(eng, NEXT) == TAKEN and _marked(eng)
+
+
+@pytest.mark.parametrize("above", ["a sensor that does not answer", "a sensor that is off, and a calendar"])
+async def test_a_day_judged_with_a_switch_while_it_was_open_is_known_as_judged(eng, fake_ha, above):
+    """The evening before, "Choir" (SOUTH) had a booking; it is cancelled overnight, and read so with the day open. Above it stands
+    a rule the calendar alone does not hold back: a condition whose sensor does not answer, switched off for the day; or one that
+    fails on its own sensor while NORTH is out, beside another switch. SOUTH goes out at 11:00: no old booking comes back."""
+    hosted = NamedCondition(id="hosted", name="Hosted", conditions=[_sensor("input_boolean.hosted")])
+    conditions = [_named("hosted")] if above == "a sensor that does not answer" else [_sensor(), _cal()]
+    first = TemplateRule(id="first", name="First", template_id="vacant", conditions=conditions)
+    last = TemplateRule(id="last", name="Last", template_id="vacant", conditions=[_named("hosted")])
+    _site(eng, first, CHOIR, last, named=(hosted,))
+    _booking(fake_ha, NEXT, "Rehearsal", SOUTH)
+    await _tick(eng, DAY, 22, 50)
+    assert eng._known[NEXT.isoformat()]["rule"] == "choir"
+    _switch(eng, False, "hosted")
+    _cancel(fake_ha, "Rehearsal")
+    if above != "a sensor that does not answer":
+        fake_ha.unanswered_calendars.add(NORTH)
+    await _read(eng, NEXT, 0, 5)
+    assert eng._known[NEXT.isoformat()] == {"rule": None, "why": "", "on": NEXT.isoformat(), "hand": {"hosted": False}}
+    fake_ha.unanswered_calendars.add(SOUTH)
+    for hh in (11, 12):
+        await _read(eng, NEXT, hh)
+        assert _decision(eng, NEXT) is None
 
 
 # ---------------------------------------------------------------------------------------------------- when nothing is known
@@ -556,9 +745,9 @@ async def test_a_day_held_by_both_is_what_was_last_known_once_decide_by_has_pass
 
 @pytest.mark.parametrize("back_at", [8, 13])
 async def test_a_last_known_day_taken_part_way_through_lights_an_emptied_building(eng, fake_ha, back_at):
-    """Home Assistant away from 23:30, and the calendar still out when it is back at 08:00 (the day is taken then) or at 13:00 (it
-    was taken at 12:00, when "decide by" passed). The default ran meanwhile, only when occupied, with the same chapter ids as
-    the rule's template: Coffee, only noted in the empty building, is sent, once."""
+    """Home Assistant away from 23:30, and the calendar still out when it is back, at 08:00 with the day open or at 13:00 after
+    "decide by": the day is taken then. The default ran meanwhile, only when occupied, with the same chapter ids as the rule's
+    template: Coffee, only noted in the empty building, is sent, once."""
     _two_days(eng, GROUP_RULE.model_copy(update={"template_id": "group"}))
     _vacant_mode(eng, fake_ha)
     _booking(fake_ha, NEXT, "Youth group")
@@ -570,7 +759,7 @@ async def test_a_last_known_day_taken_part_way_through_lights_an_emptied_buildin
     n = len(fake_ha.calls)
     if back_at == 13:
         await _tick(eng, NEXT, 12, 0)
-        assert _decision(eng, NEXT)[:2] == ["group_in", "group"] and _sent(fake_ha, n) == []
+        assert _decision(eng, NEXT) is None and _sent(fake_ha, n) == []
     fake_ha.unanswered_calendars.add(NORTH)
     fake_ha.connected.set()
     await _tick(eng, NEXT, back_at, 0)
@@ -679,6 +868,8 @@ GOOD = {"rule": "group_in", "why": "calendar: Youth group", "on": "2026-09-22"}
         {"2026-09-23": {**GOOD, "why": None}},
         {"2026-09-23": {"rule": "group_in", "why": ""}},
         {"2026-09-23": {**GOOD, "on": "yesterday"}},
+        {"2026-09-23": {**GOOD, "hand": ["group"]}},
+        {"2026-09-23": {**GOOD, "hand": {"group": "on"}}},
         {"tomorrow": GOOD},
         {"20260923": GOOD},
     ],
@@ -687,8 +878,9 @@ def test_a_record_that_does_not_read_is_left_out(eng, store, fake_ha, tmp_path, 
     store.put("runtime", "last_known", kept)
     assert make_engine(store, fake_ha, tmp_path)._known == {}
     if isinstance(kept, dict):
-        store.put("runtime", "last_known", {**kept, "2026-09-24": {**GOOD, "rule": None}})
-        assert make_engine(store, fake_ha, tmp_path)._known == {"2026-09-24": {**GOOD, "rule": None}}
+        good = {"2026-09-24": {**GOOD, "rule": None}, "2026-09-25": {**GOOD, "hand": {"group": False}}}
+        store.put("runtime", "last_known", {**kept, **good})
+        assert make_engine(store, fake_ha, tmp_path)._known == good
 
 
 async def test_a_page_from_before_this_release_keeps_the_mark(eng, fake_ha):
