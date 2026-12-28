@@ -229,8 +229,8 @@ async def test_an_event_removed_after_decide_by_leaves_the_decision(eng, fake_ha
 async def test_a_calendar_that_cannot_be_read_holds_an_occupied_night(eng, fake_ha):
     """Review focus 1: "Group in" (the north calendar) above "Every day" (vacant), "decide by" 21:00, the default the
     brighter day. In the evening the north calendar stops answering: the decision stays, nothing is sent or said. The next
-    night, still unread at 00:05, no decision is made: the default runs, "Every day" does not take it. Once the calendar
-    answers, "Group in" takes the night."""
+    night, still unread at 00:05, is what it was last known to be: "Group in" takes it, "Every day" does not. Once the
+    calendar answers, that is an ordinary decision."""
     group_in = TemplateRule(id="group_in", name="Group in", template_id="standard_day", conditions=[_cal()], set_occupied=True)
     _site(eng, group_in, EVERY_DAY, default="standard_day", decide_by="21:00")
     _booking(fake_ha, DAY, "Youth group", days=2)
@@ -247,12 +247,10 @@ async def test_a_calendar_that_cannot_be_read_holds_an_occupied_night(eng, fake_
     assert _sent(fake_ha, n) == [] and _said(eng) == ["'Group in' takes 2026-09-22: Standard day (calendar: Youth group)"]
     nxt = DAY + timedelta(days=1)
     await _tick(eng, nxt, 0, 5)
-    assert eng.plan(nxt) is None
-    st = eng.last_status
-    assert st.template_kind == "default" and st.template_id == "standard_day"
+    assert _decision(eng, nxt) == ["group_in", "standard_day", True, {"occupied": True}] and eng.plan(nxt).decision.last_known
     fake_ha.unanswered_calendars.discard(NORTH)
     await _tick(eng, nxt, 0, 6)  # asked again within the minute
-    assert _decision(eng, nxt) == ["group_in", "standard_day", True, {"occupied": True}]
+    assert _decision(eng, nxt) == ["group_in", "standard_day", True, {"occupied": True}] and not eng.plan(nxt).decision.last_known
 
 
 async def test_a_named_condition_that_cannot_be_told_holds_the_day(eng, fake_ha):

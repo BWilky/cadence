@@ -997,13 +997,14 @@ async def test_a_switch_held_by_a_rule_above_that_then_holds_changes_nothing_and
 
 async def test_a_switch_set_days_ahead_waits_out_a_day_held_past_decide_by(eng, fake_ha):
     """Important 1, related: "Group in" switched on two days ahead. That day is held past "decide by" (the south calendar
-    unread): the switch is not taken as found on the day's first tick; once the calendar answers, it is judged."""
+    unread all along, so nothing is known of the day): the switch is not taken as found on the day's first tick; once the
+    calendar answers, it is judged."""
     _site(eng, SOUTH_BOOKED, GROUP, default="vacant", named=(GROUP_IN,))
+    fake_ha.unanswered_calendars.add(SOUTH)
     before = DAY - timedelta(days=2)
     await _tick(eng, before, 9, 0)
     _put(_client(eng), "group_in", ISO, True)
     await _tick(eng, before, 9, 1)
-    fake_ha.unanswered_calendars.add(SOUTH)
     await _tick(eng, DAY, 0, 5)
     await _tick(eng, DAY, 13, 30)
     assert _decision(eng) is None and _said(eng) == []

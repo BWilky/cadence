@@ -588,6 +588,16 @@ class TemplateDecision(BaseModel):
     # What the rule set beside the template, as `Engine._apply_rule_extras` wrote it ("occupied", "auto", "note"): what a
     # replaced decision takes back, where the field still holds it.
     set: dict = Field(default_factory=dict)
+    # Made from what the day was last known to be (`Engine._known`), for a calendar that could not be read. The next good read
+    # while the day is open judges it, and clears this when the same rule wins. Dumped only when true.
+    last_known: bool = False
+
+    @model_serializer(mode="wrap")
+    def _without_an_unset_last_known(self, handler):
+        out = handler(self)
+        if not out.get("last_known"):
+            out.pop("last_known", None)
+        return out
 
 
 class TemplateRun(BaseModel):
