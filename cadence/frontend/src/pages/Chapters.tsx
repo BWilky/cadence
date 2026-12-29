@@ -9,7 +9,7 @@ import { Table } from "../components/Table";
 import { useUnsavedGuard } from "../components/unsaved";
 import { Btn, COLORS, Confirm, IconBtn, Loading, Page, Section, toast } from "../components/ui";
 import type { DropItem } from "../components/ui";
-import type { CadenceScene, ChapterDef, Template } from "../types";
+import type { CadenceScene, ChapterDef, Settings, Template } from "../types";
 
 const BACK = { href: href("chapters"), label: "Chapters" };
 
@@ -17,24 +17,29 @@ const BACK = { href: href("chapters"), label: "Chapters" };
 export function Chapters({ path }: { path: string }) {
   const [list, setList] = useState<ChapterDef[]>([]);
   const [scenes, setScenes] = useState<CadenceScene[]>([]);
-  const [templates, setTemplates] = useState<Template[] | null>(null); // null: the request failed, so "Used in" is unknown, not "nothing"
+  // What can use a chapter: the templates, and the storyline's default beneath every day. null: a request for them failed, so
+  // "Used in" is unknown, not "nothing".
+  const [users, setUsers] = useState<{ templates: Template[]; everyDay: string | null } | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null); // why the page could not load, while nothing has
 
   const reload = async () => {
     try {
-      const [c, s, t] = await Promise.all([
+      const [c, s, u] = await Promise.all([
         api.get<ChapterDef[]>("api/chapters"),
         api.get<CadenceScene[]>("api/scenes"),
         // A secondary column: its failure must not block the page, and the console says why it shows Unknown.
-        api.get<Template[]>("api/templates").catch((e) => {
-          console.warn("Could not load the templates:", e);
-          return null;
-        }),
+        Promise.all([api.get<Template[]>("api/templates"), api.get<Settings>("api/settings")]).then(
+          ([templates, settings]) => ({ templates, everyDay: settings.default_chapter }),
+          (e) => {
+            console.warn("Could not load what uses the chapters:", e);
+            return null;
+          },
+        ),
       ]);
       setList(c);
       setScenes(s);
-      setTemplates(t);
+      setUsers(u);
       setLoaded(true);
       setLoadError(null);
     } catch (e) {
@@ -71,9 +76,9 @@ export function Chapters({ path }: { path: string }) {
     await api.del(`api/chapters/${encodeURIComponent(c.id)}`);
     await reload();
   };
-  // The templates that use a chapter or pick it as their default, which is also why it cannot be deleted. With the
-  // templates unknown the server decides.
-  const usesOf = (c: ChapterDef): ChapterUse[] | null => (templates ? chapterUses(c.id, templates) : null);
+  // The templates that use a chapter or pick it as their default, and the storyline when it does, which is also why it cannot
+  // be deleted. With them unknown the server decides.
+  const usesOf = (c: ChapterDef): ChapterUse[] | null => (users ? chapterUses(c.id, users.templates, users.everyDay) : null);
   const chapterMenu = (c: ChapterDef): DropItem[] => {
     const uses = usesOf(c) ?? [];
     const kept = uses.length > 0;
@@ -177,7 +182,7 @@ export function Chapters({ path }: { path: string }) {
               head: "Used in",
               cell: (c) => {
                 const uses = usesOf(c);
-                return uses ? describeChapterUse(uses) : <span title="Could not load the templates.">Unknown</span>;
+                return uses ? describeChapterUse(uses) : <span title="Could not load what uses the chapters.">Unknown</span>;
               },
             },
           ]}
@@ -199,7 +204,7 @@ function ChapterPage(props: { chapter: ChapterDef; scenes: CadenceScene[]; uses:
   const [d, setD] = useState<ChapterDef>(props.chapter);
   const [saving, setSaving] = useState(false);
   const groups = useSensorGroups();
-  const used = !!props.uses?.length; // a template uses it: the server would refuse the delete
+  const used = !!props.uses?.length; // a template uses it, or it is the storyline's default: the server would refuse the delete
   const dirty = JSON.stringify(d) !== JSON.stringify(props.chapter);
   const guard = useUnsavedGuard(dirty, props.chapter.name);
 
@@ -245,24 +250,33 @@ function ChapterPage(props: { chapter: ChapterDef; scenes: CadenceScene[]; uses:
           </Confirm>
         </div>
         {used ? <p className="help">{whyChapterKept(props.uses!)}</p> : null}
-        {used ? <p className="help">Changes here reach every template that uses this chapter.</p> : null}
+        {props.uses?.some((u) => u.template) ? <p className="help">Changes here reach every template that uses this chapter.</p> : null}
         <ChapterEditor chapter={d} scenes={props.scenes} onChange={(p) => setD({ ...d, ...p })} />
       </Section>
 
       <Section icon={mdiBookOpenPageVariantOutline} title="Used in" count={props.uses ? `${props.uses.length}` : undefined}>
         {!props.uses ? (
-          <p className="help">The templates could not be loaded.</p>
+          <p className="help">What uses this chapter could not be loaded.</p>
         ) : props.uses.length ? (
           <div className="flex flex-col gap-1.5">
-            {props.uses.map((u) => (
-              <div key={u.template.id} className="inline-text">
-                <span className="swatch" style={{ background: u.template.color ?? "#556" }} />
-                <a className="link" href={href("templates/" + encodeURIComponent(u.template.id))}>
-                  {u.template.name}
-                </a>
-                <span>· {[...u.places.map((p) => describeStart(p.start, groups)), ...(u.beneath ? ["the default beneath the day"] : [])].join(", ")}</span>
-              </div>
-            ))}
+            {props.uses.map((u) =>
+              u.template ? (
+                <div key={u.template.id} className="inline-text">
+                  <span className="swatch" style={{ background: u.template.color ?? "#556" }} />
+                  <a className="link" href={href("templates/" + encodeURIComponent(u.template.id))}>
+                    {u.template.name}
+                  </a>
+                  <span>· {[...u.places.map((p) => describeStart(p.start, groups)), ...(u.beneath ? ["the default beneath the day"] : [])].join(", ")}</span>
+                </div>
+              ) : (
+                <div key="every day" className="inline-text">
+                  <a className="link" href={href("settings")}>
+                    Settings
+                  </a>
+                  <span>· the default beneath every day</span>
+                </div>
+              ),
+            )}
           </div>
         ) : (
           <p className="help">Not used by any template yet.</p>

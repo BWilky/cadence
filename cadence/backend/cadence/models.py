@@ -502,7 +502,8 @@ class Template(BaseModel):
     color: str | None = None  # tints planner columns that run this template
     chapters: list[Chapter] = Field(default_factory=list)
     presence: PresenceConfig | None = None
-    default_chapter: str | None = None  # a shared chapter's id: runs whenever the template runs and no chapter does
+    # A shared chapter's id: runs whenever the template runs and no chapter does. None: the storyline's (`Settings.default_chapter`)
+    default_chapter: str | None = None
     unnamed_lamps: Literal["leave", "default"] = "leave"  # the lamps a look does not name: left alone, or given the default's look
 
 
@@ -765,6 +766,7 @@ STORYLINE_ID = r"^[a-z0-9_]{1,32}$"
 # The Settings fields a storyline keeps for itself; every other field is the site's and is shared.
 STORYLINE_FIELDS: tuple[str, ...] = (
     "default_template_id",
+    "default_chapter",
     "rules",
     "rule_scan_until",
     "auto_source",
@@ -802,6 +804,9 @@ class Storyline(BaseModel):
 class Settings(BaseModel):
     schema_version: int = 2  # bumped by cadence.migrate when stored settings change shape
     default_template_id: str | None = None  # runs on any day no rule or manual choice takes; None -> nothing runs
+    # A shared chapter's id: the default beneath every template, and every day with its own chapters, that picks none, and all
+    # day on a day with no chapters
+    default_chapter: str | None = None
     rules: list[TemplateRule] = Field(default_factory=list)  # checked top to bottom, first match wins
     rule_scan_until: str = "12:00"  # today's provisional default can still be taken by a rule until this time
     # Auto-mode gating
@@ -987,8 +992,8 @@ class DayView(BaseModel):
     sunset: str | None = None
     carry_over: CarryOver | None = None
     away: bool = False  # inside an away period: the Away template runs whenever the building is empty
-    # The default the day's template (or the day itself, with its own chapters) picks, when it can be read: {id (the shared
-    # chapter's), name, color}. It runs whenever the day's template runs and no chapter does.
+    # The default the day's template (or the day itself, with its own chapters) picks, else the storyline's, when it can be
+    # read: {id (the shared chapter's), name, color}. It runs whenever no chapter of the day does.
     beneath: dict | None = None
     # Each of the site's named conditions, in the site's order, as judged for the day (none on a site that has none).
     conditions: list[DayCondition] = Field(default_factory=list)
@@ -1053,7 +1058,7 @@ class EngineStatus(BaseModel):
     transition: dict | None = None
     # The latest change by hand Cadence judged: {at (ISO), text, outcome: "hold" | "carry_on" | "put_back" | "gave_up"}.
     hand_change: dict | None = None
-    # The chapter the day's template picked as its default, when it can be read: {id (the shared chapter's), name, color}.
+    # Today's default, when it can be read, as in `DayView`: {id (the shared chapter's), name, color}.
     beneath: dict | None = None
     # Today's rows marked after midnight (they start tomorrow, still of today's night), kept out of `timeline`. Dumped only
     # when there are any: a day that marks nothing has the status it always had.

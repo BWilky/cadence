@@ -52,39 +52,44 @@ export function useOf(def: ChapterDef): Omit<Chapter, "id" | "enabled" | "start"
   return { ...shared, ref };
 }
 
-/** One template that uses a shared chapter, with each of its chapters that does (a chapter may be used more than once). */
+/** One use of a shared chapter: a template that uses it, with each of its chapters that does (a chapter may be used more than
+ * once), or the storyline, whose default beneath every day it is (`template` null, no places). */
 export interface ChapterUse {
-  template: Template;
+  template: Template | null;
   places: Chapter[]; // the template's chapters that use the shared chapter, in the template's order
-  beneath: boolean; // the template picks it as its default
+  beneath: boolean; // the template, or the storyline, picks it as its default
 }
 
-/** Each template that uses the shared chapter `chapterId`, or names it as its default, in order of template name. */
-export function chapterUses(chapterId: string, templates: Template[]): ChapterUse[] {
+/** Each template that uses the shared chapter `chapterId`, or names it as its default, in order of template name; and last the
+ * storyline, when `everyDay`, the default beneath every day, is that chapter. */
+export function chapterUses(chapterId: string, templates: Template[], everyDay: string | null): ChapterUse[] {
   const uses: ChapterUse[] = [];
   for (const template of templates) {
     const places = (template.chapters ?? []).filter((c) => c.ref === chapterId);
     const beneath = template.default_chapter === chapterId;
     if (places.length || beneath) uses.push({ template, places, beneath });
   }
-  return uses.sort((a, b) => a.template.name.localeCompare(b.template.name));
+  return [...uses.sort((a, b) => nameOf(a).localeCompare(nameOf(b))), ...(everyDay === chapterId ? [{ template: null, places: [], beneath: true }] : [])];
 }
 
-/** The table's cell: "–", "Standard day", "Standard day ×2, Quiet day", "Quiet day, the default of Standard day". */
+const nameOf = (u: ChapterUse) => u.template?.name ?? "";
+
+/** The table's cell: "–", "Standard day", "Standard day ×2, Quiet day", "Quiet day, the default of Standard day", "the
+ * storyline's default". */
 export function describeChapterUse(uses: ChapterUse[]): string {
   if (!uses.length) return "–";
-  const placed = uses.filter((u) => u.places.length).map((u) => (u.places.length > 1 ? `${u.template.name} ×${u.places.length}` : u.template.name));
-  const beneath = uses.filter((u) => u.beneath).map((u) => `the default of ${u.template.name}`);
+  const placed = uses.filter((u) => u.places.length).map((u) => (u.places.length > 1 ? `${nameOf(u)} ×${u.places.length}` : nameOf(u)));
+  const beneath = uses.filter((u) => u.beneath).map((u) => (u.template ? `the default of ${u.template.name}` : "the storyline's default"));
   return [...placed, ...beneath].join(", ");
 }
 
 /** Why a chapter in use cannot be deleted: "Used by the template Standard day." / "Used by the templates Quiet day,
- * Standard day." / "The default of the template Quiet day.", both sentences when it is both. */
+ * Standard day." / "The default of the template Quiet day." / "The storyline's default.", each sentence that is so. */
 export function whyChapterKept(uses: ChapterUse[]): string {
   const said = (names: string[], one: string, many: string) => (names.length ? (names.length === 1 ? `${one} ${names[0]}.` : `${many} ${names.join(", ")}.`) : null);
-  const placed = said(uses.filter((u) => u.places.length).map((u) => u.template.name), "Used by the template", "Used by the templates");
-  const beneath = said(uses.filter((u) => u.beneath).map((u) => u.template.name), "The default of the template", "The default of the templates");
-  return [placed, beneath].filter(Boolean).join(" ");
+  const placed = said(uses.filter((u) => u.places.length).map(nameOf), "Used by the template", "Used by the templates");
+  const beneath = said(uses.filter((u) => u.beneath && u.template).map(nameOf), "The default of the template", "The default of the templates");
+  return [placed, beneath, uses.some((u) => !u.template) ? "The storyline's default." : null].filter(Boolean).join(" ");
 }
 
 /**

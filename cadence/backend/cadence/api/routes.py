@@ -537,11 +537,10 @@ def _keep_decision(plan: DayPlan, stored: dict) -> None:
         plan.notes = (plan.notes + "\n" if plan.notes else "") + note
 
 
-def _check_default(engine: Engine, body: Template | DayPlan, stored: dict) -> None:
-    """The default a template or day names is one of this storyline's shared chapters. A day may keep a default that
-    is gone (it is stored as it was), as `_check_uses` lets a stored place."""
-    chosen = body.default_chapter
-    if chosen and chosen not in engine.store.chapter_defs() and chosen != stored.get("default_chapter"):
+def _check_default(engine: Engine, chosen: str | None, stored: str | None) -> None:
+    """The default a template, a day or the storyline names is one of this storyline's shared chapters. One that is gone may
+    stay (it is stored as it was), as `_check_uses` lets a stored place."""
+    if chosen and chosen not in engine.store.chapter_defs() and chosen != stored:
         raise HTTPException(400, f"unknown chapter: {chosen}")
 
 
@@ -819,6 +818,10 @@ def build_router(host: Engine | Site) -> APIRouter:
             _check_resend(s.resend_after_minutes)
         if "resend_left_alone" not in s.model_fields_set:  # likewise
             s.resend_left_alone = stored.resend_left_alone
+        if "default_chapter" not in s.model_fields_set:  # likewise
+            s.default_chapter = stored.default_chapter
+        else:
+            _check_default(engine, s.default_chapter, stored.default_chapter)
         rules = [r.model_dump() for r in s.rules]
         was = [(("rule", r.id), cid) for r in stored.rules for cid in _named_refs([c.model_dump() for c in r.conditions])]
         now = [(("rule", r.id), f'rule "{r.name or r.id}"', cid) for r in s.rules for cid in _named_refs([c.model_dump() for c in r.conditions])]
@@ -894,7 +897,7 @@ def build_router(host: Engine | Site) -> APIRouter:
         _keep_start_keys(t.chapters, stored.get("chapters"))
         _keep_chapters_conditions(t.chapters, stored.get("chapters"))
         _keep_default(t, stored)
-        _check_default(engine, t, stored)
+        _check_default(engine, t.default_chapter, stored.get("default_chapter"))
         _check_uses(engine, t.chapters, _listed(stored.get("chapters")))
         _check_chapters_named({n.id for n in engine.settings().named_conditions}, _inline(t.chapters), stored.get("chapters"))
         places, had = _entries(engine, t.chapters)[0], _listed(stored.get("chapters"))
@@ -952,8 +955,8 @@ def build_router(host: Engine | Site) -> APIRouter:
 
     @r.delete("/chapters/{chapter_id}")
     async def delete_chapter(chapter_id: str, engine: Engine = Depends(pick)) -> dict:
-        """Refused while a template, or a day from yesterday on, uses the chapter. Older days keep their place, and
-        read as a missing chapter."""
+        """Refused while a template, or a day from yesterday on, uses the chapter, or it is the storyline's default. Older
+        days keep their place, and read as a missing chapter."""
         since = (engine.now().date() - timedelta(days=1)).isoformat()
         templates, days = users(engine.store, chapter_id, since, defaults=False)
         default_templates, default_days = default_users(engine.store, chapter_id, since)
@@ -966,6 +969,8 @@ def build_router(host: Engine | Site) -> APIRouter:
             why.append(f"chapter is the default of template(s): {', '.join(default_templates)}")
         if default_days:
             why.append(f"chapter is the default on: {', '.join(default_days)}")
+        if engine.settings().default_chapter == chapter_id:
+            why.append("chapter is the storyline's default")
         if why:
             raise HTTPException(409, "; ".join(why))
         return {"deleted": engine.store.delete(KIND_CHAPTER, chapter_id)}
@@ -1082,7 +1087,7 @@ def build_router(host: Engine | Site) -> APIRouter:
         _keep_chapters_conditions(plan.extra_chapters, stored.get("extra_chapters"))
         _keep_default(plan, stored)
         _keep_decision(plan, stored)
-        _check_default(engine, plan, stored)
+        _check_default(engine, plan.default_chapter, stored.get("default_chapter"))
         had, had_overrides = _listed(stored.get("chapters")) + _listed(stored.get("extra_chapters")), _listed(stored.get("chapter_overrides"))
         _check_uses(engine, (plan.chapters or []) + plan.extra_chapters, had)
         known = {n.id for n in engine.settings().named_conditions}

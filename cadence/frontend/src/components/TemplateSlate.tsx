@@ -16,7 +16,7 @@ interface Preview {
   chapters: ResolvedChapter[];
   sunrise: string | null;
   sunset: string | null;
-  beneath?: Beneath | null; // the draft's default, when it names one that exists
+  beneath?: Beneath | null; // the draft's default (the storyline's when it names none), when there is one that exists
 }
 
 /**

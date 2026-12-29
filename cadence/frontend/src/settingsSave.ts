@@ -24,6 +24,7 @@ const differ = (a: unknown, b: unknown) => JSON.stringify(a) !== JSON.stringify(
 type NotShown = "rules" | "default_template_id" | "rule_scan_until" | "site_name" | "schema_version" | "hold_mode" | "hold_timeout_minutes";
 const TAB_OF: Record<Exclude<keyof Settings, NotShown>, SettingsTab> = {
   dry_run: "general",
+  default_chapter: "general",
   lutron_fade: "general",
   resend_after_minutes: "general",
   resend_left_alone: "general",
@@ -46,6 +47,7 @@ const TAB_OF: Record<Exclude<keyof Settings, NotShown>, SettingsTab> = {
  *  `STORYLINE_FIELDS` in `backend/cadence/models.py`, and this list must be the same. */
 const STORYLINE_FIELDS: readonly (keyof Settings)[] = [
   "default_template_id",
+  "default_chapter",
   "rules",
   "rule_scan_until",
   "auto_source",

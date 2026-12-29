@@ -328,8 +328,8 @@ def runs_on_into(rows: list[ResolvedChapter], last: ResolvedChapter, *, runs_def
     """Whether `last`, the chapter the day before ended on, runs on into the day whose rows are `rows`: `last` has an end of its
     own, or the day has a chapter of its own to take over from it (a row that is no tail). With neither it would run for ever.
 
-    On a day that picks a default (`runs_default`) only a row switched on is such a chapter: with none, the default runs all
-    day. On one that picks none a row switched off is one too: into a template whose rows are all switched off a chapter with
+    On a day that has a default (`runs_default`) only a row switched on is such a chapter: with none, the default runs all
+    day. On one that has none a row switched off is one too: into a template whose rows are all switched off a chapter with
     no end is carried, all day, as in 0.29.0."""
     return has_own_end(last) or any(not r.tail and (r.enabled or not runs_default) for r in rows)
 

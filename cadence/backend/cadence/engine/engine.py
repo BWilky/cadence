@@ -245,7 +245,7 @@ class Beneath:
     row: ResolvedChapter | None = None  # ... and its row: start (and nominal) when it took over, kind "clock"
     src: date | None = None  # the date its run took over on: its `applied` date, unchanged by midnight (or the night's own day)
     carried: bool = False  # yesterday's default running on into a day whose template picks none, or a night's own default
-    info: dict | None = None  # the day's template's default, when it can be read: {id, name, color}, for the status
+    info: dict | None = None  # the day's default, when it can be read: {id, name, color}, for the status
     next: dict | None = None  # the status's next chapter while a chapter whose end comes first runs: the default
     watch: set[str] = field(default_factory=set)  # motion sensors of the defaults, to wake the tick
     night_of: date | None = None  # the night's own day, when the default running is the one that fills a gap of that night
@@ -483,7 +483,7 @@ class Engine:
         # by hand; and the motion sensors of the defaults the day picks, which wake the tick. Neither is saved.
         self._beneath_now: tuple[Chapter, ResolvedChapter] | None = None
         self._beneath_watch: set[str] = set()
-        self._default_warned: set[str] = set()  # templates (or days) whose default could not be read, said once per start
+        self._default_warned: set[str] = set()  # whose default could not be read (a template, a day, the storyline), said once per start
         self._night_seen: tuple[str, str] | None = None  # (date, chapter id) the tick last found current, for the lamps' night
         # When a manual hold begun now ends, while the running chapter can end before the next one starts: {"until": ISO,
         # or None for "when the chapter ends"}; None when it has no end (the hold lasts until the next chapter, as ever).
@@ -2593,11 +2593,11 @@ class Engine:
         d = self._decide(day, s, p, details=False)
         return d["kind"], d["template_id"]
 
-    def _template_for(self, day: date, *, live: bool = False) -> Template | None:
+    def _template_for(self, day: date, s: Settings | None = None, *, live: bool = False) -> Template | None:
         look = self._away_look() if live else None
         if look:
             return look
-        _, tid = self._template_kind(day)
+        _, tid = self._template_kind(day, s)
         if not tid:
             return None
         raw = self.store.get(KIND_TEMPLATE, tid)
@@ -3879,8 +3879,8 @@ class Engine:
         night: Night | None = None,
     ) -> tuple[list[ResolvedChapter], ResolvedChapter | None, bool, CarryOver | None, ResolvedChapter | None, Beneath | None, Night | None]:
         """The tick's one step for chapters that end before the next one starts, and for the default. Entered only when a
-        row of today's, or yesterday's last chapter, has an end, or when today's or yesterday's template picks a default: a
-        day whose chapters have no ends, after a day whose template picks no default, never comes here.
+        row of today's, or yesterday's last chapter, has an end, or when today or yesterday has a default (`_picked`): a
+        day whose chapters have no ends, where neither day has a default, never comes here.
 
         The running chapter's waiting end is armed (`_arm_end`); a chapter that started first has taken over, so an end
         is never armed for a chapter no longer running. Once the running chapter's end has come, nothing is current: the
@@ -3910,7 +3910,7 @@ class Engine:
         known = self._place is not None  # the building's clock (not UTC on a first start, before the connection)
         yday = add_days(day, -1)
         pick = self._day_pick(day)
-        dflt = self._default_for(*pick)  # today's default, when the day's template picks one that can be read
+        dflt = self._default_for(*pick)  # today's default, when it has one that can be read
         passes = 0
         nightly = 0  # (last night's rows, when the night's step works the day out again: its holders can end in a chain too)
         while True:
@@ -4002,7 +4002,8 @@ class Engine:
         default and `dflt` that default, read. `night` is what the night's step found, for a night with a start marked
         after midnight (None for a day and a day before that mark nothing: everything below is then as it always was).
 
-        When nothing is current and the day runs a template, the default is current:
+        A day's default is what `_picked` says: its template's, else the storyline's, which a day that runs no template has too.
+        When nothing is current, and the day runs a template or has a default, the default is current:
         - after a chapter of today ends, or yesterday's carried over ends after midnight: today's default, from the end;
         - before today's first chapter, with nothing carried: whatever default ran at midnight runs on (one run: its id has
           no date) when today's template picks the same chapter, or picks none and has chapters (until the first, as a
@@ -4035,7 +4036,7 @@ class Engine:
             self._night_went = None
         elif night is not None and current is None:
             gone = self._night_gone(day, now)
-        if current is None and (owns or pick[0] is not None or pick[1] is not None):
+        if current is None and (owns or pick[0] is not None or pick[1] is not None or dflt is not None):
             take: tuple[Chapter, datetime, bool] | None = None  # (the default, when it took over, whether yesterday's carried)
             one_run = False  # the default that ran at midnight runs on
             dated: date | None = None  # (the night's own day, for the night's default)
@@ -4202,27 +4203,27 @@ class Engine:
         marked after midnight the date its start falls on (the day after its own); at or before the start, the day after."""
         return datetime.fromisoformat(r.nominal).date() if r.tail else src
 
-    def _day_pick(self, day: date) -> tuple[Template | None, DayPlan | None]:
+    def _day_pick(self, day: date, s: Settings | None = None) -> tuple[Template | None, DayPlan | None]:
         """What picks `day`'s default as the building runs it now: the Away template on away lights; the day itself, when
-        it has chapters of its own; else the day's template. (None, None): the day runs nothing."""
+        it has chapters of its own; else the day's template. (None, None): the day runs no template."""
         look = self._away_look()
         if look is not None:
             return look, None
         p = self.plan(day)
         if p is not None and p.detached:
             return None, p
-        return self._template_for(day), None
+        return self._template_for(day, s), None
 
-    @staticmethod
-    def _picked(tmpl: Template | None, plan: DayPlan | None) -> str | None:
-        """The shared chapter's id a template (or a day with its own chapters) picks as its default, unread."""
-        if plan is not None and plan.detached:
-            return plan.default_chapter or None
-        return (tmpl.default_chapter or None) if tmpl is not None else None
+    def _picked(self, tmpl: Template | None, plan: DayPlan | None, s: Settings | None = None) -> str | None:
+        """Which default a day has: the shared chapter's id, unread, that its template (or the day itself, with chapters of its
+        own) picks, else the storyline's. The storyline's alone for a day that runs nothing."""
+        own = plan if plan is not None and plan.detached else tmpl
+        return (own.default_chapter if own is not None else None) or (s or self.settings()).default_chapter or None
 
     def _picks_default(self, day: date) -> bool:
-        """Whether `day`, as the building runs it now, picks a default. Reads no chapter."""
-        return self._picked(*self._day_pick(day)) is not None
+        """Whether `day`, as the building runs it now, has a default, its own or the storyline's. Reads no chapter."""
+        s = self.settings()
+        return self._picked(*self._day_pick(day, s), s) is not None
 
     def _read_default(self, ref: str) -> ChapterDef | None:
         """The storyline's shared chapter `ref`, as a default reads it: None when it is gone or does not read. Says nothing."""
@@ -4237,11 +4238,11 @@ class Engine:
         info = self._beneath_of(*self._day_pick(day))
         return {"id": f"{DEFAULT_PREFIX}{info['id']}", "name": info["name"]} if info is not None else None
 
-    def _beneath_of(self, tmpl: Template | None, plan: DayPlan | None) -> dict | None:
-        """{id, name, color} of the default a template (or a day with its own chapters) picks, read as the tick reads it,
-        for the pages and tomorrow on the status: None when it picks none, or its chapter is gone or does not read. Says
+    def _beneath_of(self, tmpl: Template | None, plan: DayPlan | None, s: Settings | None = None) -> dict | None:
+        """{id, name, color} of the default of a day with this template (or with chapters of its own), read as the tick reads
+        it, for the pages and tomorrow on the status: None when there is none, or its chapter is gone or does not read. Says
         nothing (the tick says, once, on the day it runs)."""
-        ref = self._picked(tmpl, plan)
+        ref = self._picked(tmpl, plan, s)
         d = self._read_default(ref) if ref is not None else None
         return {"id": ref, "name": d.name, "color": d.color} if d is not None else None
 
@@ -4257,21 +4258,26 @@ class Engine:
         return timedelta(minutes=beneath.fade_minutes if beneath is not None and s.lutron_fade else 0)
 
     def _default_for(self, tmpl: Template | None, plan: DayPlan | None) -> Chapter | None:
-        """The template's (or the day's own) default, read from the storyline's shared chapters and made a chapter: id
-        `default:<chapter id>`, an empty start, switched on, with its looks, fade, motion sensor and what a change by hand
-        does, and no music. A pick whose chapter is gone or does not read is no default at all (never "every lamp off"),
-        and Activity says so once per start for each template."""
+        """The default of a day with this template (or with chapters of its own), read from the storyline's shared chapters
+        and made a chapter: id `default:<chapter id>`, an empty start, switched on, with its looks, fade, motion sensor and
+        what a change by hand does, and no music. A pick whose chapter is gone or does not read is no default at all (never
+        "every lamp off", nor the storyline's in place of a template's), and Activity says so once per start for whoever
+        picked it."""
         ref = self._picked(tmpl, plan)
         if ref is None:
             return None
         d = self._read_default(ref)
         if d is None:
-            own = plan is not None and plan.detached
-            key = f"plan:{plan.date}" if own else f"template:{tmpl.id if tmpl else ''}"  # type: ignore[union-attr]
+            own = plan if plan is not None and plan.detached else tmpl
+            if own is None or not own.default_chapter:
+                key, whose = "storyline", "The storyline's default chapter"
+            elif isinstance(own, DayPlan):
+                key, whose = f"plan:{own.date}", f"The default chapter of '{own.date}'"
+            else:
+                key, whose = f"template:{own.id}", f"The default chapter of '{own.name}'"
             if key not in self._default_warned:
                 self._default_warned.add(key)
-                name = plan.date if own else (tmpl.name if tmpl else "")  # type: ignore[union-attr]
-                self._log("warning", "chapter", f"The default chapter of '{name}' cannot be read: running without one")
+                self._log("warning", "chapter", f"{whose} cannot be read: running without one")
             return None
         return Chapter(
             id=f"{DEFAULT_PREFIX}{ref}",
@@ -4591,7 +4597,7 @@ class Engine:
         the status's chapter hold while it holds. When today has no chapter of its own
         switched on (it runs no template, or one with only a default) nothing bounds the night: a tail with an end runs to
         its end, and one with none is not carried at all, so nothing runs for ever. Last night's own rows carry by the
-        same rule as on any night (`runs_on_into`; `runs_default`: today picks a default). Today's tails start tomorrow: they
+        same rule as on any night (`runs_on_into`; `runs_default`: today has a default). Today's tails start tomorrow: they
         are never current today, nor armed, and are "next" only after today's own rows, and only when tomorrow's chapters let
         them run.
 
@@ -4763,8 +4769,8 @@ class Engine:
         # Yesterday's last chapter (it may still be running, or holding this morning back)
         yday = add_days(day, -1)
         ytmpl, yplan, ych = self._resolve(yday, s, live=True)
-        # Whether today picks a default that can be read (the ends step, below, says when it cannot).
-        runs_default = self._beneath_of(tmpl, None if on_away else plan) is not None
+        # Whether today has a default that can be read (the ends step, below, says when it cannot).
+        runs_default = self._beneath_of(tmpl, None if on_away else plan, s) is not None
         night: Night | None = None  # (what the night's step found: never for a day and a day before that mark nothing)
         if has_tails(ych) or has_tails(chapters):
             # A start marked after midnight, last night's or tonight's: the night has a step of its own. Never for a day
@@ -5502,7 +5508,7 @@ class Engine:
         if tmpl is None and not chapters:
             return None
         dec = {"kind": "away"} if away else self._decide(nxt, s, plan)
-        beneath = self._beneath_of(tmpl, None if away else plan)
+        beneath = self._beneath_of(tmpl, None if away else plan, s)
         return {
             "date": nxt.isoformat(),
             "template": tmpl.name if tmpl else None,
@@ -5527,7 +5533,7 @@ class Engine:
                 for r in chapters
                 if r.enabled and not r.tail  # (a row marked after midnight is the day after's, as on today's timeline)
             ],
-            # Only when the day's template (or the day itself) picks a default that can be read: {id, name, color}.
+            # Only when the day has a default that can be read: {id, name, color}.
             **({"beneath": beneath} if beneath is not None else {}),
         }
 
@@ -7521,7 +7527,7 @@ class Engine:
             self._lamps_broke(exc)
 
     def _beneath_status(self, beneath: Beneath) -> None:
-        """The default on the status: `beneath` names the day's template's default; while the default runs, the chapter
+        """The default on the status: `beneath` names the day's default; while the default runs, the chapter
         is marked as it (`beneath: True`); while a chapter whose end comes first runs, the next chapter is the default."""
         st = self.last_status
         if st is None:
@@ -7681,14 +7687,14 @@ class Engine:
             "chapters": chapters,
             "sunrise": sr.isoformat() if sr else None,
             "sunset": ss.isoformat() if ss else None,
-            "beneath": self._beneath_of(t, None),  # the default the draft names, read from the stored chapters
+            "beneath": self._beneath_of(t, None, s),  # the default the draft names (else the storyline's), read from the stored chapters
         }
 
     def _night_carry_over(self, day: date, rows: list[ResolvedChapter], ych: list[ResolvedChapter], *, runs_default: bool) -> CarryOver | None:
         """What the Planner draws carried into `day` when its rows, or the day before's, hold a row marked after midnight: the
         row of the day before that covers 00:00 (`of_the_night`, so a tail only when it starts at 00:00), until the first of
         its end (a waiting end not come, its hard latest), the night's next row after midnight and the day's first chapter of
-        its own. What is carried is the tick's rule (`runs_on_into`); `runs_default`: the day picks a default. Where a day and
+        its own. What is carried is the tick's rule (`runs_on_into`); `runs_default`: the day has a default. Where a day and
         the day before mark nothing, the caller reads it, by the same rule."""
         mid = midnight(day, self.tz)
         own = [r for r in rows if not r.tail]
@@ -7740,7 +7746,7 @@ class Engine:
             ss = self.sun.event(d, "sunset") if self.sun else None
             carry = None
             _, _, ych = self._resolve(add_days(d, -1), s)
-            beneath = self._beneath_of(tmpl, plan)  # the day's own template's default, or the day's own
+            beneath = self._beneath_of(tmpl, plan, s)  # the day's own template's default, the day's own, or the storyline's
             marked = has_tails(ych) or has_tails(chapters)
             if marked:  # a night with a row marked after midnight: its own reading (nothing else reads it)
                 carry = self._night_carry_over(d, chapters, ych, runs_default=beneath is not None)

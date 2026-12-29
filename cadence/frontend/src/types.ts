@@ -273,7 +273,7 @@ export interface Template {
   color?: string | null;
   chapters: Chapter[];
   presence?: PresenceConfig | null;
-  default_chapter?: string | null; // a shared chapter's id: runs whenever the template runs and no chapter does. Always sent by a save
+  default_chapter?: string | null; // a shared chapter's id: runs whenever the template runs and no chapter does; null: the storyline's. Always sent by a save
   unnamed_lamps?: "leave" | "default"; // the lamps a look does not name: left alone, or given the default's look. Always sent
 }
 
@@ -561,6 +561,7 @@ export interface NamedCondition {
 export interface Settings {
   schema_version?: number;
   default_template_id?: string | null;
+  default_chapter: string | null; // a shared chapter's id: the default beneath every day whose template picks none, and all day on a day with no chapters
   rules: TemplateRule[];
   rule_scan_until: string;
   auto_source: "either" | "schedule" | "entity" | "always";
@@ -669,7 +670,7 @@ export interface DayView {
   sunset: string | null;
   carry_over?: CarryOver | null;
   away?: boolean; // inside an away period: the Away template runs whenever the building is empty
-  beneath?: Beneath | null; // the default the day's template (or the day itself, with its own chapters) picks
+  beneath?: Beneath | null; // the default the day's template (or the day itself, with its own chapters) picks, else the storyline's
   conditions?: DayCondition[]; // each of the site's named conditions as judged for the day, in the site's order (0.26.0)
   open_until?: string | null; // "HH:MM": the "decide by" time while the day's decision may still change; else null (0.26.0)
   calendar_says?: string; // today, once it is fixed: what the calendar and the rules would now give it instead; there only then (0.29.0)
@@ -694,7 +695,7 @@ export interface DayPick {
   used: boolean; // the condition goes by it: it is not switched in the app for the date, and no other pick wins
 }
 
-/** The default beneath a day: the shared chapter that runs whenever the day's template runs and no chapter does. `id` is
+/** The default beneath a day: the shared chapter that runs whenever no chapter of the day does. `id` is
  * the shared chapter's; while it runs, the status's chapter id is "default:" + `id`. */
 export interface Beneath {
   id: string;
@@ -762,7 +763,7 @@ export interface EngineStatus {
   carry_over?: CarryOver | null;
   chapter_hold?: { chapter: string; chapter_id: string; entity_id: string; label?: string | null; while_state: string; until: string | null } | null;
   last_apply: { date: string; chapter_id: string; variant_key: string | null; at: string; scenes: string[] } | null;
-  beneath?: Beneath | null; // the default today's template picks
+  beneath?: Beneath | null; // today's default, as in DayView
   presence?: PresenceStatus | null;
   away?: AwayStatus | null;
 }

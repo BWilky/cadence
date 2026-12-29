@@ -159,7 +159,7 @@ export function TemplateEditor(props: { template: Template; templates: Template[
   // How many templates use the picked chapter, this one as it is drafted counted in.
   const usedIn = (c: Chapter) => {
     if (!c.ref || !chapters?.some((d) => d.id === c.ref)) return null;
-    const n = chapterUses(c.ref, [...props.templates.filter((x) => x.id !== t.id), t]).length;
+    const n = chapterUses(c.ref, [...props.templates.filter((x) => x.id !== t.id), t], null).length;
     return <span>· used in {n === 1 ? "1 template" : `${n} templates`}</span>;
   };
 
@@ -199,7 +199,7 @@ export function TemplateEditor(props: { template: Template; templates: Template[
       </Section>
 
       <PresenceEditor value={t.presence} onChange={(p) => setT({ ...t, presence: p })} scenes={props.scenes} />
-      <BeneathEditor template={t} chapters={chapters} onChange={(patch) => setT((cur) => ({ ...cur, ...patch }))} />
+      <BeneathEditor template={t} chapters={chapters} everyDay={props.settings.default_chapter} onChange={(patch) => setT((cur) => ({ ...cur, ...patch }))} />
 
       <div className="slate-cols">
         <div className="flex min-w-0 flex-col gap-2">
@@ -254,33 +254,43 @@ export function TemplateEditor(props: { template: Template; templates: Template[
   );
 }
 
+/** The picker of a default: none, worded by `none`, then the storyline's chapters by name. One whose chapter is gone shows
+ * "(missing chapter)". */
+export function DefaultSelect(props: { value: string | null; none: string; chapters: ChapterDef[]; label?: string; onChange: (id: string | null) => void }) {
+  const missing = props.value !== null && !props.chapters.some((d) => d.id === props.value);
+  return (
+    <select className="select sm w-full" aria-label={props.label} value={props.value ?? ""} onChange={(e) => props.onChange(e.target.value || null)}>
+      <option value="">{props.none}</option>
+      {missing ? <option value={props.value!}>(missing chapter)</option> : null}
+      {byName(props.chapters).map((d) => (
+        <option key={d.id} value={d.id}>
+          {d.name}
+        </option>
+      ))}
+    </select>
+  );
+}
+
 /**
  * The template's default: a shared chapter that runs whenever the template runs and no chapter does, drawn beneath the
- * day on the slate. A chapter may be both used on the day and the default. With a default picked, what the lamps a look
+ * day on the slate. A chapter may be both used on the day and the default. With none picked it is the storyline's
+ * (`everyDay`, the default beneath every day), named when there is one. With a default picked, what the lamps a look
  * does not name do; set back to "leave" when the default is set to None, so a default picked later starts from it.
- * `chapters` is null until the list loads; a default whose chapter is gone shows "(missing chapter)".
+ * `chapters` is null until the list loads.
  */
-function BeneathEditor(props: { template: Template; chapters: ChapterDef[] | null; onChange: (patch: Partial<Template>) => void }) {
+function BeneathEditor(props: { template: Template; chapters: ChapterDef[] | null; everyDay: string | null; onChange: (patch: Partial<Template>) => void }) {
   const picked = props.template.default_chapter ?? null;
-  const choices = byName(props.chapters ?? []);
-  const found = picked !== null && choices.some((d) => d.id === picked);
+  const inherited = props.chapters?.find((d) => d.id === props.everyDay);
   return (
     <Section>
       <Field label="Default beneath the day" help="Runs whenever this template runs and no chapter does. Its music is not used.">
         {props.chapters ? (
-          <select
-            className="select sm w-full"
-            value={picked ?? ""}
-            onChange={(e) => props.onChange(e.target.value ? { default_chapter: e.target.value } : { default_chapter: null, unnamed_lamps: "leave" })}
-          >
-            <option value="">None</option>
-            {picked !== null && !found ? <option value={picked}>(missing chapter)</option> : null}
-            {choices.map((d) => (
-              <option key={d.id} value={d.id}>
-                {d.name}
-              </option>
-            ))}
-          </select>
+          <DefaultSelect
+            value={picked}
+            none={inherited ? `The storyline's (${inherited.name})` : "None"}
+            chapters={props.chapters}
+            onChange={(id) => props.onChange(id ? { default_chapter: id } : { default_chapter: null, unnamed_lamps: "leave" })}
+          />
         ) : (
           <Loading />
         )}

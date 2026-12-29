@@ -12,6 +12,7 @@ import {
   mdiGroup,
   mdiHandBackRightOutline,
   mdiKeyOutline,
+  mdiLayersOutline,
   mdiLightbulbOnOutline,
   mdiLightningBoltOutline,
   mdiMotionSensor,
@@ -30,12 +31,13 @@ import { SensorRef, invalidateSensorGroups, levelName } from "../components/Sens
 import { SkyLevelsEditor, SkyNow, levelsInOrder } from "../components/SkyLevels";
 import { WindowsEditor } from "../components/StartEditor";
 import { Storylines, Whose } from "../components/Storylines";
+import { DefaultSelect } from "../components/TemplateEditor";
 import { TimeoutBands, timeoutsProblem } from "../components/TimeoutBands";
 import { AddCondition, ConditionRow, emptyCondition, invalidateNamedConditions } from "../components/RuleEditor";
 import { useUnsavedGuard } from "../components/unsaved";
 import { Btn, Chip, Confirm, Disclosure, EntityPicker, Field, Icon, IconBtn, Loading, NumberInput, Page, Row, Section, Segmented, Toggle, UnsavedDot, toast, useEntities } from "../components/ui";
 import { SETTINGS_TABS, changedTabs, foldChanged, settingsToSave, tabFromPath, type SettingsTab } from "../settingsSave";
-import type { AwayConfig, AwayResult, AwayStatus, NamedCondition, RuleCondition, SensorGroup, Settings, Template } from "../types";
+import type { AwayConfig, AwayResult, AwayStatus, ChapterDef, NamedCondition, RuleCondition, SensorGroup, Settings, Template } from "../types";
 
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const NO_AWAY: AwayConfig = { template_id: null, sensor: null, timeouts: [], fade_back_minutes: 10 };
@@ -48,6 +50,7 @@ export function SettingsPage({ live, path }: { live: ReturnType<typeof useLive>;
   const [orig, setOrig] = useState<Settings | null>(null);
   const [discards, setDiscards] = useState(0); // counts Discard presses: what the conditions editor keeps aside goes with them
   const [templates, setTemplates] = useState<Template[]>([]);
+  const [chapters, setChapters] = useState<ChapterDef[]>([]);
   const [seeds, setSeeds] = useState<{ name: string; title: string; description: string }[]>([]);
   const [saving, setSaving] = useState(false);
   const ownDry = useStorylines()?.find((x) => x.id === STORYLINE)?.dry_run; // the first's is the site's switch
@@ -56,11 +59,17 @@ export function SettingsPage({ live, path }: { live: ReturnType<typeof useLive>;
   const pressedTab = useRef(false); // set by a press on the strip, read once by the effect below
 
   const load = async () => {
-    const [st, t, sd] = await Promise.all([api.get<Settings>("api/settings"), api.get<Template[]>("api/templates"), isFirstStoryline ? api.get<typeof seeds>("api/seeds") : []]);
+    const [st, t, c, sd] = await Promise.all([
+      api.get<Settings>("api/settings"),
+      api.get<Template[]>("api/templates"),
+      api.get<ChapterDef[]>("api/chapters"),
+      isFirstStoryline ? api.get<typeof seeds>("api/seeds") : [],
+    ]);
     setS(st);
     setOrig(st);
     invalidateNamedConditions(st.named_conditions ?? []);
     setTemplates(t);
+    setChapters(c);
     setSeeds(sd);
   };
   useEffect(() => {
@@ -261,6 +270,15 @@ export function SettingsPage({ live, path }: { live: ReturnType<typeof useLive>;
               }
               icon={mdiPowerPlugOutline}
             />
+          </Section>
+
+          <Section
+            icon={mdiLayersOutline}
+            title="Default beneath every day"
+            actions={<Whose of="default_chapter" />}
+            intro="Runs whenever no chapter does: beneath every template that picks no default of its own, and all day on a day with no chapters. Its music is not used."
+          >
+            <DefaultSelect label="Default beneath every day" value={s.default_chapter} none="None" chapters={chapters} onChange={(id) => setS({ ...s, default_chapter: id })} />
           </Section>
 
           {/* The fields in this fold are listed in FINE_FIELDS (settingsSave.ts), which drives the dot: keep them in step. */}
