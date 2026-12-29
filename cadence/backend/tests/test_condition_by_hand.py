@@ -495,16 +495,16 @@ async def test_a_restart_keeps_the_switches_and_judges_nothing_twice(eng, fake_h
 # with this test's own counting; the same at this task's commit. Since 0.29.0 the templates are read four times fewer on a
 # tick (400 here): yesterday, which no rule took, is no longer judged again for its template. Since 0.30.0 the plans are read
 # twice fewer on a tick, the templates and the settings once: which default today has is worked out from those already read.
-# Since 0.31.0 the same holds of yesterday's (the plans twice fewer, the templates once), and whoever asks for a day's template
-# or its chapters hands on the settings the tick began with (ten or eleven times fewer).
+# Since 0.31.0 the same holds of yesterday's (the plans twice fewer, the templates once), and the steps of a
+# tick go by the settings it began with (eleven or twelve times fewer).
 # To record them again (only for a change that is meant to read differently, and said in its report): export the commit
 # before the change with `git archive <commit> cadence/backend | tar -x -C <scratch dir>` (an export, not a worktree), copy
 # this file into its `tests/`, print `sorted(reads.items())` in the test below, and run it there with `PYTHONPATH` set to
 # that export's `cadence/backend` (check that `cadence.__file__` is the export's); paste the counts here and run the test in
 # both trees.
 READS_AS_BEFORE: dict[str, dict[str, int]] = {
-    "starter": {"away": 200, "lamp_group": 6, "lamp_scene": 2, "plan": 5100, "scene": 104, "settings": 504, "template": 4400},
-    "rules": {"away": 200, "lamp_group": 3, "lamp_scene": 1, "plan": 5199, "scene": 102, "settings": 504, "template": 4401},
+    "starter": {"away": 200, "lamp_group": 6, "lamp_scene": 2, "plan": 5100, "scene": 104, "settings": 402, "template": 4400},
+    "rules": {"away": 200, "lamp_group": 3, "lamp_scene": 1, "plan": 5199, "scene": 102, "settings": 403, "template": 4401},
 }
 
 

@@ -1724,9 +1724,9 @@ default beneath is Nightlight, which fades over 10 minutes. The scenarios below 
 - **Catch:** reading today's template would lay a carried chapter's look over a default its own template never picked
   (or leave lamps its template switches off); the day's template would speak for a day with its own chapters or for the
   Away template; the day's forced look could pick the default's look of the same key.
-- **Rule now:** the day the chapter is of decides (`_day_pick(src_day)`): yesterday's template for a chapter carried
-  over, the Away template on away lights, the day's own setting for a day with its own chapters (none: they are left).
-  The day's forced look is the chapter's alone; the default's look is chosen as its own.
+- **Rule now:** what picks the default of the day the chapter is of decides (`_lamps_beneath`): yesterday's template for a
+  chapter carried over, the Away template on away lights, the day's own setting for a day with its own chapters (none: they are
+  left). The day's forced look is the chapter's alone; the default's look is chosen as its own.
 - **Guarded by:** `tests/test_default_chapter.py::test_a_carried_chapter_from_a_day_that_leaves_them_sends_no_zeros`,
   `::test_a_carried_chapter_from_a_day_that_takes_the_default_is_laid_over_it`,
   `::test_a_day_with_its_own_chapters_says_for_itself`, `::test_the_away_template_says_on_away_lights`,
@@ -2171,7 +2171,7 @@ default beneath is Nightlight, which fades over 10 minutes. The scenarios below 
   its start's date, so this row was dated 05:30's date while the tick read it as last night's: every tick saw a new chapter.
   No building ran into it: it needs both a mark after midnight and a chapter hold.
 - **Rule now:** a row of last night that the night's step carries is of its own night, like the marked rows it runs beside:
-  its look, its music and the lamps' night are dated by its own day (`apply(of_the_night=True)`, passed only when the night's
+  its look, its music and the lamps' night are dated by its own day (`Running.of_the_night`, true only when the night's
   step ran and the row is carried, so a template that marks nothing is as before). It is entered once, gives way to the
   day's first chapter or ends as usual, survives a restart, and a manual hold under it lasts.
 - **Guarded by:** `tests/test_after_midnight.py::test_a_row_its_nights_hold_kept_waiting_is_entered_once`,
@@ -4345,7 +4345,7 @@ in this repository. That is a debt. Go through these again when the router, the 
   timed hold's end).
 - A restart between a Resume and the next tick loses the look: the release is saved, the lights stay as they are until
   the next look (see "A restart between Resume and the tick" under Holds).
-- A marked row's `_default_for(yday)` can journal "default cannot be read" a tick earlier on a marked night; and after a
+- Reading yesterday's default for a marked row (`Today.ydflt`) can journal "default cannot be read" a tick earlier on a marked night; and after a
   day with only marked rows the Planner's carry-over for the next day is None while the live tick says the row runs from
   01:00 (it is listed on its own day).
 - A day with no chapters of its own that is sent a `default_chapter` stores it and ignores it.
@@ -4562,12 +4562,16 @@ in this repository. That is a debt. Go through these again when the router, the 
 - A press between midnight and the first tick after it goes by the new day's template as it stands: the tick is what has the
   rules decide the day. It needs a day a rule is to take, and the press within `tick_seconds` (15) of midnight. Likelihood 1
   (it needs a press within one tick of midnight), effect 2, score 2. Read, not tried.
-- What is saved while a tick waits (for the calendars before it settles what runs, for Home Assistant while it sends) counts from
-  the next tick: another default template, or a storyline's other default beneath. A tick goes by the settings it began with and
-  by what it read when it settled what runs; before 0.31.0 some of its steps read them again, and it could be half the one and
-  half the other. What a template or its default gives the lamps a look does not name counts from the next look sent, as after any
-  save while a look is on. It needs a save within the moment a tick waits. Likelihood 1, effect 1, score 1. Guarded, for the
+- Settings saved while a tick waits (for the calendars before it settles what runs, for Home Assistant while it sends) count from
+  the next tick: another default template, another default beneath every day, the slow fades switched off. A tick goes by the
+  settings it began with; before 0.31.0 some of its steps read them again, and it could be half the one and half the other. What
+  picks the default, read when the tick settled what runs, stands for its looks too: another choice for the lamps a look does not
+  name counts from the next look sent, as after any save while a look is on. (A single option read as it is used counts at once,
+  the dry run first of all.) It needs a save within the moment a tick waits. Likelihood 1, effect 1, score 1. Guarded, for the
   default template, by `tests/test_engine.py::test_settings_saved_while_a_tick_waits_count_from_the_next_tick`.
+- The Away template is the exception: it is read from the settings wherever it is asked for (`_away_look`). One chosen or cleared
+  while a tick on the away lights waits for the calendars counts on that tick for what the building runs, while Away's own step
+  went by the settings before it. The next tick has both. Likelihood 1, effect 1, score 1. Read, not tried.
 - The look the lights fade out to when the building is quiet is chosen with the ending chapter's motion answer; the default's
   own motion sensor counts from when the default takes over. It needs a default with a look for motion and a sensor of its
   own, on which somebody is seen (in the yard, say) while the end's sensor is quiet: the lights fade to the look for nobody
