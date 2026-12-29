@@ -5133,7 +5133,9 @@ class Engine:
             )
             if seen_by:
                 self._event("lights_on", cause=seen_by)
-        elif can_apply and in_use and not self.hold.active:
+        elif can_apply and in_use and not self.hold.active and not fading:
+            # (While the chapter fades out none of its looks is sent but the one brought back above: not a new look of it, nor
+            # the one a hold's end or a Resume puts back, for a keypad pressed in the moment the fade-out was being sent.)
             want = {"date": src_iso, "chapter_id": current.chapter_id, "variant_key": vkey}
             have = {k: (self.applied or {}).get(k) for k in want}
             waiting = bool((self.applied or {}).get("deferred")) and not chapter_changed  # a swap "from the next chapter"
@@ -5163,16 +5165,10 @@ class Engine:
                         src_day=src_day,
                         of_the_night=of_night,
                     )
-            elif (
-                have != want
-                and not waiting
-                and self._resend is None
-                and not (judging and not chapter_changed)
-                and not fading
-            ):
+            elif have != want and not waiting and self._resend is None and not (judging and not chapter_changed):
                 # (While a change on a chapter that puts its lights back is judged, no new look of the chapter is sent,
                 # as none would be under the hold a chapter that holds begins at once. While the look to send again after an
-                # outage waits, neither: the look that goes out then is the one wanted then. Nor while the chapter fades out.)
+                # outage waits, neither: the look that goes out then is the one wanted then.)
                 if chapter_changed or chapter_obj.reevaluate or self.applied is None:
                     await self.apply(
                         chapter_obj, variant, current, entering_chapter=chapter_changed, ctx=ctx, src_day=src_day, of_the_night=of_night
