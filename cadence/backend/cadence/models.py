@@ -319,7 +319,7 @@ class Variant(BaseModel):
     note: str = ""
 
 
-StartKind = Literal["clock", "sun", "motion", "asleep", "sensor"]
+StartKind = Literal["clock", "sun", "motion", "asleep", "sensor", "quiet"]  # "quiet" is an end's alone: the API refuses a start of it
 
 
 class ChapterStart(BaseModel):
@@ -333,7 +333,7 @@ class ChapterStart(BaseModel):
     elevation: float | None = None
     direction: Literal["rising", "setting"] = "setting"
     offset_minutes: int = 0
-    # motion / asleep / sensor: armed no earlier than `earliest`; if the condition never comes, the hard start is `latest`
+    # motion / asleep / sensor / quiet: armed no earlier than `earliest`; if the condition never comes, the hard start is `latest`
     earliest: str | None = None
     latest: str | None = None
     # the start falls on the calendar day after the chapter's own day, and still belongs to that day's night. An end may carry
@@ -344,8 +344,18 @@ class ChapterStart(BaseModel):
     # (`_check_light`), so a stored document always loads. On an end they mean nothing and are ignored
     light_lux: float | None = None
     light_not_before: str | None = None
+    # quiet (an end only): it comes once `entity_id` has seen nobody for this long, from `earliest` on, and at `latest` whatever
+    # the sensor says. What such an end needs is not judged here either (`_check_quiet`). Dumped only when set
+    quiet_minutes: float | None = None
 
     _v_time = field_validator("time", "earliest", "latest")(classmethod(lambda cls, v: _check_hhmm(v)))
+
+    @model_serializer(mode="wrap")
+    def _without_unset_quiet_minutes(self, handler):
+        out = handler(self)
+        if out.get("quiet_minutes") is None:
+            out.pop("quiet_minutes", None)
+        return out
 
 
 class ChapterHold(BaseModel):

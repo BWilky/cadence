@@ -2,7 +2,7 @@
 
 // A light level's key (Settings -> Light levels): the levels are the user's own list, so this is any key in it.
 export type SkyState = string;
-export type StartKind = "clock" | "sun" | "motion" | "asleep" | "sensor";
+export type StartKind = "clock" | "sun" | "motion" | "asleep" | "sensor" | "quiet"; // "quiet" (when the building is quiet) is an end's alone: a save refuses a start of it
 
 export interface HAAction {
   domain: string;
@@ -171,6 +171,7 @@ export interface ChapterStart {
   after_midnight?: boolean; // the start falls on the calendar day after the chapter's own day (an end carries it too, as false: there it means nothing and is ignored)
   light_lux?: number | null; // a start by the sun may come up to three hours sooner when the outside light sensor reads this low (or high) a level; on an end it means nothing
   light_not_before?: string | null; // HH:MM: no sooner than this clock time; means nothing without light_lux
+  quiet_minutes?: number | null; // a "quiet" end: how long `entity_id` has seen nobody before the chapter ends; the key is there only when set
 }
 
 export interface ChapterHold {

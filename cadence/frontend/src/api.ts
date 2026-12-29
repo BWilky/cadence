@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import type { AwayResult, AwayStatus, Boot, ComingMatches, EngineStatus, EventToTry, LampDiff, LampGroup, LampLevel, LampLive, LampOverlap, LampScene, LogEntry, SetTemplateAnswer, SetTemplateBody, Storyline, TemplateOutlook, TemplateRun, TriedEvent } from "./types";
+import type { AwayResult, AwayStatus, Boot, ComingMatches, EngineStatus, EventToTry, LampDiff, LampGroup, LampLevel, LampLive, LampOverlap, LampScene, LogEntry, SetTemplateAnswer, SetTemplateBody, StartKind, Storyline, TemplateOutlook, TemplateRun, TriedEvent } from "./types";
 
 declare global {
   interface Window {
@@ -581,7 +581,7 @@ function idBase(name: string): string {
 }
 
 export function describeStart(
-  s: { kind: StartKindLike; time?: string | null; sun_event?: string | null; elevation?: number | null; direction?: string; offset_minutes?: number; earliest?: string | null; latest?: string | null; entity_id?: string | null; to_state?: string },
+  s: { kind: StartKind; time?: string | null; sun_event?: string | null; elevation?: number | null; direction?: string; offset_minutes?: number; earliest?: string | null; latest?: string | null; entity_id?: string | null; to_state?: string },
   groups?: { id: string; name: string }[],
 ): string {
   if (s.kind === "clock") return s.time ?? "--:--";
@@ -598,4 +598,3 @@ export function describeStart(
   const what = s.kind === "asleep" ? "when asleep" : s.kind === "motion" ? "on motion" : `when ${who} ${s.to_state ?? "on"}`;
   return hard ? `${hard}${early} ${what}` : `${what}${s.earliest ? ` (from ${s.earliest})` : ""}`;
 }
-type StartKindLike = "clock" | "sun" | "motion" | "asleep" | "sensor";

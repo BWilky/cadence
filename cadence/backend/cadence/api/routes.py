@@ -343,6 +343,19 @@ def _keep_ends(chapters, stored: list[dict] | None) -> None:
                 pass
 
 
+# What the checks of a save look at, for a place or for a day's override of one: the name for the refusal, the place's id
+# (an override's chapter id), the start, and the end (an override has none).
+Entry = tuple[str, str, ChapterStart | None, ChapterStart | None]
+
+
+def _as_stored(kept: object, sent: ChapterStart) -> bool:
+    """Whether a start or an end is the stored one, unchanged. (Such a one still saves where it breaks a rule.)"""
+    try:
+        return isinstance(kept, dict) and ChapterStart(**kept).model_dump() == sent.model_dump()
+    except (ValidationError, TypeError):
+        return False
+
+
 def _keep_start_keys(chapters, stored: list[dict] | None) -> None:
     """A page loaded before a start could be marked "after midnight", or carry a light level, sends starts with none of
     those keys (today's page always sends them, `false` and `null` included). Such a start keeps what the stored place
@@ -368,10 +381,7 @@ def _keep_start_keys(chapters, stored: list[dict] | None) -> None:
         if not (mark or light):
             continue
         carried = {**({"after_midnight": True} if mark else {}), **({k: kept.get(k) for k in LIGHT_KEYS} if light else {})}
-        try:
-            same = ChapterStart(**kept).model_dump() == start.model_copy(update=carried).model_dump()
-        except (ValidationError, TypeError):
-            same = False
+        same = _as_stored(kept, start.model_copy(update=carried))
         if mark and (same or _why_not_after_midnight(start.model_copy(update={"after_midnight": True})) is None):
             start.after_midnight = True
         if light and (same or start.kind == "sun"):
@@ -396,22 +406,15 @@ def _why_not_by_light(start: ChapterStart) -> str | None:
     return None
 
 
-def _check_light(entries: list[tuple[str, str, ChapterStart | None]], stored: list[dict]) -> None:
+def _check_light(entries: list[Entry], stored: list[dict]) -> None:
     """Before a template or a day is saved: a start with a light level is one that can carry it (`_why_not_by_light`).
-    `entries` are as for `_check_marks`. A stored start that already breaks a rule still saves unchanged: only a start that
+    `stored` is as for `_check_marks`. A stored start that already breaks a rule still saves unchanged: only a start that
     is new or changed is refused."""
     have = {(c.get("id") or c.get("chapter_id")): c.get("start") for c in stored if isinstance(c, dict)}
-    for name, key, start in entries:
+    for name, key, start, _ in entries:
         why = _why_not_by_light(start) if start is not None else None
-        if why is None:
-            continue
-        kept = have.get(key)
-        try:
-            if isinstance(kept, dict) and ChapterStart(**kept).model_dump() == start.model_dump():
-                continue
-        except (ValidationError, TypeError):
-            pass
-        raise HTTPException(400, f'"{name}" cannot start by light: {why}')
+        if why is not None and not _as_stored(have.get(key), start):
+            raise HTTPException(400, f'"{name}" cannot start by light: {why}')
 
 
 def _is_before_noon(value: str | None) -> bool:
@@ -430,30 +433,51 @@ def _why_not_after_midnight(start: ChapterStart) -> str | None:
     return None if start.latest > start.earliest else "its latest must come after its earliest"
 
 
-def _check_marks(entries: list[tuple[str, str, ChapterStart | None]], stored: list[dict]) -> None:
+def _check_marks(entries: list[Entry], stored: list[dict]) -> None:
     """Before a template or a day is saved: a start marked "after midnight" is one that can fall after midnight
-    (`_why_not_after_midnight`). `entries` are (name for the refusal, place id or override's chapter id, start). A stored
-    start that already breaks the rule still saves unchanged: only a start that is new or changed is refused. `stored` is
-    the places (or the overrides) of the document as stored."""
+    (`_why_not_after_midnight`). A stored start that already breaks the rule still saves unchanged: only a start that is
+    new or changed is refused. `stored` is the places (or the overrides) of the document as stored."""
     have = {(c.get("id") or c.get("chapter_id")): c.get("start") for c in stored if isinstance(c, dict)}
-    for name, key, start in entries:
-        if start is None or not start.after_midnight:
-            continue
-        why = _why_not_after_midnight(start)
-        if why is None:
-            continue
-        kept = have.get(key)
-        try:
-            if isinstance(kept, dict) and ChapterStart(**kept).model_dump() == start.model_dump():
-                continue
-        except (ValidationError, TypeError):
-            pass
-        raise HTTPException(400, f'"{name}" cannot start after midnight: {why}')
+    for name, key, start, _ in entries:
+        why = _why_not_after_midnight(start) if start is not None and start.after_midnight else None
+        if why is not None and not _as_stored(have.get(key), start):
+            raise HTTPException(400, f'"{name}" cannot start after midnight: {why}')
 
 
-def _mark_entries(engine: Engine, chapters: list[Chapter], overrides: list | None = None, template_id: str | None = None):
-    """(name, key, start) for each place, and for each override, to check. A place that uses a shared chapter is called
-    by that chapter's name; an override by the name of the place it changes (on the day or on its template), or its id."""
+def _quiet_end_needs(end: ChapterStart) -> str | None:
+    """What an end "when the building is quiet" still needs, or None when it has it all."""
+    if not end.entity_id:
+        return "a sensor"
+    if end.quiet_minutes is None or not math.isfinite(end.quiet_minutes) or end.quiet_minutes <= 0:
+        return "a number of quiet minutes"
+    return None if end.latest else "a latest time"
+
+
+def _check_quiet(entries: list[Entry], stored: list[dict], presence_on: bool, presence_was_on: bool, what: str) -> None:
+    """Before a template or a day is saved: "when the building is quiet" is an end's alone, such an end has what it needs
+    (`_quiet_end_needs`), and what it is on (`what`: the template, or a day with its own chapters) does not run only when
+    occupied, which has a fade-off of its own. A stored start or end that already breaks a rule still saves unchanged: only
+    one that is new or changed is refused, and a stored end when this save switches "run only when occupied" on over it."""
+    have = {(c.get("id") or c.get("chapter_id")): c for c in stored if isinstance(c, dict)}
+    for name, key, start, end in entries:
+        kept = have.get(key) or {}
+        if start is not None and start.kind == "quiet" and not _as_stored(kept.get("start"), start):
+            raise HTTPException(400, f'"{name}" cannot start when the building is quiet: only an end can')
+        if end is None or end.kind != "quiet":
+            continue
+        changed = not _as_stored(kept.get("end"), end)
+        needs = _quiet_end_needs(end)
+        if changed and needs:
+            raise HTTPException(400, f'"{name}" ends when the building is quiet: it needs {needs}')
+        if presence_on and (changed or not presence_was_on):
+            raise HTTPException(400, f'"{name}" cannot end when the building is quiet while the {what} runs only when occupied')
+
+
+def _entries(
+    engine: Engine, chapters: list[Chapter], overrides: list | None = None, template_id: str | None = None
+) -> tuple[list[Entry], list[Entry]]:
+    """An entry for each place, and for each override, to check. A place that uses a shared chapter is called by that
+    chapter's name; an override by the name of the place it changes (on the day or on its template), or its id."""
     defs = engine.store.chapter_defs()
 
     def called(c) -> str:
@@ -465,8 +489,8 @@ def _mark_entries(engine: Engine, chapters: list[Chapter], overrides: list | Non
             if isinstance(c, dict):
                 names.setdefault(c.get("id"), called(c))
     return (
-        [(names[ch.id], ch.id, ch.start) for ch in chapters],
-        [(names.get(o.chapter_id, o.chapter_id), o.chapter_id, o.start) for o in overrides or []],
+        [(names[ch.id], ch.id, ch.start, ch.end) for ch in chapters],
+        [(names.get(o.chapter_id, o.chapter_id), o.chapter_id, o.start, None) for o in overrides or []],
     )
 
 
@@ -865,9 +889,11 @@ def build_router(host: Engine | Site) -> APIRouter:
         _check_default(engine, t, stored)
         _check_uses(engine, t.chapters, _listed(stored.get("chapters")))
         _check_chapters_named({n.id for n in engine.settings().named_conditions}, _inline(t.chapters), stored.get("chapters"))
-        places = _mark_entries(engine, t.chapters)[0]
-        _check_marks(places, _listed(stored.get("chapters")))
-        _check_light(places, _listed(stored.get("chapters")))
+        places, had = _entries(engine, t.chapters)[0], _listed(stored.get("chapters"))
+        _check_marks(places, had)
+        _check_light(places, had)
+        presence_was_on = bool((stored.get("presence") or {}).get("enabled"))
+        _check_quiet(places, had, bool(t.presence and t.presence.enabled), presence_was_on, "template")
         doc = t.model_dump()
         _share(engine, doc, t.name or template_id)
         engine.store.put(KIND_TEMPLATE, template_id, doc)
@@ -1049,15 +1075,19 @@ def build_router(host: Engine | Site) -> APIRouter:
         _keep_default(plan, stored)
         _keep_decision(plan, stored)
         _check_default(engine, plan, stored)
-        _check_uses(engine, (plan.chapters or []) + plan.extra_chapters, _listed(stored.get("chapters")) + _listed(stored.get("extra_chapters")))
+        had, had_overrides = _listed(stored.get("chapters")) + _listed(stored.get("extra_chapters")), _listed(stored.get("chapter_overrides"))
+        _check_uses(engine, (plan.chapters or []) + plan.extra_chapters, had)
         known = {n.id for n in engine.settings().named_conditions}
         _check_chapters_named(known, _inline(plan.chapters), stored.get("chapters"))
         _check_chapters_named(known, _inline(plan.extra_chapters), stored.get("extra_chapters"))
-        places, overrides = _mark_entries(engine, (plan.chapters or []) + plan.extra_chapters, plan.chapter_overrides, plan.template_id)
-        _check_marks(places, _listed(stored.get("chapters")) + _listed(stored.get("extra_chapters")))
-        _check_marks(overrides, _listed(stored.get("chapter_overrides")))
-        _check_light(places, _listed(stored.get("chapters")) + _listed(stored.get("extra_chapters")))
-        _check_light(overrides, _listed(stored.get("chapter_overrides")))
+        places, overrides = _entries(engine, (plan.chapters or []) + plan.extra_chapters, plan.chapter_overrides, plan.template_id)
+        # the day's own "run only when occupied" means something only with chapters of its own
+        presence_on = plan.chapters is not None and bool(plan.presence and plan.presence.enabled)
+        presence_was_on = bool((stored.get("presence") or {}).get("enabled"))
+        for entries, kept in ((places, had), (overrides, had_overrides)):
+            _check_marks(entries, kept)
+            _check_light(entries, kept)
+            _check_quiet(entries, kept, presence_on, presence_was_on, "day")
         doc = plan.model_dump()
         if day >= (engine.now().date() - timedelta(days=SHARE_DAYS_BACK)).isoformat():
             _share(engine, doc, day)  # an older day keeps the copy it has, as the upgrade left it

@@ -1,13 +1,17 @@
 """A night that follows people. Whether a sensor, or a Cadence sensor group, sees someone, and since when not, has one
-reader (`Engine._seen`)."""
+reader (`Engine._seen`). What an end "when the building is quiet" does at a moment is one pure rule (`quiet_step`)."""
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
+import pytest
+
 from cadence.engine.engine import Seen
-from cadence.models import ChapterStart, SensorGroup, Variant, VariantCondition
+from cadence.engine.quiet import quiet_step
+from cadence.engine.schedule import resolve_day
+from cadence.models import ChapterStart, SensorGroup, Settings, Template, Variant, VariantCondition
 from cadence.seed import load_seed
 
 from .conftest import make_engine
@@ -213,3 +217,72 @@ async def test_an_end_on_motion_waits_while_home_assistant_is_not_connected(engi
     fake_ha.connected.set()
     await _tick(engine, on_the_day(9, 2))
     assert _chapter(engine) is None and engine.ended == {"2026-09-22|day": on_the_day(9, 2).isoformat()}
+
+
+# --------------------------------------------------------------------- the end "when the building is quiet": what it does
+
+
+Q, F = timedelta(minutes=15), timedelta(minutes=10)  # quiet for this long; what the fade-out takes
+
+
+@pytest.mark.parametrize(
+    "now, on, since, closing, act",
+    [
+        ("20:59", False, "20:00", None, "stay"),  # before "no sooner than"
+        ("21:00", False, "20:00", None, "close"),  # a lull from before it counts once it has come
+        ("22:00", True, None, None, "stay"),
+        ("22:00", None, None, None, "stay"),  # no opinion
+        ("22:00", False, None, None, "stay"),  # off, since when not known
+        ("22:14", False, "22:00", None, "stay"),
+        ("22:15", False, "22:00", None, "close"),
+        ("22:20", False, "22:00", ("22:15", "22:25"), "stay"),
+        ("22:20", True, None, ("22:15", "22:25"), "reopen"),
+        ("22:20", None, None, ("22:15", "22:25"), "stay"),
+        ("22:25", True, None, ("22:15", "22:25"), "end"),  # the fade is over: it has ended
+    ],
+)
+def test_what_a_quiet_end_does(now, on, since, closing, act):
+    fading = closing and (at(closing[0]), at(closing[1]))
+    step = quiet_step(at(now), earliest=at("21:00"), latest=at("23:30"), quiet=Q, fade=F, on=on, since=since and at(since), closing=fading)
+    assert step == act
+
+
+def test_at_the_latest_it_ends_and_motion_no_longer_brings_it_back():
+    seen = {"earliest": None, "latest": at("23:30"), "quiet": Q, "fade": F, "on": True, "since": None}
+    assert quiet_step(at("23:29"), **seen, closing=None) == "stay"
+    assert quiet_step(at("23:30"), **seen, closing=None) == "end"
+    assert quiet_step(at("23:29"), **seen, closing=(at("23:25"), at("23:35"))) == "reopen"
+    assert quiet_step(at("23:32"), **seen, closing=(at("23:25"), at("23:35"))) == "stay"
+
+
+def test_with_no_latest_someone_seen_brings_it_back_at_any_time():
+    fading = (at("23:25"), at("23:35"))
+    assert quiet_step(at("23:32"), earliest=None, latest=None, quiet=Q, fade=F, on=True, since=None, closing=fading) == "reopen"
+
+
+@pytest.mark.parametrize("fade_s, act", [(0, "end"), (59, "end"), (60, "close")])
+def test_with_nothing_to_fade_to_it_ends_when_quiet(fade_s, act):
+    """A fade shorter than a minute is not a slow fade: there is nothing for someone seen to bring back."""
+    fade = timedelta(seconds=fade_s)
+    assert quiet_step(at("22:15"), earliest=None, latest=None, quiet=Q, fade=fade, on=False, since=at("22:00"), closing=None) == act
+
+
+def test_a_quiet_end_is_laid_out_as_the_other_waiting_ends_are():
+    end = ChapterStart(kind="quiet", entity_id=IN_USE, quiet_minutes=15, earliest="21:00", latest="04:00")
+    template = Template(id="t", name="T", chapters=[_ch("evening", clock("18:30"), end=end)])
+    (row,) = resolve_day(date(2026, 9, 22), template, None, Settings(), ZONE, None)
+    assert (row.end, row.end_pending, row.end_kind) == (None, True, "quiet")
+    assert row.end_earliest == at("21:00").isoformat() and row.end_latest == (at("04:00") + timedelta(days=1)).isoformat()
+
+
+async def test_a_stored_start_of_the_quiet_kind_starts_at_its_latest(engine, fake_ha):
+    """No save makes one (`routes._check_quiet`), but a document written by hand may hold one: it waits for nothing it can
+    read, as a `sensor` start with no sensor does."""
+    _configure(engine, fake_ha)
+    odd = ChapterStart(kind="quiet", entity_id=HALL, quiet_minutes=15, earliest="09:00", latest="10:00")
+    _template(engine, _ch("day", clock("08:00")), _ch("odd", odd, "day_cloudy"))
+    fake_ha.set(HALL, "off", _age_s=3600)
+    assert SUNNY in await _tick(engine, on_the_day(8, 30))
+    assert await _tick(engine, on_the_day(9, 59)) == [] and _chapter(engine) == "day"
+    assert CLOUDY in await _tick(engine, on_the_day(10, 0))
+    assert _chapter(engine) == "odd"

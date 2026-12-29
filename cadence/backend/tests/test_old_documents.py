@@ -108,6 +108,18 @@ def test_a_start_from_before_loads_unmarked():
     assert (row.day, row.tail) == (None, False)
 
 
+def test_a_start_from_before_quiet_ends_loads_with_no_minutes():
+    from cadence.models import Chapter, ChapterStart
+
+    for old in ({"kind": "clock", "time": "08:00"}, {"kind": "motion", "latest": "23:00"}, {"kind": "sensor", "entity_id": "binary_sensor.a"}):
+        start = ChapterStart(**old)
+        assert start.quiet_minutes is None
+        assert "quiet_minutes" not in start.model_dump()  # and is stored as it was: the key is there only when it says something
+    place = Chapter(**{"id": "a", "name": "A", "start": {"kind": "clock", "time": "18:30"}, "end": {"kind": "motion", "latest": "23:00"}})
+    dumped = place.model_dump()
+    assert "quiet_minutes" not in dumped["start"] and "quiet_minutes" not in dumped["end"]
+
+
 def test_a_document_from_before_named_conditions_loads_with_empty_lists(store, engine):
     from cadence.models import ChapterDef, RuleCondition, Settings, TemplateRule, Variant, VariantCondition
 
