@@ -22,6 +22,9 @@ from .test_engine import _configure, _freeze
 from .test_lamps_engine import CT
 from .test_quiet_end import _faded, _pressed, _quiet_since
 from .test_quiet_end import _site as _quiet_site
+from .test_rejudge import BOOKED, WEEKDAYS, _booking, _cancel, _said, _site, _stale
+from .test_rejudge import DAY as TODAY
+from .test_rejudge import _tick as _rules_tick
 from .test_storylines import _storyline
 from .test_storylines_api import _site_client
 
@@ -52,6 +55,14 @@ def site(store, fake_ha, tmp_path) -> Engine:
     e.save_settings(s)
     _beneath_every_day(e, "night")
     return e
+
+
+@pytest.fixture
+def eng(store, fake_ha, tmp_path) -> Engine:
+    """A site in a fixed zone whose rules a test sets (`_site`)."""
+    load_seed(store, "starter")
+    fake_ha.config["time_zone"] = "Etc/GMT+7"
+    return make_engine(store, fake_ha, tmp_path)
 
 
 # --------------------------------------------------------------------------------------------------------- when it runs
@@ -248,18 +259,125 @@ async def test_a_storyline_default_that_is_gone_is_no_default_and_is_said_once(s
     assert _logged(again, "cannot be read") == [GONE]  # once per start
 
 
-@pytest.mark.parametrize("chapter, said", [("night", "no template, with Night beneath"), (None, "nothing"), ("gone", "nothing")])
-async def test_a_change_to_no_template_says_that_the_storylines_default_runs(site, chapter, said):
+# --------------------------------------------------------------------------------------- what a day with no template is called
+
+# (what the storyline has: its default's chapter, how a line that quotes a template's name then writes a day with none, and how
+# one that does not. Night can be read; the other two run nothing, and every line is word for word as it was.)
+NO_TEMPLATE = "no template, with Night beneath"
+NAMED = pytest.mark.parametrize(
+    "chapter, quoted, bare", [("night", NO_TEMPLATE, NO_TEMPLATE), (None, "'nothing'", "nothing"), ("gone", "'nothing'", "nothing")]
+)
+
+
+@NAMED
+async def test_a_change_to_no_template_says_that_the_storylines_default_runs(site, chapter, quoted, bare):
     """The answer and Activity name it. A storyline with none, or with one that is gone, runs nothing and says so as before."""
     _beneath_every_day(site, chapter)
     _evening(site, None)
+    _, tomorrow = await site.swap_template({"template_id": "default", "date": DAY2}, source="the app")
+    assert _logged(site, "cannot be read") == []  # (naming it says nothing of one that is gone: that is the tick's to say)
     await _tick(site, at("18:00"))
     _, today = await site.swap_template({"template_id": "default"}, source="the app")
-    _, tomorrow = await site.swap_template({"template_id": "default", "date": DAY2}, source="the app")
-    assert _chapter(site) == ("default:night" if chapter == "night" else None)
-    assert today == f"Today switched to {said}" + ("" if chapter == "night" else "; nothing runs right now")
-    assert tomorrow == f"{DAY2} set to {said}"
-    assert _logged(site, "from the app") == [f"{DAY} switched to '{said}' from the app", f"{DAY2} set to '{said}' from the app"]
+    runs, comma = chapter == "night", "," if chapter == "night" else ""
+    assert _chapter(site) == ("default:night" if runs else None)
+    assert today == f"Today switched to {bare}" + ("" if runs else "; nothing runs right now")
+    assert tomorrow == f"{DAY2} set to {bare}"
+    assert _logged(site, "from the app") == [f"{DAY2} set to {quoted}{comma} from the app", f"{DAY} switched to {quoted}{comma} from the app"]
+
+
+@NAMED
+async def test_a_rule_that_gives_a_day_no_template_says_that_the_storylines_default_runs(eng, fake_ha, chapter, quoted, bare):
+    """When it takes the day, when its decision is replaced, and when a fixed day says what the calendar would now give it."""
+    closed = BOOKED.model_copy(update={"id": "closed", "name": "Closed", "template_id": None})
+    _site(eng, closed, WEEKDAYS)
+    _def(eng)
+    _beneath_every_day(eng, chapter)
+    _booking(fake_ha, TODAY, "Closed for the day")
+    await _rules_tick(eng, TODAY, 0, 5)
+    _cancel(fake_ha, "Closed for the day")
+    _stale(eng)
+    await _rules_tick(eng, TODAY, 9)
+    assert _said(eng) == [
+        f"'Closed' takes 2026-09-22: {bare} (calendar: Closed for the day)",
+        f"2026-09-22: now 'Vacant' (Weekdays), was {quoted} (Closed): Tuesday, at once",
+    ]
+    _booking(fake_ha, TODAY, "Closed after all")
+    _stale(eng)
+    await _rules_tick(eng, TODAY, 13)
+    text = f"the calendar and the rules now give {quoted} (Closed); today stays as decided"
+    assert (await eng.day_views(TODAY, TODAY))[0].calendar_says == text and _logged(eng, "stays as decided") == [f"2026-09-22: {text}"]
+
+
+async def test_a_fixed_day_names_another_default_once_it_is_chosen(eng, fake_ha):
+    """What it says of the calendar names what would run beneath, so it is worked out again when that is another."""
+    _site(eng, BOOKED, default=None)
+    _def(eng)
+    _booking(fake_ha, TODAY, "Group visit")
+    await _rules_tick(eng, TODAY, 0, 5)
+    _cancel(fake_ha, "Group visit")
+    _stale(eng)
+    await _rules_tick(eng, TODAY, 13)
+    _beneath_every_day(eng, "night")
+    for minute in (1, 2):
+        await _rules_tick(eng, TODAY, 13, minute)
+    text = "2026-09-22: the calendar and the rules now give {} (the default); today stays as decided"
+    assert _logged(eng, "stays as decided") == [text.format("'nothing'"), text.format(NO_TEMPLATE)]
+
+
+# (while Evening, with an end of its own, runs on from yesterday nothing of today's can take over before it is over)
+ON_UNTIL_IT_ENDS = "; Evening runs on from yesterday until it ends"
+STAYS = "; the lights stay as they are until the next chapter"
+
+
+@pytest.mark.parametrize("when", ["now", "next_chapter"])
+@pytest.mark.parametrize("beneath, bare", [("night", NO_TEMPLATE), (None, "nothing")])
+async def test_leaving_today_without_a_template_while_yesterdays_evening_runs_on_says_so(site, beneath, bare, when):
+    """At 00:20, with an evening until 01:00. "Its first chapter has not started yet" was said of a day that has none."""
+    _beneath_every_day(site, beneath)
+    _evening(site, AT_ONE)
+    _next_day(site, _ch("coffee", clock("06:45")))
+    await _tick(site, at("18:00"))
+    await _tick(site, at("00:20", 23))
+    ask = {"template_id": "default", "when": when}
+    assert await site.swap_template(ask) == (True, f"Today switched to {bare}{ON_UNTIL_IT_ENDS}") and _chapter(site) == "evening"
+    assert await site.swap_template(ask) == (True, f"Today already runs {bare}{ON_UNTIL_IT_ENDS}")
+    assert await _tick(site, at("00:59", 23)) == [] and _chapter(site) == "evening"
+    assert await _tick(site, at("01:00", 23)) == ([CLOUDY] if beneath else []) and _chapter(site) == ("default:night" if beneath else None)
+
+
+async def test_the_answer_names_what_runs_on_from_yesterday_only_when_today_has_no_chapter_to_come(site):
+    _evening(site, AT_ONE)
+    _tmpl(site, _ch("coffee", clock("06:45"), enabled=False), default=None, tid="off", name="Off")
+    _tmpl(site, _ch("coffee", clock("06:45")), default=None, tid="open", name="Open")
+    await _tick(site, at("18:00"))
+    await _tick(site, at("00:20", 23))
+    assert (await site.swap_template({"template_id": "off"}))[1] == "Today switched to Off" + ON_UNTIL_IT_ENDS
+    assert (await site.swap_template({"template_id": "open"}))[1] == "Today switched to Open; its first chapter has not started yet"
+
+
+async def test_leaving_today_without_a_template_in_a_gap_of_last_night_says_what_runs_on(site):
+    """At 00:30 the storyline's default fills the gap before last night's Late."""
+    _evening(site, clock("23:00"), _ch("late", marked(kind="clock", time="01:00"), end=clock("03:00")))
+    _next_day(site, _ch("coffee", clock("06:45")))
+    for when in (at("18:00"), at("23:00"), at("00:30", 23)):
+        await _tick(site, when)
+    _, message = await site.swap_template({"template_id": "default"})
+    assert message == f"Today switched to {NO_TEMPLATE}; Night runs on from yesterday"
+    await _tick(site, at("01:00", 23))
+    assert _chapter(site) == "late"
+
+
+async def test_no_template_from_the_next_chapter_says_that_the_lights_stay_until_then(site):
+    """An evening with no end is not carried into a day with no chapters, so the default is what runs at once; but nothing is
+    sent, as asked, and today has no next chapter: not even the default's look comes up."""
+    _evening(site, None)
+    _next_day(site, _ch("coffee", clock("06:45")))
+    await _tick(site, at("18:00"))
+    await _tick(site, at("00:20", 23))
+    _, message = await site.swap_template({"template_id": "default", "when": "next_chapter"})
+    assert message == f"Today switched to {NO_TEMPLATE}{STAYS}" and _chapter(site) == "default:night"
+    for when in ("00:21", "06:45", "23:59"):
+        assert await _tick(site, at(when, 23)) == [], when
 
 
 # ------------------------------------------------------------------------------------------------- whose it is, and none

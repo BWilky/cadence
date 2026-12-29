@@ -52,9 +52,10 @@
 - **The change at midnight above** reaches every chapter that already has an end and runs past midnight. On a
   night with a chapter after midnight, between an occupied day and one that runs only when occupied, the
   settings change over at midnight for the gap before that chapter and back again for the chapter itself.
-- **Smaller things.** On a day with no template the pages, and the answer when you leave today without one, say
-  which default runs beneath it, where they said "nothing runs" (only with a default beneath every day). A sensor group chosen for motion is named
-  on the Now page. A message that a save was refused is no longer cut off on a phone.
+- **Smaller things.** On a day with no template the pages say which default runs beneath it, where they said
+  "nothing runs", and so do Activity's lines, a rule's too, and the answer when you leave today without a template
+  (only with a default beneath every day). That answer also says so when an evening of yesterday's runs on first. A
+  sensor group chosen for motion is named on the Now page. A message that a save was refused is no longer cut off on a phone.
 
 **What did not change**
 

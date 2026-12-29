@@ -1740,12 +1740,30 @@ default beneath is Nightlight, which fades over 10 minutes. The scenarios below 
   template that leaves such lamps as they are sends the look's own alone.
 - **Guarded by:** `tests/test_storyline_default.py::test_the_lamps_a_look_does_not_name_go_by_the_storylines_default`.
 
-### Today is given no template
-- **Scenario:** in the Planner today is put back on the rules, and no rule and no default template takes it.
-- **Catch:** the answer and Activity said "nothing", while the storyline's default came on.
-- **Rule now:** they say "no template, with Night beneath". A storyline with no default, or one that is gone, runs nothing
-  and says so as before.
-- **Guarded by:** `tests/test_storyline_default.py::test_a_change_to_no_template_says_that_the_storylines_default_runs`.
+### What a day with no template is called
+- **Scenario:** in the Planner a day is put back on the rules, and no rule and no default template takes it. Or a rule gives a
+  day no template, loses such a day to another rule, or would now give one to a day that is fixed.
+- **Catch:** the answer and every one of those Activity lines said "nothing", while the storyline's default came on. The first
+  fix put the words right in the answer alone, by building the whole default, which could also warn in the middle of a change.
+- **Rule now:** one place words it, `_day_called`: "no template, with Night beneath", never in quotation marks. It reads the
+  default quietly. A storyline with no default, or one that is gone, runs nothing, and every line is word for word as before.
+  What a fixed day says is worked out again when the storyline's default becomes another, since the words name it.
+- **Guarded by:** `tests/test_storyline_default.py::test_a_change_to_no_template_says_that_the_storylines_default_runs`,
+  `::test_a_rule_that_gives_a_day_no_template_says_that_the_storylines_default_runs`,
+  `::test_a_fixed_day_names_another_default_once_it_is_chosen`.
+
+### Today is left without a template while last night runs on
+- **Scenario:** at 00:20, with yesterday's Evening running until 01:00, today is given no template, or one with no chapter
+  switched on. Or today is given no template "from the next chapter", at any hour.
+- **Catch:** the answer said "its first chapter has not started yet" of a day that has none, and "from the next chapter" where
+  none is left today: the default's look does not come up either, since nothing is sent before a chapter starts.
+- **Rule now:** the first says "Evening runs on from yesterday until it ends" (without the last words for the default that
+  fills a gap of the night), the second "the lights stay as they are until the next chapter". A template with a chapter still
+  to come today is answered as before, and so is a storyline with neither a default nor a carried chapter with an end.
+- **Guarded by:** `tests/test_storyline_default.py::test_leaving_today_without_a_template_while_yesterdays_evening_runs_on_says_so`,
+  `::test_the_answer_names_what_runs_on_from_yesterday_only_when_today_has_no_chapter_to_come`,
+  `::test_leaving_today_without_a_template_in_a_gap_of_last_night_says_what_runs_on`,
+  `::test_no_template_from_the_next_chapter_says_that_the_lights_stay_until_then`.
 
 ### Today's default, asked for from many places
 - **Scenario:** one tick asks for today's default to carry last evening on, to end a chapter, to fade it out, and to run
@@ -4379,5 +4397,3 @@ in this repository. That is a debt. Go through these again when the router, the 
   next look. Older than 0.30.0.
 - A sky entity that fails to build on every tick writes a traceback in the add-on's log on every tick, as a status entity
   that does always has.
-- The Activity lines of a rule that gives a day no template still say "nothing", also while the storyline's default then
-  runs. The pages, and the answer to a change made by a person, name the default.

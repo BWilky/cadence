@@ -266,8 +266,9 @@ its own. On a template's page the first choice then reads *The storyline's (Nigh
 
 - **On a day with no chapters it runs all day:** one with no template, or with every chapter switched off.
   Without it nothing runs on such a day, as before. The Planner, the Now page and the Templates page then
-  say "No template: Nightlight runs beneath all day" where they said "Nothing runs". The day still counts
-  as vacant.
+  say "No template: Nightlight runs beneath all day" where they said "Nothing runs", and Activity writes
+  "no template, with Nightlight beneath" where it wrote "nothing", also when a rule gives a day no template.
+  The day still counts as vacant.
 - **It is beneath everything.** While it is set no template can have none, the Away template included:
   where the Away template has no chapter running, this default does. And where nothing was running before,
   a chapter is now, with all that goes with one: a change by hand does what that chapter says, a hold can
@@ -2372,7 +2373,10 @@ saved and nothing is applied; `last_command` says so, with the time auto mode co
 schedule gives one ("saved, auto mode is off until 18:00"), and the new look comes up when
 auto mode returns. With `when: next_chapter` the message names the new template's next chapter today
 and its time ("it takes over at its next chapter, Evening, at 18:30"), since that is where the
-change shows; a chapter still waiting on a sensor has no time yet. The swap applies exactly the
+change shows; a chapter still waiting on a sensor has no time yet. When today is left with no template there is
+no such chapter: "the lights stay as they are until the next chapter". And after midnight, while an evening of
+yesterday's is still on and today has no chapter to come, the message says so: "Evening runs on from yesterday
+until it ends". The swap applies exactly the
 chapter Cadence would be running on that template right now: a chapter still waiting for its sensor
 is never forced, and a chapter being held back stays held.
 Before the new template's first chapter of the day nothing is applied; it starts at its own time.

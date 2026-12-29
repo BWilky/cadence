@@ -2630,7 +2630,7 @@ class Engine:
         self.store.put(KIND_PLAN, plan.date, plan.model_dump())
         self._judged = self._judged_by(day, s)  # judged again only on newer answers or rules
         detail = {"date": plan.date, "rule": m.rule_id, "template": m.template_id, "why": m.why, "also_matched": others}
-        tname = m.template_name or ("nothing" if not m.template_id else m.template_id)
+        tname, _ = self._day_called(m.template_name or m.template_id or None, s)
         self._log("info", "rule", f"'{m.rule_name}' takes {plan.date}: {tname} ({m.why})" + (f", {LAST_KNOWN}" if judged.last_known else ""), detail)
         if others:
             self._log("warning", "rule", f"{plan.date}: {len(matches)} rules matched; '{m.rule_name}' wins. Also: {', '.join(others)}", detail)
@@ -2982,7 +2982,7 @@ class Engine:
         changes = now_tid != was_tid
         if changes and when is None:
             when = "next_chapter" if self._still_to_start(day, s, now) else "now"
-        name = partial(self._name_in, self.templates())
+        name = partial(self._name_in, self.templates(), s)
         detail = {
             "date": plan.date,
             "rule": new.rule_id if new else None,
@@ -2993,7 +2993,7 @@ class Engine:
             "when": when if changes else None,
         }
         comes = {"now": ", at once", "next_chapter": ", from the next chapter"}.get(when or "", "") if changes else ""
-        line = f"{plan.date}: now '{name(now_tid)}' ({by}), was '{name(was_tid)}' ({was_by}): {why}{comes}"
+        line = f"{plan.date}: now {name(now_tid)} ({by}), was {name(was_tid)} ({was_by}): {why}{comes}"
         self._log("info", "rule", line + (f", {LAST_KNOWN}" if judged.last_known else ""), detail)
         return when if changes else None
 
@@ -3003,11 +3003,21 @@ class Engine:
             plan.decision.last_known = False
             self._save_plan(plan)
 
-    @staticmethod
-    def _name_in(templates: dict[str, Template], tid: str | None) -> str:
-        """A template's name as the rule lines write it: "nothing" for none."""
+    def _day_called(self, name: str | None, s: Settings) -> tuple[str, str]:
+        """What Activity and the answers call what a day runs, bare and as the lines that quote a template write it: the template's
+        `name`, or for none (None) "nothing"; but "no template, with Night beneath", never in quotation marks, while the storyline
+        has a default that can be read, since that one then runs."""
+        beneath = self._beneath_of(None, None, s) if name is None else None
+        if beneath is not None:
+            said = f"no template, with {beneath['name']} beneath"
+            return said, said
+        said = "nothing" if name is None else name
+        return said, f"'{said}'"
+
+    def _name_in(self, templates: dict[str, Template], s: Settings, tid: str | None) -> str:
+        """The template `tid` as the rules' lines quote it (`_day_called`): by its id when it is gone."""
         t = templates.get(tid) if tid else None
-        return t.name if t else (tid or "nothing")
+        return self._day_called(t.name if t else tid or None, s)[1]
 
     def _compare_fixed(self, day: date, s: Settings, now: datetime, plan: DayPlan | None) -> None:
         """Today, once "decide by" has passed, held against what the calendar and the rules would now give it: when that is
@@ -3017,7 +3027,8 @@ class Engine:
         What they give is the first rule that holds with the sensors not read (a sensor rule can no longer take today), else
         the default. What stands is the decision's template, or the default on a day no rule took. The same template by
         another rule changes no light, so nothing is said. Compared only when something is new since it last was: the
-        calendars' read, the rules, named conditions and calendars as set up, what stands, or the app's switches for the day.
+        calendars' read, the rules, named conditions and calendars as set up, what stands, the app's switches for the day, or the
+        storyline's default beneath every day, which the text names where no template is given.
         While a rule above the one that holds waits on a calendar not read (all are unread once the last read has run out),
         and while Home Assistant is not connected, the text stays as it is. What a calendar last said, which decides an open day,
         tells nothing here; a pick it held only keeps a condition it would switch otherwise from being told (`_judge_rules`). A
@@ -3040,7 +3051,7 @@ class Engine:
             self._say_of_fixed(iso, "")
             return
         hand = self._switched_by_hand(day, self._named_conditions(s))
-        new = (*self._judged_by(day, s), s.default_template_id, dec, hand)
+        new = (*self._judged_by(day, s), s.default_template_id, s.default_chapter, dec, hand)
         if self._compared == new:
             return
         self._compared = new
@@ -3054,7 +3065,7 @@ class Engine:
             self._say_of_fixed(iso, "")
             return
         by = first.rule_name if first else "the default"
-        text = f"the calendar and the rules now give '{self._name_in(self.templates(), gives)}' ({by}); today stays as decided"
+        text = f"the calendar and the rules now give {self._name_in(self.templates(), s, gives)} ({by}); today stays as decided"
         self._say_of_fixed(iso, text, {"date": iso, "rule": first.rule_id if first else None, "template": gives, "stands": stands})
 
     def _say_of_fixed(self, iso: str, text: str, detail: dict | None = None) -> None:
@@ -5023,6 +5034,10 @@ class Engine:
             }
             self._persist_runtime()
             swap["outcome"] = "not_started" if carried else "next_chapter"
+            if carried and next_after(chapters, now) is None and (has_own_end(current) or s.default_chapter):
+                # Nothing of today's is still to start: what is on from yesterday runs on, to its own end when it has one, and only
+                # then what is beneath today, if anything. (A storyline with neither an end nor a default is told what it was.)
+                swap.update(outcome="runs_on", runs_on={"name": current.name, "ends": has_own_end(current)})
             if swap["outcome"] == "next_chapter":
                 # Where the new template takes over: its own next chapter today (the answer names it).
                 upcoming = next_after(chapters, now)
@@ -6238,12 +6253,12 @@ class Engine:
             plan.chapter_overrides = kept
             self._save_plan(plan)
 
-            beneath = self._default_for(None, None, self.settings()) if after is None else None
-            name = after.name if after else f"no template, with {beneath.name} beneath" if beneath else "nothing"
+            name, quoted = self._day_called(after.name if after else None, self.settings())
+            into = quoted if quoted != name else f"{name},"  # "to 'Vacant' from the app", "to no template, with Night beneath, from the app"
             unchanged = (before.id if before else None) == (after.id if after else None)
             detail.update(old=before.id if before else None, new=after.id if after else None, when=when, music=music, date=day.isoformat())
             if day != today:
-                self._log("info", "plan", f"{day.isoformat()} set to '{name}' from {source}", detail)
+                self._log("info", "plan", f"{day.isoformat()} set to {into} from {source}", detail)
                 self.wake()
                 return True, f"{day.isoformat()} set to {name}"
 
@@ -6258,14 +6273,18 @@ class Engine:
                 self._swap = None
             detail.update({k: request[k] for k in ("outcome", "chapter", "variant", "fade_seconds") if k in request})
             note = " (unchanged template, re-applied)" if unchanged and request.get("outcome") == "applied" else ""
-            self._log("info", "plan", f"{day.isoformat()} switched to '{name}' from {source}{note}", detail)
+            self._log("info", "plan", f"{day.isoformat()} switched to {into} from {source}{note}", detail)
             # What the switch did, which the card and the app cannot work out for themselves: where the new template
             # takes over, when auto mode comes back, why nothing was sent.
             outcome = request.get("outcome") or ""
-            takes_over = " from the next chapter"
+            # (With no template there is no chapter of today's to wait for, and the default beneath is not sent before one starts.)
+            takes_over = " from the next chapter" if after else "; the lights stay as they are until the next chapter"
             if outcome == "next_chapter" and request.get("next"):
                 nxt = request["next"]
                 takes_over = f"; it takes over at its next chapter, {nxt['name']}" + (f", at {nxt['start']}" if nxt["start"] else "")
+            runs_on = ""
+            if on := request.get("runs_on"):
+                runs_on = f"; {on['name']} runs on from yesterday" + (" until it ends" if on["ends"] else "")
             auto_off = " (saved, auto mode is off)"
             if outcome == "auto_off" and after:
                 auto_at = self.template_outlook(self.settings(), self.now()).get(after.id, {}).get("auto_at")
@@ -6274,6 +6293,7 @@ class Engine:
             tail = {
                 "next_chapter": takes_over,
                 "not_started": "; its first chapter has not started yet",
+                "runs_on": runs_on,
                 "auto_off": auto_off,
                 "disconnected": " (saved, Home Assistant is not connected)",
                 "nothing": "; nothing runs right now",
