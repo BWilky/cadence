@@ -190,6 +190,13 @@ class Judging(NamedTuple):
         return self.matches[0] if self.matches else None
 
 
+class Seen(NamedTuple):
+    """Whether a sensor reference sees someone (`Engine._seen`)."""
+
+    on: bool | None  # None: no opinion (unavailable, unknown, an empty or missing group, Home Assistant not connected)
+    since: datetime | None  # when it is off: when it last changed, the latest of a group's members that can be read; else None
+
+
 def _minutes(m: float | None) -> float | int | None:
     """Minutes for the day journal: a whole number as an int (15, not 15.0), a fraction as it is."""
     return int(m) if m is not None and float(m).is_integer() else m
@@ -1438,7 +1445,7 @@ class Engine:
         except Exception:  # noqa: BLE001 — as above
             log.warning("a lamp scene's activation could not be handled: %s", entity_id, exc_info=True)
         s = self.settings()
-        watched = {s.sky.lux_entity, s.motion_entity, s.asleep_entity, s.auto_entity, "sun.sun"}
+        watched = {s.sky.lux_entity, s.asleep_entity, s.auto_entity, "sun.sun"} | self._sensor_members(s.motion_entity, s)
         for rule in s.rules:
             for c in rule.conditions:
                 if c.live and c.entity_id:
@@ -1446,15 +1453,15 @@ class Engine:
         today = self.now().date()
         running = self._chapters_for(today, live=True) + self._chapters_for(add_days(today, -1), live=True) if self._away_look() else []
         for ch in self._current_template_chapters() + self._chapters_for(add_days(today, -1)) + running:
-            if ch.motion_entity:
-                watched.add(ch.motion_entity)
+            watched |= self._sensor_members(ch.motion_entity, s)
             if ch.start.kind == "sensor" and ch.start.entity_id:
                 watched |= self._sensor_members(ch.start.entity_id, s)
             if ch.hold:
                 watched |= self._sensor_members(ch.hold.entity_id, s)
             if ch.end is not None and ch.end.kind == "sensor" and ch.end.entity_id:
                 watched |= self._sensor_members(ch.end.entity_id, s)
-        watched |= self._beneath_watch  # (the defaults' motion sensors, as the tick last found them; none without a default)
+        for ref in self._beneath_watch:  # (the defaults' motion sensors, as the tick last found them; none without a default)
+            watched |= self._sensor_members(ref, s)
         if entity_id in self.expected_leds or entity_id in self._all_led_entities():
             self._check_led(entity_id, old, new)
             self.wake()
@@ -1472,8 +1479,10 @@ class Engine:
             self.wake()
             return
         if entity_id in watched:
-            if new and new.get("state") == "on" and (entity_id == s.motion_entity or self._is_chapter_motion(entity_id)):
-                self.motion_last_on[entity_id] = time.time()
+            if new and new.get("state") == "on":
+                for ref in self._motion_sensors(s):
+                    if entity_id in self._sensor_members(ref, s) and self._sensor_state(ref, s) == "on":
+                        self.motion_last_on[ref] = time.time()
             self.wake()
             return
 
@@ -1550,8 +1559,10 @@ class Engine:
                 r.music = self._music_rows(ch, choice)
                 r.music_name = self._choice_name(choice)
 
-    def _is_chapter_motion(self, entity_id: str) -> bool:
-        return any(ch.motion_entity == entity_id for ch in self._chapters_for(self.now().date(), live=True)) or entity_id in self._beneath_watch
+    def _motion_sensors(self, s: Settings) -> set[str]:
+        """The motion sensors read today, each an entity or a Cadence group: the global one, the chapters' and the defaults'."""
+        own = {ch.motion_entity for ch in self._chapters_for(self.now().date(), live=True)}
+        return {ref for ref in own | self._beneath_watch | {s.motion_entity} if ref}
 
     def _all_led_entities(self) -> set[str]:
         out = set()
@@ -3267,27 +3278,24 @@ class Engine:
         return None
 
     def _motion(self, s: Settings, chapter: Chapter | None, *, ask: bool = False) -> tuple[bool | None, str | None]:
-        """Whether there is motion for the chapter: its sensor is on, or was within its hold. `ask`: only answer (a start by
-        light asking whether an end on motion would come): the time motion was last seen is not remembered."""
+        """Whether there is motion for the chapter: its sensor (an entity or a Cadence group) is on, or was within its hold.
+        `ask`: only answer (a start by light asking whether an end on motion would come): the time motion was last seen is
+        not remembered."""
         eid = (chapter.motion_entity if chapter and chapter.motion_entity else None) or s.motion_entity
         if not eid:
             return None, None
-        on = self.ha.is_on(eid)
-        if on:
+        seen = self._seen(eid, s)
+        if seen.on:
             if not ask:
                 self.motion_last_on[eid] = time.time()
             return True, eid
         hold = (chapter.motion_hold_minutes if chapter else 5) * 60
         last = self.motion_last_on.get(eid)
-        if last is None:
-            st = self.ha.states.get(eid) or {}
-            lc = st.get("last_changed")
-            if lc:
-                with contextlib.suppress(ValueError):
-                    last = datetime.fromisoformat(lc).timestamp()
+        if last is None and seen.since is not None:
+            last = seen.since.timestamp()
         if last is not None and time.time() - last < hold:
             return True, eid
-        return (False if on is not None else None), eid
+        return seen.on, eid
 
     def _occupied(self, day: date, s: Settings, plan: DayPlan | None) -> bool:
         return self._occupancy(day, s, plan)[0]
@@ -4270,6 +4278,28 @@ class Engine:
             on = any(known) if g.mode == "any" else all(known)
             return "on" if on else "off"
         return self.ha.state(ref)
+
+    def _seen(self, ref: str | None, s: Settings) -> Seen:
+        """Whether a sensor reference sees someone, and since when not. While Home Assistant is not connected the states kept
+        from before say nothing of now."""
+        state = self._sensor_state(ref, s) if self.ha.connected.is_set() else None
+        if state in (None, "unknown", "unavailable"):
+            return Seen(None, None)
+        if state == "on":
+            return Seen(True, None)
+        changed: list[datetime] = []
+        for e in self._sensor_members(ref, s):
+            if self.ha.is_on(e) is not None:
+                with contextlib.suppress(KeyError, TypeError, ValueError):  # (no time given, or one that cannot be read)
+                    changed.append(datetime.fromisoformat(self.ha.states[e]["last_changed"]))
+        return Seen(False, max(changed, default=None))
+
+    def _seen_by(self, ref: str | None, s: Settings) -> str:
+        """Who a sensor reference sees, for people: the name of the first of its members that is on, else its own label."""
+        for e in sorted(self._sensor_members(ref, s)):
+            if self.ha.is_on(e):
+                return str(self.ha.attr(e, "friendly_name") or e)
+        return self._sensor_label(ref, s) or "sensor"
 
     def _sensor_label(self, ref: str | None, s: Settings | None = None) -> str | None:
         if not ref:
@@ -6140,13 +6170,6 @@ class Engine:
             return None, "its sensor group is empty or gone"
         return cfg, None
 
-    def _presence_cause(self, cfg: PresenceConfig, s: Settings, ref: str | None = None) -> str:
-        ref = ref or cfg.sensor
-        for e in sorted(self._sensor_members(ref, s)):
-            if self.ha.is_on(e):
-                return str(self.ha.attr(e, "friendly_name") or e)
-        return self._sensor_label(ref, s) or "sensor"
-
     def _kept_awake(self, cfg: PresenceConfig, s: Settings) -> bool:
         """Is someone on the keep-awake sensor? Unavailable counts as no: it must never hold the lights on."""
         return bool(cfg.keep_awake) and self._sensor_state(cfg.keep_awake, s) == "on"
@@ -6197,7 +6220,7 @@ class Engine:
 
         if p is None:
             if on:
-                p = PresenceRuntime(state="in_use", since=iso, last_activity=iso, cause=self._presence_cause(cfg, s))
+                p = PresenceRuntime(state="in_use", since=iso, last_activity=iso, cause=self._seen_by(cfg.sensor, s))
                 self._log("info", "presence", f"Run only when occupied: in use ({p.cause})")
                 if dark:
                     # Someone is there and the building is dark: they get the look now, like any arrival.
@@ -6229,7 +6252,7 @@ class Engine:
 
         if p.state == "empty":
             if on:
-                cause = self._presence_cause(cfg, s)
+                cause = self._seen_by(cfg.sensor, s)
                 self._presence_in_use(now, cause)
                 self._persist_runtime()
                 return cause
@@ -6256,7 +6279,7 @@ class Engine:
             if on and p.awaits_arrival:
                 # The first person seen since a template change found the lights on with nobody there: they get the
                 # new template's look now, as anyone walking into an empty building does (the tick ends the hold).
-                cause = self._presence_cause(cfg, s)
+                cause = self._seen_by(cfg.sensor, s)
                 self._presence_in_use(now, cause)
                 self._persist_runtime()
                 return cause
@@ -6421,7 +6444,7 @@ class Engine:
         p = self.presence
         assert p
         await self._stop_off_fade()
-        cause = self._presence_cause(cfg, s, ref)
+        cause = self._seen_by(ref or cfg.sensor, s)
         by_hand, snapshot, lamp_snapshot = p.by_hand and self.hold.active, p.snapshot, p.lamp_snapshot
         self._presence_in_use(now, cause)
         self._persist_runtime()
@@ -6464,7 +6487,7 @@ class Engine:
             "since": p.since,
             "last_activity": p.last_activity,
             "active": active,  # someone is on the sensors right now (the keep-awake one counts unless the building is empty)
-            "kept_awake_by": self._presence_cause(cfg, s, cfg.keep_awake) if awake else None,  # only that sensor holds the lights on
+            "kept_awake_by": self._seen_by(cfg.keep_awake, s) if awake else None,  # only that sensor holds the lights on
             "timeout_minutes": limit,
             "off_at": off_at,  # when the fade-off starts if it stays quiet
             "fade_ends_at": p.fade_ends if p.state == "fading_off" else None,
@@ -6946,7 +6969,7 @@ class Engine:
         until = self._day_label(date.fromisoformat(period.end))
         if a is None:
             if on:
-                cause = self._presence_cause(cfg, s)
+                cause = self._seen_by(cfg.sensor, s)
                 self.away = AwayRuntime(state="visit", since=iso, last_activity=iso, cause=cause)
                 self._log("info", "away", f"Away until {until}: someone is here ({cause}); the away lights come up once it has been quiet")
                 self._persist_runtime()
@@ -6991,7 +7014,7 @@ class Engine:
         # on away lights, or on the way back to them
         leaving = bool(a.exit_until and now < datetime.fromisoformat(a.exit_until))
         if on and not leaving:
-            cause = self._presence_cause(cfg, s)
+            cause = self._seen_by(cfg.sensor, s)
             a.state, a.since, a.last_activity, a.cause, a.fade_ends, a.exit_until = "visit", iso, iso, cause, None, None
             self._log("info", "away", f"Away: someone is here ({cause})")
             self._persist_runtime()
