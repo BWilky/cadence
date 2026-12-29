@@ -4896,10 +4896,11 @@ class Engine:
         fading = self._fading_out()
         # What this tick sends for the running chapter's end "when the building is quiet" (`_arm_end`): the fade-out to the default
         # beneath ("close"), or the look back ("reopen", with who was seen). Nothing beside another look that goes out (a
-        # template change, someone who just walked in), nor for a chapter that waits for the next one: its look was never sent.
+        # template change, someone who just walked in), nor for a chapter that waits for the next one, whose look was never sent,
+        # unless it is fading out.
         quiet_act: str | None = None
         seen_by: str | None = None
-        if can_apply and in_use and swap is None and not pickup and not (is_on and applied.get("deferred")):
+        if can_apply and in_use and swap is None and not pickup and not (is_on and applied.get("deferred") and not fading):
             quiet_act, seen_by = self._quiet_act or (None, None)
             if fading and quiet_act is None and not self.hold.active and (chapter_obj.end is None or chapter_obj.end.kind != "quiet"):
                 quiet_act = "reopen"  # a fade-out belongs to a quiet end: this chapter's was taken away or changed meanwhile
@@ -4973,7 +4974,8 @@ class Engine:
                 self._persist_runtime()
         elif swap and not swap_applies:
             # From the next chapter, or the new template has not started yet today: the chapter counts as
-            # current without being applied, and stays that way through variant changes until a chapter starts.
+            # current without being applied, and stays that way through variant changes until a chapter starts. Nothing is
+            # sent, so a fade-out of it that is under way goes on, and the record still says so.
             self.applied = {
                 "date": src_iso,
                 "chapter_id": current.chapter_id,
@@ -4982,6 +4984,7 @@ class Engine:
                 "scenes": [],
                 "music": self._music_on(),
                 "deferred": True,
+                **({"closing": self.applied["closing"]} if fading else {}),
             }
             self._persist_runtime()
             swap["outcome"] = "not_started" if carried else "next_chapter"

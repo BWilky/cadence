@@ -1331,3 +1331,71 @@ async def test_a_second_storyline_with_the_same_chapter_id_is_not_faded_out(two_
     _since(ha, YARD, "off", "22:00")
     assert _faded(await _tick(ext, at("22:15"))) == [("scene.x_late", 1200)] and ext.last_status.closing is not None
     assert await _tick(e, at("22:16")) == [] and e.last_status.closing is None and e.ended == {f"{DAY}|evening": at("22:05").isoformat()}
+
+
+async def _swapped_in_mid_fade(site, cid: str, end: ChapterStart | None) -> tuple[Engine, FakeHA]:
+    """Evening fades out from 21:55; at 21:58 today's template is changed from the next chapter, to one whose chapter from 18:30 is
+    `cid`, with a look of its own (scene.evening_dim) and `end`. Nothing goes out."""
+    e, ha = site
+    _quiet_since(ha, "21:40")
+    await _tick(e, at("21:55"))
+    _tmpl(e, _ch(cid, clock("18:30"), "evening_dim", end=end, fade_minutes=5), default="nightlight", tid="other", name="Other")
+    _freeze(e, at("21:58"))
+    ha.calls.clear()
+    assert (await e.swap_template({"template_id": "other", "when": "next_chapter"}))[0] and ha.calls == []
+    return e, ha
+
+
+@pytest.mark.parametrize("seen", [False, True], ids=["nobody", "someone"])
+async def test_a_template_change_from_the_next_chapter_made_during_a_fade_out(site, seen):
+    """The fade-out goes on: the chapter ends when it was due, and someone seen before that brings the look back, by then the new
+    template's for that chapter."""
+    e, ha = await _swapped_in_mid_fade(site, "evening", QUIET_END)
+    assert e.applied["deferred"] and e.last_status.closing == {"since": at("21:55").isoformat(), "until": at("22:05").isoformat()}
+    assert await _tick(e, at("22:00")) == [] and e.last_status.closing is not None
+    if seen:
+        _someone(ha)
+        assert _pressed(await _tick(e, at("22:02"))) == ["scene.evening_dim"] and "deferred" not in e.applied
+        assert await _tick(e, at("22:05")) == [] and _chapter(e) == "evening" and e.ended == {}
+    else:
+        assert _faded(await _tick(e, at("22:05"))) == [("scene.night_quiet", 600)]
+        assert e.ended == {f"{DAY}|evening": at("22:05").isoformat()} and _chapter(e) == "default:nightlight"
+
+
+async def test_a_template_change_in_mid_fade_to_the_same_chapter_with_no_quiet_end_comes_up_at_once(site):
+    # A known limit: it was asked for from the next chapter, but the new template's Evening has no end the fade-out could belong
+    # to, so its look comes up on the next tick, as when a chapter's end is taken away.
+    e, ha = await _swapped_in_mid_fade(site, "evening", None)
+    assert _pressed(await _tick(e, at("21:59"))) == ["scene.evening_dim"]
+    assert _chapter(e) == "evening" and "closing" not in e.applied and "deferred" not in e.applied
+    assert await _tick(e, at("22:05")) == [] and e.ended == {}
+
+
+async def test_a_template_change_in_mid_fade_to_another_chapter_leaves_the_lights_at_the_defaults_look(site):
+    # A known limit: the fade-out is Evening's, and the chapter that counts as current now is another, which waits for the next one
+    # as after any such change. The lights land at the default's look and stay there until then, also when someone is seen.
+    e, ha = await _swapped_in_mid_fade(site, "dusk", None)
+    assert e.last_status.closing is None and "closing" not in e.applied
+    assert await _tick(e, at("22:05")) == [] and _chapter(e) == "dusk" and e.applied["deferred"]
+    _someone(ha)
+    assert await _tick(e, at("22:10")) == [] and await _tick(e, at("23:59")) == [] and _chapter(e) == "dusk" and e.ended == {}
+
+
+@pytest.mark.parametrize("seen", [False, True], ids=["nobody", "someone"])
+async def test_a_change_of_todays_template_leaves_yesterdays_fade_out_under_way(store, fake_ha, tmp_path, seen):
+    """After midnight: today's new template has not started, and the chapter that fades out is yesterday's."""
+    e, ha = await _site(store, fake_ha, tmp_path, end=QUIET_END.model_copy(update={"latest": "04:00"}))
+    _tmpl(e, _ch("morning", clock("07:00")), default="nightlight", tid="other", name="Other")
+    _quiet_since(ha, "00:20", day=23)
+    await _tick(e, at("00:35", day=23))
+    _freeze(e, at("00:38", day=23))
+    ha.calls.clear()
+    assert (await e.swap_template({"template_id": "other"}))[0] and ha.calls == []
+    assert await _tick(e, at("00:42", day=23)) == [] and e.last_status.closing is not None
+    if seen:
+        _someone(ha)
+        assert _pressed(await _tick(e, at("00:44", day=23))) == ["scene.evening"] and _chapter(e) == "evening"
+        assert await _tick(e, at("00:45", day=23)) == [] and e.ended == {}
+    else:
+        assert _faded(await _tick(e, at("00:45", day=23))) == [("scene.night_quiet", 600)]
+        assert e.ended == {f"{DAY}|evening": at("00:45", day=23).isoformat()} and _chapter(e) == "default:nightlight"
