@@ -1,26 +1,46 @@
 """A night that follows people. Whether a sensor, or a Cadence sensor group, sees someone, and since when not, has one
-reader (`Engine._seen`). What an end "when the building is quiet" does at a moment is one pure rule (`quiet_step`)."""
+reader (`Engine._seen`). What an end "when the building is quiet" does at a moment is one pure rule (`quiet_step`), and the
+tick acts on it: the lights fade to the default beneath, and when the fade is over the chapter ends."""
 
 from __future__ import annotations
 
+import copy
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import pytest
 
-from cadence.engine.engine import KIND_PLAN, Seen
+from cadence.engine import engine as engine_module
+from cadence.engine.engine import KIND_PLAN, Engine, Seen
 from cadence.engine.quiet import MAX_QUIET_MINUTES, quiet_for, quiet_step
 from cadence.engine.schedule import resolve_day
-from cadence.models import ChapterStart, DayPlan, SensorGroup, Settings, Template, Variant, VariantCondition
+from cadence.models import (
+    ChapterMusic,
+    ChapterStart,
+    DayPlan,
+    MusicAction,
+    NamedCondition,
+    PresenceConfig,
+    RuleCondition,
+    SensorGroup,
+    Settings,
+    Template,
+    Variant,
+    VariantCondition,
+)
 from cadence.seed import load_seed
 
-from .conftest import make_engine
+from .conftest import FakeHA, make_engine
+from .test_after_midnight import _scene, marked
 from .test_away import _setup as _away_setup
-from .test_chapter_ends import CLOUDY, SUNNY, _ch, _chapter, _template, _tick, clock
+from .test_chapter_ends import CLOUDY, SUNNY, _ch, _chapter, _journal, _logged, _template, _tick, clock
 from .test_chapter_ends import at as on_the_day
-from .test_default_chapter import _def, _tmpl
-from .test_engine import _configure
+from .test_default_chapter import _def, _plan, _tmpl
+from .test_engine import _configure, _freeze
+from .test_presence import _block
 from .test_presence import _setup as _presence_setup
+from .test_sky_engine import quick
+from .test_start_by_light import _differences, _everything
 
 ZONE = ZoneInfo("Etc/GMT+7")
 HALL, LOUNGE = "binary_sensor.hall", "binary_sensor.lounge"
@@ -32,9 +52,12 @@ LOOKS = [
 ]
 
 
-def at(hhmm: str) -> datetime:
+DAY = "2026-09-22"
+
+
+def at(hhmm: str, day: int = 22) -> datetime:
     h, m = map(int, hhmm.split(":"))
-    return datetime(2026, 9, 22, h, m, tzinfo=ZONE)
+    return datetime(2026, 9, day, h, m, tzinfo=ZONE)
 
 
 def _group(engine, mode: str = "any", entities: tuple[str, ...] = (HALL, LOUNGE)):
@@ -363,3 +386,441 @@ async def test_the_sensor_of_a_quiet_end_wakes_the_tick(engine, fake_ha):
     engine._wake.clear()
     await fake_ha.fire(LOUNGE, "on")
     assert engine._wake.is_set()
+
+
+# ------------------------------------------------------------------------------------ the end "when the building is quiet"
+# The site: Evening (18:30, scene.evening over 5 minutes) ends when the hall and the lounge have been quiet for 15 minutes, no
+# sooner than 21:00 and at the latest 23:30; the default beneath is Nightlight (scene.night_quiet over 10 minutes).
+
+
+QUIET_END = ChapterStart(kind="quiet", entity_id=IN_USE, quiet_minutes=15, earliest="21:00", latest="23:30")
+LIGHTS = ["light.bar", "light.lounge"]
+FADING = "'Evening' has been quiet for 15 min: fading to 'Nightlight' · Quiet"
+STAYED_QUIET = "'Evening' ended: the building stayed quiet"
+AT_ITS_LATEST = "'Evening' ended at its latest time"
+
+
+def _quiet_since(ha: FakeHA, hhmm: str, day: int = 22) -> None:
+    """Nobody in the hall nor in the lounge since that time."""
+    for eid, name in ((HALL, "Hall motion"), (LOUNGE, "Lounge motion")):
+        ha.set(eid, "off", friendly_name=name)
+        ha.states[eid]["last_changed"] = at(hhmm, day).isoformat()
+
+
+def _someone(ha: FakeHA) -> None:
+    ha.set(HALL, "on", friendly_name="Hall motion")
+
+
+def _faded(calls: list) -> list[tuple[str, int]]:
+    return [(c[3]["scene"], c[3]["duration"]) for c in calls if c[:2] == ("lutron_scene_fade", "fade_to_scene")]
+
+
+def _pressed(calls: list) -> list[str]:
+    return [c[2]["entity_id"] for c in calls if c[:2] == ("scene", "turn_on")]
+
+
+def _music_calls(calls: list) -> list:
+    return [c for c in calls if c[0] == "media_player"]
+
+
+def _lines(e: Engine) -> list[str]:
+    """Every Activity line."""
+    return [x["entry"]["message"] for x in e.events if x.get("type") == "log"]
+
+
+def _said(e: Engine) -> list[str]:
+    """What Activity says of the chapters."""
+    return [x["entry"]["message"] for x in e.events if x.get("type") == "log" and x["entry"]["kind"] == "chapter"]
+
+
+async def _site(store, ha: FakeHA, tmp_path, *more, end=QUIET_END, default: str | None = "nightlight", night: dict | None = None, **evening):
+    """The site at 20:00, someone in the hall: Evening's look is up and has landed. `more` are chapters after Evening, `night`
+    fields of Nightlight, `evening` fields of Evening."""
+    load_seed(store, "starter")
+    ha.config["time_zone"] = "Etc/GMT+7"
+    e = make_engine(store, ha, tmp_path)
+    _configure(e, ha)
+    for sid in ("night_quiet", "evening_dim"):
+        _scene(e, ha, sid, sid)
+    ha.lutron_scenes = {f"scene.{s}": LIGHTS for s in ("evening", "evening_dim", "night_quiet", "day_sunny", "day_cloudy")}
+    _group(e)
+    quiet = [Variant(key="quiet", label="Quiet", scene_ids=["night_quiet"])]
+    _def(e, "nightlight", "Nightlight", **{"variants": quiet, "fade_minutes": 10, **(night or {})})
+    template = evening.pop("presence", None)
+    _tmpl(e, _ch("evening", clock("18:30"), "evening_dark", end=end, **{"fade_minutes": 5, **evening}), *more, default=default, presence=template)
+    _quiet_since(ha, "18:00")
+    _someone(ha)
+    await _tick(e, at("18:30"))
+    await ha.fire("switch.led_evening", "on")
+    e.exec.forget_lutron_fades()
+    await _tick(e, at("20:00"))
+    ha.calls.clear()
+    return e, ha
+
+
+@pytest.fixture
+async def site(store, fake_ha, tmp_path):
+    return await _site(store, fake_ha, tmp_path)
+
+
+@pytest.fixture
+async def site_without_default(store, fake_ha, tmp_path):
+    return await _site(store, fake_ha, tmp_path, default=None)
+
+
+@pytest.fixture
+async def site_with_two_evening_looks(store, fake_ha, tmp_path):
+    looks = [
+        Variant(key="on", label="On", when=VariantCondition(sky=["sunny"]), scene_ids=["evening_dark"]),
+        Variant(key="dim", label="Dim", scene_ids=["evening_dim"]),
+    ]
+    e, ha = await _site(store, fake_ha, tmp_path, variants=looks)
+    quick(e)
+    assert await _tick(e, at("20:01")) == [] and e.applied["variant_key"] == "on"
+    return e, ha
+
+
+async def test_quiet_for_the_minutes_fades_to_the_default_and_then_ends(site):
+    e, ha = site
+    _quiet_since(ha, "21:40")
+    assert await _tick(e, at("21:54")) == [] and "closing" not in e.applied
+    calls = await _tick(e, at("21:55"))
+    assert _faded(calls) == [("scene.night_quiet", 600)] and _pressed(calls) == []
+    assert (e.applied["date"], e.applied["chapter_id"], e.applied["variant_key"]) == (DAY, "evening", "on")
+    assert e.applied["closing"] == {"since": at("21:55").isoformat(), "until": at("22:05").isoformat()}
+    assert e.last_status.chapter["id"] == "evening" and e.last_status.closing == e.applied["closing"]
+    assert _said(e)[-1] == FADING
+    assert e.transition["label"] == "Nightlight" and e.transition["until"] == at("22:05").isoformat()
+    assert await _tick(e, at("22:04")) == []
+    await _tick(e, at("22:05"))
+    assert e.ended == {f"{DAY}|evening": at("22:05").isoformat()}
+    assert e.last_status.chapter["id"] == "default:nightlight" and "closing" not in e.applied
+    assert e.last_status.closing is None and e.last_status.chapter["start"] == at("22:05").isoformat()
+    assert STAYED_QUIET in _said(e) and AT_ITS_LATEST not in _said(e)
+    assert await _tick(e, at("22:06")) == [] and _said(e).count(STAYED_QUIET) == 1
+
+
+async def test_the_journal_says_when_it_fades_out_and_when_the_default_takes_over(site):
+    e, ha = site
+    _quiet_since(ha, "21:40")
+    await _tick(e, at("21:55"))
+    last = e.journal.events[-1]
+    assert last == {"t": at("21:55").isoformat(timespec="seconds"), "type": "fading_off", "quiet": 15, "fade": 10, "band": "fading"}
+    await _tick(e, at("22:04"))
+    assert e.journal.events[-1] == last  # still fading: nothing new
+    await _tick(e, at("22:05"))
+    assert (e.journal.events[-1]["type"], e.journal.events[-1]["id"], e.journal.events[-1]["band"]) == ("chapter", "default:nightlight", "lit")
+
+
+async def test_a_lull_before_no_sooner_than_does_nothing(site):
+    e, ha = site
+    _quiet_since(ha, "19:00")
+    lines = len(_lines(e))
+    for when in ("20:15", "20:45", "20:59"):
+        assert await _tick(e, at(when)) == [] and "closing" not in e.applied
+    assert len(_lines(e)) == lines and e.last_status.closing is None
+    assert _faded(await _tick(e, at("21:00"))) == [("scene.night_quiet", 600)]
+    assert e.applied["closing"]["until"] == at("21:10").isoformat() and _said(e)[-1] == FADING
+
+
+async def test_a_manual_hold_is_released_as_the_fade_out_begins(site):
+    e, ha = site
+    _freeze(e, at("21:30"))
+    e._begin_hold("The lights were changed by hand")
+    _quiet_since(ha, "21:40")
+    assert _faded(await _tick(e, at("21:54"))) == [] and e.hold.active
+    assert _faded(await _tick(e, at("21:55"))) == [("scene.night_quiet", 600)]
+    assert not e.hold.active and [x["why"] for x in _journal(e, "hold_released")] == ["quiet"]
+    assert _logged(e, "Manual hold") == ["Manual hold released: the building is quiet"] and _said(e)[-1] == FADING
+
+
+async def test_a_sensor_that_cannot_be_read_neither_holds_nor_ends(site):
+    e, ha = site
+    ha.set(HALL, "unavailable")
+    ha.set(LOUNGE, "unavailable")
+    lines, when = len(_lines(e)), at("20:01")
+    while when < at("23:30"):
+        assert await _tick(e, when) == [] and _chapter(e) == "evening", when
+        when += timedelta(minutes=1)
+    assert len(_lines(e)) == lines and e.ended == {} and "closing" not in e.applied
+    calls = await _tick(e, at("23:30"))
+    assert _faded(calls) == [("scene.night_quiet", 600)]  # as at any chapter change
+    assert e.ended == {f"{DAY}|evening": at("23:30").isoformat()} and _chapter(e) == "default:nightlight"
+    assert AT_ITS_LATEST in _said(e) and "closing" not in e.applied and _journal(e, "fading_off") == []
+
+
+@pytest.mark.parametrize("why", ["auto mode off", "Home Assistant away"])
+async def test_quiet_while_nothing_can_be_sent_begins_when_it_can(site, why):
+    e, ha = site
+    _quiet_since(ha, "21:40")
+    if why == "auto mode off":
+        e.set_auto_override("off")
+    else:
+        ha.connected.clear()
+        e._on_connection(False)
+    await _tick(e, at("21:50"))
+    lines = len(_lines(e))
+    for minute in range(10):
+        assert await _tick(e, at("21:55") + timedelta(minutes=minute)) == []
+    assert "closing" not in e.applied and e.last_status.closing is None and _chapter(e) == "evening"
+    assert len(_lines(e)) == lines and _journal(e, "fading_off") == []
+    if why == "auto mode off":
+        e.set_auto_override("on")
+    else:
+        ha.connected.set()
+        e._on_connection(True)
+    assert _faded(await _tick(e, at("22:10"))) == [("scene.night_quiet", 600)]
+    assert e.applied["closing"] == {"since": at("22:10").isoformat(), "until": at("22:20").isoformat()}
+
+
+async def test_a_fade_out_that_ends_while_home_assistant_is_away_ended_when_it_was_due(site):
+    """It ends at the fade's own end, past the latest time, whenever the tick comes; the default's look is sent once it can be."""
+    e, ha = site
+    _quiet_since(ha, "23:10")
+    await _tick(e, at("23:25"))
+    assert e.applied["closing"]["until"] == at("23:35").isoformat()
+    ha.connected.clear()
+    e._on_connection(False)
+    assert await _tick(e, at("23:34")) == [] and _chapter(e) == "evening" and e.last_status.closing is not None
+    assert await _tick(e, at("23:50")) == []
+    assert e.ended == {f"{DAY}|evening": at("23:35").isoformat()} and _chapter(e) == "default:nightlight"
+    assert STAYED_QUIET in _said(e) and AT_ITS_LATEST not in _said(e)
+    assert e.last_status.closing is None and e.journal.events[-1]["band"] == "lit"
+    ha.connected.set()
+    e._on_connection(True)
+    assert _faded(await _tick(e, at("23:51"))) == [("scene.night_quiet", 600)] and "closing" not in e.applied
+
+
+async def test_with_no_default_beneath_it_ends_when_quiet_and_sends_nothing(site_without_default):
+    e, ha = site_without_default
+    _quiet_since(ha, "21:40")
+    assert await _tick(e, at("21:54")) == [] and _chapter(e) == "evening"
+    assert await _tick(e, at("21:55")) == [] and _chapter(e) is None
+    assert e.ended == {f"{DAY}|evening": at("21:55").isoformat()} and "closing" not in e.applied
+    assert _said(e)[-1] == STAYED_QUIET
+    _someone(ha)
+    assert await _tick(e, at("21:56")) == [] and _chapter(e) is None  # it has ended
+
+
+async def test_with_slow_fades_off_it_ends_when_quiet(site):
+    e, ha = site
+    s = e.settings()
+    s.lutron_fade = False
+    e.save_settings(s)
+    _quiet_since(ha, "21:40")
+    calls = await _tick(e, at("21:55"))
+    assert _pressed(calls) == ["scene.night_quiet"] and _faded(calls) == []
+    assert e.ended == {f"{DAY}|evening": at("21:55").isoformat()} and _chapter(e) == "default:nightlight"
+    assert STAYED_QUIET in _said(e) and "closing" not in e.applied
+
+
+async def test_someone_seen_during_the_fade_out_brings_the_look_straight_back(site):
+    e, ha = site
+    _quiet_since(ha, "21:40")
+    await _tick(e, at("21:55"))
+    _someone(ha)
+    calls = await _tick(e, at("21:58"))
+    assert _pressed(calls) == ["scene.evening"] and _faded(calls) == []  # at once, not at the fade's pace
+    assert "closing" not in e.applied and e.last_status.closing is None and e.transition is None
+    assert (e.applied["chapter_id"], e.applied["variant_key"]) == ("evening", "on")
+    assert _said(e)[-1] == "Someone is here (Hall motion): back to 'Evening' · On"
+    assert _journal(e, "lights_on")[-1]["cause"] == "Hall motion" and _journal(e, "variant") == []
+    assert e.journal.events[-1]["band"] == "lit"
+    _quiet_since(ha, "22:10")  # the wait starts again
+    assert await _tick(e, at("22:24")) == [] and e.ended == {}
+    assert _faded(await _tick(e, at("22:25"))) == [("scene.night_quiet", 600)]
+
+
+async def test_a_keypad_change_during_the_fade_out_is_not_judged(site):
+    e, ha = site
+    _quiet_since(ha, "21:40")
+    await _tick(e, at("21:55"))
+    await ha.fire("switch.led_night_quiet", "on")  # it landed
+    assert "switch.led_night_quiet" in e.active_leds
+    for led, state in (("switch.led_night_quiet", "off"), ("switch.led_day_sunny", "on")):
+        await ha.fire(led, state)
+        assert not e.hold.active and e.hand_change is None and e._hand_pending is None
+    assert await _tick(e, at("21:57")) == [] and e.last_status.closing is not None  # left as set, and it fades on
+    await _tick(e, at("22:05"))
+    assert _chapter(e) == "default:nightlight"
+    await ha.fire("switch.led_day_cloudy", "on")  # once the chapter has ended a change is judged as any
+    assert e.hold.active
+
+
+async def test_the_sky_changing_during_the_fade_out_sends_no_look_of_the_chapter(site_with_two_evening_looks):
+    e, ha = site_with_two_evening_looks
+    _quiet_since(ha, "21:40")
+    assert _faded(await _tick(e, at("21:55"))) == [("scene.night_quiet", 600)]
+    e._on_connection(True)  # a reconnect forgets the slow fade, and with it what else holds the look back while one runs
+    ha.set("sensor.lux", "100")
+    for when in ("21:56", "22:00", "22:04"):
+        assert await _tick(e, at(when)) == [], when
+    assert e.last_status.variant["key"] == "dim" and e.applied["variant_key"] == "on"
+    _someone(ha)
+    assert _pressed(await _tick(e, at("22:04"))) == ["scene.evening_dim"]  # the look that comes back is the one for the sky as it is
+    assert _said(e)[-1] == "Someone is here (Hall motion): back to 'Evening' · Dim"
+
+
+async def test_the_looks_of_a_fade_out_are_for_the_sky_as_it_is(store, fake_ha, tmp_path):
+    """Close to the next chapter a new light level moves no look of the running one. The look a fade-out goes to is not on
+    yet, nor is the one that comes back: both are for the light there is."""
+    night = [
+        Variant(key="dim", label="Dim", when=VariantCondition(sky=["sunny"]), scene_ids=["day_sunny"]),
+        Variant(key="quiet", label="Quiet", scene_ids=["night_quiet"]),
+    ]
+    looks = [
+        Variant(key="on", label="On", when=VariantCondition(sky=["sunny"]), scene_ids=["evening_dark"]),
+        Variant(key="dim", label="Dim", scene_ids=["evening_dim"]),
+    ]
+    e, ha = await _site(store, fake_ha, tmp_path, _ch("late", clock("22:15")), night={"variants": night}, variants=looks)
+    quick(e)
+    _quiet_since(ha, "21:40")
+    await _tick(e, at("21:50"))
+    ha.set("sensor.lux", "100")
+    assert await _tick(e, at("21:54")) == [] and e.last_status.sky["held"] == "chapter_end"
+    assert _faded(await _tick(e, at("21:55"))) == [("scene.night_quiet", 600)]
+    assert e.applied["variant_key"] == "on"  # the look that was on
+    ha.set("sensor.lux", "2000")
+    assert await _tick(e, at("21:57")) == [] and e.last_status.sky["held"] == "transition"
+    _someone(ha)
+    assert _pressed(await _tick(e, at("21:58"))) == ["scene.evening"]
+
+
+async def test_a_start_by_light_asks_a_quiet_end_and_writes_nothing(site):
+    e, ha = site
+    row = copy.deepcopy(next(r for r in e.last_status.timeline if r.chapter_id == "evening"))
+    ch = next(c for c in e._chapters_for(date(2026, 9, 22), live=True) if c.id == "evening")
+
+    def asked(when: str) -> bool:
+        was, before = row.model_dump(), _everything(e)
+        comes = e._arm_end(date(2026, 9, 22), row, ch, date(2026, 9, 22), e.settings(), at(when), None, ask=True)
+        assert row.model_dump() == was and _differences(before, _everything(e)) == {}
+        return comes
+
+    assert asked("22:00") is False  # someone is there
+    _quiet_since(ha, "21:40")
+    assert asked("21:55") is False  # it would fade out first
+    assert asked("23:30") is True
+    await _tick(e, at("21:55"))
+    _someone(ha)
+    assert asked("21:58") is False  # it would come back
+    assert asked("22:05") is True
+
+
+async def test_a_dry_run_says_the_fade_out_and_ends_it_all_the_same(site):
+    e, ha = site
+    s = e.settings()
+    s.dry_run = True
+    e.save_settings(s)
+    _quiet_since(ha, "21:40")
+    assert await _tick(e, at("21:55")) == [] and _said(e)[-1] == FADING
+    assert e.applied["closing"]["until"] == at("22:05").isoformat() and e.last_status.closing is not None
+    assert await _tick(e, at("22:05")) == []
+    assert e.ended == {f"{DAY}|evening": at("22:05").isoformat()} and _chapter(e) == "default:nightlight"
+    assert STAYED_QUIET in _said(e) and "closing" not in e.applied
+
+
+async def test_the_chapters_music_is_still_its_own_during_the_fade_out(store, fake_ha, tmp_path):
+    """A look of the chapter picked by hand meanwhile does not start its music again."""
+    music = ChapterMusic(plays=[MusicAction(kind="play_playlist", entity_id="media_player.hall", media_content_id="spotify:playlist:A")])
+    e, ha = await _site(store, fake_ha, tmp_path, music=music)
+    on = e.applied["music"]
+    assert on["ran"] and on["key"] == f"{DAY}|evening"
+    _quiet_since(ha, "21:40")
+    await _tick(e, at("21:55"))
+    assert e.applied["music"] == on
+    assert await e.manual_apply("evening", "on")
+    await _tick(e, at("21:56"))
+    assert e.applied["music"] == on and _music_calls(ha.calls) == []
+
+
+async def test_the_look_it_fades_to_is_for_the_day_the_default_is_of(store, fake_ha, tmp_path):
+    """Yesterday's Evening, after midnight: the default that follows it is today's, so a condition switched for today counts."""
+    guests = VariantCondition(conditions=[RuleCondition(kind="named", condition_id="guests")])
+    night = [
+        Variant(key="lit", label="Lit", when=guests, scene_ids=["evening_dim"]),
+        Variant(key="quiet", label="Quiet", scene_ids=["night_quiet"]),
+    ]
+    e, ha = await _site(store, fake_ha, tmp_path, end=QUIET_END.model_copy(update={"latest": "04:00"}), night={"variants": night})
+    s = e.settings()
+    s.named_conditions = [NamedCondition(id="guests", name="Guests", by_hand=True)]
+    e.save_settings(s)
+    assert e.switch_condition("guests", date(2026, 9, 23), True)[0]
+    _quiet_since(ha, "00:20", day=23)
+    assert _faded(await _tick(e, at("00:35", day=23))) == [("scene.evening_dim", 600)]
+    assert (e.applied["date"], e.applied["chapter_id"]) == (DAY, "evening")
+    await _tick(e, at("00:45", day=23))
+    assert (_chapter(e), e.applied["date"], e.applied["variant_key"]) == ("default:nightlight", "2026-09-23", "lit")
+
+
+@pytest.mark.parametrize("todays", [None, "glow"])
+async def test_in_a_night_with_a_chapter_still_to_come_it_fades_to_that_nights_default(store, fake_ha, tmp_path, todays):
+    """Late (02:00, after midnight) is still to come, so the night is its own day's, whatever the new date's template picks."""
+    late = _ch("late", marked(kind="clock", time="02:00"))
+    e, ha = await _site(store, fake_ha, tmp_path, late, end=QUIET_END.model_copy(update={"latest": "04:00"}))
+    _def(e, "glow", "Glow", "day_cloudy", fade_minutes=20)
+    _tmpl(e, _ch("morning", clock("07:00")), default=todays, tid="other", name="Other")
+    _plan(e, "2026-09-23", template_id="other")
+    assert await _tick(e, at("00:05", day=23)) == [] and _chapter(e) == "evening"
+    _quiet_since(ha, "00:10", day=23)
+    assert _faded(await _tick(e, at("00:25", day=23))) == [("scene.night_quiet", 600)]
+    assert (e.applied["date"], e.applied["chapter_id"]) == (DAY, "evening") and _said(e)[-1] == FADING
+    await _tick(e, at("00:35", day=23))
+    assert e.ended == {f"{DAY}|evening": at("00:35", day=23).isoformat()}
+    assert (_chapter(e), e.applied["date"]) == ("default:nightlight", DAY)
+
+
+@pytest.mark.parametrize("gone", [{"quiet_minutes": None}, {"quiet_minutes": float("nan")}, {"entity_id": None}, {"entity_id": "group:gone"}])
+async def test_a_stored_end_with_something_missing_comes_at_its_latest_alone(store, fake_ha, tmp_path, gone):
+    e, ha = await _site(store, fake_ha, tmp_path, end=QUIET_END.model_copy(update=gone))
+    _quiet_since(ha, "20:30")
+    for when in ("21:00", "22:00", "23:29"):
+        assert await _tick(e, at(when)) == [] and _chapter(e) == "evening"
+    await _tick(e, at("23:30"))
+    assert _chapter(e) == "default:nightlight" and AT_ITS_LATEST in _said(e)
+
+
+async def test_a_stored_end_with_no_latest_time_comes_only_when_quiet(store, fake_ha, tmp_path):
+    e, ha = await _site(store, fake_ha, tmp_path, end=QUIET_END.model_copy(update={"latest": None}))
+    assert await _tick(e, at("23:45")) == [] and await _tick(e, at("06:00", day=23)) == [] and _chapter(e) == "evening"
+    _quiet_since(ha, "06:05", day=23)
+    assert _faded(await _tick(e, at("06:20", day=23))) == [("scene.night_quiet", 600)]
+    await _tick(e, at("06:30", day=23))
+    assert e.ended == {f"{DAY}|evening": at("06:30", day=23).isoformat()}
+
+
+async def test_a_stored_quiet_end_sends_nothing_into_a_building_that_runs_only_when_occupied_and_is_empty(store, fake_ha, tmp_path):
+    """No save makes one (`routes._check_quiet`). An empty building stays dark: the chapter just ends at its latest."""
+    fake_ha.set("switch.led_all_off", "on")  # dark
+    fake_ha.lutron_scenes = {}
+    presence = PresenceConfig(**_block(sensor=LOUNGE))
+    e, ha = await _site(store, fake_ha, tmp_path, presence=presence)
+    _scene(e, ha, "all_off", "all_off")
+    ha.set("switch.led_all_off", "on")
+    _quiet_since(ha, "20:30")
+    for when in ("21:00", "21:55", "23:29"):
+        assert await _tick(e, at(when)) == [] and "closing" not in e.applied
+    assert e.presence.state == "empty"
+    assert await _tick(e, at("23:30")) == [] and _chapter(e) == "default:nightlight" and e.applied["noted"]
+
+
+@pytest.mark.parametrize(
+    "end",
+    [
+        ChapterStart(kind="clock", time="22:00"),
+        ChapterStart(kind="sensor", entity_id=IN_USE, to_state="off", earliest="21:00", latest="23:30"),
+        ChapterStart(kind="motion", earliest="21:00", latest="23:30"),
+        ChapterStart(kind="asleep", earliest="21:00", latest="23:30"),
+        None,
+    ],
+)
+async def test_a_template_with_no_quiet_end_never_reads_a_sensor_for_one(store, fake_ha, tmp_path, monkeypatch, end):
+    asked: list = []
+    monkeypatch.setattr(engine_module, "quiet_step", lambda *args, **kwargs: asked.append(args))
+    e, ha = await _site(store, fake_ha, tmp_path, end=end)
+    _quiet_since(ha, "20:30")
+    for when in ("20:59", "21:30", "22:00", "23:30"):
+        await _tick(e, at(when))
+        assert e._quiet_act is None and "closing" not in e.applied and "closing" not in e.last_status.model_dump()
+    assert _chapter(e) == ("evening" if end is None else "default:nightlight")
+    assert asked == []

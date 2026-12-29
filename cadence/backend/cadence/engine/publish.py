@@ -23,7 +23,7 @@ never trimmed.
 
 The default beneath the day (`beneath` on the status, `beneath: true` on the chapter while it runs) and a row's end
 (`end`, `end_pending`) are posted only when there is one: a day with no default and no ends posts exactly what it did
-before chapters could end.
+before chapters could end. So is `closing`, until when the running chapter fades out to that default, while it does.
 """
 
 from __future__ import annotations
@@ -127,6 +127,7 @@ def _drop_music(attrs: dict) -> None:
 
 def _drop_ends(attrs: dict) -> None:
     attrs.pop("beneath", None)
+    attrs.pop("closing", None)
     for row in _rows(attrs):
         row.pop("end", None)  # as on versions before chapters could end
         row.pop("end_pending", None)
@@ -311,6 +312,8 @@ def build_entities(
         "carry_over": st.carry_over.model_dump() if st.carry_over else None,
         # The default beneath the day ({id, name, color}), only when the day's template picks one that can be read.
         **({"beneath": st.beneath} if st.beneath else {}),
+        # Until when the chapter fades out to it, only while it does.
+        **({"closing": {"until": st.closing["until"]}} if st.closing else {}),
         "sky": (st.sky or {}).get("state"),
         # Only the two facts that change rarely. The smoothed lux and the reading move every tick and stay out.
         "sky_mode": (st.sky or {}).get("mode"),

@@ -423,6 +423,26 @@ def test_the_rows_ends_and_the_default_go_last():
     assert len(json.dumps(attrs)) <= MAX_ATTR_BYTES  # and it is under the limit once they have gone
 
 
+def test_the_status_entity_names_a_fade_out_only_while_there_is_one():
+    """Only until when: the pages ask Cadence for the rest. It goes with the rows' ends when the status is too big."""
+    from cadence.models import ResolvedChapter
+
+    def attrs_of(st):
+        return build_entities(st, version="0", auto_mode="windows", auto_windows=[], auto_source="always")[STATUS_ENTITY][1]
+
+    st = _heavy_tomorrow_status(events=3).model_copy(update={"tomorrow": None})
+    assert "closing" not in attrs_of(st) and "closing" not in st.model_dump()
+    fading = {"since": "2026-09-22T21:55:00-07:00", "until": "2026-09-22T22:05:00-07:00"}
+    st.closing = fading
+    assert attrs_of(st)["closing"] == {"until": fading["until"]} and st.model_dump()["closing"] == fading
+    rows = [
+        ResolvedChapter(chapter_id=f"hall_{i}", name=f"Hall {i}", kind="clock", start=None, nominal="2026-09-22T07:00:00-07:00", end_pending=True)
+        for i in range(50)  # over the limit with their ends, under it without
+    ]
+    attrs = attrs_of(st.model_copy(update={"timeline": rows}))
+    assert "closing" not in attrs and not any("end_pending" in r for r in attrs["timeline"])
+
+
 def test_small_status_publishes_everything():
     from cadence.engine.publish import build_entities
 

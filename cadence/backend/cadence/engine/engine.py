@@ -85,6 +85,7 @@ from .lamp_runner import LampRunner, _night_of
 from .lamps import LampCaps, LampTarget, caps_for, diff, grab, read_level, resolve
 from .presence import timeout_minutes
 from .publish import COMMAND_EVENT, Publisher, build_days, build_entities
+from .quiet import quiet_for, quiet_step
 from .rules import (
     Events,
     Switch,
@@ -489,6 +490,11 @@ class Engine:
         self._hold_end: dict | None = None
         self._held_to_end: str | None = None
         self._beneath_took: tuple[str, date, datetime] | None = None
+        # What the running chapter's end "when the building is quiet" asks of this tick, beside ending it (`_arm_end`): "close"
+        # (begin the fade-out) or "reopen" (someone is here: bring the look back), and its sensor in words. The tick's apply
+        # chain takes it, when something can be sent. Nothing is remembered by the asking: the fade-out's own memory is the
+        # `closing` mark of the `applied` record (`apply`).
+        self._quiet_act: tuple[str, str] | None = None
         # The day whose night's own default the tick last took (a gap in a night with a row marked after midnight still to
         # come), and (today, when) the tick found that night over while it ran (`_night_gone`). In memory only.
         self._night_default: date | None = None
@@ -990,6 +996,8 @@ class Engine:
             return "empty"
         if self.presence and self.presence.state == "fading_off":
             return "fading"
+        if self.last_status and self.last_status.closing:
+            return "fading"  # the chapter is fading out to the default beneath
         return "hold" if self.hold.active else "lit"
 
     def _journal_detect(
@@ -1596,9 +1604,11 @@ class Engine:
 
     def _running_the_look(self) -> bool:
         """Whether Cadence is running the look, so that a keypad change is someone's doing: a look is on, auto mode is on,
-        the building is in use, and the lights are not on their way back to the away look."""
+        the building is in use, and the lights are not on their way back to the away look, nor to the default beneath."""
         if self.applied is None or not (self.last_status and self.last_status.auto_active):
             return False
+        if self.applied.get("closing"):
+            return False  # the chapter is fading out: a light changed now stays as set until it has ended, and then goes with the rest
         if self.presence and self.presence.state != "in_use":
             return False  # an empty or emptying building: keypad LEDs follow the lights going off, nobody pressed anything
         if self.away and self.away.state == "returning":
@@ -3763,7 +3773,17 @@ class Engine:
         return False
 
     def _arm_end(
-        self, src: date, r: ResolvedChapter, ch: Chapter, day: date, s: Settings, now: datetime, asleep: bool | None, *, ask: bool = False
+        self,
+        src: date,
+        r: ResolvedChapter,
+        ch: Chapter,
+        day: date,
+        s: Settings,
+        now: datetime,
+        asleep: bool | None,
+        night: Night | None = None,
+        *,
+        ask: bool = False,
     ) -> bool:
         """The running chapter's waiting end: from its `earliest` (from the chapter's start when it has none) it comes when
         its condition holds, or at its hard end (`end_latest`). `src` is the chapter's own day (yesterday's, for the
@@ -3771,44 +3791,66 @@ class Engine:
         chapter back. Asleep: the asleep sensor is on; sensor: it reads `to_state` (groups included); motion: the
         chapter's motion has gone quiet. A sensor that cannot be read ends nothing. Returns True when the end came.
 
+        Quiet: the building has been quiet for the end's minutes, and the lights have then faded to the default beneath
+        (`quiet_step` says what comes now; with no default, or slow fades off, there is nothing to fade to and it ends at once).
+        That the fade-out is to begin, or the look to come back, is only handed to the tick (`_quiet_act`), which sends when it
+        can: until it has, the answer is the same on the next tick. The end is at the fade's own end. `night` is what the
+        night's step found, for which default is beneath.
+
         `ask`: only answer whether the end would come now, by the same rules: nothing is remembered in `ended` or of the
-        motion seen, changed on the row, saved or logged (a start by light asks before it starts, so as not to start a chapter
-        that ends at once)."""
+        motion seen, changed on the row, handed on, saved or logged (a start by light asks before it starts, so as not to
+        start a chapter that ends at once)."""
         end = ch.end
         if end is None or r.start is None:
             return False
-        if end.earliest:
-            earliest = at(self._end_base(src, r), end.earliest, self.tz)
-            if earliest <= datetime.fromisoformat(r.nominal):
-                earliest += timedelta(days=1)  # as the schedule reads it: at or before the chapter, the next morning
+        earliest = self._end_earliest(r, src, now)
+        latest = datetime.fromisoformat(r.end_latest) if r.end_latest else None
+        late = latest is not None and now >= latest
+        if end.kind == "quiet":
+            seen, closing, beneath = self._seen(end.entity_id, s), self._closing(src, r.chapter_id), self._default_beneath(day, night)
+            fade = timedelta(minutes=beneath.fade_minutes if beneath is not None and s.lutron_fade else 0)
+            act = quiet_step(now, earliest=earliest, latest=latest, quiet=quiet_for(end), fade=fade, on=seen.on, since=seen.since, closing=closing)
+            if act in ("close", "reopen") and not ask:
+                self._quiet_act = (act, self._seen_by(end.entity_id, s))
+            if act != "end":
+                return False
+            came = closing[1] if closing is not None else latest if late else now
+            how = "ended at its latest time" if late and closing is None else "ended: the building stayed quiet"
+        else:
             if now < earliest:
                 return False
-        if end.kind == "asleep":
-            cond = bool(asleep)
-        elif end.kind == "motion":
-            cond = self._motion(s, ch, ask=ask)[0] is False
-        elif end.kind == "sensor":
-            st = self._sensor_state(end.entity_id, s)
-            cond = st is not None and st == end.to_state
-        else:
-            return False
-        latest = datetime.fromisoformat(r.end_latest) if r.end_latest else None
-        if cond:
-            came = now
-        elif latest is not None and now >= latest:
-            came = latest
-        else:
-            return False
+            if end.kind == "asleep":
+                cond = bool(asleep)
+            elif end.kind == "motion":
+                cond = self._motion(s, ch, ask=ask)[0] is False
+            elif end.kind == "sensor":
+                st = self._sensor_state(end.entity_id, s)
+                cond = st is not None and st == end.to_state
+            else:
+                return False
+            if not cond and not late:
+                return False
+            came = now if cond else latest
+            what = end.kind if end.kind != "sensor" else f"{self._sensor_label(end.entity_id, s)} → {end.to_state}"
+            how = f"ended by {what}" + ("" if cond else " (hard end reached)")
         if ask:
             return True
         came = max(came, datetime.fromisoformat(r.start))  # (a hard end passed before the chapter began: it ends as it begins)
         self.ended[self._ck(src, r.chapter_id)] = came.isoformat()
         r.end, r.end_pending = came.isoformat(), False
-        what = end.kind if end.kind != "sensor" else f"{self._sensor_label(end.entity_id, s)} → {end.to_state}"
-        self._log("info", "chapter", f"'{r.name}' ended by {what}" + ("" if cond else " (hard end reached)"))
+        self._log("info", "chapter", f"'{r.name}' {how}")
         self._prune_runtime(day)
         self._persist_runtime()
         return True
+
+    def _closing(self, src: date, chapter_id: str) -> tuple[datetime, datetime] | None:
+        """The fade-out under way of `src`'s chapter `chapter_id`, as (since, until): its look is the one `applied` says is on,
+        and the lights are fading to the default beneath. None when it is not fading out."""
+        have = self.applied or {}
+        if (have.get("date"), have.get("chapter_id")) == (src.isoformat(), chapter_id):
+            with contextlib.suppress(KeyError, TypeError, ValueError):  # (no mark, or one that cannot be read)
+                return datetime.fromisoformat(have["closing"]["since"]), datetime.fromisoformat(have["closing"]["until"])
+        return None
 
     def _chapter_ends(
         self,
@@ -3877,7 +3919,7 @@ class Engine:
             holder_ended = False
             if known and current is not None and current.end_pending:
                 ch = next((c for c in self._chapters_for(src, live=True) if c.id == current.chapter_id), None)
-                if ch is not None and self._arm_end(src, current, ch, day, s, now, asleep):
+                if ch is not None and self._arm_end(src, current, ch, day, s, now, asleep, night):
                     holder_ended = bool(self.active_hold and self.active_hold["chapter_id"] == current.chapter_id)
             if not holder_ended:
                 break
@@ -3978,14 +4020,13 @@ class Engine:
         ran at midnight is read from the row of the night at 00:00. When a row of tonight marked so will run after midnight
         (`night.keeps`), today's default runs on past midnight: no other is next at 00:00, and an end after midnight is
         followed by today's."""
-        out = Beneath(info={"id": dflt.ref, "name": dflt.name, "color": dflt.color} if dflt is not None else None)
         mid = midnight(day, self.tz)
         yday = add_days(day, -1)
         owns = night is not None and night.owns
         keeps = night is not None and night.keeps
-        if owns:  # the default beneath such a night is its own day's, not the new date's that takes over when it is over
-            nd = self._default_for(*self._day_pick(yday))
-            out.info = {"id": nd.ref, "name": nd.name, "color": nd.color} if nd is not None else None
+        # The default beneath such a night is its own day's, not the new date's that takes over when it is over.
+        beneath = self._default_beneath(day, night) if owns else dflt
+        out = Beneath(info={"id": beneath.ref, "name": beneath.name, "color": beneath.color} if beneath is not None else None)
         gone: datetime | None = None  # (the night's default ran and none of the night is to come any more: since when)
         if owns:
             self._night_went = None
@@ -3999,9 +4040,8 @@ class Engine:
                 if owns and was_carried:
                     # A row of last night ended after midnight, and another of it is still to come: the night's own day's
                     # default fills the gap, from the end (a night whose day picks none: nothing, as on a day with none).
-                    ydflt = self._default_for(*self._day_pick(yday))
-                    if ydflt is not None:
-                        take, dated = (ydflt, datetime.fromisoformat(ended.end), True), yday
+                    if beneath is not None:
+                        take, dated = (beneath, datetime.fromisoformat(ended.end), True), yday
                 elif dflt is not None:
                     take = (dflt, gone or datetime.fromisoformat(ended.end), False)
             else:
@@ -4055,10 +4095,7 @@ class Engine:
                     if ahead is not None and ahead["id"] != running.id:
                         out.next = {**ahead, "at": upto.isoformat(), "kind": "clock", "beneath": True}
         elif current is not None and (current.end is not None or current.end_pending):
-            after = {"id": dflt.id, "name": dflt.name} if dflt is not None else None
-            if owns:  # (a row of last night runs and another is still to come: the night's own day's default follows it)
-                ydflt = self._default_for(*self._day_pick(yday))
-                after = {"id": ydflt.id, "name": ydflt.name} if ydflt is not None else None
+            after = {"id": beneath.id, "name": beneath.name} if beneath is not None else None
             # An end that comes tomorrow, or a waiting one that cannot come before tomorrow: tomorrow's default follows it.
             ends = datetime.fromisoformat(current.end) if current.end is not None else self._end_earliest(current, src, now)
             if ends >= midnight(add_days(day, 1), self.tz) and not keeps:
@@ -4135,7 +4172,7 @@ class Engine:
 
     def _end_comes_first(self, current: ResolvedChapter, src: date, nxt: ResolvedChapter | None, now: datetime) -> bool:
         """Whether the running chapter's end can come before the next chapter starts. A fixed end: it is before the next
-        start. A waiting end: its earliest moment (`earliest`, as `_arm_end` reads it, else the chapter's start) is."""
+        start. A waiting end: its earliest moment (`_end_earliest`) is."""
         if nxt is None:
             return True
         next_at = datetime.fromisoformat(nxt.start or nxt.nominal)
@@ -4144,9 +4181,10 @@ class Engine:
         return self._end_earliest(current, src, now) < next_at
 
     def _end_earliest(self, current: ResolvedChapter, src: date, now: datetime) -> datetime:
-        """The first moment the running chapter's waiting end can come: its `earliest`, as `_arm_end` reads it (at or
-        before the chapter's start, the next morning), else the chapter's start."""
-        first = datetime.fromisoformat(current.start) if current.start else now
+        """The first moment the running chapter's waiting end can come: its `earliest`, as the schedule reads it (at or
+        before the chapter's start, the next morning), else the chapter's start (now, for a chapter that is asked about
+        before it starts)."""
+        first = min(datetime.fromisoformat(current.start), now) if current.start else now
         ch = next((c for c in self._chapters_for(src, live=True) if c.id == current.chapter_id), None)
         if ch is not None and ch.end is not None and ch.end.earliest:
             earliest = at(self._end_base(src, current), ch.end.earliest, self.tz)
@@ -4203,6 +4241,11 @@ class Engine:
         ref = self._picked(tmpl, plan)
         d = self._read_default(ref) if ref is not None else None
         return {"id": ref, "name": d.name, "color": d.color} if d is not None else None
+
+    def _default_beneath(self, day: date, night: Night | None) -> Chapter | None:
+        """The default that takes over if the running chapter ends now: the night's own day's while a row of that night is still
+        to come (`Night.owns`), else today's. None: nothing is beneath."""
+        return self._default_for(*self._day_pick(add_days(day, -1) if night is not None and night.owns else day))
 
     def _default_for(self, tmpl: Template | None, plan: DayPlan | None) -> Chapter | None:
         """The template's (or the day's own) default, read from the storyline's shared chapters and made a chapter: id
@@ -4653,6 +4696,7 @@ class Engine:
         now, mono = self.now(), self.monotonic()
         day = now.date()
         swap, self._swap = self._swap, None
+        self._quiet_act = None
         self._journal_failed_now = False
         await self._refresh_calendar(day)
         # A named condition switched by hand for today judges the day first, whatever the time (rule 15).
@@ -4821,7 +4865,7 @@ class Engine:
         # The sky is held back: during a deliberate fade, or near the chapter's end, the running chapter's look keeps
         # the light level it was chosen with. Only the level: motion, asleep and occupied still change the look at once.
         # A look that is not on yet is not held: a new chapter, a template change, someone walking into an empty
-        # building get the look for the sky as it is now.
+        # building get the look for the sky as it is now, and so do a fade-out and a look that comes back from one.
         held: str | None = None
         live_ctx = ctx
         applied = self.applied or {}
@@ -4835,6 +4879,7 @@ class Engine:
             and chapter_obj.reevaluate
             and not swap_applies
             and not pickup
+            and not self._quiet_act
             and "sky" in applied  # (a look applied before light levels were remembered: not held)
             and isinstance(applied["sky"], str)
             and self.sky.cfg.index(applied["sky"]) is not None  # (a level since taken out of Settings: not held)
@@ -4960,6 +5005,11 @@ class Engine:
         after_outage = self._after_outage(s, now, look, mono=mono, here=here, ended=ended, judging=judging)
         fade_back = after_outage or fade_back
 
+        in_use = presence is None or presence.state == "in_use"
+        # What the running chapter's quiet end asks for (`_arm_end`): the default beneath to fade out to, or the look back.
+        quiet_act, seen_by = self._quiet_act or (None, "")
+        fades_to = self._default_beneath(day, night) if quiet_act == "close" else None
+
         if can_apply and swap and swap_applies and swap_waits:
             # Nothing is sent and a manual hold stays: "empty", "fading_off" or "quiet".
             swap["outcome"] = swap_waits
@@ -5011,7 +5061,43 @@ class Engine:
                 src_day=src_day,
                 of_the_night=of_night,
             )
-        elif can_apply and not self.hold.active and (presence is None or presence.state == "in_use"):
+        elif can_apply and in_use and fades_to is not None:
+            # The building has been quiet for the end's minutes: the lights fade to the default beneath, over its own fade. The
+            # chapter is still the one on until that is over, and the record says so (`closing`).
+            if self.hold.active:
+                self.release_hold("released: the building is quiet", "quiet")
+            quiet = quiet_for(chapter_obj.end) / timedelta(minutes=1)
+            default_day = src_day if night is not None and night.owns else day  # (its look is judged for the day it is of)
+            was_on = vkey if chapter_changed else self.applied.get("variant_key")  # (the chapter's look, which the record keeps)
+            until = now + timedelta(minutes=fades_to.fade_minutes)
+            await self.apply(
+                fades_to,
+                self.choose_variant(fades_to, None, ctx, default_day, s),
+                current,
+                entering_chapter=True,
+                ctx=ctx,
+                music="keep",
+                prefix=f"'{current.name}' has been quiet for {quiet:g} min: fading to ",
+                src_day=default_day,
+                of_the_night=of_night,
+                closing={"chapter_id": current.chapter_id, "variant_key": was_on, "until": until.isoformat()},
+            )
+            self._event("fading_off", quiet=_minutes(quiet), fade=_minutes(fades_to.fade_minutes))
+        elif can_apply and in_use and quiet_act == "reopen":
+            await self.apply(
+                chapter_obj,
+                look,
+                current,
+                entering_chapter=True,
+                ctx=ctx,
+                music="keep",
+                quick=True,
+                prefix=f"Someone is here ({seen_by}): back to ",
+                src_day=src_day,
+                of_the_night=of_night,
+            )
+            self._event("lights_on", cause=seen_by)
+        elif can_apply and in_use and not self.hold.active:
             want = {"date": src_iso, "chapter_id": current.chapter_id, "variant_key": vkey}
             have = {k: (self.applied or {}).get(k) for k in want}
             waiting = bool((self.applied or {}).get("deferred")) and not chapter_changed  # a swap "from the next chapter"
@@ -5041,10 +5127,16 @@ class Engine:
                         src_day=src_day,
                         of_the_night=of_night,
                     )
-            elif have != want and not waiting and self._resend is None and not (judging and not chapter_changed):
+            elif (
+                have != want
+                and not waiting
+                and self._resend is None
+                and not (judging and not chapter_changed)
+                and self._closing(src_day, current.chapter_id) is None
+            ):
                 # (While a change on a chapter that puts its lights back is judged, no new look of the chapter is sent,
                 # as none would be under the hold a chapter that holds begins at once. While the look to send again after an
-                # outage waits, neither: the look that goes out then is the one wanted then.)
+                # outage waits, neither: the look that goes out then is the one wanted then. Nor while the chapter fades out.)
                 if chapter_changed or chapter_obj.reevaluate or self.applied is None:
                     await self.apply(
                         chapter_obj, variant, current, entering_chapter=chapter_changed, ctx=ctx, src_day=src_day, of_the_night=of_night
@@ -5057,7 +5149,7 @@ class Engine:
             look_on = (src_iso, current.chapter_id, vkey, chapter_obj.reevaluate) if current and chapter_obj else None
             self._watch_the_look_on(was_connected, look_on)
         # Cadence is running the look: a lamp that comes back is sent its level.
-        self.lamps.running = can_apply and not self.hold.active and not judging and (presence is None or presence.state == "in_use")
+        self.lamps.running = can_apply and not self.hold.active and not judging and in_use
         try:
             self.lamps.ensure_stepping()  # a fade resumed at start-up, before the event loop ran, steps from the first tick
             self.lamps.catch_up()
@@ -5083,6 +5175,8 @@ class Engine:
         )
         if beneath is not None:
             self._beneath_status(beneath)
+        if current is not None and self._closing(src_day, current.chapter_id) is not None:
+            self.last_status.closing = self.applied["closing"]
         self.last_status.occupied_reason = occupied_reason  # type: ignore[assignment]
         self.last_status.sky["held"] = held
         # The running chapter's own minimum stay, for the tracker's next reading (the tracker runs before the tick
@@ -5613,6 +5707,7 @@ class Engine:
         transition: bool = True,
         src_day: date | None = None,
         of_the_night: bool = False,
+        closing: dict | None = None,
     ) -> None:
         """Apply a chapter's variant, and start the chapter's music if it is due.
 
@@ -5624,7 +5719,11 @@ class Engine:
         sent again while its fade would still be under way (after an outage): over these seconds, so that it ends when it
         would have, with the lamps going on from where their fade has them. `src_day` is the day the chapter is
         of, whose template says what the lamps the look does not name get (`_look_lamps`); None: they are left.
-        `of_the_night`: the row is last night's, carried by the night's step (a night with a start marked after midnight)."""
+        `of_the_night`: the row is last night's, carried by the night's step (a night with a start marked after midnight).
+        `closing` ({chapter_id, variant_key, until}): this look is what follows a chapter that is fading out, whose row
+        `resolved` is. The record written is still that chapter's, with its look and its music, and says since and until when
+        it fades out: that mark is all there is to know of a fade-out, so a restart keeps it, and any other look that goes
+        out ends it."""
         scenes = self.scenes()
         chosen = [scenes[sid] for sid in (variant.scene_ids if variant else []) if sid in scenes]
         label = f"'{chapter.name}'" + (f" · {variant.label}" if variant else "")
@@ -5709,18 +5808,22 @@ class Engine:
                 "what": what,
                 "label": variant.label if what == "variant" and variant else chapter.name,
             }
-        music_on = self._start_music(chapter, applied_on, s, music)
+        # The chapter and look the record is of: the ones fading out, while this look is only what follows them.
+        of, look = (closing["chapter_id"], closing["variant_key"]) if closing else (chapter.id, variant.key if variant else None)
+        music_on = self._start_music(chapter, f"{applied_on}|{of}", s, music)
         if self.presence:
             self.presence.awaits_arrival = False  # the look is up: nothing waits for someone to be seen any more
         self.applied = {
             "date": applied_on,
-            "chapter_id": chapter.id,
-            "variant_key": variant.key if variant else None,
+            "chapter_id": of,
+            "variant_key": look,
             "at": self.now().isoformat(),
             "scenes": [c.id for c in chosen],
             "music": music_on,
             "sky": ctx.get("sky"),  # the light level the look was chosen with: what it is held at while the sky is quiet
         }
+        if closing:
+            self.applied["closing"] = {"since": self.applied["at"], "until": closing["until"]}
         if s.resend_after_minutes is not None and fade_seconds >= MIN_LUTRON_FADE_S:
             self.applied["fade_ends"] = fade_ends.isoformat()  # for sending it again after an outage (`_look_fade_left`)
         if self.ha.connected.is_set():
@@ -5778,18 +5881,17 @@ class Engine:
             self._look_lights = lights or None
             self._watch(lights)
 
-    def _start_music(self, chapter: Chapter, applied_on: str, s: Settings, mode: str) -> dict:
-        """Start the chapter's music if it is due (see `apply`), and return what is on for the applied record:
-        `key` is the chapter whose music has been settled ("<date>|<chapter id>"), `ran` whether that chapter's own
+    def _start_music(self, chapter: Chapter, key: str, s: Settings, mode: str) -> dict:
+        """Start the chapter's music if it is due (see `apply`), and return what is on for the applied record, which is
+        `key`'s ("<date>|<chapter id>"): `key` is the chapter whose music has been settled, `ran` whether that chapter's own
         music was started, `choice` the music choice it ran with, `sig` what plays (see `_music_signature`).
 
         The music choice is judged here, once: on the chapter's own date, with sensors as they are now."""
         on = self._music_on()
-        key = f"{applied_on}|{chapter.id}"
         if mode == "keep" or (mode != "run" and on.get("key") == key):
             return {**on, "key": key}
         try:
-            day_of = date.fromisoformat(applied_on)
+            day_of = date.fromisoformat(key.split("|")[0])
         except ValueError:
             day_of = self.now().date()
         choice = self._music_choice(chapter, day_of, s, live=True)

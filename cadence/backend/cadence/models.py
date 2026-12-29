@@ -1052,10 +1052,13 @@ class EngineStatus(BaseModel):
     # Today's rows marked after midnight (they start tomorrow, still of today's night), kept out of `timeline`. Dumped only
     # when there are any: a day that marks nothing has the status it always had.
     after_midnight: list[ResolvedChapter] = Field(default_factory=list)
+    # {since, until} (ISO) while the running chapter fades out to the default beneath, as the building is quiet. Dumped only then
+    closing: dict | None = None
 
     @model_serializer(mode="wrap")
-    def _without_an_empty_night(self, handler):
+    def _without_an_empty_night_or_no_fade_out(self, handler):
         out = handler(self)
-        if not out.get("after_midnight"):
-            out.pop("after_midnight", None)
+        for key in ("after_midnight", "closing"):
+            if not out.get(key):
+                out.pop(key, None)
         return out
