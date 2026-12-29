@@ -9,7 +9,7 @@ import { musicSummary } from "../components/MusicRow";
 import { PlaceEditor, type NextDay } from "../components/PlaceEditor";
 import { useSensorGroups } from "../components/SensorRef";
 import { WindowsEditor, defaultStart, movedStart } from "../components/StartEditor";
-import { lightFrom, orSooner, waitingEndText, type TrackContext } from "../components/Track";
+import { lightFrom, orSooner, runsFromYesterday, waitingEndText, type TrackContext } from "../components/Track";
 import { Btn, Chip, Confirm, Disclosure, doubleTapHandlers, DropMenu, Field, Fold, HourLabel, Icon, IconBtn, Loading, Page, Row, Section, Segmented, Toggle, Warnings, toast } from "../components/ui";
 import { useUnsavedGuard } from "../components/unsaved";
 import type { DropItem } from "../components/ui";
@@ -84,6 +84,9 @@ export function Planner({ live }: { live: ReturnType<typeof useLive> }) {
   const st = live.status;
   // On the away lights the running chapter belongs to the Away template, not to today's column.
   const onAwayLights = st?.template_kind === "away";
+  // What runs now, for today's column: yesterday's chapter, carried over, or one of today's (or its default).
+  const carriedId = st && !onAwayLights && runsFromYesterday(st) ? st.chapter?.id : null;
+  const currentId = onAwayLights || carriedId ? null : st?.chapter?.id;
   const [HOUR_H, setHourH] = useState<number>(() => {
     const v = parseFloat(localStorage.getItem(HOUR_H_KEY) ?? "");
     return Number.isFinite(v) ? Math.max(HOUR_H_MIN, Math.min(HOUR_H_MAX, v)) : HOUR_H_DEFAULT;
@@ -455,8 +458,9 @@ export function Planner({ live }: { live: ReturnType<typeof useLive> }) {
                 key={date}
                 view={d}
                 now={st?.now}
-                currentId={isToday && !onAwayLights ? st?.chapter?.id : null}
-                variantOf={(c) => (isToday && !onAwayLights && st?.chapter?.id === c.chapter_id ? st?.variant?.label : c.forced_variant ? c.forced_variant : null)}
+                currentId={isToday ? currentId : null}
+                carriedId={isToday ? carriedId : null}
+                variantOf={(c) => (isToday && c.chapter_id === currentId ? st?.variant?.label : c.forced_variant ? c.forced_variant : null)}
                 onChapter={(c) => {
                   setFocusChapter(c.chapter_id);
                   setOpen(date);

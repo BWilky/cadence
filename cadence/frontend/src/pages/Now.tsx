@@ -29,7 +29,7 @@ import { api, awayApi, capital, fmtTime, hhmmAt, href, isFirstStoryline, minutes
 import { withNoTemplate } from "../chapterUse";
 import { AWAY_ICON, awayText } from "../components/Away";
 import { presenceText } from "../components/Presence";
-import { Track, lightFrom, orSooner } from "../components/Track";
+import { Track, lightFrom, orSooner, runsFromYesterday, todaysRow } from "../components/Track";
 import { sensorLabel, useSensorGroups, useSkyLevels } from "../components/SensorRef";
 import { Act, Btn, Chip, Confirm, Icon, IconBtn, Loading, Page, Row, Section, toast } from "../components/ui";
 import type { AwayResult, EngineStatus, ResolvedChapter } from "../types";
@@ -39,11 +39,9 @@ const OCC_REASON: Record<string, string> = { forced: "forced on", forced_off: "f
 type Live = ReturnType<typeof useLive>;
 
 /** By when the running chapter's waiting end comes whatever its condition says (ISO), or null when there is no such time.
- * Today's chapter has it on its row. Yesterday's, carried on, can have the same id as one of today's: only its start tells the
- * two apart, and its latest time is the carry-over's. */
+ * Yesterday's chapter, carried on, has it as the carry-over's; today's on its row. */
 function endsBy(st: EngineStatus): string | null {
-  const row = st.timeline.find((x) => x.chapter_id === st.chapter?.id && x.start === st.chapter?.start);
-  return (row ? row.end_latest : st.carry_over?.until) ?? null;
+  return (runsFromYesterday(st) ? st.carry_over?.until : todaysRow(st)?.end_latest) ?? null;
 }
 
 /** What Now says while the running chapter fades out, as the building is quiet. Someone seen brings the look back until the
@@ -92,7 +90,7 @@ export function Now({ live }: { live: Live }) {
     return !!later?.light_from && later.by !== "light" && Date.parse(later.light_from) < when && Date.parse(st.now) < when;
   };
   // The running chapter's row, when it started by light: its start reads "· by light".
-  const byLight = !!st.chapter && st.timeline.some((x) => x.chapter_id === st.chapter?.id && x.start === st.chapter?.start && x.by === "light");
+  const byLight = todaysRow(st)?.by === "light";
   // The motion sensor by name: a sensor group's is not known until the groups have loaded (a dash until then).
   const motionName = sensorLabel(st.motion.entity, groups);
   // By when the running chapter's end comes at the latest, and whether that has passed (a fade-out under way still runs on).
@@ -135,7 +133,9 @@ export function Now({ live }: { live: Live }) {
   // Away periods are the whole site's: another storyline that is not set up for Away runs as usual through them and says nothing.
   const awayLine = isFirstStoryline || away?.configured ? awayText(away) : null;
 
-  const variantOf = (c: ResolvedChapter) => (st.chapter && c.chapter_id === st.chapter.id ? st.variant?.label : c.forced_variant ? c.forced_variant + " (forced)" : null);
+  const carriedId = runsFromYesterday(st) ? st.chapter?.id : null;
+  const currentId = carriedId ? null : st.chapter?.id;
+  const variantOf = (c: ResolvedChapter) => (c.chapter_id === currentId ? st.variant?.label : c.forced_variant ? c.forced_variant + " (forced)" : null);
 
   // With no template the storyline's default, if it has one, runs all day: the chip says "No template", the Today card the rest.
   const noTemplate = !st.template_name && st.template_kind !== "own";
@@ -262,7 +262,7 @@ export function Now({ live }: { live: Live }) {
           </Section>
 
           <Section icon={mdiCalendarToday} title="Today" count={st.date} actions={<span className="count">Click a chapter to jump to it</span>}>
-            <Track chapters={st.timeline} date={st.date} now={st.now} sunrise={st.sun.sunrise} sunset={st.sun.sunset} currentId={st.chapter?.id} variantOf={variantOf} onChapter={setPick} carryOver={st.carry_over} beneath={st.beneath} />
+            <Track chapters={st.timeline} date={st.date} now={st.now} sunrise={st.sun.sunrise} sunset={st.sun.sunset} currentId={currentId} carriedId={carriedId} variantOf={variantOf} onChapter={setPick} carryOver={st.carry_over} beneath={st.beneath} />
             {noTemplate && st.beneath ? <p className="help">{capital(withNoTemplate(st.beneath))}.</p> : null}
             {st.after_midnight?.length ? (
               // Today's own chapters that start after midnight are not on the track before midnight has come: one quiet line says so.

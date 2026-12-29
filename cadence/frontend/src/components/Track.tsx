@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useRef, useState } from "react";
 import { capital, fmtTime, hhmm, minutesOfDay, snapMinute, todayISO } from "../api";
-import type { Beneath, CalendarEvent, CarryOver, MusicAction, ResolvedChapter, TimeWindow } from "../types";
+import type { Beneath, CalendarEvent, CarryOver, EngineStatus, MusicAction, ResolvedChapter, TimeWindow } from "../types";
 import { chapterVars } from "./ui";
 
 export interface TrackContext {
@@ -8,6 +8,18 @@ export interface TrackContext {
   chapter: ResolvedChapter | null;
   x: number;
   y: number;
+}
+
+/** Today's row of the chapter running now; undefined when that is not one of today's. Its start is matched too: yesterday's
+ * chapter, carried past midnight, has the id of one of today's when both days run the same template. */
+export function todaysRow(st: EngineStatus): ResolvedChapter | undefined {
+  return st.timeline.find((x) => x.chapter_id === st.chapter?.id && x.start === st.chapter?.start);
+}
+
+/** Whether the chapter running now is yesterday's, carried past midnight: the block drawn as carried over is the one that runs,
+ * and none of today's is. */
+export function runsFromYesterday(st: EngineStatus): boolean {
+  return !!st.chapter && st.carry_over?.chapter_id === st.chapter.id && !todaysRow(st);
 }
 
 /** `iso` as minutes from the start of the day `date`: the next calendar day counts on from 1440, but never past `total`
@@ -181,7 +193,8 @@ export function Track(props: {
   autoWindows?: TimeWindow[];
   autoMode?: string;
   events?: CalendarEvent[];
-  currentId?: string | null;
+  currentId?: string | null; // the chapter of this day that runs now (or its default), outlined
+  carriedId?: string | null; // the chapter that runs now when it is yesterday's (`runsFromYesterday`): the carried block is outlined, and `currentId` is left out
   variantOf?: (c: ResolvedChapter) => string | null | undefined;
   onChapter?: (c: ResolvedChapter) => void;
   onContext?: (ctx: TrackContext) => void;
@@ -412,7 +425,7 @@ export function Track(props: {
         const from = co.since && co.since.slice(0, 10) === props.date ? minutesOfDay(co.since) : 0;
         if (end <= from) return null;
         return (
-          <div className={"block ghost " + (co.chapter_id === props.currentId ? "current" : "")} style={{ left: pct(from) + "%", width: pct(end - from) + "%", ...chapterVars(co.color) }} title={`${co.name} — carried over from the previous day`}>
+          <div className={"block ghost " + (co.chapter_id === props.carriedId ? "current" : "")} style={{ left: pct(from) + "%", width: pct(end - from) + "%", ...chapterVars(co.color) }} title={`${co.name} — carried over from the previous day`}>
             ← {co.name}
           </div>
         );

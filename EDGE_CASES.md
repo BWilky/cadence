@@ -1765,6 +1765,15 @@ default beneath is Nightlight, which fades over 10 minutes. The scenarios below 
   `::test_leaving_today_without_a_template_in_a_gap_of_last_night_says_what_runs_on`,
   `::test_no_template_from_the_next_chapter_says_that_the_lights_stay_until_then`.
 
+### The same template on two days, after midnight
+- **Scenario:** at 00:30 yesterday's Evening still runs, and today has the same template, so today's Evening has the same id.
+- **Catch:** the Now page's track and the Planner's today went by the id alone, and outlined the Evening of 18:00 to come as
+  the one running. With an evening that ends when the building is quiet that is every night two such days follow each other.
+  The latest time of the wrong Evening would have been read too, for what a fade-out says.
+- **Rule now:** one function tells whose the running chapter is, `runsFromYesterday` (`Track.tsx`): a row of today's is the
+  one running only when its start is too. The carried block is outlined, and none of today's.
+- **Guarded by:** looked at in a browser at 00:30, during the fade-out and after it, and at 20:00 (the front end has no tests).
+
 ### Today's default, asked for from many places
 - **Scenario:** one tick asks for today's default to carry last evening on, to end a chapter, to fade it out, and to run
   it.

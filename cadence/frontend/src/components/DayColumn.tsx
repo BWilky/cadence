@@ -67,7 +67,8 @@ export function nightStopsAt(prev: ResolvedChapter[] | undefined, prevDate: stri
 export function DayColumn(props: {
   view: DayView;
   now?: string | null;
-  currentId?: string | null;
+  currentId?: string | null; // the chapter of this day that runs now (or its default), or the one picked: outlined
+  carriedId?: string | null; // the chapter that runs now when it is yesterday's (`runsFromYesterday`): the carried block is outlined, and `currentId` is left out
   variantOf?: (c: ResolvedChapter) => string | null | undefined;
   onChapter?: (c: ResolvedChapter) => void;
   onContext?: (ctx: TrackContext) => void;
@@ -321,7 +322,7 @@ export function DayColumn(props: {
         const from = co.since && co.since.slice(0, 10) === d.date ? minutesOfDay(co.since) : 0; // began after 00:00
         if (end <= from) return null;
         return (
-          <div className={"block ghost " + (co.chapter_id === props.currentId ? "current" : "")} style={{ top: pct(from) + "%", height: `calc(${pct(end - from)}% - 3px)`, ...chapterVars(co.color) }} title={co.chapter_id ? `${co.name} — carried over from the previous day` : co.name}>
+          <div className={"block ghost " + (co.chapter_id === props.carriedId ? "current" : "")} style={{ top: pct(from) + "%", height: `calc(${pct(end - from)}% - 3px)`, ...chapterVars(co.color) }} title={co.chapter_id ? `${co.name} — carried over from the previous day` : co.name}>
             <div className="n">↑ {co.name}</div>
           </div>
         );

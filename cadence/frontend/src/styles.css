@@ -2325,6 +2325,10 @@ label.row.toggle-row {
   background: transparent;
   cursor: default;
 }
+.track .block.ghost.current {
+  opacity: 1;
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
 .track .block.held {
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c) 55%, transparent);
   background: color-mix(in srgb, var(--c) 8%, var(--bg));
@@ -2572,6 +2576,10 @@ label.row.toggle-row {
   background: transparent;
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c) 40%, transparent);
   cursor: default;
+}
+.daycol .block.ghost.current {
+  opacity: 1;
+  box-shadow: inset 0 0 0 2px var(--accent);
 }
 .daycol .block.held {
   background: color-mix(in srgb, var(--c) 7%, var(--bg));
