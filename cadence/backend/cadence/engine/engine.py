@@ -4860,9 +4860,9 @@ class Engine:
             if self.ha.connected.is_set():
                 pickup = await self._presence_step(pcfg, s, now)
         elif self.presence:
-            fading = self.presence.state == "fading_off"
-            half_faded = self.presence.snapshot if fading else {}
-            half_lamps = self.presence.lamp_snapshot if fading else {}
+            half_way = self.presence.state == "fading_off"
+            half_faded = self.presence.snapshot if half_way else {}
+            half_lamps = self.presence.lamp_snapshot if half_way else {}
             await self._presence_end("auto mode is off" if pcfg else "away mode is on" if self.away else "the day no longer runs only when occupied")
             if (half_faded or half_lamps) and swap and (carried or swap["when"] == "next_chapter"):
                 # "Nothing changes until the next chapter" must not leave the lights stopped part-way down, nor the lamps.
@@ -5113,8 +5113,10 @@ class Engine:
                 closing={"chapter_id": current.chapter_id, "variant_key": was_on, "until": (now + fade).isoformat()},
             )
             self._event("fading_off", quiet=_minutes(quiet), fade=_minutes(fade / timedelta(minutes=1)))
-        elif quiet_act == "reopen":
-            if self.hold.active:  # (someone was seen: the look of a chapter whose end is gone waits for the hold to end)
+        elif quiet_act == "reopen" and (seen_by or not self.hold.active):
+            # Someone seen ends a manual hold, as someone who walks in does. When nobody was, and it is the chapter's end that is
+            # gone, the look waits for the hold, also for one that began on this very tick.
+            if self.hold.active:
                 self.release_hold("released: the building is in use again", "in_use")
             why = f"Someone is here ({seen_by})" if seen_by else f"'{current.name}' no longer ends when the building is quiet"
             await self.apply(

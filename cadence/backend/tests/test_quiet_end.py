@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from cadence.engine import engine as engine_module
-from cadence.engine.engine import KIND_PLAN, KIND_TEMPLATE, Engine, Seen
+from cadence.engine.engine import KIND_PLAN, KIND_TEMPLATE, LIGHTS_FOUND_ON, Engine, Seen
 from cadence.engine.quiet import MAX_QUIET_MINUTES, quiet_for, quiet_step
 from cadence.engine.schedule import resolve_day
 from cadence.models import (
@@ -679,6 +679,20 @@ async def test_a_fade_out_whose_end_is_gone_brings_nothing_back_under_a_manual_h
     e._begin_hold("The lights were changed by hand")
     _new_end(e, None)
     assert _pressed(await _tick(e, at("21:57"))) == [] and e.hold.active
+    e.release_hold()
+    assert _pressed(await _tick(e, at("21:58"))) == ["scene.evening"] and "closing" not in e.applied
+
+
+async def test_a_fade_out_whose_end_is_gone_waits_for_a_hold_that_begins_on_the_same_tick(site):
+    """One save makes the day run only when occupied and takes the end away, in mid-fade: the lights found on with nobody seen
+    are held from that tick on, and nobody was seen, so the hold stays and the look waits for it."""
+    e, ha = site
+    _scene(e, ha, "all_off", "all_off")
+    _quiet_since(ha, "21:40")
+    await _tick(e, at("21:55"))
+    _tmpl(e, _ch("evening", clock("18:30"), "evening_dark", fade_minutes=5), default="nightlight", presence=PresenceConfig(**_block(sensor=LOUNGE)))
+    assert _pressed(await _tick(e, at("21:57"))) == [] and e.last_status.closing is not None
+    assert e.hold.active and e.hold.reason == LIGHTS_FOUND_ON and _journal(e, "hold_released") == []
     e.release_hold()
     assert _pressed(await _tick(e, at("21:58"))) == ["scene.evening"] and "closing" not in e.applied
 
