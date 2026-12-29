@@ -59,6 +59,10 @@ Most entries are one of a few mistakes. Check a new feature against each.
 14. **An answer kept where the question should have been.** The first build of "as last known" (0.29.0) kept what the rules had
     made of a day, and each round of review found one more case it lost: a switch taken back, a second calendar, two rules.
     What a calendar said is now kept, and the rules are judged on it afresh. Keep what was observed, not what was concluded.
+15. **A copy of the present, read later as if it were still so.** The first design of "someone has just been seen" (0.30.0) kept, with
+    the look that is on, whether somebody was there when it was chosen. People come and go without the look changing, so the copy was
+    wrong both ways: whoever walked in after dark got a slow fade, and a cloud made a full hall jump. It now asks what the last tick
+    saw. Before storing a fact beside another, ask what changes the one and leaves the other.
 
 ---
 
@@ -243,6 +247,21 @@ Most entries are one of a few mistakes. Check a new feature against each.
   `tests/test_calendar_last_known.py::test_a_page_from_before_this_release_keeps_the_mark`,
   `tests/test_old_documents.py::test_a_named_condition_from_before_the_words_loads_with_none`.
 
+### A page left open from before an end could wait for a quiet building, and before the storyline's default
+- **Scenario:** a Settings page loaded on 0.29.0 is still open after the update and saves, after somebody has picked a
+  default beneath every day. Or a Templates page or a Planner pane from before saves a template whose Evening ends when
+  the building is quiet.
+- **Catch:** the settings and the places are stored whole, so the save would have taken the default from every day, or the
+  end from the evening, whose lights would then have stayed on all night.
+- **Rule now:** a settings save without `default_chapter` keeps what that storyline has stored; null clears it, and an
+  empty choice is stored as null. A place sent with no `end` keeps the stored one, its quiet minutes with it (as before:
+  "A page left open from before the default and the ends"). A document from before loads, and is stored as it was:
+  `quiet_minutes` is a key only where it is set.
+- **Guarded by:** `tests/test_storyline_default.py::test_a_settings_save_without_the_key_keeps_the_stored_default`,
+  `::test_an_empty_choice_is_stored_as_none`, `::test_settings_from_before_have_none`,
+  `tests/test_quiet_end_api.py::test_a_page_that_sends_no_end_keeps_the_stored_quiet_end`,
+  `tests/test_old_documents.py::test_a_start_from_before_quiet_ends_loads_with_no_minutes`.
+
 ### Going back a version
 - **Scenario:** 0.19 cannot read templates saved by 0.20.
 - **Rule now:** none in code. The changelog says so, and an update is installed with a backup.
@@ -280,6 +299,13 @@ Most entries are one of a few mistakes. Check a new feature against each.
   words. `calendar_says` and `judged_on` are dropped when 0.28.0 next writes the runtime record, a decision's `last_known` when
   it next writes that day. Tried on an export of 0.28.0 with the tests' Home Assistant, a day open and fixed, with and without a
   save of the settings; not on a building.
+- **0.30.0 to 0.29.0:** a template with an end when the building is quiet **does not load** there, nor does a day whose own chapters
+  have one: `quiet` is no kind 0.29.0 knows. One such template is enough, also one that no day runs, because the templates of a storyline
+  are read together: from the start of the day's last chapter on every tick fails before it sends anything; while the day may still
+  change every tick fails after it has sent; the storyline's entities are not posted, and the Templates page and the Planner cannot load.
+  So give every such chapter another end, or none, before going back. The default beneath every day is ignored, and gone once 0.29.0
+  saves the settings. A chapter that was fading out reads as on, at the default's level, until the next chapter. Tried on an export of
+  0.29.0 with the tests' Home Assistant; not on a building.
 
 ## Saving from the app
 
@@ -929,6 +955,53 @@ Most entries are one of a few mistakes. Check a new feature against each.
 - **Guarded by:** `tests/test_lamps_switch.py::test_a_nameless_stored_group_is_named_by_its_key_and_can_be_saved_again`,
   `tests/test_lamps_left.py::test_a_stored_group_with_no_name_is_named_by_its_key_not_an_error`.
 
+## Who a sensor sees
+
+### A sensor that has nothing to say
+- **Scenario:** a motion sensor, or every sensor of a group, becomes unavailable; or Home Assistant goes away while the
+  last thing the sensor said was "on", or "off".
+- **Catch:** 0.29.0 went by what it had. Becoming unavailable is a change of the sensor, so with nothing remembered it
+  read as motion for the chapter's minutes; and while Home Assistant was away a chapter could start on a stale "on", or
+  end on a stale "off".
+- **Rule now:** one reader (`Engine._seen`) answers seen, not seen, or no opinion. Unavailable, unknown, an empty or
+  missing group, a group with no member that can be read, and any sensor while Home Assistant is not connected: no
+  opinion. Motion remembered from before still counts for the chapter's minutes. Beyond them a look by motion, a start on
+  motion and an end on motion wait for the connection, or for their latest time. What a sensor says while Home Assistant
+  is not connected is not remembered. A ruled change for every building.
+- **Guarded by:** `tests/test_quiet_end.py::test_an_entity_that_is_on_off_or_gone`,
+  `::test_a_group_with_nothing_to_read_has_no_opinion`, `::test_home_assistant_not_connected_has_no_opinion`,
+  `::test_a_motion_sensor_that_has_just_gone_unavailable_has_no_opinion`,
+  `::test_an_end_on_motion_waits_while_home_assistant_is_not_connected`,
+  `::test_what_a_sensor_says_while_home_assistant_is_not_connected_is_not_remembered`.
+
+### A group as the sensor that sees people
+- **Scenario:** a chapter's motion sensor, or the sensor of an end when the building is quiet, is a group: the hall
+  cleared at 21:00, the lounge at 21:40. Or the group is on only when all its sensors are.
+- **Catch:** a chapter's motion read the group's id as if it were an entity, which Home Assistant does not have, so there
+  was never any motion; its members did not wake the tick, and a visit that began and ended between two ticks was missed.
+  Quiet counted from any one member would come too soon.
+- **Rule now:** the group is read by its own rule (any, or all), and it has been quiet since the latest change of a member
+  that can be read. (For "all" that can be a member that has just come on, which errs towards staying longer.) Its members
+  are watched, and someone seen is remembered under the group, only when the group as a whole is on. People read the name
+  of the first member that is on.
+- **Guarded by:** `tests/test_quiet_end.py::test_quiet_is_counted_from_the_latest_change_of_any_member`,
+  `::test_a_group_of_mode_all_is_off_when_one_member_is`, `::test_a_chapter_whose_motion_sensor_is_a_group_sees_motion`,
+  `::test_with_nothing_remembered_a_groups_hold_counts_from_its_last_change`,
+  `::test_someone_seen_by_a_group_between_two_ticks_wakes_the_tick_and_is_remembered`,
+  `::test_one_member_of_a_group_of_mode_all_is_not_motion`, `::test_a_default_whose_motion_sensor_is_a_group_sees_motion`,
+  `::test_the_presence_cause_is_worded_as_before`.
+
+### Someone seen between two ticks
+- **Scenario:** somebody passes the sensor and has gone again before the next tick: under yesterday's evening, whose
+  sensor no chapter of today names; or the sensor is the building's presence sensor or the Away sensor as well.
+- **Catch:** a sighting was remembered only for the building's own sensor and today's chapters, and not at all when "run
+  only when occupied" or Away took the report first. The visit was lost, and the look by motion never came.
+- **Rule now:** `_on_state` goes through the motion sensors once, the building's, those of today's and yesterday's
+  chapters and of the defaults, before anything returns. A ruled change for every building.
+- **Guarded by:** `tests/test_quiet_end.py::test_someone_seen_between_two_ticks_under_yesterdays_chapter_is_remembered`,
+  `::test_a_motion_sensor_that_is_the_buildings_presence_sensor_too_is_remembered`,
+  `::test_a_motion_sensor_that_is_the_away_sensor_too_is_remembered`.
+
 ## Chapters that end
 
 ### A restart after a waiting end fired
@@ -1084,6 +1157,301 @@ Most entries are one of a few mistakes. Check a new feature against each.
   `::test_an_empty_default_switches_off_only_its_own_storylines_lamps`,
   `tests/test_default_chapter.py::test_each_storylines_status_entity_names_its_own_default`.
 
+### An evening that runs on into a day with no chapters
+- **Scenario:** an evening ends at 01:00, or when the building is quiet, and the next day has no template, one with only a
+  default, one whose chapters are all switched off, or chapters of its own with nothing in the list.
+- **Catch:** "a day that runs nothing carries nothing": the evening was cut off at 00:00 with people in it, and that day's
+  default came on. The rule stood in several places, the Planner's own copy among them, and the first change to it left the
+  Planner drawing nothing where the building ran the evening until 01:00.
+- **Rule now:** one rule, `schedule.runs_on_into`, for the tick, the night's step, the ends step and the Planner. A
+  chapter with an end of its own always runs on to it. One with none runs on only into a day with a chapter of its own to
+  take over, since nothing else would ever stop it; so into a day with no template, or only a default, it is not carried,
+  as before. (A template with no default whose chapters are all switched off still carries it, all day, as 0.29.0 did.)
+- **Guarded by:** `tests/test_carried_day.py::test_a_chapter_with_an_end_carries_into_a_day_with_no_template`,
+  `::test_a_chapter_with_an_end_carries_into_a_day_whose_template_has_only_a_default`,
+  `::test_a_chapter_with_an_end_carries_into_such_a_day_on_a_night_with_a_chapter_after_midnight`,
+  `::test_a_chapter_with_no_end_is_not_carried_into_either`,
+  `::test_a_chapter_with_no_end_is_carried_all_day_into_a_template_whose_chapters_are_all_switched_off`,
+  `::test_the_planner_draws_what_is_carried_into_a_day_with_no_chapters`,
+  `::test_the_planner_draws_what_is_carried_into_a_day_with_a_chapter_as_before`.
+
+### Whose occupancy settings count after midnight
+- **Scenario:** an evening with an end runs on from an occupied day into a vacant one that runs only when occupied, with
+  nobody on the sensor; or the other way round. Or a look of the evening asks whether the day is occupied.
+- **Catch:** at 00:00 the new day's settings took over in the middle of the evening: the lights of an occupied evening
+  faded off a quarter of an hour into the vacant day, and an evening that runs only when occupied stopped doing so. The
+  first fix asked whether yesterday's last chapter has an end, which is also true once that chapter has ended and its
+  default runs on: an occupied night's lights would then have stayed on until the vacant day's first chapter.
+- **Rule now:** "run only when occupied" and whether the day is occupied are the chapter's own day's for exactly as long
+  as the chapter running is yesterday's and has an end of its own. One with no end, and the default, which never has one,
+  take the new day's at 00:00, as in 0.29.0: nothing else would end them.
+- **Guarded by:**
+  `tests/test_carried_day.py::test_an_evening_from_a_day_that_runs_only_when_occupied_keeps_that_after_midnight`,
+  `::test_an_evening_from_an_occupied_day_is_not_emptied_by_a_vacant_day_at_midnight`,
+  `::test_the_occupied_answer_is_yesterdays_while_yesterdays_chapter_runs`,
+  `::test_what_has_no_end_takes_the_new_days_occupancy_settings_at_midnight`.
+
+### What the status says of an evening carried from yesterday
+- **Scenario:** at 00:30 the evening of an "Occupied" day still runs, until 04:00 at the latest, and today's template is
+  "Vacant", with its first chapter at 06:45.
+- **Catch:** the status named today's template beside yesterday's chapter, and said that the evening runs until 06:45.
+- **Rule now:** the carry-over is until the sooner of the day's first chapter and the chapter's own end, an end that waits
+  counting as its latest time, and it names the template it is from. The name is on the app's status alone: posted, it
+  would have been a new key every night on an entity whose readers do not know it.
+- **Guarded by:** `tests/test_carried_day.py::test_the_carry_over_names_yesterdays_template_and_the_latest_time`,
+  `::test_the_carry_over_runs_until_todays_first_chapter_when_the_latest_time_is_after_it`,
+  `::test_the_template_it_is_from_is_not_posted`, `::test_a_carry_over_with_no_template_dumps_as_before`.
+
+### A building in which no chapter with an end runs on past midnight
+- **Scenario:** a vacant day and the occupied day after it, whose chapters have no end, someone on the sensor all along.
+- **Catch:** the rules above, taken as widely as they were first written, changed what such a building sends and says at
+  00:00.
+- **Rule now:** it sends, posts, says and stores what 0.29.0 did, compared step by step with two days recorded from it.
+- **Guarded by:** `tests/test_carried_day.py::test_two_days_that_carry_a_chapter_with_no_end_post_and_send_as_before`.
+
+## An end when the building is quiet
+
+Evening ends when the hall and the lounge have been quiet for 15 minutes, no sooner than 21:00 and at the latest 23:30. The
+default beneath is Nightlight, which fades over 10 minutes. The scenarios below are of that evening unless they say otherwise.
+
+### People leave, and somebody comes back
+- **Scenario:** the last people leave at 21:40, the lights begin to fade to Nightlight at 21:55, and at 21:58 somebody
+  comes back in. Perhaps several times in one evening.
+- **Catch:** an end that simply came at 21:55 would be over at once, and a chapter that has ended does not come back:
+  whoever walks in at 21:58 would stand in a room going dark until tomorrow.
+- **Rule now:** the chapter fades out first, and ends when the fade is over (22:05). Until then somebody seen brings its
+  look back at once, not at a fade's pace, and the quiet minutes start again, as often as it happens. The day's journal
+  has a `fading_off` and a `lights_on` each time and one change of chapter, when it has really ended. The music is not
+  touched.
+- **Guarded by:** `tests/test_quiet_end.py::test_what_a_quiet_end_does`,
+  `::test_quiet_for_the_minutes_fades_to_the_default_and_then_ends`,
+  `::test_the_journal_says_when_it_fades_out_and_when_the_default_takes_over`,
+  `::test_someone_seen_during_the_fade_out_brings_the_look_straight_back`,
+  `::test_it_can_fade_out_and_come_back_any_number_of_times_with_one_chapter_in_the_journal`,
+  `::test_someone_seen_during_the_fade_out_leaves_the_music_as_it_is`, `::test_the_sensor_of_a_quiet_end_wakes_the_tick`,
+  `::test_a_quiet_end_is_laid_out_as_the_other_waiting_ends_are`.
+
+### A lull before "no sooner than"
+- **Scenario:** nobody passes the sensors from 19:00 on, during a long dinner.
+- **Catch:** with no such time a long dinner would go dark at 19:15. Counted only from 21:00 on, the lights would stay up
+  another quarter of an hour for nobody.
+- **Rule now:** nothing happens before 21:00. The quiet from before counts once that time has come, so the lights begin to
+  fade at 21:00.
+- **Guarded by:** `tests/test_quiet_end.py::test_a_lull_before_no_sooner_than_does_nothing`.
+
+### The sensor goes unavailable in the evening
+- **Scenario:** both sensors are unavailable from 20:00.
+- **Catch:** taken for quiet, the lights would go down on a full room; taken for somebody there, they would stay on all
+  night.
+- **Rule now:** a sensor that cannot be read neither holds the chapter nor counts as quiet. The latest time ends it.
+- **Guarded by:** `tests/test_quiet_end.py::test_a_sensor_that_cannot_be_read_neither_holds_nor_ends`.
+
+### The latest time comes, with people in or in the middle of the fade
+- **Scenario:** people are still in at 23:30; or the lights began to fade at 23:25 and somebody comes in at 23:32.
+- **Catch:** cut off at 23:30, a fade-out under way would jump from half-way to the default's look; and a look brought
+  back after it would keep the chapter running past its latest time.
+- **Rule now:** at the latest time the chapter ends whatever the sensor says, as every waiting end does, and the default
+  comes in over its own fade; there is no fade-out then, and motion does not bring the chapter back. A fade-out that is
+  already under way runs to its own end (23:35), and from the latest time on somebody seen does not stop it.
+- **Guarded by:** `tests/test_quiet_end.py::test_at_the_latest_it_ends_and_motion_no_longer_brings_it_back`,
+  `::test_at_the_latest_time_a_fade_out_under_way_runs_to_its_end`,
+  `::test_with_no_latest_someone_seen_brings_it_back_at_any_time`.
+
+### Nothing to fade to
+- **Scenario:** no default is beneath; or the default's fade is under a minute; or slow fades are switched off.
+- **Catch:** a fade-out of no length would begin on one tick and be over on the next, with somebody seen in between
+  bringing back a look that had never left.
+- **Rule now:** the chapter ends as soon as it has been quiet for its minutes, and has then ended: nobody brings it back.
+  With no default nothing is sent and the lights stay as they are, which the page warns of ("With no default beneath,
+  nothing changes when this chapter ends.").
+- **Guarded by:** `tests/test_quiet_end.py::test_with_nothing_to_fade_to_it_ends_when_quiet`,
+  `::test_with_no_default_beneath_it_ends_when_quiet_and_sends_nothing`, `::test_with_slow_fades_off_it_ends_when_quiet`.
+
+### Quiet while nothing can be sent
+- **Scenario:** auto mode is off, or Home Assistant is away, when the 15 minutes are up.
+- **Catch:** noted as fading out all the same, the chapter would have ended ten minutes later over lights that never
+  changed.
+- **Rule now:** that it is quiet is only asked, and nothing is remembered by the asking. The fade-out begins on the first
+  tick that can send, over its whole time.
+- **Guarded by:** `tests/test_quiet_end.py::test_quiet_while_nothing_can_be_sent_begins_when_it_can`.
+
+### An outage or a restart in the middle of the fade-out
+- **Scenario:** Home Assistant goes away, or Cadence restarts, at 21:58, and is back at 22:00, or only at 22:10. The look
+  is set to be sent again after an outage. Or somebody came in while Cadence was stopped.
+- **Catch:** the step that sends the look again after an outage sent Evening's into the quiet building, over what was left
+  of the fade-out, which it read as the look's own; and the lights then faded out once more.
+- **Rule now:** nothing is sent again during a fade-out. That it is under way is saved with the look that is on, so the
+  chapter ends when it was due, however late the first tick comes, and the default's look goes out then. Somebody found
+  there at the first tick, before that time, gets Evening back at once.
+- **Guarded by:** `tests/test_quiet_end.py::test_an_outage_during_the_fade_out_sends_nothing_and_it_ends_when_it_was_due`,
+  `::test_a_fade_out_that_ends_while_home_assistant_is_away_ended_when_it_was_due`,
+  `::test_a_restart_during_the_fade_out_ends_it_when_it_was_due`,
+  `::test_someone_seen_just_after_a_restart_still_brings_the_look_back`.
+
+### A manual hold, or a Resume, around the fade-out
+- **Scenario:** somebody dims the lights at 21:30, Evening holds, and the building empties. Or a keypad is pressed in the
+  very moment the fade-out is being sent. Or Resume is pressed just before the fade-out, or during it.
+- **Catch:** a hold until the next chapter would keep an empty building lit all night. And a hold of a few minutes that
+  ran out in mid-fade, or a Resume, put Evening's look back into the quiet building, which then began to fade out again.
+- **Rule now:** a hold is released as the fade-out begins ("Manual hold released: the building is quiet"). None begins
+  during it, but for the press in the moment of sending, and neither that hold's end nor a Resume sends anything until the
+  chapter has ended. Somebody seen releases such a hold, as somebody who walks into an empty building does.
+- **Guarded by:** `tests/test_quiet_end.py::test_a_manual_hold_is_released_as_the_fade_out_begins`,
+  `::test_someone_seen_during_the_fade_out_ends_a_manual_hold_too`,
+  `::test_a_timed_holds_end_or_a_resume_during_a_fade_out`.
+
+### Lights changed by hand in the middle of the fade-out
+- **Scenario:** a keypad is pressed, a lamp or a door light is switched, or a light the fade is stepping is dimmed at the
+  wall, on a chapter that holds or one that puts its lights back.
+- **Catch:** the keypad lights change by themselves as the look goes: judged as ever, the fade-out itself would read as
+  somebody's doing. And putting back would mean sending Evening's look into it.
+- **Rule now:** nothing is judged during a fade-out: no hold begins and nothing is put back. The light stays as it was set
+  until the chapter ends, and then goes with the rest, a door light that is otherwise left alone too, since the default
+  taking over ends the night. From then on changes are judged as ever.
+- **Guarded by:** `tests/test_quiet_end.py::test_a_keypad_change_during_the_fade_out_is_not_judged`,
+  `::test_a_lamp_changed_by_hand_during_the_fade_out_goes_off_when_the_chapter_ends`,
+  `::test_a_light_let_go_of_during_the_fade_is_taken_by_the_defaults_look_at_the_end`.
+
+### The light outside changes around the fade-out
+- **Scenario:** Evening has a look for a bright evening and one for a dim one, and it gets dark at 21:57. Or the next
+  chapter is close, so that the look on is held at the light level it was chosen with.
+- **Catch:** the dim look would have gone out in the middle of the fade-out. And the held level would have been used for
+  the look the lights fade to, and for the one that comes back, though neither is on yet.
+- **Rule now:** no look of the chapter goes out while it fades out. The look it fades to, and the one brought back, are
+  for the light there is. While a fade-out cannot begin (auto mode off) the level is held as ever.
+- **Guarded by:** `tests/test_quiet_end.py::test_the_sky_changing_during_the_fade_out_sends_no_look_of_the_chapter`,
+  `::test_the_looks_of_a_fade_out_are_for_the_sky_as_it_is`,
+  `::test_the_sky_is_held_as_ever_while_a_fade_out_cannot_begin`.
+
+### The end is taken off, or changed, in the middle of the fade-out
+- **Scenario:** at 21:57 somebody opens the template and gives Evening an end at 23:00, or none.
+- **Catch:** only a quiet end acted on a fade-out, so with that end gone it lasted for ever: the lights at Nightlight's
+  level, the status "fading out until 22:05" at midnight, nobody brought anything back, and no change by hand was judged,
+  until the next chapter.
+- **Rule now:** a fade-out belongs to a quiet end. When the chapter has none any more its look comes back at once
+  ("'Evening' no longer ends when the building is quiet: back to 'Evening' · On"). Nobody was seen, so it waits for a
+  manual hold, also for one that begins on that very tick.
+- **Guarded by:** `tests/test_quiet_end.py::test_a_fade_out_whose_end_is_gone_brings_the_look_back`,
+  `::test_a_fade_out_whose_end_is_gone_brings_nothing_back_under_a_manual_hold`,
+  `::test_a_fade_out_whose_end_is_gone_waits_for_a_hold_that_begins_on_the_same_tick`.
+
+### The template is changed in the middle of the fade-out
+- **Scenario:** today's template is changed at 21:58, at once or from the next chapter. Or after midnight, while
+  yesterday's Evening fades out, today's is changed by a person, or by a rule when a booking is read.
+- **Catch:** a change that waits for the next chapter wrote a new record of what is on, without the fade-out, though
+  nothing was sent: the lights went down, nobody brought them back, and the chapter ran on at Nightlight's level until its
+  latest time or the next chapter. After midnight a booking could do that with nobody at the app.
+- **Rule now:** a change at once sends the new template's look, and that ends the fade-out. A change that waits leaves it
+  as it is for as long as the chapter that fades out is still the one that counts as current: it ends when it was due, and
+  somebody seen brings back the look the new template has for it. A chapter that waits for the next one and is not fading
+  out neither fades out nor comes back: its look was never sent. (What this leaves is under "Known and accepted".)
+- **Guarded by:** `tests/test_quiet_end.py::test_a_template_change_during_the_fade_out_ends_it`,
+  `::test_a_template_change_from_the_next_chapter_made_during_a_fade_out`,
+  `::test_a_change_of_todays_template_leaves_yesterdays_fade_out_under_way`,
+  `::test_a_rule_that_replaces_todays_decision_leaves_yesterdays_fade_out_under_way`,
+  `::test_a_chapter_that_waits_for_the_next_one_neither_fades_out_nor_comes_back`.
+
+### The next chapter starts first
+- **Scenario:** Late starts at 22:00, half-way through the fade-out, or at 22:05, when it would have been over. Or people
+  stay in all night, and the morning's first chapter starts before the evening's latest time.
+- **Catch:** the evening remembered as ended though the next chapter came first, or two looks sent on one tick.
+- **Rule now:** a start beats an end: the new chapter takes over with its own fade, the fade-out is gone, and the evening
+  is not remembered as ended.
+- **Guarded by:** `tests/test_quiet_end.py::test_a_chapter_that_starts_during_the_fade_out_takes_over`,
+  `::test_todays_first_chapter_takes_over_from_an_evening_people_are_still_in`.
+
+### A look applied by hand in the middle of the fade-out
+- **Scenario:** somebody presses Evening on a card at 21:57, from another building; nobody is seen.
+- **Catch:** with the default's look on record as the one that is on, Evening's playlist would have been started again.
+- **Rule now:** the look applied ends the fade-out, and the record names Evening and its music throughout, so nothing
+  plays again. The building is still quiet, so the lights fade out again from the next tick, over the whole time.
+- **Guarded by:** `tests/test_quiet_end.py::test_a_look_applied_by_hand_ends_the_fade_out`,
+  `::test_the_chapters_music_is_still_its_own_during_the_fade_out`.
+
+### The evening fades out after midnight
+- **Scenario:** with 04:00 as its latest time Evening fades out at 00:35, or from 23:55 to 00:05. Nightlight has a look
+  for a condition that holds today and did not yesterday. Or Late, marked after midnight at 02:00, is still to come. Or
+  Late is let go, on that tick, by the end of the chapter that held it back.
+- **Catch:** kept under the date on the clock, the end would have been that of today's Evening, which would then not have
+  run at 18:30. A look chosen for the wrong day changes again when the fade is over.
+- **Rule now:** the fade-out and the end are kept under the chapter's own day. The default the lights go to is the one
+  that takes over if the chapter ended now: today's, or while a chapter of the night is still to come the night's own; and
+  its look is chosen for the day that default is of.
+- **Guarded by:** `tests/test_quiet_end.py::test_yesterdays_evening_fades_out_after_midnight_under_yesterdays_key`,
+  `::test_the_look_it_fades_to_is_for_the_day_the_default_is_of`,
+  `::test_in_a_night_with_a_chapter_still_to_come_it_fades_to_that_nights_default`,
+  `::test_the_nights_last_chapter_let_go_by_its_holders_end_fades_to_the_new_dates_default`.
+
+### A chapter that may start by light, in a building that is already quiet
+- **Scenario:** Late may start by light from 03:30 and ends when the building is quiet, which it has been since 02:00.
+- **Catch:** a chapter whose own end is already due does not start by light. Asked with the new date's default, of which
+  there was none, the end was due at once, and Late never started.
+- **Rule now:** an end that would fade out first is not due. The asking goes by the default the ends step would use, and
+  leaves nothing behind.
+- **Guarded by:** `tests/test_quiet_end.py::test_a_chapter_of_the_night_that_would_fade_out_starts_by_light`,
+  `::test_a_start_by_light_asks_a_quiet_end_and_writes_nothing`.
+
+### A dry run, and another storyline
+- **Scenario:** the evening of a site in a dry run; or a second storyline with a chapter under the same id, on a sensor of
+  its own.
+- **Catch:** kept by the chapter's id alone, the fade-out of one storyline's Evening would have been the other's as well.
+- **Rule now:** a dry run says the fade-out, ends the chapter when it is due, and sends nothing. Each storyline goes by
+  its own sensor and its own record, also after a restart.
+- **Guarded by:** `tests/test_quiet_end.py::test_a_dry_run_says_the_fade_out_and_ends_it_all_the_same`,
+  `::test_a_second_storyline_with_the_same_chapter_id_is_not_faded_out`.
+
+### A stored end that lacks something, or stands where it may not
+- **Scenario:** a document written by hand, or damaged, has such an end with no quiet minutes, an absurd number of them, a
+  sensor or a group that is gone, no latest time, or on a template that runs only when occupied; or a start of this kind.
+- **Catch:** an absurd number of minutes cannot be counted with, and would have failed every tick. The default's look
+  would have gone out into a building that is empty and dark.
+- **Rule now:** a stored document always loads. The minutes have one reader (`quiet_for`), which takes a day at most and
+  otherwise says that there are none; without them, or without a sensor, the end comes at its latest time alone, and
+  without a latest time only when it is quiet. A start of the kind comes at its latest. Nothing is sent into an empty
+  building that runs only when occupied. Unchanged, such a document can still be saved.
+- **Guarded by:** `tests/test_quiet_end.py::test_how_long_it_must_be_quiet_has_one_reader_and_one_limit`,
+  `::test_with_no_time_to_be_quiet_for_it_ends_only_at_the_latest`,
+  `::test_a_stored_end_with_something_missing_comes_at_its_latest_alone`,
+  `::test_a_stored_end_with_no_latest_time_comes_only_when_quiet`,
+  `::test_a_stored_start_of_the_quiet_kind_starts_at_its_latest`,
+  `::test_a_stored_quiet_end_sends_nothing_into_a_building_that_runs_only_when_occupied_and_is_empty`,
+  `tests/test_quiet_end_api.py::test_a_stored_quiet_end_with_no_latest_still_saves_unchanged`,
+  `::test_a_stored_quiet_end_with_more_than_a_day_of_quiet_minutes_still_saves_unchanged`,
+  `::test_a_stored_start_when_the_building_is_quiet_still_saves_unchanged`,
+  `::test_a_quiet_end_stored_with_run_only_when_occupied_still_saves_unchanged`.
+
+### What a save refuses of it
+- **Scenario:** somebody saves such an end without a sensor, without its minutes, with more than 1440 of them, or without
+  a latest time; gives a start this kind; or has such an end on a template, or a day with its own chapters, that runs only
+  when occupied.
+- **Catch:** without a latest time a sensor that has died keeps the building lit for ever. "Run only when occupied" fades
+  the lights off by itself: two that do would work against each other. And the two can come together from either side:
+  "run only when occupied" switched on over an end that is stored, or a day given chapters of its own, which is when the
+  day's setting begins to count.
+- **Rule now:** each is refused (400) with the chapter's name and the reason, on a template, among a day's own chapters,
+  among those it adds, and for a start a day moves (`routes._check_quiet`). Only what is new or changed is judged, and a
+  stored end when the save switches "run only when occupied" on over it.
+- **Guarded by:** `tests/test_quiet_end_api.py::test_a_start_when_the_building_is_quiet_is_refused`,
+  `::test_a_quiet_end_with_no_sensor_is_refused`, `::test_a_quiet_end_with_no_number_of_quiet_minutes_is_refused`,
+  `::test_a_quiet_end_with_more_than_a_day_of_quiet_minutes_is_refused`,
+  `::test_a_quiet_end_with_no_latest_time_is_refused`, `::test_a_quiet_end_where_it_runs_only_when_occupied_is_refused`,
+  `::test_switching_run_only_when_occupied_on_over_a_stored_quiet_end_is_refused`,
+  `::test_giving_a_day_its_own_chapters_switches_its_run_only_when_occupied_on`,
+  `::test_a_quiet_end_saves_and_reads_back_with_its_minutes`.
+
+### A fade-out on a status over the size limit
+- **Scenario:** a day with many chapters, while the evening fades out.
+- **Catch:** one more key pushes a status that fitted over the limit, and the recorder then keeps none of its attributes.
+- **Rule now:** `closing`, until when it fades out, is on the status entity only while it does, and is trimmed with the
+  rows' ends and the default.
+- **Guarded by:** `tests/test_publish.py::test_the_status_entity_names_a_fade_out_only_while_there_is_one`.
+
+### A template with no such end
+- **Scenario:** a chapter that ends at a time, by a sensor, when motion is quiet or when the building is asleep, or not at
+  all.
+- **Catch:** a building that uses none of this would have seen a change.
+- **Rule now:** nothing asks a sensor whether the building is quiet, and nothing of a fade-out is stored or said.
+- **Guarded by:** `tests/test_quiet_end.py::test_a_template_with_no_quiet_end_never_reads_a_sensor_for_one`.
 ## The default
 
 ### The default across midnight
@@ -1167,8 +1535,9 @@ Most entries are one of a few mistakes. Check a new feature against each.
 - **Scenario:** a template picks a default and has no enabled chapter, and yesterday ended in an evening chapter with
   no end.
 - **Catch:** yesterday's last chapter carried into the day would run for ever and the default never would.
-- **Rule now:** such a template runs its default from 00:00 all day, and yesterday's chapter is not carried into it, as
-  it is not into a day with no chapters.
+- **Rule now:** such a template runs its default from 00:00 all day, and a chapter of yesterday's with no end is not carried into it, as
+  it is not into a day with no chapters. (One with an end of its own is, until it ends: since 0.30.0, "An evening that runs on
+  into a day with no chapters".)
 - **Guarded by:** `tests/test_default_chapter.py::test_a_template_with_a_default_and_no_chapter_switched_on_carries_nothing_into_its_day`,
   `::test_a_default_with_no_chapters_runs_all_day`.
 
@@ -1209,7 +1578,7 @@ Most entries are one of a few mistakes. Check a new feature against each.
 - **Catch:** cards that name "next" read the next chapter's start (07:00) while the default takes over at the end
   (22:00), and nothing said which chapter was beneath.
 - **Rule now:** `next_chapter` names whichever comes first, the default at the end, or the next chapter; `beneath` is on
-  the status only when the day's template picks a default that can be read; each timeline row carries its end; the
+  the status only when the day has a default that can be read, its template's or the storyline's; each timeline row carries its end; the
   default is never a row of the timeline.
 - **Then:** after a waiting end the default was next with no time and no `pending` (`{at: None, pending: None}` on the
   entities), so a card could say neither when nor that it waits.
@@ -1299,7 +1668,8 @@ Most entries are one of a few mistakes. Check a new feature against each.
   default), and came back with the next default picked: lamps no look names would take that default's level though the
   page never showed the choice being made.
 - **Rule now:** setting the default to None sets the lamps choice back to "Leave them as they are", so a default picked
-  later starts from leaving lamps alone.
+  later starts from leaving lamps alone. Not while the storyline has a default beneath every day (0.30.0): that one is then
+  the template's, the page goes on showing the choice, and it stays.
 - **Guarded by:** the front end's type check and build only (the front end has no test runner); the server side of a
   null default is `tests/test_shared_chapters_api.py::test_null_removes_them`.
 
@@ -1327,6 +1697,65 @@ Most entries are one of a few mistakes. Check a new feature against each.
 - **Rule now:** the default's look carries no night, so its first look after the reconnect begins none: the door light
   stays as it was set and is sent nothing.
 - **Guarded by:** `tests/test_default_chapter.py::test_the_defaults_first_look_after_an_outage_leaves_a_lamp_marked_since_the_takeover`.
+
+### A default beneath every day, and who may choose otherwise
+- **Scenario:** the storyline has a default (Night). One template picks none, another picks its own (Glow), a day has
+  chapters of its own; the next day has no template at all.
+- **Catch:** the same default had to be picked on every template, and a day with no template had none: the building stood
+  at the evening's look all day. And a second place that says which default a day has would soon have said something else.
+- **Rule now:** what a template, or a day with its own chapters, picks is its default; where it picks none the storyline's
+  is. One function says so (`_picked`), so all that reads a default follows it: the run across midnight, a gap in the
+  night, a quiet end's fade-out, the Planner and a template's page. On a day with no template, or with none of its
+  chapters switched on, the storyline's runs all day, or from the end of an evening that is carried into it. Nothing can
+  choose to have none while the storyline has one, the Away template included.
+- **Guarded by:**
+  `tests/test_storyline_default.py::test_a_template_that_picks_none_runs_the_storylines_default_after_an_end`,
+  `::test_a_template_that_picks_its_own_keeps_its_own`,
+  `::test_the_storylines_default_takes_over_at_midnight_from_a_templates_own`,
+  `::test_a_day_with_chapters_of_its_own_takes_it_when_it_picks_none`,
+  `::test_a_day_with_no_template_runs_the_storylines_default_all_day`,
+  `::test_an_evening_with_an_end_carries_into_such_a_day_and_the_default_follows_it`,
+  `::test_a_quiet_evening_fades_out_to_the_storylines_default`,
+  `::test_it_fills_a_gap_of_the_night_as_a_templates_own_does`, `::test_the_planner_and_a_templates_page_draw_it`.
+
+### The storyline's default cannot be read, or is another storyline's chapter
+- **Scenario:** the chapter is gone from the store; or a document names a chapter of another storyline. Or a template's
+  own pick is gone while the storyline has a default.
+- **Catch:** an empty default would read as "every lamp off". And with the storyline's in its place, nobody would learn
+  that a template's own pick is gone.
+- **Rule now:** it is no default, and Activity says so once per start ("The storyline's default chapter cannot be read:
+  running without one"). A template whose own pick cannot be read runs without one, and does not fall back on the
+  storyline's: it has picked. A save refuses a chapter the storyline does not have (400 `unknown chapter: <id>`; one
+  already stored is let through), and the chapter that is the storyline's default cannot be deleted (409). Each storyline
+  has its own.
+- **Guarded by:** `tests/test_storyline_default.py::test_a_storyline_default_that_is_gone_is_no_default_and_is_said_once`,
+  `::test_a_template_that_picks_its_own_keeps_its_own`, `::test_a_default_that_is_no_chapter_of_the_storyline_is_refused`,
+  `::test_the_storylines_default_cannot_be_deleted`, `::test_each_storyline_has_its_own`.
+
+### The lamps a look does not name, on a template that picks no default
+- **Scenario:** a template gives the lamps its looks do not name the default's level, and picks no default of its own; the
+  storyline has one.
+- **Catch:** read with the template's own pick alone, the choice would have meant "leave them" without a word.
+- **Rule now:** its looks are laid over the storyline's default: every lamp off, the default's look, then the chapter's. A
+  template that leaves such lamps as they are sends the look's own alone.
+- **Guarded by:** `tests/test_storyline_default.py::test_the_lamps_a_look_does_not_name_go_by_the_storylines_default`.
+
+### Today is given no template
+- **Scenario:** in the Planner today is put back on the rules, and no rule and no default template takes it.
+- **Catch:** the answer and Activity said "nothing", while the storyline's default came on.
+- **Rule now:** they say "no template, with Night beneath". A storyline with no default, or one that is gone, runs nothing
+  and says so as before.
+- **Guarded by:** `tests/test_storyline_default.py::test_a_change_to_no_template_says_that_the_storylines_default_runs`.
+
+### Today's default, asked for from many places
+- **Scenario:** one tick asks for today's default to carry last evening on, to end a chapter, to fade it out, and to run
+  it.
+- **Catch:** it was worked out three times in one pass, and read twice. Each new reader added one more, and tests that
+  count what a tick reads made it tempting to hand the settings to some and not to others.
+- **Rule now:** the tick works out what picks today's default and that default once, and hands them on. What picks it is
+  stated in one function (`_pick_from`), for the tick and for every other day. A storyline with no default reads none.
+- **Guarded by:** `tests/test_quiet_end.py::test_the_tick_works_out_todays_default_once`,
+  `tests/test_storyline_default.py::test_with_none_set_nothing_is_read_or_sent_that_was_not_before`.
 
 ## The night after midnight
 
@@ -1580,7 +2009,8 @@ Most entries are one of a few mistakes. Check a new feature against each.
   day's first chapter.
 - **Rule now:** a day's carry-over is the row of the day before that covers 00:00 (`of_the_night`), until the first of its end,
   the night's next row after midnight and the day's first chapter of its own; a day with no chapter of its own carries only such
-  a row that has an end. A day and a day before that mark nothing read it as they always did (`day_views`'s own branch).
+  a row that has an end (since 0.30.0 by the tick's own rule, `runs_on_into`). A day and a day before that mark nothing are read
+  in `day_views`'s own branch, by the same rule.
 - **Guarded by:** `tests/test_after_midnight.py::test_the_planners_carry_over_follows_the_night`,
   `::test_the_planners_carry_over_is_cut_where_the_night_has_its_rows_end`, and for days that mark nothing
   `::test_the_planners_carry_over_for_days_that_mark_nothing_is_what_it_was` and
@@ -1603,6 +2033,131 @@ Most entries are one of a few mistakes. Check a new feature against each.
   `::test_a_row_its_nights_hold_kept_waiting_gives_way_to_the_days_first_chapter`,
   `::test_a_row_its_nights_hold_kept_waiting_ends_as_usual`,
   `::test_a_manual_hold_under_a_row_its_nights_hold_kept_waiting_lasts`.
+
+### The night's last chapter is let go and is over on the same tick
+- **Scenario:** Overnight (23:30) keeps Late (marked, 01:00 to 01:30) waiting while the lounge is on, and ends when the
+  door goes off, at 02:00. Late starts then, and its own end has passed. A guest had changed the door light under
+  Overnight.
+- **Catch:** a fault of 0.29.0: the ends step worked the night out again, and the rest of the tick went on with the night
+  as it was before the end. So a chapter of the night still seemed to come: the night did not end, and the door light
+  stayed on under the new date's default. (With an end when the building is quiet it also faded to the old day's default.)
+- **Rule now:** the ends step hands back the night it finished with, and the tick goes by that. The night ends on that
+  tick and the door light goes off with the rest. A ruled change; it needs a chapter after midnight, a chapter hold and an
+  end.
+- **Guarded by:** `tests/test_after_midnight.py::test_the_night_ends_on_the_tick_its_last_chapter_is_let_go_and_is_over`,
+  `tests/test_quiet_end.py::test_the_nights_last_chapter_let_go_by_its_holders_end_fades_to_the_new_dates_default`.
+
+### A chapter of the night that never comes, or is skipped, with one default beneath every day
+- **Scenario:** Late waits for the door to go off, which it does not. Or at 00:20 somebody skips it. Both days have the
+  storyline's default.
+- **Catch:** with the same default on both sides of the handover, the night might never have been handed over, or the
+  default been entered again on every tick.
+- **Rule now:** a chapter that only waits stays "still to come": the night's default runs on until the morning's first
+  chapter and nothing is sent. When it is skipped, the tick that finds the night over hands it to the new day, though the
+  default is the same ("A chapter of the night still to come is switched off while the default fills the gap"): its look
+  is sent once more, a manual hold is released and the lights left alone for the night are taken back. Once. With a
+  default beneath every day this is met more often, as both days then have the same one.
+- **Guarded by:**
+  `tests/test_storyline_default.py::test_a_night_whose_last_chapter_never_comes_runs_on_until_the_mornings_first`,
+  `::test_a_night_with_nothing_more_to_come_hands_over_to_the_new_day_though_the_default_is_the_same`.
+
+## A look because someone has just been seen
+
+Nightlight has two looks: Lit while it is dark and somebody is in the hall, else Quiet, and fades over 10 minutes.
+
+### Somebody walks into the dark hall
+- **Scenario:** at 22:00 somebody comes into the hall. The same after others were there in daylight and have left.
+- **Catch:** Lit came up over ten minutes: whoever walked through had gone before it was light.
+- **Rule now:** a change of look inside the running chapter goes at once, keypad scene and lamps, when somebody is seen
+  now, nobody was at the last tick, and with nobody seen the look would be another. On every chapter, and with no setting.
+- **Guarded by:** `tests/test_motion_look.py::test_a_look_that_changes_because_someone_is_seen_comes_on_at_once`,
+  `::test_its_lamps_go_in_one_burst`,
+  `::test_whoever_walks_in_in_the_dark_gets_it_at_once_though_others_left_in_the_light`.
+
+### The look changes for another reason while people are there
+- **Scenario:** it gets dark, or light, with somebody in the hall all along; a cloud passes over a full hall; motion
+  stops; Nightlight comes on with somebody there; somebody applies Quiet by hand from the hall.
+- **Catch:** the first design kept with the look whether somebody was there when it was chosen, and went by that. In each
+  of these the whole building jumped, or the look applied by hand was undone at once on the next tick.
+- **Rule now:** it asks what the last tick saw, and whether being seen is what changes the look. All of these take the
+  chapter's fade, and so does a chapter that comes on. A look that does not depend on motion never goes at once, whoever
+  comes, also on the tick on which the light changes. Nothing is stored for any of it.
+- **Guarded by:** `tests/test_motion_look.py::test_when_it_gets_dark_with_someone_already_there_the_lit_look_fades_in`,
+  `::test_when_it_gets_light_outside_the_lit_look_fades_off_with_someone_there`,
+  `::test_a_cloud_with_people_there_changes_the_look_at_the_chapters_pace`,
+  `::test_it_fades_off_at_the_chapters_pace_when_motion_stops`,
+  `::test_entering_a_chapter_with_someone_there_takes_the_chapters_fade`,
+  `::test_a_look_applied_by_hand_with_someone_there_goes_back_at_the_chapters_pace`,
+  `::test_looks_that_do_not_depend_on_motion_never_change_at_once`,
+  `::test_a_change_of_look_with_nobody_seen_is_as_before_and_stores_no_new_key`.
+
+### The last tick could not tell
+- **Scenario:** Cadence starts, or Home Assistant comes back, or the sensor answers again, with somebody in the hall.
+- **Catch:** "not known" taken for "nobody" would have sent the look at once at every restart: in the add-on the first
+  tick runs before Home Assistant answers.
+- **Rule now:** only a tick that found nobody counts. Somebody found by the first tick that can tell gets the look at the
+  chapter's pace, and once a tick has found nobody whoever comes next gets it at once. Across a restart somebody who was
+  there already changes nothing.
+- **Guarded by:**
+  `tests/test_motion_look.py::test_someone_found_by_the_first_tick_that_can_tell_is_faded_to_at_the_chapters_pace`,
+  `::test_after_a_restart_whoever_comes_once_a_tick_has_found_nobody_gets_it_at_once`,
+  `::test_a_sensor_that_answers_again_with_someone_there_changes_the_look_at_the_chapters_pace`,
+  `::test_after_a_restart_someone_who_is_there_already_changes_nothing`.
+
+### The tick on which they come breaks, or cannot send
+- **Scenario:** sending the look fails on the tick on which somebody walks in; or auto mode is off then, and is switched
+  on a minute later.
+- **Catch:** what the tick saw was remembered before it sent. After a tick that broke while sending they had no longer
+  just come, and the look took ten minutes. Read from the posted status, it would have gone with any change to that.
+- **Rule now:** it is a value of its own, remembered once the tick is through what it sends: the next tick still sends the
+  look at once. A tick that gets through without sending remembers it too, so somebody seen while nothing could be sent
+  gets the look at the chapter's pace (see "Known and accepted").
+- **Guarded by:**
+  `tests/test_motion_look.py::test_whoever_comes_on_a_tick_that_breaks_while_sending_gets_the_look_at_once_on_the_next`,
+  `::test_whoever_comes_while_nothing_can_be_sent_gets_the_look_at_the_chapters_pace_when_it_can`,
+  `::test_the_tick_does_not_read_who_was_there_from_the_status`.
+
+### "Run only when occupied" and an away period
+- **Scenario:** the building is in use, or a visit is on, and the light outside changes; a look is applied by hand in an
+  empty building; either mode begins, or ends, with somebody on the sensor.
+- **Catch:** there "motion" means the building in use, or somebody visiting. Compared from tick to tick, a mode that ended
+  with "empty" as its last word read as somebody just walking in, and the look jumped.
+- **Rule now:** in both modes nobody asks the chapter's own sensor, and what was seen is not known. Whoever walks in gets
+  the look at once by those modes' own way, as before, and every other change takes the chapter's fade, as before.
+- **Guarded by:** `tests/test_motion_look.py::test_in_a_building_that_runs_only_when_occupied_only_walking_in_is_at_once`,
+  `::test_during_a_visit_the_light_outside_changes_the_look_at_the_chapters_pace`,
+  `::test_a_look_only_counted_as_on_changes_at_the_chapters_pace_after_a_resume`,
+  `::test_a_look_applied_by_hand_in_an_empty_building_goes_back_at_the_chapters_pace`,
+  `::test_run_only_when_occupied_starting_with_someone_there_is_as_before`,
+  `::test_run_only_when_occupied_stopping_with_someone_there_changes_the_look_at_the_chapters_pace`,
+  `::test_an_away_period_starting_with_someone_there_is_as_before`,
+  `::test_an_away_period_ending_with_someone_there_changes_the_look_at_the_chapters_pace`.
+
+## Dark or light outside, as an entity
+
+### What it says, and how often
+- **Scenario:** a site's own automation waits for `sensor.cadence_sky` to say `dark`. The light sensor reports every few
+  seconds, drops out for a minute, or for an hour, or there is none.
+- **Catch:** a post with every reading would be a row in Home Assistant's recorder every few seconds. And an answer worked
+  out apart from the looks could say light while Nightlight's dark look is on.
+- **Rule now:** dark or light is what a look's condition reads. It is posted when that answer, the level, or whether the
+  light sensor is followed or the sun, changes, with the light and the sun as they were then and since when. A short
+  dropout that is waited out is still the sensor's.
+- **Guarded by:** `tests/test_sky_entity.py::test_the_entity_says_dark_for_the_first_level_and_light_for_any_other`,
+  `::test_it_says_what_the_looks_go_by`, `::test_it_is_built_again_only_when_its_answer_changes`,
+  `::test_it_says_sun_while_the_sensor_is_not_followed`, `::test_with_no_light_sensor_it_is_the_suns_answer`.
+
+### It comes and goes with the others
+- **Scenario:** Home Assistant restarts; a storyline is added, renamed or removed; Cadence stops; the entity cannot be
+  built.
+- **Catch:** built outside the guard the others have, one that failed stopped the whole tick.
+- **Rule now:** it is posted again as it was after a reconnect, is `unavailable` after a stop, and goes with its
+  storyline. Each storyline has its own, on the one light sensor. One that cannot be built stops neither the tick nor the
+  other entities, and is there as soon as it can be.
+- **Guarded by:** `tests/test_sky_entity.py::test_a_reconnect_posts_it_again_as_it_was`,
+  `::test_another_storyline_has_its_own_under_its_own_id`,
+  `::test_it_is_unavailable_after_a_stop_and_removed_with_its_storyline`,
+  `::test_one_that_cannot_be_built_stops_neither_the_tick_nor_the_other_entities`.
 
 ## A start by light
 
@@ -2114,7 +2669,7 @@ Most entries are one of a few mistakes. Check a new feature against each.
   09:00 look stayed on all evening and night, until 00:05 the next day.
 - **Rule now:** the new template comes in from its next chapter today when it has one still to start (judged on it as it
   resolves for today at that moment: a chapter waiting for its condition that has not started counts, and so does one marked
-  after midnight, but only when tomorrow lets it run, as the tick judges it (`_lets_run`): tomorrow's first own chapter
+  after midnight, but only when tomorrow lets it run, as the tick judges it (`lets_run`): tomorrow's first own chapter
   starts after it (a tie goes to tomorrow), or, when tomorrow has no chapter of its own switched on, it has an end); when it
   has none, at once, through the same "now" form of a template changed by hand: the hold is released
   and the look applied with the chapter's own fade, as that form always does. The same for a removal to the default. The
@@ -2327,8 +2882,8 @@ Most entries are one of a few mistakes. Check a new feature against each.
   with auto mode off or Home Assistant away nothing is sent until Cadence can act again. **Known:** when what counts as on is
   the default beneath, only noted in an empty building, and both templates have the same default, nothing is sent until the
   next chapter, also when somebody comes in meanwhile (on a new day that runs only when occupied, whoever comes in gets the
-  look). As in 0.28.0. Another default in the new template is another chapter, and its look is sent. Left for the rework of the
-  default.
+  look). As in 0.28.0. Another default in the new template is another chapter, and its look is sent. As it was in
+  0.30.0 too.
 - **Guarded by:** `tests/test_first_decision.py::test_a_booking_read_in_an_empty_building_lights_the_new_day`,
   `::test_the_same_by_a_sensor_rule`, `::test_a_building_used_earlier_in_the_chapter_and_empty_again_is_lit`,
   `::test_a_building_that_is_fading_off_gets_its_look_back`, `::test_the_same_id_with_another_chapter_sends_the_new_look`,
@@ -3712,7 +4267,7 @@ in this repository. That is a debt. Go through these again when the router, the 
   `tests/test_day_is_fixed.py::test_nothing_is_said_of_a_decision_that_read_a_sensor`.
 - A template's default that runs for days with no chapter above it is dated by the day it began on. That day is no longer read
   once it is before yesterday, so its look by a calendar event or a calendar pick is lost on the third day, with every
-  calendar answering (tried by hand). An event's was lost so in 0.28.0. Left for the rework of the default.
+  calendar answering (tried by hand). An event's was lost so in 0.28.0. As it was in 0.30.0 too.
 - With "decide by" at 00:00 no rule takes a day by itself, by a calendar, a date or a sensor. A switch in the app still does
   what it does after any "decide by" (`_judge_switch`), made for today or days ahead: when it changes which rule wins, the day
   goes to the rule that then wins, as the day begins or on the next tick. "Group in" switched on with nothing booked gives the
@@ -3759,3 +4314,67 @@ in this repository. That is a debt. Go through these again when the router, the 
 - On a chapter set to carry on, a light changed by hand before an outage is taken back when the look is sent again.
 - While a template change waits for the next chapter, nothing is sent after an outage.
 - The site's name saved through `PUT /api/settings` by hand could give two storylines one name: the app never sends one there.
+- The older end "when motion is quiet" stays beside the end when the building is quiet, and the two overlap. It ends the
+  chapter at once, on the chapter's own motion sensor and its minutes, with nothing for somebody seen to bring back. A
+  candidate for a later release to remove.
+- In a building that is still quiet a look applied by hand is faded out again from the next tick. Guarded by
+  `tests/test_quiet_end.py::test_a_look_applied_by_hand_ends_the_fade_out`.
+- A fade-out that begins before midnight goes to the old day's default, though it ends after it: the new day's then comes
+  in at the end, over its own fade.
+- While a chapter fades out the status goes on naming the default as next, waiting, and a carry-over whose latest time
+  passes during the fade says an "until" that is already past for the minutes the fade has left (`closing` has the right
+  time).
+- A template changed "from the next chapter" in the middle of a fade-out, to one whose chapter has the same id and no
+  quiet end: that chapter's look comes up on the next tick, not at the next chapter, as when an end is taken off. Guarded
+  by `tests/test_quiet_end.py::test_a_template_change_in_mid_fade_to_the_same_chapter_with_no_quiet_end_comes_up_at_once`.
+- The same change to a template whose chapter at that hour has another id: the lights go on to the default's look and stay
+  there until the next chapter, also when somebody is seen. Guarded by
+  `tests/test_quiet_end.py::test_a_template_change_in_mid_fade_to_another_chapter_leaves_the_lights_at_the_defaults_look`.
+- A look that comes back before the keypad light of its scene has gone out goes on expecting that light to go out, until
+  it next does, however much later. So the first time somebody switches such a look off is taken for that and not judged,
+  and so is the default's keypad light coming on; the next change is judged. Older than the fade-out: any look that leaves
+  and comes back so quickly. Guarded by `tests/test_quiet_end.py::test_a_look_that_comes_back_within_its_grace_time`, and
+  `::test_a_look_whose_keypad_light_went_out_before_it_comes_back_is_judged_as_ever` for the rest.
+- After a restart of Cadence in the middle of a fade-out, a look that comes back does not stop the fade that still runs in
+  Home Assistant, since Cadence no longer knows of it. As for any look after a restart; that fade lets go of each light
+  the keypad scene moves. Read, not tried.
+- A change that waits to be put back when the fade-out begins is not put back ("not put back, the look changed"). No test.
+- A manual hold that begins on the very tick on which the end of a chapter that is fading out is found gone can be
+  announced until a time already past. The words only. No test.
+- An end when the building is quiet among the chapters a day adds to its template (`extra_chapters`, which no page makes
+  any more) is not checked against that template's "run only when occupied". An empty building is sent nothing all the
+  same.
+- On a night with a chapter after midnight, between two days with different occupancy settings, those settings change over
+  and back: the default in the gap has no end, so it takes the new day's at 00:00, as in 0.29.0, and the chapter after
+  midnight, when it has an end, its own day's again. So with nobody there the gap of an occupied night fades off a quarter
+  of an hour into a vacant day, and the chapter after midnight still comes on. The reason beside "occupied" on the status
+  changes in the same way. Guarded by
+  `tests/test_carried_day.py::test_the_gap_before_a_chapter_after_midnight_goes_by_the_new_days_occupancy_settings` and
+  `::test_the_occupied_reason_is_the_nights_own_while_its_chapter_after_midnight_runs`.
+- An away period that ends at midnight asks only whether today runs only when occupied, and leaves an empty building to
+  that mode when it does. When an evening of yesterday's that has an end of its own, and whose day does not run only when
+  occupied, is then carried on, that mode is not in force yet: the evening's look comes up over its own fade and stays
+  until it ends. Read, not tried.
+- An end that waits and has no latest time, carried into a day with no chapters, stops at the next midnight all the same:
+  only yesterday's chapter is ever carried. Read, not tried.
+- While the storyline has a default beneath every day, no template can choose to have none, nor can a day, nor the Away
+  template: its gaps, the time before its first chapter included, run that default. And whatever a chapter brings with it
+  holds then, where nothing was current before: its choice for a change by hand, a manual hold, the look sent again after
+  an outage.
+- A day with no template counts as vacant while the storyline's default runs, which that default's looks can read, and
+  `tomorrow` on the status stays null for such a day: the cards read null as "no template". Guarded by
+  `tests/test_storyline_default.py::test_a_day_with_no_template_runs_the_storylines_default_all_day` for the default.
+- Somebody who comes on a tick that can send no look (a manual hold, auto mode off, a change to put back being judged, a
+  look waiting to be sent after an outage, a fade-out past its latest time, Home Assistant away) has not just come on the
+  next one: the look by motion then takes the chapter's fade. The first look after a start, a lost connection or a sensor
+  that was unavailable fades too, when somebody is there already. Guarded, for auto mode off, by
+  `tests/test_motion_look.py::test_whoever_comes_while_nothing_can_be_sent_gets_the_look_at_the_chapters_pace_when_it_can`.
+- While the night's own default fills a gap, that default is taken away and today's cannot be read: nothing is current.
+  When today's can be read again it takes over with a start of 00:00 on the status, not of the moment the night was found
+  over; or, where the night had been found over once before, of that earlier moment (`_night_went` is let go of only where
+  the ends step runs). The status only. Found by reading; no test.
+- After midnight, a template change that waits for the next chapter while yesterday's chapter runs leaves no Cadence
+  Scenes in the record of what is on, though its look is: after a restart that look's keypads are not watched until the
+  next look. Older than 0.30.0.
+- A sky entity that fails to build on every tick writes a traceback in the add-on's log on every tick, as a status entity
+  that does always has.
