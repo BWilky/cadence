@@ -1227,9 +1227,7 @@ Most entries are one of a few mistakes. Check a new feature against each.
   back, still waits, and nothing is sent until today's first chapter, also after a second change. (When nothing could be
   sent at the change, the first or a later one, it comes up once Cadence can act, as after any such change.) A move of
   Away's is about yesterday's chapter too. When a record is untrue, stop writing it; do not teach its readers to doubt it.
-  **Known:** when "run only when occupied" ended on an earlier tick, at 00:00 into a day that does not run so, nothing says
-  any more that the building is empty: a look sent before it emptied counts as on, and a new light level lights the dark
-  building, as it does there with no change at all.
+  (What this leaves is under "Known and accepted".)
 - **Guarded by:**
   `tests/test_template_change_after_midnight.py::test_yesterdays_evening_fades_out_as_if_nothing_had_been_changed`,
   `::test_yesterdays_evening_still_follows_the_light_outside`,
@@ -4395,6 +4393,15 @@ in this repository. That is a debt. Go through these again when the router, the 
 - A template change cancels a look that waits to be sent again after an outage, for a chapter of yesterday's too, which
   the change is not about: a booking read on the first tick after a power cut at night does it. The look that is on
   is then not sent again; the next one puts the lights right. No test.
+- After a template change at night a building that "run only when occupied" had emptied can be lit before today's first
+  chapter, where 0.29.0 kept it dark. It needs all of this: yesterday runs only when occupied and today does not; yesterday's
+  last chapter has no end and is still the one running; its look was sent, and the building emptied, before the mode ended at
+  00:00; and today's template is changed before its first chapter. The mode's state is gone by then, so the look counts as
+  on. The next change of light then sends that chapter's look for it into the dark building (only a chapter that changes look
+  while it runs and has another look for the new level), and so does an outage, on a storyline that sends the look again after
+  one. With no template change both are as in 0.29.0, which lit the building too. To be settled where "run only when
+  occupied" is rebuilt: a mark on the record for a look that was sent and then taken off by the mode, written as the mode ends
+  and read by `_look_is_on`. Not `noted`, a look never sent: a Resume would then bring nothing back. No test.
 - The site's name saved through `PUT /api/settings` by hand could give two storylines one name: the app never sends one there.
 - The older end "when motion is quiet" stays beside the end when the building is quiet, and the two overlap. It ends the
   chapter at once, on the chapter's own motion sensor and its minutes, with nothing for somebody seen to bring back. A
