@@ -1837,11 +1837,27 @@ class Engine:
         leds = {ln.led_entity for ln in sc.ha_scenes if ln.led_entity} if sc else set()
         return bool(leds.intersection(pending["pressed"]))
 
+    def _look_sent(self) -> bool:
+        """Whether `applied` is the record of a look really sent: not of a chapter only counted as current, in an empty building
+        (`noted`) or waiting for the next one after a template change (`deferred`)."""
+        a = self.applied
+        return bool(a) and not (a.get("noted") or a.get("deferred"))
+
+    def _look_is_on(self, src: date, chapter_id: str) -> bool:
+        """Whether the look of `src`'s chapter `chapter_id` is on: `applied` is that chapter's record, the look was really sent, and
+        "run only when occupied" has not emptied the building since, nor is fading it off. Every look that goes out writes a new
+        record; a building that empties leaves the old one, so the record alone does not say that the lights are on. The mode's
+        state goes when the mode ends: a tick that asks about the building it found asks before it steps or ends the mode."""
+        a = self.applied or {}
+        if (a.get("date"), a.get("chapter_id")) != (src.isoformat(), chapter_id):
+            return False
+        return self._look_sent() and (self.presence is None or self.presence.state == "in_use")
+
     def _look_key(self) -> tuple | None:
         """The look that is on, to tell whether it is still the one: its day, chapter, variant and Cadence Scenes. None
-        when no look was sent (only noted, or waiting for the next chapter)."""
+        when no look was sent (`_look_sent`)."""
         a = self.applied
-        if not a or a.get("noted") or a.get("deferred"):
+        if not self._look_sent():
             return None
         return (a.get("date"), a.get("chapter_id"), a.get("variant_key"), tuple(a.get("scenes") or ()))
 
@@ -2744,8 +2760,8 @@ class Engine:
         chapter = next((c for c in tmpl.chapters if c.id == current.chapter_id), None)
         if tmpl.id == ran or chapter is None:
             return False
-        emptied = self.presence is not None and self.presence.state != "in_use"  # (as the last tick left it: empty, or fading off)
-        if on.get("noted") or (emptied and lit_when_empty):
+        # (An emptied building that the new day leaves dark too is as it should be, when its look had been sent.)
+        if not self._look_is_on(day, current.chapter_id) and (lit_when_empty or not self._look_sent()):
             return True
         raw = self.store.get(KIND_TEMPLATE, ran) if ran else None
         before = next((c for c in Template(**raw).chapters if c.id == chapter.id), None) if raw else None
@@ -4876,6 +4892,10 @@ class Engine:
         if chapter_on != self._chapter_on:
             self._chapter_on, self._chapter_restores = chapter_on, 0  # a chapter run begins: its restores count from 0
 
+        # Whether the running chapter's look was on as this tick began: asked before run only when occupied is stepped, or ended by
+        # the very template change that asks.
+        look_was_on = chapter_obj is not None and self._look_is_on(src_day, chapter_obj.id)
+
         # Run only when occupied: step the building's state before anything is chosen or applied.
         # Set aside during an away period: Away decides what an empty building looks like, and when.
         pcfg = None if self.away else self._presence_config(occupancy_tmpl, occupancy_plan, s)
@@ -4936,7 +4956,7 @@ class Engine:
         held: str | None = None
         live_ctx = ctx
         applied = self.applied or {}
-        is_on = chapter_obj is not None and (applied.get("date"), applied.get("chapter_id")) == (src_iso, chapter_obj.id)
+        its_record = chapter_obj is not None and (applied.get("date"), applied.get("chapter_id")) == (src_iso, chapter_obj.id)
         can_apply = bool(auto_active and current and chapter_obj and self.ha.connected.is_set())
         in_use = presence is None or presence.state == "in_use"
         fading = self._fading_out()
@@ -4946,7 +4966,7 @@ class Engine:
         # unless it is fading out.
         quiet_act: str | None = None
         seen_by: str | None = None
-        if can_apply and in_use and swap is None and not pickup and not (is_on and applied.get("deferred") and not fading):
+        if can_apply and in_use and swap is None and not pickup and not (its_record and applied.get("deferred") and not fading):
             quiet_act, seen_by = self._quiet_act or (None, None)
             if fading and quiet_act is None and not self.hold.active and (chapter_obj.end is None or chapter_obj.end.kind != "quiet"):
                 quiet_act = "reopen"  # a fade-out belongs to a quiet end: this chapter's was taken away or changed meanwhile
@@ -4964,8 +4984,8 @@ class Engine:
             and "sky" in applied  # (a look applied before light levels were remembered: not held)
             and isinstance(applied["sky"], str)
             and self.sky.cfg.index(applied["sky"]) is not None  # (a level since taken out of Settings: not held)
-            and is_on
-            and not (applied.get("noted") or applied.get("deferred"))
+            and its_record
+            and self._look_sent()
         ):
             held = self._sky_quiet(now, chapter_obj, nxt, s, ends_at)
             if held:
@@ -5011,10 +5031,10 @@ class Engine:
 
         judging = bool(self._hand_pending and self._hand_pending.get("mode") == "put_back")  # a change to put back, or hold
         vkey = variant.key if variant else None
-        # A template change that does not apply now never rewrites or forgets the record of a chapter of yesterday's whose look is on:
-        # the chapter running is carried, and `applied` is that chapter's. The change is not about it, so it goes on as it was. (A
-        # move of Away's is about it too: the building goes over to another template altogether, yesterday's chapters included.)
-        keeps_record = bool(swap and carried and is_on and not swap.get("away"))
+        # A template change that does not apply now never rewrites or forgets the record of a chapter of yesterday's whose look is on
+        # (`_look_is_on`, as the tick began). The change is not about it, so it goes on as it was. (A move of Away's is about it too:
+        # the building goes over to another template altogether, yesterday's chapters included.)
+        keeps_record = bool(swap and carried and look_was_on and not swap.get("away"))
         if swap and not can_apply:
             swap["outcome"] = "auto_off" if not auto_active else "disconnected" if not self.ha.connected.is_set() else "nothing"
             if swap["changed"] and swap["outcome"] != "nothing" and not keeps_record:
@@ -6117,9 +6137,8 @@ class Engine:
             return  # (a later tick, the first connected one, does it)
         a = self.applied
         on_now = bool(
-            a
-            and want
-            and not (a.get("noted") or a.get("deferred"))
+            want
+            and self._look_sent()
             and (a.get("date"), a.get("chapter_id")) == want[:2]
             and (a.get("variant_key") == want[2] or not want[3])
         )
@@ -6169,7 +6188,7 @@ class Engine:
             return dict(rec)
         # A record from before chapters had music. A look that was really applied had its music run with it, so
         # that chapter's music is settled; what it was is not known.
-        if have.get("chapter_id") and not (have.get("noted") or have.get("deferred")):
+        if have.get("chapter_id") and self._look_sent():
             return {"key": f"{have.get('date')}|{have.get('chapter_id')}", "ran": False, "choice": None, "sig": None}
         return {"key": None, "ran": False, "choice": None, "sig": None}
 

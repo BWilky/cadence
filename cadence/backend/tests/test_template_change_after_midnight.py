@@ -1,6 +1,6 @@
-"""A template change that does not apply now never rewrites or forgets the record of a chapter of yesterday's whose look is on (the
-chapter running is carried, and `applied` is that chapter's). Whoever makes the change, and whether or not Cadence can send at that
-moment, that chapter goes on as if nothing had been changed, until today's first chapter starts.
+"""A template change that does not apply now never rewrites or forgets the record of a chapter of yesterday's whose look is on
+(`Engine._look_is_on`). Whoever makes the change, and whether or not Cadence can send at that moment, that chapter goes on as if
+nothing had been changed, until today's first chapter starts. One whose look is not on waits for that chapter.
 
 The site is that of `test_quiet_end.py`: Evening (18:30, scene.evening), with Nightlight beneath (scene.night_quiet over 10
 minutes), and somebody in the hall. The 23rd has the same template, until it is given the template Other."""
@@ -15,14 +15,31 @@ import pytest
 from cadence.engine.engine import Engine
 from cadence.engine.publish import STATUS_ENTITY
 from cadence.models import AwayConfig, ChapterMusic, MusicAction, RuleCondition, TemplateRule, Variant, VariantCondition
+from cadence.seed import load_seed
 
-from .conftest import FakeHA
-from .test_after_midnight import marked
+from .conftest import FakeHA, make_engine
+from .test_after_midnight import _scene, marked
 from .test_chapter_ends import _ch, _chapter, _logged, _tick, clock
 from .test_default_chapter import _tmpl
 from .test_engine import _freeze
+from .test_presence import OFF_LED, SENSOR, _block
+from .test_presence import _setup as _presence_setup
 from .test_publish import _last, _settle
-from .test_quiet_end import BOOKINGS, DAY, QUIET_END, YARD, _again, _faded, _music_calls, _pressed, _quiet_since, _said, _site, at
+from .test_quiet_end import (
+    BOOKINGS,
+    DAY,
+    QUIET_END,
+    YARD,
+    _again,
+    _faded,
+    _music_calls,
+    _pressed,
+    _quiet_since,
+    _said,
+    _since,
+    _site,
+    at,
+)
 from .test_rejudge import _stale
 from .test_sky_engine import quick
 
@@ -32,15 +49,26 @@ CHANGES = ["now", "next_chapter", "a booking"]  # a person's, at once or from th
 OFF, GONE = "auto mode off", "Home Assistant away"  # why nothing can be sent (no booking is read while Home Assistant is away)
 SENDS_NOTHING = [(OFF, None), (GONE, None), *((OFF, how) for how in CHANGES), (GONE, "now"), (GONE, "next_chapter")]
 
+BY_THE_SKY = [
+    Variant(key="on", label="On", when=VariantCondition(sky=["sunny"]), scene_ids=["evening_dark"]),
+    Variant(key="dim", label="Dim", scene_ids=["evening_dim"]),
+]
+
 
 def _playlist(name: str) -> ChapterMusic:
     return ChapterMusic(plays=[MusicAction(kind="play_playlist", entity_id="media_player.hall", media_content_id=f"spotify:playlist:{name}")])
 
 
 async def _after_midnight(store, ha: FakeHA, tmp_path, *more, first=None, **evening) -> tuple[Engine, FakeHA]:
-    """The site at 00:10. `more` and `evening` as `_site` takes them; `first` is Other's first chapter (else Morning, 07:00). Today
-    has its template by a rule, and a booking would give it Other."""
+    """The site at 00:10. `more` and `evening` as `_site` takes them; `first` as `_to_midnight` does."""
     e, ha = await _site(store, ha, tmp_path, *more, **evening)
+    await _to_midnight(e, first)
+    return e, ha
+
+
+async def _to_midnight(e: Engine, first=None) -> None:
+    """On to 00:10. Today has its template by a rule, and a booking would give it Other, whose first chapter is `first` (else
+    Morning, 07:00)."""
     _tmpl(e, first or _ch("morning", clock("07:00")), default="nightlight", tid="other", name="Other")
     s = e.settings()
     s.calendars, s.rule_scan_until = [BOOKINGS], "12:00"
@@ -50,7 +78,6 @@ async def _after_midnight(store, ha: FakeHA, tmp_path, *more, first=None, **even
     ]
     e.save_settings(s)
     assert await _sent(e, "00:10") == [] and _chapter(e) == "evening"
-    return e, ha
 
 
 async def _sent(e: Engine, when: str) -> list:
@@ -111,11 +138,7 @@ async def test_yesterdays_evening_fades_out_as_if_nothing_had_been_changed(store
 @pytest.mark.parametrize("how", [None, *CHANGES])
 async def test_yesterdays_evening_still_follows_the_light_outside(store, fake_ha, tmp_path, how):
     """An evening with no end, and a look for a bright sky and one for any other."""
-    looks = [
-        Variant(key="on", label="On", when=VariantCondition(sky=["sunny"]), scene_ids=["evening_dark"]),
-        Variant(key="dim", label="Dim", scene_ids=["evening_dim"]),
-    ]
-    e, ha = await _after_midnight(store, fake_ha, tmp_path, end=None, variants=looks)
+    e, ha = await _after_midnight(store, fake_ha, tmp_path, end=None, variants=BY_THE_SKY)
     quick(e)
     assert await _sent(e, "00:15") == [] and e.applied["variant_key"] == "on"
     if how:
@@ -269,6 +292,71 @@ async def test_an_evening_of_yesterdays_that_only_the_change_brings_back_waits(s
     assert (e.applied["date"], e.applied["chapter_id"], e.applied["scenes"], e.applied["deferred"]) == (DAY, "evening", [], True)
     assert await _sent(e, "00:21") == await _sent(e, "06:59") == []
     assert _pressed(await _sent(e, "07:00")) == ["scene.day_sunny"] and e.applied["chapter_id"] == "morning"
+
+
+async def _only_when_occupied(store, ha: FakeHA, tmp_path, *, came: bool, left: bool = True) -> Engine:
+    """A building at 00:10 whose template runs only when occupied, which Other does not. It was empty and dark as Evening came on, by
+    the sky. Somebody came in at 20:01, or nobody all evening; whoever came was last seen at 20:30, or is still there."""
+    load_seed(store, "starter")
+    ha.config["time_zone"] = "Etc/GMT+7"
+    e = make_engine(store, ha, tmp_path)
+    _presence_setup(e, ha, at("18:30"))
+    _scene(e, ha, "evening_dim", "evening_dim")
+    _tmpl(e, _ch("evening", clock("18:30"), variants=BY_THE_SKY), default=None, presence=_block())
+    quick(e)
+    assert _pressed(await _tick(e, at("18:30"))) == [] and e.presence.state == "empty" and e.applied["noted"]
+    if came:
+        ha.set(SENSOR, "on")
+        assert _pressed(await _tick(e, at("20:01"))) == ["scene.evening"] and "noted" not in e.applied
+        ha.set(OFF_LED, "off")
+    if came and left:
+        _since(ha, SENSOR, "off", "20:30")
+        for when, state in (("20:30", "in_use"), ("21:30", "fading_off"), ("21:45", "empty")):  # quiet for an hour, 10 minutes to fade off
+            await _tick(e, at(when))
+            assert e.presence.state == state, when
+        ha.set(OFF_LED, "on")
+    await _to_midnight(e)
+    return e
+
+
+@pytest.mark.parametrize("came", [False, True], ids=["nobody all evening", "somebody until 20:30"])
+@pytest.mark.parametrize("how", CHANGES)
+async def test_an_empty_building_stays_dark_until_todays_first_chapter(store, fake_ha, tmp_path, how, came):
+    """Yesterday's Evening is the chapter running, and `applied` is its record, but its look is not on: it was only noted, or was
+    sent and "run only when occupied" has taken it off since. The change ends that mode, on the very tick that asks. So the chapter
+    waits, as in 0.29.0: a new light level sends nothing into the dark building."""
+    e, ha = await _only_when_occupied(store, fake_ha, tmp_path, came=came), fake_ha
+    assert e.presence.state == "empty" and (e.applied["chapter_id"], bool(e.applied.get("noted"))) == ("evening", not came)
+    assert await _change(e, ha, how, "00:20") == [] and e.presence is None and _chapter(e) == "evening"
+    assert (e.applied["date"], e.applied["chapter_id"], e.applied["scenes"], e.applied["deferred"]) == (DAY, "evening", [], True)
+    ha.set("sensor.lux", "100")
+    for when in ("00:25", "03:00", "06:59"):
+        assert await _sent(e, when) == [], when
+    assert _pressed(await _sent(e, "07:00")) == ["scene.day_sunny"]
+
+
+@pytest.mark.parametrize("how", CHANGES)
+async def test_a_look_never_sent_is_not_on_in_a_building_in_use_either(store, fake_ha, tmp_path, how):
+    """Somebody switched a light on by hand in the empty building: it is in use, under their hold, and Evening is still only noted."""
+    e, ha = await _only_when_occupied(store, fake_ha, tmp_path, came=False), fake_ha
+    ha.set(OFF_LED, "off")
+    assert await _sent(e, "00:15") == [] and e.presence.state == "in_use" and e.hold.active and e.applied["noted"]
+    assert await _change(e, ha, how, "00:20") == [] and e.applied["deferred"] and e.hold.active
+    e.release_hold()
+    ha.set("sensor.lux", "100")
+    assert await _sent(e, "00:25") == await _sent(e, "06:59") == []
+    assert _pressed(await _sent(e, "07:00")) == ["scene.day_sunny"]
+
+
+@pytest.mark.parametrize("how", CHANGES)
+async def test_an_evening_on_in_a_building_in_use_goes_on(store, fake_ha, tmp_path, how):
+    """The same with somebody still there: the look is on, so its record stays and it follows the light outside."""
+    e, ha = await _only_when_occupied(store, fake_ha, tmp_path, came=True, left=False), fake_ha
+    on = copy.deepcopy(e.applied)
+    assert e.presence.state == "in_use" and on["scenes"] == ["evening_dark"]
+    assert await _change(e, ha, how, "00:20") == [] and e.presence is None and e.applied == on
+    ha.set("sensor.lux", "100")
+    assert _pressed(await _sent(e, "00:25")) == ["scene.evening_dim"]
 
 
 async def test_a_chapter_of_todays_waits_for_the_next_one_as_before(store, fake_ha, tmp_path):

@@ -1206,7 +1206,7 @@ Most entries are one of a few mistakes. Check a new feature against each.
 - **Scenario:** at 00:20 yesterday's evening is still on, and today is given another template, by a person ("now" or "from
   the next chapter") or by a rule, when a booking is read. That template's first chapter is at 07:00. Or the same with
   auto mode off, or while Home Assistant is away. Or today's old template had a chapter on since 00:00, and only the
-  change brings yesterday's evening back.
+  change brings yesterday's evening back. Or yesterday's day runs only when occupied, and the building is empty and dark.
 - **Catch:** the tick wrote down that the chapter running waits for the next one and that its look was never sent, as it does
   for a change "from the next chapter" by day. By day that is said of the new template's chapter. Here it was said of
   yesterday's, whose look was on: the evening no longer faded out when the building was quiet and stayed lit until its
@@ -1215,13 +1215,20 @@ Most entries are one of a few mistakes. Check a new feature against each.
   the evening's look went out once more, over a manual hold, and its music started again. The first fix, for a change in
   the middle of a fade-out, kept the fade-out's mark on the untrue record, and the evening that was not fading yet was
   found only later. The next one, "nothing is written about a chapter of yesterday's", was too wide: with a chapter on
-  since 00:00 the evening is not on, and its look would have come up at 00:20, asked for by nobody.
+  since 00:00 the evening is not on, and its look would have come up at 00:20, asked for by nobody. And the one after,
+  "the record names the chapter that runs", took a record for a look: in an empty building it is of a look never sent, or
+  of one that has been taken off since. The change ended "run only when occupied", and the next change of light outside
+  lit the dark building, which 0.29.0 left dark.
 - **Rule now:** a template change that does not apply now never rewrites or forgets the record of a chapter of yesterday's
-  whose look is on (the chapter running is carried, and `applied` is that chapter's). The evening goes on as if nothing
-  had been changed, until today's first chapter starts and takes over as at any chapter change. An evening that only the
-  change brings back is not on: it still waits, and nothing is sent until today's first chapter. (When nothing could be
-  sent at the change it comes up once Cadence can act, as after any such change.) A move of Away's is about yesterday's
-  chapter too. When a record is untrue, stop writing it; do not teach its readers to doubt it.
+  whose look is on. That has one definition, for whatever in the engine asks it (`_look_is_on`): the record is the
+  chapter's, the look was really sent, and the building was not empty or fading off as the tick began, before the change
+  could end the mode that knew. The evening goes on as if nothing had been changed, until today's first chapter starts and
+  takes over as at any chapter change. One whose look is not on, in an empty building or because only the change brings it
+  back, still waits, and nothing is sent until today's first chapter. (When nothing could be sent at the change it comes up
+  once Cadence can act, as after any such change.) A move of Away's is about yesterday's chapter too. When a record is
+  untrue, stop writing it; do not teach its readers to doubt it. **Known:** when "run only when occupied" ended on an
+  earlier tick, at 00:00 into a day that does not run so, nothing says any more that the building is empty: a look sent
+  before it emptied counts as on, and a new light level lights the dark building, as it does there with no change at all.
 - **Guarded by:**
   `tests/test_template_change_after_midnight.py::test_yesterdays_evening_fades_out_as_if_nothing_had_been_changed`,
   `::test_yesterdays_evening_still_follows_the_light_outside`,
@@ -1231,6 +1238,8 @@ Most entries are one of a few mistakes. Check a new feature against each.
   `::test_nothing_of_yesterdays_evening_is_sent_again_when_cadence_can_act_again`,
   `::test_a_quiet_evening_of_yesterdays_still_fades_out_when_cadence_can_act_again`; and for what the rule is not about
   `::test_an_evening_of_yesterdays_that_only_the_change_brings_back_waits`,
+  `::test_an_empty_building_stays_dark_until_todays_first_chapter`,
+  `::test_a_look_never_sent_is_not_on_in_a_building_in_use_either` (and `::test_an_evening_on_in_a_building_in_use_goes_on`),
   `::test_a_move_of_aways_is_about_yesterdays_chapter_too`,
   `::test_a_chapter_of_todays_waits_for_the_next_one_as_before`,
   `::test_a_chapter_of_todays_comes_up_when_cadence_can_act_again_as_before`,
@@ -2939,9 +2948,10 @@ Nightlight has two looks: Lit while it is dark and somebody is in the hall, else
   booked building stayed dark until the next chapter.
 - **Rule now:** then, and only then, the tick makes the template change a replaced decision makes, at once
   (`_passes_for_the_one_on`): when the new template's current chapter has the id of the one on for today, the template is
-  another than the last tick ran, and that chapter was only noted, or the building has emptied (or is fading off) and the new
-  day does not itself run only when occupied, or the two places use different shared chapters. The same shared chapter already
-  on is not sent again and a hold on it stays. A chapter not started yet, yesterday's under the same id, and one under another
+  another than the last tick ran, and its look is not on (`_look_is_on`), that is, that chapter was only noted, or the
+  building has emptied (or is fading off) and the new day does not itself run only when occupied; or the two places use
+  different shared chapters. The same shared chapter already on is not sent again and a hold on it stays. A chapter not
+  started yet, yesterday's under the same id, and one under another
   id come in as they did. A light switched on by hand in the empty building gives way: its hold ends and the new look is sent.
   A chapter waiting "from the next chapter" goes on waiting, a person's change on the same tick wins, away lights stay, and
   with auto mode off or Home Assistant away nothing is sent until Cadence can act again. **Known:** when what counts as on is
