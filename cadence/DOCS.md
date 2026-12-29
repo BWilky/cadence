@@ -507,8 +507,10 @@ evening, or marked **After midnight**) judges the evening's day, not the new dat
 seen comes on at once, its keypad scene and its lamps. Give the night's chapter a look for *dark outside* and
 *motion*, and whoever walks into the hall at three in the morning has light as they come in. When they have
 gone the look goes back over the chapter's own fade. Every other change takes that fade too: the light
-outside changing while people are there, a condition, a chapter coming on. Every chapter that has that switch
-on does this, and there is nothing more to set. Three things to know:
+outside changing while people are there, a condition, a chapter coming on. It applies to every chapter that has
+that switch on, a look for *motion*, and a motion sensor: its own, or the storyline's under **Settings → Sensors →
+Building senses**. With none chosen a look for motion never comes on. A day that *runs only when occupied*
+goes by its own sensor, and already lights at once for whoever walks in. Three things to know:
 
 - Somebody who is there already when Cadence starts, or when the sensor or Home Assistant comes back, gets the
   look over the fade. The next one to walk in gets it at once.
@@ -971,6 +973,10 @@ music choice on a sensor cannot be told in advance and is passed over.
 **Starting a chapter by hand** with no look chosen (*Apply now* or *Re-apply current chapter* on the
 Now page, a card's start button) starts its music again, which is also the way to retry music that
 Home Assistant refused. Picking one of the running chapter's looks by hand changes the lights only.
+Not after midnight, though, while yesterday's last chapter is still the one running: a known limit. *Re-apply
+current chapter* then finds nothing to apply. A look picked for a chapter that today's template has too is
+taken for today's: the chapter's music starts again with the press, and a moment later Cadence brings
+yesterday's chapter back, with its own look and its music once more.
 
 **Upgrading from 0.12 or earlier.** Music used to sit in Cadence Scenes. At the first start Cadence
 moves it onto the chapters whose looks used those scenes, once, and says what it did in the Activity

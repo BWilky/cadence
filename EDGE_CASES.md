@@ -4521,3 +4521,26 @@ in this repository. That is a debt. Go through these again when the router, the 
   the ends step runs). The status only. Found by reading; no test.
 - A sky entity that fails to build on every tick writes a traceback in the add-on's log on every tick, as a status entity
   that does always has.
+- A look applied by hand after midnight, while yesterday's chapter runs on. It needs yesterday's last chapter still running
+  and a press in the app or on a card before today's first chapter: `manual_apply` knows today's rows only. "Re-apply current
+  chapter" finds nothing to apply. A look picked, which can only be one of a chapter that today's template has too, is dated
+  today: the chapter's music starts again on the press, and the next tick finds yesterday's chapter not on and enters it
+  again, its look over its own fade and its music once more. Older than this release; an evening that lasts as long as people
+  stay makes it easier to meet. To be settled first thing in the next stage. No test.
+- The look the lights fade out to when the building is quiet is chosen with the ending chapter's motion answer; the default's
+  own motion sensor counts from when the default takes over. It needs a default with a look for motion and a sensor of its
+  own, on which somebody is seen (in the yard, say) while the end's sensor is quiet: the lights fade to the look for nobody
+  and, when the chapter has ended, over the default's fade to the one for motion.
+- When the fade-out is over the default's look is sent once more, over its whole fade, and its keypad light comes on only
+  then. It needs no more than an end when the building is quiet, with a default beneath it that has a fade.
+- The default beneath never touches music, so an evening's music plays on after the evening has ended by quiet. It needs a
+  chapter that starts music, and nothing else that stops it.
+- A change of dark or light while Home Assistant is away is found by the first tick after it is back: the sky entity's
+  `since`, light and sun are then that tick's, not those of the moment it changed. After a restart of Cadence they are the
+  first tick's in any case.
+- The pages of 0.30.0 were looked at in headless Chrome only. Nobody has looked at them through Home Assistant's own window,
+  on a phone, in Safari, or on a second storyline.
+- The fade-off of "run only when occupied" expects its keypad lights only once its fade has been asked for: the look's own light
+  going off before that begins a manual hold in the building that is emptying, as any look could until 0.30.0 (see "The
+  keypad lights move while a look is still being sent"). It needs that report to come before Home Assistant has answered. Older
+  than this release, and left to where that mode is rebuilt. Tried by hand; no test.

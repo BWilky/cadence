@@ -5,10 +5,12 @@
 - **Whoever walks in has light at once.** A look that changes because somebody has just been seen now comes
   on at once, keypad scene and lamps, on every chapter. Before, it took the chapter's fade: with a
   Nightlight that fades over five minutes, whoever crossed the hall at night was through it before the
-  light was up. You will notice this from the update on, and there is nothing to set. Every other change
-  of look still takes the chapter's fade: when nobody is seen any more, when it gets dark outside while
-  people are there, or when a chapter comes on. Somebody who is there already when Cadence starts, or
-  who came while a manual hold was on or auto mode was off, gets the look over the fade.
+  light was up. It applies where a chapter has a look for motion and a motion sensor is set, for the
+  chapter or for the storyline (**Settings → Sensors → Building senses**). With no motion sensor chosen you
+  will see no difference. A day that runs only when occupied already lights at once for whoever walks in.
+  Every other change of look still takes the chapter's fade: when nobody is seen any more, when it gets
+  dark outside while people are there, or when a chapter comes on. Somebody who is there already when
+  Cadence starts, or who came while a manual hold was on or auto mode was off, gets the look over the fade.
 - **New to set up: an evening that lasts as long as people stay.** A chapter in a template has a new choice
   under **Ends**: **Ends when the building is quiet**. You give it a sensor or a sensor group, for how many
   minutes nobody must have been seen (15 to begin with), a time before which it does not end (21:00) and one
@@ -26,8 +28,8 @@
   template can have none, and it fills the gaps of the Away template as well.
 - **To let a night follow people,** choose Nightlight as the default beneath every day, let the evening chapter
   end when the building is quiet, and take the Nightlight places out of the template. Give Nightlight a
-  look for *dark outside* and *motion* for whoever is up at night. Auto mode has to be on through the
-  night: with a weekly schedule that stops at 23:30 nothing is sent after that.
+  look for *dark outside* and *motion* for whoever is up at night, and a motion sensor. Auto mode has to be
+  on through the night: with a weekly schedule that stops at 23:30 nothing is sent after that.
 - **An evening that runs on past midnight stays its own day's.** A chapter with an end is carried on until that
   end also into a day with no chapters, where it used to be cut off at midnight. And until it ends, *run only
   when occupied* and whether the day counts as occupied are those of its own day: an evening of an occupied
