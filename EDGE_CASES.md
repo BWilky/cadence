@@ -2077,8 +2077,9 @@ Nightlight has two looks: Lit while it is dark and somebody is in the hall, else
 ### The look changes for another reason while people are there
 - **Scenario:** it gets dark, or light, with somebody in the hall all along; a cloud passes over a full hall; motion
   stops; Nightlight comes on with somebody there; somebody applies Quiet by hand from the hall.
-- **Catch:** the first design kept with the look whether somebody was there when it was chosen, and went by that. In each
-  of these the whole building jumped, or the look applied by hand was undone at once on the next tick.
+- **Catch:** the first design kept with the look whether somebody was there when it was chosen, and went by that. At dusk,
+  and under a cloud, the whole building would have jumped with people in it, and the look applied by hand would have been
+  undone at once on the next tick.
 - **Rule now:** it asks what the last tick saw, and whether being seen is what changes the look. All of these take the
   chapter's fade, and so does a chapter that comes on. A look that does not depend on motion never goes at once, whoever
   comes, also on the tick on which the light changes. Nothing is stored for any of it.
@@ -4378,3 +4379,5 @@ in this repository. That is a debt. Go through these again when the router, the 
   next look. Older than 0.30.0.
 - A sky entity that fails to build on every tick writes a traceback in the add-on's log on every tick, as a status entity
   that does always has.
+- The Activity lines of a rule that gives a day no template still say "nothing", also while the storyline's default then
+  runs. The pages, and the answer to a change made by a person, name the default.

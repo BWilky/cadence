@@ -171,7 +171,8 @@ every template. Now a use can **end**, and a template can name a chapter that ru
   with its own chapters can give them ends as a template does.
 - **An evening that runs on past midnight** runs until its end, also into a day with no chapters. It stays
   its own day's while it does: an evening of an occupied day is not switched off at midnight because
-  the new day runs only when occupied, and the other way round. An evening with no end is carried on until
+  the new day runs only when occupied, and the other way round. The Now page says which template it is
+  from, and until when it can run while its end still waits. An evening with no end is carried on until
   the next day's first chapter, and takes the new day's settings at midnight, as always.
 - **After an end, with no default,** nothing is current, as before a day's first chapter: Cadence
   sends nothing, the lights stay as the ended chapter left them (or as anyone sets them) until the next

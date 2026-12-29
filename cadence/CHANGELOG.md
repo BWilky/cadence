@@ -43,7 +43,7 @@
   unavailable, or while Home Assistant is away, 0.29.0 could still count it as motion, or as quiet, and
   start or end a chapter by it. Now a look for motion, and a start or an end on motion, wait until the
   sensor answers, or for their latest time.
-- **Nobody who passes is missed.** Somebody seen for a moment, between two of Cadence's checks, now also counts
+- **A visit of a moment counts in two more places.** Somebody seen between two of Cadence's checks now also counts
   under an evening still running after midnight, and on a motion sensor that is the *run only when occupied*
   or the Away sensor as well.
 - **Fixed: a night that ended late.** With a chapter after midnight that an earlier chapter's hold kept waiting,
@@ -52,8 +52,8 @@
 - **The change at midnight above** reaches every chapter that already has an end and runs past midnight. On a
   night with a chapter after midnight, between an occupied day and one that runs only when occupied, the
   settings change over at midnight for the gap before that chapter and back again for the chapter itself.
-- **Smaller things.** On a day with no template, Cadence says so, and which default runs beneath it, where it
-  said "nothing runs" (only with a default beneath every day). A sensor group chosen for motion is named
+- **Smaller things.** On a day with no template the pages, and the answer when you leave today without one, say
+  which default runs beneath it, where they said "nothing runs" (only with a default beneath every day). A sensor group chosen for motion is named
   on the Now page. A message that a save was refused is no longer cut off on a phone.
 
 **What did not change**

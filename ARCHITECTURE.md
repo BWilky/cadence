@@ -966,7 +966,7 @@ One exception: when the status entity is missing and the user is an admin, `cade
 
 **Release 0.23.0 added keys the installed cards do not read** (their own release is later): `beneath` on the status and on the chapter, `end` and `end_pending` on each timeline row, and the default's name as `sensor.cadence_chapter`'s state and as `next_chapter` at an end. Cards that do not know them draw the day as before: the tile's chapter name is right, and the timeline draws an ended chapter until the next one starts.
 
-So three things in this repository are a contract with code that is not in it: the attributes of `sensor.cadence_status` (the three keys of each `templates` entry among them), the entity id and attributes of `sensor.cadence_days`, and those REST endpoints. The answers of the `template` command are shown to people as they come, so their words are part of what the cards show, though no card parses them.
+So three things in this repository are a contract with code that is not in it: the attributes of `sensor.cadence_status` (the three keys of each `templates` entry among them), the entity id and attributes of `sensor.cadence_days`, and those REST endpoints. The id and the states of `sensor.cadence_sky` are what a site's own automations wait for, so they are kept in the same way. The answers of the `template` command are shown to people as they come, so their words are part of what the cards show, though no card parses them.
 
 ## 16. What survives a restart
 
