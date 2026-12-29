@@ -315,8 +315,34 @@ def has_own_end(r: ResolvedChapter) -> bool:
     return r.end is not None or r.end_pending
 
 
+def ends_by(r: ResolvedChapter) -> str | None:
+    """When the chapter ends by itself, as far as is known: its end, or, while that still waits, the latest time it comes at (ISO)."""
+    return r.end if r.end is not None else r.end_latest
+
+
 def has_ends(chapters: list[ResolvedChapter]) -> bool:
     return any(r.enabled and has_own_end(r) for r in chapters)
+
+
+def runs_on_into(rows: list[ResolvedChapter], last: ResolvedChapter, *, runs_default: bool) -> bool:
+    """Whether `last`, the chapter the day before ended on, runs on into the day whose rows are `rows`: `last` has an end of its
+    own, or the day has a chapter of its own to take over from it (a row that is no tail). With neither it would run for ever.
+
+    On a day that picks a default (`runs_default`) only a row switched on is such a chapter: with none, the default runs all
+    day. On one that picks none a row switched off is one too: into a template whose rows are all switched off a chapter with
+    no end is carried, all day, as in 0.29.0."""
+    return has_own_end(last) or any(not r.tail and (r.enabled or not runs_default) for r in rows)
+
+
+def lets_run(tail: ResolvedChapter, rows: list[ResolvedChapter]) -> bool:
+    """Whether the day whose rows are `rows` lets a row of the day before that starts after midnight (a tail) run, as far
+    as can be told ahead: it starts before that day's first own start known now (a tie goes to the new day), or, when the
+    day has no chapter of its own switched on, it has an end (a tail with none is not carried into such a day)."""
+    own = [r for r in rows if r.enabled and not r.tail]
+    if not own:
+        return has_own_end(tail)
+    first = min((datetime.fromisoformat(r.start) for r in own if r.start), default=None)
+    return first is None or datetime.fromisoformat(tail.start or tail.nominal) < first
 
 
 def next_change(chapters: list[ResolvedChapter], now: datetime) -> tuple[str, str | None] | None:

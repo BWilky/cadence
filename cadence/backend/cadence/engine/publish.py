@@ -37,6 +37,7 @@ from typing import Any
 
 from ..models import EngineStatus, TimeWindow
 from ..storylines import MAIN
+from .schedule import has_own_end
 
 log = logging.getLogger(__name__)
 
@@ -237,7 +238,7 @@ def _row(r: Any) -> dict[str, Any]:
         "latest": r.latest,
         # Only for a chapter with an end: when it ends (None while an end that waits has not come). A row with no end is
         # posted as it always was.
-        **({"end": r.end, "end_pending": r.end_pending} if r.end is not None or r.end_pending else {}),
+        **({"end": r.end, "end_pending": r.end_pending} if has_own_end(r) else {}),
         # Only for a start by light: when its window opens. `start` stays the sun time, the latest it starts, until it starts
         # (then the time it started, which a card told apart from `light_from` by the clock).
         **({"light_from": r.light_from} if r.light_from else {}),

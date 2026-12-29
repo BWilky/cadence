@@ -19,15 +19,15 @@ from zoneinfo import ZoneInfo
 import pytest
 
 import cadence
-from cadence.engine.engine import KIND_RUNTIME, Engine
+from cadence.engine.engine import KIND_PLAN, KIND_RUNTIME, Engine
 from cadence.engine.publish import STATUS_ENTITY
-from cadence.models import CarryOver, ChapterStart, Variant, VariantCondition
+from cadence.models import CarryOver, ChapterStart, RuleCondition, TemplateRule, Variant, VariantCondition
 from cadence.seed import load_seed
 
 from .conftest import make_engine
-from .test_after_midnight import _scene, marked
+from .test_after_midnight import LATE, _scene, marked
 from .test_as_before import VERSION, _change, _json
-from .test_chapter_ends import CLOUDY, EVENING, _ch, _chapter, _logged, _tick, clock
+from .test_chapter_ends import CLOUDY, EVENING, SUNNY, _ch, _chapter, _logged, _tick, clock
 from .test_default_chapter import _def, _plan, _tmpl
 from .test_presence import _block
 from .test_presence import _setup as _presence_setup
@@ -146,6 +146,77 @@ async def test_what_has_no_end_takes_the_new_days_occupancy_settings_at_midnight
     assert [c[3] for c in await _tick(site, at("00:15", 23))] == ([] if vacant_first else [ALL_OFF]) and _chapter(site) == on
 
 
+# A known and accepted sequence, which stage 4 (one overlay for occupancy) rebuilds: on a night with a chapter after midnight the
+# occupancy settings go from today's to yesterday's and back. The default in a gap has no end of its own, so it takes the new
+# day's at 00:00, as in 0.29.0; the chapter after midnight has one, so it is its own day's until it ends. The two tests below
+# hold it as it is, so that a change to it is a decision and not an accident.
+
+
+def _night_with_a_gap(e: Engine, **day2) -> None:
+    """The 22nd, Occupied: Evening until 23:00, the default Night (scene.day_cloudy) in the gap, and Late, marked at 01:00, until
+    03:00. The 23rd, Vacant: Coffee at 06:45, with no default, and `day2`."""
+    _def(e)
+    _scene(e, e.ha, "late_glow", "late")
+    late = _ch("late", marked(kind="clock", time="01:00"), "late_glow", end=clock("03:00"))
+    _tmpl(e, _ch("evening", clock("18:00"), "evening_dark", end=clock("23:00")), late, default="night", tid="occupied", name="Occupied")
+    _next_day(e, _ch("coffee", clock("06:45")), **day2)
+
+
+async def test_the_gap_before_a_chapter_after_midnight_goes_by_the_new_days_occupancy_settings(site):
+    """Nobody is on the sensor from 23:30. In the gap the Vacant day's quiet time (15 minutes) runs out and the building is faded
+    off; Late comes on all the same, as its day does not run only when occupied; from its end the Vacant day's settings count again."""
+    _night_with_a_gap(site, presence=_block())
+    _plan(site, DAY, template_id="occupied")
+    await _tick(site, at("18:00"))
+    await _tick(site, at("23:00"))
+    await _tick(site, at("23:30"))
+    await site.ha.fire("binary_sensor.motion", "off")
+    found = []
+    for when in ("00:00", "00:14", "00:15", "00:59", "01:00", "02:59", "03:00"):
+        sent = await _tick(site, at(when, 23))
+        presence = site.last_status.presence
+        found.append((when, _chapter(site), presence["state"] if presence else None, sent))
+    assert found == [
+        ("00:00", "default:night", "in_use", []),  # today's: only when occupied
+        ("00:14", "default:night", "in_use", []),
+        ("00:15", "default:night", "fading_off", [("lutron_scene_fade", "fade_to_scene", None, ALL_OFF)]),
+        ("00:59", "default:night", "empty", [("scene", "turn_on", {"entity_id": "scene.all_off"}, None)]),
+        ("01:00", "late", None, [LATE]),  # yesterday's: not
+        ("02:59", "late", None, []),
+        ("03:00", None, "in_use", []),  # today's again
+    ]
+
+
+@pytest.mark.parametrize("why", ["rule", "template"])
+async def test_the_occupied_reason_is_the_nights_own_while_its_chapter_after_midnight_runs(site, why):
+    """No day here runs only when occupied. The 22nd has its template by a rule, or by hand; the 23rd by default. Only the reason
+    on the status differs between the two: what is sent is the same."""
+    _night_with_a_gap(site)
+    site.store.delete(KIND_PLAN, DAY2)
+    s = site.settings()
+    s.default_template_id = "vacant"
+    if why == "rule":
+        s.rules = [TemplateRule(id="tue", name="Tuesdays", template_id="occupied", conditions=[RuleCondition(kind="weekday", weekdays=[1])])]
+    else:
+        _plan(site, DAY, template_id="occupied")
+    site.save_settings(s)
+    await _tick(site, at("10:00"))
+    found = []
+    for when in (at("18:00"), at("23:00"), at("00:00", 23), at("00:59", 23), at("01:00", 23), at("02:59", 23), at("03:00", 23), at("06:45", 23)):
+        sent = await _tick(site, when)
+        found.append((when.strftime("%H:%M"), _chapter(site), site.last_status.occupied, site.last_status.occupied_reason, sent))
+    assert found == [
+        ("18:00", "evening", True, why, [EVENING]),
+        ("23:00", "default:night", True, why, [CLOUDY]),
+        ("00:00", "default:night", True, "template", []),  # today's
+        ("00:59", "default:night", True, "template", []),
+        ("01:00", "late", True, why, [LATE]),  # yesterday's
+        ("02:59", "late", True, why, []),
+        ("03:00", None, True, "template", []),  # today's again
+        ("06:45", "coffee", True, "template", [SUNNY]),
+    ]
+
+
 # ------------------------------------------------------------------------------------------ into a day with no chapters
 
 
@@ -211,6 +282,17 @@ async def test_a_chapter_with_no_end_is_not_carried_into_either(site, default):
     for when in ("00:00", "00:30", "12:00"):
         await _tick(site, at(when, 23))
         assert _chapter(site) == ("default:night" if default else None) and site.last_status.carry_over is None, when
+
+
+@pytest.mark.parametrize("late", [False, True], ids=["", "a chapter after midnight too"])
+async def test_a_chapter_with_no_end_is_carried_all_day_into_a_template_whose_chapters_are_all_switched_off(site, late):
+    """As in 0.29.0, and only where that template picks no default (above). The Planner draws it so too."""
+    _evening(site, None, *([_ch("late", marked(kind="clock", time="02:00"), end=clock("03:00"), enabled=False)] if late else []))
+    _next_day(site, _ch("morning", clock("07:00"), enabled=False))
+    await _tick(site, at("18:00"))
+    for when in ("00:00", "07:00", "23:59"):
+        assert await _tick(site, at(when, 23)) == [] and _chapter(site) == "evening", when
+    assert site.last_status.carry_over.until is None and await _drawn(site) == ("evening", None)
 
 
 # ------------------------------------------------------------------------------------------------- what the status says
