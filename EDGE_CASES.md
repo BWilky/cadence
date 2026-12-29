@@ -996,8 +996,8 @@ Most entries are one of a few mistakes. Check a new feature against each.
 - **Catch:** a chapter's motion read the group's id as if it were an entity, which Home Assistant does not have, so there
   was never any motion; its members did not wake the tick, and a visit that began and ended between two ticks was missed.
   Quiet counted from any one member would come too soon.
-- **Rule now:** the group is read by its own rule (any, or all), and it has been quiet since the latest change of a member
-  that can be read. (For "all" that can be a member that has just come on, which errs towards staying longer.) Its members
+- **Rule now:** the group is read by its own rule (any, or all), and it has been quiet since the latest change of any member.
+  (For "all" that can be a member that has just come on, which errs towards staying longer.) Its members
   are watched, and someone seen is remembered under the group, only when the group as a whole is on. People read the name
   of the first member that is on.
 - **Guarded by:** `tests/test_quiet_end.py::test_quiet_is_counted_from_the_latest_change_of_any_member`,
@@ -1006,6 +1006,19 @@ Most entries are one of a few mistakes. Check a new feature against each.
   `::test_someone_seen_by_a_group_between_two_ticks_wakes_the_tick_and_is_remembered`,
   `::test_one_member_of_a_group_of_mode_all_is_not_motion`, `::test_a_default_whose_motion_sensor_is_a_group_sees_motion`,
   `::test_the_presence_cause_is_worded_as_before`.
+
+### One sensor of a group drops out
+- **Scenario:** the lounge has been empty since 20:00. Somebody is in the hall, and at 22:00 the hall's sensor becomes
+  unavailable. Or, at 02:00 in a dark building and with nobody remembered since a restart, a sensor's battery dies.
+- **Catch:** the group was read from the lounge alone, "quiet since 20:00", so the lights began to go down on whoever was in
+  the hall at once, without the quiet minutes. (Found by the simulation of a night that ends when the building is quiet.)
+- **Rule now:** a sensor that drops out changes state at that moment and counts from then: the group is quiet since the latest
+  change of any of its members, readable or not, so the quiet minutes begin at 22:00. Whether somebody is seen still goes by
+  the members that can be read. A chapter's motion does not take the dropping out for somebody seen: with nothing remembered
+  it counts from the members that can be read, so no look for motion comes up for a dead battery.
+- **Guarded by:** `tests/test_quiet_end.py::test_a_sensor_that_drops_out_counts_from_when_it_did`,
+  `::test_quiet_is_counted_from_the_latest_change_of_any_member`,
+  `::test_with_nothing_remembered_a_sensor_that_drops_out_of_a_group_is_not_motion`.
 
 ### Someone seen between two ticks
 - **Scenario:** somebody passes the sensor and has gone again before the next tick: under yesterday's evening, whose
@@ -1370,8 +1383,12 @@ default beneath is Nightlight, which fades over 10 minutes. The scenarios below 
   somebody's doing. And putting back would mean sending Evening's look into it.
 - **Rule now:** nothing is judged during a fade-out: no hold begins and nothing is put back. The light stays as it was set
   until the chapter ends, and then goes with the rest, a door light that is otherwise left alone too, since the default
-  taking over ends the night. From then on changes are judged as ever.
+  taking over ends the night. From then on changes are judged as ever. A change from just before, which still waits to be put
+  back as the fade-out begins, is left as set too ("not put back, the chapter is fading out"): a restore asks what a
+  judging asks, from one list. It had a list of its own, which did not know of a fade-out and was only stopped by the look
+  on record being another, so with the same scene beneath it would have been sent.
 - **Guarded by:** `tests/test_quiet_end.py::test_a_keypad_change_during_the_fade_out_is_not_judged`,
+  `::test_a_change_that_waits_to_be_put_back_is_left_as_set_once_the_fade_out_begins`,
   `::test_a_lamp_changed_by_hand_during_the_fade_out_goes_off_when_the_chapter_ends`,
   `::test_a_light_let_go_of_during_the_fade_is_taken_by_the_defaults_look_at_the_end`.
 
@@ -4468,7 +4485,6 @@ in this repository. That is a debt. Go through these again when the router, the 
 - After a restart of Cadence in the middle of a fade-out, a look that comes back does not stop the fade that still runs in
   Home Assistant, since Cadence no longer knows of it. As for any look after a restart; that fade lets go of each light
   the keypad scene moves. Read, not tried.
-- A change that waits to be put back when the fade-out begins is not put back ("not put back, the look changed"). No test.
 - A manual hold that begins on the very tick on which the end of a chapter that is fading out is found gone can be
   announced until a time already past. The words only. No test.
 - An end when the building is quiet among the chapters a day adds to its template (`extra_chapters`, which no page makes

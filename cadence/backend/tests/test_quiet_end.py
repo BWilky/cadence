@@ -13,6 +13,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from cadence.engine import engine as engine_module
+from cadence.engine import hands
 from cadence.engine.engine import KIND_PLAN, KIND_TEMPLATE, LIGHTS_FOUND_ON, Engine, Seen
 from cadence.engine.quiet import MAX_QUIET_MINUTES, quiet_for, quiet_step
 from cadence.engine.schedule import resolve_day
@@ -105,7 +106,7 @@ def test_quiet_is_counted_from_the_latest_change_of_any_member(engine, fake_ha):
     _since(fake_ha, LOUNGE, "off", "21:40")
     assert engine._seen(IN_USE, s) == Seen(False, at("21:40"))
     _since(fake_ha, LOUNGE, "unavailable", "21:50")
-    assert engine._seen(IN_USE, s) == Seen(False, at("21:00"))  # from the member that can be read
+    assert engine._seen(IN_USE, s) == Seen(False, at("21:50"))  # one that drops out has changed too: it may have seen someone until then
     _since(fake_ha, LOUNGE, "on", "21:55")
     assert engine._seen(IN_USE, s) == Seen(True, None)
 
@@ -187,6 +188,16 @@ async def test_with_nothing_remembered_a_groups_hold_counts_from_its_last_change
     assert SUNNY in await _tick(engine, on_the_day(9, 0))
     fake_ha.set(LOUNGE, "off", _age_s=6 * 60)
     assert CLOUDY in await _tick(engine, on_the_day(9, 2))
+
+
+async def test_with_nothing_remembered_a_sensor_that_drops_out_of_a_group_is_not_motion(engine, fake_ha):
+    """It has not seen anybody come: no look for motion comes up because a battery has died."""
+    _follows_the_group(engine, fake_ha)
+    fake_ha.set(LOUNGE, "unavailable")
+    assert CLOUDY in await _tick(engine, on_the_day(9, 0))
+    assert engine.last_status.motion["active"] is False and engine.motion_last_on == {}
+    fake_ha.set(HALL, "off", _age_s=4 * 60)  # (the hall, which can be read, cleared four minutes ago)
+    assert SUNNY in await _tick(engine, on_the_day(9, 1))
 
 
 async def test_someone_seen_by_a_group_between_two_ticks_wakes_the_tick_and_is_remembered(engine, fake_ha):
@@ -557,6 +568,20 @@ async def test_a_sensor_that_cannot_be_read_neither_holds_nor_ends(site):
     assert AT_ITS_LATEST in _said(e) and "closing" not in e.applied and _journal(e, "fading_off") == []
 
 
+async def test_a_sensor_that_drops_out_counts_from_when_it_did(site):
+    """The lounge has been empty since 20:00. Somebody is in the hall, whose sensor drops out at 22:00: that says nothing of
+    whether they have gone, so the building is quiet since then, not since 20:00."""
+    e, ha = site
+    _quiet_since(ha, "20:00")
+    _someone(ha)
+    assert await _tick(e, at("21:59")) == []
+    _since(ha, HALL, "unavailable", "22:00")
+    assert e._seen(IN_USE, e.settings()) == Seen(False, at("22:00"))
+    for when in ("22:01", "22:14"):
+        assert await _tick(e, at(when)) == [] and "closing" not in e.applied, when
+    assert _faded(await _tick(e, at("22:15"))) == [("scene.night_quiet", 600)]
+
+
 @pytest.mark.parametrize("why", ["auto mode off", "Home Assistant away"])
 async def test_quiet_while_nothing_can_be_sent_begins_when_it_can(site, why):
     e, ha = site
@@ -756,6 +781,28 @@ async def test_a_keypad_change_during_the_fade_out_is_not_judged(site):
     assert _chapter(e) == "default:nightlight"
     await ha.fire("switch.led_day_cloudy", "on")  # once the chapter has ended a change is judged as any
     assert e.hold.active
+
+
+@pytest.mark.parametrize("beneath", ["night_quiet", "evening_dark"], ids=["another look beneath", "the same scene beneath"])
+async def test_a_change_that_waits_to_be_put_back_is_left_as_set_once_the_fade_out_begins(store, fake_ha, tmp_path, monkeypatch, beneath):
+    """Also when the default's look is of the very scene of the chapter's, and the record names the same look before and after."""
+    for name, value in (("SETTLE_S", 0.02), ("BLIND_S", 0)):
+        monkeypatch.setattr(hands, name, value)
+    monkeypatch.setattr(engine_module, "STILL_S", 0.4)
+    looks = [Variant(key="on", label="On", scene_ids=[beneath])]
+    e, ha = await _site(store, fake_ha, tmp_path, on_hand_change="put_back", night={"variants": looks})
+    _quiet_since(ha, "21:40")
+    ha.set("light.bar", "on", friendly_name="Bar")
+    await _tick(e, at("21:54"))
+    await ha.fire("light.bar", "off", friendly_name="Bar")
+    await ha.fire("switch.led_evening", "off")
+    await asyncio.sleep(0.1)  # (judged: it waits for the lights to have been still)
+    assert e._put_back["phase"] == "waiting" and not e.hold.active
+    await _tick(e, at("21:55"))
+    assert e.last_status.closing is not None and e._put_back["phase"] == "waiting"
+    ha.calls.clear()
+    await asyncio.wait_for(e._put_back_task, 5)
+    assert ha.calls == [] and _logged(e, "put back") == ["Bar switched off at a wall control: not put back, the chapter is fading out"]
 
 
 async def test_the_sky_changing_during_the_fade_out_sends_no_look_of_the_chapter(site_with_two_evening_looks):

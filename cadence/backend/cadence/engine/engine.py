@@ -207,7 +207,7 @@ class Seen(NamedTuple):
     """Whether a sensor reference sees someone (`Engine._seen`)."""
 
     on: bool | None  # None: no opinion (unavailable, unknown, an empty or missing group, Home Assistant not connected)
-    since: datetime | None  # when it is off: when it last changed, the latest of a group's members that can be read; else None
+    since: datetime | None  # when it is off: when it last changed, the latest of a group's members, readable or not; else None
 
 
 def _minutes(m: float | None) -> float | int | None:
@@ -1619,17 +1619,23 @@ class Engine:
             self._hand_changed(entity_id, ns)
 
     def _running_the_look(self) -> bool:
-        """Whether Cadence is running the look, so that a keypad change is someone's doing: a look is on, auto mode is on,
-        the building is in use, and the lights are not on their way back to the away look, nor to the default beneath."""
-        if self.applied is None or not (self.last_status and self.last_status.auto_active):
-            return False
-        if self._fading_out():
-            return False  # a light changed now stays as set until the chapter has ended, and then goes with the rest
-        if self.presence and self.presence.state != "in_use":
-            return False  # an empty or emptying building: keypad LEDs follow the lights going off, nobody pressed anything
-        if self.away and self.away.state == "returning":
-            return False  # the lights are on their way back to the away look, and keypad LEDs follow them
-        return True
+        """Whether Cadence is running the look, so that a keypad change is someone's doing."""
+        return self._not_running_the_look() is None
+
+    def _not_running_the_look(self) -> str | None:
+        """Why Cadence is not running the look (in plain words), or None when it is: auto mode is on, the building is in use, the
+        lights are not on their way back to the away look, nor to the default beneath, and a look is on."""
+        if not (self.last_status and self.last_status.auto_active):
+            return "auto mode is off"
+        if self.presence and self.presence.state != "in_use":  # keypad LEDs follow the lights going off: nobody pressed anything
+            return "the building is empty" if self.presence.state == "empty" else "the lights are fading off"
+        if self.away and self.away.state == "returning":  # and here they follow the away look
+            return "the away lights are coming back"
+        if self._fading_out():  # a light changed now stays as set until the chapter has ended, and then goes with the rest
+            return "the chapter is fading out"
+        if self.applied is None:
+            return "no look is on"
+        return None
 
     def _hand_changed(self, led: str, state: str) -> None:
         """Someone changed the lights: the look's LED went off, or another scene's came on. On a chapter that holds,
@@ -1872,23 +1878,15 @@ class Engine:
     def _put_back_stops(self, look: tuple | None, holds: int, since: float | None = None) -> str | None:
         """Why the look `look` may not be put back now (in plain words), or None when it may: no hold has begun since
         `holds` were counted, Home Assistant is connected (and has not reconnected since `since`, the wait's first change:
-        what it did in between is not known), Cadence runs the look as `_check_led` asks, and it is still the look that
-        was on."""
+        what it did in between is not known), Cadence is running the look, as `_check_led` asks (`_not_running_the_look`), and
+        it is still the look that was on."""
         if self.hold.active or holds != self._holds_begun:
             return "a hold began"
         if not self.ha.connected.is_set():
             return "Home Assistant is not connected"
         if since is not None and self.hands.blind_since(since):
             return "Home Assistant reconnected"
-        if not (self.last_status and self.last_status.auto_active):
-            return "auto mode is off"
-        if self.presence and self.presence.state == "empty":
-            return "the building is empty"
-        if self.presence and self.presence.state != "in_use":
-            return "the lights are fading off"
-        if self.away and self.away.state == "returning":
-            return "the away lights are coming back"
-        return self._look_moved(look, self._look_key())
+        return self._not_running_the_look() or self._look_moved(look, self._look_key())
 
     @staticmethod
     def _look_moved(look: tuple | None, now: tuple | None) -> str | None:
@@ -3340,8 +3338,11 @@ class Engine:
             return True, ref
         hold = (chapter.motion_hold_minutes if chapter else 5) * 60
         last = self.motion_last_on.get(ref)
-        if last is None and seen.since is not None:
-            last = seen.since.timestamp()
+        if last is None and seen.on is False:
+            # Nothing is remembered: from the last change of a sensor that can be read. (Not `since`: one that has just dropped out
+            # keeps a building from being quiet, but it has not seen anybody come.)
+            cleared = self._last_change(e for e in self._sensor_members(ref, s) if self.ha.is_on(e) is not None)
+            last = cleared.timestamp() if cleared is not None else None
         if last is not None and time.time() - last < hold:
             return True, ref
         return seen.on, ref
@@ -4395,12 +4396,16 @@ class Engine:
             return Seen(None, None)
         if state == "on":
             return Seen(True, None)
+        # A member that dropped out counts from when it did: it may have seen someone until then.
+        return Seen(False, self._last_change(self._sensor_members(ref, s)))
+
+    def _last_change(self, entities: Iterable[str]) -> datetime | None:
+        """When one of these last changed state, dropping out and coming back included. None: not known of any."""
         changed: list[datetime] = []
-        for e in self._sensor_members(ref, s):
-            if self.ha.is_on(e) is not None:
-                with contextlib.suppress(KeyError, TypeError, ValueError):  # (no time given, or one that cannot be read)
-                    changed.append(datetime.fromisoformat(self.ha.states[e]["last_changed"]))
-        return Seen(False, max(changed, default=None))
+        for e in entities:
+            with contextlib.suppress(KeyError, TypeError, ValueError):  # (no time given, or one that cannot be read)
+                changed.append(datetime.fromisoformat(self.ha.states[e]["last_changed"]))
+        return max(changed, default=None)
 
     def _seen_by(self, ref: str | None, s: Settings) -> str:
         """Who a sensor reference sees, for people: the name of the first of its members that is on, else its own label."""
