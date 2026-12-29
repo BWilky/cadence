@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from cadence.engine import engine as engine_module
-from cadence.engine.engine import KIND_PLAN, Engine, Seen
+from cadence.engine.engine import KIND_PLAN, KIND_TEMPLATE, Engine, Seen
 from cadence.engine.quiet import MAX_QUIET_MINUTES, quiet_for, quiet_step
 from cadence.engine.schedule import resolve_day
 from cadence.models import (
@@ -631,6 +631,95 @@ async def test_someone_seen_during_the_fade_out_brings_the_look_straight_back(si
     assert _faded(await _tick(e, at("22:25"))) == [("scene.night_quiet", 600)]
 
 
+async def test_someone_seen_during_the_fade_out_ends_a_manual_hold_too(site):
+    """As someone who walks into an empty building does. (One can begin while the fade-out is being sent.)"""
+    e, ha = site
+    _quiet_since(ha, "21:40")
+    await _tick(e, at("21:55"))
+    _freeze(e, at("21:56"))
+    e._begin_hold("The lights were changed by hand")
+    assert _pressed(await _tick(e, at("21:57"))) == [] and e.hold.active and e.last_status.closing is not None
+    _someone(ha)
+    assert _pressed(await _tick(e, at("21:58"))) == ["scene.evening"] and "closing" not in e.applied
+    assert not e.hold.active and _logged(e, "Manual hold") == ["Manual hold released: the building is in use again"]
+    assert [x["why"] for x in _journal(e, "hold_released")] == ["in_use"]
+
+
+def _new_end(e: Engine, end: ChapterStart | None) -> None:
+    """The page's edit of Evening's end, on the template that runs."""
+    doc = e.store.get(KIND_TEMPLATE, "standard_day")
+    doc["chapters"][0]["end"] = end.model_dump() if end is not None else None
+    e.store.put(KIND_TEMPLATE, "standard_day", doc)
+
+
+@pytest.mark.parametrize("end", [None, clock("23:00")], ids=["removed", "another kind"])
+async def test_a_fade_out_whose_end_is_gone_brings_the_look_back(site, end):
+    e, ha = site
+    _quiet_since(ha, "21:40")
+    await _tick(e, at("21:55"))
+    await ha.fire("switch.led_evening", "off")  # the lights leave the look
+    _new_end(e, end)
+    calls = await _tick(e, at("21:57"))
+    assert _pressed(calls) == ["scene.evening"] and _faded(calls) == []  # at once
+    assert "closing" not in e.applied and e.last_status.closing is None and _chapter(e) == "evening"
+    assert _said(e)[-1] == "'Evening' no longer ends when the building is quiet: back to 'Evening' · On"
+    assert _journal(e, "lights_on") == [] and e.journal.events[-1]["band"] == "lit"  # nobody was seen
+    await ha.fire("switch.led_evening", "on")
+    assert await _tick(e, at("22:06")) == [] and e.ended == {} and not e.hold.active
+    await ha.fire("switch.led_evening", "off")
+    assert e.hold.active  # a change by hand is judged again
+
+
+async def test_a_fade_out_whose_end_is_gone_brings_nothing_back_under_a_manual_hold(site):
+    e, ha = site
+    _quiet_since(ha, "21:40")
+    await _tick(e, at("21:55"))
+    _freeze(e, at("21:56"))
+    e._begin_hold("The lights were changed by hand")
+    _new_end(e, None)
+    assert _pressed(await _tick(e, at("21:57"))) == [] and e.hold.active
+    e.release_hold()
+    assert _pressed(await _tick(e, at("21:58"))) == ["scene.evening"] and "closing" not in e.applied
+
+
+async def test_a_chapter_that_waits_for_the_next_one_neither_fades_out_nor_comes_back(site):
+    """A template changed "from the next chapter": the chapter that counts as current was never sent."""
+    e, ha = site
+    evening = _ch("evening", clock("18:30"), "evening_dim", end=QUIET_END)
+    _tmpl(e, evening, _ch("late", clock("22:30")), default="nightlight", tid="other", name="Other")
+    _freeze(e, at("21:00"))
+    ok, _ = await e.swap_template({"template_id": "other", "when": "next_chapter"})
+    await _tick(e, at("21:00"))
+    assert ok and e.applied["deferred"]
+    _quiet_since(ha, "21:05")
+    ha.calls.clear()
+    for when in ("21:20", "21:30", "22:29"):
+        assert await _tick(e, at(when)) == [] and "closing" not in e.applied and e.applied["deferred"], when
+    assert _journal(e, "fading_off") == []
+    assert _pressed(await _tick(e, at("22:30"))) == ["scene.day_sunny"] and _chapter(e) == "late"
+
+
+async def test_an_outage_during_the_fade_out_sends_nothing_and_it_ends_when_it_was_due(site):
+    e, ha = site
+    s = e.settings()
+    s.resend_after_minutes = 2
+    e.save_settings(s)
+    _quiet_since(ha, "21:40")
+    await _tick(e, at("21:55"))
+    await _tick(e, at("21:56"))
+    ha.connected.clear()
+    e._on_connection(False)
+    await _tick(e, at("21:58"))
+    ha.connected.set()
+    e._on_connection(True)
+    for when in ("22:00", "22:01", "22:04"):
+        assert await _tick(e, at(when)) == [] and e.last_status.closing is not None, when
+    assert _logged(e, "Back after") == []
+    assert _faded(await _tick(e, at("22:05"))) == [("scene.night_quiet", 600)]
+    assert e.ended == {f"{DAY}|evening": at("22:05").isoformat()} and _chapter(e) == "default:nightlight"
+    assert _logged(e, "Back after") == []
+
+
 async def test_a_keypad_change_during_the_fade_out_is_not_judged(site):
     e, ha = site
     _quiet_since(ha, "21:40")
@@ -684,6 +773,43 @@ async def test_the_looks_of_a_fade_out_are_for_the_sky_as_it_is(store, fake_ha, 
     assert await _tick(e, at("21:57")) == [] and e.last_status.sky["held"] == "transition"
     _someone(ha)
     assert _pressed(await _tick(e, at("21:58"))) == ["scene.evening"]
+
+
+async def test_the_sky_is_held_as_ever_while_a_fade_out_cannot_begin(store, fake_ha, tmp_path):
+    """Close to the next chapter a new light level moves no look, and the status says so: also while the building is quiet
+    but auto mode is off, so that nothing fades out."""
+    looks = [
+        Variant(key="on", label="On", when=VariantCondition(sky=["sunny"]), scene_ids=["evening_dark"]),
+        Variant(key="dim", label="Dim", scene_ids=["evening_dim"]),
+    ]
+    e, ha = await _site(store, fake_ha, tmp_path, _ch("late", clock("22:15")), variants=looks)
+    quick(e)
+    _quiet_since(ha, "21:40")
+    await _tick(e, at("21:50"))
+    e.set_auto_override("off")
+    ha.set("sensor.lux", "100")
+    for when in ("21:54", "21:55", "21:56"):
+        assert await _tick(e, at(when)) == [], when
+        assert (e.last_status.sky["held"], e.last_status.variant["key"]) == ("chapter_end", "on"), when
+
+
+async def test_a_chapter_of_the_night_that_would_fade_out_starts_by_light(store, fake_ha, tmp_path):
+    """Late, marked after midnight at dawn (06:30) by light, may start from 03:30. The building is quiet, so its end would
+    begin at once: with Owl still to come the default beneath is the night's own day's, and it would fade out to it. The new
+    date's template picks none, and an end with nothing to fade to would have kept Late from starting."""
+    dawn = marked(kind="sun", sun_event="dawn", direction="rising", light_lux=200)
+    late = _ch("late", dawn, "evening_dim", end=ChapterStart(kind="quiet", entity_id=IN_USE, quiet_minutes=15, latest="07:30"))
+    e, ha = await _site(store, fake_ha, tmp_path, late, _ch("owl", marked(kind="clock", time="07:00")), end=None)
+    _tmpl(e, _ch("morning", clock("08:00")), default=None, tid="other", name="Other")
+    _plan(e, "2026-09-23", template_id="other")
+    _quiet_since(ha, "02:00", day=23)
+    when = at("03:20", day=23)
+    while when <= at("03:35", day=23):
+        ha.set("sensor.lux", "250", device_class="illuminance")
+        await _tick(e, when)
+        when += timedelta(minutes=1)
+    assert _logged(e, "'Late' started by light") and _chapter(e) == "late" and e.last_status.closing is not None
+    assert _said(e)[-1] == "'Late' has been quiet for 15 min: fading to 'Nightlight' · Quiet"
 
 
 async def test_a_start_by_light_asks_a_quiet_end_and_writes_nothing(site):
