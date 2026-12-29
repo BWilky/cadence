@@ -8,7 +8,9 @@ previews, every Activity line and the number of calendar calls. `AS_BEFORE` was 
 `git archive 8ad565f cadence/backend` export with this file copied in, `PYTHONPATH` set to the export's backend. Since 0.29.0
 one of the Planner's days differs: the Monday before the site's first tick, which no rule took, is "default" there, no longer
 what the rules would say of it now ("Weekdays · Monday"); and Activity has two lines more, for the one calendar of two that is
-left out: that it could not be read, and that it is being read again."""
+left out: that it could not be read, and that it is being read again. Since 0.31.0 what is hashed is the trace without auto
+mode's fields, which that release takes out, by the one list of `test_as_before.py` (`_without_auto_mode`). The hash was made
+again for that while they were still there, from a trace that gave the old hash with them. It must not be made again without them."""
 
 from __future__ import annotations
 
@@ -23,10 +25,11 @@ from cadence.models import TemplateRule
 from cadence.seed import load_seed
 
 from .conftest import make_engine
+from .test_as_before import as_compared
 from .test_rejudge import BOOKED, DAY, GUESTS, NORTH, SOUTH, WEEKDAYS, _booking, _cal, _client, _sensor, _site, _tick
 
 NEW_KEYS = ("conditions", "open_until")
-AS_BEFORE = {"posts": 7, "calls": 12, "lines": 9, "views": 23, "sha256": "5aa67e882914667880899625dfe34ef7711b425fb86ac14233e606a839d25f7f"}
+AS_BEFORE = {"posts": 7, "calls": 12, "lines": 9, "views": 23, "sha256": "cb9177a672389c2de74d3dafee92f2fa7f2f3af23ccd5f03f1b47daa69019c34"}
 
 
 @pytest.fixture
@@ -34,6 +37,15 @@ def eng(store, fake_ha, tmp_path):
     load_seed(store, "starter")
     fake_ha.config["time_zone"] = "Etc/GMT+7"
     return make_engine(store, fake_ha, tmp_path)
+
+
+def _without_auto_mode(trace: dict) -> dict:
+    """The trace as it is compared: what `test_as_before.py` leaves out left out of its posts, its days and their plans, and what
+    it reads as one read so."""
+    trace = json.loads(json.dumps(trace, default=str))
+    posted = [{"entity": eid, "state": state, "attributes": attrs} for eid, state, attrs in trace["posts"]]
+    as_compared({"posted": posted, "days": trace["views"], "plans": [d["plan"] for d in trace["views"] if d["plan"]]})
+    return {**trace, "posts": [[p["entity"], p["state"], p["attributes"]] for p in posted]}
 
 
 def _summary(trace: dict) -> dict:
@@ -96,6 +108,6 @@ async def _trace(eng, fake_ha) -> tuple[dict, list]:
 
 async def test_a_site_with_no_named_condition_posts_and_answers_as_before(eng, fake_ha):
     trace, added = await _trace(eng, fake_ha)
-    assert _summary(trace) == AS_BEFORE
+    assert _summary(_without_auto_mode(trace)) == AS_BEFORE
     assert all(a["conditions"] in (None, []) for a in added)  # (None at 8ad565f, where the key did not exist)
     assert all("holds" not in d for p in trace["posts"] if p[0] == "sensor.cadence_days" for d in p[2]["days"])

@@ -26,10 +26,10 @@ worktree's. Done again it gives the same bytes: a run goes by one clock, which s
 nothing in it is left to chance. The record must not be made again on code without auto mode, whatever fails here: it would then
 hold what Cadence does, no longer what it did. The recorder refuses once the setting is gone.
 
-Until then the three days were held to a record of their own, made on 0.22.0 (`as_before_0_22.json`). The code this record was
-made on still ran them exactly as that one had them, so what is recorded of them here is what 0.22.0 did, and the status, what
-else is stored and the sky's entity besides. The old record holds auto mode's fields as well: kept, it would have needed the same
-exceptions a second time, to say again what this one says. So it was retired."""
+Until then the three days were held to a record of their own, made on 0.22.0 (`as_before_0_22.json`), also with auto mode "always".
+The code this record was made on still ran them exactly as that one had them, so what is recorded of them here is what 0.22.0 did,
+and the status, what else is stored and the sky's entity besides. The old one had become a duplicate that said less, and was
+retired."""
 
 import asyncio
 import json
@@ -59,10 +59,11 @@ VERSION = "<version>"  # the status entity's `version`: which release ran, norma
 
 # ------------------------------------------------------------------------------------- what is not compared as it was recorded
 #
-# This is the whole of it. Auto mode goes, and with it what is posted, shown to the pages and stored of it. Everything else has to
-# be as it was. What changes while Cadence is switched off is not here: no run switches it off, so a `paused` or an event for it
-# that turned up would be a difference. A place is the way to it through a whole step (`_whole`), with `[]` for every entry of a
-# list; where a step has no such place there is nothing to do.
+# This is the whole of it, for this record and for the two other tests that hold a site to what was recorded of it with auto mode
+# there (`test_carried_day.py`, `test_conditions_reported_as_before.py`). Auto mode goes, and with it what is posted, shown to the
+# pages and stored of it. Everything else has to be as it was. What changes while Cadence is switched off is not here: no run
+# switches it off, so a `paused`, an event or a mark for it that turned up would be a difference. A place is the way to it through a
+# whole step (`_whole`), with `[]` for every entry of a list; where a step has no such place there is nothing to do.
 
 # Left out, whatever is there: the place, and why.
 LEFT_OUT = {
@@ -76,16 +77,23 @@ LEFT_OUT = {
     "posted[].attributes.auto_windows": "the day's hours: there are none",
     "posted[].attributes.templates[].auto_now": "whether Cadence would drive on that template: on any",
     "posted[].attributes.templates[].auto_at": "from when it would: there are no hours to wait for",
-    # The same three on the status the pages read.
+    # On the status the pages read, and on each day the Planner is given (no run here asks for those, another test does).
     "status.auto_active": "as posted",
     "status.auto_reason": "as posted",
     "status.auto_override": "as posted",
-    # Two keys of the stored runtime record, three of the stored settings.
+    "days[].auto_mode": "as posted",
+    "days[].auto_windows": "as posted",
+    # Stored: in the runtime record, the journal, the settings and the planned days.
     "saved.auto_override": "on or off for today: the switch is stored as `pause`, and only while Cadence is off",
     "saved.auto_override_date": "the day that was for",
+    "journal.marks.auto": "whether it drove when the journal last looked: what the event was told from",
     "settings.auto_source": "the setting goes",
     "settings.auto_schedule": "the setting goes",
     "settings.auto_entity": "the setting goes",
+    "settings.rules[].auto": "a rule's own choice, which goes: every rule here says `default`",
+    "settings.schema_version": "the shape the settings are stored in: the upgrade counts it up, whatever Cadence does",
+    "plans[].auto": "a day's own choice, which goes: every day here says `default`",
+    "plans[].auto_windows": "a day's own hours, which go: no day here has any",
 }
 # Read as one: at the place, the first word is the second's old name. Any other word there is compared as it is.
 READ_AS_ONE = {
@@ -108,7 +116,7 @@ def _holders(step: dict, place: str) -> tuple[list[dict], str]:
     return [d for d in found if key in d], key
 
 
-def _as_compared(step: dict) -> dict:
+def as_compared(step: dict) -> dict:
     """A whole step with what is left out taken out, and what is read as one under its new name. The step itself is changed: what it
     shares with the next one is then as it should be already, and a second time changes nothing."""
     for place in LEFT_OUT:
@@ -158,7 +166,7 @@ STANDING = ("applied", "hold", "journal", "saved", "settings", "plans", "runs", 
 
 
 def _whole(steps: list[dict]) -> Iterator[dict]:
-    """Each step in full, from what was written of it and of those before, as it is compared (`_as_compared`)."""
+    """Each step in full, from what was written of it and of those before, as it is compared (`as_compared`)."""
     standing: dict[str, Any] = {}
     posts: dict[str, dict] = {}
     for step in steps:
@@ -170,7 +178,7 @@ def _whole(steps: list[dict]) -> Iterator[dict]:
                 state, change = post
                 posts[eid] = {"entity": eid, "state": state, "attributes": _changed(posts.get(eid, {}).get("attributes"), change)}
             posted.append(posts[eid])
-        yield _as_compared({"calls": [], "activity": [], **step, **standing, "posted": posted})
+        yield as_compared({"calls": [], "activity": [], **step, **standing, "posted": posted})
 
 
 def _differences(was, now, place: str = "") -> Iterator[str]:
@@ -192,19 +200,29 @@ def _differences(was, now, place: str = "") -> Iterator[str]:
         yield f"{place}: was {was!r}, is {now!r}"
 
 
-def held_to_the_record(name: str, steps: list[dict]) -> None:
-    """Compare a run with the record of it, step by step. Or make that record, when the environment asks for it."""
-    if os.environ.get("CADENCE_RECORD_AS_BEFORE"):
-        assert "auto_source" in Settings.model_fields, "auto mode is gone: what is recorded now would not be what Cadence did with it"
-        runs = json.loads(RECORD.read_text()) if RECORD.exists() else {}
-        RECORD.write_text(json.dumps({**runs, name: steps}, sort_keys=True, separators=(",", ":")) + "\n")
-        print(f"recorded {name}: {len(steps)} steps, from {cadence.__file__}")
-        return
-    recorded = json.loads(RECORD.read_text())[name]
+def compare(name: str, recorded: list[dict], steps: list[dict]) -> None:
+    """Fail at the first step that is not as recorded, but for `LEFT_OUT` and `READ_AS_ONE`, and say what differs in it."""
     assert [step["at"] for step in steps] == [step["at"] for step in recorded]
     for was, now in zip(_whole(recorded), _whole(steps), strict=True):
         found = list(_differences(was, now))
         assert not found, f"{name} at {was['at']}:\n" + "\n".join(found)
+
+
+def recording() -> bool:
+    """Whether the environment asks for a record to be made, not compared with. Refused on code without auto mode."""
+    asked = bool(os.environ.get("CADENCE_RECORD_AS_BEFORE"))
+    assert not asked or "auto_source" in Settings.model_fields, "auto mode is gone: this would record what Cadence does, not what it did"
+    return asked
+
+
+def held_to_the_record(name: str, steps: list[dict]) -> None:
+    """Compare a run with the record of it, step by step. Or make that record, when asked to."""
+    if recording():
+        runs = json.loads(RECORD.read_text()) if RECORD.exists() else {}
+        RECORD.write_text(json.dumps({**runs, name: steps}, sort_keys=True, separators=(",", ":")) + "\n")
+        print(f"recorded {name}: {len(steps)} steps, from {cadence.__file__}")
+        return
+    compare(name, json.loads(RECORD.read_text())[name], steps)
 
 
 # ------------------------------------------------------------------------------------- a run

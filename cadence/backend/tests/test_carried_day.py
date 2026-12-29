@@ -5,13 +5,13 @@ until it ends; and the status says which template it is from and until when it c
 `data/carried_no_end_0_29.json` is a record of two days run on 0.29.0 (`main` at a1fbefa), a Vacant day and the Occupied day
 after it, whose chapters have no end: what must not change. It is recorded and compared as `test_as_before.py`'s is (its
 docstring says how), with `python -m pytest tests/test_carried_day.py -k post_and_send`; so this file imports nothing
-that 0.29.0 does not have."""
+that 0.29.0 does not have. The record holds auto mode's fields, which 0.31.0 takes out: it is as it was made, and what the
+comparison leaves out of it and reads as one is that file's one list."""
 
 from __future__ import annotations
 
 import asyncio
 import json
-import os
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -26,7 +26,7 @@ from cadence.seed import load_seed
 
 from .conftest import make_engine
 from .test_after_midnight import LATE, _scene, marked
-from .test_as_before import VERSION, _change, _json
+from .test_as_before import VERSION, _change, _json, compare, recording
 from .test_chapter_ends import CLOUDY, EVENING, SUNNY, _ch, _chapter, _logged, _tick, clock
 from .test_default_chapter import _def, _plan, _tmpl
 from .test_presence import _block
@@ -430,12 +430,8 @@ async def _two_days(e: Engine) -> list[dict]:
 
 async def test_two_days_that_carry_a_chapter_with_no_end_post_and_send_as_before(site):
     now = await _two_days(site)
-    if os.environ.get("CADENCE_RECORD_AS_BEFORE"):
+    if recording():
         print(f"recorded from {cadence.__file__}")
         GOLDEN.write_text(json.dumps(now, sort_keys=True, separators=(",", ":")) + "\n")
         return
-    before = json.loads(GOLDEN.read_text())
-    assert [t["at"] for t in now] == [t["at"] for t in before]
-    for was, step in zip(before, now, strict=True):
-        for key in sorted(set(was) | set(step)):
-            assert step.get(key) == was.get(key), f"{was['at']}: {key}"
+    compare("two days", json.loads(GOLDEN.read_text()), now)
