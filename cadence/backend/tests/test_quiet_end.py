@@ -8,17 +8,19 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from cadence.engine.engine import Seen
-from cadence.engine.quiet import quiet_step
+from cadence.engine.engine import KIND_PLAN, Seen
+from cadence.engine.quiet import MAX_QUIET_MINUTES, quiet_for, quiet_step
 from cadence.engine.schedule import resolve_day
-from cadence.models import ChapterStart, SensorGroup, Settings, Template, Variant, VariantCondition
+from cadence.models import ChapterStart, DayPlan, SensorGroup, Settings, Template, Variant, VariantCondition
 from cadence.seed import load_seed
 
 from .conftest import make_engine
+from .test_away import _setup as _away_setup
 from .test_chapter_ends import CLOUDY, SUNNY, _ch, _chapter, _template, _tick, clock
 from .test_chapter_ends import at as on_the_day
 from .test_default_chapter import _def, _tmpl
 from .test_engine import _configure
+from .test_presence import _setup as _presence_setup
 
 ZONE = ZoneInfo("Etc/GMT+7")
 HALL, LOUNGE = "binary_sensor.hall", "binary_sensor.lounge"
@@ -176,6 +178,49 @@ async def test_one_member_of_a_group_of_mode_all_is_not_motion(engine, fake_ha):
     assert IN_USE in engine.motion_last_on
 
 
+async def test_someone_seen_between_two_ticks_under_yesterdays_chapter_is_remembered(engine, fake_ha):
+    """The evening runs on past midnight into a day none of whose chapters names its sensor."""
+    _configure(engine, fake_ha)
+    _group(engine)
+    _template(engine, _ch("evening", clock("18:00"), variants=LOOKS, motion_entity=IN_USE, motion_hold_minutes=5))
+    engine.store.put(KIND_PLAN, "2026-09-23", DayPlan(date="2026-09-23", chapters=[_ch("morning", clock("07:00"))]).model_dump())
+    fake_ha.set(HALL, "off", _age_s=3600)
+    fake_ha.set(LOUNGE, "off", _age_s=3600)
+    assert CLOUDY in await _tick(engine, on_the_day(20, 0))
+    assert await _tick(engine, on_the_day(0, 30, day=23)) == [] and _chapter(engine) == "evening"
+    engine.motion_last_on[IN_USE] = 0.0  # seen long ago, so the hold does not count from the last change
+    await fake_ha.fire(LOUNGE, "on")
+    await fake_ha.fire(LOUNGE, "off")
+    assert SUNNY in await _tick(engine, on_the_day(0, 31, day=23))
+
+
+async def test_a_motion_sensor_that_is_the_buildings_presence_sensor_too_is_remembered(engine, fake_ha):
+    _presence_setup(engine, fake_ha)
+    sensor = engine.settings().motion_entity
+    await engine.tick()
+    assert sensor in engine._presence_members and sensor not in engine.motion_last_on
+    await fake_ha.fire(sensor, "on")
+    assert sensor in engine.motion_last_on
+
+
+async def test_a_motion_sensor_that_is_the_away_sensor_too_is_remembered(engine, fake_ha):
+    _away_setup(engine, fake_ha)
+    s = engine.settings()
+    s.motion_entity = s.away.sensor
+    engine.save_settings(s)
+    await engine.tick()
+    assert s.away.sensor in engine._away_members and s.away.sensor not in engine.motion_last_on
+    await fake_ha.fire(s.away.sensor, "on")
+    assert s.away.sensor in engine.motion_last_on
+
+
+async def test_what_a_sensor_says_while_home_assistant_is_not_connected_is_not_remembered(engine, fake_ha):
+    _follows_the_group(engine, fake_ha)
+    fake_ha.connected.clear()
+    await fake_ha.fire(LOUNGE, "on")
+    assert IN_USE not in engine.motion_last_on
+
+
 async def test_a_default_whose_motion_sensor_is_a_group_sees_motion(engine, fake_ha):
     _configure(engine, fake_ha)
     _group(engine)
@@ -267,6 +312,27 @@ def test_with_nothing_to_fade_to_it_ends_when_quiet(fade_s, act):
     assert quiet_step(at("22:15"), earliest=None, latest=None, quiet=Q, fade=fade, on=False, since=at("22:00"), closing=None) == act
 
 
+@pytest.mark.parametrize(
+    "minutes, quiet",
+    [(15, 15), (0.5, 0.5), (1440, 1440), (1441, 1440), (1e300, 1440)] + [(m, None) for m in (None, 0, -5, float("nan"), float("inf"), float("-inf"))],
+)
+def test_how_long_it_must_be_quiet_has_one_reader_and_one_limit(minutes, quiet):
+    end = ChapterStart(kind="quiet", entity_id=IN_USE, quiet_minutes=minutes)
+    assert quiet_for(end) == (None if quiet is None else timedelta(minutes=quiet))
+    assert MAX_QUIET_MINUTES == 1440
+
+
+def test_with_no_time_to_be_quiet_for_it_ends_only_at_the_latest():
+    """A stored end with no quiet minutes that can be read. A fade-out already under way still runs to its end."""
+    seen = {"earliest": None, "latest": at("23:30"), "quiet": None, "fade": F, "on": False, "since": at("19:00")}
+    assert quiet_step(at("23:29"), **seen, closing=None) == "stay"
+    assert quiet_step(at("23:30"), **seen, closing=None) == "end"
+    fading = (at("22:15"), at("22:25"))
+    assert quiet_step(at("22:20"), **seen, closing=fading) == "stay"
+    assert quiet_step(at("22:20"), **{**seen, "on": True}, closing=fading) == "reopen"
+    assert quiet_step(at("22:25"), **seen, closing=fading) == "end"
+
+
 def test_a_quiet_end_is_laid_out_as_the_other_waiting_ends_are():
     end = ChapterStart(kind="quiet", entity_id=IN_USE, quiet_minutes=15, earliest="21:00", latest="04:00")
     template = Template(id="t", name="T", chapters=[_ch("evening", clock("18:30"), end=end)])
@@ -286,3 +352,14 @@ async def test_a_stored_start_of_the_quiet_kind_starts_at_its_latest(engine, fak
     assert await _tick(engine, on_the_day(9, 59)) == [] and _chapter(engine) == "day"
     assert CLOUDY in await _tick(engine, on_the_day(10, 0))
     assert _chapter(engine) == "odd"
+
+
+async def test_the_sensor_of_a_quiet_end_wakes_the_tick(engine, fake_ha):
+    _configure(engine, fake_ha)
+    _group(engine)
+    end = ChapterStart(kind="quiet", entity_id=IN_USE, quiet_minutes=15, latest="23:30")
+    _template(engine, _ch("evening", clock("18:00"), end=end))
+    await _tick(engine, on_the_day(19, 0))
+    engine._wake.clear()
+    await fake_ha.fire(LOUNGE, "on")
+    assert engine._wake.is_set()

@@ -15,6 +15,7 @@ from pydantic import BaseModel, ValidationError
 
 from ..chapters import KIND_CHAPTER, SHARED_FIELDS, default_users, promote, users
 from ..engine.engine import KIND_LAMP_SCENE, KIND_PLAN, KIND_SCENE, KIND_TEMPLATE, Engine, without_line
+from ..engine.quiet import MAX_QUIET_MINUTES, quiet_for
 from ..engine.schedule import rises
 from ..engine.site import Site, UnknownStoryline
 from ..migrate import SHARE_DAYS_BACK, migrate_chapters
@@ -444,18 +445,25 @@ def _check_marks(entries: list[Entry], stored: list[dict]) -> None:
             raise HTTPException(400, f'"{name}" cannot start after midnight: {why}')
 
 
-def _quiet_end_needs(end: ChapterStart) -> str | None:
-    """What an end "when the building is quiet" still needs, or None when it has it all."""
+def _why_not_when_quiet(end: ChapterStart) -> str | None:
+    """Why an end "when the building is quiet" cannot be saved as it is, or None when it can."""
     if not end.entity_id:
-        return "a sensor"
-    if end.quiet_minutes is None or not math.isfinite(end.quiet_minutes) or end.quiet_minutes <= 0:
-        return "a number of quiet minutes"
-    return None if end.latest else "a latest time"
+        return "it needs a sensor"
+    if quiet_for(end) is None:
+        return "it needs a number of quiet minutes"
+    if end.quiet_minutes > MAX_QUIET_MINUTES:
+        return f"at most {MAX_QUIET_MINUTES} quiet minutes"
+    return None if end.latest else "it needs a latest time"
 
 
-def _check_quiet(entries: list[Entry], stored: list[dict], presence_on: bool, presence_was_on: bool, what: str) -> None:
+def _runs_only_when_occupied(plan: dict) -> bool:
+    """Whether a day's own "run only when occupied" is on: it means something only with chapters of the day's own."""
+    return plan.get("chapters") is not None and bool((plan.get("presence") or {}).get("enabled"))
+
+
+def _check_quiet(entries: list[Entry], stored: list[dict], what: str, *, presence_on: bool, presence_was_on: bool) -> None:
     """Before a template or a day is saved: "when the building is quiet" is an end's alone, such an end has what it needs
-    (`_quiet_end_needs`), and what it is on (`what`: the template, or a day with its own chapters) does not run only when
+    (`_why_not_when_quiet`), and what it is on (`what`: the template, or a day with its own chapters) does not run only when
     occupied, which has a fade-off of its own. A stored start or end that already breaks a rule still saves unchanged: only
     one that is new or changed is refused, and a stored end when this save switches "run only when occupied" on over it."""
     have = {(c.get("id") or c.get("chapter_id")): c for c in stored if isinstance(c, dict)}
@@ -466,9 +474,9 @@ def _check_quiet(entries: list[Entry], stored: list[dict], presence_on: bool, pr
         if end is None or end.kind != "quiet":
             continue
         changed = not _as_stored(kept.get("end"), end)
-        needs = _quiet_end_needs(end)
-        if changed and needs:
-            raise HTTPException(400, f'"{name}" ends when the building is quiet: it needs {needs}')
+        why = _why_not_when_quiet(end)
+        if changed and why is not None:
+            raise HTTPException(400, f'"{name}" ends when the building is quiet: {why}')
         if presence_on and (changed or not presence_was_on):
             raise HTTPException(400, f'"{name}" cannot end when the building is quiet while the {what} runs only when occupied')
 
@@ -893,7 +901,7 @@ def build_router(host: Engine | Site) -> APIRouter:
         _check_marks(places, had)
         _check_light(places, had)
         presence_was_on = bool((stored.get("presence") or {}).get("enabled"))
-        _check_quiet(places, had, bool(t.presence and t.presence.enabled), presence_was_on, "template")
+        _check_quiet(places, had, "template", presence_on=bool(t.presence and t.presence.enabled), presence_was_on=presence_was_on)
         doc = t.model_dump()
         _share(engine, doc, t.name or template_id)
         engine.store.put(KIND_TEMPLATE, template_id, doc)
@@ -1081,14 +1089,12 @@ def build_router(host: Engine | Site) -> APIRouter:
         _check_chapters_named(known, _inline(plan.chapters), stored.get("chapters"))
         _check_chapters_named(known, _inline(plan.extra_chapters), stored.get("extra_chapters"))
         places, overrides = _entries(engine, (plan.chapters or []) + plan.extra_chapters, plan.chapter_overrides, plan.template_id)
-        # the day's own "run only when occupied" means something only with chapters of its own
-        presence_on = plan.chapters is not None and bool(plan.presence and plan.presence.enabled)
-        presence_was_on = bool((stored.get("presence") or {}).get("enabled"))
+        doc = plan.model_dump()
+        presence_on, presence_was_on = _runs_only_when_occupied(doc), _runs_only_when_occupied(stored)
         for entries, kept in ((places, had), (overrides, had_overrides)):
             _check_marks(entries, kept)
             _check_light(entries, kept)
-            _check_quiet(entries, kept, presence_on, presence_was_on, "day")
-        doc = plan.model_dump()
+            _check_quiet(entries, kept, "day", presence_on=presence_on, presence_was_on=presence_was_on)
         if day >= (engine.now().date() - timedelta(days=SHARE_DAYS_BACK)).isoformat():
             _share(engine, doc, day)  # an older day keeps the copy it has, as the upgrade left it
         engine.store.put(KIND_PLAN, day, doc)

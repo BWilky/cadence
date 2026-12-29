@@ -1445,23 +1445,28 @@ class Engine:
         except Exception:  # noqa: BLE001 — as above
             log.warning("a lamp scene's activation could not be handled: %s", entity_id, exc_info=True)
         s = self.settings()
-        watched = {s.sky.lux_entity, s.asleep_entity, s.auto_entity, "sun.sun"} | self._sensor_members(s.motion_entity, s)
+        watched = {s.sky.lux_entity, s.asleep_entity, s.auto_entity, "sun.sun"}
         for rule in s.rules:
             for c in rule.conditions:
                 if c.live and c.entity_id:
                     watched |= self._sensor_members(c.entity_id, s)
         today = self.now().date()
         running = self._chapters_for(today, live=True) + self._chapters_for(add_days(today, -1), live=True) if self._away_look() else []
-        for ch in self._current_template_chapters() + self._chapters_for(add_days(today, -1)) + running:
-            watched |= self._sensor_members(ch.motion_entity, s)
+        chapters = self._current_template_chapters() + self._chapters_for(add_days(today, -1)) + running
+        for ch in chapters:
             if ch.start.kind == "sensor" and ch.start.entity_id:
                 watched |= self._sensor_members(ch.start.entity_id, s)
             if ch.hold:
                 watched |= self._sensor_members(ch.hold.entity_id, s)
-            if ch.end is not None and ch.end.kind == "sensor" and ch.end.entity_id:
+            if ch.end is not None and ch.end.kind in ("sensor", "quiet") and ch.end.entity_id:
                 watched |= self._sensor_members(ch.end.entity_id, s)
-        for ref in self._beneath_watch:  # (the defaults' motion sensors, as the tick last found them; none without a default)
-            watched |= self._sensor_members(ref, s)
+        # The motion sensors, each an entity or a Cadence group: the global one, the chapters' (yesterday's, which may still run,
+        # too) and the defaults', as the tick last found them. Someone seen is remembered here, between two ticks.
+        for ref in {s.motion_entity, *(ch.motion_entity for ch in chapters), *self._beneath_watch}:
+            members = self._sensor_members(ref, s)
+            watched |= members
+            if entity_id in members and new and new.get("state") == "on" and self._seen(ref, s).on:
+                self.motion_last_on[ref] = time.time()
         if entity_id in self.expected_leds or entity_id in self._all_led_entities():
             self._check_led(entity_id, old, new)
             self.wake()
@@ -1479,10 +1484,6 @@ class Engine:
             self.wake()
             return
         if entity_id in watched:
-            if new and new.get("state") == "on":
-                for ref in self._motion_sensors(s):
-                    if entity_id in self._sensor_members(ref, s) and self._sensor_state(ref, s) == "on":
-                        self.motion_last_on[ref] = time.time()
             self.wake()
             return
 
@@ -1558,11 +1559,6 @@ class Engine:
                 choice = self._music_choice(ch, day, s, live=live)
                 r.music = self._music_rows(ch, choice)
                 r.music_name = self._choice_name(choice)
-
-    def _motion_sensors(self, s: Settings) -> set[str]:
-        """The motion sensors read today, each an entity or a Cadence group: the global one, the chapters' and the defaults'."""
-        own = {ch.motion_entity for ch in self._chapters_for(self.now().date(), live=True)}
-        return {ref for ref in own | self._beneath_watch | {s.motion_entity} if ref}
 
     def _all_led_entities(self) -> set[str]:
         out = set()
@@ -3281,21 +3277,21 @@ class Engine:
         """Whether there is motion for the chapter: its sensor (an entity or a Cadence group) is on, or was within its hold.
         `ask`: only answer (a start by light asking whether an end on motion would come): the time motion was last seen is
         not remembered."""
-        eid = (chapter.motion_entity if chapter and chapter.motion_entity else None) or s.motion_entity
-        if not eid:
+        ref = (chapter.motion_entity if chapter and chapter.motion_entity else None) or s.motion_entity
+        if not ref:
             return None, None
-        seen = self._seen(eid, s)
+        seen = self._seen(ref, s)
         if seen.on:
             if not ask:
-                self.motion_last_on[eid] = time.time()
-            return True, eid
+                self.motion_last_on[ref] = time.time()
+            return True, ref
         hold = (chapter.motion_hold_minutes if chapter else 5) * 60
-        last = self.motion_last_on.get(eid)
+        last = self.motion_last_on.get(ref)
         if last is None and seen.since is not None:
             last = seen.since.timestamp()
         if last is not None and time.time() - last < hold:
-            return True, eid
-        return seen.on, eid
+            return True, ref
+        return seen.on, ref
 
     def _occupied(self, day: date, s: Settings, plan: DayPlan | None) -> bool:
         return self._occupancy(day, s, plan)[0]

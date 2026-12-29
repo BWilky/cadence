@@ -19,6 +19,7 @@ QUIET = {"kind": "quiet", "entity_id": "group:in_use", "quiet_minutes": 15, "ear
 AT_TEN = {"kind": "clock", "time": "22:00"}
 NO_SENSOR = '"Evening" ends when the building is quiet: it needs a sensor'
 NO_MINUTES = '"Evening" ends when the building is quiet: it needs a number of quiet minutes'
+TOO_LONG = '"Evening" ends when the building is quiet: at most 1440 quiet minutes'
 NO_LATEST = '"Evening" ends when the building is quiet: it needs a latest time'
 NOT_A_START = '"Evening" cannot start when the building is quiet: only an end can'
 OCCUPIED_ONLY = '"Evening" cannot end when the building is quiet while the template runs only when occupied'
@@ -90,6 +91,12 @@ def test_a_quiet_end_with_no_number_of_quiet_minutes_is_refused(client, store, m
     _refused_everywhere(client, store, _place(end=end), NO_MINUTES)
 
 
+@pytest.mark.parametrize("minutes", [1440.5, 1e300])
+def test_a_quiet_end_with_more_than_a_day_of_quiet_minutes_is_refused(client, store, minutes):
+    _refused_everywhere(client, store, _place(end={**QUIET, "quiet_minutes": minutes}), TOO_LONG)
+    assert _put(client, _template(_place(end={**QUIET, "quiet_minutes": 1440}))).status_code == 200
+
+
 @pytest.mark.parametrize("end", [_without(QUIET, "latest"), {**QUIET, "latest": None}])
 def test_a_quiet_end_with_no_latest_time_is_refused(client, store, end):
     _refused_everywhere(client, store, _place(end=end), NO_LATEST)
@@ -118,6 +125,14 @@ def test_switching_run_only_when_occupied_on_over_a_stored_quiet_end_is_refused(
     assert store.get("template", "t1")["presence"] is None and store.get("plan", DAY)["presence"] is None
 
 
+def test_giving_a_day_its_own_chapters_switches_its_run_only_when_occupied_on(client, store):
+    """A day's own setting means nothing while the day follows a template: stored on such a day it was not on, so a save that
+    gives the day chapters of its own switches it on over the stored quiet end."""
+    store.put("plan", DAY, {"date": DAY, "extra_chapters": [_place()], "presence": _block()})
+    assert _put(client, {"date": DAY, "extra_chapters": [_place()], "presence": _block()}).status_code == 200
+    assert _refused(client, _day(_place(), presence=_block())) == DAY_OCCUPIED_ONLY
+
+
 # -------------------------------------------------------------------------------------------------------- what is saved
 
 
@@ -143,6 +158,13 @@ def test_a_stored_quiet_end_with_no_latest_still_saves_unchanged(client, store):
         assert store.get(kind, id_)["chapters"][0]["end"]["latest"] is None
         assert _refused(client, doc(_place(end={**open_ended, "quiet_minutes": 20}))) == NO_LATEST  # changed
         assert _refused(client, doc(_place(end=open_ended), _place("p2", end=open_ended))) == NO_LATEST  # on a new place
+
+
+def test_a_stored_quiet_end_with_more_than_a_day_of_quiet_minutes_still_saves_unchanged(client, store):
+    long = {**QUIET, "quiet_minutes": 5000}
+    store.put("template", "t1", _template(_place(end=long)))
+    assert _put(client, _template(_place(end=long), _place("p2", end=AT_TEN))).status_code == 200
+    assert _refused(client, _template(_place(end={**long, "latest": "03:00"}))) == TOO_LONG  # changed
 
 
 def test_a_stored_start_when_the_building_is_quiet_still_saves_unchanged(client, store):
