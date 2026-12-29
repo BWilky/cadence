@@ -5639,6 +5639,7 @@ class Engine:
             if self._outlook_failed != str(exc):
                 self._outlook_failed = str(exc)
                 log.warning("could not work out the template outlook", exc_info=True)
+        entities: dict[str, tuple[str, dict]] = {}
         try:
             name = self.storyline_name()
             entities = build_entities(
@@ -5668,13 +5669,12 @@ class Engine:
                 storyline=self.storyline,
                 storyline_name=name,
             )
+            entities.update(self._days_entities or {})
+            entities.update(self._sky_entity(s, name))
         except Exception:  # noqa: BLE001 — publishing must never break a tick
             log.exception("could not build Home Assistant entities")
-            return
-        if self._days_entities:
-            entities.update(self._days_entities)
-        entities.update(self._sky_entity(s, name))
-        self.publisher.update(entities)
+        if entities:  # (those built before one that failed too)
+            self.publisher.update(entities)
 
     def _sky_entity(self, s: Settings, name: str) -> dict[str, tuple[str, dict]]:
         """sensor.cadence_sky: dark or light, as a look's condition reads it (`_sky_ctx`), whatever level a quiet rule holds a look

@@ -9,11 +9,12 @@ the way. This test runs the same days on this release and compares them step by 
 lines written, `applied`, the journal, the saved runtime record, the manual hold and the entities posted to Home
 Assistant.
 
-What is normalised: one thing, the status entity's `version` attribute, written as `"<version>"` in what is recorded
+What is normalised: two things. The status entity's `version` attribute is written as `"<version>"` in what is recorded
 and in what is compared. It is the installed package's version (`cadence.__version__`, read from the package metadata),
 which says which release ran, not what it did: it differs between the release recorded and the one tested, and with how
-the package was installed (an editable install keeps the version it was installed at). Nothing else differs between two
-runs of the same code, or between 0.22.0 and this release. The record is compact JSON, so tuples read as lists and times
+the package was installed (an editable install keeps the version it was installed at). And the sky's entity
+(`sensor.cadence_sky`), which 0.22.0 did not have, is left out of what is posted. Nothing else differs between two runs of
+the same code, or between 0.22.0 and this release. The record is compact JSON, so tuples read as lists and times
 as ISO text. To keep it small, `applied`, the manual hold, the journal, the saved record and each entity's attributes
 are written as what changed since the step before (`_change`): `"same"`, `{"is": value}`, or for a dict `{"set": the
 keys added or changed, "gone": the keys removed}`. Nothing is dropped: each step can be rebuilt from the steps before
@@ -34,7 +35,7 @@ from pathlib import Path
 import cadence
 from cadence.engine import hands
 from cadence.engine.engine import KIND_RUNTIME, KIND_TEMPLATE
-from cadence.engine.publish import STATUS_ENTITY
+from cadence.engine.publish import SKY_ENTITY, STATUS_ENTITY
 from cadence.models import Chapter, ChapterHold, ChapterStart, PresenceConfig, Template, Variant, VariantCondition
 from cadence.seed import load_seed
 from cadence.store import Store
@@ -172,7 +173,7 @@ async def _whole_day(tmp_path: Path, name: str, *, late: bool, occupied: bool) -
             last[key] = value
         posted = []
         for eid, state, attrs in _json(getattr(ha, "posted", [])[nposted:]):
-            if eid == "sensor.cadence_sky":
+            if eid == SKY_ENTITY:
                 continue  # an entity of its own that 0.22.0 did not have
             if eid == STATUS_ENTITY and isinstance(attrs, dict) and "version" in attrs:
                 attrs["version"] = VERSION

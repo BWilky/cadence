@@ -20,7 +20,7 @@ import pytest
 
 import cadence
 from cadence.engine.engine import KIND_PLAN, KIND_RUNTIME, Engine
-from cadence.engine.publish import STATUS_ENTITY
+from cadence.engine.publish import SKY_ENTITY, STATUS_ENTITY
 from cadence.models import CarryOver, ChapterStart, RuleCondition, TemplateRule, Variant, VariantCondition
 from cadence.seed import load_seed
 
@@ -397,7 +397,7 @@ async def _two_days(e: Engine) -> list[dict]:
             last[key] = value
         step["posted"] = []
         for eid, state, attrs in _json(getattr(e.ha, "posted", [])[nposted:]):
-            if eid == "sensor.cadence_sky":
+            if eid == SKY_ENTITY:
                 continue  # an entity of its own that 0.29.0 did not have
             if eid == STATUS_ENTITY and "version" in attrs:
                 attrs["version"] = VERSION
