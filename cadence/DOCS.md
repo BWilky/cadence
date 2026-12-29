@@ -2379,8 +2379,9 @@ yesterday's is still on and today has no chapter to come, the message says so: "
 until it ends". The swap applies exactly the
 chapter Cadence would be running on that template right now: a chapter still waiting for its sensor
 is never forced, and a chapter being held back stays held.
-Before the new template's first chapter of the day nothing is applied; it starts at its own time.
-`when: next_chapter` waits through changes of sky or motion as well. Tweaks made in the Planner to
+Before the new template's first chapter of the day nothing is applied; it starts at its own time, and
+until then a chapter of yesterday's that is still on goes on as if nothing had been changed.
+Later in the day `when: next_chapter` waits through changes of sky or motion as well. Tweaks made in the Planner to
 chapters the new template also has are kept; the rest are dropped. Every field may be sent empty,
 which counts as not given.
 

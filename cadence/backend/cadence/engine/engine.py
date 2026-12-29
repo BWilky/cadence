@@ -5011,28 +5011,33 @@ class Engine:
 
         judging = bool(self._hand_pending and self._hand_pending.get("mode") == "put_back")  # a change to put back, or hold
         vkey = variant.key if variant else None
+        # A template change that does not apply now never rewrites or forgets the record of a chapter of yesterday's whose look is on:
+        # the chapter running is carried, and `applied` is that chapter's. The change is not about it, so it goes on as it was. (A
+        # move of Away's is about it too: the building goes over to another template altogether, yesterday's chapters included.)
+        keeps_record = bool(swap and carried and is_on and not swap.get("away"))
         if swap and not can_apply:
             swap["outcome"] = "auto_off" if not auto_active else "disconnected" if not self.ha.connected.is_set() else "nothing"
-            if swap["changed"] and swap["outcome"] != "nothing":
+            if swap["changed"] and swap["outcome"] != "nothing" and not keeps_record:
                 # Not applied now. Forget what was applied, so the new template's look comes up as soon as
                 # Cadence can act again, even when its chapter has the same id as the old one.
                 self.applied = None
                 self._persist_runtime()
         elif swap and not swap_applies:
-            # From the next chapter, or the new template has not started yet today: the chapter counts as
-            # current without being applied, and stays that way through variant changes until a chapter starts. Nothing is
-            # sent, so a fade-out of it that is under way goes on, and the record still says so.
-            self.applied = {
-                "date": src_iso,
-                "chapter_id": current.chapter_id,
-                "variant_key": vkey,
-                "at": now.isoformat(),
-                "scenes": [],
-                "music": self._music_on(),
-                "deferred": True,
-                **({"closing": applied["closing"]} if fading else {}),
-            }
-            self._persist_runtime()
+            # From the next chapter, or the new template has not started yet today: the chapter counts as current without being
+            # applied, and stays that way through variant changes until a chapter starts. Nothing is sent, so a fade-out of it that
+            # is under way goes on, and the record still says so.
+            if not keeps_record:
+                self.applied = {
+                    "date": src_iso,
+                    "chapter_id": current.chapter_id,
+                    "variant_key": vkey,
+                    "at": now.isoformat(),
+                    "scenes": [],
+                    "music": self._music_on(),
+                    "deferred": True,
+                    **({"closing": applied["closing"]} if fading else {}),
+                }
+                self._persist_runtime()
             swap["outcome"] = "not_started" if carried else "next_chapter"
             if carried and next_after(chapters, now) is None and (has_own_end(current) or s.default_chapter):
                 # Nothing of today's is still to start: what is on from yesterday runs on, to its own end when it has one, and only

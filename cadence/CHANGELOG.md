@@ -49,6 +49,10 @@
 - **Fixed: a night that ended late.** With a chapter after midnight that an earlier chapter's hold kept waiting,
   and that was over as soon as that earlier chapter ended, the night went on: a light left alone for the night
   stayed as a guest had set it, though the new day had begun. It now goes with the rest at that moment.
+- **Fixed: a template changed after midnight.** When today's template was changed, by you or by a booking, while
+  yesterday's evening was still running, that evening no longer followed the light outside or motion, and a light
+  switched at the wall was not put back, until today's first chapter. With auto mode off at that moment its look
+  and its music started again later. The evening now goes on as it was.
 - **The change at midnight above** reaches every chapter that already has an end and runs past midnight. On a
   night with a chapter after midnight, between an occupied day and one that runs only when occupied, the
   settings change over at midnight for the gap before that chapter and back again for the chapter itself.

@@ -461,7 +461,7 @@ Most entries are one of a few mistakes. Check a new feature against each.
   fade-off) ends the watch. Nothing is sent, held or said by it. A button already dark is not taken, so a change made
   while Cadence was stopped is not judged; a reconnect takes nothing again; everything that stops a judging still
   does. Still not watched until the next look: a look changed before the restart, and the old look while a template
-  change waits for the next chapter.
+  change waits for the next chapter (by day: see "Today's template is changed while yesterday's evening runs on").
 - **Guarded by:** `tests/test_restart_watch.py` (`::test_after_a_restart_a_light_switched_off_holds`,
   `::test_after_a_restart_a_wall_change_is_put_back`, `::test_an_led_that_is_off_is_not_taken`,
   `::test_a_look_no_longer_wanted_is_not_taken`, `::test_a_chapter_that_changed_while_down_is_applied_as_usual`,
@@ -1202,6 +1202,41 @@ Most entries are one of a few mistakes. Check a new feature against each.
   `::test_the_carry_over_runs_until_todays_first_chapter_when_the_latest_time_is_after_it`,
   `::test_the_template_it_is_from_is_not_posted`, `::test_a_carry_over_with_no_template_dumps_as_before`.
 
+### Today's template is changed while yesterday's evening runs on
+- **Scenario:** at 00:20 yesterday's evening is still on, and today is given another template, by a person ("now" or "from
+  the next chapter") or by a rule, when a booking is read. That template's first chapter is at 07:00. Or the same with
+  auto mode off, or while Home Assistant is away. Or today's old template had a chapter on since 00:00, and only the
+  change brings yesterday's evening back.
+- **Catch:** the tick wrote down that the chapter running waits for the next one and that its look was never sent, as it does
+  for a change "from the next chapter" by day. By day that is said of the new template's chapter. Here it was said of
+  yesterday's, whose look was on: the evening no longer faded out when the building was quiet and stayed lit until its
+  latest time, it stopped following the light outside, a Resume or a change to put back sent nothing, and after a restart
+  its keypad was not watched. When nothing could be sent, the record was forgotten instead: once Cadence could act again
+  the evening's look went out once more, over a manual hold, and its music started again. The first fix, for a change in
+  the middle of a fade-out, kept the fade-out's mark on the untrue record, and the evening that was not fading yet was
+  found only later. The next one, "nothing is written about a chapter of yesterday's", was too wide: with a chapter on
+  since 00:00 the evening is not on, and its look would have come up at 00:20, asked for by nobody.
+- **Rule now:** a template change that does not apply now never rewrites or forgets the record of a chapter of yesterday's
+  whose look is on (the chapter running is carried, and `applied` is that chapter's). The evening goes on as if nothing
+  had been changed, until today's first chapter starts and takes over as at any chapter change. An evening that only the
+  change brings back is not on: it still waits, and nothing is sent until today's first chapter. (When nothing could be
+  sent at the change it comes up once Cadence can act, as after any such change.) A move of Away's is about yesterday's
+  chapter too. When a record is untrue, stop writing it; do not teach its readers to doubt it.
+- **Guarded by:**
+  `tests/test_template_change_after_midnight.py::test_yesterdays_evening_fades_out_as_if_nothing_had_been_changed`,
+  `::test_yesterdays_evening_still_follows_the_light_outside`,
+  `::test_todays_first_chapter_starts_as_one_of_the_new_template`,
+  `::test_after_a_restart_the_look_that_is_on_is_watched_again`,
+  `::test_a_chapter_after_midnight_goes_on_when_a_rule_replaces_todays_decision`; when nothing can be sent
+  `::test_nothing_of_yesterdays_evening_is_sent_again_when_cadence_can_act_again`,
+  `::test_a_quiet_evening_of_yesterdays_still_fades_out_when_cadence_can_act_again`; and for what the rule is not about
+  `::test_an_evening_of_yesterdays_that_only_the_change_brings_back_waits`,
+  `::test_a_move_of_aways_is_about_yesterdays_chapter_too`,
+  `::test_a_chapter_of_todays_waits_for_the_next_one_as_before`,
+  `::test_a_chapter_of_todays_comes_up_when_cadence_can_act_again_as_before`,
+  `tests/test_template_command_review.py::test_f2a_now_before_first_chapter_applies_nothing`,
+  `::test_f2b_next_chapter_before_first_chapter_changes_nothing`.
+
 ### A building in which no chapter with an end runs on past midnight
 - **Scenario:** a vacant day and the occupied day after it, whose chapters have no end, someone on the sensor all along.
 - **Catch:** the rules above, taken as widely as they were first written, changed what such a building sends and says at
@@ -1344,7 +1379,9 @@ default beneath is Nightlight, which fades over 10 minutes. The scenarios below 
 - **Rule now:** a change at once sends the new template's look, and that ends the fade-out. A change that waits leaves it
   as it is for as long as the chapter that fades out is still the one that counts as current: it ends when it was due, and
   somebody seen brings back the look the new template has for it. A chapter that waits for the next one and is not fading
-  out neither fades out nor comes back: its look was never sent. (What this leaves is under "Known and accepted".)
+  out neither fades out nor comes back: its look was never sent. (What this leaves is under "Known and accepted".) After
+  midnight today's change does not touch yesterday's Evening at all: see "Today's template is changed while yesterday's
+  evening runs on".
 - **Guarded by:** `tests/test_quiet_end.py::test_a_template_change_during_the_fade_out_ends_it`,
   `::test_a_template_change_from_the_next_chapter_made_during_a_fade_out`,
   `::test_a_change_of_todays_template_leaves_yesterdays_fade_out_under_way`,
@@ -4340,7 +4377,11 @@ in this repository. That is a debt. Go through these again when the router, the 
 - When a look goes out in the minutes before a host's clock is right (a chapter that starts, or one applied by hand), the outage
   is not judged again, and the door lights stay as the power cut left them, until the night ends.
 - On a chapter set to carry on, a light changed by hand before an outage is taken back when the look is sent again.
-- While a template change waits for the next chapter, nothing is sent after an outage.
+- While a template change waits for the next chapter, nothing is sent after an outage. (One made while a chapter of
+  yesterday's is on leaves that chapter as it was: its look is sent again.)
+- A template change cancels a look that waits to be sent again after an outage, for a chapter of yesterday's too, which
+  the change is not about: a booking read on the first tick after a power cut at night does it. The look that is on
+  is then not sent again; the next one puts the lights right. No test.
 - The site's name saved through `PUT /api/settings` by hand could give two storylines one name: the app never sends one there.
 - The older end "when motion is quiet" stays beside the end when the building is quiet, and the two overlap. It ends the
   chapter at once, on the chapter's own motion sensor and its minutes, with nothing for somebody seen to bring back. A

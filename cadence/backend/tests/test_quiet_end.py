@@ -1417,11 +1417,12 @@ async def test_a_rule_that_replaces_todays_decision_leaves_yesterdays_fade_out_u
     assert e.plan(date(2026, 9, 23)).decision.rule_id == "every_day"
     _quiet_since(ha, "00:20", day=23)
     assert _faded(await _tick(e, at("00:35", day=23))) == [("scene.night_quiet", 600)]
+    on = copy.deepcopy(e.applied)
     ha.calendar_events.append({"calendar": BOOKINGS, "summary": "Group visit", "start": "2026-09-23", "end": "2026-09-24"})
     _stale(e)
     calls = [c for c in await _tick(e, at("00:38", day=23)) if c[:2] != ("calendar", "get_events")]
     assert e.plan(date(2026, 9, 23)).decision.rule_id == "booked"
-    assert calls == [] and e.applied["deferred"] and e.last_status.closing is not None
+    assert calls == [] and e.applied == on and e.last_status.closing is not None
     assert await _tick(e, at("00:42", day=23)) == [] and e.last_status.closing is not None
     if seen:
         _someone(ha)
