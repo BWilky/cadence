@@ -837,10 +837,11 @@ async def test_a_start_by_light_asks_a_quiet_end_and_writes_nothing(site):
     e, ha = site
     row = copy.deepcopy(next(r for r in e.last_status.timeline if r.chapter_id == "evening"))
     ch = next(c for c in e._chapters_for(date(2026, 9, 22), live=True) if c.id == "evening")
+    dflt = e._default_for(*e._day_pick(date(2026, 9, 22)), e.settings())
 
     def asked(when: str) -> bool:
         was, before = row.model_dump(), _everything(e)
-        comes = e._arm_end(date(2026, 9, 22), row, ch, date(2026, 9, 22), e.settings(), at(when), None, ask=True)
+        comes = e._arm_end(date(2026, 9, 22), row, ch, date(2026, 9, 22), e.settings(), at(when), None, dflt, None, ask=True)
         assert row.model_dump() == was and _differences(before, _everything(e)) == {}
         return comes
 
@@ -1429,3 +1430,26 @@ async def test_a_rule_that_replaces_todays_decision_leaves_yesterdays_fade_out_u
     else:
         assert _faded(await _tick(e, at("00:45", day=23))) == [("scene.night_quiet", 600)]
         assert e.ended == {f"{DAY}|evening": at("00:45", day=23).isoformat()} and _chapter(e) == "default:nightlight"
+
+
+async def test_the_tick_works_out_todays_default_once(site, monkeypatch):
+    """Whatever asks for it: the carry, the ends step, the quiet end and its fade-out, and the default that then runs."""
+    e, ha = site
+    _def(e, "owl", "Owl")
+    _tmpl(e, _ch("late", clock("22:30")), default="owl", tid="other", name="Other")
+    for day in ("2026-09-21", "2026-09-23"):
+        _plan(e, day, template_id="other")
+    read, real = [], Engine._read_default
+    monkeypatch.setattr(Engine, "_read_default", lambda self, ref: (read.append(ref), real(self, ref))[1])
+
+    async def times(when: str) -> int:
+        read.clear()
+        await _tick(e, at(when))
+        return read.count("nightlight")
+
+    assert await times("21:00") == 1 and _chapter(e) == "evening"  # someone is there
+    _quiet_since(ha, "21:40")
+    assert await times("21:55") == 1 and e.last_status.closing is not None  # the fade-out begins
+    assert await times("22:00") == 1
+    assert await times("22:05") == 1 and _chapter(e) == "default:nightlight"
+    assert await times("22:06") == 1

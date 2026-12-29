@@ -1637,9 +1637,9 @@ async def test_asking_whether_an_end_would_come_records_nothing(engine, fake_ha)
     row = copy.deepcopy(next(r for r in engine.last_status.timeline if r.chapter_id == "dusk"))
     ch = next(c for c in engine._chapters_for(date(2026, 9, 22), live=True) if c.id == "dusk")
     before, saved, said = row.model_dump(), copy.deepcopy(engine.store.get(KIND_RUNTIME, "state")), len(engine.events)
-    assert engine._arm_end(date(2026, 9, 22), row, ch, date(2026, 9, 22), engine.settings(), at(17, 45), True, ask=True) is True
+    assert engine._arm_end(date(2026, 9, 22), row, ch, date(2026, 9, 22), engine.settings(), at(17, 45), True, None, None, ask=True) is True
     assert row.model_dump() == before and engine.ended == {} and engine.store.get(KIND_RUNTIME, "state") == saved and len(engine.events) == said
-    assert engine._arm_end(date(2026, 9, 22), row, ch, date(2026, 9, 22), engine.settings(), at(17, 45), False, ask=True) is False
+    assert engine._arm_end(date(2026, 9, 22), row, ch, date(2026, 9, 22), engine.settings(), at(17, 45), False, None, None, ask=True) is False
 
 
 # ----------------------------------------------------------------------------------------------- an ask writes nothing
@@ -1730,7 +1730,7 @@ async def test_asking_an_end_changes_no_state_of_the_engine(engine, fake_ha, end
     row = next(r for r in engine.last_status.timeline if r.chapter_id == "dusk")
     ch = next(c for c in engine._chapters_for(date(2026, 9, 22), live=True) if c.id == "dusk")
     before = _everything(engine)
-    assert engine._arm_end(date(2026, 9, 22), row, ch, date(2026, 9, 22), engine.settings(), at(*now), asleep, ask=True) is expect
+    assert engine._arm_end(date(2026, 9, 22), row, ch, date(2026, 9, 22), engine.settings(), at(*now), asleep, None, None, ask=True) is expect
     assert _differences(before, _everything(engine)) == {}
 
 

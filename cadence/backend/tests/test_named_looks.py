@@ -562,7 +562,9 @@ async def _promise_trace(eng, fake_ha, store, monkeypatch, case: str) -> dict:
 
 
 # Recorded at ca5cfae (the commit before this task) from a `git archive` export, with this test's own `_promise_trace`. Since
-# 0.29.0 the templates are read less (624 and 576 times): a past day no rule took is no longer judged again on every tick.
+# 0.29.0 the templates are read less (624 and 576 times): a past day no rule took is no longer judged again on every tick. Since
+# 0.30.0 the plans are read 312 times less, the templates and the settings 156: which default today has is worked out from those
+# already read.
 AS_BEFORE: dict[str, dict] = {
     "no_named": {
         "looks": [
@@ -590,7 +592,7 @@ AS_BEFORE: dict[str, dict] = {
         "said": 48,
         "digest": "f2442a79be30e7cc92e09ee1b4f23ad452434fdd8457b58ae0f6ef473d530a21",
         "calendar_calls": 78,
-        "reads": {"away": 312, "lamp_group": 54, "lamp_scene": 18, "plan": 8568, "scene": 192, "settings": 2658, "template": 7074},
+        "reads": {"away": 312, "lamp_group": 54, "lamp_scene": 18, "plan": 8256, "scene": 192, "settings": 2502, "template": 6918},
     },
     "rule": {
         "looks": [
@@ -618,7 +620,7 @@ AS_BEFORE: dict[str, dict] = {
         "said": 49,
         "digest": "d58c9b0bd5fbe20052e5ce60979a43117eab03c5fc693730235d46e157644ee7",
         "calendar_calls": 78,
-        "reads": {"away": 312, "by_hand": 1, "lamp_group": 54, "lamp_scene": 18, "plan": 8423, "scene": 192, "settings": 2658, "template": 6978},
+        "reads": {"away": 312, "by_hand": 1, "lamp_group": 54, "lamp_scene": 18, "plan": 8111, "scene": 192, "settings": 2502, "template": 6822},
     },
 }
 
