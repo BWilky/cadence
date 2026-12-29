@@ -821,6 +821,7 @@ def build_router(host: Engine | Site) -> APIRouter:
         if "default_chapter" not in s.model_fields_set:  # likewise
             s.default_chapter = stored.default_chapter
         else:
+            s.default_chapter = s.default_chapter or None  # (an empty choice is none)
             _check_default(engine, s.default_chapter, stored.default_chapter)
         rules = [r.model_dump() for r in s.rules]
         was = [(("rule", r.id), cid) for r in stored.rules for cid in _named_refs([c.model_dump() for c in r.conditions])]

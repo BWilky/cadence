@@ -3311,7 +3311,8 @@ class Engine:
 
     def _occupancy(self, day: date, s: Settings, plan: DayPlan | None) -> tuple[bool, str]:
         """Is the day occupied, for variant conditions? Forced in the planner > set by the rule that took the
-        day (recorded on the plan) > occupied whenever a template runs, vacant when nothing does."""
+        day (recorded on the plan) > occupied whenever it has a template or chapters of its own. A day with neither is vacant,
+        also while the storyline's default runs."""
         if plan and plan.occupied is not None:
             return (True, "forced") if plan.occupied else (False, "forced_off")
         kind, tid = self._template_kind(day, s, plan)
@@ -4036,6 +4037,8 @@ class Engine:
             self._night_went = None
         elif night is not None and current is None:
             gone = self._night_gone(day, now)
+        # (whether the day could run a default at all, asked first to be done with one that could not: `dflt` is there for a day
+        # that runs no template, and is no case of its own)
         if current is None and (owns or pick[0] is not None or pick[1] is not None or dflt is not None):
             take: tuple[Chapter, datetime, bool] | None = None  # (the default, when it took over, whether yesterday's carried)
             one_run = False  # the default that ran at midnight runs on
@@ -5500,7 +5503,8 @@ class Engine:
     def _tomorrow(self, day: date, s: Settings) -> dict | None:
         """The day after `day` for the status entity: its template and enabled chapters as the planner
         predicts them now. Inside an away period, with Away set up, they are the Away template's: what an
-        empty building runs. None when the day runs nothing."""
+        empty building runs. None for a day with no template and no chapters of its own, also when the storyline's default
+        runs all day: the cards read null as "no template"."""
         nxt = add_days(day, 1)
         cfg, away_tmpl, _ = self._away_setup(s)
         away = away_tmpl if cfg and self._away_period(nxt) else None

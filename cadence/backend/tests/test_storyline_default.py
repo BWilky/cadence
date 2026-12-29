@@ -10,16 +10,17 @@ from datetime import date, datetime
 import pytest
 
 from cadence.engine.engine import KIND_SETTINGS, Engine
-from cadence.models import ChapterDef, Settings, Template
+from cadence.models import ChapterDef, ChapterOverride, Settings, Template
 from cadence.seed import load_seed
 
-from .conftest import make_engine
+from .conftest import make_engine, quick_lamp_checks
 from .test_after_midnight import marked
 from .test_carried_day import AT_ONE, DAY, DAY2, ENDS, _evening, _next_day, at
 from .test_chapter_ends import CLOUDY, EVENING, SUNNY, _ch, _chapter, _logged, _tick, clock
-from .test_default_chapter import _def, _plan, _tmpl
-from .test_engine import _configure
-from .test_quiet_end import _faded, _quiet_since
+from .test_default_chapter import OFF, _at, _def, _grounds, _lamps, _plan, _tmpl
+from .test_engine import _configure, _freeze
+from .test_lamps_engine import CT
+from .test_quiet_end import _faded, _pressed, _quiet_since
 from .test_quiet_end import _site as _quiet_site
 from .test_storylines import _storyline
 from .test_storylines_api import _site_client
@@ -165,6 +166,69 @@ async def test_it_fills_a_gap_of_the_night_as_a_templates_own_does(site):
     ]
 
 
+# (a chapter after midnight that waits for the door to go off, which it does not)
+LATE_WAITS = marked(kind="sensor", entity_id="binary_sensor.door", to_state="off", earliest="00:30")
+
+
+async def test_a_night_whose_last_chapter_never_comes_runs_on_until_the_mornings_first(site):
+    site.ha.set("binary_sensor.door", "on")
+    _evening(site, clock("23:00"), _ch("late", LATE_WAITS, end=clock("03:00")))
+    _next_day(site, _ch("coffee", clock("06:45")))
+    await _tick(site, at("18:00"))
+    assert await _tick(site, at("23:00")) == [CLOUDY]
+    for when in (at("00:10", 23), at("00:30", 23), at("03:00", 23), at("06:44", 23)):
+        assert await _tick(site, when) == [] and (_chapter(site), site.applied["date"]) == ("default:night", DAY), when
+    assert await _tick(site, at("06:45", 23)) == [SUNNY] and _chapter(site) == "coffee"
+
+
+async def test_a_night_with_nothing_more_to_come_hands_over_to_the_new_day_though_the_default_is_the_same(site, monkeypatch):
+    """At 00:20 the chapter after midnight is skipped, and no end says when the night is over: the tick that finds it so does.
+    That is a change of chapter as after the night's last chapter, also from the storyline's default to itself: its look is
+    sent again, a manual hold is released and the lights left alone for the night are taken back. Once."""
+    quick_lamp_checks(monkeypatch)
+    ha = site.ha
+    _grounds(site, ha)
+    _lamps(site, "glow", "day_cloudy", {"light.a": 40})
+    ha.set("binary_sensor.door", "on")
+    _evening(site, clock("23:00"), _ch("late", LATE_WAITS, end=clock("03:00")))
+    _next_day(site, _ch("coffee", clock("06:45")))
+    await _tick(site, at("18:00"))
+    await _tick(site, at("23:00"))
+    await site.lamps.settle()
+    await ha.fire("light.a", "on", **ha.lamps["light.a"], brightness=200, **CT)  # a guest, at the door
+    _freeze(site, at("00:10", 23))
+    site._begin_hold("The lights were changed by hand")
+    assert await _tick(site, at("00:15", 23)) == [] and site.hold.active and set(site.lamps.left) == {"light.a"}
+    _plan(site, DAY, template_id="occupied", chapter_overrides=[ChapterOverride(chapter_id="late", enabled=False)])
+    assert _pressed(await _tick(site, at("00:30", 23))) == ["scene.day_cloudy"]
+    status = site.last_status
+    assert (status.chapter["id"], status.chapter["start"]) == ("default:night", at("00:30", 23).isoformat()) and site.applied["date"] == DAY2
+    assert not site.hold.active and site.lamps.left == {}
+    await site.lamps.settle()
+    for when in (at("00:31", 23), at("06:44", 23)):
+        assert await _tick(site, when) == [] and _chapter(site) == "default:night" and site.applied["date"] == DAY2, when
+
+
+# ------------------------------------------------------------------------------------------- the lamps a look does not name
+
+
+@pytest.mark.parametrize(
+    "unnamed, targets",
+    [("default", {"light.a": _at(40), "light.b": _at(20), "light.c": OFF, "switch.d": OFF}), ("leave", {"light.a": _at(40)})],
+)
+async def test_the_lamps_a_look_does_not_name_go_by_the_storylines_default(site, monkeypatch, unnamed, targets):
+    """A template that picks no default and gives such lamps the default lays its looks over the storyline's: every lamp off, then
+    the default's look, then the chapter's. One that leaves them sends the look's own alone."""
+    quick_lamp_checks(monkeypatch)
+    _grounds(site, site.ha)
+    _lamps(site, "evening", "evening_dark", {"light.a": 40})
+    _lamps(site, "glow", "day_cloudy", {"light.a": 10, "light.b": 20})
+    _evening(site, None, unnamed_lamps=unnamed)
+    assert _pressed(await _tick(site, at("18:00"))) == ["scene.evening"]  # (the default's keypad scene is not pressed)
+    assert _chapter(site) == "evening" and site.lamps.targets == targets
+    await site.lamps.settle()
+
+
 # ------------------------------------------------------------------------------------------------- one that cannot be read
 
 
@@ -298,6 +362,15 @@ def test_a_settings_save_without_the_key_keeps_the_stored_default(client, params
     assert r.status_code == 200 and r.json()["default_chapter"] == _stored(client, params) == chapter
     assert client.get("/api/settings", params=params).json()["tick_seconds"] == 20
     assert _put(client, params, default_chapter=None).status_code == 200 and _stored(client, params) is None
+
+
+@BOTH
+def test_an_empty_choice_is_stored_as_none(client, store, params, chapter):
+    assert _put(client, params, default_chapter=chapter).status_code == 200
+    r = _put(client, params, default_chapter="")
+    assert r.status_code == 200 and r.json()["default_chapter"] is None
+    stored = store.get("storyline", "exterior")["settings"] if params else store.get(KIND_SETTINGS, "main")
+    assert stored["default_chapter"] is None
 
 
 @BOTH
