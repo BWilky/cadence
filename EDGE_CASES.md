@@ -553,7 +553,8 @@ Most entries are one of a few mistakes. Check a new feature against each.
   on the look just sent until the next chapter. In a fade-out the lights stood part-way for the fade's whole time. Older than
   the fade-out: any look could meet it, the new look's own light coming on quickly as well.
 - **Rule now:** a look's keypad lights, those that go off and those that come on, are expected before its first call goes
-  out. Another scene's keypad pressed in that moment is still someone's, and begins a hold.
+  out. Another scene's keypad pressed in that moment is still someone's, and begins a hold. So does a light of the coming
+  look that is lit and goes off in that moment: see "Known and accepted".
 - **Guarded by:**
   `tests/test_hand_changes.py::test_the_keypads_answering_while_the_next_look_is_sent_begin_no_hold`,
   `tests/test_quiet_end.py::test_the_looks_own_keypad_light_going_off_while_the_fade_out_is_sent_is_not_a_change_by_hand`,
@@ -1370,9 +1371,11 @@ default beneath is Nightlight, which fades over 10 minutes. The scenarios below 
 - **Catch:** a hold until the next chapter would keep an empty building lit all night. And a hold of a few minutes that
   ran out in mid-fade, or a Resume, put Evening's look back into the quiet building, which then began to fade out again.
 - **Rule now:** a hold is released as the fade-out begins ("Manual hold released: the building is quiet"). None begins
-  during it, but for a press of another scene in the moment of sending (what the look's own keypad lights do then is
-  expected: see "The keypad lights move while a look is still being sent" under Holds), and neither that hold's end nor a Resume sends anything until the
-  chapter has ended. Somebody seen releases such a hold, as somebody who walks into an empty building does.
+  during it, but in the moment of sending: for a press of another scene, and for a keypad light of the default's look that is
+  lit and goes off then (see "Known and accepted"). The evening's keypad light going off and the default's coming on are
+  expected then: see "The keypad lights move while a look is still being sent" under Holds. Neither such a hold's end nor a
+  Resume sends anything until the chapter has ended. Somebody seen releases such a hold, as somebody who walks into an empty
+  building does.
 - **Guarded by:** `tests/test_quiet_end.py::test_a_manual_hold_is_released_as_the_fade_out_begins`,
   `::test_someone_seen_during_the_fade_out_ends_a_manual_hold_too`,
   `::test_a_timed_holds_end_or_a_resume_during_a_fade_out`.
@@ -4550,8 +4553,11 @@ in this repository. That is a debt. Go through these again when the router, the 
   keypad lights move while a look is still being sent"). It needs that report to come before Home Assistant has answered. Older
   than this release, and left to where that mode is rebuilt. Tried by hand; no test.
 - A keypad light of the coming look that is already lit when the look is sent counts as the look's own from before the first
-  call (`_expect_leds`), so its going off during the sends is judged as a change by hand and can begin a manual hold. It needs
-  a look with more than one keypad scene whose scenes share lights: the first scene's call puts out the second scene's light.
-  One that the first call has lit and the second puts out is judged in the same way. A look with one keypad scene cannot meet
-  it, unless something else the look sends (an extra call, an ordinary scene) moves that scene's lights. Tried by hand; no
-  test.
+  call (`_expect_leds`), so its going off during the sends is judged as a change by hand and can begin a manual hold. In the
+  sends of a fade-out that hold stops the fades just begun.
+  With two keypad scenes that share lights, the first scene's call puts out the second scene's light, or the second's call
+  the one the first has just lit. So it was in 0.29.0.
+  With one keypad scene it needs something else in the look that moves that scene's lights: an extra call, or an ordinary
+  scene. That is new in 0.30.0 where the scene's light is already lit and the look replaces another: 0.29.0 began no hold
+  there. Where the look's first call lit it, or the look that is on is sent again, 0.29.0 began one too. A look with one
+  keypad scene and nothing else that moves its lights cannot meet it. All tried by hand; no test.

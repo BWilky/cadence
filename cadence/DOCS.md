@@ -717,13 +717,16 @@ A new rule is best made **paused** first: it takes no day, and the second fold t
 match ("What it would match if it were on."). When the list is right, resume it.
 
 **What Last ran means.** A template has run when one of its own chapters comes on while Cadence is
-driving the lights. On an ordinary day that is when the day's first chapter starts, not at
-midnight; when a rule, a choice for the day, a `template` command or Away mode swaps the day's
-template, it is when the new template's chapter comes on. A change *from the next chapter* is
-recorded when that chapter starts. It counts on dry run, and on a *run only when occupied* day when
-nobody came in. It does not count when auto mode is off, in the hours before the day's first
-chapter (yesterday's last chapter is still running), on a day with its own chapters, or for a
-template that was chosen but replaced before any of its chapters came on. Cadence keeps the last
+driving the lights, or when the default beneath its day runs. On an ordinary day that is when the
+day's first chapter starts, not at midnight, unless the default is running at midnight: then it is
+midnight. When a rule, a choice for the day, a `template` command or Away mode swaps the day's
+template, it is when the new template's chapter, or its default, comes on. A change *from the next
+chapter* is recorded when that chapter starts. When the default is running and the new template has
+the same one, it is recorded straight after the change instead; only a default that began that same
+day and whose look is not on, as in an empty building, still waits for the chapter. It counts on dry
+run, and on a *run only when occupied* day when nobody came in. It does not count when auto mode is
+off, while yesterday's last chapter is still running, on a day with its own chapters, or for a
+template that was chosen but replaced before it had run in any of these ways. Cadence keeps the last
 20 runs of each template, and begins from version 0.15.0: until a template next runs it reads
 "Not yet". Deleting a template deletes its runs.
 
