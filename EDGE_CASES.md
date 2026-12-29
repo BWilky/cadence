@@ -1224,20 +1224,23 @@ Most entries are one of a few mistakes. Check a new feature against each.
   chapter's, the look was really sent, and the building was not empty or fading off as the tick began, before the change
   could end the mode that knew. The evening goes on as if nothing had been changed, until today's first chapter starts and
   takes over as at any chapter change. One whose look is not on, in an empty building or because only the change brings it
-  back, still waits, and nothing is sent until today's first chapter. (When nothing could be sent at the change it comes up
-  once Cadence can act, as after any such change.) A move of Away's is about yesterday's chapter too. When a record is
-  untrue, stop writing it; do not teach its readers to doubt it. **Known:** when "run only when occupied" ended on an
-  earlier tick, at 00:00 into a day that does not run so, nothing says any more that the building is empty: a look sent
-  before it emptied counts as on, and a new light level lights the dark building, as it does there with no change at all.
+  back, still waits, and nothing is sent until today's first chapter, also after a second change. (When nothing could be
+  sent at the change, the first or a later one, it comes up once Cadence can act, as after any such change.) A move of
+  Away's is about yesterday's chapter too. When a record is untrue, stop writing it; do not teach its readers to doubt it.
+  **Known:** when "run only when occupied" ended on an earlier tick, at 00:00 into a day that does not run so, nothing says
+  any more that the building is empty: a look sent before it emptied counts as on, and a new light level lights the dark
+  building, as it does there with no change at all.
 - **Guarded by:**
   `tests/test_template_change_after_midnight.py::test_yesterdays_evening_fades_out_as_if_nothing_had_been_changed`,
   `::test_yesterdays_evening_still_follows_the_light_outside`,
   `::test_todays_first_chapter_starts_as_one_of_the_new_template`,
   `::test_after_a_restart_the_look_that_is_on_is_watched_again`,
+  `::test_a_manual_hold_on_yesterdays_evening_stays_until_the_building_is_quiet`,
   `::test_a_chapter_after_midnight_goes_on_when_a_rule_replaces_todays_decision`; when nothing can be sent
   `::test_nothing_of_yesterdays_evening_is_sent_again_when_cadence_can_act_again`,
   `::test_a_quiet_evening_of_yesterdays_still_fades_out_when_cadence_can_act_again`; and for what the rule is not about
   `::test_an_evening_of_yesterdays_that_only_the_change_brings_back_waits`,
+  `::test_a_second_change_while_an_evening_waits_is_as_the_first`,
   `::test_an_empty_building_stays_dark_until_todays_first_chapter`,
   `::test_a_look_never_sent_is_not_on_in_a_building_in_use_either` (and `::test_an_evening_on_in_a_building_in_use_goes_on`),
   `::test_a_move_of_aways_is_about_yesterdays_chapter_too`,
@@ -4452,8 +4455,5 @@ in this repository. That is a debt. Go through these again when the router, the 
   When today's can be read again it takes over with a start of 00:00 on the status, not of the moment the night was found
   over; or, where the night had been found over once before, of that earlier moment (`_night_went` is let go of only where
   the ends step runs). The status only. Found by reading; no test.
-- After midnight, a template change that waits for the next chapter while yesterday's chapter runs leaves no Cadence
-  Scenes in the record of what is on, though its look is: after a restart that look's keypads are not watched until the
-  next look. Older than 0.30.0.
 - A sky entity that fails to build on every tick writes a traceback in the add-on's log on every tick, as a status entity
   that does always has.

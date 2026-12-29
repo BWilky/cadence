@@ -29,7 +29,7 @@ import { api, awayApi, capital, fmtTime, hhmmAt, href, isFirstStoryline, minutes
 import { withNoTemplate } from "../chapterUse";
 import { AWAY_ICON, awayText } from "../components/Away";
 import { presenceText } from "../components/Presence";
-import { Track, lightFrom, orSooner, runsFromYesterday, todaysRow } from "../components/Track";
+import { Track, lightFrom, orSooner, runningIds, runsFromYesterday, todaysRow } from "../components/Track";
 import { sensorLabel, useSensorGroups, useSkyLevels } from "../components/SensorRef";
 import { Act, Btn, Chip, Confirm, Icon, IconBtn, Loading, Page, Row, Section, toast } from "../components/ui";
 import type { AwayResult, EngineStatus, ResolvedChapter } from "../types";
@@ -133,8 +133,7 @@ export function Now({ live }: { live: Live }) {
   // Away periods are the whole site's: another storyline that is not set up for Away runs as usual through them and says nothing.
   const awayLine = isFirstStoryline || away?.configured ? awayText(away) : null;
 
-  const carriedId = runsFromYesterday(st) ? st.chapter?.id : null;
-  const currentId = carriedId ? null : st.chapter?.id;
+  const { currentId, carriedId } = runningIds(st);
   const variantOf = (c: ResolvedChapter) => (c.chapter_id === currentId ? st.variant?.label : c.forced_variant ? c.forced_variant + " (forced)" : null);
 
   // With no template the storyline's default, if it has one, runs all day: the chip says "No template", the Today card the rest.

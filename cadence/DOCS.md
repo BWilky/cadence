@@ -507,8 +507,8 @@ evening, or marked **After midnight**) judges the evening's day, not the new dat
 seen comes on at once, its keypad scene and its lamps. Give the night's chapter a look for *dark outside* and
 *motion*, and whoever walks into the hall at three in the morning has light as they come in. When they have
 gone the look goes back over the chapter's own fade. Every other change takes that fade too: the light
-outside changing while people are there, a condition, a chapter coming on. This is so on every chapter, and
-there is nothing to set. Three things to know:
+outside changing while people are there, a condition, a chapter coming on. Every chapter that has that switch
+on does this, and there is nothing more to set. Three things to know:
 
 - Somebody who is there already when Cadence starts, or when the sensor or Home Assistant comes back, gets the
   look over the fade. The next one to walk in gets it at once.

@@ -380,6 +380,35 @@ async def test_no_template_from_the_next_chapter_says_that_the_lights_stay_until
         assert await _tick(site, at(when, 23)) == [], when
 
 
+NOTHING_ON = "; nothing runs right now"
+
+
+@pytest.mark.parametrize(
+    "ends, before, today, at_the_change, tail",
+    [
+        (None, None, None, ("08:00", "coffee"), NOTHING_ON),  # by day
+        (None, None, None, ("00:20", "evening"), NOTHING_ON),  # yesterday's Evening has no end: nothing would stop it on such a day
+        (clock("23:00"), "night", "night", ("00:30", "default:night"), NOTHING_ON),  # the templates' own default, since yesterday
+        (AT_ONE, None, None, ("00:20", "evening"), ON_UNTIL_IT_ENDS),
+    ],
+)
+async def test_with_no_default_beneath_every_day_nothing_is_on_that_could_stay(site, ends, before, today, at_the_change, tail):
+    """Today is left without a template, from the next chapter: then nothing of today's is on, so the answer is never that the
+    lights stay as they are until the next chapter."""
+    _beneath_every_day(site, None)
+    _tmpl(site, _ch("evening", clock("18:00"), "evening_dark", end=ends), default=before, tid="occupied", name="Occupied")
+    _plan(site, DAY, template_id="occupied")
+    _next_day(site, _ch("coffee", clock("06:45")), default=today)
+    await _tick(site, at("18:00"))
+    await _tick(site, at("23:00"))
+    when, on = at_the_change
+    await _tick(site, at(when, 23))
+    assert _chapter(site) == on
+    n = len(site.ha.calls)
+    assert await site.swap_template({"template_id": "default", "when": "next_chapter"}) == (True, f"Today switched to nothing{tail}")
+    assert site.ha.calls[n:] == [] and _chapter(site) == ("evening" if tail == ON_UNTIL_IT_ENDS else None)
+
+
 # ------------------------------------------------------------------------------------------------- whose it is, and none
 
 

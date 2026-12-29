@@ -22,6 +22,13 @@ export function runsFromYesterday(st: EngineStatus): boolean {
   return !!st.chapter && st.carry_over?.chapter_id === st.chapter.id && !todaysRow(st);
 }
 
+/** The id of the chapter running now, for the block to outline: today's (or its default) as `currentId`, yesterday's as
+ * `carriedId`, never both. Neither with no status, or when nothing runs. */
+export function runningIds(st: EngineStatus | null | undefined): { currentId: string | null; carriedId: string | null } {
+  const id = st?.chapter?.id ?? null;
+  return st && runsFromYesterday(st) ? { currentId: null, carriedId: id } : { currentId: id, carriedId: null };
+}
+
 /** `iso` as minutes from the start of the day `date`: the next calendar day counts on from 1440, but never past `total`
  * (a day with nothing after midnight has a `total` of 1440, so anything later is its foot); an earlier day is 0. */
 export function minuteOn(iso: string, date: string, total = 1440): number {

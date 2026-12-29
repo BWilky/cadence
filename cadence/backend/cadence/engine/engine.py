@@ -195,6 +195,14 @@ class Judging(NamedTuple):
         return self.matches[0] if self.matches else None
 
 
+class DayCalled(NamedTuple):
+    """What a day runs, as people are told it (`Engine._day_called`)."""
+
+    bare: str  # in an answer: Vacant
+    quoted: str  # in a line that quotes a template: 'Vacant'
+    midway: str  # the same with the sentence going on after it: a phrase that has a comma of its own closes with another
+
+
 class Seen(NamedTuple):
     """Whether a sensor reference sees someone (`Engine._seen`)."""
 
@@ -2646,7 +2654,7 @@ class Engine:
         self.store.put(KIND_PLAN, plan.date, plan.model_dump())
         self._judged = self._judged_by(day, s)  # judged again only on newer answers or rules
         detail = {"date": plan.date, "rule": m.rule_id, "template": m.template_id, "why": m.why, "also_matched": others}
-        tname, _ = self._day_called(m.template_name or m.template_id or None, s)
+        tname = self._day_called(m.template_name or m.template_id or None, s).bare
         self._log("info", "rule", f"'{m.rule_name}' takes {plan.date}: {tname} ({m.why})" + (f", {LAST_KNOWN}" if judged.last_known else ""), detail)
         if others:
             self._log("warning", "rule", f"{plan.date}: {len(matches)} rules matched; '{m.rule_name}' wins. Also: {', '.join(others)}", detail)
@@ -3019,21 +3027,21 @@ class Engine:
             plan.decision.last_known = False
             self._save_plan(plan)
 
-    def _day_called(self, name: str | None, s: Settings) -> tuple[str, str]:
-        """What Activity and the answers call what a day runs, bare and as the lines that quote a template write it: the template's
-        `name`, or for none (None) "nothing"; but "no template, with Night beneath", never in quotation marks, while the storyline
-        has a default that can be read, since that one then runs."""
+    def _day_called(self, name: str | None, s: Settings) -> DayCalled:
+        """What Activity and the answers call what a day runs: the template's `name`, or for none (None) "nothing"; but "no
+        template, with Night beneath", never in quotation marks, while the storyline has a default that can be read, since that
+        one then runs."""
         beneath = self._beneath_of(None, None, s) if name is None else None
         if beneath is not None:
             said = f"no template, with {beneath['name']} beneath"
-            return said, said
+            return DayCalled(said, said, f"{said},")
         said = "nothing" if name is None else name
-        return said, f"'{said}'"
+        return DayCalled(said, f"'{said}'", f"'{said}'")
 
     def _name_in(self, templates: dict[str, Template], s: Settings, tid: str | None) -> str:
         """The template `tid` as the rules' lines quote it (`_day_called`): by its id when it is gone."""
         t = templates.get(tid) if tid else None
-        return self._day_called(t.name if t else tid or None, s)[1]
+        return self._day_called(t.name if t else tid or None, s).quoted
 
     def _compare_fixed(self, day: date, s: Settings, now: datetime, plan: DayPlan | None) -> None:
         """Today, once "decide by" has passed, held against what the calendar and the rules would now give it: when that is
@@ -4931,11 +4939,10 @@ class Engine:
                 self._restore_lamps(half_lamps, set())  # returns at once: the lamps leave with the Lutron lights
                 await self._restore(half_faded, set())
         presence = self.presence if pcfg and auto_active else None
-        # A change Away makes also applies a chapter still running from yesterday: the building is moving to
-        # another template altogether, whatever the hour.
-        swap_applies = bool(
-            swap and swap["when"] == "now" and current and (not carried or swap.get("away")) and auto_active and self.ha.connected.is_set()
-        )
+        # Whether this tick's template change is about the chapter running. A change of today's template is not about one still
+        # running from yesterday; a change Away makes is, whatever the hour: the building is moving to another template altogether.
+        about_it = bool(swap and (not carried or swap.get("away")))
+        swap_applies = bool(about_it and swap["when"] == "now" and current and auto_active and self.ha.connected.is_set())
 
         # What the looks take for motion: the building in use, or a visit, in the two modes; else whether someone is seen on the
         # chapter's own sensor, which nobody asks in the modes (`seen` is None then, as when the sensor cannot tell).
@@ -5032,9 +5039,8 @@ class Engine:
         judging = bool(self._hand_pending and self._hand_pending.get("mode") == "put_back")  # a change to put back, or hold
         vkey = variant.key if variant else None
         # A template change that does not apply now never rewrites or forgets the record of a chapter of yesterday's whose look is on
-        # (`_look_is_on`, as the tick began). The change is not about it, so it goes on as it was. (A move of Away's is about it too:
-        # the building goes over to another template altogether, yesterday's chapters included.)
-        keeps_record = bool(swap and carried and look_was_on and not swap.get("away"))
+        # (`_look_is_on`, as the tick began): it is not about that chapter, which goes on as it was.
+        keeps_record = bool(swap and not about_it and look_was_on)
         if swap and not can_apply:
             swap["outcome"] = "auto_off" if not auto_active else "disconnected" if not self.ha.connected.is_set() else "nothing"
             if swap["changed"] and swap["outcome"] != "nothing" and not keeps_record:
@@ -5059,7 +5065,7 @@ class Engine:
                 }
                 self._persist_runtime()
             swap["outcome"] = "not_started" if carried else "next_chapter"
-            if carried and next_after(chapters, now) is None and (has_own_end(current) or s.default_chapter):
+            if carried and next_after(chapters, now) is None and (has_own_end(current) or self._picked(None, None, s)):
                 # Nothing of today's is still to start: what is on from yesterday runs on, to its own end when it has one, and only
                 # then what is beneath today, if anything. (A storyline with neither an end nor a default is told what it was.)
                 swap.update(outcome="runs_on", runs_on={"name": current.name, "ends": has_own_end(current)})
@@ -6277,8 +6283,8 @@ class Engine:
             plan.chapter_overrides = kept
             self._save_plan(plan)
 
-            name, quoted = self._day_called(after.name if after else None, self.settings())
-            into = quoted if quoted != name else f"{name},"  # "to 'Vacant' from the app", "to no template, with Night beneath, from the app"
+            called = self._day_called(after.name if after else None, self.settings())
+            name, into = called.bare, called.midway  # "to 'Vacant' from the app", "to no template, with Night beneath, from the app"
             unchanged = (before.id if before else None) == (after.id if after else None)
             detail.update(old=before.id if before else None, new=after.id if after else None, when=when, music=music, date=day.isoformat())
             if day != today:

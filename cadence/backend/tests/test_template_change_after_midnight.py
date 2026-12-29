@@ -136,6 +136,19 @@ async def test_yesterdays_evening_fades_out_as_if_nothing_had_been_changed(store
 
 
 @pytest.mark.parametrize("how", [None, *CHANGES])
+async def test_a_manual_hold_on_yesterdays_evening_stays_until_the_building_is_quiet(store, fake_ha, tmp_path, how):
+    e, ha = await _after_midnight(store, fake_ha, tmp_path, end=UNTIL_FOUR)
+    e._begin_hold("dimmed at the wall")
+    if how:
+        assert await _change(e, ha, how, "00:20") == []
+    assert await _sent(e, "00:25") == [] and e.hold.active and _logged(e, "Manual hold released") == []
+    _quiet_since(ha, "00:30", day=23)
+    assert await _sent(e, "00:44") == [] and e.hold.active
+    assert _faded(await _sent(e, "00:45")) == [("scene.night_quiet", 600)] and not e.hold.active
+    assert _logged(e, "Manual hold released") == ["Manual hold released: the building is quiet"]
+
+
+@pytest.mark.parametrize("how", [None, *CHANGES])
 async def test_yesterdays_evening_still_follows_the_light_outside(store, fake_ha, tmp_path, how):
     """An evening with no end, and a look for a bright sky and one for any other."""
     e, ha = await _after_midnight(store, fake_ha, tmp_path, end=None, variants=BY_THE_SKY)
@@ -357,6 +370,28 @@ async def test_an_evening_on_in_a_building_in_use_goes_on(store, fake_ha, tmp_pa
     assert await _change(e, ha, how, "00:20") == [] and e.presence is None and e.applied == on
     ha.set("sensor.lux", "100")
     assert _pressed(await _sent(e, "00:25")) == ["scene.evening_dim"]
+
+
+@pytest.mark.parametrize("why", [None, OFF, GONE])
+async def test_a_second_change_while_an_evening_waits_is_as_the_first(store, fake_ha, tmp_path, why):
+    """An evening that the first change brought back waits, and its look is still not on. Another change leaves it waiting; one made
+    while nothing can be sent forgets the record, and Evening comes up when Cadence can act again."""
+    e, ha = await _after_midnight(store, fake_ha, tmp_path, end=None)
+    _tmpl(e, _ch("small", clock("00:00")), _ch("evening", clock("18:30"), "evening_dark"), default="nightlight")
+    _tmpl(e, _ch("breakfast", clock("06:00")), default="nightlight", tid="third", name="Third")
+    await _sent(e, "00:12")
+    await _change(e, ha, "now", "00:20")
+    assert e.applied["deferred"] and _chapter(e) == "evening"
+    if why:
+        _stop_sending(e, why)
+    _freeze(e, at("00:30", day=23))
+    n = len(ha.calls)
+    assert (await e.swap_template({"template_id": "third"}))[0] and ha.calls[n:] == []
+    assert e.applied is None if why else e.applied["deferred"]
+    if why:
+        _send_again(e, why)
+    assert _pressed(await _sent(e, "00:40")) == (["scene.evening"] if why else [])
+    assert await _sent(e, "05:59") == [] and _pressed(await _sent(e, "06:00")) == ["scene.day_sunny"]
 
 
 async def test_a_chapter_of_todays_waits_for_the_next_one_as_before(store, fake_ha, tmp_path):
