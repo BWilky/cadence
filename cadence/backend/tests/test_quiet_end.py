@@ -8,7 +8,6 @@ import asyncio
 import copy
 import time
 from datetime import date, datetime, timedelta
-from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -38,6 +37,7 @@ from cadence.seed import load_seed
 from .conftest import FakeHA, make_engine, quick_lamp_checks
 from .test_after_midnight import _scene, marked
 from .test_away import _setup as _away_setup
+from .test_carried_day import ZONE, at
 from .test_chapter_ends import CLOUDY, SUNNY, _ch, _chapter, _journal, _logged, _template, _tick, clock
 from .test_chapter_ends import at as on_the_day
 from .test_default_chapter import _def, _grounds, _lamps, _plan, _tmpl
@@ -50,7 +50,6 @@ from .test_sky_engine import quick
 from .test_start_by_light import _differences, _everything
 from .test_storylines import _storyline
 
-ZONE = ZoneInfo("Etc/GMT+7")
 HALL, LOUNGE, YARD = "binary_sensor.hall", "binary_sensor.lounge", "binary_sensor.yard"
 IN_USE = "group:in_use"
 BOOKINGS = "calendar.bookings"
@@ -62,11 +61,6 @@ LOOKS = [
 
 
 DAY = "2026-09-22"
-
-
-def at(hhmm: str, day: int = 22) -> datetime:
-    h, m = map(int, hhmm.split(":"))
-    return datetime(2026, 9, day, h, m, tzinfo=ZONE)
 
 
 def _group(engine, mode: str = "any", entities: tuple[str, ...] = (HALL, LOUNGE)):
