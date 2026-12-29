@@ -309,7 +309,8 @@ def build_entities(
             if st.chapter_hold
             else None
         ),
-        "carry_over": st.carry_over.model_dump() if st.carry_over else None,
+        # (the template it is from is on the status alone: what is posted of a carry-over is as it always was)
+        "carry_over": st.carry_over.model_dump(exclude={"template", "template_id"}) if st.carry_over else None,
         # The default beneath the day ({id, name, color}), only when the day's template picks one that can be read.
         **({"beneath": st.beneath} if st.beneath else {}),
         # Until when the chapter fades out to it, only while it does.

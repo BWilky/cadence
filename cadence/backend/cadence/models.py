@@ -916,16 +916,22 @@ class CarryOver(BaseModel):
     chapter_id: str
     name: str
     color: str | None = None
-    until: str | None = None  # ISO datetime when this day's first chapter starts (None = still unknown)
+    # ISO datetime it runs until: this day's first chapter, or its own end when that is sooner (the latest time of an end that
+    # still waits). None = still unknown
+    until: str | None = None
     # ISO datetime the carried row began, set only when that was after the day's midnight (a chapter after midnight, or the
     # default that filled a gap of the night): the cards in buildings do not read it, they draw the carry-over from 00:00
     since: str | None = None
+    # The template the day before ran, while its chapter runs on (none: a day with chapters of its own)
+    template: str | None = None  # its name
+    template_id: str | None = None
 
     @model_serializer(mode="wrap")
-    def _without_an_unset_since(self, handler):
+    def _without_an_unset_new_key(self, handler):
         out = handler(self)
-        if out.get("since") is None:
-            out.pop("since", None)
+        for key in ("since", "template", "template_id"):
+            if out.get(key) is None:
+                out.pop(key, None)
         return out
 
 

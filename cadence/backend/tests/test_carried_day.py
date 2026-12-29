@@ -1,0 +1,228 @@
+"""Yesterday's last chapter, still running after midnight. It is carried into a day that has a chapter to take over from it, or
+until its own end when it has one, also into a day with no chapters; and the status says which template it is from and until
+when it can run.
+
+`data/carried_no_end_0_29.json` is a record of two days run on 0.29.0 (`main` at a1fbefa), a Vacant day and the Occupied day
+after it, whose chapters have no end: what must not change. It is recorded and compared as `test_as_before.py`'s is (its
+docstring says how), with `python -m pytest tests/test_carried_day.py -k post_and_send`; so this file imports nothing
+that 0.29.0 does not have."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+from datetime import datetime, timedelta
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+import pytest
+
+import cadence
+from cadence.engine.engine import KIND_RUNTIME, Engine
+from cadence.engine.publish import STATUS_ENTITY
+from cadence.models import CarryOver, ChapterStart, Variant, VariantCondition
+from cadence.seed import load_seed
+
+from .conftest import make_engine
+from .test_after_midnight import _scene, marked
+from .test_as_before import VERSION, _change, _json
+from .test_chapter_ends import CLOUDY, EVENING, _ch, _chapter, _tick, clock
+from .test_default_chapter import _def, _plan, _tmpl
+from .test_presence import _block
+from .test_presence import _setup as _presence_setup
+
+ZONE = ZoneInfo("Etc/GMT+7")
+DAY, DAY2 = "2026-09-22", "2026-09-23"
+DOOR = "binary_sensor.door"
+GOLDEN = Path(__file__).parent / "data" / "carried_no_end_0_29.json"
+
+AT_ONE = clock("01:00")
+WAITS_UNTIL_ONE = ChapterStart(kind="sensor", entity_id=DOOR, to_state="off", earliest="00:30", latest="01:00")  # (the door stays on)
+ENDS = pytest.mark.parametrize("end", [AT_ONE, WAITS_UNTIL_ONE], ids=["a fixed end", "a waiting end"])
+
+
+def at(hhmm: str, day: int = 22) -> datetime:
+    h, m = map(int, hhmm.split(":"))
+    return datetime(2026, 9, day, h, m, tzinfo=ZONE)
+
+
+@pytest.fixture
+def site(store, fake_ha, tmp_path) -> Engine:
+    """A site in a fixed zone, with someone on its sensor and no template for a day that is given none."""
+    load_seed(store, "starter")
+    fake_ha.config["time_zone"] = "Etc/GMT+7"
+    e = make_engine(store, fake_ha, tmp_path)
+    _presence_setup(e, fake_ha, at("17:00"), led="off", sensor="on")
+    fake_ha.set(DOOR, "on")
+    s = e.settings()
+    s.default_template_id = None
+    e.save_settings(s)
+    return e
+
+
+def _evening(e: Engine, end: ChapterStart | None, *more, name: str = "Occupied", **kw) -> None:
+    """The 22nd runs the template `name`: Evening from 18:00 (scene.evening) with that end, and `more`."""
+    _tmpl(e, _ch("evening", clock("18:00"), "evening_dark", end=end), *more, default=None, tid=name.lower(), name=name, **kw)
+    _plan(e, DAY, template_id=name.lower())
+
+
+def _next_day(e: Engine, *chapters, default: str | None = None, name: str = "Vacant", **kw) -> None:
+    """The 23rd runs the template `name`, with those chapters and that default."""
+    _tmpl(e, *chapters, default=default, tid=name.lower(), name=name, **kw)
+    _plan(e, DAY2, template_id=name.lower())
+
+
+# ------------------------------------------------------------------------------------------ into a day with no chapters
+
+
+@ENDS
+@pytest.mark.parametrize("day2", [None, {"chapters": []}], ids=["no template", "a day of its own with nothing in it"])
+async def test_a_chapter_with_an_end_carries_into_a_day_with_no_template(site, end, day2):
+    _evening(site, end)
+    if day2 is not None:
+        _plan(site, DAY2, **day2)
+    assert EVENING in await _tick(site, at("18:00"))
+    for when in (at("23:59"), at("00:00", 23), at("00:59", 23)):
+        assert await _tick(site, when) == [] and _chapter(site) == "evening", when
+    assert site.applied["date"] == DAY and site.last_status.carry_over.until == at("01:00", 23).isoformat()
+    for when in ("01:00", "01:01", "09:00", "23:59"):
+        assert await _tick(site, at(when, 23)) == [] and _chapter(site) is None and site.last_status.beneath is None, when
+    assert not site.lamps.running
+
+
+@ENDS
+@pytest.mark.parametrize("chapters", [[], [_ch("morning", clock("07:00"), enabled=False)]], ids=["none", "one, switched off"])
+async def test_a_chapter_with_an_end_carries_into_a_day_whose_template_has_only_a_default(site, end, chapters):
+    _def(site)  # Night: scene.day_cloudy
+    _evening(site, end)
+    _next_day(site, *chapters, default="night")
+    assert EVENING in await _tick(site, at("18:00"))
+    for when in (at("23:59"), at("00:00", 23), at("00:59", 23)):
+        assert await _tick(site, when) == [] and _chapter(site) == "evening", when
+    assert site.last_status.carry_over.until == at("01:00", 23).isoformat()
+    assert await _tick(site, at("01:00", 23)) == [CLOUDY] and _chapter(site) == "default:night"
+    assert site.applied["date"] == DAY2 and site.last_status.chapter["start"] == at("01:00", 23).isoformat()
+    assert await _tick(site, at("23:59", 23)) == [] and _chapter(site) == "default:night"
+
+
+async def test_a_chapter_with_an_end_carries_into_such_a_day_on_a_night_with_a_chapter_after_midnight(site):
+    """The night's own step carries by the same rule: Evening until 00:30, a gap with nothing in it, and Late, marked at 02:00."""
+    _scene(site, site.ha, "late_glow", "late")
+    _evening(site, clock("00:30"), _ch("late", marked(kind="clock", time="02:00"), "late_glow", end=clock("03:00")))
+    await _tick(site, at("18:00"))
+    found = []
+    for when in ("00:00", "00:29", "00:30", "01:59", "02:00", "03:00"):
+        await _tick(site, at(when, 23))
+        carry = site.last_status.carry_over
+        found.append((when, _chapter(site), carry.until[11:16] if carry and _chapter(site) else None))
+    assert found == [
+        ("00:00", "evening", "00:30"),
+        ("00:29", "evening", "00:30"),
+        ("00:30", None, None),
+        ("01:59", None, None),
+        ("02:00", "late", "03:00"),
+        ("03:00", None, None),
+    ]
+
+
+@pytest.mark.parametrize("default", [None, "night"], ids=["no template", "only a default"])
+async def test_a_chapter_with_no_end_is_not_carried_into_either(site, default):
+    _def(site)
+    _evening(site, None)
+    if default:
+        _next_day(site, default=default)
+    await _tick(site, at("18:00"))
+    assert await _tick(site, at("23:59")) == [] and _chapter(site) == "evening"
+    assert await _tick(site, at("00:00", 23)) == ([CLOUDY] if default else [])
+    for when in ("00:00", "00:30", "12:00"):
+        await _tick(site, at(when, 23))
+        assert _chapter(site) == ("default:night" if default else None) and site.last_status.carry_over is None, when
+
+
+# ------------------------------------------------------------------------------------------------- what the status says
+
+
+async def test_the_carry_over_names_yesterdays_template_and_the_latest_time(site):
+    lobby = "binary_sensor.lobby"
+    site.ha.set(lobby, "on")
+    _evening(site, ChapterStart(kind="quiet", entity_id=lobby, quiet_minutes=15, earliest="21:00", latest="04:00"))
+    _next_day(site, _ch("coffee", clock("06:45")))
+    await _tick(site, at("18:00"))
+    assert site.last_status.carry_over is None
+    await _tick(site, at("00:30", 23))
+    status = site.last_status
+    assert _chapter(site) == "evening" and status.template_name == "Vacant"
+    assert (status.carry_over.template, status.carry_over.template_id) == ("Occupied", "occupied")
+    assert status.carry_over.until == f"{DAY2}T04:00:00-07:00"
+    await _tick(site, at("06:45", 23))  # today's own chapter: nothing is carried any more
+    assert _chapter(site) == "coffee" and "template" not in site.last_status.carry_over.model_dump()
+
+
+async def test_the_carry_over_runs_until_todays_first_chapter_when_the_latest_time_is_after_it(site):
+    _evening(site, WAITS_UNTIL_ONE.model_copy(update={"latest": "09:00"}))
+    _next_day(site, _ch("coffee", clock("06:45")))
+    await _tick(site, at("18:00"))
+    await _tick(site, at("00:35", 23))
+    assert _chapter(site) == "evening" and site.last_status.carry_over.until == at("06:45", 23).isoformat()
+
+
+def test_a_carry_over_with_no_template_dumps_as_before():
+    carried = {"chapter_id": "evening", "name": "Evening", "color": None, "until": at("06:45", 23).isoformat()}
+    assert CarryOver(**carried).model_dump() == carried
+    named = {**carried, "template": "Occupied", "template_id": "occupied"}
+    assert CarryOver(**named).model_dump() == named
+
+
+# --------------------------------------------------------------------------------------------- a chapter with no end
+
+
+async def _two_days(e: Engine) -> list[dict]:
+    """From 18:00 on the Vacant day, which runs only when occupied and does not count as occupied, to 07:00 on the Occupied one,
+    whose first chapter is Coffee at 06:45: what each tick sends, says, keeps, saves and posts, as `test_as_before.py` writes
+    it. Someone is on the sensor all along, and Evening has a look for an occupied day."""
+    looks = [
+        Variant(key="in", label="In", when=VariantCondition(occupied=True), scene_ids=["day_sunny"]),
+        Variant(key="out", label="Out", scene_ids=["evening_dark"]),
+    ]
+    _tmpl(e, _ch("evening", clock("18:00"), variants=looks), default=None, tid="vacant", name="Vacant", presence=_block())
+    _tmpl(e, _ch("coffee", clock("06:45"), "day_cloudy"), default=None, tid="occupied", name="Occupied")
+    _plan(e, DAY, template_id="vacant", occupied=False)
+    _plan(e, DAY2, template_id="occupied")
+    steps: list[dict] = []
+    last: dict[str, object] = {}
+    last_post: dict[str, list] = {}
+    when = at("18:00")
+    while when <= at("07:00", 23):
+        said, nposted = len(e.events), len(getattr(e.ha, "posted", []))
+        step: dict = {"at": when.isoformat(), "calls": await _tick(e, when)}
+        for _ in range(8):
+            await asyncio.sleep(0)  # (the posts go out in a task of their own)
+        step["activity"] = [x["entry"]["message"] for x in e.events[said:] if x.get("type") == "log"]
+        fields = {"applied": e.applied, "hold": e.hold.model_dump(), "journal": e.journal.dump(), "saved": e.store.get(KIND_RUNTIME, "state")}
+        for key, value in _json(fields).items():
+            step[key] = _change(last.get(key), value)
+            last[key] = value
+        step["posted"] = []
+        for eid, state, attrs in _json(getattr(e.ha, "posted", [])[nposted:]):
+            if eid == STATUS_ENTITY and "version" in attrs:
+                attrs["version"] = VERSION
+            was = last_post.get(eid)
+            step["posted"].append([eid, state, _change(was[1] if was else None, attrs)])
+            last_post[eid] = [state, attrs]
+        steps.append(_json(step))
+        when += timedelta(minutes=10 if at("23:30") <= when < at("00:30", 23) else 30)
+    return steps
+
+
+async def test_two_days_that_carry_a_chapter_with_no_end_post_and_send_as_before(site):
+    now = await _two_days(site)
+    if os.environ.get("CADENCE_RECORD_AS_BEFORE"):
+        print(f"recorded from {cadence.__file__}")
+        GOLDEN.write_text(json.dumps(now, sort_keys=True, separators=(",", ":")) + "\n")
+        return
+    before = json.loads(GOLDEN.read_text())
+    assert [t["at"] for t in now] == [t["at"] for t in before]
+    for was, step in zip(before, now, strict=True):
+        for key in sorted(set(was) | set(step)):
+            assert step.get(key) == was.get(key), f"{was['at']}: {key}"

@@ -233,6 +233,13 @@ def _tail_to_come(rows: list[ResolvedChapter], now: datetime, bound: datetime | 
     return False
 
 
+def _runs_on_into(rows: list[ResolvedChapter], last: ResolvedChapter) -> bool:
+    """Whether `last`, the chapter the day before ended on, runs on into the day whose rows are `rows`: the day has a chapter of
+    its own to take over from it (a row that is no tail), or `last` has an end of its own. With neither it would run for ever:
+    it is not carried."""
+    return any(not r.tail for r in rows) or has_ends([last])
+
+
 def _lets_run(tail: ResolvedChapter, rows: list[ResolvedChapter]) -> bool:
     """Whether the day whose rows are `rows` lets a row of the day before that starts after midnight (a tail) run, as far
     as can be told ahead: it starts before that day's first own start known now (a tie goes to the new day), or, when the
@@ -3920,10 +3927,9 @@ class Engine:
         dflt = self._default_for(*pick)  # today's default, when the day's template picks one that can be read
 
         def runs_its_default_all_day() -> bool:
-            # A template with a default and no chapter switched on runs its default all day: yesterday's last chapter is
-            # not carried into it, as it is not into a day with no chapters. (Today's own rows: its rows marked after
-            # midnight start tomorrow. Last night's row marked so is carried here only when it has an end, and runs to it.)
-            return dflt is not None and carried and not any(r.enabled and not r.tail for r in chapters) and not (current is not None and current.tail)
+            # A template with a default and no chapter switched on is a day with no chapters: its default runs all day, or from
+            # the end of yesterday's last chapter when that has one.
+            return dflt is not None and carried and current is not None and not _runs_on_into([r for r in chapters if r.enabled], current)
 
         if runs_its_default_all_day():
             current, carried, carry_over = None, False, None
@@ -3960,17 +3966,17 @@ class Engine:
             by_id = {c.id: c for c in self._chapters_for(day, live=True)}
             self.active_hold = self._apply_holds(day, chapters, by_id, now, (ylast, ych_obj, yday) if ylast and ych_obj else None)
             current, carried = latest_before(chapters, now), False
-            if current is None and ylast is not None and chapters:
+            if current is None and ylast is not None and _runs_on_into(chapters, ylast):
                 current, carried = ylast, True
             nxt = next_after(chapters, now)
             if nxt is None:
                 nxt = next((r for r in self._resolve(add_days(day, 1), s, live=True)[2] if r.enabled), None)
-        if carry_over is not None and ylast is not None and ylast.end is not None:
-            yend = datetime.fromisoformat(ylast.end)
-            if yend <= midnight(day, self.tz):
+        if carry_over is not None and ylast is not None:
+            stop = ylast.end if ylast.end is not None else ylast.end_latest  # (an end that still waits: no later than its latest time)
+            if ylast.end is not None and datetime.fromisoformat(ylast.end) <= midnight(day, self.tz):
                 carry_over = None  # it ended last night: nothing runs on into this day
-            elif carry_over.until is None or yend < datetime.fromisoformat(carry_over.until):
-                carry_over = carry_over.model_copy(update={"until": ylast.end})
+            elif stop is not None and (carry_over.until is None or datetime.fromisoformat(stop) < datetime.fromisoformat(carry_over.until)):
+                carry_over = carry_over.model_copy(update={"until": stop})
         ended: ResolvedChapter | None = None  # the chapter whose end has come
         was_carried = carried
         if current is not None and current.end is not None and datetime.fromisoformat(current.end) <= now:
@@ -4598,9 +4604,9 @@ class Engine:
         row's hold starts when the hold lets go, after midnight too, as long as that is before the bound, and the hold is
         the status's chapter hold while it holds. When today has no chapter of its own
         switched on (it runs no template, or one with only a default) nothing bounds the night: a tail with an end runs to
-        its end, and one with none is not carried at all, so nothing runs for ever. Last night's own rows carry as they
-        always have. Today's tails start tomorrow: they are never current today, nor armed, and are "next" only after
-        today's own rows, and only when tomorrow's chapters let them run.
+        its end, and one with none is not carried at all, so nothing runs for ever. Last night's own rows carry by the
+        same rule as on any night (`_runs_on_into`). Today's tails start tomorrow: they are never current today, nor
+        armed, and are "next" only after today's own rows, and only when tomorrow's chapters let them run.
 
         Last night's tails that wait for a condition are armed after midnight, until the bound, under yesterday's key; the
         running row is `of_the_night`'s. A tail that has ended is still handed on as the carried row, as the tick hands on
@@ -4649,7 +4655,7 @@ class Engine:
         # Current chapter: the latest of today's own started, else last night's row. (Today's tails start tomorrow.)
         current = latest_before(chapters, now)
         carried = False
-        carries = ylast is not None and (ylast.tail or bool(own))  # (a day that runs nothing carries only a tail with an end)
+        carries = ylast is not None and _runs_on_into(chapters, ylast)
         if current is None and carries:
             current, carried = ylast, True
         carry_over = None
@@ -4770,7 +4776,7 @@ class Engine:
 
         # Yesterday's last chapter (it may still be running, or holding this morning back)
         yday = add_days(day, -1)
-        _, _, ych = self._resolve(yday, s, live=True)
+        ytmpl, _, ych = self._resolve(yday, s, live=True)
         night: Night | None = None  # (what the night's step found: never for a day and a day before that mark nothing)
         if has_tails(ych) or has_tails(chapters):
             # A start marked after midnight, last night's or tonight's: the night has a step of its own. Never for a day
@@ -4788,14 +4794,15 @@ class Engine:
             self._arm_light(day, chapters, self.sky_reading, now, carried=ylast if chapters else None, asleep=asleep)
 
             # Current chapter: latest started today, else carry over yesterday's last
-            # (A day that runs nothing does not carry: Cadence simply leaves the building alone.)
+            # (Into a day that runs nothing only one with an end: else Cadence simply leaves the building alone.)
             current = latest_before(chapters, now)
             carried = False
-            if current is None and ylast is not None and chapters:
+            carries = ylast is not None and _runs_on_into(chapters, ylast)
+            if current is None and carries:
                 current = ylast
                 carried = True
             carry_over = None
-            if ylast is not None and chapters:
+            if carries:
                 first_today = min((datetime.fromisoformat(r.start) for r in chapters if r.enabled and r.start), default=None)
                 if first_today is None or first_today > at(day, "00:00", self.tz):
                     carry_over = CarryOver(
@@ -4813,6 +4820,8 @@ class Engine:
             chapters, current, carried, carry_over, nxt, beneath, night = self._chapter_ends(
                 day, s, now, asleep, chapters, current, carried, ylast, carry_over, nxt, night=night
             )
+        if carried and carry_over is not None and ytmpl is not None:
+            carry_over = carry_over.model_copy(update={"template": ytmpl.name, "template_id": ytmpl.id})
         self._beneath_watch = beneath.watch if beneath is not None else set()
 
         # The day the current chapter is of: yesterday's for one carried over; for the default, the day its run took over.
