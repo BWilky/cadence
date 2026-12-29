@@ -478,8 +478,8 @@ class Engine:
         # The light level, on the saved level list: the level restored below is saved by its key and read against it.
         self.sky = SkyTracker(self.settings().sky)
         self._chapter_stay: float | None = None  # the running chapter's own minimum stay for a light level, if it has one
-        # Whether the last tick saw someone on the running chapter's motion sensor, for the look that comes on at once for someone
-        # just seen. None: it could not tell, or there has been none since the start. Not saved.
+        # Whether the last tick to get through what it sends saw someone on the running chapter's motion sensor, for the look that
+        # comes on at once for someone just seen. None: it could not tell, or there has been none since the start. Not saved.
         self._last_sighting: bool | None = None
         self._hold_chapter: Chapter | None = None  # the chapter running, as the tick last found it: a hold begun now is this chapter's
         # The default, as the tick last found it: (its chapter, its row) while it is the current chapter, for a look applied
@@ -4215,15 +4215,21 @@ class Engine:
         return datetime.fromisoformat(r.nominal).date() if r.tail else src
 
     def _day_pick(self, day: date) -> tuple[Template | None, DayPlan | None]:
-        """What picks `day`'s default as the building runs it now: the Away template on away lights; the day itself, when
-        it has chapters of its own; else the day's template. (None, None): the day runs no template."""
+        """What picks `day`'s default as the building runs it now (`_pick_from`), read from the store."""
         look = self._away_look()
+        return self._pick_from(look, self.plan(day) if look is None else None, lambda: self._template_for(day))
+
+    @staticmethod
+    def _pick_from(
+        look: Template | None, plan: DayPlan | None, template: Callable[[], Template | None]
+    ) -> tuple[Template | None, DayPlan | None]:
+        """What picks a day's default: the Away template on away lights (`look`); the day itself, when it has chapters of its
+        own; else the day's template, asked for only then. (None, None): the day runs no template."""
         if look is not None:
             return look, None
-        p = self.plan(day)
-        if p is not None and p.detached:
-            return None, p
-        return self._template_for(day), None
+        if plan is not None and plan.detached:
+            return None, plan
+        return template(), None
 
     @staticmethod
     def _picked(tmpl: Template | None, plan: DayPlan | None, s: Settings) -> str | None:
@@ -4782,9 +4788,9 @@ class Engine:
         # Yesterday's last chapter (it may still be running, or holding this morning back)
         yday = add_days(day, -1)
         ytmpl, yplan, ych = self._resolve(yday, s, live=True)
-        # What picks today's default, as `_day_pick` has it for any day, and that default, read (None: there is none, or one that
-        # cannot be read): worked out here once, and handed to whatever asks on this tick.
-        pick = (tmpl, plan if plan is not None and plan.detached and not on_away else None)
+        # What picks today's default (`_day_pick`, from what is read already), and that default, read (None: there is none, or one
+        # that cannot be read): worked out here once, and handed to whatever asks on this tick.
+        pick = self._pick_from(tmpl if on_away else None, plan, lambda: tmpl)
         dflt = self._default_for(*pick, s)
         night: Night | None = None  # (what the night's step found: never for a day and a day before that mark nothing)
         if has_tails(ych) or has_tails(chapters):
@@ -4910,7 +4916,6 @@ class Engine:
         else:
             seen, motion_entity = self._motion(s, chapter_obj)
             motion = seen
-        seen_before, self._last_sighting = self._last_sighting, seen
         ctx = {**self._sky_ctx(self.sky.state), "motion": motion, "asleep": asleep, "occupied": occupied}
         src_iso = src_day.isoformat()
         # The sky is held back: during a deliberate fade, or near the chapter's end, the running chapter's look keeps
@@ -5211,7 +5216,7 @@ class Engine:
                     # does not say that anyone has just come: someone found by the first tick that can tell gets the look at the
                     # chapter's pace, and once a tick has found nobody, whoever comes next gets it at once.
                     just_seen = False
-                    if seen is True and seen_before is False and not chapter_changed:
+                    if seen is True and self._last_sighting is False and not chapter_changed:
                         unseen = self.choose_variant(chapter_obj, forced, {**ctx, "motion": False}, src_day, s)
                         just_seen = (unseen.key if unseen else None) != vkey
                     await self.apply(
@@ -5224,6 +5229,7 @@ class Engine:
                         src_day=src_day,
                         of_the_night=of_night,
                     )
+        self._last_sighting = seen  # (not before: whoever came on a tick that broke while sending has still just come on the next)
         if here and self._resend is None:
             # The outage is dealt with: its look went out, or something stopped it on the tick it was due, for good. (With the
             # first judging still kept, the host's clock may yet be put right.)

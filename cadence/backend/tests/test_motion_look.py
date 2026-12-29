@@ -258,6 +258,35 @@ async def test_the_tick_does_not_read_who_was_there_from_the_status(site):
     assert _pressed(calls) == ["scene.night_lit"] and _faded(calls) == []
 
 
+async def test_whoever_comes_on_a_tick_that_breaks_while_sending_gets_the_look_at_once_on_the_next(site, monkeypatch):
+    """The look did not go out, so they have still just come: a sighting is remembered once the tick has sent what it sends."""
+
+    async def breaks(*args, **kwargs):
+        raise RuntimeError("the look could not be sent")
+
+    await _nightlight(site)
+    _hall(site.ha, "on")
+    with monkeypatch.context() as broken:
+        broken.setattr(site, "apply", breaks)
+        with pytest.raises(RuntimeError, match="could not be sent"):
+            await _tick(site, at("22:00"))
+    assert site.applied["variant_key"] == "quiet"
+    calls = await _tick(site, at("22:01"))
+    assert _pressed(calls) == ["scene.night_lit"] and _faded(calls) == [] and site.transition is None
+
+
+async def test_whoever_comes_while_nothing_can_be_sent_gets_the_look_at_the_chapters_pace_when_it_can(site):
+    """Known, and accepted: on a tick that sends nothing (here auto mode is off) they are seen all the same, and on the next they
+    have not just come."""
+    await _nightlight(site)
+    site.set_auto_override("off")
+    _hall(site.ha, "on")
+    assert await _tick(site, at("22:00")) == [] and site.applied["variant_key"] == "quiet"
+    site.set_auto_override("none")
+    calls = await _tick(site, at("22:01"))
+    assert _faded(calls) == [("scene.night_lit", 600)] and _pressed(calls) == []
+
+
 async def test_after_a_restart_someone_who_is_there_already_changes_nothing(site, store, fake_ha, tmp_path):
     await _seen_in_the_hall(site)
     await site.stop()
