@@ -5186,8 +5186,27 @@ class Engine:
                 # as none would be under the hold a chapter that holds begins at once. While the look to send again after an
                 # outage waits, neither: the look that goes out then is the one wanted then.)
                 if chapter_changed or chapter_obj.reevaluate or self.applied is None:
+                    # A change of look inside the running chapter goes at once, as for whoever walks in, when motion is on now, was
+                    # not on at the last tick, and the look would be another with nobody seen. Any other change, and a chapter that
+                    # comes on, takes the chapter's fade. It compares with the last tick, not with when the look was chosen: people
+                    # come and go without the look changing. The last tick must have found nobody. One that could not tell (none yet
+                    # after a start, Home Assistant away, a sensor not answering) does not say that anyone has just come, so after a
+                    # restart the first arrival fades at the chapter's pace. Where motion stands for the building in use or for a visit,
+                    # whoever comes gets the look at once by a path of its own (a pickup, Away's change of template), as before.
+                    nobody_was = self.last_status is not None and self.last_status.motion.get("active") is False
+                    just_seen = False
+                    if motion is True and nobody_was and not (chapter_changed or presence or self.away):
+                        unseen = self.choose_variant(chapter_obj, forced, {**ctx, "motion": False}, src_day, s)
+                        just_seen = (unseen.key if unseen else None) != vkey
                     await self.apply(
-                        chapter_obj, variant, current, entering_chapter=chapter_changed, ctx=ctx, src_day=src_day, of_the_night=of_night
+                        chapter_obj,
+                        variant,
+                        current,
+                        entering_chapter=chapter_changed,
+                        ctx=ctx,
+                        quick=just_seen,
+                        src_day=src_day,
+                        of_the_night=of_night,
                     )
         if here and self._resend is None:
             # The outage is dealt with: its look went out, or something stopped it on the tick it was due, for good. (With the
@@ -5798,8 +5817,8 @@ class Engine:
         s = self.settings()
         new_leds: set[str] = set()
         # A look applied by hand should be there at once; the schedule's own changes take the chapter's fade.
-        # So should the look for someone who has just walked into an empty building, and the look a person's Resume puts
-        # back (quick).
+        # So should the look for someone who has just walked into an empty building or just been seen, and the look a
+        # person's Resume puts back (quick).
         fade_seconds = chapter.fade_minutes * 60 if s.lutron_fade and not manual and not quick else 0.0
         if fade_seconds_override is not None:  # a template swap says how fast it wants the change
             fade_seconds = fade_seconds_override if s.lutron_fade else 0.0
