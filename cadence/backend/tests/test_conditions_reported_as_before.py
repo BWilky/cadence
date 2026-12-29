@@ -41,7 +41,8 @@ def eng(store, fake_ha, tmp_path):
 
 def _without_auto_mode(trace: dict) -> dict:
     """The trace as it is compared: what `test_as_before.py` leaves out left out of its posts, its days and their plans, and what
-    it reads as one read so."""
+    it reads as one read so. `as_compared` changes what it is given: the days and the plans it gets are the trace's own, each plan
+    the one inside its day, so what goes from them there is gone from the trace."""
     trace = json.loads(json.dumps(trace, default=str))
     posted = [{"entity": eid, "state": state, "attributes": attrs} for eid, state, attrs in trace["posts"]]
     as_compared({"posted": posted, "days": trace["views"], "plans": [d["plan"] for d in trace["views"] if d["plan"]]})

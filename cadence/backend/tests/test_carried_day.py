@@ -3,10 +3,10 @@ until its own end when it has one, also into a day with no chapters. One with an
 until it ends; and the status says which template it is from and until when it can run.
 
 `data/carried_no_end_0_29.json` is a record of two days run on 0.29.0 (`main` at a1fbefa), a Vacant day and the Occupied day
-after it, whose chapters have no end: what must not change. It is recorded and compared as `test_as_before.py`'s is (its
-docstring says how), with `python -m pytest tests/test_carried_day.py -k post_and_send`; so this file imports nothing
-that 0.29.0 does not have. The record holds auto mode's fields, which 0.31.0 takes out: it is as it was made, and what the
-comparison leaves out of it and reads as one is that file's one list."""
+after it, whose chapters have no end: what must not change. It was recorded as `test_as_before.py`'s docstring says, with
+`python -m pytest tests/test_carried_day.py -k post_and_send`, when this file imported nothing newer than 0.29.0. It does now: the
+comparison, which is that file's. The record holds auto mode's fields, which 0.31.0 takes out: it is as it was made, and what
+the comparison leaves out of it and reads as one is that file's one list."""
 
 from __future__ import annotations
 

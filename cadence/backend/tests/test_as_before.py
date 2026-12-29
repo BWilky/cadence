@@ -1,9 +1,10 @@
 """A storyline that always drives does what it did before auto mode was taken out.
 
-`data/as_always_0_30.json` is a record of five runs, made while Cadence still had auto mode (0.30.0 with the first changes
-towards 0.31.0, at e41b959). Three are the whole days below, two the storylines of `test_as_always.py`, four days each. In every
-one auto mode is "always" and nothing else of it is used: no hours of a day's own, no choice of a rule's, no switching off. The
-tests run them again and compare them with the record step by step.
+`data/as_always_0_30.json` is a record of seven runs, made while Cadence still had auto mode (0.30.0 with the first changes
+towards 0.31.0, at e41b959). Three are the whole days below, four are in `test_as_always.py`: two storylines over four days each, a
+site with a second storyline beside its first, and a day whose rules change and set more than the template. In every one auto mode
+is "always" and nothing else of it is used: no hours of a day's own, no choice of a rule's, no switching off. The tests run them
+again and compare them with the record step by step.
 
 The three days run on the starter seed: the seed's own template; a template with a carry-over, a start waiting on a sensor, a
 start waiting for the building to be asleep, a chapter hold and looks that follow the sky; and that template run only when the
@@ -12,12 +13,13 @@ morning, with a sensor start, a manual hold, a look applied by hand with no chap
 motion, a chapter hold and the building falling asleep on the way.
 
 What is written down of each step (`Run.write`): the calls sent, the Activity lines, `applied`, the manual hold, the journal, the
-stored runtime record, settings, planned days and template runs, the whole status, and every entity posted to Home Assistant. A
-field that is as the step before left it is not written, and of one that is not, what changed (`_change`). Nothing is dropped:
-`_whole` puts each step together again, and whole steps are compared. The record holds everything as it was, auto mode's own
-fields too. What the comparison leaves out, and what it reads as one, is `LEFT_OUT` and `READ_AS_ONE` below and nothing else. One
-thing is replaced as it is written: the status entity's `version`, by `"<version>"`. It is the installed package's: it says which
-release ran, not what it did.
+stored runtime record, settings, planned days and template runs, the whole status, and every entity posted to Home Assistant. Of
+a second storyline, what it keeps and what is stored of it are written apart (`beside`), its own document among them. A field
+that is as the step before left it is not written, and of one that is not, what changed (`_change`). Nothing is dropped: `_whole`
+puts each step together again, and whole steps are compared. The record holds everything as it was, auto mode's own fields too.
+What the comparison leaves out, and what it reads as one, is `LEFT_OUT` and `READ_AS_ONE` below and nothing else. One thing is
+replaced as it is written: the status entity's `version`, by `"<version>"`. It is the installed package's: it says which release
+ran, not what it did.
 
 How it was recorded: that code checked out in a worktree outside this repository, this folder's files copied into its
 `cadence/backend/tests`, and there `CADENCE_RECORD_AS_BEFORE=1 python -m pytest tests/test_as_before.py tests/test_as_always.py`
@@ -44,10 +46,10 @@ import cadence
 from cadence.engine import engine as engine_module
 from cadence.engine.engine import KIND_PLAN, KIND_RUNTIME, KIND_SETTINGS, KIND_TEMPLATE, Engine
 from cadence.engine.hands import HandWatch
-from cadence.engine.publish import STATUS_ENTITY
 from cadence.models import Chapter, ChapterHold, ChapterStart, PresenceConfig, Settings, Template, Variant, VariantCondition
 from cadence.seed import load_seed
 from cadence.store import Store
+from cadence.storylines import KIND_STORYLINE
 
 from . import conftest
 from .conftest import FakeHA, make_engine
@@ -161,24 +163,27 @@ def _changed(before, change):
     return {k: v for k, v in {**before, **change["set"]}.items() if k not in change.get("gone", ())}
 
 
-# What a step holds as it stands then, not only what happened in it: written when it changed.
-STANDING = ("applied", "hold", "journal", "saved", "settings", "plans", "runs", "status")
+# What a step holds of a storyline as it stands then, not only what happened in it: written when it changed. `storyline` is the
+# document of a second one, without the settings in it: those are its `settings`.
+STANDING = ("applied", "hold", "journal", "saved", "settings", "storyline", "plans", "runs", "status")
 
 
 def _whole(steps: list[dict]) -> Iterator[dict]:
     """Each step in full, from what was written of it and of those before, as it is compared (`as_compared`)."""
     standing: dict[str, Any] = {}
+    beside: dict[str, Any] = {}
     posts: dict[str, dict] = {}
     for step in steps:
-        for field in STANDING:
-            standing[field] = _changed(standing.get(field), step.get(field, "same"))
+        for stands, written in ((standing, step), (beside, step.get("beside", {}))):
+            stands.update({field: _changed(stands.get(field), written[field]) for field in STANDING if field in written})
         posted = []
         for eid, *post in step.get("posted", []):
             if post != ["same"]:
                 state, change = post
                 posts[eid] = {"entity": eid, "state": state, "attributes": _changed(posts.get(eid, {}).get("attributes"), change)}
             posted.append(posts[eid])
-        yield as_compared({"calls": [], "activity": [], **step, **standing, "posted": posted})
+        whole = as_compared({"calls": [], "activity": [], **step, **standing, "posted": posted})
+        yield {**whole, "beside": as_compared({**beside})}
 
 
 def _differences(was, now, place: str = "") -> Iterator[str]:
@@ -252,13 +257,40 @@ class Clock:
         return self.when.timestamp()
 
 
+def _standing(eng: Engine) -> dict:
+    """What an engine keeps, what is stored of its storyline, and its status (`STANDING`). Of a second storyline its own document is
+    read as it is stored, not through its view, which fills in the site's settings: those are the first one's."""
+    own = {"settings": eng.store.get(KIND_SETTINGS, "main")}
+    if not eng.primary:
+        doc = eng.store.base.get(KIND_STORYLINE, eng.storyline)
+        own = {"settings": doc.pop("settings"), "storyline": doc}
+    return {
+        "applied": eng.applied,
+        "hold": eng.hold.model_dump(),
+        "journal": eng.journal.dump(),
+        "saved": eng.store.get(KIND_RUNTIME, "state"),
+        **own,
+        "plans": eng.store.list(KIND_PLAN),
+        "runs": eng.store.get(KIND_RUNTIME, "template_runs"),
+        "status": eng.last_status.model_dump(),
+    }
+
+
+def deaf(eng: Engine) -> None:
+    """The engine's process is gone: it hears nothing of Home Assistant any more."""
+    while eng._listening:
+        eng._listening.pop()()
+
+
 class Run:
     """An engine taken through its days a step at a time, and what each step did, written down."""
+
+    beside: Engine | None = None  # the second storyline's engine, in a run of a site that has one
 
     def __init__(self, clock: Clock, eng: Engine, tmp_path: Path) -> None:
         self.clock, self.eng, self.ha, self.store, self.tmp_path = clock, eng, eng.ha, eng.store, tmp_path
         self.steps: list[dict] = []
-        self._standing: dict[str, object] = {field: ... for field in STANDING}  # as the step before left it (`...`: no step yet)
+        self._stood: dict[str, dict] = {"": {}, "beside": {}}  # what stood after the step before, of the storyline and of the second
         self._posts: dict[str, list] = {}  # likewise, what each entity was last posted as
         self._calls, self._posted, self._said = len(self.ha.calls), len(self._all_posted()), len(eng.events)
 
@@ -274,14 +306,16 @@ class Run:
         """Stop, and start on what is stored. What the old engine says on its way out is this step's too."""
         old = self.eng
         await old.stop()
-        while old._listening:
-            old._listening.pop()()  # (its process is gone: it hears nothing any more)
+        deaf(old)
         self.eng = make_engine(self.store, self.ha, self.tmp_path)
         self.eng.events[:0] = old.events[self._said :]
         self._said = 0
 
-    async def tick(self) -> None:
+    async def one_pass(self) -> None:
         await self.eng.tick()
+
+    async def tick(self) -> None:
+        await self.one_pass()
         for _ in range(20):
             await asyncio.sleep(0)  # (the posts go out in a task of their own)
 
@@ -289,31 +323,28 @@ class Run:
         """The calls of this step so far."""
         return self.ha.calls[self._calls :]
 
+    def _changes(self, eng: Engine, whose: str = "") -> dict:
+        """What stands otherwise in an engine's storyline than after the step before."""
+        stood, now = self._stood[whose], _json(_standing(eng))
+        self._stood[whose] = now
+        changes = {field: _change(stood.get(field, ...), value) for field, value in now.items()}  # (`...`: no step yet)
+        return {field: change for field, change in changes.items() if change != "same"}
+
     def write(self, **more) -> None:
         """Close the step: everything since the last one was closed, and `more`, what the run itself was answered."""
-        eng = self.eng
         step: dict = {"at": self.clock.when.isoformat(), **more}
-        lines = [e["entry"] for e in eng.events[self._said :] if e.get("type") == "log"]
-        for field, happened in (("calls", self.sent()), ("activity", [(e["level"], e["kind"], e["message"], e["detail"]) for e in lines])):
+        lines = [e["entry"] for e in self.eng.events[self._said :] if e.get("type") == "log"]
+        # (a line of a second storyline's says whose it is)
+        said = [(e["level"], e["kind"], e["message"], e["detail"], *([e["storyline"]] if "storyline" in e else [])) for e in lines]
+        for field, happened in (("calls", self.sent()), ("activity", said)):
             if happened:
                 step[field] = happened
-        now = {
-            "applied": eng.applied,
-            "hold": eng.hold.model_dump(),
-            "journal": eng.journal.dump(),
-            "saved": self.store.get(KIND_RUNTIME, "state"),
-            "settings": self.store.get(KIND_SETTINGS, "main"),
-            "plans": self.store.list(KIND_PLAN),
-            "runs": self.store.get(KIND_RUNTIME, "template_runs"),
-            "status": eng.last_status.model_dump(),
-        }
-        for field, value in _json(now).items():
-            if (change := _change(self._standing[field], value)) != "same":
-                step[field] = change
-                self._standing[field] = value
+        step.update(self._changes(self.eng))
+        if self.beside is not None and (changes := self._changes(self.beside, "beside")):
+            step["beside"] = changes
         posted = []
         for eid, state, attrs in _json(self._all_posted()[self._posted :]):
-            if eid == STATUS_ENTITY and "version" in attrs:
+            if "version" in attrs:  # (a status entity)
                 attrs["version"] = VERSION
             was = self._posts.get(eid)
             posted.append([eid, "same"] if was == [state, attrs] else [eid, state, _change(was[1] if was else None, attrs)])
@@ -321,7 +352,7 @@ class Run:
         if posted:
             step["posted"] = posted
         self.steps.append(_json(step))
-        self._calls, self._posted, self._said = len(self.ha.calls), len(self._all_posted()), len(eng.events)
+        self._calls, self._posted, self._said = len(self.ha.calls), len(self._all_posted()), len(self.eng.events)
 
 
 # ------------------------------------------------------------------------------------- the three days
