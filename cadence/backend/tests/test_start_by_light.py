@@ -20,6 +20,7 @@ import pytest
 
 from cadence.engine import engine as engine_module
 from cadence.engine.engine import KIND_RUNTIME, Engine
+from cadence.engine.today import Today
 from cadence.models import ChapterOverride, ChapterStart, Variant
 
 from . import test_chapter_ends as ends
@@ -1628,6 +1629,11 @@ async def test_an_end_with_its_earliest_still_to_come_does_not_keep_a_start_by_l
     assert {c for w, c, _ in walked if w >= at(21, 0)} == {None}
 
 
+def _told(engine, now, asleep) -> Today:
+    """What the end step is told of the day by a tick at `now`: no default, today's or yesterday's."""
+    return Today(now.date(), engine.settings(), now, asleep, (None, None), None, (None, None), engine._default_for)
+
+
 async def test_asking_whether_an_end_would_come_records_nothing(engine, fake_ha):
     """`_arm_end(…, ask=True)` answers as the end step would (the building is asleep: Dusk's end would come) and changes
     nothing: `ended`, the row, the saved runtime and Activity are as they were."""
@@ -1637,9 +1643,9 @@ async def test_asking_whether_an_end_would_come_records_nothing(engine, fake_ha)
     row = copy.deepcopy(next(r for r in engine.last_status.timeline if r.chapter_id == "dusk"))
     ch = next(c for c in engine._chapters_for(date(2026, 9, 22), live=True) if c.id == "dusk")
     before, saved, said = row.model_dump(), copy.deepcopy(engine.store.get(KIND_RUNTIME, "state")), len(engine.events)
-    assert engine._arm_end(date(2026, 9, 22), row, ch, date(2026, 9, 22), engine.settings(), at(17, 45), True, None, None, ask=True) is True
+    assert engine._arm_end(_told(engine, at(17, 45), True), date(2026, 9, 22), row, ch, None, ask=True) is True
     assert row.model_dump() == before and engine.ended == {} and engine.store.get(KIND_RUNTIME, "state") == saved and len(engine.events) == said
-    assert engine._arm_end(date(2026, 9, 22), row, ch, date(2026, 9, 22), engine.settings(), at(17, 45), False, None, None, ask=True) is False
+    assert engine._arm_end(_told(engine, at(17, 45), False), date(2026, 9, 22), row, ch, None, ask=True) is False
 
 
 # ----------------------------------------------------------------------------------------------- an ask writes nothing
@@ -1730,7 +1736,7 @@ async def test_asking_an_end_changes_no_state_of_the_engine(engine, fake_ha, end
     row = next(r for r in engine.last_status.timeline if r.chapter_id == "dusk")
     ch = next(c for c in engine._chapters_for(date(2026, 9, 22), live=True) if c.id == "dusk")
     before = _everything(engine)
-    assert engine._arm_end(date(2026, 9, 22), row, ch, date(2026, 9, 22), engine.settings(), at(*now), asleep, None, None, ask=True) is expect
+    assert engine._arm_end(_told(engine, at(*now), asleep), date(2026, 9, 22), row, ch, None, ask=True) is expect
     assert _differences(before, _everything(engine)) == {}
 
 

@@ -29,7 +29,7 @@ import { api, awayApi, capital, fmtTime, hhmmAt, href, isFirstStoryline, minutes
 import { withNoTemplate } from "../chapterUse";
 import { AWAY_ICON, awayText } from "../components/Away";
 import { presenceText } from "../components/Presence";
-import { Track, lightFrom, orSooner, runningIds, runsFromYesterday, todaysRow } from "../components/Track";
+import { Track, lightFrom, orSooner, runningIds, todaysRow } from "../components/Track";
 import { sensorLabel, useSensorGroups, useSkyLevels } from "../components/SensorRef";
 import { Act, Btn, Chip, Confirm, Icon, IconBtn, Loading, Page, Row, Section, toast } from "../components/ui";
 import type { AwayResult, EngineStatus, ResolvedChapter } from "../types";
@@ -41,7 +41,7 @@ type Live = ReturnType<typeof useLive>;
 /** By when the running chapter's waiting end comes whatever its condition says (ISO), or null when there is no such time.
  * Yesterday's chapter, carried on, has it as the carry-over's; today's on its row. */
 function endsBy(st: EngineStatus): string | null {
-  return (runsFromYesterday(st) ? st.carry_over?.until : todaysRow(st)?.end_latest) ?? null;
+  return (st.carried ? st.carry_over?.until : todaysRow(st)?.end_latest) ?? null;
 }
 
 /** What Now says while the running chapter fades out, as the building is quiet. Someone seen brings the look back until the

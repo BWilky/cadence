@@ -16,6 +16,7 @@ from cadence.engine import hands
 from cadence.engine.engine import KIND_PLAN, KIND_TEMPLATE, LIGHTS_FOUND_ON, Engine, Seen
 from cadence.engine.quiet import MAX_QUIET_MINUTES, quiet_for, quiet_step
 from cadence.engine.schedule import resolve_day
+from cadence.engine.today import Today
 from cadence.models import (
     ChapterHold,
     ChapterMusic,
@@ -879,11 +880,12 @@ async def test_a_start_by_light_asks_a_quiet_end_and_writes_nothing(site):
     e, ha = site
     row = copy.deepcopy(next(r for r in e.last_status.timeline if r.chapter_id == "evening"))
     ch = next(c for c in e._chapters_for(date(2026, 9, 22), live=True) if c.id == "evening")
-    dflt = e._default_for(*e._day_pick(date(2026, 9, 22)), e.settings())
+    dflt = e._default_for(*e._day_pick(date(2026, 9, 22), e.settings()), e.settings())
 
     def asked(when: str) -> bool:
         was, before = row.model_dump(), _everything(e)
-        comes = e._arm_end(date(2026, 9, 22), row, ch, date(2026, 9, 22), e.settings(), at(when), None, dflt, None, ask=True)
+        t = Today(date(2026, 9, 22), e.settings(), at(when), None, (None, None), dflt, (None, None), e._default_for)
+        comes = e._arm_end(t, date(2026, 9, 22), row, ch, None, ask=True)
         assert row.model_dump() == was and _differences(before, _everything(e)) == {}
         return comes
 

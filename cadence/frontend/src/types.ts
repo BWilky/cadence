@@ -763,6 +763,7 @@ export interface EngineStatus {
   // Tomorrow as the planner predicts it (only what the Now page reads of it): `nominal` is a start by light's sun time,
   // and `light_from` is there only on such a chapter.
   tomorrow?: { date: string; chapters: { id: string; nominal: string; light_from?: string | null }[] } | null;
+  carried?: boolean; // there, and true, only while the running chapter is yesterday's (or the default of yesterday's night)
   carry_over?: CarryOver | null;
   chapter_hold?: { chapter: string; chapter_id: string; entity_id: string; label?: string | null; while_state: string; until: string | null } | null;
   last_apply: { date: string; chapter_id: string; variant_key: string | null; at: string; scenes: string[] } | null;

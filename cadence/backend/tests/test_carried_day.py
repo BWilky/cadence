@@ -146,6 +146,25 @@ async def test_what_has_no_end_takes_the_new_days_occupancy_settings_at_midnight
     assert [c[3] for c in await _tick(site, at("00:15", 23))] == ([] if vacant_first else [ALL_OFF]) and _chapter(site) == on
 
 
+async def test_the_status_says_when_what_runs_is_yesterdays_and_only_then(site):
+    """Both days run the one template, so each chapter's id is on both. Evening is yesterday's until its end at 00:30, and so are
+    the default in the gap after it and Late, marked at 01:00; the default from 03:00 on is the new day's."""
+    _def(site)
+    evening = _ch("evening", clock("18:00"), "evening_dark", end=clock("00:30"))
+    late = _ch("late", marked(kind="clock", time="01:00"), "day_sunny", end=clock("03:00"))
+    _tmpl(site, evening, late, default="night", tid="every", name="Every day")
+    for day in (DAY, DAY2):
+        _plan(site, day, template_id="every")
+    said = []
+    for when in (at("17:00"), at("18:00"), at("00:00", 23), at("00:30", 23), at("01:00", 23), at("03:00", 23), at("18:00", 23)):
+        await _tick(site, when)
+        said.append((_chapter(site), site.last_status.model_dump().get("carried")))
+    before, yesterdays, after = said[:2], said[2:5], said[5:]
+    assert before == [("default:night", None), ("evening", None)]
+    assert yesterdays == [("evening", True), ("default:night", True), ("late", True)]
+    assert after == [("default:night", None), ("evening", None)]
+
+
 # A known and accepted sequence, which stage 4 (one overlay for occupancy) rebuilds: on a night with a chapter after midnight the
 # occupancy settings go from today's to yesterday's and back. The default in a gap has no end of its own, so it takes the new
 # day's at 00:00, as in 0.29.0; the chapter after midnight has one, so it is its own day's until it ends. The two tests below

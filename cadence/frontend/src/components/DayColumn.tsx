@@ -68,7 +68,7 @@ export function DayColumn(props: {
   view: DayView;
   now?: string | null;
   currentId?: string | null; // the chapter of this day that runs now (or its default), or the one picked: outlined
-  carriedId?: string | null; // the chapter that runs now when it is yesterday's (`runsFromYesterday`): the carried block is outlined, and `currentId` is left out
+  carriedId?: string | null; // the chapter that runs now when it is yesterday's (the status's `carried`): the carried block is outlined, and `currentId` is left out
   variantOf?: (c: ResolvedChapter) => string | null | undefined;
   onChapter?: (c: ResolvedChapter) => void;
   onContext?: (ctx: TrackContext) => void;

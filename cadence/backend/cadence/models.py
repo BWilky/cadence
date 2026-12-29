@@ -1047,6 +1047,7 @@ class EngineStatus(BaseModel):
     sun: dict
     fading: list[dict] = Field(default_factory=list)
     timeline: list[ResolvedChapter] = Field(default_factory=list)
+    carried: bool = False  # the running chapter is yesterday's, whose id one of today's rows can have too. Dumped only when true
     carry_over: CarryOver | None = None
     chapter_hold: dict | None = None  # {chapter, entity_id, while_state, until} while a chapter hold is active
     last_apply: dict | None = None
@@ -1067,9 +1068,9 @@ class EngineStatus(BaseModel):
     closing: dict | None = None
 
     @model_serializer(mode="wrap")
-    def _without_an_empty_night_or_no_fade_out(self, handler):
+    def _without_what_there_is_not(self, handler):
         out = handler(self)
-        for key in ("after_midnight", "closing"):
+        for key in ("carried", "after_midnight", "closing"):
             if not out.get(key):
                 out.pop(key, None)
         return out

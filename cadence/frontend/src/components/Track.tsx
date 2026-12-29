@@ -10,23 +10,17 @@ export interface TrackContext {
   y: number;
 }
 
-/** Today's row of the chapter running now; undefined when that is not one of today's. Its start is matched too: yesterday's
- * chapter, carried past midnight, has the id of one of today's when both days run the same template. */
+/** Today's row of the chapter running now; undefined when that is not one of today's: yesterday's, carried past midnight, can
+ * have the id of one of them (both days run the same template), and the default is on no row. */
 export function todaysRow(st: EngineStatus): ResolvedChapter | undefined {
-  return st.timeline.find((x) => x.chapter_id === st.chapter?.id && x.start === st.chapter?.start);
-}
-
-/** Whether the chapter running now is yesterday's, carried past midnight: the block drawn as carried over is the one that runs,
- * and none of today's is. */
-export function runsFromYesterday(st: EngineStatus): boolean {
-  return !!st.chapter && st.carry_over?.chapter_id === st.chapter.id && !todaysRow(st);
+  return st.carried ? undefined : st.timeline.find((x) => x.chapter_id === st.chapter?.id);
 }
 
 /** The id of the chapter running now, for the block to outline: today's (or its default) as `currentId`, yesterday's as
  * `carriedId`, never both. Neither with no status, or when nothing runs. */
 export function runningIds(st: EngineStatus | null | undefined): { currentId: string | null; carriedId: string | null } {
   const id = st?.chapter?.id ?? null;
-  return st && runsFromYesterday(st) ? { currentId: null, carriedId: id } : { currentId: id, carriedId: null };
+  return st?.carried ? { currentId: null, carriedId: id } : { currentId: id, carriedId: null };
 }
 
 /** `iso` as minutes from the start of the day `date`: the next calendar day counts on from 1440, but never past `total`
@@ -201,7 +195,7 @@ export function Track(props: {
   autoMode?: string;
   events?: CalendarEvent[];
   currentId?: string | null; // the chapter of this day that runs now (or its default), outlined
-  carriedId?: string | null; // the chapter that runs now when it is yesterday's (`runsFromYesterday`): the carried block is outlined, and `currentId` is left out
+  carriedId?: string | null; // the chapter that runs now when it is yesterday's (the status's `carried`): the carried block is outlined, and `currentId` is left out
   variantOf?: (c: ResolvedChapter) => string | null | undefined;
   onChapter?: (c: ResolvedChapter) => void;
   onContext?: (ctx: TrackContext) => void;

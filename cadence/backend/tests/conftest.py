@@ -328,7 +328,7 @@ def _the_night_only_with_a_mark(monkeypatch):
 
     def guarded(self, *args, **kwargs):
         if not _holds_a_mark(self.store):
-            unmarked.append(args[0] if args else None)
+            unmarked.append(args[0].day)
         return step(self, *args, **kwargs)
 
     monkeypatch.setattr(Engine, "_the_night", guarded)

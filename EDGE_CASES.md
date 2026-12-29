@@ -1884,16 +1884,18 @@ default beneath is Nightlight, which fades over 10 minutes. The scenarios below 
 - **Catch:** the Now page's track and the Planner's today went by the id alone, and outlined the Evening of 18:00 to come as
   the one running. With an evening that ends when the building is quiet that is every night two such days follow each other.
   The latest time of the wrong Evening would have been read too, for what a fade-out says.
-- **Rule now:** one function tells whose the running chapter is, `runsFromYesterday` (`Track.tsx`): a row of today's is the
-  one running only when its start is too. The carried block is outlined, and none of today's.
-- **Guarded by:** looked at in a browser at 00:30, during the fade-out and after it, and at 20:00 (the front end has no tests).
+- **Rule now:** the status says whose the running chapter is (`carried`, from the tick, which knows it), and the pages go by
+  that. The carried block is outlined, and none of today's. (0.30.0 had the pages work it out, from the row's start.)
+- **Guarded by:** `tests/test_carried_day.py::test_the_status_says_when_what_runs_is_yesterdays_and_only_then`; the pages were
+  looked at in a browser on 0.30.0, at 00:30, during the fade-out and after it, and at 20:00 (the front end has no tests).
 
 ### Today's default, asked for from many places
 - **Scenario:** one tick asks for today's default to carry last evening on, to end a chapter, to fade it out, and to run
   it.
 - **Catch:** it was worked out three times in one pass, and read twice. Each new reader added one more, and tests that
   count what a tick reads made it tempting to hand the settings to some and not to others.
-- **Rule now:** the tick works out what picks today's default and that default once, and hands them on. What picks it is
+- **Rule now:** what picks today's default and that default are worked out once and handed on, with all else that is known of
+  today (`Today`); so are yesterday's, where the default itself is read only when something asks for it. What picks it is
   stated in one function (`_pick_from`), for the tick and for every other day. A storyline with no default reads none.
 - **Guarded by:** `tests/test_quiet_end.py::test_the_tick_works_out_todays_default_once`,
   `tests/test_storyline_default.py::test_with_none_set_nothing_is_read_or_sent_that_was_not_before`.
@@ -4555,7 +4557,8 @@ in this repository. That is a debt. Go through these again when the router, the 
   of a left-alone group changed by hand that evening, and the press within `tick_seconds` (15) of the end. Likelihood 1 (it
   needs a press within one tick of an end), effect 2, score 2. Tried by hand; no test.
 - A press between midnight and the first tick after it goes by the new day's template as it stands: the tick is what has the
-  rules decide the day. It needs a day a rule is to take, and the press within `tick_seconds`. Read, not tried.
+  rules decide the day. It needs a day a rule is to take, and the press within `tick_seconds` (15) of midnight. Likelihood 1
+  (it needs a press within one tick of midnight), effect 2, score 2. Read, not tried.
 - The look the lights fade out to when the building is quiet is chosen with the ending chapter's motion answer; the default's
   own motion sensor counts from when the default takes over. It needs a default with a look for motion and a sensor of its
   own, on which somebody is seen (in the yard, say) while the end's sensor is quiet: the lights fade to the look for nobody

@@ -320,6 +320,14 @@ def ends_by(r: ResolvedChapter) -> str | None:
     return r.end if r.end is not None else r.end_latest
 
 
+def carried_until(row: ResolvedChapter, first_today: datetime | None) -> datetime | None:
+    """Until when `row`, carried over from the day before, runs: its own end (`ends_by`) or `first_today`, whichever comes first.
+    `first_today` is when another takes over from it: the day's first chapter, or in a night its next row marked after midnight,
+    read as the caller reads the day (None: none known). None: neither is known."""
+    stop = ends_by(row)
+    return min((x for x in (datetime.fromisoformat(stop) if stop else None, first_today) if x is not None), default=None)
+
+
 def has_ends(chapters: list[ResolvedChapter]) -> bool:
     return any(r.enabled and has_own_end(r) for r in chapters)
 
