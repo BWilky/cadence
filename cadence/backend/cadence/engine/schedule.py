@@ -310,8 +310,13 @@ def next_of_the_night(yrows: list[ResolvedChapter], now: datetime, bound: dateti
     return None
 
 
+def has_own_end(r: ResolvedChapter) -> bool:
+    """Whether the chapter ends by itself, at a time or once what its end waits for comes, and not only when another starts."""
+    return r.end is not None or r.end_pending
+
+
 def has_ends(chapters: list[ResolvedChapter]) -> bool:
-    return any(r.enabled and (r.end is not None or r.end_pending) for r in chapters)
+    return any(r.enabled and has_own_end(r) for r in chapters)
 
 
 def next_change(chapters: list[ResolvedChapter], now: datetime) -> tuple[str, str | None] | None:

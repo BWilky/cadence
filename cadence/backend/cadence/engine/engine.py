@@ -110,6 +110,7 @@ from .schedule import (
     auto_windows_for,
     covering,
     has_ends,
+    has_own_end,
     has_tails,
     hold_end,
     latest_before,
@@ -237,7 +238,7 @@ def _runs_on_into(rows: list[ResolvedChapter], last: ResolvedChapter) -> bool:
     """Whether `last`, the chapter the day before ended on, runs on into the day whose rows are `rows`: the day has a chapter of
     its own to take over from it (a row that is no tail), or `last` has an end of its own. With neither it would run for ever:
     it is not carried."""
-    return any(not r.tail for r in rows) or has_ends([last])
+    return any(not r.tail for r in rows) or has_own_end(last)
 
 
 def _lets_run(tail: ResolvedChapter, rows: list[ResolvedChapter]) -> bool:
@@ -246,7 +247,7 @@ def _lets_run(tail: ResolvedChapter, rows: list[ResolvedChapter]) -> bool:
     day has no chapter of its own switched on, it has an end (a tail with none is not carried into such a day)."""
     own = [r for r in rows if r.enabled and not r.tail]
     if not own:
-        return tail.end is not None or tail.end_pending
+        return has_own_end(tail)
     first = min((datetime.fromisoformat(r.start) for r in own if r.start), default=None)
     return first is None or datetime.fromisoformat(tail.start or tail.nominal) < first
 
@@ -4625,7 +4626,7 @@ class Engine:
         # Last night's rows that may run today at all: its own, and (once the building's clock is known) its tails, but on a
         # day with no chapter of its own only those with an end. The bound is `of_the_night`'s to judge.
         known = self._place is not None
-        yrows = [r for r in ych if not r.tail or (known and (runs_own or r.end is not None or r.end_pending))]
+        yrows = [r for r in ych if not r.tail or (known and (runs_own or has_own_end(r)))]
         bound = min((datetime.fromisoformat(r.start) for r in own if r.enabled and r.start), default=None)
         runs = bound is None or now < bound  # the night runs on
         upto = now if runs else bound  # (once the bound has passed: the night as it stood then)
@@ -4769,14 +4770,13 @@ class Engine:
             # readings from before start afresh after it.
             self.sky_reading = self.sky.held("waiting for Home Assistant")
         asleep = self.ha.is_on(s.asleep_entity) if s.asleep_entity else None
-        occupied, occupied_reason = (False, "none") if on_away else self._occupancy(day, s, plan)
 
         # Conditional chapters may start right now
         self._arm_conditional(day, chapters, tmpl, s, now, asleep)
 
         # Yesterday's last chapter (it may still be running, or holding this morning back)
         yday = add_days(day, -1)
-        ytmpl, _, ych = self._resolve(yday, s, live=True)
+        ytmpl, yplan, ych = self._resolve(yday, s, live=True)
         night: Night | None = None  # (what the night's step found: never for a day and a day before that mark nothing)
         if has_tails(ych) or has_tails(chapters):
             # A start marked after midnight, last night's or tonight's: the night has a step of its own. Never for a day
@@ -4823,6 +4823,10 @@ class Engine:
         if carried and carry_over is not None and ytmpl is not None:
             carry_over = carry_over.model_copy(update={"template": ytmpl.name, "template_id": ytmpl.id})
         self._beneath_watch = beneath.watch if beneath is not None else set()
+        # A chapter with an end of its own is its own day's until it ends: while yesterday's runs on to its end, whether the building
+        # runs only when occupied, and whether the day is occupied, are yesterday's. With no such end they are today's from 00:00.
+        its_day, its_tmpl, its_plan = (yday, ytmpl, yplan) if carried and has_own_end(current) else (day, tmpl, plan)
+        occupied, occupied_reason = (False, "none") if on_away else self._occupancy(its_day, s, its_plan)
 
         # The day the current chapter is of: yesterday's for one carried over; for the default, the day its run took over.
         src_day = add_days(day, -1) if carried else day
@@ -4845,7 +4849,7 @@ class Engine:
 
         # Run only when occupied: step the building's state before anything is chosen or applied.
         # Set aside during an away period: Away decides what an empty building looks like, and when.
-        pcfg = None if self.away else self._presence_config(tmpl, plan, s)
+        pcfg = None if self.away else self._presence_config(its_tmpl, its_plan, s)
         self._presence_members = self._sensor_members(pcfg.sensor, s) | self._sensor_members(pcfg.keep_awake, s) if pcfg else set()
         auto_active, auto_reason = self._auto_state(day, s, plan, now, presence=pcfg is not None, away=self._away_on)
         self._presence_off = pcfg.off_scene_id if pcfg and auto_active else None  # its press is never put back
@@ -7693,20 +7697,18 @@ class Engine:
         """What the Planner draws carried into `day` when its rows, or the day before's, hold a row marked after midnight: the
         row of the day before that covers 00:00 (`of_the_night`, so a tail only when it starts at 00:00), until the first of
         its end (a waiting end not come, its hard latest), the night's next row after midnight and the day's first chapter of
-        its own. A day with no chapter of its own switched on carries only a tail that has an end, and none when it runs its
-        default all day (`runs_default`). Where a day and the day before mark nothing, the caller reads it as it always did."""
+        its own. What is carried is the tick's rule (`_runs_on_into`); `runs_default`: the day picks a default. Where a day and
+        the day before mark nothing, the caller reads it, by the same rule."""
         mid = midnight(day, self.tz)
         own = [r for r in rows if not r.tail]
         runs_own = any(r.enabled for r in own)
-        yrows = [r for r in ych if not r.tail or runs_own or r.end is not None or r.end_pending]
+        yrows = [r for r in ych if not r.tail or runs_own or has_own_end(r)]
         bound = min((datetime.fromisoformat(r.start or r.nominal) for r in own if r.enabled), default=None)
         # (a chapter that waits for its condition counts from the time it is armed at, as the days' other readings do)
         known = [r.model_copy(update={"start": r.start or r.nominal}) for r in yrows if r.enabled]
         yl = of_the_night(known, mid, bound)
-        if yl is None or not (yl.tail or own):
-            return None
-        if runs_default and not runs_own and not yl.tail:
-            return None  # its default runs all day: nothing is carried into it
+        if yl is None or not _runs_on_into([r for r in own if r.enabled or not runs_default], yl):
+            return None  # (a day with a default and no chapter switched on is one with no chapters)
         if bound is not None and bound <= mid:
             return None
         stops = [datetime.fromisoformat(x) for x in (yl.end if yl.end is not None else yl.end_latest,) if x]
@@ -7752,8 +7754,8 @@ class Engine:
                 carry = self._night_carry_over(d, chapters, ych, runs_default=beneath is not None)
             else:
                 ystarted = [r for r in ych if r.enabled and (r.start or r.nominal)]
-                if ystarted and chapters:
-                    yl = ystarted[-1]
+                yl = ystarted[-1] if ystarted else None
+                if yl is not None and _runs_on_into([r for r in chapters if r.enabled or beneath is None], yl):
                     first = min((datetime.fromisoformat(r.start or r.nominal) for r in chapters if r.enabled), default=None)
                     if first is None or first > at(d, "00:00", self.tz):
                         carry = CarryOver(chapter_id=yl.chapter_id, name=yl.name, color=yl.color, until=first.isoformat() if first else None)
@@ -7765,8 +7767,6 @@ class Engine:
                             carry = None
                         elif carry.until is None or yend < datetime.fromisoformat(carry.until):
                             carry = carry.model_copy(update={"until": stop})
-            if not marked and beneath is not None and not any(r.enabled for r in chapters):
-                carry = None  # its default runs all day: nothing is carried into it
             occ, why = self._occupancy(d, s, plan)
             dec = self._decide(d, s, plan)
             read = self._day_read(d, s, connected_only=d == today)
