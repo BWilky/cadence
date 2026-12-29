@@ -1,5 +1,79 @@
 # Changelog
 
+## 0.30.0
+
+- **Whoever walks in has light at once.** A look that changes because somebody has just been seen now comes
+  on at once, keypad scene and lamps, on every chapter. Before, it took the chapter's fade: with a
+  Nightlight that fades over five minutes, whoever crossed the hall at night was through it before the
+  light was up. You will notice this from the update on, and there is nothing to set. Every other change
+  of look still takes the chapter's fade: when nobody is seen any more, when it gets dark outside while
+  people are there, or when a chapter comes on. Somebody who is there already when Cadence starts, or
+  who came while a manual hold was on or auto mode was off, gets the look over the fade.
+- **New to set up: an evening that lasts as long as people stay.** A chapter in a template has a new choice
+  under **Ends**: **Ends when the building is quiet**. You give it a sensor or a sensor group, for how many
+  minutes nobody must have been seen (15 to begin with), a time before which it does not end (21:00) and one
+  at which it ends whatever the sensor says (04:00). Once it has been quiet for that long the lights fade
+  out to the default beneath the day, over the default's own fade. Somebody seen during that fade brings the
+  look straight back, as often as it happens; when the fade is over the chapter has ended. The Now page
+  says "Quiet: fading out until 22:05.", and Activity says each step and who was seen. A light changed by
+  hand during the fade stays as it was set, and goes with the rest at the end. A manual hold ends when the
+  fade begins. It cannot be used on a template that runs only when occupied, which fades the lights off by
+  itself.
+- **New to set up: a default beneath every day.** **Settings → General → Default beneath every day** is one
+  chapter, Nightlight say, that runs whenever no other does: beneath every template that picks no
+  default of its own, and all day on a day with no template or no chapters. So it is chosen once, not on
+  each template. It is None until you choose one, and each storyline has its own. While it is set no
+  template can have none, and it fills the gaps of the Away template as well.
+- **To let a night follow people,** choose Nightlight as the default beneath every day, let the evening chapter
+  end when the building is quiet, and take the Nightlight places out of the template. Give Nightlight a
+  look for *dark outside* and *motion* for whoever is up at night. Auto mode has to be on through the
+  night: with a weekly schedule that stops at 23:30 nothing is sent after that.
+- **An evening that runs on past midnight stays its own day's.** A chapter with an end is carried on until that
+  end also into a day with no chapters, where it used to be cut off at midnight. And until it ends, *run only
+  when occupied* and whether the day counts as occupied are those of its own day: an evening of an occupied
+  day is no longer switched off a quarter of an hour into a day that runs only when occupied. The Now page
+  says "From yesterday's Occupied" beside it, and until when it can run.
+- **Dark or light outside, for your own automations.** `sensor.cadence_sky` says `dark` or `light` by the same
+  answer the looks go by, with the light level, and the light and the sun as they were when that answer last
+  changed. Every storyline has one (`sensor.cadence_<id>_sky`). It is there from the update on.
+
+**Changed from 0.29.0, also where none of the new things is set up**
+
+- **A motion sensor that says nothing is no longer taken at its last word.** When it has just become
+  unavailable, or while Home Assistant is away, 0.29.0 could still count it as motion, or as quiet, and
+  start or end a chapter by it. Now a look for motion, and a start or an end on motion, wait until the
+  sensor answers, or for their latest time.
+- **Nobody who passes is missed.** Somebody seen for a moment, between two of Cadence's checks, now also counts
+  under an evening still running after midnight, and on a motion sensor that is the *run only when occupied*
+  or the Away sensor as well.
+- **Fixed: a night that ended late.** With a chapter after midnight that an earlier chapter's hold kept waiting,
+  and that was over as soon as that earlier chapter ended, the night went on: a light left alone for the night
+  stayed as a guest had set it, though the new day had begun. It now goes with the rest at that moment.
+- **The change at midnight above** reaches every chapter that already has an end and runs past midnight. On a
+  night with a chapter after midnight, between an occupied day and one that runs only when occupied, the
+  settings change over at midnight for the gap before that chapter and back again for the chapter itself.
+- **Smaller things.** On a day with no template, Cadence says so, and which default runs beneath it, where it
+  said "nothing runs" (only with a default beneath every day). A sensor group chosen for motion is named
+  on the Now page. A message that a save was refused is no longer cut off on a phone.
+
+**What did not change**
+
+- A storyline in which none of the new things is set up sends, posts, says and stores what it did in
+  0.29.0, but for what is named above. The update rewrites nothing that is stored, and adds one empty
+  setting.
+- *Run only when occupied*, Away and the older end **when motion is quiet** work as they did.
+- The dashboard cards draw the day as before. While a chapter fades out they go on naming it as the one that
+  runs. `sensor.cadence_status` has one new key then, `closing`, which says until when.
+- A page left open from before the update keeps the new settings when it saves.
+- **Not yet:** ending an evening early by hand.
+
+**Going back to 0.29.0.** A template with an end when the building is quiet **does not load in 0.29.0**, nor
+does a day with its own chapters that has one. One such template is enough to stop that storyline,
+also one that no day runs: Cadence then cannot be relied on to send anything, and the Templates page and the
+Planner stay empty. So before you go back give each such chapter another end, or none. Everything else loads.
+The default beneath every day is ignored there, and forgotten when 0.29.0 next saves the settings.
+Take a backup before updating.
+
 ## 0.29.0
 
 - **The calendar can switch a condition.** Under **Settings → System → Conditions** each condition has
