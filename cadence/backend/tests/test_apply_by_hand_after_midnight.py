@@ -1,21 +1,27 @@
 """A look applied by hand ("Re-apply current chapter", a look picked in the app or on a card) goes to the chapter that is
-running, as the tick last found it: also yesterday's, running on after midnight. It is applied with its own row and dated by
-its own day, so the tick finds it on and does not enter it again. Any other chapter named is one of today's."""
+running: also yesterday's, running on after midnight. It is applied with its own row and dated by its own day, so the tick
+finds it on and does not enter it again. Any other chapter named is one of today's. What runs is judged at the press, by the
+tick's own judgement (`Engine._what_runs`), so a press between two ticks gets the answer a tick at that moment would."""
 
 from __future__ import annotations
 
 import copy
+from datetime import datetime, timedelta
 
 import pytest
 
-from cadence.models import ChapterMusic, MusicAction, Variant, VariantCondition
+from cadence.models import ChapterMusic, ChapterStart, MusicAction, Variant, VariantCondition
 
 from .conftest import make_engine, quick_lamp_checks
 from .test_after_midnight import LATE, _entering, _held_past_midnight, _night, _scene, _sent
-from .test_chapter_ends import CLOUDY, EVENING, SUNNY, D, _ch, _chapter, _template, _tick, at, clock
+from .test_chapter_ends import CLOUDY, EVENING, SUNNY, D, _ch, _chapter, _fresh, _journal, _logged, _template, _tick, at, clock
 from .test_default_chapter import TOMORROW, _def, _grounds, _lamps, _plan, _tmpl
 from .test_engine import _configure, _freeze
 from .test_publish import _settle
+from .test_quiet_end import _pressed, _quiet_since
+from .test_quiet_end import _site as _quiet_site
+
+HALL_MUSIC = ChapterMusic(plays=[MusicAction(kind="play", entity_id="media_player.hall")])
 
 
 def _evening_day(engine, fake_ha, **evening) -> None:
@@ -48,7 +54,7 @@ async def site(engine, fake_ha):
 
 @pytest.fixture
 async def site_with_evening_music(engine, fake_ha):
-    _evening_day(engine, fake_ha, music=ChapterMusic(plays=[MusicAction(kind="play", entity_id="media_player.hall")]))
+    _evening_day(engine, fake_ha, music=HALL_MUSIC)
     return await _past_midnight(engine)
 
 
@@ -169,13 +175,129 @@ async def test_its_look_is_laid_over_the_default_of_its_own_day(engine, fake_ha,
     assert (fake_ha.attr("light.b", "brightness"), fake_ha.attr("light.c", "brightness")) == (102, 76)
 
 
-async def test_before_any_tick_nothing_runs_and_the_answer_is_as_before(store, engine, fake_ha, tmp_path):
-    """After a start, until the first tick has found what runs, a press is answered from today's rows alone."""
+async def test_before_any_tick_a_press_finds_what_runs(store, engine, fake_ha, tmp_path):
+    """After a restart, before the first tick has run: yesterday's Evening at 00:31, today's Morning at noon."""
     _evening_day(engine, fake_ha)
-    again = make_engine(store, fake_ha, tmp_path)
-    _freeze(again, at(0, 31, day=23))
-    assert await again.manual_apply(None, None) is False and fake_ha.calls == []
-    _freeze(again, at(12, 0, day=23))
-    assert await again.manual_apply(None, None)
-    assert _sent(fake_ha.calls) == [SUNNY] and _of(again) == (TOMORROW, "morning", "on")
-    await again.stop()
+    for when, look, on in (
+        (at(0, 31, day=23), EVENING, (D, "evening", "on")),
+        (at(12, 0, day=23), SUNNY, (TOMORROW, "morning", "on")),
+    ):
+        again = make_engine(store, fake_ha, tmp_path)
+        fake_ha.calls.clear()
+        _freeze(again, when)
+        assert await again.manual_apply(None, None)
+        assert _sent(fake_ha.calls) == [look] and _of(again) == on
+        assert await _tick(again, when + timedelta(seconds=10)) == []
+        await again.stop()
+
+
+# ----------------------------------------------------------------------------------------------- between two ticks
+
+
+async def _press_just_after(engine, moment) -> bool:
+    """A tick ten seconds before `moment`, and "Re-apply current chapter" five seconds after it: whether there was one to apply.
+    `ha.calls` then holds what the press sent."""
+    await _tick(engine, moment - timedelta(seconds=10))
+    await _settle()
+    engine.ha.calls.clear()
+    _freeze(engine, moment + timedelta(seconds=5))
+    ok = await engine.manual_apply(None, None)
+    await _settle()
+    return ok
+
+
+DOOR = ChapterStart(kind="sensor", entity_id="binary_sensor.door", to_state="off", latest="12:00")
+
+
+@pytest.mark.parametrize("end", [clock("12:00"), DOOR], ids=["at a set time", "at the latest time of one that waits"])
+async def test_just_after_an_end_there_is_nothing_to_apply(engine, fake_ha, end):
+    """Day has ended and no default is beneath: its look and its music are not sent again, which nothing would undo until
+    Evening, at 18:00. The end is said once."""
+    _configure(engine, fake_ha)
+    fake_ha.set("binary_sensor.door", "on")
+    _template(engine, _ch("day", clock("08:00"), end=end, music=HALL_MUSIC), _ch("evening", clock("18:00"), "evening_dark"))
+    assert await _press_just_after(engine, at(12)) is False
+    assert await _tick(engine, at(12, 1)) == [] and _chapter(engine) is None
+    assert fake_ha.calls == [] and len(_logged(engine, "'Day' ended")) == 1
+
+
+async def test_just_after_the_end_of_a_chapter_of_last_night_there_is_nothing_to_apply(engine, fake_ha):
+    """Yesterday's Evening, which ends at 02:00; and, two nights on, Late, marked after midnight at 01:00, which ends at 03:00."""
+    _evening_day(engine, fake_ha, end=clock("02:00"), music=HALL_MUSIC)
+    await _tick(engine, at(19))
+    assert await _press_just_after(engine, at(2, day=23)) is False and fake_ha.calls == []
+    _night(engine, fake_ha, late_end=clock("03:00"))
+    await _tick(engine, at(23, 35, day=24))
+    assert await _press_just_after(engine, at(3, day=25)) is False and fake_ha.calls == []
+
+
+async def test_just_after_midnight_an_evening_is_not_carried_into_a_day_with_no_chapters(engine, fake_ha):
+    _evening_day(engine, fake_ha, music=HALL_MUSIC)
+    _plan(engine, TOMORROW, chapters=[])
+    assert await _press_just_after(engine, at(0, day=23)) is False and fake_ha.calls == []
+
+
+async def test_just_after_an_end_the_default_that_follows_is_applied(engine, fake_ha):
+    _configure(engine, fake_ha)
+    _def(engine)
+    _tmpl(engine, _ch("day", clock("08:00"), end=clock("12:00"), music=HALL_MUSIC), _ch("evening", clock("18:00"), "evening_dark"))
+    assert await _press_just_after(engine, at(12)) is True
+    assert fake_ha.calls == [CLOUDY] and _of(engine) == (D, "default:night", "on")
+    assert await _tick(engine, at(12, 1)) == [] and _chapter(engine) == "default:night"
+
+
+async def test_just_after_a_start_the_chapter_that_started_is_applied(engine, fake_ha):
+    """Its music starts with the press, once: the tick finds the chapter on."""
+    _evening_day(engine, fake_ha, music=HALL_MUSIC)
+    assert await _press_just_after(engine, at(18, 30)) is True
+    assert _sent(fake_ha.calls) == [EVENING] and len(_music(fake_ha.calls)) == 1 and _of(engine) == (D, "evening", "on")
+    assert await _tick(engine, at(18, 31)) == [] and _chapter(engine) == "evening"
+    assert [e["id"] for e in _journal(engine, "chapter")][-1] == "evening"  # (the tick writes the journal, as ever)
+
+
+@pytest.mark.parametrize(
+    ("quiet", "press", "look", "chapter"),
+    [
+        (None, at(23, 30), "scene.night_quiet", "default:nightlight"),  # somebody is there: it ends at its latest time
+        ("21:40", at(22, 5), "scene.night_quiet", "default:nightlight"),  # its fade-out, from 21:55, is over
+        ("21:40", at(22, 0), "scene.evening", "evening"),  # half-way through that fade-out it still runs
+        ("23:10", at(23, 30), "scene.evening", "evening"),  # and so past its latest time, until the fade-out from 23:25 is over
+    ],
+)
+async def test_a_quiet_end_is_judged_as_the_tick_judges_it(store, fake_ha, tmp_path, quiet, press, look, chapter):
+    """Evening ends when the building has been quiet for 15 minutes, at 23:30 at the latest; Nightlight fades over 10."""
+    engine, ha = await _quiet_site(store, fake_ha, tmp_path)
+    if quiet:
+        _quiet_since(ha, quiet)
+        await _tick(engine, datetime.fromisoformat(f"{D}T{quiet}:00-07:00") + timedelta(minutes=15))
+        assert engine.last_status.closing is not None
+    assert await _press_just_after(engine, press) is True
+    assert _pressed(ha.calls) == [look] and engine.applied["chapter_id"] == chapter
+
+
+@pytest.mark.parametrize(
+    "moment",
+    [at(7), at(18, 30), at(23, 30), at(0, day=23), at(1, day=23), at(3, day=23), at(7, day=23)],
+    ids=lambda m: f"{m:%d %H:%M}",
+)
+async def test_a_press_and_a_tick_at_one_moment_give_one_answer(tmp_path, moment):
+    """Two buildings alike, just after each start and end of a night with a chapter marked after midnight and a default beneath:
+    at one somebody presses, at the other Cadence ticks. What runs, its start and its day are the same, and so is all that is
+    remembered of it."""
+    answers = []
+    for name in ("press", "tick"):
+        engine, ha, store = _fresh(tmp_path, name)
+        _night(engine, ha, default="night", late_end=clock("03:00"))
+        _def(engine)
+        for when in (moment - timedelta(hours=2), moment - timedelta(seconds=10)):
+            await _tick(engine, when)
+        _freeze(engine, moment + timedelta(seconds=5))
+        if name == "press":
+            assert await engine.manual_apply(None, None)
+        else:
+            await engine.tick()
+        run = engine._running
+        answers.append((run.chapter.id, run.row.start, run.day, run.of_the_night, engine._hold_end, engine.ended, engine.triggered, _of(engine)))
+        await engine.stop()
+        store.close()
+    assert answers[0] == answers[1]

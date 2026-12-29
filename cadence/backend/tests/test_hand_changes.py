@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from dataclasses import replace
 from datetime import datetime, timedelta
 
 import pytest
@@ -356,7 +357,7 @@ async def test_carried_on_then_a_holding_chapter_then_a_second_change(engine, fa
     await _look_up(engine, fake_ha, "carry_on")
     await fake_ha.fire(SUNNY_LED, "off")  # carried on: no hold
     assert not engine.hold.active
-    engine._hold_chapter = engine._hold_chapter.model_copy(update={"on_hand_change": "hold"})  # the tick moved on
+    engine._running = replace(engine._running, chapter=engine._hold_chapter.model_copy(update={"on_hand_change": "hold"}))  # the tick moved on
     await fake_ha.fire(EVENING_LED, "on")
     assert engine.hold.active and engine.hold.reason == LOOK
     await _judged()
