@@ -478,6 +478,9 @@ class Engine:
         # The light level, on the saved level list: the level restored below is saved by its key and read against it.
         self.sky = SkyTracker(self.settings().sky)
         self._chapter_stay: float | None = None  # the running chapter's own minimum stay for a light level, if it has one
+        # Whether the last tick saw someone on the running chapter's motion sensor, for the look that comes on at once for someone
+        # just seen. None: it could not tell, or there has been none since the start. Not saved.
+        self._last_sighting: bool | None = None
         self._hold_chapter: Chapter | None = None  # the chapter running, as the tick last found it: a hold begun now is this chapter's
         # The default, as the tick last found it: (its chapter, its row) while it is the current chapter, for a look applied
         # by hand; and the motion sensors of the defaults the day picks, which wake the tick. Neither is saved.
@@ -4890,12 +4893,17 @@ class Engine:
             swap and swap["when"] == "now" and current and (not carried or swap.get("away")) and auto_active and self.ha.connected.is_set()
         )
 
+        # What the looks take for motion: the building in use, or a visit, in the two modes; else whether someone is seen on the
+        # chapter's own sensor, which nobody asks in the modes (`seen` is None then, as when the sensor cannot tell).
+        seen: bool | None = None
         if presence:
             motion, motion_entity = presence.state == "in_use", self._sensor_label(pcfg.sensor, s)
         elif self.away:
             motion, motion_entity = self.away.state == "visit", self._sensor_label(s.away.sensor, s)
         else:
-            motion, motion_entity = self._motion(s, chapter_obj)
+            seen, motion_entity = self._motion(s, chapter_obj)
+            motion = seen
+        seen_before, self._last_sighting = self._last_sighting, seen
         ctx = {**self._sky_ctx(self.sky.state), "motion": motion, "asleep": asleep, "occupied": occupied}
         src_iso = src_day.isoformat()
         # The sky is held back: during a deliberate fade, or near the chapter's end, the running chapter's look keeps
@@ -5188,16 +5196,15 @@ class Engine:
                 # as none would be under the hold a chapter that holds begins at once. While the look to send again after an
                 # outage waits, neither: the look that goes out then is the one wanted then.)
                 if chapter_changed or chapter_obj.reevaluate or self.applied is None:
-                    # A change of look inside the running chapter goes at once, as for whoever walks in, when motion is on now, was
-                    # not on at the last tick, and the look would be another with nobody seen. Any other change, and a chapter that
-                    # comes on, takes the chapter's fade. It compares with the last tick, not with when the look was chosen: people
-                    # come and go without the look changing. The last tick must have found nobody. One that could not tell (none yet
-                    # after a start, Home Assistant away, a sensor not answering) does not say that anyone has just come, so after a
-                    # restart the first arrival fades at the chapter's pace. Where motion stands for the building in use or for a visit,
-                    # whoever comes gets the look at once by a path of its own (a pickup, Away's change of template), as before.
-                    nobody_was = self.last_status is not None and self.last_status.motion.get("active") is False
+                    # A change of look inside the running chapter goes at once, as for whoever walks in, when someone is seen now,
+                    # nobody was at the last tick, and the look would be another with nobody seen. Any other change, and a chapter
+                    # that comes on, takes the chapter's fade. It compares with the last tick, not with when the look was chosen:
+                    # people come and go without the look changing. The last tick must have found nobody. One that could not tell
+                    # (none yet after a start, Home Assistant away, a sensor not answering, a mode that had its own idea of motion)
+                    # does not say that anyone has just come: someone found by the first tick that can tell gets the look at the
+                    # chapter's pace, and once a tick has found nobody, whoever comes next gets it at once.
                     just_seen = False
-                    if motion is True and nobody_was and not (chapter_changed or presence or self.away):
+                    if seen is True and seen_before is False and not chapter_changed:
                         unseen = self.choose_variant(chapter_obj, forced, {**ctx, "motion": False}, src_day, s)
                         just_seen = (unseen.key if unseen else None) != vkey
                     await self.apply(

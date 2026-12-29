@@ -17,7 +17,7 @@ from .test_after_midnight import _scene
 from .test_away import SENSOR as VISITORS
 from .test_away import _setup as _away_setup
 from .test_chapter_ends import _ch, _chapter, _tick, clock
-from .test_default_chapter import _def, _grounds, _lamps, _tmpl
+from .test_default_chapter import _def, _grounds, _lamps, _plan, _tmpl
 from .test_engine import _configure
 from .test_presence import SENSOR
 from .test_presence import _setup as _presence_setup
@@ -206,9 +206,10 @@ async def test_looks_that_do_not_depend_on_motion_never_change_at_once(site, cam
 
 
 @pytest.mark.parametrize("answers", ["from the first tick", "after the first tick"])
-async def test_the_first_arrival_after_a_restart_fades_at_the_chapters_pace(site, store, fake_ha, tmp_path, answers):
-    """Known, and accepted: nothing is stored of who was there, so an arrival the first look at the sensor finds is not known to be
-    one. (In the add-on the first tick runs before Home Assistant answers.) The next one is at once again."""
+async def test_someone_found_by_the_first_tick_that_can_tell_is_faded_to_at_the_chapters_pace(site, store, fake_ha, tmp_path, answers):
+    """After a restart. Known, and accepted: nothing is stored of who was there, so whoever that tick finds is not known to have just
+    come. (In the add-on the first tick runs before Home Assistant answers.) Once a tick has found nobody, whoever comes next gets the
+    look at once."""
     await _nightlight(site)
     await site.stop()
     _hall(fake_ha, "on")
@@ -236,6 +237,25 @@ async def test_a_sensor_that_answers_again_with_someone_there_changes_the_look_a
     _hall(site.ha, "on")
     calls = await _tick(site, at("22:10"))
     assert _faded(calls) == [("scene.night_lit", 600)] and _pressed(calls) == []
+
+
+async def test_after_a_restart_whoever_comes_once_a_tick_has_found_nobody_gets_it_at_once(site, store, fake_ha, tmp_path):
+    await _nightlight(site)
+    await site.stop()
+    again = make_engine(store, fake_ha, tmp_path)
+    assert await _tick(again, at("22:00")) == []
+    _hall(fake_ha, "on")
+    calls = await _tick(again, at("22:01"))
+    assert _pressed(calls) == ["scene.night_lit"] and _faded(calls) == []
+
+
+async def test_the_tick_does_not_read_who_was_there_from_the_status(site):
+    """The status is what the tick says, for the pages and the entities: with none there, whoever comes gets the look at once."""
+    await _nightlight(site)
+    site.last_status = None
+    _hall(site.ha, "on")
+    calls = await _tick(site, at("22:00"))
+    assert _pressed(calls) == ["scene.night_lit"] and _faded(calls) == []
 
 
 async def test_after_a_restart_someone_who_is_there_already_changes_nothing(site, store, fake_ha, tmp_path):
@@ -330,6 +350,44 @@ async def test_run_only_when_occupied_starting_with_someone_there_is_as_before(e
     _by_motion(engine, fake_ha, presence=presence)
     calls = await _tick(engine, at("09:10"))
     assert _faded(calls) == [("scene.day_sunny", 600)] and _pressed(calls) == [] and engine.presence.state == "in_use"
+
+
+async def test_run_only_when_occupied_stopping_with_someone_there_changes_the_look_at_the_chapters_pace(engine, fake_ha):
+    """Until then nobody asked the chapter's own sensor: "empty" was the mode's answer, and says nothing of who was there."""
+    _presence_setup(engine, fake_ha, led="on", sensor="off")
+    fake_ha.set(VISITORS, "off", _age_s=7200)
+    presence = engine.templates()["standard_day"].presence.model_copy(update={"sensor": VISITORS})
+    _by_motion(engine, fake_ha, presence=presence)
+    await _tick(engine, at("09:00"))
+    fake_ha.set(SENSOR, "on")  # the chapter's sensor, which the mode does not go by
+    assert await _tick(engine, at("09:10")) == [] and engine.presence.state == "empty"
+    assert engine.applied["variant_key"] == "quiet"
+    _by_motion(engine, fake_ha)
+    calls = await _tick(engine, at("09:20"))
+    assert _faded(calls) == [("scene.day_sunny", 600)] and _pressed(calls) == [] and engine.presence is None
+
+
+async def test_an_away_period_ending_with_someone_there_changes_the_look_at_the_chapters_pace(site):
+    """An end that brings no change of template of its own: at midnight, into a day that runs only when occupied, under yesterday's
+    last chapter, which has the id of the Away template's (a duplicate) and runs on to its own end."""
+    _away_setup(site, site.ha, period=None)
+    _presence_setup(site, site.ha, led="on", sensor="off", lutron=False)
+    presence = site.templates()["standard_day"].presence
+    lit = Variant(key="lit", label="Lit", when=VariantCondition(motion=True), scene_ids=["night_lit"])
+    quiet = Variant(key="quiet", label="Quiet", scene_ids=["night_quiet"])
+    late = _ch("late", clock("18:00"), variants=[lit, quiet], end=clock("02:00"), fade_minutes=5)
+    _tmpl(site, late, default=None, tid="late_day", name="Late")
+    _tmpl(site, late.model_copy(update={"variants": [quiet]}), default=None, tid="away", name="Away")
+    _tmpl(site, _ch("day", clock("08:00")), default=None, presence=presence)
+    _plan(site, "2026-09-22", template_id="late_day")
+    assert site.away_add("2026-09-22", "2026-09-22")[0]
+    await _tick(site, at("23:00"))
+    assert site.away.state == "away" and (site.applied["chapter_id"], site.applied["variant_key"]) == ("late", "quiet")
+    site.ha.set(SENSOR, "on")
+    assert await _tick(site, at("23:59")) == []
+    calls = await _tick(site, at("00:01", 23))
+    assert site.away is None and site.presence is None and _chapter(site) == "late"
+    assert _faded(calls) == [("scene.night_lit", 300)] and _pressed(calls) == []
 
 
 async def test_an_away_period_starting_with_someone_there_is_as_before(engine, fake_ha):
