@@ -3884,7 +3884,7 @@ class Engine:
         nxt: ResolvedChapter | None,
         *,
         night: Night | None = None,
-    ) -> tuple[list[ResolvedChapter], ResolvedChapter | None, bool, CarryOver | None, ResolvedChapter | None, Beneath | None]:
+    ) -> tuple[list[ResolvedChapter], ResolvedChapter | None, bool, CarryOver | None, ResolvedChapter | None, Beneath | None, Night | None]:
         """The tick's one step for chapters that end before the next one starts, and for the default. Entered only when a
         row of today's, or yesterday's last chapter, has an end, or when today's or yesterday's template picks a default: a
         day whose chapters have no ends, after a day whose template picks no default, never comes here.
@@ -3912,7 +3912,8 @@ class Engine:
         end that has passed by that clock releases nothing and says nothing, and the default does not take over.
 
         Returns today's rows, the current chapter, whether it is carried, the carry-over (which ends when yesterday's
-        last chapter does), the next chapter, and what was found of the default (None: nothing)."""
+        last chapter does), the next chapter, what was found of the default (None: nothing), and the night as it was last
+        worked out."""
         known = self._place is not None  # the building's clock (not UTC on a first start, before the connection)
         yday = add_days(day, -1)
         pick = self._day_pick(day)
@@ -3980,7 +3981,7 @@ class Engine:
                 self.release_hold("released at chapter change", "chapter")
             ended, current, carried = current, None, False
         if not known:
-            return chapters, current, carried, carry_over, nxt, None  # (the default does not take over on the UTC clock)
+            return chapters, current, carried, carry_over, nxt, None, night  # (the default does not take over on the UTC clock)
         beneath = self._beneath_step(day, now, chapters, current, src, ended, was_carried, ylast, nxt, pick, dflt, night)
         if beneath is not None and beneath.running is not None:
             current, carried = beneath.row, beneath.carried
@@ -3995,7 +3996,7 @@ class Engine:
                     until=night.until.isoformat() if night.until else None,
                     since=(beneath.row.start or beneath.row.nominal) if late else None,
                 )
-        return chapters, current, carried, carry_over, nxt, beneath
+        return chapters, current, carried, carry_over, nxt, beneath, night
 
     def _beneath_step(
         self,
@@ -4809,7 +4810,7 @@ class Engine:
                         break
         beneath: Beneath | None = None  # the default, as the step below finds it (never entered: none)
         if has_ends(chapters) or (ylast is not None and has_ends([ylast])) or self._picks_default(day) or self._picks_default(yday):
-            chapters, current, carried, carry_over, nxt, beneath = self._chapter_ends(
+            chapters, current, carried, carry_over, nxt, beneath, night = self._chapter_ends(
                 day, s, now, asleep, chapters, current, carried, ylast, carry_over, nxt, night=night
             )
         self._beneath_watch = beneath.watch if beneath is not None else set()

@@ -550,6 +550,37 @@ async def test_a_tail_ends_at_sunrise_and_the_default_takes_over(engine, fake_ha
     assert _chapter(engine) == "morning" and engine.applied["date"] == TOMORROW
 
 
+@pytest.mark.usefixtures("quick")
+async def test_the_night_ends_on_the_tick_its_last_chapter_is_let_go_and_is_over(engine, fake_ha):
+    """Overnight (23:30) keeps Late (marked, 01:00 to 01:30) waiting while the lounge is on, and ends when the door goes off, at
+    02:00. On that tick Late starts and is over, its own end past: no row of the night is to come any more, so the new date's
+    default takes over, dated by it, and the night ends. The door light a guest changed under Overnight goes off with the rest."""
+    _grounds(engine, fake_ha)  # light.a left alone once changed; light.b, light.c and switch.d not
+    _scene(engine, fake_ha, "late_glow", "late")
+    _lamps(engine, "glow", "day_cloudy", {"light.a": 40, "light.b": 40})
+    engine.store.put(KIND_CHAPTER, "dark", ChapterDef(id="dark", name="Dark", variants=[]).model_dump())
+    fake_ha.set("binary_sensor.lounge", "on")
+    fake_ha.set("binary_sensor.door", "on")
+    holds = ChapterHold(entity_id="binary_sensor.lounge", latest="05:00")
+    door = ChapterStart(kind="sensor", entity_id="binary_sensor.door", to_state="off")
+    _tmpl(
+        engine,
+        _ch("morning", clock("08:00"), "evening_dark"),
+        _ch("overnight", clock("23:30"), "day_cloudy", hold=holds, end=door),
+        _ch("late", marked(kind="clock", time="01:00"), "late_glow", end=clock("01:30")),
+        default="dark",
+    )
+    await _settled(engine, at(23, 35))
+    _freeze(engine, at(0, 30, day=23))
+    await fake_ha.fire("light.a", "on", **fake_ha.lamps["light.a"], brightness=200, **CT)
+    assert await _settled(engine, at(1, 45, day=23)) == [] and _chapter(engine) == "overnight"
+    assert set(engine.lamps.left) == {"light.a"} and engine.last_status.chapter_hold["chapter_id"] == "overnight"
+    fake_ha.set("binary_sensor.door", "off")
+    assert _sent(await _settled(engine, at(2, 0, day=23))) == []  # nothing of Late
+    assert (_chapter(engine), engine.applied["date"]) == ("default:dark", TOMORROW)
+    assert engine.lamps.left == {} and fake_ha.state("light.a") == "off" and fake_ha.state("light.b") == "off"
+
+
 async def test_a_gap_in_the_night_is_filled_by_the_default(engine, fake_ha):
     """Dusk ends at 23:00 and Late, marked after midnight at 01:00, ends at 03:00. The gap is filled by the night's own
     day's default, Night, past midnight too, though the new date's template picks another (Glow): one run from 23:00,

@@ -15,6 +15,7 @@ from cadence.engine.engine import KIND_PLAN, KIND_TEMPLATE, Engine, Seen
 from cadence.engine.quiet import MAX_QUIET_MINUTES, quiet_for, quiet_step
 from cadence.engine.schedule import resolve_day
 from cadence.models import (
+    ChapterHold,
     ChapterMusic,
     ChapterStart,
     DayPlan,
@@ -894,6 +895,27 @@ async def test_in_a_night_with_a_chapter_still_to_come_it_fades_to_that_nights_d
     await _tick(e, at("00:35", day=23))
     assert e.ended == {f"{DAY}|evening": at("00:35", day=23).isoformat()}
     assert (_chapter(e), e.applied["date"]) == ("default:nightlight", DAY)
+
+
+async def test_the_nights_last_chapter_let_go_by_its_holders_end_fades_to_the_new_dates_default(store, fake_ha, tmp_path):
+    """Evening keeps Late (01:00, after midnight) waiting while the meeting is on, and ends when the door goes off, at 02:00. Late
+    starts then, in a quiet building, and fades out at once: as no row of the night is to come, to the default of the new date."""
+    late = _ch("late", marked(kind="clock", time="01:00"), "evening_dim", end=QUIET_END.model_copy(update={"earliest": None, "latest": "04:00"}))
+    fake_ha.set("binary_sensor.meeting", "on")
+    fake_ha.set("binary_sensor.door", "on")
+    door = ChapterStart(kind="sensor", entity_id="binary_sensor.door", to_state="off")
+    e, ha = await _site(store, fake_ha, tmp_path, late, end=door, hold=ChapterHold(entity_id="binary_sensor.meeting", latest="05:00"))
+    _def(e, "glow", "Glow", "day_cloudy", fade_minutes=20)
+    _tmpl(e, _ch("morning", clock("07:00")), default="glow", tid="other", name="Other")
+    _plan(e, "2026-09-23", template_id="other")
+    _quiet_since(ha, "00:10", day=23)
+    assert await _tick(e, at("01:55", day=23)) == [] and _chapter(e) == "evening"
+    ha.set("binary_sensor.door", "off")
+    assert _faded(await _tick(e, at("02:00", day=23))) == [("scene.day_cloudy", 1200)]
+    assert (e.applied["date"], e.applied["chapter_id"]) == (DAY, "late") and e.last_status.closing is not None
+    assert _said(e)[-1] == "'Late' has been quiet for 15 min: fading to 'Glow' · On"
+    await _tick(e, at("02:20", day=23))
+    assert (_chapter(e), e.applied["date"]) == ("default:glow", "2026-09-23")
 
 
 @pytest.mark.parametrize("gone", [{"quiet_minutes": None}, {"quiet_minutes": float("nan")}, {"entity_id": None}, {"entity_id": "group:gone"}])
