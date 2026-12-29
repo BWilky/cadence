@@ -54,6 +54,8 @@
   switched at the wall was not put back, until today's first chapter. With auto mode off at that moment its look
   and its music started again later. The evening now goes on as it was. So does the default beneath the day, at any
   hour, when it is still the day's default after the change.
+- **Fixed: a manual hold that nobody began.** When a keypad light went off, or on, while a new look was still being sent, it
+  could be taken for a press at the wall: Cadence held the lights and stopped the fade it had just begun.
 - **The change at midnight above** reaches every chapter that already has an end and runs past midnight. On a
   night with a chapter after midnight, between an occupied day and one that runs only when occupied, the
   settings change over at midnight for the gap before that chapter and back again for the chapter itself.

@@ -5908,7 +5908,6 @@ class Engine:
             left = next((v.label for v in chapter.variants if v.key == was), None)
             self._event("variant", **{"from": left, "to": variant.label if variant else None})  # `from` is a keyword
         s = self.settings()
-        new_leds: set[str] = set()
         # A look applied by hand should be there at once; the schedule's own changes take the chapter's fade.
         # So should the look for someone who has just walked into an empty building or just been seen, and the look a
         # person's Resume puts back (quick).
@@ -5920,7 +5919,9 @@ class Engine:
         fade_ends = self.now().astimezone(UTC) + timedelta(seconds=fade_seconds)
         # Keypad LEDs move for as long as the lights do: the chapter's fade, or a longer one asked for here.
         grace = max(s.override_grace_seconds, int(max(chapter.fade_minutes * 60, fade_seconds)) + 60)
-        until = time.time() + grace
+        # They are expected before anything is sent: while the sends below are waited for, those of the look that is leaving may
+        # already go off, and those of this one come on.
+        self._expect_leds({ln.led_entity for sc in chosen for ln in sc.ha_scenes if ln.led_entity}, time.time() + grace)
         await self.exec.stop_lutron_fades()
         applied_on = resolved.start[:10] if resolved.start else self.now().date().isoformat()
         default = _is_default(chapter.id)
@@ -5947,9 +5948,7 @@ class Engine:
         except Exception as exc:  # noqa: BLE001 — the lamps must never stop the rest of the look
             self._lamps_broke(exc)
         for sc in chosen:
-            leds = await self.exec.apply_scene(sc, fade_seconds=fade_seconds)
-            new_leds.update(leds)
-        self._expect_leds(new_leds, until)
+            await self.exec.apply_scene(sc, fade_seconds=fade_seconds)
         self._learn_look_lights_soon([c.id for c in chosen])  # for telling which lights a change by hand touched
         # A slow fade is under way only when the Lutron Scene Fade integration took one on or the lamps started one:
         # not in a dry run, nor when everything was sent directly (the integration is missing, or the lights were

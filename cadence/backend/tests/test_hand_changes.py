@@ -16,6 +16,7 @@ from cadence.engine.hands import HandChange
 from cadence.models import PresenceRuntime
 
 from .conftest import make_engine
+from .test_chapter_ends import _ch, _template, _tick, at, clock
 from .test_engine import TZ, _configure, _freeze
 from .test_hands import _hear, call, ctx, started
 from .test_hold_for import _chapter
@@ -399,3 +400,29 @@ async def test_a_failure_while_acting_still_says_the_hold(engine, fake_ha):
     await _judged()
     assert engine.hold.active and engine.hold.reason == LOOK
     assert _said(engine) == [f"{LOOK}: holding until {_until(engine)}"]
+
+
+@pytest.mark.parametrize(
+    "led, state, held",
+    [(SUNNY_LED, "off", False), ("switch.led_day_cloudy", "on", False), (EVENING_LED, "on", True)],
+    ids=["the look left goes off", "the look sent comes on", "another scene is pressed"],
+)
+async def test_the_keypads_answering_while_the_next_look_is_sent_begin_no_hold(engine, fake_ha, led, state, held):
+    """At a chapter change the keypad lights may move before Home Assistant has answered the calls. What the look does to them is
+    expected by then; a real press of another scene in that moment is still someone's."""
+    _configure(engine, fake_ha)
+    _template(engine, _ch("a", clock("08:00"), "day_sunny"), _ch("b", clock("12:00"), "day_cloudy"))
+    await _tick(engine, at(8))
+    await fake_ha.fire(SUNNY_LED, "on")
+    await _tick(engine, at(11))
+
+    async def moves(target, data) -> None:
+        await fake_ha.fire(led, state)
+
+    fake_ha.failing[("scene", "turn_on")] = moves
+    calls = await _tick(engine, at(12))
+    fake_ha.failing.clear()
+    assert [c[2]["entity_id"] for c in calls if c[:2] == ("scene", "turn_on")] == ["scene.day_cloudy"]
+    assert engine.hold.active is held and (engine._hand_pending is not None) is held
+    await _judged()
+    assert await _tick(engine, at(12, 1)) == [] and engine.hold.active is held

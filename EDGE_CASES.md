@@ -545,6 +545,21 @@ Most entries are one of a few mistakes. Check a new feature against each.
 - **Guarded by:** `tests/test_hand_changes.py::test_a_stop_inside_the_wait_still_says_the_hold`,
   `::test_a_failure_while_acting_still_says_the_hold`.
 
+### The keypad lights move while a look is still being sent
+- **Scenario:** a chapter changes, or an evening begins to fade out to the default, whose look has two keypad scenes. The
+  lights leave the old look with the first call, and its keypad light goes off before Home Assistant has answered the last.
+- **Catch:** the look's keypad lights were expected to move only once every call had been answered. One that moved before
+  that was judged as a change by hand: a manual hold began, which stops every fade. At a chapter change the building was held
+  on the look just sent until the next chapter. In a fade-out the lights stood part-way for the fade's whole time. Older than
+  the fade-out: any look could meet it, the new look's own light coming on quickly as well.
+- **Rule now:** a look's keypad lights, those that go off and those that come on, are expected before its first call goes
+  out. Another scene's keypad pressed in that moment is still someone's, and begins a hold.
+- **Guarded by:**
+  `tests/test_hand_changes.py::test_the_keypads_answering_while_the_next_look_is_sent_begin_no_hold`,
+  `tests/test_quiet_end.py::test_the_looks_own_keypad_light_going_off_while_the_fade_out_is_sent_is_not_a_change_by_hand`,
+  `::test_a_fade_out_over_two_keypad_scenes_goes_on_when_the_looks_light_goes_off_between_them`, and for another scene's
+  press `::test_a_timed_holds_end_or_a_resume_during_a_fade_out`.
+
 ### One press, two LED changes
 - **Scenario:** pressing another scene drops the current look's LED and lights the other's.
 - **Rule now:** one judging, one message.
@@ -1336,12 +1351,13 @@ default beneath is Nightlight, which fades over 10 minutes. The scenarios below 
   `::test_someone_seen_just_after_a_restart_still_brings_the_look_back`.
 
 ### A manual hold, or a Resume, around the fade-out
-- **Scenario:** somebody dims the lights at 21:30, Evening holds, and the building empties. Or a keypad is pressed in the
-  very moment the fade-out is being sent. Or Resume is pressed just before the fade-out, or during it.
+- **Scenario:** somebody dims the lights at 21:30, Evening holds, and the building empties. Or another scene's keypad is
+  pressed in the very moment the fade-out is being sent. Or Resume is pressed just before the fade-out, or during it.
 - **Catch:** a hold until the next chapter would keep an empty building lit all night. And a hold of a few minutes that
   ran out in mid-fade, or a Resume, put Evening's look back into the quiet building, which then began to fade out again.
 - **Rule now:** a hold is released as the fade-out begins ("Manual hold released: the building is quiet"). None begins
-  during it, but for the press in the moment of sending, and neither that hold's end nor a Resume sends anything until the
+  during it, but for a press of another scene in the moment of sending (what the look's own keypad lights do then is
+  expected: see "The keypad lights move while a look is still being sent" under Holds), and neither that hold's end nor a Resume sends anything until the
   chapter has ended. Somebody seen releases such a hold, as somebody who walks into an empty building does.
 - **Guarded by:** `tests/test_quiet_end.py::test_a_manual_hold_is_released_as_the_fade_out_begins`,
   `::test_someone_seen_during_the_fade_out_ends_a_manual_hold_too`,

@@ -4,6 +4,7 @@ tick acts on it: the lights fade to the default beneath, and when the fade is ov
 
 from __future__ import annotations
 
+import asyncio
 import copy
 import time
 from datetime import date, datetime, timedelta
@@ -1133,7 +1134,7 @@ async def test_a_timed_holds_end_or_a_resume_during_a_fade_out(store, fake_ha, t
     if how in ("a hold begun as it is sent", "Resume on that hold"):
 
         async def pressed_meanwhile(target, data) -> None:
-            await ha.fire("switch.led_evening", "off")
+            await ha.fire("switch.led_day_sunny", "on")
 
         ha.failing[("lutron_scene_fade", "fade_to_scene")] = pressed_meanwhile
     ha.calls.clear()
@@ -1150,6 +1151,46 @@ async def test_a_timed_holds_end_or_a_resume_during_a_fade_out(store, fake_ha, t
         assert e.applied["closing"]["until"] == at("22:05").isoformat() and e.last_status.closing is not None
     assert not e.hold.active and _logged(e, "back to") == []
     assert _faded(await _tick(e, at("22:05"))) == [("scene.night_quiet", 600)] and _chapter(e) == "default:nightlight"
+
+
+async def test_the_looks_own_keypad_light_going_off_while_the_fade_out_is_sent_is_not_a_change_by_hand(site):
+    """The lights leave the look as soon as the fade has begun, and Home Assistant may say so before it has answered the call."""
+    e, ha = site
+    _quiet_since(ha, "21:40")
+    assert "switch.led_evening" in e.active_leds
+
+    async def its_light_goes_off(target, data) -> None:
+        await ha.fire("switch.led_evening", "off")
+
+    ha.failing[("lutron_scene_fade", "fade_to_scene")] = its_light_goes_off
+    assert _faded(await _tick(e, at("21:55"))) == [("scene.night_quiet", 600)]
+    assert not e.hold.active and e._hand_pending is None and e.last_status.closing is not None
+
+
+async def test_a_fade_out_over_two_keypad_scenes_goes_on_when_the_looks_light_goes_off_between_them(store, fake_ha, tmp_path):
+    """Read as a change by hand, it began a hold, which stops every fade: the lights then stood part-way until 22:05."""
+    e, ha = await _site(store, fake_ha, tmp_path)
+    _scene(e, ha, "night_two", "night_two")
+    ha.lutron_scenes["scene.night_two"] = ["light.hall"]
+    two = [Variant(key="quiet", label="Quiet", scene_ids=["night_quiet", "night_two"])]
+    _def(e, "nightlight", "Nightlight", variants=two, fade_minutes=10)
+    _quiet_since(ha, "21:40")
+    asked = []
+
+    async def its_light_goes_off(target, data) -> None:
+        asked.append(data["scene"])
+        if len(asked) == 2:  # the first scene's fade is under way
+            await ha.fire("switch.led_evening", "off")
+
+    ha.failing[("lutron_scene_fade", "fade_to_scene")] = its_light_goes_off
+    both = [("scene.night_quiet", 600), ("scene.night_two", 600)]
+    assert _faded(await _tick(e, at("21:55"))) == both
+    await asyncio.sleep(0)  # (a hold stops the fades beside the tick)
+    assert not e.hold.active and [f.scene for f in e.exec.lutron_fades.values()] == ["scene.night_quiet", "scene.night_two"]
+    for when in ("21:56", "22:00", "22:04"):
+        assert await _tick(e, at(when)) == [] and e.last_status.closing is not None, when
+    assert [c for c in ha.calls if c[:2] == ("lutron_scene_fade", "stop")] == []
+    assert _faded(await _tick(e, at("22:05"))) == both and _chapter(e) == "default:nightlight"
 
 
 @pytest.mark.parametrize(
