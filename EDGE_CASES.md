@@ -1154,10 +1154,11 @@ Most entries are one of a few mistakes. Check a new feature against each.
   such a day `_chapter_ends` is not entered, `_night_at_change` returns when neither chapter is a default, and nothing
   new is posted (`beneath` and a row's `end` are left out of the entities, not nulls).
 - **Also:** until this release's final review the two whole-day tests below compared the day with the new step forced
-  off, not with 0.22.0 itself, and were named as if they did. A day recorded from 0.22.0 is now kept and compared.
-- **Guarded by:** `tests/test_as_before.py::test_a_day_with_no_default_and_no_ends_runs_as_on_0_22` (three whole days
-  recorded from 0.22.0, compared step by step: the calls, the Activity lines, `applied`, the journal, the saved record,
-  the hold and the posted entities),
+  off, not with 0.22.0 itself, and were named as if they did. Days recorded from 0.22.0 were then kept and compared; since
+  0.31.0 the record is one made just before auto mode went, which said the same of these days.
+- **Guarded by:** `tests/test_as_before.py::test_a_day_with_no_default_and_no_ends_runs_as_on_0_22` (three whole days,
+  compared with their record step by step: the calls, the Activity lines, `applied`, the journal, what is stored, the hold,
+  the status and the posted entities),
   `tests/test_chapter_ends.py::test_with_no_ends_the_ends_step_is_never_entered_and_nothing_ended_is_saved`,
   `tests/test_default_chapter.py::test_with_no_default_the_default_takes_over_nowhere_and_ends_no_night`,
   `::test_a_template_with_no_default_sends_its_lamps_as_before`,

@@ -1,51 +1,312 @@
-"""A building whose templates have no default and no ends runs exactly as it did on 0.22.0.
+"""A storyline that always drives does what it did before auto mode was taken out.
 
-`data/as_before_0_22.json` is a record of three whole days run on 0.22.0 (`main` at c0bcada), on the starter seed:
-the seed's own template; a template with a carry-over, a start waiting on a sensor, a start waiting for the building to
-be asleep, a chapter hold and looks that follow the sky; and that template run only when the building is occupied. Each
-day ticks every 15 minutes from 00:00 to 03:00 the next morning, with a sensor start, a manual hold, a look applied by
-hand with no chapter named, a restart, a change of sky with motion, a chapter hold and the building falling asleep on
-the way. This test runs the same days on this release and compares them step by step: the calls sent, the Activity
-lines written, `applied`, the journal, the saved runtime record, the manual hold and the entities posted to Home
-Assistant.
+`data/as_always_0_30.json` is a record of five runs, made while Cadence still had auto mode (0.30.0 with the first changes
+towards 0.31.0, at e41b959). Three are the whole days below, two the storylines of `test_as_always.py`, four days each. In every
+one auto mode is "always" and nothing else of it is used: no hours of a day's own, no choice of a rule's, no switching off. The
+tests run them again and compare them with the record step by step.
 
-What is normalised: two things. The status entity's `version` attribute is written as `"<version>"` in what is recorded
-and in what is compared. It is the installed package's version (`cadence.__version__`, read from the package metadata),
-which says which release ran, not what it did: it differs between the release recorded and the one tested, and with how
-the package was installed (an editable install keeps the version it was installed at). And the sky's entity
-(`sensor.cadence_sky`), which 0.22.0 did not have, is left out of what is posted. Nothing else differs between two runs of
-the same code, or between 0.22.0 and this release. The record is compact JSON, so tuples read as lists and times
-as ISO text. To keep it small, `applied`, the manual hold, the journal, the saved record and each entity's attributes
-are written as what changed since the step before (`_change`): `"same"`, `{"is": value}`, or for a dict `{"set": the
-keys added or changed, "gone": the keys removed}`. Nothing is dropped: each step can be rebuilt from the steps before
-it, and both sides of the comparison are written the same way.
+The three days run on the starter seed: the seed's own template; a template with a carry-over, a start waiting on a sensor, a
+start waiting for the building to be asleep, a chapter hold and looks that follow the sky; and that template run only when the
+building is occupied. None has a default or a chapter that ends. Each day ticks every 15 minutes from 00:00 to 03:00 the next
+morning, with a sensor start, a manual hold, a look applied by hand with no chapter named, a restart, a change of sky with
+motion, a chapter hold and the building falling asleep on the way.
 
-To record it again (only from a release that is to be the new "before"): check that release out in a worktree outside
-this repository, copy this file and the data folder into its `cadence/backend/tests`, and run there
-`CADENCE_RECORD_AS_BEFORE=1 python -m pytest tests/test_as_before.py` with `PYTHONPATH` set to that worktree's
-`cadence/backend`. The test prints the `cadence` package it imported; check it is the worktree's."""
+What is written down of each step (`Run.write`): the calls sent, the Activity lines, `applied`, the manual hold, the journal, the
+stored runtime record, settings, planned days and template runs, the whole status, and every entity posted to Home Assistant. A
+field that is as the step before left it is not written, and of one that is not, what changed (`_change`). Nothing is dropped:
+`_whole` puts each step together again, and whole steps are compared. The record holds everything as it was, auto mode's own
+fields too. What the comparison leaves out, and what it reads as one, is `LEFT_OUT` and `READ_AS_ONE` below and nothing else. One
+thing is replaced as it is written: the status entity's `version`, by `"<version>"`. It is the installed package's: it says which
+release ran, not what it did.
+
+How it was recorded: that code checked out in a worktree outside this repository, this folder's files copied into its
+`cadence/backend/tests`, and there `CADENCE_RECORD_AS_BEFORE=1 python -m pytest tests/test_as_before.py tests/test_as_always.py`
+with `PYTHONPATH` set to that worktree's `cadence/backend`. It prints the `cadence` package it imported; check it is the
+worktree's. Done again it gives the same bytes: a run goes by one clock, which stands still until the run moves it (`Clock`), and
+nothing in it is left to chance. The record must not be made again on code without auto mode, whatever fails here: it would then
+hold what Cadence does, no longer what it did. The recorder refuses once the setting is gone.
+
+Until then the three days were held to a record of their own, made on 0.22.0 (`as_before_0_22.json`). The code this record was
+made on still ran them exactly as that one had them, so what is recorded of them here is what 0.22.0 did, and the status, what
+else is stored and the sky's entity besides. The old record holds auto mode's fields as well: kept, it would have needed the same
+exceptions a second time, to say again what this one says. So it was retired."""
 
 import asyncio
-import copy
 import json
 import os
+import time
+from collections.abc import Iterator
 from datetime import datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 import cadence
-from cadence.engine import hands
-from cadence.engine.engine import KIND_RUNTIME, KIND_TEMPLATE
-from cadence.engine.publish import SKY_ENTITY, STATUS_ENTITY
-from cadence.models import Chapter, ChapterHold, ChapterStart, PresenceConfig, Template, Variant, VariantCondition
+from cadence.engine import engine as engine_module
+from cadence.engine.engine import KIND_PLAN, KIND_RUNTIME, KIND_SETTINGS, KIND_TEMPLATE, Engine
+from cadence.engine.hands import HandWatch
+from cadence.engine.publish import STATUS_ENTITY
+from cadence.models import Chapter, ChapterHold, ChapterStart, PresenceConfig, Settings, Template, Variant, VariantCondition
 from cadence.seed import load_seed
 from cadence.store import Store
 
+from . import conftest
 from .conftest import FakeHA, make_engine
-from .test_engine import TZ, _configure, _freeze
+from .test_engine import TZ, _configure
 
-GOLDEN = Path(__file__).parent / "data" / "as_before_0_22.json"
+RECORD = Path(__file__).parent / "data" / "as_always_0_30.json"
 DAYS = {"seed": (False, False), "late": (True, False), "late_occupied": (True, True)}
 VERSION = "<version>"  # the status entity's `version`: which release ran, normalised
+
+# ------------------------------------------------------------------------------------- what is not compared as it was recorded
+#
+# This is the whole of it. Auto mode goes, and with it what is posted, shown to the pages and stored of it. Everything else has to
+# be as it was. What changes while Cadence is switched off is not here: no run switches it off, so a `paused` or an event for it
+# that turned up would be a difference. A place is the way to it through a whole step (`_whole`), with `[]` for every entry of a
+# list; where a step has no such place there is nothing to do.
+
+# Left out, whatever is there: the place, and why.
+LEFT_OUT = {
+    # The seven attributes posted (the first also on the chapter's entity), and the two on each template a card can choose.
+    "posted[].attributes.auto_active": "whether Cadence drives: it does unless switched off, and then `paused` is posted",
+    "posted[].attributes.auto_reason": "why it drives or does not: one reason is left, the switch",
+    "posted[].attributes.auto_override": "on or off for today: the switch takes its place",
+    "posted[].attributes.auto_mode": "whether the day went by its hours: there are none",
+    "posted[].attributes.auto_source": "the setting goes",
+    "posted[].attributes.auto_entity": "the setting goes",
+    "posted[].attributes.auto_windows": "the day's hours: there are none",
+    "posted[].attributes.templates[].auto_now": "whether Cadence would drive on that template: on any",
+    "posted[].attributes.templates[].auto_at": "from when it would: there are no hours to wait for",
+    # The same three on the status the pages read.
+    "status.auto_active": "as posted",
+    "status.auto_reason": "as posted",
+    "status.auto_override": "as posted",
+    # Two keys of the stored runtime record, three of the stored settings.
+    "saved.auto_override": "on or off for today: the switch is stored as `pause`, and only while Cadence is off",
+    "saved.auto_override_date": "the day that was for",
+    "settings.auto_source": "the setting goes",
+    "settings.auto_schedule": "the setting goes",
+    "settings.auto_entity": "the setting goes",
+}
+# Read as one: at the place, the first word is the second's old name. Any other word there is compared as it is.
+READ_AS_ONE = {
+    "posted[].state": ("auto", "running"),  # the status entity's state while Cadence drives (no other entity here says either)
+    "journal.events[].type": ("auto", "pause"),  # the journal's event for driving no longer, or again: as kept,
+    "status.events[].type": ("auto", "pause"),  # as the pages read it,
+    "posted[].attributes.events[].type": ("auto", "pause"),  # and as posted
+}
+
+
+def _holders(step: dict, place: str) -> tuple[list[dict], str]:
+    """Each dict of a whole step that has the key a place ends in, and that key."""
+    *way, key = place.split(".")
+    found: list = [step]
+    for part in way:
+        name = part.removesuffix("[]")
+        found = [d[name] for d in found if d.get(name)]
+        if part != name:
+            found = [entry for entries in found for entry in entries]
+    return [d for d in found if key in d], key
+
+
+def _as_compared(step: dict) -> dict:
+    """A whole step with what is left out taken out, and what is read as one under its new name. The step itself is changed: what it
+    shares with the next one is then as it should be already, and a second time changes nothing."""
+    for place in LEFT_OUT:
+        holders, key = _holders(step, place)
+        for d in holders:
+            del d[key]
+    for place, (old, new) in READ_AS_ONE.items():
+        holders, key = _holders(step, place)
+        for d in holders:
+            if d[key] == old:
+                d[key] = new
+    return step
+
+
+# ------------------------------------------------------------------------------------- written down, put together, compared
+
+
+def _json(value):
+    return json.loads(json.dumps(value, default=str))
+
+
+def _change(before, now):
+    """`now` as what changed since `before`: "same"; for two dicts, the keys added or changed and the keys removed;
+    otherwise the whole value."""
+    if now == before:
+        return "same"
+    if isinstance(before, dict) and isinstance(now, dict):
+        out: dict = {"set": {k: v for k, v in now.items() if k not in before or before[k] != v}}
+        gone = sorted(k for k in before if k not in now)
+        if gone:
+            out["gone"] = gone
+        return out
+    return {"is": now}
+
+
+def _changed(before, change):
+    """`_change` undone: what there was `before`, with the change made to it."""
+    if change == "same":
+        return before
+    if "is" in change:
+        return change["is"]
+    return {k: v for k, v in {**before, **change["set"]}.items() if k not in change.get("gone", ())}
+
+
+# What a step holds as it stands then, not only what happened in it: written when it changed.
+STANDING = ("applied", "hold", "journal", "saved", "settings", "plans", "runs", "status")
+
+
+def _whole(steps: list[dict]) -> Iterator[dict]:
+    """Each step in full, from what was written of it and of those before, as it is compared (`_as_compared`)."""
+    standing: dict[str, Any] = {}
+    posts: dict[str, dict] = {}
+    for step in steps:
+        for field in STANDING:
+            standing[field] = _changed(standing.get(field), step.get(field, "same"))
+        posted = []
+        for eid, *post in step.get("posted", []):
+            if post != ["same"]:
+                state, change = post
+                posts[eid] = {"entity": eid, "state": state, "attributes": _changed(posts.get(eid, {}).get("attributes"), change)}
+            posted.append(posts[eid])
+        yield _as_compared({"calls": [], "activity": [], **step, **standing, "posted": posted})
+
+
+def _differences(was, now, place: str = "") -> Iterator[str]:
+    """Where two whole steps differ, down to the entry, with what is there in each."""
+    if was == now:
+        return
+    if isinstance(was, dict) and isinstance(now, dict):
+        for key in sorted(was.keys() | now.keys()):
+            if key not in was:
+                yield f"{place}.{key}: was not there, is {now[key]!r}"
+            elif key not in now:
+                yield f"{place}.{key}: was {was[key]!r}, is not there"
+            else:
+                yield from _differences(was[key], now[key], f"{place}.{key}")
+    elif isinstance(was, list) and isinstance(now, list) and len(was) == len(now):
+        for i, (a, b) in enumerate(zip(was, now, strict=True)):
+            yield from _differences(a, b, f"{place}[{i}]")
+    else:
+        yield f"{place}: was {was!r}, is {now!r}"
+
+
+def held_to_the_record(name: str, steps: list[dict]) -> None:
+    """Compare a run with the record of it, step by step. Or make that record, when the environment asks for it."""
+    if os.environ.get("CADENCE_RECORD_AS_BEFORE"):
+        assert "auto_source" in Settings.model_fields, "auto mode is gone: what is recorded now would not be what Cadence did with it"
+        runs = json.loads(RECORD.read_text()) if RECORD.exists() else {}
+        RECORD.write_text(json.dumps({**runs, name: steps}, sort_keys=True, separators=(",", ":")) + "\n")
+        print(f"recorded {name}: {len(steps)} steps, from {cadence.__file__}")
+        return
+    recorded = json.loads(RECORD.read_text())[name]
+    assert [step["at"] for step in steps] == [step["at"] for step in recorded]
+    for was, now in zip(_whole(recorded), _whole(steps), strict=True):
+        found = list(_differences(was, now))
+        assert not found, f"{name} at {was['at']}:\n" + "\n".join(found)
+
+
+# ------------------------------------------------------------------------------------- a run
+
+
+class Clock:
+    """The one clock of a run. It stands still until the run moves it, and everything goes by it: the engine, the modules that
+    read `time`, the stamps of Home Assistant's states, and the event loop, so that a task that sleeps wakes once the run has
+    moved past its time and not after so many real seconds."""
+
+    def __init__(self, monkeypatch, when: datetime) -> None:
+        self.when = when
+        clock = self
+
+        class Now(datetime):
+            @classmethod
+            def now(cls, tz):
+                return clock.when.astimezone(tz)
+
+        for module in (engine_module, conftest):
+            monkeypatch.setattr(module, "datetime", Now)
+        monkeypatch.setattr(time, "time", self.seconds)
+        monkeypatch.setattr(time, "monotonic", self.seconds)
+        monkeypatch.setattr(HandWatch.__init__, "__defaults__", (self.seconds,))  # (it took `time.time` when it was defined)
+
+    def seconds(self) -> float:
+        return self.when.timestamp()
+
+
+class Run:
+    """An engine taken through its days a step at a time, and what each step did, written down."""
+
+    def __init__(self, clock: Clock, eng: Engine, tmp_path: Path) -> None:
+        self.clock, self.eng, self.ha, self.store, self.tmp_path = clock, eng, eng.ha, eng.store, tmp_path
+        self.steps: list[dict] = []
+        self._standing: dict[str, object] = {field: ... for field in STANDING}  # as the step before left it (`...`: no step yet)
+        self._posts: dict[str, list] = {}  # likewise, what each entity was last posted as
+        self._calls, self._posted, self._said = len(self.ha.calls), len(self._all_posted()), len(eng.events)
+
+    def _all_posted(self) -> list[tuple]:
+        return getattr(self.ha, "posted", [])
+
+    def move(self, when: datetime) -> None:
+        """The next step's time. The light sensor goes on reporting, as a real one does: its reading never gets old."""
+        self.clock.when = when
+        self.ha.states["sensor.lux"]["last_updated"] = when.isoformat()
+
+    async def restart(self) -> None:
+        """Stop, and start on what is stored. What the old engine says on its way out is this step's too."""
+        old = self.eng
+        await old.stop()
+        while old._listening:
+            old._listening.pop()()  # (its process is gone: it hears nothing any more)
+        self.eng = make_engine(self.store, self.ha, self.tmp_path)
+        self.eng.events[:0] = old.events[self._said :]
+        self._said = 0
+
+    async def tick(self) -> None:
+        await self.eng.tick()
+        for _ in range(20):
+            await asyncio.sleep(0)  # (the posts go out in a task of their own)
+
+    def sent(self) -> list[tuple]:
+        """The calls of this step so far."""
+        return self.ha.calls[self._calls :]
+
+    def write(self, **more) -> None:
+        """Close the step: everything since the last one was closed, and `more`, what the run itself was answered."""
+        eng = self.eng
+        step: dict = {"at": self.clock.when.isoformat(), **more}
+        lines = [e["entry"] for e in eng.events[self._said :] if e.get("type") == "log"]
+        for field, happened in (("calls", self.sent()), ("activity", [(e["level"], e["kind"], e["message"], e["detail"]) for e in lines])):
+            if happened:
+                step[field] = happened
+        now = {
+            "applied": eng.applied,
+            "hold": eng.hold.model_dump(),
+            "journal": eng.journal.dump(),
+            "saved": self.store.get(KIND_RUNTIME, "state"),
+            "settings": self.store.get(KIND_SETTINGS, "main"),
+            "plans": self.store.list(KIND_PLAN),
+            "runs": self.store.get(KIND_RUNTIME, "template_runs"),
+            "status": eng.last_status.model_dump(),
+        }
+        for field, value in _json(now).items():
+            if (change := _change(self._standing[field], value)) != "same":
+                step[field] = change
+                self._standing[field] = value
+        posted = []
+        for eid, state, attrs in _json(self._all_posted()[self._posted :]):
+            if eid == STATUS_ENTITY and "version" in attrs:
+                attrs["version"] = VERSION
+            was = self._posts.get(eid)
+            posted.append([eid, "same"] if was == [state, attrs] else [eid, state, _change(was[1] if was else None, attrs)])
+            self._posts[eid] = [state, attrs]
+        if posted:
+            step["posted"] = posted
+        self.steps.append(_json(step))
+        self._calls, self._posted, self._said = len(self.ha.calls), len(self._all_posted()), len(eng.events)
+
+
+# ------------------------------------------------------------------------------------- the three days
 
 
 def at(h: int, m: int = 0, day: int = 22) -> datetime:
@@ -61,7 +322,7 @@ def _ch(cid: str, start: ChapterStart, scene: str = "day_sunny", **fields) -> Ch
     return Chapter(id=cid, name=cid.capitalize(), start=start, variants=variants, **fields)
 
 
-def _fresh(tmp_path: Path, name: str):
+def _fresh(tmp_path: Path, name: str) -> Engine:
     store = Store(tmp_path / f"{name}.db")
     load_seed(store, "starter")
     ha = FakeHA()
@@ -78,7 +339,7 @@ def _fresh(tmp_path: Path, name: str):
     s = eng.settings()
     s.asleep_entity = "binary_sensor.asleep"
     eng.save_settings(s)
-    return eng, ha, store
+    return eng
 
 
 def _late_day(engine, occupied: bool) -> None:
@@ -102,48 +363,24 @@ def _late_day(engine, occupied: bool) -> None:
     engine.store.put(KIND_TEMPLATE, "standard_day", Template(id="standard_day", name="Late", chapters=chapters, **kw).model_dump())
 
 
-def _json(value):
-    return json.loads(json.dumps(value, default=str))
-
-
-def _change(before, now):
-    """`now` as what changed since `before`: "same"; for two dicts, the keys added or changed and the keys removed;
-    otherwise the whole value."""
-    if now == before:
-        return "same"
-    if isinstance(before, dict) and isinstance(now, dict):
-        out: dict = {"set": {k: v for k, v in now.items() if k not in before or before[k] != v}}
-        gone = sorted(k for k in before if k not in now)
-        if gone:
-            out["gone"] = gone
-        return out
-    return {"is": now}
-
-
-async def _whole_day(tmp_path: Path, name: str, *, late: bool, occupied: bool) -> list[dict]:
-    hands.forget_own()
-    eng, ha, store = _fresh(tmp_path, name)
-    if late:
-        _late_day(eng, occupied)
-    steps: list[dict] = []
-    last: dict[str, object] = {}  # each field as the step before left it
-    last_post: dict[str, list] = {}
+async def _whole_day(monkeypatch, tmp_path: Path, name: str, *, late: bool, occupied: bool) -> list[dict]:
     when = at(0, 0)
+    run = Run(Clock(monkeypatch, when), _fresh(tmp_path, name), tmp_path)
+    ha = run.ha
+    if late:
+        _late_day(run.eng, occupied)
     while when <= at(3, 0, day=23):
+        run.move(when)
         hhmm = when.strftime("%d %H:%M")
-        said, ncalls, nposted = len(eng.events), len(ha.calls), len(getattr(ha, "posted", []))
-        step: dict = {"at": when.isoformat()}
+        answer = {}
         if hhmm == "22 08:30":
             ha.set("binary_sensor.occ", "on")
         elif hhmm == "22 09:30":
-            _freeze(eng, when)
-            eng._begin_hold("The lights were changed by hand")
+            run.eng._begin_hold("The lights were changed by hand")
         elif hhmm == "22 11:00":
-            _freeze(eng, when)
-            step["apply_again"] = await eng.manual_apply(None, None)
-        elif hhmm == "22 12:00":  # a restart
-            await eng.stop()
-            eng, said = make_engine(store, ha, tmp_path), 0
+            answer["apply_again"] = await run.eng.manual_apply(None, None)
+        elif hhmm == "22 12:00":
+            await run.restart()
         elif hhmm == "22 14:00":
             ha.set("sensor.lux", "100", device_class="illuminance")
             await ha.fire("binary_sensor.motion", "on")
@@ -153,54 +390,14 @@ async def _whole_day(tmp_path: Path, name: str, *, late: bool, occupied: bool) -
             ha.set("binary_sensor.asleep", "on")
         elif hhmm == "22 23:30":
             ha.set("binary_sensor.lounge", "off")
-            _freeze(eng, when)
-            eng._begin_hold("The lights were changed by hand")
-        _freeze(eng, when)
-        await eng.tick()
-        for _ in range(8):
-            await asyncio.sleep(0)
-        step["calls"] = ha.calls[ncalls:]
-        logs = [e["entry"] for e in eng.events[said:] if e.get("type") == "log"]
-        step["activity"] = [(e["level"], e["kind"], e["message"], e["detail"]) for e in logs]
-        fields = {
-            "applied": copy.deepcopy(eng.applied),
-            "hold": eng.hold.model_dump(),
-            "journal": eng.journal.dump(),
-            "saved": store.get(KIND_RUNTIME, "state"),
-        }
-        for key, value in _json(fields).items():
-            step[key] = _change(last.get(key), value)
-            last[key] = value
-        posted = []
-        for eid, state, attrs in _json(getattr(ha, "posted", [])[nposted:]):
-            if eid == SKY_ENTITY:
-                continue  # an entity of its own that 0.22.0 did not have
-            if eid == STATUS_ENTITY and isinstance(attrs, dict) and "version" in attrs:
-                attrs["version"] = VERSION
-            was = last_post.get(eid)
-            posted.append([eid, "same"] if was == [state, attrs] else [eid, state, _change(was[1] if was else None, attrs)])
-            last_post[eid] = [state, attrs]
-        step["posted"] = posted
-        steps.append(_json(step))
+            run.eng._begin_hold("The lights were changed by hand")
+        await run.tick()
+        run.write(**answer)
         when += timedelta(minutes=15)
-    await eng.stop()
-    return steps
+    await run.eng.stop()
+    return run.steps
 
 
-async def _days(tmp_path: Path) -> dict[str, list[dict]]:
-    return {name: await _whole_day(tmp_path, name, late=late, occupied=occupied) for name, (late, occupied) in DAYS.items()}
-
-
-async def test_a_day_with_no_default_and_no_ends_runs_as_on_0_22(tmp_path):
-    days = await _days(tmp_path)
-    if os.environ.get("CADENCE_RECORD_AS_BEFORE"):
-        print(f"recorded from {cadence.__file__}")
-        GOLDEN.write_text(json.dumps(days, sort_keys=True, separators=(",", ":")) + "\n")
-        return
-    before = json.loads(GOLDEN.read_text())
-    assert before.keys() == days.keys()
-    for name, steps in days.items():
-        assert len(steps) == len(before[name]), name
-        for was, now in zip(before[name], steps, strict=True):
-            for key in sorted(set(was) | set(now)):
-                assert now.get(key) == was.get(key), f"{name} at {was['at']}: {key}"
+async def test_a_day_with_no_default_and_no_ends_runs_as_on_0_22(monkeypatch, tmp_path):
+    for name, (late, occupied) in DAYS.items():
+        held_to_the_record(name, await _whole_day(monkeypatch, tmp_path, name, late=late, occupied=occupied))
