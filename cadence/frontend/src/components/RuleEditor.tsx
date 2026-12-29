@@ -1,11 +1,11 @@
 import { mdiArrowDown, mdiArrowUp, mdiCalendarRange, mdiClose, mdiEyeOutline, mdiFilterOutline, mdiPlus, mdiTrashCanOutline, mdiTuneVariant } from "@mdi/js";
 import { Fragment, useEffect, useState, type ReactNode } from "react";
-import { addDays, api, todayISO } from "../api";
-import { capital, withNoTemplate } from "../chapterUse";
+import { addDays, api, capital, todayISO } from "../api";
+import { withNoTemplate } from "../chapterUse";
 import type { ChapterDef, NamedCondition, RuleCondition, RuleConditionKind, Settings, Template, TemplateRule } from "../types";
 import { SensorRef } from "./SensorRef";
 import { useUnsavedGuard } from "./unsaved";
-import { Btn, Chip, Confirm, EntityPicker, Field, IconBtn, NumberInput, Section, Segmented, Toggle, toast } from "./ui";
+import { Btn, Chip, Confirm, EntityPicker, Field, IconBtn, NumberInput, Section, Segmented, Toggle, Warnings, toast } from "./ui";
 
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 export const KIND_LABEL: Record<RuleConditionKind, string> = {
@@ -191,11 +191,7 @@ export function RuleEditor(props: {
           <ConditionRow key={i} c={c} calendars={props.calendars} named={named} onChange={(patch) => setCond(i, patch)} onRemove={() => setR({ ...r, conditions: r.conditions.filter((_, j) => j !== i) })} />
         ))}
         <AddCondition named={named} onAdd={(c) => setR({ ...r, conditions: [...r.conditions, c] })} />
-        {r.conditions.length === 0 ? (
-          <p className="help" style={{ color: "var(--warn)" }}>
-            No conditions: this rule takes every day in its validity window.
-          </p>
-        ) : null}
+        <Warnings of={r.conditions.length ? [] : ["No conditions: this rule takes every day in its validity window."]} />
       </Section>
 
       <Section icon={mdiCalendarRange} title="Only between">

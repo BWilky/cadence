@@ -25,18 +25,35 @@ import {
   mdiWhiteBalanceSunny,
 } from "@mdi/js";
 import { useState } from "react";
-import { api, awayApi, fmtTime, hhmmAt, href, isFirstStoryline, minutesOfDay, type useLive } from "../api";
-import { capital, withNoTemplate } from "../chapterUse";
+import { api, awayApi, capital, fmtTime, hhmmAt, href, isFirstStoryline, minutesOfDay, type useLive } from "../api";
+import { withNoTemplate } from "../chapterUse";
 import { AWAY_ICON, awayText } from "../components/Away";
 import { presenceText } from "../components/Presence";
 import { Track, lightFrom, orSooner } from "../components/Track";
 import { sensorLabel, useSensorGroups, useSkyLevels } from "../components/SensorRef";
 import { Act, Btn, Chip, Confirm, Icon, IconBtn, Loading, Page, Row, Section, toast } from "../components/ui";
-import type { AwayResult, ResolvedChapter } from "../types";
+import type { AwayResult, EngineStatus, ResolvedChapter } from "../types";
 
 const OCC_REASON: Record<string, string> = { forced: "forced on", forced_off: "forced off", rule: "set by rule", template: "a template runs" };
 
 type Live = ReturnType<typeof useLive>;
+
+/** By when the running chapter's waiting end comes whatever its condition says (ISO), or null when there is no such time.
+ * Today's chapter has it on its row. Yesterday's, carried on, can have the same id as one of today's: only its start tells the
+ * two apart, and its latest time is the carry-over's. */
+function endsBy(st: EngineStatus): string | null {
+  const row = st.timeline.find((x) => x.chapter_id === st.chapter?.id && x.start === st.chapter?.start);
+  return (row ? row.end_latest : st.carry_over?.until) ?? null;
+}
+
+/** What Now says while the running chapter fades out, as the building is quiet. Someone seen brings the look back until the
+ * end's latest time (`late`: it has passed); from then on the fade runs to its end whatever the sensor says. While nothing can
+ * be sent (auto mode is off, or Home Assistant is away) neither is promised. */
+function fadingOut(st: EngineStatus, until: string, late: boolean): string {
+  const said = `Quiet: fading out until ${fmtTime(until)}.`;
+  if (!st.auto_active || !st.ha_connected) return said;
+  return late ? `${said} It is past its latest time, so it ends then.` : `${said} Someone seen brings it back.`;
+}
 
 export function Now({ live }: { live: Live }) {
   const st = live.status;
@@ -76,8 +93,13 @@ export function Now({ live }: { live: Live }) {
   };
   // The running chapter's row, when it started by light: its start reads "· by light".
   const byLight = !!st.chapter && st.timeline.some((x) => x.chapter_id === st.chapter?.id && x.start === st.chapter?.start && x.by === "light");
-  // By when the evening carried from yesterday's template is over, while its end still waits.
-  const lateUntil = st.carry_over?.template && st.chapter?.end_pending ? st.carry_over.until : null;
+  // The motion sensor by name: a sensor group's is not known until the groups have loaded (a dash until then).
+  const motionName = sensorLabel(st.motion.entity, groups);
+  // By when the running chapter's end comes at the latest, and whether that has passed (a fade-out under way still runs on).
+  const latest = endsBy(st);
+  const late = !!latest && Date.parse(st.now) >= Date.parse(latest);
+  // An evening carried from yesterday's template says so beside its start, while its end still waits.
+  const lateUntil = st.carry_over?.template && st.chapter?.end_pending && !late ? latest : null;
   // The latest change by hand, from today, that did not start a hold. While a hold is in force only the hold card shows:
   // an earlier change's line (put back, say) would read as what is happening now.
   const hc = st.hand_change;
@@ -159,7 +181,7 @@ export function Now({ live }: { live: Live }) {
                 </>
               ) : null}
             </div>
-            {st.closing ? <p className="help">Quiet: fading out until {fmtTime(st.closing.until)}. Someone seen brings it back.</p> : null}
+            {st.closing ? <p className="help">{fadingOut(st, st.closing.until, late)}</p> : null}
             {st.scenes.length ? (
               <div className="chips">
                 {st.scenes.map((s) => (
@@ -387,7 +409,7 @@ export function Now({ live }: { live: Live }) {
                 icon={mdiMotionSensor}
                 tone={st.motion.active ? "on" : undefined}
                 title={st.motion.active == null ? "No motion sensor" : st.motion.active ? "Movement" : "Quiet"}
-                sub={!st.motion.entity ? "Motion" : st.motion.entity.startsWith("group:") ? sensorLabel(st.motion.entity, groups) : <span className="mono">{st.motion.entity}</span>}
+                sub={!st.motion.entity ? "Motion" : st.motion.entity.startsWith("group:") ? (motionName === st.motion.entity ? "—" : motionName) : <span className="mono">{st.motion.entity}</span>}
               />
               <Row icon={mdiSleep} title={st.asleep == null ? "No sleep sensor" : st.asleep ? "Asleep" : "Awake"} sub="Building asleep" />
               <Row

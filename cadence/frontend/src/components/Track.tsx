@@ -1,6 +1,5 @@
 import { Fragment, useEffect, useRef, useState } from "react";
-import { fmtTime, hhmm, minutesOfDay, snapMinute, todayISO } from "../api";
-import { capital } from "../chapterUse";
+import { capital, fmtTime, hhmm, minutesOfDay, snapMinute, todayISO } from "../api";
 import type { Beneath, CalendarEvent, CarryOver, MusicAction, ResolvedChapter, TimeWindow } from "../types";
 import { chapterVars } from "./ui";
 

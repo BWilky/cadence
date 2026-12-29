@@ -1,7 +1,7 @@
 import { mdiCheck, mdiClockAlertOutline, mdiFlashOutline, mdiLoading, mdiMusicNoteOutline, mdiRadioboxBlank, mdiRadioboxMarked, mdiRestore, mdiSkipNextOutline, mdiTransition } from "@mdi/js";
 import { useRef, useState } from "react";
-import { planApi, SETTLE_MS } from "../api";
-import { capital, withNoTemplate } from "../chapterUse";
+import { capital, planApi, SETTLE_MS } from "../api";
+import { withNoTemplate } from "../chapterUse";
 import type { DayView, SetTemplateBody, Template, TemplateOutlook } from "../types";
 import { Act, Btn, Chip, Confirm, Dialog, Icon, Segmented, toast, Toggle } from "./ui";
 

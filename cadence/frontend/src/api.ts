@@ -550,6 +550,9 @@ export function describeVia(run: TemplateRun): string {
   }
 }
 
+/** `text` with a capital, to begin a sentence. */
+export const capital = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
+
 export function slug(s: string): string {
   return s
     .toLowerCase()

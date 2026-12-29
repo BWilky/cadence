@@ -4,7 +4,7 @@ import { byName, fmtFade, useOf } from "../chapterUse";
 import type { Chapter, ChapterDef, ResolvedChapter } from "../types";
 import { SensorRef } from "./SensorRef";
 import { StartEditor, endsNextMorning } from "./StartEditor";
-import { Field, Icon, Toggle } from "./ui";
+import { Field, Icon, Toggle, Warnings } from "./ui";
 
 /** A chapter's looks, fade and music in a few words: "2 looks · 20 min fade · ♫ music". */
 export function chapterSummary(c: { variants: unknown[]; fade_minutes: number; music: unknown }): string {
@@ -57,21 +57,14 @@ function nightWarnings(c: Chapter, places: Chapter[], next?: NextDay | null): st
 }
 
 /** What keeps an end "when the building is quiet" from doing what it says: `hasDefault`, whether anything runs beneath the
- * template or the day, and `occupiedOnly`, whether it runs only when occupied (a save of the two together is refused). */
-function quietWarnings(c: Chapter, hasDefault: boolean, occupiedOnly: boolean): string[] {
+ * template or the day (`where`), and `occupiedOnly`, whether it runs only when occupied (a save of the two together is
+ * refused). */
+function quietWarnings(c: Chapter, where: "template" | "day", hasDefault: boolean, occupiedOnly: boolean): string[] {
   if (c.end?.kind !== "quiet") return [];
   return [
     ...(hasDefault ? [] : ["With no default beneath, nothing changes when this chapter ends."]),
-    ...(occupiedOnly ? ["A template that runs only when occupied cannot use this end."] : []),
+    ...(occupiedOnly ? [`A ${where} that runs only when occupied cannot use this end.`] : []),
   ];
-}
-
-function Warnings({ of }: { of: string[] }) {
-  return of.map((w) => (
-    <p key={w} className="help warn-text">
-      {w}
-    </p>
-  ));
 }
 
 /**
@@ -118,7 +111,7 @@ export function PlaceEditor({ chapter: c, chapters, onChange, aside, where = "te
       </Field>
       <Field label="Ends" help={endHelp(c)}>
         <StartEditor end value={c.end ?? null} onChange={(e) => onChange({ end: e })} />
-        <Warnings of={quietWarnings(c, hasDefault, occupiedOnly)} />
+        <Warnings of={quietWarnings(c, where, hasDefault, occupiedOnly)} />
       </Field>
       <Field label="Hold" tuck help="While the sensor is in this state the chapter stays active and the following chapters wait. The hard end is a time of day; one earlier than the chapter's start means the next morning.">
         <div className="flex flex-col gap-2">

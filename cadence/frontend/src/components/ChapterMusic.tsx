@@ -5,7 +5,7 @@ import type { ChapterDef, ChapterMusic, MusicAction, MusicChoice, MusicKind, Nam
 import { PLAY_KINDS } from "../types";
 import { MUSIC_KINDS, MusicRow, musicSummary } from "./MusicRow";
 import { AddCondition, conditionsLine, ConditionRow, describeCondition, emptyCondition, useNamedConditions } from "./RuleEditor";
-import { Btn, Confirm, Dialog, Field, Icon, IconBtn, Toggle, loadEntities, toast } from "./ui";
+import { Btn, Confirm, Dialog, Field, Icon, IconBtn, Toggle, Warnings, loadEntities, toast } from "./ui";
 
 const SETUP_KINDS: MusicKind[] = MUSIC_KINDS.map((k) => k.k).filter((k) => !PLAY_KINDS.includes(k));
 const EMPTY: ChapterMusic = { plays: [], setup: [], choices: [] };
@@ -263,9 +263,7 @@ function ChoiceForm({ choice: ch, chapter, onChange }: { choice: MusicChoice; ch
         ))}
         <AddCondition named={named} onAdd={(c) => onChange({ when: [...ch.when, c] })} />
         {ch.when.length === 0 ? (
-          <p className="help" style={{ color: "var(--warn)" }}>
-            No conditions: this is used every day, and nothing below it is reached.
-          </p>
+          <Warnings of={["No conditions: this is used every day, and nothing below it is reached."]} />
         ) : (
           <p className="help">A date range written as MM-DD repeats every year. A sensor is read once, when the chapter comes on.</p>
         )}

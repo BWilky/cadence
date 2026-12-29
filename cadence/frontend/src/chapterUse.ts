@@ -1,5 +1,5 @@
 import { newId } from "./api";
-import type { Chapter, ChapterDef, Template } from "./types";
+import type { Chapter, ChapterDef, Settings, Template } from "./types";
 
 /** A sorted copy of `items`, by name. */
 export function byName<T extends { name: string }>(items: T[]): T[] {
@@ -52,14 +52,17 @@ export function useOf(def: ChapterDef): Omit<Chapter, "id" | "enabled" | "start"
   return { ...shared, ref };
 }
 
+/** The storyline's default beneath every day: the shared chapter the settings name, when it exists and the chapters are known
+ * (null: not yet). */
+export function storylineDefault(chapters: ChapterDef[] | null, settings: Settings | null): ChapterDef | undefined {
+  return chapters?.find((d) => d.id === settings?.default_chapter);
+}
+
 /** What runs on a day with no template, to end a sentence with: the storyline's default (`beneath`), when it has one that
  * exists, else nothing. Every page says it in these words. */
 export function withNoTemplate(beneath: { name: string } | null | undefined): string {
   return beneath ? `no template: ${beneath.name} runs beneath all day` : "nothing runs";
 }
-
-/** `text` with a capital, to begin a sentence. */
-export const capital = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
 
 /** One use of a shared chapter: a template that uses it, with each of its chapters that does (a chapter may be used more than
  * once), or the storyline, whose default beneath every day it is (`template` null, no places). */

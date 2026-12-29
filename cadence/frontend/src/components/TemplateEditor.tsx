@@ -1,7 +1,7 @@
 import { mdiContentCopy, mdiPlus, mdiStarOutline, mdiTrashCanOutline } from "@mdi/js";
 import { useEffect, useRef, useState } from "react";
 import { api, hhmm, hhmmAt } from "../api";
-import { blankChapter, byName, chapterUses, freshId, newChapterId, useOf, withPlaces } from "../chapterUse";
+import { blankChapter, byName, chapterUses, freshId, newChapterId, storylineDefault, useOf, withPlaces } from "../chapterUse";
 import type { CadenceScene, Chapter, ChapterDef, ResolvedChapter, Settings, Template } from "../types";
 import { ContextMenu, type MenuItem, type MenuState } from "./ContextMenu";
 import { PlaceEditor } from "./PlaceEditor";
@@ -158,7 +158,8 @@ export function TemplateEditor(props: { template: Template; templates: Template[
 
   // Whether anything runs beneath the template as drafted: its own pick, else the storyline's default. One whose chapter is
   // gone is none (the server never puts the storyline's in place of a template's own).
-  const hasDefault = !!chapters?.some((d) => d.id === (t.default_chapter ?? props.settings.default_chapter));
+  const everyDay = storylineDefault(chapters, props.settings);
+  const hasDefault = t.default_chapter ? !!chapters?.some((d) => d.id === t.default_chapter) : !!everyDay;
   // How many templates use the picked chapter, this one as it is drafted counted in.
   const usedIn = (c: Chapter) => {
     if (!c.ref || !chapters?.some((d) => d.id === c.ref)) return null;
@@ -202,7 +203,7 @@ export function TemplateEditor(props: { template: Template; templates: Template[
       </Section>
 
       <PresenceEditor value={t.presence} onChange={(p) => setT({ ...t, presence: p })} scenes={props.scenes} />
-      <BeneathEditor template={t} chapters={chapters} everyDay={props.settings.default_chapter} onChange={(patch) => setT((cur) => ({ ...cur, ...patch }))} />
+      <BeneathEditor template={t} chapters={chapters} everyDay={everyDay} onChange={(patch) => setT((cur) => ({ ...cur, ...patch }))} />
 
       <div className="slate-cols">
         <div className="flex min-w-0 flex-col gap-2">
@@ -264,24 +265,23 @@ export function TemplateEditor(props: { template: Template; templates: Template[
  * not name do; set back to "leave" when the template is left with none, so a default picked later starts from it.
  * `chapters` is null until the list loads.
  */
-function BeneathEditor(props: { template: Template; chapters: ChapterDef[] | null; everyDay: string | null; onChange: (patch: Partial<Template>) => void }) {
+function BeneathEditor(props: { template: Template; chapters: ChapterDef[] | null; everyDay: ChapterDef | undefined; onChange: (patch: Partial<Template>) => void }) {
   const picked = props.template.default_chapter ?? null;
-  const inherited = props.chapters?.find((d) => d.id === props.everyDay);
   return (
     <Section>
       <Field label="Default beneath the day" help="Runs whenever this template runs and no chapter does. Its music is not used.">
         {props.chapters ? (
           <DefaultSelect
             value={picked}
-            none={inherited ? `The storyline's (${inherited.name})` : "None"}
+            none={props.everyDay ? `The storyline's (${props.everyDay.name})` : "None"}
             chapters={props.chapters}
-            onChange={(id) => props.onChange(id || inherited ? { default_chapter: id } : { default_chapter: null, unnamed_lamps: "leave" })}
+            onChange={(id) => props.onChange(id || props.everyDay ? { default_chapter: id } : { default_chapter: null, unnamed_lamps: "leave" })}
           />
         ) : (
           <Loading />
         )}
       </Field>
-      {picked !== null || inherited ? (
+      {picked !== null || props.everyDay ? (
         <Field label="Lamps a look does not name">
           <Segmented
             sm

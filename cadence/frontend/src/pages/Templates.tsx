@@ -1,7 +1,7 @@
 import { mdiAlertCircleOutline, mdiArrowDown, mdiArrowUp, mdiBookOpenPageVariantOutline, mdiContentCopy, mdiFilterOutline, mdiInformationOutline, mdiPause, mdiPencilOutline, mdiPlay, mdiPlus, mdiStarOffOutline, mdiStarOutline, mdiTrashCanOutline } from "@mdi/js";
 import { useEffect, useRef, useState } from "react";
 import { api, decodeId, describeRunWhen, describeVia, href, navigate, newCopyId, newId, slug } from "../api";
-import { withNoTemplate, withPlaces } from "../chapterUse";
+import { storylineDefault, withNoTemplate, withPlaces } from "../chapterUse";
 import { RuleChecks } from "../components/RuleChecks";
 import { RuleEditor, conditionsLine, emptyRule } from "../components/RuleEditor";
 import { Table } from "../components/Table";
@@ -128,7 +128,7 @@ export function Templates({ path }: { path: string }) {
     await reload();
   };
   const rules = settings?.rules ?? [];
-  const beneath = chapters.find((c) => c.id === settings?.default_chapter); // the storyline's default: what a day with no template runs
+  const beneath = storylineDefault(chapters, settings); // what a day with no template runs
   const fail = (e: Error) => toast(e.message, true);
   // In place of the spinner when the first load failed.
   const loading = loadError ? (

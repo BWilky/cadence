@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { SNAP_MINUTES, api, fmtTime, hhmm, snapHHMM } from "../api";
 import type { ChapterStart, ResolvedChapter, StartKind, TimeWindow } from "../types";
 import { SensorRef } from "./SensorRef";
-import { Btn, IconBtn, NumberInput, Toggle } from "./ui";
+import { Btn, IconBtn, NumberInput, Toggle, Warnings } from "./ui";
 
 /** A start with no light level (sent as null so a save clears it; an end carries them too, where they mean nothing). */
 const NO_LIGHT = { light_lux: null, light_not_before: null };
@@ -63,6 +63,7 @@ export function endsNextMorning(end: ChapterStart, start: ChapterStart): string[
 }
 
 const TIME = "input sm w-[7.5rem]";
+const QUIET_MAX = 1440; // the most quiet minutes the server takes: a day
 
 /** What `GET api/sky/reading` answers: whether a light sensor is set and what it reads now (smoothed; null: not reporting). */
 interface SkyReading {
@@ -139,11 +140,7 @@ function LightStart({ value, set, row, onDay }: { value: ChapterStart; set: (pat
             <input type="time" className={TIME} value={value.light_not_before ?? ""} onChange={(e) => set({ ...keys, light_not_before: e.target.value || null })} title="It does not start by light before this time; empty: up to three hours before the sun time" />
           </div>
           {sensor}
-          {closed ? (
-            <p className="help" style={{ color: "var(--warn)" }}>
-              With this "not before" time it would not start by light {onDay ? "on this day" : "today"} (the sun time is {fmtTime(row?.start ?? row?.nominal)}).
-            </p>
-          ) : null}
+          <Warnings of={closed ? [`With this "not before" time it would not start by light ${onDay ? "on this day" : "today"} (the sun time is ${fmtTime(row?.start ?? row?.nominal)}).`] : []} />
         </>
       ) : null}
     </>
@@ -172,10 +169,10 @@ export function StartEditor(props: StartProps | EndProps) {
           <option value="">When the next chapter starts</option>
           <option value="clock">Ends at…</option>
           <option value="sun">Ends relative to the sun</option>
-          <option value="motion">Ends when motion is quiet</option>
+          <option value="motion">Ends when motion is quiet (the chapter's own motion sensor)</option>
           <option value="asleep">Ends when the building is asleep</option>
           <option value="sensor">Ends when a sensor changes</option>
-          <option value="quiet">When the building is quiet</option>
+          <option value="quiet">Ends when the building is quiet</option>
         </>
       ) : (
         <>
@@ -237,9 +234,10 @@ export function StartEditor(props: StartProps | EndProps) {
           <SensorRef value={value.entity_id} onChange={(v) => set({ entity_id: v })} />
           <div className="inline-text">
             <span>Quiet for</span>
-            <NumberInput value={value.quiet_minutes} onChange={(v) => set({ quiet_minutes: v })} min={1} max={1440} width={72} label="Quiet for this many minutes" />
+            <NumberInput value={value.quiet_minutes} onChange={(v) => set({ quiet_minutes: v })} min={1} max={QUIET_MAX} width={72} label="Quiet for this many minutes" />
             <span>minutes</span>
           </div>
+          <Warnings of={value.quiet_minutes && value.quiet_minutes > 0 && value.quiet_minutes <= QUIET_MAX ? [] : [`Between 1 and ${QUIET_MAX} minutes.`]} />
         </>
       ) : null}
       {value.kind !== "clock" && value.kind !== "sun" && isEnd ? (

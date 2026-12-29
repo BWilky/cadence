@@ -1,7 +1,7 @@
 import { mdiAccountGroupOutline, mdiCalendar, mdiCalendarMonthOutline, mdiChevronLeft, mdiChevronRight, mdiClose, mdiLoading, mdiPlus } from "@mdi/js";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { addDays, api, calendarName, conditionsApi, describeStart, fmtTime, hhmm, hhmmAt, minutesOfDay, navigate, planApi, todayISO, type useLive } from "../api";
-import { byName, capital, fmtFade, freshId, useOf, withNoTemplate, withPlaces } from "../chapterUse";
+import { addDays, api, calendarName, capital, conditionsApi, describeStart, fmtTime, hhmm, hhmmAt, minutesOfDay, navigate, planApi, todayISO, type useLive } from "../api";
+import { byName, fmtFade, freshId, useOf, withNoTemplate, withPlaces } from "../chapterUse";
 import { ContextMenu, type MenuItem, type MenuState } from "../components/ContextMenu";
 import { DayColumn, firstOwnChapter, firstOwnStart, nightExtra, nightStopsAt } from "../components/DayColumn";
 import { AUTOMATIC, DayTemplateList, SwitchTodayDialog } from "../components/DayTemplate";
@@ -10,7 +10,7 @@ import { PlaceEditor, type NextDay } from "../components/PlaceEditor";
 import { useSensorGroups } from "../components/SensorRef";
 import { WindowsEditor, defaultStart, movedStart } from "../components/StartEditor";
 import { lightFrom, orSooner, waitingEndText, type TrackContext } from "../components/Track";
-import { Btn, Chip, Confirm, Disclosure, doubleTapHandlers, DropMenu, Field, Fold, HourLabel, Icon, IconBtn, Loading, Page, Row, Section, Segmented, Toggle, toast } from "../components/ui";
+import { Btn, Chip, Confirm, Disclosure, doubleTapHandlers, DropMenu, Field, Fold, HourLabel, Icon, IconBtn, Loading, Page, Row, Section, Segmented, Toggle, Warnings, toast } from "../components/ui";
 import { useUnsavedGuard } from "../components/unsaved";
 import type { DropItem } from "../components/ui";
 import type { Chapter, ChapterDef, DayCondition, DayPlan, DayView, ResolvedChapter, RuleMatch, Settings, Template, TemplateOutlook } from "../types";
@@ -908,11 +908,7 @@ function DayPane(props: { view: DayView; templates: Template[]; defaultId: strin
             {view.away ? <p className="help">Away period: the Away template runs whenever the building is empty. Someone arriving gets this day's template.</p> : null}
             {says ? <p className="help warn-text">{says} To change today, choose a template here.</p> : null}
             {pickedTitles.length ? <p className="help">The calendar has {pickedTitles.join(" and ")} for this day; what is chosen here wins.</p> : null}
-            {view.conflicts.length ? (
-              <p className="help" style={{ color: "var(--warn)" }}>
-                Also matched: {view.conflicts.map((c) => c.rule_name).join(", ")}. The first rule in the list wins; reorder them under Templates → Rules.
-              </p>
-            ) : null}
+            <Warnings of={view.conflicts.length ? [`Also matched: ${view.conflicts.map((c) => c.rule_name).join(", ")}. The first rule in the list wins; reorder them under Templates → Rules.`] : []} />
             {view.pending_rules.length && !own && view.template_kind !== "custom" && view.template_kind !== "rule" ? (
               pending.reasons.length ? (
                 <p className="help">

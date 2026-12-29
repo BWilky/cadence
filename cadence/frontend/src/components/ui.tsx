@@ -539,6 +539,15 @@ export function NumberInput(props: { value: number | null | undefined; onChange:
   );
 }
 
+/** What is wrong with what a field holds, a line each, under the field; nothing for none. */
+export function Warnings({ of }: { of: string[] }) {
+  return of.map((w) => (
+    <p key={w} className="help warn-text">
+      {w}
+    </p>
+  ));
+}
+
 /** The picker of a default: none, worded by `none`, then the storyline's chapters by name. One whose chapter is gone shows
  * "(missing chapter)"; while the chapters are not known (null: they could not be loaded) the one picked shows "(unknown
  * chapter)", and can still be taken off. */
