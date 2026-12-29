@@ -1062,11 +1062,11 @@ Most entries are one of a few mistakes. Check a new feature against each.
   Now page's "apply again" button, or a card sends the `apply` command naming no chapter.
 - **Catch:** a look applied by hand with no chapter named took the latest chapter started today, which knows nothing of
   ends: the ended chapter's look was sent again, and its music started.
-- **Rule now:** with no chapter named, the chapter applied is the one running (`schedule.covering`: the latest started,
-  unless it has ended; a waiting end that came is on the row). After an end with no default that is none, and the answer
-  is the one before a day's first chapter: "Nothing to apply", nothing sent, no music. With the default running, it is the
-  default, as before. With no row that ends `covering` is the latest started, so a template with no ends answers as
-  before.
+- **Rule now:** with no chapter named, the chapter applied is the one running, as the tick last found it (`_running`: a
+  chapter of today, yesterday's after midnight, or the default). When the tick found none, or there has been no tick yet, it is
+  the latest of today's started, unless it has ended (`schedule.covering`; a waiting end that came is on the row). After
+  an end with no default that is none, and the answer is the one before a day's first chapter: "Nothing to apply", nothing
+  sent, no music.
 - **Guarded by:** `tests/test_chapter_ends.py::test_apply_again_after_an_end_finds_nothing_to_apply`,
   `::test_apply_again_with_no_ends_answers_as_before`, `tests/test_schedule.py::test_a_row_with_no_end_resolves_as_before`.
 
@@ -2130,9 +2130,9 @@ default beneath is Nightlight, which fades over 10 minutes. The scenarios below 
 - **Catch:** the answer said "it takes over at its next chapter, Owl, at 01:00" though tomorrow's 00:30 chapter comes first and
   Owl never runs.
 - **Rule now:** the answer names a row marked after midnight only when tomorrow lets it run (the status's own rule); else it says
-  "from the next chapter". Apply again applies the chapter running at 23:45 and answers "Nothing to apply" at 00:30 (the carry-over)
-  and at 01:30 (Late), as for a chapter carried with no mark (a known limit, rule 14); the default that fills a gap is the
-  chapter running, so applying it again is true, dated by the night's day.
+  "from the next chapter". Apply again applies the chapter running: Overnight at 23:45 and at 00:30 (the carry-over), Late at
+  01:30, and the default where it fills a gap, each dated by the night's day (see "A look applied by hand while yesterday's
+  chapter runs on").
 - **Guarded by:** `tests/test_after_midnight.py::test_a_template_change_names_a_chapter_after_midnight_only_when_it_runs`,
   `::test_a_template_change_after_midnight_names_no_tail_of_the_new_template`,
   `::test_apply_again_answers_for_the_night_as_for_a_carried_chapter` and
@@ -2196,6 +2196,21 @@ default beneath is Nightlight, which fades over 10 minutes. The scenarios below 
 - **Guarded by:**
   `tests/test_storyline_default.py::test_a_night_whose_last_chapter_never_comes_runs_on_until_the_mornings_first`,
   `::test_a_night_with_nothing_more_to_come_hands_over_to_the_new_day_though_the_default_is_the_same`.
+
+### A look applied by hand while yesterday's chapter runs on
+- **Scenario:** Evening (18:30, no end) still runs at 00:31. Somebody presses "Re-apply current chapter", or picks one of
+  Evening's looks in the app or on a card, which send its id only. Today has an Evening too, at 18:30. The same under Late
+  (marked, 01:00), and under a row last night's hold let go after midnight.
+- **Catch:** a look applied by hand knew today's rows only. "Re-apply" found nothing to apply. The look picked was taken for
+  today's Evening and dated today: its music started again with the press, and the next tick found yesterday's Evening not
+  on and entered it again, with its own look, over its fade, and its music once more.
+- **Rule now:** with no chapter named, or the id of the one running, the look goes to the chapter the tick last found running
+  (`Engine._running`), with its row and its own day: the record, the music and the lamps beneath the look are that day's, and
+  the tick finds it on. One id on two rows is the one running, so today's Evening cannot be started before its time while
+  yesterday's runs. Any other id is looked up among today's rows, as before. With no look picked its music starts again,
+  once, as by day.
+- **Guarded by:** `tests/test_apply_by_hand_after_midnight.py`,
+  `tests/test_after_midnight.py::test_apply_again_answers_for_the_night_as_for_a_carried_chapter`.
 
 ## A look because someone has just been seen
 
@@ -3556,7 +3571,7 @@ what the calendar says: read, kept and fixed with the day as any event, never a 
 - **Catch:** judged by the wall clock's date, a booking for tomorrow would change last night's look at midnight, and one
   for tonight would be lost at midnight.
 - **Rule now:** a look is judged for the chapter's own day: the tick passes `src_day` (yesterday for a carried row, the
-  night's day for a row of last night, the default's own day for the default); `manual_apply` the row's own `day`; the
+  night's day for a row of last night, the default's own day for the default); `manual_apply` the same (`_running`); the
   default laid beneath a chapter's lamps the chapter's `src_day`. A music choice is judged on the day the chapter's music
   is keyed by, as before.
 - **Guarded by:** `tests/test_named_looks.py::test_a_chapter_carried_past_midnight_judges_its_own_day`,
@@ -4384,7 +4399,7 @@ in this repository. That is a debt. Go through these again when the router, the 
 - The "not before" warning on the start's panel is judged on the one day drawn (today in a template, the day in the Planner),
   and says so with that day's sun time: a time that closes the stretch in winter may leave one in summer.
 - A row of last night released after midnight by its own night's hold has no `carry_over.since` (it is set only for marked
-  rows), and `manual_apply` with no chapter answers False under that row (it reads today's rows only). Older than 0.25.0.
+  rows). Older than 0.25.0.
 - `light_lux` takes `true` and `"40"` by pydantic's lax numbers, as the other numbers do, and `-0.0` is stored as `-0.0`.
 - The first-tick branch of "the chapter running started on this tick" in `_arm_light` (no previous tick) is covered by no test: a
   first tick never has a steady reading, so it never decides anything.
@@ -4529,12 +4544,6 @@ in this repository. That is a debt. Go through these again when the router, the 
   the ends step runs). The status only. Found by reading; no test.
 - A sky entity that fails to build on every tick writes a traceback in the add-on's log on every tick, as a status entity
   that does always has.
-- A look applied by hand after midnight, while yesterday's chapter runs on. It needs yesterday's last chapter still running
-  and a press in the app or on a card before today's first chapter: `manual_apply` knows today's rows only. "Re-apply current
-  chapter" finds nothing to apply. A look picked, which can only be one of a chapter that today's template has too, is dated
-  today: the chapter's music starts again on the press, and the next tick finds yesterday's chapter not on and enters it
-  again, its look over its own fade and its music once more. Older than this release; an evening that lasts as long as people
-  stay makes it easier to meet. To be settled first thing in the next stage. No test.
 - The look the lights fade out to when the building is quiet is chosen with the ending chapter's motion answer; the default's
   own motion sensor counts from when the default takes over. It needs a default with a look for motion and a sensor of its
   own, on which somebody is seen (in the yard, say) while the end's sensor is quiet: the lights fade to the look for nobody

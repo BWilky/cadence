@@ -303,6 +303,16 @@ class Night:
     until: datetime | None = None
 
 
+@dataclass(frozen=True)
+class Running:
+    """The chapter running, as the tick last found it (`Engine._running`): one of today's, yesterday's after midnight, or the default."""
+
+    chapter: Chapter
+    row: ResolvedChapter
+    day: date  # its own day: yesterday for one carried past midnight; for the default, the day its run took over on, or its night's
+    of_the_night: bool  # a row of last night, carried by the night's step (`Engine._the_night`)
+
+
 HOLDING_MODES = ("hold", "hold_for")  # a chapter choice that holds at once on a change by hand
 
 # Put them back (a chapter whose choice is "put_back"): a change made at a wall control is undone once the look's lights
@@ -490,9 +500,9 @@ class Engine:
         # comes on at once for someone just seen. None: it could not tell, or there has been none since the start. Not saved.
         self._last_sighting: bool | None = None
         self._hold_chapter: Chapter | None = None  # the chapter running, as the tick last found it: a hold begun now is this chapter's
-        # The default, as the tick last found it: (its chapter, its row) while it is the current chapter, for a look applied
-        # by hand; and the motion sensors of the defaults the day picks, which wake the tick. Neither is saved.
-        self._beneath_now: tuple[Chapter, ResolvedChapter] | None = None
+        # What runs, for a look applied by hand (None: nothing does, or no tick yet); and the motion sensors of the defaults the
+        # day picks, which wake the tick. Neither is saved.
+        self._running: Running | None = None
         self._beneath_watch: set[str] = set()
         self._default_warned: set[str] = set()  # whose default could not be read (a template, a day, the storyline), said once per start
         self._night_seen: tuple[str, str] | None = None  # (date, chapter id) the tick last found current, for the lamps' night
@@ -4894,7 +4904,7 @@ class Engine:
             chapter_obj, src_day = beneath.running, beneath.src
         elif current:
             chapter_obj = next((c for c in self._chapters_for(src_day, live=True) if c.id == current.chapter_id), None)
-        self._beneath_now = (chapter_obj, current) if beneath is not None and beneath.running is not None and current else None
+        self._running = Running(chapter_obj, current, src_day, of_night) if current is not None and chapter_obj is not None else None
         self._hold_chapter = chapter_obj  # a hold begun from now on is this chapter's
         # How long a hold begun from now on lasts, while the running chapter can end (None: until the next chapter). Set
         # before anything in this tick can begin a hold, so that one begun as an end passes never reads the last tick's.
@@ -7381,50 +7391,52 @@ class Engine:
 
     # ------------------------------------------------------------------ manual controls
     async def manual_apply(self, chapter_id: str | None, variant_key: str | None) -> bool:
+        """Apply a look by hand. With no chapter named, or the id of the one running, it goes to the chapter running
+        (`_running`), with its row and its day: after midnight that can be yesterday's, though today has one of the same id.
+        Any other id is one of today's. False: there is nothing to apply."""
         async with self._lock:
             s = self.settings()
             day = self.now().date()
-            tmpl, plan, chapters = self._resolve(day, s, live=True)
-            running = self._beneath_now  # the default, when the tick last found it the current chapter
-            if running is not None and chapter_id in (None, running[0].id):
-                # A look of the default, or the default's look again: it is the chapter running. (It is not started by
-                # hand while a chapter runs: its id is not among the day's chapters.)
-                ch, target_res = running
-            else:
-                if not chapters:
+            tmpl, _, chapters = self._resolve(day, s, live=True)
+            run = self._running
+            if run is None or (chapter_id and chapter_id != run.chapter.id):
+                # With none named, nothing ran at the last tick, or there has been none: the latest of today's started, unless it
+                # has ended (after an end with no default nothing is current, as before a day's first chapter). The default is
+                # not started by hand while a chapter runs: its id is not among the day's chapters.
+                row = next((r for r in chapters if r.chapter_id == chapter_id), None) if chapter_id else covering(chapters, self.now())
+                ch = next((c for c in self._chapters_for(day, live=True) if c.id == row.chapter_id), None) if row else None
+                if row is None or ch is None:
                     return False
-                target_res = None
-                if chapter_id:
-                    target_res = next((r for r in chapters if r.chapter_id == chapter_id), None)
-                else:
-                    # The chapter running: the latest started, unless it has ended (with no default after it nothing is
-                    # current, as before a day's first chapter). With no row that ends, the latest started, as before.
-                    target_res = covering(chapters, self.now())
-                if not target_res:
-                    return False
-                ch = next((c for c in self._chapters_for(day, live=True) if c.id == target_res.chapter_id), None)
-                if not ch:
-                    return False
+                run = Running(ch, row, day, of_the_night=False)
             self.release_hold("released by manual apply", "other")
             self._resumed = False  # the look picked by hand stands: no look put back after a Resume just before it
             if self.presence:
                 # A look applied by hand counts as someone being there: the timeout starts from now.
                 self._presence_in_use(self.now(), "a look was applied by hand")
             ctx = {**self._sky_ctx(self.sky.state), "motion": True if self.presence else None, "asleep": None, "occupied": None}
-            own = date.fromisoformat(target_res.day) if target_res.day else day  # the row's own day, as the tick judges it
-            variant = self.choose_variant(ch, variant_key or target_res.forced_variant, ctx, own, s)
-            if chapter_id and target_res.pending_condition:
+            variant = self.choose_variant(run.chapter, variant_key or run.row.forced_variant, ctx, run.day, s)
+            if chapter_id and run.row.pending_condition:
                 # Manually starting a waiting chapter counts as its trigger and releases any hold on it.
-                if target_res.held_by and self.active_hold:
+                if run.row.held_by and self.active_hold:
                     hday = day if self.active_hold["chapter_id"] in {c.id for c in tmpl.chapters} else add_days(day, -1)
                     self.released[self._ck(hday, self.active_hold["chapter_id"])] = self.now().isoformat()
                 else:
-                    self.triggered[self._ck(day, ch.id)] = self.now().isoformat()
-                target_res.start = self.now().isoformat()
+                    self.triggered[self._ck(day, run.chapter.id)] = self.now().isoformat()
+                run.row.start = self.now().isoformat()
             # Starting a chapter by hand starts its music too (and tries again music that was refused). Picking one of
             # its looks is a change of look: the music is left alone if it is this chapter's that is on.
             music = "once" if variant_key else "run"
-            await self.apply(ch, variant, target_res, entering_chapter=True, ctx=ctx, manual=True, music=music, src_day=day)
+            await self.apply(
+                run.chapter,
+                variant,
+                run.row,
+                entering_chapter=True,
+                ctx=ctx,
+                manual=True,
+                music=music,
+                src_day=run.day,
+                of_the_night=run.of_the_night,
+            )
             self.wake()
             return True
 

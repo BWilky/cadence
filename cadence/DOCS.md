@@ -979,10 +979,8 @@ music choice on a sensor cannot be told in advance and is passed over.
 **Starting a chapter by hand** with no look chosen (*Apply now* or *Re-apply current chapter* on the
 Now page, a card's start button) starts its music again, which is also the way to retry music that
 Home Assistant refused. Picking one of the running chapter's looks by hand changes the lights only.
-Not after midnight, though, while yesterday's last chapter is still the one running: a known limit. *Re-apply
-current chapter* then finds nothing to apply. A look picked for a chapter that today's template has too is
-taken for today's: the chapter's music starts again with the press, and a moment later Cadence brings
-yesterday's chapter back, with its own look and its music once more.
+After midnight, while yesterday's last chapter is still the one running, both go to that chapter, also
+when today has a chapter of the same name later on.
 
 **Upgrading from 0.12 or earlier.** Music used to sit in Cadence Scenes. At the first start Cadence
 moves it onto the chapters whose looks used those scenes, once, and says what it did in the Activity

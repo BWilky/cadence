@@ -1198,20 +1198,20 @@ async def test_a_day_with_no_tail_publishes_no_after_midnight(engine, fake_ha):
 
 
 async def test_apply_again_answers_for_the_night_as_for_a_carried_chapter(engine, fake_ha):
-    """Rule 14. Before midnight "Apply again" applies the chapter running (Overnight); from midnight, through the carry-over and
-    through Late (marked, 01:00), it answers "Nothing to apply" and sends nothing, as it does for a carried chapter with no
-    mark. Tonight's Late, not yet started, is never "the chapter running"."""
+    """"Apply again" applies the chapter running: Overnight before midnight, and through the carry-over; then Late (marked,
+    01:00), last night's, as a carried chapter with no mark. Each is dated by the night's own day. Tonight's Late, not yet
+    started, is never "the chapter running"."""
     _night(engine, fake_ha)
-    await _tick(engine, at(23, 45))
-    n = len(fake_ha.calls)
-    assert await engine.manual_apply(None, None)
-    assert _sent(fake_ha.calls[n:]) == [CLOUDY] and engine.applied["chapter_id"] == "overnight"
-    for when in (at(0, 30, day=23), at(1, 30, day=23)):
+    for when, look, chapter in (
+        (at(23, 45), CLOUDY, "overnight"),
+        (at(0, 30, day=23), CLOUDY, "overnight"),
+        (at(1, 30, day=23), LATE, "late"),
+    ):
         await _tick(engine, when)
         n = len(fake_ha.calls)
-        assert not await engine.manual_apply(None, None)
-        assert fake_ha.calls[n:] == []
-    assert engine.applied["chapter_id"] == "late"
+        assert await engine.manual_apply(None, None)
+        assert _sent(fake_ha.calls[n:]) == [look]
+        assert (engine.applied["chapter_id"], engine.applied["date"]) == (chapter, D)
 
 
 async def test_apply_again_in_a_gap_the_default_fills_applies_the_default(engine, fake_ha):
