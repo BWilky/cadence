@@ -461,7 +461,8 @@ Most entries are one of a few mistakes. Check a new feature against each.
   fade-off) ends the watch. Nothing is sent, held or said by it. A button already dark is not taken, so a change made
   while Cadence was stopped is not judged; a reconnect takes nothing again; everything that stops a judging still
   does. Still not watched until the next look: a look changed before the restart, and the old look while a template
-  change waits for the next chapter (by day: see "Today's template is changed while yesterday's evening runs on").
+  change waits for the next chapter (one of today's: see "Today's template is changed while yesterday's evening runs on"
+  and "Today's template is changed while the default runs").
 - **Guarded by:** `tests/test_restart_watch.py` (`::test_after_a_restart_a_light_switched_off_holds`,
   `::test_after_a_restart_a_wall_change_is_put_back`, `::test_an_led_that_is_off_is_not_taken`,
   `::test_a_look_no_longer_wanted_is_not_taken`, `::test_a_chapter_that_changed_while_down_is_applied_as_usual`,
@@ -1219,8 +1220,9 @@ Most entries are one of a few mistakes. Check a new feature against each.
   "the record names the chapter that runs", took a record for a look: in an empty building it is of a look never sent, or
   of one that has been taken off since. The change ended "run only when occupied", and the next change of light outside
   lit the dark building, which 0.29.0 left dark.
-- **Rule now:** a template change that does not apply now never rewrites or forgets the record of a chapter of yesterday's
-  whose look is on. That has one definition, for whatever in the engine asks it (`_look_is_on`): the record is the
+- **Rule now:** a template change that does not apply now never rewrites or forgets the record of a chapter it is not about
+  and whose look is on, and it is not about one of yesterday's. (Nor about a default that stays the day's default: see
+  "Today's template is changed while the default runs".) Whether a look is on has one definition, for whatever in the engine asks it (`_look_is_on`): the record is the
   chapter's, the look was really sent, and the building was not empty or fading off as the tick began, before the change
   could end the mode that knew. The evening goes on as if nothing had been changed, until today's first chapter starts and
   takes over as at any chapter change. One whose look is not on, in an empty building or because only the change brings it
@@ -1798,6 +1800,29 @@ default beneath is Nightlight, which fades over 10 minutes. The scenarios below 
 - **Guarded by:** `tests/test_storyline_default.py::test_a_change_to_no_template_says_that_the_storylines_default_runs`,
   `::test_a_rule_that_gives_a_day_no_template_says_that_the_storylines_default_runs`,
   `::test_a_fixed_day_names_another_default_once_it_is_chosen`.
+
+### Today's template is changed while the default runs
+- **Scenario:** at 00:20 the storyline's default, Nightlight, is on in the dark building. It has a look for somebody seen.
+  Today is given another template "from the next chapter", or a booking is read, or cancelled, and a rule replaces today's
+  decision. Somebody walks in at 02:00. Or two templates pick the same default, and one takes the place of the other.
+- **Catch:** the tick wrote down that Nightlight waits for the next chapter and that its look was never sent, though it was
+  on, and the change had left it the day's default. From then on none of its looks was sent until a chapter started:
+  whoever walked in at 02:00 stood in the dark until 07:00. When nothing could be sent at the change the record was forgotten
+  instead, and Nightlight's look went out once more, over a manual hold. The same fault as with yesterday's evening: its cure
+  had asked for the chapter's date, not for what the change is about.
+- **Rule now:** the same rule, with the same condition (`keeps_record` in the tick): a template change that does not apply now
+  is not about a default whose look is on and which is still the day's default after it, whoever picks it. Its record stays
+  and it goes on, until the next chapter starts. A default that the change replaces with another waits as before, and so does
+  one whose look is not on. A change that applies at once sends the default's look, as before. A move of Away's that cannot
+  apply is not about it either: a chapter with the same id in two templates can have two looks, a default is the same shared
+  chapter in both.
+- **Guarded by:**
+  `tests/test_template_change_after_midnight.py::test_a_default_that_stays_the_days_default_goes_on`,
+  `::test_a_booking_cancelled_at_night_leaves_the_storylines_default_on`,
+  `::test_nothing_of_that_default_is_sent_again_when_cadence_can_act_again`,
+  `::test_a_move_of_aways_is_not_about_the_storylines_default`; and for what stays as it was
+  `::test_a_default_that_the_change_replaces_with_another_waits_as_before`,
+  `::test_a_default_with_one_look_sends_says_and_posts_what_it_did`.
 
 ### Today is left without a template while last night runs on
 - **Scenario:** at 00:20, with yesterday's Evening running until 01:00, today is given no template, or one with no chapter
@@ -4389,9 +4414,9 @@ in this repository. That is a debt. Go through these again when the router, the 
   is not judged again, and the door lights stay as the power cut left them, until the night ends.
 - On a chapter set to carry on, a light changed by hand before an outage is taken back when the look is sent again.
 - While a template change waits for the next chapter, nothing is sent after an outage. (One made while a chapter of
-  yesterday's is on leaves that chapter as it was: its look is sent again.)
-- A template change cancels a look that waits to be sent again after an outage, for a chapter of yesterday's too, which
-  the change is not about: a booking read on the first tick after a power cut at night does it. The look that is on
+  yesterday's is on, or a default that stays the day's default, leaves it as it was: its look is sent again.)
+- A template change cancels a look that waits to be sent again after an outage, also for a chapter of yesterday's or a
+  default, which the change is not about: a booking read on the first tick after a power cut at night does it. The look that is on
   is then not sent again; the next one puts the lights right. No test.
 - After a template change at night a building that "run only when occupied" had emptied can be lit before today's first
   chapter, where 0.29.0 kept it dark. It needs all of this: yesterday runs only when occupied and today does not; yesterday's

@@ -5038,9 +5038,10 @@ class Engine:
 
         judging = bool(self._hand_pending and self._hand_pending.get("mode") == "put_back")  # a change to put back, or hold
         vkey = variant.key if variant else None
-        # A template change that does not apply now never rewrites or forgets the record of a chapter of yesterday's whose look is on
-        # (`_look_is_on`, as the tick began): it is not about that chapter, which goes on as it was.
-        keeps_record = bool(swap and not about_it and look_was_on)
+        # A template change that does not apply now never rewrites or forgets the record of a chapter it is not about and whose look
+        # is on (`_look_is_on`, as the tick began): that chapter goes on as it was. A chapter of yesterday's is one, and so is a
+        # default beneath that is still the day's default after the change.
+        keeps_record = bool(swap and look_was_on and (not about_it or (dflt is not None and chapter_obj.id == dflt.id)))
         if swap and not can_apply:
             swap["outcome"] = "auto_off" if not auto_active else "disconnected" if not self.ha.connected.is_set() else "nothing"
             if swap["changed"] and swap["outcome"] != "nothing" and not keeps_record:

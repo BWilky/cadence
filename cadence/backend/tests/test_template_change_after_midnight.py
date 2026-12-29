@@ -1,6 +1,7 @@
-"""A template change that does not apply now never rewrites or forgets the record of a chapter of yesterday's whose look is on
-(`Engine._look_is_on`). Whoever makes the change, and whether or not Cadence can send at that moment, that chapter goes on as if
-nothing had been changed, until today's first chapter starts. One whose look is not on waits for that chapter.
+"""A template change that does not apply now never rewrites or forgets the record of a chapter it is not about, and whose look is
+on (`Engine._look_is_on`): a chapter of yesterday's, or a default beneath that is still the day's default after the change. Whoever
+makes the change, and whether or not Cadence can send at that moment, that chapter goes on as if nothing had been changed, until
+today's first chapter starts. One whose look is not on waits for that chapter.
 
 The site is that of `test_quiet_end.py`: Evening (18:30, scene.evening), with Nightlight beneath (scene.night_quiet over 10
 minutes), and somebody in the hall. The 23rd has the same template, until it is given the template Other."""
@@ -20,7 +21,7 @@ from cadence.seed import load_seed
 from .conftest import FakeHA, make_engine
 from .test_after_midnight import _scene, marked
 from .test_chapter_ends import _ch, _chapter, _logged, _tick, clock
-from .test_default_chapter import _tmpl
+from .test_default_chapter import _def, _tmpl
 from .test_engine import _freeze
 from .test_presence import OFF_LED, SENSOR, _block
 from .test_presence import _setup as _presence_setup
@@ -66,10 +67,10 @@ async def _after_midnight(store, ha: FakeHA, tmp_path, *more, first=None, **even
     return e, ha
 
 
-async def _to_midnight(e: Engine, first=None) -> None:
-    """On to 00:10. Today has its template by a rule, and a booking would give it Other, whose first chapter is `first` (else
-    Morning, 07:00)."""
-    _tmpl(e, first or _ch("morning", clock("07:00")), default="nightlight", tid="other", name="Other")
+async def _to_midnight(e: Engine, first=None, *, default: str | None = "nightlight", on: str = "evening") -> None:
+    """On to 00:10, where the chapter `on` runs. Today has its template by a rule, and a booking would give it Other, whose first
+    chapter is `first` (else Morning, 07:00) and which picks that default."""
+    _tmpl(e, first or _ch("morning", clock("07:00")), default=default, tid="other", name="Other")
     s = e.settings()
     s.calendars, s.rule_scan_until = [BOOKINGS], "12:00"
     s.rules = [
@@ -77,7 +78,7 @@ async def _to_midnight(e: Engine, first=None) -> None:
         TemplateRule(id="every_day", name="Every day", template_id="standard_day"),
     ]
     e.save_settings(s)
-    assert await _sent(e, "00:10") == [] and _chapter(e) == "evening"
+    assert await _sent(e, "00:10") == [] and _chapter(e) == on
 
 
 async def _sent(e: Engine, when: str) -> list:
@@ -288,6 +289,143 @@ async def test_a_move_of_aways_is_about_yesterdays_chapter_too(store, fake_ha, t
     _send_again(e, GONE)
     assert _faded(await _sent(e, "00:10")) == [("scene.evening", 300)]
     assert (e.applied["date"], e.applied["chapter_id"], e.applied["scenes"]) == (DAY, "evening", ["evening_dark"])
+
+
+# --------------------------------------------------------------------- the default is on, and is still the day's default after it
+
+
+BY_MOTION = [
+    Variant(key="motion", label="Motion", when=VariantCondition(motion=True), scene_ids=["evening_dim"]),
+    Variant(key="quiet", label="Quiet", scene_ids=["night_quiet"]),
+]
+FROM_MORNING = "; it takes over at its next chapter, Morning, at 07:00"
+WAITS = ["next_chapter", "a booking"]  # the changes that wait while a default runs (one "now" sends the default's look)
+WHOSE = pytest.mark.parametrize("whose", ["the storyline's", "each template's"])
+
+
+async def _under_nightlight(
+    store, ha: FakeHA, tmp_path, whose: str = "the storyline's", *, other: str | None = None, booked: bool = False, looks=BY_MOTION
+) -> tuple[Engine, FakeHA]:
+    """The site at 00:10. Evening ended at 23:00 and Nightlight has been on since, over 5 minutes: the storyline's default beneath
+    every day, or what each template picks (`other`: what Other picks instead). It has a look for somebody in the yard, where nobody
+    is, or `looks`. `booked`: a booking has given today Other."""
+    ha.set(YARD, "off", _age_s=7200)
+    own = "nightlight" if whose == "each template's" else None
+    night = {"variants": looks, "fade_minutes": 5, "motion_entity": YARD, "motion_hold_minutes": 1, "reevaluate": True}
+    e, ha = await _site(store, ha, tmp_path, end=clock("23:00"), default=own, night=night)
+    s = e.settings()
+    s.default_chapter = None if own else "nightlight"
+    e.save_settings(s)
+    assert _faded(await _tick(e, at("23:00"))) == [("scene.night_quiet", 300)]
+    if booked:
+        ha.calendar_events.append({"calendar": BOOKINGS, "summary": "Group visit", "start": DAY2, "end": "2026-09-24"})
+    await _to_midnight(e, default=other or own, on="default:nightlight")
+    assert e.last_status.template_id == ("other" if booked else "standard_day")
+    await _settle()
+    return e, ha
+
+
+async def _somebody_comes(e: Engine, ha: FakeHA) -> None:
+    """At 02:00, into the yard: they get Nightlight's look for that at once."""
+    assert await _sent(e, "01:59") == []
+    ha.set(YARD, "on")
+    calls = await _sent(e, "02:00")
+    assert _pressed(calls) == ["scene.evening_dim"] and _faded(calls) == [] and e.applied["variant_key"] == "motion"
+
+
+@WHOSE
+@pytest.mark.parametrize("how", WAITS)
+async def test_a_default_that_stays_the_days_default_goes_on(store, fake_ha, tmp_path, how, whose):
+    """The change is not about it: its record stays, and somebody who walks in at 02:00 gets its look for that. A record that said
+    its look was never sent kept them in the dark until 07:00."""
+    e, ha = await _under_nightlight(store, fake_ha, tmp_path, whose)
+    on = copy.deepcopy(e.applied)
+    assert (on["chapter_id"], on["variant_key"]) == ("default:nightlight", "quiet")
+    assert await _change(e, ha, how, "00:20", FROM_MORNING) == [] and _chapter(e) == "default:nightlight" and e.applied == on
+    await _somebody_comes(e, ha)
+    assert _pressed(await _sent(e, "07:00")) == ["scene.day_sunny"] and _chapter(e) == "morning"
+
+
+async def test_a_booking_cancelled_at_night_leaves_the_storylines_default_on(store, fake_ha, tmp_path):
+    e, ha = await _under_nightlight(store, fake_ha, tmp_path, booked=True)
+    on = copy.deepcopy(e.applied)
+    ha.calendar_events.clear()
+    _stale(e)
+    assert await _sent(e, "00:20") == [] and e.last_status.template_id == "standard_day" and e.applied == on
+    assert _logged(e, "now 'Ends'") == [f"{DAY2}: now 'Ends' (Every day), was 'Other' (Booked): every day, from the next chapter"]
+    await _somebody_comes(e, ha)
+
+
+@pytest.mark.parametrize("held", [False, True], ids=["", "a manual hold"])
+@pytest.mark.parametrize("why, how", [(OFF, "now"), (OFF, "a booking"), (GONE, "next_chapter")])
+async def test_nothing_of_that_default_is_sent_again_when_cadence_can_act_again(store, fake_ha, tmp_path, why, how, held):
+    e, ha = await _under_nightlight(store, fake_ha, tmp_path)
+    if held:
+        e._begin_hold("dimmed at the wall")
+    on = copy.deepcopy(e.applied)
+    _stop_sending(e, why)
+    await _sent(e, "00:15")
+    assert await _change(e, ha, how, "00:20", SAVED[why]) == []
+    _send_again(e, why)
+    assert await _sent(e, "00:40") == await _sent(e, "00:41") == [] and e.applied == on and e.hold.active is held
+
+
+@pytest.mark.parametrize("why", [None, OFF])
+async def test_a_default_that_the_change_replaces_with_another_waits_as_before(store, fake_ha, tmp_path, why):
+    """Other picks a default of its own, whose look is not on: it waits for the next chapter; when nothing can be sent at the
+    change, it comes up once Cadence can act."""
+    e, ha = await _under_nightlight(store, fake_ha, tmp_path, other="owl")
+    _def(e, "owl", "Owl", variants=[BY_MOTION[0], Variant(key="owl", label="Owl", scene_ids=["day_cloudy"])], motion_entity=YARD, reevaluate=True)
+    if why:
+        _stop_sending(e, why)
+    assert await _change(e, ha, "next_chapter", "00:20", SAVED[why] if why else FROM_MORNING) == [] and _chapter(e) == "default:owl"
+    if why:
+        assert e.applied is None
+        _send_again(e, why)
+        assert _pressed(await _sent(e, "00:21")) == ["scene.day_cloudy"]
+        return
+    assert (e.applied["chapter_id"], e.applied["scenes"], e.applied["deferred"]) == ("default:owl", [], True)
+    ha.set(YARD, "on")
+    assert await _sent(e, "02:00") == await _sent(e, "06:59") == []
+    assert _pressed(await _sent(e, "07:00")) == ["scene.day_sunny"]
+
+
+async def test_a_default_with_one_look_sends_says_and_posts_what_it_did(store, fake_ha, tmp_path):
+    """Two templates that pick the same default, with one look. Only the record differs: it stays the default's own, where 0.29.0
+    wrote one of a look never sent."""
+    e, ha = await _under_nightlight(store, fake_ha, tmp_path, "each template's", looks=BY_MOTION[1:])
+    on, said, before = copy.deepcopy(e.applied), len(_said(e)), _last(ha, STATUS_ENTITY)[2]
+    assert (on["date"], on["chapter_id"], on["scenes"]) == (DAY, "default:nightlight", ["night_quiet"])
+
+    assert await _change(e, ha, "a booking", "00:38") == [] and e.applied == on
+    await _settle()
+    after = _last(ha, STATUS_ENTITY)[2]
+    assert {k for k in after if after[k] != before[k]} == {"template", "template_id", "template_reason", "timeline", "next", "events"}
+    assert _logged(e, "now 'Other'") == [f"{DAY2}: now 'Other' (Booked), was 'Ends' (Every day): calendar: Group visit, from the next chapter"]
+
+    ha.set(YARD, "on")
+    assert await _sent(e, "02:00") == await _sent(e, "06:59") == [] and e.applied == on
+    assert _pressed(await _sent(e, "07:00")) == ["scene.day_sunny"] and _said(e)[said:] == ["Entering 'Morning' · On"]
+
+
+async def test_a_move_of_aways_is_not_about_the_storylines_default(store, fake_ha, tmp_path):
+    """The away period ends at 00:00 while Home Assistant is away. Unlike a chapter with the same id in two templates, a default is
+    the same shared chapter in both, so its look is the one that is on and is not sent again."""
+    e, ha = await _site(store, fake_ha, tmp_path, end=clock("23:00"), default=None, night={"fade_minutes": 5})
+    _tmpl(e, _ch("evening", clock("18:30"), "evening_dim", end=clock("23:00")), default=None, tid="away", name="Away")
+    ha.set(YARD, "off")
+    s = e.settings()
+    s.default_chapter = "nightlight"
+    s.away = AwayConfig(template_id="away", sensor=YARD, timeouts=[{"start": "00:00", "minutes": 15}], fade_back_minutes=10)
+    e.save_settings(s)
+    assert e.away_add(DAY, DAY)[0]
+    await _tick(e, at("20:10"))
+    assert _faded(await _tick(e, at("23:00"))) == [("scene.night_quiet", 300)] and e.away is not None
+    on = copy.deepcopy(e.applied)
+    _stop_sending(e, GONE)
+    assert await _sent(e, "00:05") == [] and e.away is None
+    _send_again(e, GONE)
+    assert await _sent(e, "00:10") == [] and _chapter(e) == "default:nightlight" and e.applied == on
 
 
 # ----------------------------------------------------------------------------------------------- what the rule is not about
