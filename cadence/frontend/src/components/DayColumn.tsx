@@ -2,7 +2,7 @@ import { Fragment, useEffect, useRef, useState } from "react";
 import { COLUMN_MAX, fmtTime, hhmm, hhmmAt, minutesOfDay, SNAP_MINUTES, snapMinute } from "../api";
 import type { DayView, ResolvedChapter } from "../types";
 import { chapterVars, doubleTapHandlers } from "./ui";
-import { firstGap, lightFrom, minuteOn, orSooner, reachOf, stretchAround, waitingEndText, type TrackContext } from "./Track";
+import { firstGap, lightFrom, minuteOn, orSooner, reachOf, stretchAround, waitingEndText, waitingEndTitle, type TrackContext } from "./Track";
 
 // How long a second click or tap may follow the first to count as a double; the same as in `doubleTapHandlers`.
 const DOUBLE_TAP_MS = 350;
@@ -351,8 +351,7 @@ export function DayColumn(props: {
         const lightText = lf !== null ? ` or sooner (may start from ${hhmmAt(Math.floor(lf))} by light)` : c.by === "light" ? ` (started by light; the sun time was ${fmtTime(c.nominal)})` : "";
         const startText = held ? `waiting — held by ${c.held_by}` : c.start ? sAt + lightText : c.start_entity ? `waiting for ${c.start_entity} (hard start ${hhmmAt(s)})` : "waiting (" + hhmmAt(s) + ")";
         const holdText = c.hold ? `\nHolds while ${c.hold.label ?? c.hold.entity_id} is ${c.hold.while_state}${c.hold.latest ? ` (until ${c.hold.latest})` : ""}` : "";
-        const waitText = c.end_pending ? waitingEndText(c, c.end_latest ? fmtTime(c.end_latest) : null) : "";
-        const endText = r.end !== null ? `\nEnds ${r.end < 1440 ? hhmm(r.end) : c.tail ? fmtTime(c.end) + " +1" : fmtTime(c.end) + " the next day"}` : waitText ? "\nE" + waitText.slice(1) : "";
+        const endText = r.end !== null ? `\nEnds ${r.end < 1440 ? hhmm(r.end) : c.tail ? fmtTime(c.end) + " +1" : fmtTime(c.end) + " the next day"}` : c.end_pending ? "\n" + waitingEndTitle(c) : "";
         const hasMusic = (c.music ?? []).length > 0;
         // A clock end that comes before the next start (and on this day) is dragged by the bottom edge.
         const endGrip = !!props.onMoveEnd && ((drag?.end && drag.id === c.chapter_id) || (c.end_kind === "clock" && !c.end_pending && r.end !== null && r.endsFirst && r.end < 1440));

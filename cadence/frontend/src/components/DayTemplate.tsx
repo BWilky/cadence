@@ -1,6 +1,7 @@
 import { mdiCheck, mdiClockAlertOutline, mdiFlashOutline, mdiLoading, mdiMusicNoteOutline, mdiRadioboxBlank, mdiRadioboxMarked, mdiRestore, mdiSkipNextOutline, mdiTransition } from "@mdi/js";
 import { useRef, useState } from "react";
 import { planApi, SETTLE_MS } from "../api";
+import { capital, withNoTemplate } from "../chapterUse";
 import type { DayView, SetTemplateBody, Template, TemplateOutlook } from "../types";
 import { Act, Btn, Chip, Confirm, Dialog, Icon, Segmented, toast, Toggle } from "./ui";
 
@@ -68,7 +69,7 @@ export function DayTemplateList(props: { view: DayView; templates: Template[]; d
   let note: string | null = null;
   if (view.detached) note = "This day runs its own chapters. Choosing a template replaces them.";
   else if (!marked && view.template_id) note = `${view.template_name ?? view.template_id}. ${howDecided(view)}`;
-  else if (!marked) note = view.template_kind === "none" ? howDecided(view) : `Nothing runs. ${howDecided(view)}`;
+  else if (!marked) note = view.template_kind === "none" && !view.beneath ? howDecided(view) : `${capital(withNoTemplate(view.beneath))}. ${howDecided(view)}`;
 
   return (
     <div className="tpl-list" onClickCapture={settle}>

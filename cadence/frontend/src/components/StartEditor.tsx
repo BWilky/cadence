@@ -15,8 +15,10 @@ export function defaultStart(kind: StartKind): ChapterStart {
   return { kind, direction: "setting", offset_minutes: 0, earliest: "21:00", latest: "01:00", after_midnight: false, ...NO_LIGHT };
 }
 
-/** A new end of the kind picked: as a new start, but a clock end comes at 22:00. */
+/** A new end of the kind picked: as a new start, but a clock end comes at 22:00, and there is one kind more (a building that
+ * has been quiet for 15 minutes, from 21:00 to 04:00). */
 export function defaultEnd(kind: StartKind): ChapterStart {
+  if (kind === "quiet") return { kind, entity_id: null, quiet_minutes: 15, direction: "setting", offset_minutes: 0, earliest: "21:00", latest: "04:00", after_midnight: false, ...NO_LIGHT };
   return kind === "clock" ? { ...defaultStart(kind), time: "22:00" } : defaultStart(kind);
 }
 
@@ -173,6 +175,7 @@ export function StartEditor(props: StartProps | EndProps) {
           <option value="motion">Ends when motion is quiet</option>
           <option value="asleep">Ends when the building is asleep</option>
           <option value="sensor">Ends when a sensor changes</option>
+          <option value="quiet">When the building is quiet</option>
         </>
       ) : (
         <>
@@ -229,13 +232,32 @@ export function StartEditor(props: StartProps | EndProps) {
           </select>
         </div>
       ) : null}
-      {(value.kind === "motion" || value.kind === "asleep" || value.kind === "sensor") && isEnd ? (
+      {value.kind === "quiet" ? (
+        <>
+          <SensorRef value={value.entity_id} onChange={(v) => set({ entity_id: v })} />
+          <div className="inline-text">
+            <span>Quiet for</span>
+            <NumberInput value={value.quiet_minutes} onChange={(v) => set({ quiet_minutes: v })} min={1} max={1440} width={72} label="Quiet for this many minutes" />
+            <span>minutes</span>
+          </div>
+        </>
+      ) : null}
+      {value.kind !== "clock" && value.kind !== "sun" && isEnd ? (
         <div className="inline-text">
-          <span>no sooner than</span>
-          <input type="time" className={TIME} value={value.earliest ?? ""} onChange={(e) => set({ earliest: e.target.value || null })} title="It cannot end before this time; empty: from the chapter's start" />
-          <span>· at the latest</span>
-          <input type="time" className={TIME} value={value.latest ?? ""} onChange={(e) => set({ latest: e.target.value || null })} title="Ends at this time regardless; empty: it waits for the condition" />
+          <span className="inline-text">
+            {value.kind === "quiet" ? "No sooner than" : "no sooner than"}
+            <input type="time" className={TIME} value={value.earliest ?? ""} onChange={(e) => set({ earliest: e.target.value || null })} title="It cannot end before this time; empty: from the chapter's start" />
+          </span>
+          <span className="inline-text">
+            {value.kind === "quiet" ? "At the latest" : "· at the latest"}
+            <input type="time" className={TIME} value={value.latest ?? ""} onChange={(e) => set({ latest: e.target.value || null })} title={value.kind === "quiet" ? "Ends at this time regardless; it cannot be left empty" : "Ends at this time regardless; empty: it waits for the condition"} />
+          </span>
         </div>
+      ) : null}
+      {value.kind === "quiet" ? (
+        <p className="help">
+          While the sensor sees someone the chapter stays. Once it has been quiet this long the lights fade to the default beneath, over that chapter's fade. Someone seen during the fade brings the look straight back.
+        </p>
       ) : null}
       {(value.kind === "motion" || value.kind === "asleep" || value.kind === "sensor") && !isEnd ? (
         <div className="inline-text">

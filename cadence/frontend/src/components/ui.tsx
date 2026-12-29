@@ -2,7 +2,8 @@ import { mdiArrowLeft, mdiCheck, mdiChevronDown, mdiClose, mdiInformationOutline
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api, SETTLE_MS } from "../api";
-import type { HAEntity } from "../types";
+import { byName } from "../chapterUse";
+import type { ChapterDef, HAEntity } from "../types";
 
 /* ----------------------------------------------------------------------------
    Sheet-style primitives. Class names mirror the sheet-style cards on the
@@ -535,6 +536,24 @@ export function NumberInput(props: { value: number | null | undefined; onChange:
       value={props.value ?? ""}
       onChange={(e) => props.onChange(e.target.value === "" ? null : Number(e.target.value))}
     />
+  );
+}
+
+/** The picker of a default: none, worded by `none`, then the storyline's chapters by name. One whose chapter is gone shows
+ * "(missing chapter)"; while the chapters are not known (null: they could not be loaded) the one picked shows "(unknown
+ * chapter)", and can still be taken off. */
+export function DefaultSelect(props: { value: string | null; none: string; chapters: ChapterDef[] | null; label?: string; onChange: (id: string | null) => void }) {
+  const unlisted = props.value !== null && !props.chapters?.some((d) => d.id === props.value);
+  return (
+    <select className="select sm w-full" aria-label={props.label} value={props.value ?? ""} onChange={(e) => props.onChange(e.target.value || null)}>
+      <option value="">{props.none}</option>
+      {unlisted ? <option value={props.value!}>{props.chapters ? "(missing chapter)" : "(unknown chapter)"}</option> : null}
+      {byName(props.chapters ?? []).map((d) => (
+        <option key={d.id} value={d.id}>
+          {d.name}
+        </option>
+      ))}
+    </select>
   );
 }
 

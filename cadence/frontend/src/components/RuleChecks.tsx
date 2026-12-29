@@ -1,12 +1,14 @@
 import { useEffect, useState } from "react";
 import { calendarName, fmtDate, href, rulesApi, todayISO } from "../api";
-import type { ComingEvent, ComingMatches, ComingPick, EventToTry, NamedCondition, PickSwitch, Settings, TemplateRule, TriedEvent } from "../types";
+import { withNoTemplate } from "../chapterUse";
+import type { ChapterDef, ComingEvent, ComingMatches, ComingPick, EventToTry, NamedCondition, PickSwitch, Settings, TemplateRule, TriedEvent } from "../types";
 import { readsSensor } from "./RuleEditor";
 import { Btn, Chip, Disclosure, Field, Loading, Switch, toast } from "./ui";
 
 /** Two closed folds under the rules, to check them against the calendar: try them on an event, and see what they matched on
- * the coming days. Both go by the rules as saved (`settings`, as the page last loaded or saved them) and only read. */
-export function RuleChecks({ settings }: { settings: Settings }) {
+ * the coming days. Both go by the rules as saved (`settings`, as the page last loaded or saved them) and only read. `beneath`
+ * is the storyline's default, when it has one: it runs on a day with no template. */
+export function RuleChecks({ settings, beneath }: { settings: Settings; beneath: ChapterDef | undefined }) {
   const none = (
     <p className="help">
       No calendar is set up yet. Add one under{" "}
@@ -19,7 +21,7 @@ export function RuleChecks({ settings }: { settings: Settings }) {
   return (
     <>
       <Disclosure title="Try an event" note="See what the rules, as they are saved, make of it. Nothing is saved or sent. Switches and choices made in the Planner are not counted.">
-        {settings.calendars.length ? <TryEvent settings={settings} /> : none}
+        {settings.calendars.length ? <TryEvent settings={settings} beneath={beneath} /> : none}
       </Disclosure>
       <Disclosure title="On the calendar, the coming 28 days" note="The events each rule matched, and the calendar picks.">
         {settings.calendars.length ? <Coming settings={settings} /> : none}
@@ -30,7 +32,7 @@ export function RuleChecks({ settings }: { settings: Settings }) {
 
 // ------------------------------------------------------------------------- try an event
 
-function TryEvent({ settings }: { settings: Settings }) {
+function TryEvent({ settings, beneath }: { settings: Settings; beneath: ChapterDef | undefined }) {
   const [event, setEvent] = useState<EventToTry>({ title: "", location: "", description: "", calendar: null, all_day: true, date: todayISO() });
   const [tried, setTried] = useState<{ event: EventToTry; settings: Settings; answer: TriedEvent } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -90,12 +92,12 @@ function TryEvent({ settings }: { settings: Settings }) {
           </Btn>
         </div>
       </form>
-      {answer ? <Answer answer={answer} rules={settings.rules} named={settings.named_conditions} /> : null}
+      {answer ? <Answer answer={answer} rules={settings.rules} named={settings.named_conditions} beneath={beneath} /> : null}
     </>
   );
 }
 
-function Answer({ answer, rules, named }: { answer: TriedEvent; rules: TemplateRule[]; named: NamedCondition[] }) {
+function Answer({ answer, rules, named, beneath }: { answer: TriedEvent; rules: TemplateRule[]; named: NamedCondition[]; beneath: ChapterDef | undefined }) {
   const { pick } = answer;
   const ruleOf = (id: string) => rules.find((r) => r.id === id);
   const alsoEvent = !!pick && answer.rules.some((r) => r.answer !== "does not hold" && r.counts);
@@ -104,8 +106,8 @@ function Answer({ answer, rules, named }: { answer: TriedEvent; rules: TemplateR
   const may = answer.rules.filter((r, i) => (first < 0 || i < first) && r.enabled && r.answer === "cannot tell" && ruleOf(r.id)?.conditions.some((c) => readsSensor(c, named)));
   const winner = first < 0 ? null : answer.rules[first].name;
   const takes = winner
-    ? `${winner} would take the day: ${answer.runs ?? "nothing runs"}`
-    : `No rule would take the day: ${answer.runs ? `${answer.runs}, the default` : "nothing runs, as there is no default template"}`;
+    ? `${winner} would take the day${answer.runs ? `: ${answer.runs}` : (beneath ? " with " : ": ") + withNoTemplate(beneath)}`
+    : `No rule would take the day${answer.runs ? `: ${answer.runs}, the default` : beneath ? `, which has ${withNoTemplate(beneath)}` : ": nothing runs, as there is no default template"}`;
   return (
     <div className="sub" role="status">
       {pick ? (

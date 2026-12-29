@@ -1,7 +1,7 @@
 import { mdiAccountGroupOutline, mdiCalendar, mdiCalendarMonthOutline, mdiChevronLeft, mdiChevronRight, mdiClose, mdiLoading, mdiPlus } from "@mdi/js";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { addDays, api, calendarName, conditionsApi, describeStart, fmtTime, hhmm, hhmmAt, minutesOfDay, navigate, planApi, todayISO, type useLive } from "../api";
-import { byName, fmtFade, freshId, useOf, withPlaces } from "../chapterUse";
+import { byName, capital, fmtFade, freshId, useOf, withNoTemplate, withPlaces } from "../chapterUse";
 import { ContextMenu, type MenuItem, type MenuState } from "../components/ContextMenu";
 import { DayColumn, firstOwnChapter, firstOwnStart, nightExtra, nightStopsAt } from "../components/DayColumn";
 import { AUTOMATIC, DayTemplateList, SwitchTodayDialog } from "../components/DayTemplate";
@@ -48,9 +48,10 @@ function pendingReasons(pending: RuleMatch[]): { reasons: string[]; sensor: bool
 
 /** One line on how a day's template was chosen, for headers and tooltips. */
 function templateLine(d: DayView): string {
+  const none = d.beneath ? "No template" : "Nothing"; // (what a rule gives a day that is to have none)
   if (d.detached) return "Own chapters";
-  if (d.template_kind === "none") return d.rule_name ? `Nothing · ${d.rule_name}` : "Nothing runs";
-  if (d.template_kind === "rule") return d.template_name ? `${d.template_name} · ${d.rule_name}` : `Nothing · ${d.rule_name}`;
+  if (d.template_kind === "none") return d.rule_name ? `${none} · ${d.rule_name}` : capital(withNoTemplate(d.beneath));
+  if (d.template_kind === "rule") return `${d.template_name ?? none} · ${d.rule_name}`;
   if (d.template_kind === "custom") return `${d.template_name ?? "?"} · chosen`;
   return d.template_name ?? "";
 }
@@ -464,7 +465,7 @@ export function Planner({ live }: { live: ReturnType<typeof useLive> }) {
                 onMoveStart={(c, minute) => setChapterStart(d, c, minute)}
                 onMoveEnd={d.detached ? (c, minute) => setChapterEnd(d, c, hhmm(minute)) : undefined}
                 endEarliest={endEarliest(d)}
-                emptyText={d.template_kind === "none" || (d.template_kind === "rule" && !d.template_id) ? "nothing runs" : undefined}
+                emptyText={!d.beneath && (d.template_kind === "none" || (d.template_kind === "rule" && !d.template_id)) ? "nothing runs" : undefined}
                 className={picked.has(date) ? "picked" : ""}
                 playhead={false}
                 hourH={HOUR_H}
@@ -572,7 +573,7 @@ const goesByPick = (c: DayCondition) => !!c.picks?.length;
 /** What today's fixed decision leaves out (`calendar_says`), as a sentence; null when there is nothing to say. */
 function calendarSays(d: DayView): string | null {
   const says = d.calendar_says;
-  return says ? `${says[0].toUpperCase()}${says.slice(1)}.` : null;
+  return says ? `${capital(says)}.` : null;
 }
 
 /** What the ⚠ in the week's head stands for, a line each; empty: no ⚠. */
@@ -981,7 +982,9 @@ function DayPane(props: { view: DayView; templates: Template[]; defaultId: strin
                       ? "Set by the rule that took this day."
                       : view.occupied_reason === "template"
                         ? "A template runs, so the day counts as occupied for variant conditions."
-                        : "Nothing runs, so the day counts as vacant."
+                        : view.beneath
+                          ? `${capital(withNoTemplate(view.beneath))}. The day still counts as vacant.`
+                          : "Nothing runs, so the day counts as vacant."
               }
               right={
                 view.occupied_reason === "forced" || view.occupied_reason === "forced_off" ? (
@@ -1094,6 +1097,8 @@ function DayPane(props: { view: DayView; templates: Template[]; defaultId: strin
                           row={JSON.stringify(view.plan?.chapters?.find((x) => x.id === c.id)?.start) === JSON.stringify(c.start) ? (res ?? null) : null}
                           places={own}
                           nextDay={props.nextDay}
+                          hasDefault={!!view.beneath}
+                          occupiedOnly={!!plan.presence?.enabled}
                           chapter={c}
                           chapters={props.chapters}
                           // Another chapter picked: a look forced for this one has a key the new chapter's looks do not.
@@ -1126,7 +1131,7 @@ function DayPane(props: { view: DayView; templates: Template[]; defaultId: strin
             ) : tmpl ? (
               <p className="help">Following the template. Press Customise to give this day its own chapters, or double-click the day on the grid to show its chapters, then drag or right-click one.</p>
             ) : !view.template_id ? (
-              <p className="help">Nothing runs this day. Pick a template above, or right-click the day on the grid to add a chapter.</p>
+              <p className="help">{view.beneath ? capital(withNoTemplate(view.beneath)) : "Nothing runs this day"}. Pick a template above, or right-click the day on the grid to add a chapter.</p>
             ) : null}
           </Disclosure>
         </div>

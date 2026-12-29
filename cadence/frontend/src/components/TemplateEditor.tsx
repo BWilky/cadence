@@ -10,7 +10,7 @@ import { defaultStart, movedStart } from "./StartEditor";
 import { TemplateSlate } from "./TemplateSlate";
 import type { TrackContext } from "./Track";
 import { useUnsavedGuard } from "./unsaved";
-import { Btn, Chip, COLORS, ColorPicker, Confirm, Dialog, DropMenu, Field, Icon, Loading, Section, Segmented, toast } from "./ui";
+import { Btn, Chip, COLORS, ColorPicker, Confirm, DefaultSelect, Dialog, DropMenu, Field, Icon, Loading, Section, Segmented, toast } from "./ui";
 import type { DropItem } from "./ui";
 
 const NARROW = "(max-width: 900px)"; // the panel sits below the slate, out of sight
@@ -156,6 +156,9 @@ export function TemplateEditor(props: { template: Template; templates: Template[
     setMenu({ x: ctx.x, y: ctx.y, items });
   };
 
+  // Whether anything runs beneath the template as drafted: its own pick, else the storyline's default. One whose chapter is
+  // gone is none (the server never puts the storyline's in place of a template's own).
+  const hasDefault = !!chapters?.some((d) => d.id === (t.default_chapter ?? props.settings.default_chapter));
   // How many templates use the picked chapter, this one as it is drafted counted in.
   const usedIn = (c: Chapter) => {
     if (!c.ref || !chapters?.some((d) => d.id === c.ref)) return null;
@@ -223,7 +226,7 @@ export function TemplateEditor(props: { template: Template; templates: Template[
                 </span>
               }
             >
-              {chapters ? <PlaceEditor key={place.id} row={rowOf(place)} chapter={place} chapters={chapters} places={t.chapters} onChange={(p) => setChapter(place.id, p)} aside={usedIn(place)} /> : <Loading />}
+              {chapters ? <PlaceEditor key={place.id} hasDefault={hasDefault} occupiedOnly={!!t.presence?.enabled} row={rowOf(place)} chapter={place} chapters={chapters} places={t.chapters} onChange={(p) => setChapter(place.id, p)} aside={usedIn(place)} /> : <Loading />}
               <div className="flex justify-end">
                 <Confirm text="Remove it from this template?" icon={mdiTrashCanOutline} sm onYes={() => removePlace(place.id)}>
                   Remove from template
@@ -254,28 +257,11 @@ export function TemplateEditor(props: { template: Template; templates: Template[
   );
 }
 
-/** The picker of a default: none, worded by `none`, then the storyline's chapters by name. One whose chapter is gone shows
- * "(missing chapter)". */
-export function DefaultSelect(props: { value: string | null; none: string; chapters: ChapterDef[]; label?: string; onChange: (id: string | null) => void }) {
-  const missing = props.value !== null && !props.chapters.some((d) => d.id === props.value);
-  return (
-    <select className="select sm w-full" aria-label={props.label} value={props.value ?? ""} onChange={(e) => props.onChange(e.target.value || null)}>
-      <option value="">{props.none}</option>
-      {missing ? <option value={props.value!}>(missing chapter)</option> : null}
-      {byName(props.chapters).map((d) => (
-        <option key={d.id} value={d.id}>
-          {d.name}
-        </option>
-      ))}
-    </select>
-  );
-}
-
 /**
  * The template's default: a shared chapter that runs whenever the template runs and no chapter does, drawn beneath the
  * day on the slate. A chapter may be both used on the day and the default. With none picked it is the storyline's
- * (`everyDay`, the default beneath every day), named when there is one. With a default picked, what the lamps a look
- * does not name do; set back to "leave" when the default is set to None, so a default picked later starts from it.
+ * (`everyDay`, the default beneath every day), named when there is one. With a default of either, what the lamps a look does
+ * not name do; set back to "leave" when the template is left with none, so a default picked later starts from it.
  * `chapters` is null until the list loads.
  */
 function BeneathEditor(props: { template: Template; chapters: ChapterDef[] | null; everyDay: string | null; onChange: (patch: Partial<Template>) => void }) {
@@ -289,13 +275,13 @@ function BeneathEditor(props: { template: Template; chapters: ChapterDef[] | nul
             value={picked}
             none={inherited ? `The storyline's (${inherited.name})` : "None"}
             chapters={props.chapters}
-            onChange={(id) => props.onChange(id ? { default_chapter: id } : { default_chapter: null, unnamed_lamps: "leave" })}
+            onChange={(id) => props.onChange(id || inherited ? { default_chapter: id } : { default_chapter: null, unnamed_lamps: "leave" })}
           />
         ) : (
           <Loading />
         )}
       </Field>
-      {picked !== null ? (
+      {picked !== null || inherited ? (
         <Field label="Lamps a look does not name">
           <Segmented
             sm

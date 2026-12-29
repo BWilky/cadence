@@ -56,6 +56,24 @@ function nightWarnings(c: Chapter, places: Chapter[], next?: NextDay | null): st
   return out;
 }
 
+/** What keeps an end "when the building is quiet" from doing what it says: `hasDefault`, whether anything runs beneath the
+ * template or the day, and `occupiedOnly`, whether it runs only when occupied (a save of the two together is refused). */
+function quietWarnings(c: Chapter, hasDefault: boolean, occupiedOnly: boolean): string[] {
+  if (c.end?.kind !== "quiet") return [];
+  return [
+    ...(hasDefault ? [] : ["With no default beneath, nothing changes when this chapter ends."]),
+    ...(occupiedOnly ? ["A template that runs only when occupied cannot use this end."] : []),
+  ];
+}
+
+function Warnings({ of }: { of: string[] }) {
+  return of.map((w) => (
+    <p key={w} className="help warn-text">
+      {w}
+    </p>
+  ));
+}
+
 /**
  * What a template's use of a chapter holds of its own: which chapter, how it starts and ends, its hold and whether it is on.
  * The chapter's looks, fade and music are the shared chapter's and are changed on its own page ("Edit chapter").
@@ -68,9 +86,10 @@ function nightWarnings(c: Chapter, places: Chapter[], next?: NextDay | null): st
  * `nextDay` is for a day's use (the Planner): the day after, which such a chapter is judged against; null while it is not
  * loaded. A template's use leaves it out: the template is the day after too, and `places` stand for it. `row` is the
  * server's drawing of this chapter from what is in the editor now (null or left out while there is none that is current):
- * a start by light whose "not before" time leaves no window is warned of under "Starts".
+ * a start by light whose "not before" time leaves no window is warned of under "Starts". `hasDefault` and `occupiedOnly` are
+ * the template's or the day's, for what is warned of under "Ends" (`quietWarnings`).
  */
-export function PlaceEditor({ chapter: c, chapters, onChange, aside, where = "template", places, nextDay, row }: { row?: ResolvedChapter | null; chapter: Chapter; chapters: ChapterDef[]; onChange: (p: Partial<Chapter>) => void; aside?: React.ReactNode; where?: "template" | "day"; places?: Chapter[]; nextDay?: NextDay | null }) {
+export function PlaceEditor({ chapter: c, chapters, onChange, aside, where = "template", places, nextDay, row, hasDefault, occupiedOnly }: { hasDefault: boolean; occupiedOnly: boolean; row?: ResolvedChapter | null; chapter: Chapter; chapters: ChapterDef[]; onChange: (p: Partial<Chapter>) => void; aside?: React.ReactNode; where?: "template" | "day"; places?: Chapter[]; nextDay?: NextDay | null }) {
   const choices = byName(chapters);
   const found = c.ref && choices.some((d) => d.id === c.ref) ? c.ref : null; // the shared chapter used, while it exists
   const pick = (id: string) => {
@@ -95,14 +114,11 @@ export function PlaceEditor({ chapter: c, chapters, onChange, aside, where = "te
       ) : null}
       <Field label="Starts">
         <StartEditor value={c.start} row={row} onDay={where === "day"} onChange={(s) => onChange({ start: s })} />
-        {nightWarnings(c, places ?? [c], nextDay).map((w) => (
-          <p key={w} className="help" style={{ color: "var(--warn)" }}>
-            {w}
-          </p>
-        ))}
+        <Warnings of={nightWarnings(c, places ?? [c], nextDay)} />
       </Field>
       <Field label="Ends" help={endHelp(c)}>
         <StartEditor end value={c.end ?? null} onChange={(e) => onChange({ end: e })} />
+        <Warnings of={quietWarnings(c, hasDefault, occupiedOnly)} />
       </Field>
       <Field label="Hold" tuck help="While the sensor is in this state the chapter stays active and the following chapters wait. The hard end is a time of day; one earlier than the chapter's start means the next morning.">
         <div className="flex flex-col gap-2">

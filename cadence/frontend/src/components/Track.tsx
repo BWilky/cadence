@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useRef, useState } from "react";
 import { fmtTime, hhmm, minutesOfDay, snapMinute, todayISO } from "../api";
+import { capital } from "../chapterUse";
 import type { Beneath, CalendarEvent, CarryOver, MusicAction, ResolvedChapter, TimeWindow } from "../types";
 import { chapterVars } from "./ui";
 
@@ -106,10 +107,18 @@ export function stretchAround(covered: [number, number][], at: number, from = 0,
   return { from: a, to: Math.max(a, b) };
 }
 
-/** A waiting end in words, for a title or a label: "ends when quiet, by 23:00". */
+/** A waiting end in words, for a label: "ends when quiet, by 23:00". */
 export function waitingEndText(c: ResolvedChapter, by: string | null): string {
-  const when = c.end_kind === "motion" ? "when quiet" : c.end_kind === "asleep" ? "when the building is asleep" : "when its sensor says";
+  const when = c.end_kind === "quiet" ? "when the building is quiet" : c.end_kind === "motion" ? "when quiet" : c.end_kind === "asleep" ? "when the building is asleep" : "when its sensor says";
   return `ends ${when}${by ? `, by ${by}` : ""}`;
+}
+
+/** The same as a line of a block's title, where there is room for both times of an end "when the building is quiet": "Ends when
+ * the building is quiet, between 21:00 and 04:00". */
+export function waitingEndTitle(c: ResolvedChapter): string {
+  const by = c.end_latest ? fmtTime(c.end_latest) : null;
+  if (c.end_kind === "quiet" && c.end_earliest && by) return `Ends when the building is quiet, between ${fmtTime(c.end_earliest)} and ${by}`;
+  return capital(waitingEndText(c, by));
 }
 
 interface MusicPoint {
@@ -424,8 +433,7 @@ export function Track(props: {
         const lightText = lf !== null ? ` or sooner (may start from ${hhmm(Math.floor(lf))} by light)` : c.by === "light" ? ` (started by light; the sun time was ${fmtTime(c.nominal)})` : "";
         const startText = held ? `waiting — held by ${c.held_by}` : c.start ? (lf !== null ? fmtTime(c.start) : hhmm(s)) + lightText : c.start_entity ? `waiting for ${c.start_entity} (hard start ${hhmm(s)})` : "waiting (" + hhmm(s) + ")";
         const holdText = c.hold ? `\nHolds while ${c.hold.label ?? c.hold.entity_id} is ${c.hold.while_state}${c.hold.latest ? ` (until ${c.hold.latest})` : ""}` : "";
-        const wait = c.end_pending ? waitingEndText(c, c.end_latest ? fmtTime(c.end_latest) : null) : "";
-        const endText = c.end ? `\nEnds ${fmtTime(c.end)}` : wait ? "\nE" + wait.slice(1) : "";
+        const endText = c.end ? `\nEnds ${fmtTime(c.end)}` : c.end_pending ? "\n" + waitingEndTitle(c) : "";
         return (
           <Fragment key={c.chapter_id + i}>
           {lf !== null ? <div className="lightspan" style={{ left: pct(lf) + "%", width: pct(s - lf) + "%", ...chapterVars(c.color) }} /> : null}

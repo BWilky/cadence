@@ -52,6 +52,15 @@ export function useOf(def: ChapterDef): Omit<Chapter, "id" | "enabled" | "start"
   return { ...shared, ref };
 }
 
+/** What runs on a day with no template, to end a sentence with: the storyline's default (`beneath`), when it has one that
+ * exists, else nothing. Every page says it in these words. */
+export function withNoTemplate(beneath: { name: string } | null | undefined): string {
+  return beneath ? `no template: ${beneath.name} runs beneath all day` : "nothing runs";
+}
+
+/** `text` with a capital, to begin a sentence. */
+export const capital = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
+
 /** One use of a shared chapter: a template that uses it, with each of its chapters that does (a chapter may be used more than
  * once), or the storyline, whose default beneath every day it is (`template` null, no places). */
 export interface ChapterUse {
@@ -96,11 +105,13 @@ export function whyChapterKept(uses: ChapterUse[]): string {
  * What a template or a day stores of a chapter that uses a shared one: only its place (which chapter, when it starts,
  * its hold, when it ends, whether it is on). The rest arrives filled in from the shared chapter and is changed on the Chapters page;
  * sent back, a stale copy of it would be refused. A chapter with no shared chapter is sent whole, as it is. `end` is
- * always sent, null included: the server keeps a stored end when the key is missing (a page from before ends).
+ * always sent, null included: the server keeps a stored end when the key is missing (a page from before ends). An end always
+ * has its `quiet_minutes`, null for every kind but "quiet".
  */
 export function placeOf(c: Chapter): Chapter {
-  if (!c.ref) return { ...c, end: c.end ?? null };
-  return { id: c.id, ref: c.ref, enabled: c.enabled, start: c.start, hold: c.hold ?? null, end: c.end ?? null } as Chapter;
+  const end = c.end ? { ...c.end, quiet_minutes: c.end.quiet_minutes ?? null } : null;
+  if (!c.ref) return { ...c, end };
+  return { id: c.id, ref: c.ref, enabled: c.enabled, start: c.start, hold: c.hold ?? null, end } as Chapter;
 }
 
 /** A template or a day plan as it is sent to be saved: each chapter that uses a shared one sent as its place only. */

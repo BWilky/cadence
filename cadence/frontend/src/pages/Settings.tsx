@@ -31,11 +31,10 @@ import { SensorRef, invalidateSensorGroups, levelName } from "../components/Sens
 import { SkyLevelsEditor, SkyNow, levelsInOrder } from "../components/SkyLevels";
 import { WindowsEditor } from "../components/StartEditor";
 import { Storylines, Whose } from "../components/Storylines";
-import { DefaultSelect } from "../components/TemplateEditor";
 import { TimeoutBands, timeoutsProblem } from "../components/TimeoutBands";
 import { AddCondition, ConditionRow, emptyCondition, invalidateNamedConditions } from "../components/RuleEditor";
 import { useUnsavedGuard } from "../components/unsaved";
-import { Btn, Chip, Confirm, Disclosure, EntityPicker, Field, Icon, IconBtn, Loading, NumberInput, Page, Row, Section, Segmented, Toggle, UnsavedDot, toast, useEntities } from "../components/ui";
+import { Btn, Chip, Confirm, DefaultSelect, Disclosure, EntityPicker, Field, Icon, IconBtn, Loading, NumberInput, Page, Row, Section, Segmented, Toggle, UnsavedDot, toast, useEntities } from "../components/ui";
 import { SETTINGS_TABS, changedTabs, foldChanged, settingsToSave, tabFromPath, type SettingsTab } from "../settingsSave";
 import type { AwayConfig, AwayResult, AwayStatus, ChapterDef, NamedCondition, RuleCondition, SensorGroup, Settings, Template } from "../types";
 
@@ -50,7 +49,7 @@ export function SettingsPage({ live, path }: { live: ReturnType<typeof useLive>;
   const [orig, setOrig] = useState<Settings | null>(null);
   const [discards, setDiscards] = useState(0); // counts Discard presses: what the conditions editor keeps aside goes with them
   const [templates, setTemplates] = useState<Template[]>([]);
-  const [chapters, setChapters] = useState<ChapterDef[]>([]);
+  const [chapters, setChapters] = useState<ChapterDef[] | null>(null); // for the default's picker; null: not known (the request failed)
   const [seeds, setSeeds] = useState<{ name: string; title: string; description: string }[]>([]);
   const [saving, setSaving] = useState(false);
   const ownDry = useStorylines()?.find((x) => x.id === STORYLINE)?.dry_run; // the first's is the site's switch
@@ -62,7 +61,11 @@ export function SettingsPage({ live, path }: { live: ReturnType<typeof useLive>;
     const [st, t, c, sd] = await Promise.all([
       api.get<Settings>("api/settings"),
       api.get<Template[]>("api/templates"),
-      api.get<ChapterDef[]>("api/chapters"),
+      // For one picker: its failure must not block the page, and the console says why the chapters are not there.
+      api.get<ChapterDef[]>("api/chapters").catch((e) => {
+        console.warn("Could not load the chapters:", e);
+        return null;
+      }),
       isFirstStoryline ? api.get<typeof seeds>("api/seeds") : [],
     ]);
     setS(st);

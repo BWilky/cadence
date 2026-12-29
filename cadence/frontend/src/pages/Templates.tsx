@@ -1,7 +1,7 @@
 import { mdiAlertCircleOutline, mdiArrowDown, mdiArrowUp, mdiBookOpenPageVariantOutline, mdiContentCopy, mdiFilterOutline, mdiInformationOutline, mdiPause, mdiPencilOutline, mdiPlay, mdiPlus, mdiStarOffOutline, mdiStarOutline, mdiTrashCanOutline } from "@mdi/js";
 import { useEffect, useRef, useState } from "react";
 import { api, decodeId, describeRunWhen, describeVia, href, navigate, newCopyId, newId, slug } from "../api";
-import { withPlaces } from "../chapterUse";
+import { withNoTemplate, withPlaces } from "../chapterUse";
 import { RuleChecks } from "../components/RuleChecks";
 import { RuleEditor, conditionsLine, emptyRule } from "../components/RuleEditor";
 import { Table } from "../components/Table";
@@ -9,7 +9,7 @@ import { TemplateEditor } from "../components/TemplateEditor";
 import { TemplateInspect } from "../components/TemplateInspect";
 import { COLORS, Chip, Field, Icon, IconBtn, Loading, Page, Section, toast } from "../components/ui";
 import type { DropItem } from "../components/ui";
-import type { CadenceScene, Settings, Template, TemplateRule, TemplateRun } from "../types";
+import type { CadenceScene, ChapterDef, Settings, Template, TemplateRule, TemplateRun } from "../types";
 
 const BACK = { href: href("templates"), label: "Templates" };
 
@@ -29,6 +29,7 @@ export function Templates({ path }: { path: string }) {
   const [scenes, setScenes] = useState<CadenceScene[]>([]);
   const [settings, setSettings] = useState<Settings | null>(null);
   const [runs, setRuns] = useState<Record<string, TemplateRun[]> | null>(null); // null: the request failed, so "Last ran" is unknown, not "Not yet"
+  const [chapters, setChapters] = useState<ChapterDef[]>([]); // only to name the storyline's default; empty when the request failed
   const [inspecting, setInspecting] = useState<string | null>(null); // a template id
   const [loadError, setLoadError] = useState<string | null>(null); // why the page could not load, while nothing has
 
@@ -37,7 +38,7 @@ export function Templates({ path }: { path: string }) {
 
   const reload = async () => {
     try {
-      const [t, s, st, r] = await Promise.all([
+      const [t, s, st, r, c] = await Promise.all([
         api.get<Template[]>("api/templates"),
         api.get<CadenceScene[]>("api/scenes"),
         api.get<Settings>("api/settings"),
@@ -46,9 +47,14 @@ export function Templates({ path }: { path: string }) {
           console.warn("Could not load when the templates ran:", e);
           return null;
         }),
+        api.get<ChapterDef[]>("api/chapters").catch((e) => {
+          console.warn("Could not load the chapters:", e);
+          return [];
+        }),
       ]);
       setList(t);
       setRuns(r);
+      setChapters(c);
       setScenes(s);
       setSettings(st);
       setLoadError(null);
@@ -110,7 +116,7 @@ export function Templates({ path }: { path: string }) {
   const clearDefault = async () => {
     await api.put("api/settings", { ...(await api.get<Settings>("api/settings")), default_template_id: null });
     await reload();
-    toast("No default template: days no rule takes run nothing");
+    toast(beneath ? `Days no rule takes now have ${withNoTemplate(beneath)}` : "No default template: days no rule takes run nothing");
   };
   const saveCutoff = async (value: string) => {
     const r = await api.put<Settings>("api/settings", { ...(await api.get<Settings>("api/settings")), rule_scan_until: value });
@@ -122,6 +128,7 @@ export function Templates({ path }: { path: string }) {
     await reload();
   };
   const rules = settings?.rules ?? [];
+  const beneath = chapters.find((c) => c.id === settings?.default_chapter); // the storyline's default: what a day with no template runs
   const fail = (e: Error) => toast(e.message, true);
   // In place of the spinner when the first load failed.
   const loading = loadError ? (
@@ -154,6 +161,7 @@ export function Templates({ path }: { path: string }) {
               key={rule.id}
               rule={rule}
               templates={list}
+              beneath={beneath}
               calendars={settings.calendars}
               index={index}
               total={settings.rules.length}
@@ -234,7 +242,7 @@ export function Templates({ path }: { path: string }) {
       isDefault
         ? { label: "Stop using as default", icon: mdiStarOffOutline, confirm: "Press again to stop", onClick: () => clearDefault().catch(fail) }
         : { label: "Make default", icon: mdiStarOutline, onClick: () => makeDefault(t).catch(fail) },
-      ...(isDefault ? [{ note: "Days no rule takes will then run nothing." }] : []),
+      ...(isDefault ? [{ note: beneath ? `Days no rule takes will then have ${withNoTemplate(beneath)}.` : "Days no rule takes will then run nothing." }] : []),
       { divider: true },
       { label: "Delete", icon: mdiTrashCanOutline, danger: true, confirm: "Press again to delete", disabled: kept, onClick: () => remove(t).catch(fail) },
       ...(kept ? [{ note: whyKept(t) }] : []),
@@ -314,7 +322,7 @@ export function Templates({ path }: { path: string }) {
         {settings.default_template_id ? null : (
           <p className="help no-default">
             <Icon path={mdiAlertCircleOutline} size="sm" />
-            <span>No default template: days no rule takes run nothing. Choose Make default in a template's menu.</span>
+            <span>{beneath ? `Days no rule takes have ${withNoTemplate(beneath)}` : "No default template: days no rule takes run nothing"}. Choose Make default in a template's menu.</span>
           </p>
         )}
       </Section>
@@ -324,7 +332,7 @@ export function Templates({ path }: { path: string }) {
         title="Rules"
         count={rules.length}
         tuck={rules.length > 0}
-        intro={`Rules apply a template to days automatically: from the calendar, the date, or a sensor on the day itself. Checked top to bottom, first match wins. Days nothing takes run the default template${settings.default_template_id ? "" : " — none is set, so they run nothing"}. A template chosen by hand in the planner wins over any rule.`}
+        intro={`Rules apply a template to days automatically: from the calendar, the date, or a sensor on the day itself. Checked top to bottom, first match wins. Days nothing takes run the default template${settings.default_template_id ? "" : ` — none is set, so they ${beneath ? `have ${withNoTemplate(beneath)}` : "run nothing"}`}. A template chosen by hand in the planner wins over any rule.`}
         actions={<IconBtn icon={mdiPlus} size="sm" soft label="New rule" onClick={() => createRule().catch(fail)} />}
       >
         <Table
@@ -353,7 +361,7 @@ export function Templates({ path }: { path: string }) {
               key: "template",
               head: "Template",
               cell: (r) => {
-                if (!r.template_id) return "nothing";
+                if (!r.template_id) return beneath ? "no template" : "nothing";
                 const t = list.find((x) => x.id === r.template_id);
                 return (
                   <span className="cell">
@@ -370,7 +378,7 @@ export function Templates({ path }: { path: string }) {
           <CutoffInput stored={settings.rule_scan_until} onSave={saveCutoff} onFail={fail} />
         </Field>
       </Section>
-      <RuleChecks settings={settings} />
+      <RuleChecks settings={settings} beneath={beneath} />
 
       {inspected ? (
         <TemplateInspect

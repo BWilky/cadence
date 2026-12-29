@@ -1,7 +1,8 @@
 import { mdiArrowDown, mdiArrowUp, mdiCalendarRange, mdiClose, mdiEyeOutline, mdiFilterOutline, mdiPlus, mdiTrashCanOutline, mdiTuneVariant } from "@mdi/js";
 import { Fragment, useEffect, useState, type ReactNode } from "react";
 import { addDays, api, todayISO } from "../api";
-import type { NamedCondition, RuleCondition, RuleConditionKind, Settings, Template, TemplateRule } from "../types";
+import { capital, withNoTemplate } from "../chapterUse";
+import type { ChapterDef, NamedCondition, RuleCondition, RuleConditionKind, Settings, Template, TemplateRule } from "../types";
 import { SensorRef } from "./SensorRef";
 import { useUnsavedGuard } from "./unsaved";
 import { Btn, Chip, Confirm, EntityPicker, Field, IconBtn, NumberInput, Section, Segmented, Toggle, toast } from "./ui";
@@ -103,6 +104,7 @@ export function conditionsLine(conds: RuleCondition[], named: NamedCondition[] |
 export function RuleEditor(props: {
   rule: TemplateRule;
   templates: Template[];
+  beneath: ChapterDef | undefined; // the storyline's default, when it has one: it runs on a day with no template
   calendars: string[];
   index: number;
   total: number;
@@ -164,9 +166,9 @@ export function RuleEditor(props: {
           </div>
         </div>
         <div className="form-grid">
-          <Field label="Days this rule takes run" help="Choose 'Nothing' to keep Cadence quiet on matching days (closed days, for example).">
+          <Field label="Days this rule takes run" help={props.beneath ? "Choose 'No template' to run only the storyline's default on matching days (closed days, for example)." : "Choose 'Nothing' to keep Cadence quiet on matching days (closed days, for example)."}>
             <select className="select sm w-full" value={r.template_id ?? ""} onChange={(e) => setR({ ...r, template_id: e.target.value || null })}>
-              <option value="">Nothing — Cadence leaves the building alone</option>
+              <option value="">{props.beneath ? capital(withNoTemplate(props.beneath)) : "Nothing — Cadence leaves the building alone"}</option>
               {props.templates.map((t) => (
                 <option key={t.id} value={t.id}>
                   {t.name}

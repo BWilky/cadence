@@ -171,7 +171,7 @@ export interface ChapterStart {
   after_midnight?: boolean; // the start falls on the calendar day after the chapter's own day (an end carries it too, as false: there it means nothing and is ignored)
   light_lux?: number | null; // a start by the sun may come up to three hours sooner when the outside light sensor reads this low (or high) a level; on an end it means nothing
   light_not_before?: string | null; // HH:MM: no sooner than this clock time; means nothing without light_lux
-  quiet_minutes?: number | null; // a "quiet" end: how long `entity_id` has seen nobody before the chapter ends; the key is there only when set
+  quiet_minutes?: number | null; // a "quiet" end: how long `entity_id` has seen nobody before the chapter ends; stored only when set, always sent by a save of an end
 }
 
 export interface ChapterHold {
@@ -624,6 +624,9 @@ export interface CarryOver {
   color?: string | null;
   until: string | null;
   since?: string | null; // ISO: when the carried chapter began, present only when that was after 00:00
+  // The template the day before ran, on the status only, while the running chapter is yesterday's (none: its own chapters).
+  template?: string | null;
+  template_id?: string | null;
 }
 
 export interface SpotifyItem {
@@ -764,6 +767,7 @@ export interface EngineStatus {
   chapter_hold?: { chapter: string; chapter_id: string; entity_id: string; label?: string | null; while_state: string; until: string | null } | null;
   last_apply: { date: string; chapter_id: string; variant_key: string | null; at: string; scenes: string[] } | null;
   beneath?: Beneath | null; // today's default, as in DayView
+  closing?: { since: string; until: string } | null; // ISO: there only while the running chapter fades out, as the building is quiet
   presence?: PresenceStatus | null;
   away?: AwayStatus | null;
 }

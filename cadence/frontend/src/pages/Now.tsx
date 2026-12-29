@@ -26,10 +26,11 @@ import {
 } from "@mdi/js";
 import { useState } from "react";
 import { api, awayApi, fmtTime, hhmmAt, href, isFirstStoryline, minutesOfDay, type useLive } from "../api";
+import { capital, withNoTemplate } from "../chapterUse";
 import { AWAY_ICON, awayText } from "../components/Away";
 import { presenceText } from "../components/Presence";
 import { Track, lightFrom, orSooner } from "../components/Track";
-import { useSkyLevels } from "../components/SensorRef";
+import { sensorLabel, useSensorGroups, useSkyLevels } from "../components/SensorRef";
 import { Act, Btn, Chip, Confirm, Icon, IconBtn, Loading, Page, Row, Section, toast } from "../components/ui";
 import type { AwayResult, ResolvedChapter } from "../types";
 
@@ -40,6 +41,7 @@ type Live = ReturnType<typeof useLive>;
 export function Now({ live }: { live: Live }) {
   const st = live.status;
   const levels = useSkyLevels();
+  const groups = useSensorGroups();
   // Night for the first level, sunny for the last, cloudy for any between. No level yet, or the level list not known (a level above 0 could be either): partly cloudy.
   const skyLevel = st?.sky.level ?? null;
   const skyLast = skyLevel != null && !!levels?.length && skyLevel === levels.length - 1;
@@ -74,6 +76,8 @@ export function Now({ live }: { live: Live }) {
   };
   // The running chapter's row, when it started by light: its start reads "· by light".
   const byLight = !!st.chapter && st.timeline.some((x) => x.chapter_id === st.chapter?.id && x.start === st.chapter?.start && x.by === "light");
+  // By when the evening carried from yesterday's template is over, while its end still waits.
+  const lateUntil = st.carry_over?.template && st.chapter?.end_pending ? st.carry_over.until : null;
   // The latest change by hand, from today, that did not start a hold. While a hold is in force only the hold card shows:
   // an earlier change's line (put back, say) would read as what is happening now.
   const hc = st.hand_change;
@@ -111,7 +115,9 @@ export function Now({ live }: { live: Live }) {
 
   const variantOf = (c: ResolvedChapter) => (st.chapter && c.chapter_id === st.chapter.id ? st.variant?.label : c.forced_variant ? c.forced_variant + " (forced)" : null);
 
-  const templateLabel = st.template_name ?? (st.template_kind === "own" ? "Own chapters" : "Nothing runs");
+  // With no template the storyline's default, if it has one, runs all day: the chip says "No template", the Today card the rest.
+  const noTemplate = !st.template_name && st.template_kind !== "own";
+  const templateLabel = st.template_name ?? (!noTemplate ? "Own chapters" : st.beneath ? "No template" : "Nothing runs");
   const templateHint = st.template_kind === "rule" && st.template_reason ? st.template_reason.split(" · ")[0] : st.template_kind === "custom" ? "chosen" : null;
 
   return (
@@ -144,7 +150,16 @@ export function Now({ live }: { live: Live }) {
                   </Chip>
                 </>
               ) : null}
+              {st.carry_over?.template ? (
+                <>
+                  {" "}
+                  <Chip sm title="It runs on past midnight until it ends, or until today's first chapter starts">
+                    From yesterday's {st.carry_over.template}
+                  </Chip>
+                </>
+              ) : null}
             </div>
+            {st.closing ? <p className="help">Quiet: fading out until {fmtTime(st.closing.until)}. Someone seen brings it back.</p> : null}
             {st.scenes.length ? (
               <div className="chips">
                 {st.scenes.map((s) => (
@@ -156,7 +171,7 @@ export function Now({ live }: { live: Live }) {
             ) : null}
             {st.chapter?.note ? <p className="help">{st.chapter.note}</p> : null}
             <div className="rows">
-              <Row compact icon={mdiClockOutline} title="Started" right={<span className="row-val">{fmtTime(st.chapter?.start)}{byLight ? " · by light" : ""}</span>} />
+              <Row compact icon={mdiClockOutline} title="Started" right={<span className="row-val">{fmtTime(st.chapter?.start)}{byLight ? " · by light" : ""}{lateUntil ? ` · until ${fmtTime(lateUntil)} at the latest` : ""}</span>} />
               <Row
                 compact
                 icon={mdiSkipNext}
@@ -226,6 +241,7 @@ export function Now({ live }: { live: Live }) {
 
           <Section icon={mdiCalendarToday} title="Today" count={st.date} actions={<span className="count">Click a chapter to jump to it</span>}>
             <Track chapters={st.timeline} date={st.date} now={st.now} sunrise={st.sun.sunrise} sunset={st.sun.sunset} currentId={st.chapter?.id} variantOf={variantOf} onChapter={setPick} carryOver={st.carry_over} beneath={st.beneath} />
+            {noTemplate && st.beneath ? <p className="help">{capital(withNoTemplate(st.beneath))}.</p> : null}
             {st.after_midnight?.length ? (
               // Today's own chapters that start after midnight are not on the track before midnight has come: one quiet line says so.
               <p className="help">After midnight: {st.after_midnight.map((c) => `${c.name} · ${hhmmAt(1440 + minutesOfDay(c.start ?? c.nominal))}`).join(", ")}</p>
@@ -371,7 +387,7 @@ export function Now({ live }: { live: Live }) {
                 icon={mdiMotionSensor}
                 tone={st.motion.active ? "on" : undefined}
                 title={st.motion.active == null ? "No motion sensor" : st.motion.active ? "Movement" : "Quiet"}
-                sub={st.motion.entity ? <span className="mono">{st.motion.entity}</span> : "Motion"}
+                sub={!st.motion.entity ? "Motion" : st.motion.entity.startsWith("group:") ? sensorLabel(st.motion.entity, groups) : <span className="mono">{st.motion.entity}</span>}
               />
               <Row icon={mdiSleep} title={st.asleep == null ? "No sleep sensor" : st.asleep ? "Asleep" : "Awake"} sub="Building asleep" />
               <Row
