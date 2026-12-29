@@ -4984,7 +4984,7 @@ class Engine:
                 "scenes": [],
                 "music": self._music_on(),
                 "deferred": True,
-                **({"closing": self.applied["closing"]} if fading else {}),
+                **({"closing": applied["closing"]} if fading else {}),
             }
             self._persist_runtime()
             swap["outcome"] = "not_started" if carried else "next_chapter"

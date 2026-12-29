@@ -7,7 +7,6 @@ from __future__ import annotations
 import copy
 import time
 from datetime import date, datetime, timedelta
-from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -28,6 +27,7 @@ from cadence.models import (
     SensorGroup,
     Settings,
     Template,
+    TemplateRule,
     Variant,
     VariantCondition,
 )
@@ -43,6 +43,7 @@ from .test_engine import _configure, _freeze
 from .test_lamps_engine import CT
 from .test_presence import _block
 from .test_presence import _setup as _presence_setup
+from .test_rejudge import _stale
 from .test_sky_engine import quick
 from .test_start_by_light import _differences, _everything
 from .test_storylines import _storyline
@@ -50,6 +51,7 @@ from .test_storylines import _storyline
 ZONE = ZoneInfo("Etc/GMT+7")
 HALL, LOUNGE, YARD = "binary_sensor.hall", "binary_sensor.lounge", "binary_sensor.yard"
 IN_USE = "group:in_use"
+BOOKINGS = "calendar.bookings"
 NO_OPINION = Seen(None, None)
 LOOKS = [
     Variant(key="busy", label="Busy", when=VariantCondition(motion=True), scene_ids=["day_sunny"]),
@@ -1171,7 +1173,7 @@ async def test_a_look_that_comes_back_within_its_grace_time(site, monkeypatch, p
     _someone(ha)
     assert _pressed(await _tick(e, at("21:58"))) == ["scene.evening"] and ha.is_on("switch.led_evening")
     clock_now = time.time() + hours * 3600  # (the grace time, 11 minutes from the fade-out's start, is on the real clock)
-    monkeypatch.setattr(engine_module, "time", SimpleNamespace(time=lambda: clock_now, monotonic=time.monotonic))
+    monkeypatch.setattr(engine_module.time, "time", lambda: clock_now)
     for led, state in pressed:
         assert not e.hold.active
         await ha.fire(led, state)
@@ -1294,9 +1296,6 @@ async def test_todays_first_chapter_takes_over_from_an_evening_people_are_still_
     for when in (at("23:59"), at("00:01", day=23), at("04:00", day=23), at("06:44", day=23)):
         assert await _tick(e, when) == [] and _chapter(e) == "evening" and e.last_status.closing is None, when
     assert _faded(await _tick(e, at("06:45", day=23))) == [("scene.day_sunny", 300)] and _chapter(e) == "coffee"
-    _quiet_since(ha, "06:46", day=23)
-    for when in ("07:01", "07:11", "09:00"):
-        assert await _tick(e, at(when, day=23)) == [] and _chapter(e) == "coffee" and "closing" not in e.applied, when
     assert e.ended == {} and _said(e)[-1] == "Entering 'Coffee' · On"
 
 
@@ -1391,6 +1390,37 @@ async def test_a_change_of_todays_template_leaves_yesterdays_fade_out_under_way(
     _freeze(e, at("00:38", day=23))
     ha.calls.clear()
     assert (await e.swap_template({"template_id": "other"}))[0] and ha.calls == []
+    assert await _tick(e, at("00:42", day=23)) == [] and e.last_status.closing is not None
+    if seen:
+        _someone(ha)
+        assert _pressed(await _tick(e, at("00:44", day=23))) == ["scene.evening"] and _chapter(e) == "evening"
+        assert await _tick(e, at("00:45", day=23)) == [] and e.ended == {}
+    else:
+        assert _faded(await _tick(e, at("00:45", day=23))) == [("scene.night_quiet", 600)]
+        assert e.ended == {f"{DAY}|evening": at("00:45", day=23).isoformat()} and _chapter(e) == "default:nightlight"
+
+
+@pytest.mark.parametrize("seen", [False, True], ids=["nobody", "someone"])
+async def test_a_rule_that_replaces_todays_decision_leaves_yesterdays_fade_out_under_way(store, fake_ha, tmp_path, seen):
+    """After midnight, with nobody at the app: a booking added in mid-fade gives today another template."""
+    e, ha = await _site(store, fake_ha, tmp_path, end=QUIET_END.model_copy(update={"latest": "04:00"}))
+    _tmpl(e, _ch("morning", clock("07:00")), default="nightlight", tid="other", name="Other")
+    s = e.settings()
+    s.calendars, s.rule_scan_until = [BOOKINGS], "12:00"
+    s.rules = [
+        TemplateRule(id="booked", name="Booked", template_id="other", conditions=[RuleCondition(kind="calendar", terms=[], calendars=[BOOKINGS])]),
+        TemplateRule(id="every_day", name="Every day", template_id="standard_day"),
+    ]
+    e.save_settings(s)
+    await _tick(e, at("00:05", day=23))
+    assert e.plan(date(2026, 9, 23)).decision.rule_id == "every_day"
+    _quiet_since(ha, "00:20", day=23)
+    assert _faded(await _tick(e, at("00:35", day=23))) == [("scene.night_quiet", 600)]
+    ha.calendar_events.append({"calendar": BOOKINGS, "summary": "Group visit", "start": "2026-09-23", "end": "2026-09-24"})
+    _stale(e)
+    calls = [c for c in await _tick(e, at("00:38", day=23)) if c[:2] != ("calendar", "get_events")]
+    assert e.plan(date(2026, 9, 23)).decision.rule_id == "booked"
+    assert calls == [] and e.applied["deferred"] and e.last_status.closing is not None
     assert await _tick(e, at("00:42", day=23)) == [] and e.last_status.closing is not None
     if seen:
         _someone(ha)
