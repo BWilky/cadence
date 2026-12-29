@@ -172,6 +172,8 @@ async def _whole_day(tmp_path: Path, name: str, *, late: bool, occupied: bool) -
             last[key] = value
         posted = []
         for eid, state, attrs in _json(getattr(ha, "posted", [])[nposted:]):
+            if eid == "sensor.cadence_sky":
+                continue  # an entity of its own that 0.22.0 did not have
             if eid == STATUS_ENTITY and isinstance(attrs, dict) and "version" in attrs:
                 attrs["version"] = VERSION
             was = last_post.get(eid)

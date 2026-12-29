@@ -50,8 +50,8 @@ from .test_engine import _configure
 
 START = datetime(2026, 9, 22, tzinfo=ZoneInfo("Etc/GMT+7"))  # a fixed clock: no time here depends on the machine's time-zone data
 STEP = timedelta(minutes=30)
-FIRST = {"sensor.cadence_status", "sensor.cadence_chapter", "sensor.cadence_days"}
-SECOND = {"sensor.cadence_exterior_status", "sensor.cadence_exterior_chapter", "sensor.cadence_exterior_days"}
+FIRST = {"sensor.cadence_status", "sensor.cadence_chapter", "sensor.cadence_days", "sensor.cadence_sky"}
+SECOND = {e.replace("cadence_", "cadence_exterior_") for e in FIRST}
 KEYPADS = ("switch.led_day_sunny", "switch.led_day_cloudy", "switch.led_evening")
 
 

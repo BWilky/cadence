@@ -18,6 +18,7 @@ from datetime import timedelta
 
 import pytest
 
+from cadence.engine.publish import SKY_ENTITY
 from cadence.models import TemplateRule
 from cadence.seed import load_seed
 
@@ -86,7 +87,8 @@ async def _trace(eng, fake_ha) -> tuple[dict, list]:
     await _tick(eng, DAY, 23, 59)
     await _tick(eng, DAY + timedelta(days=1), 0, 5)
     look(DAY, DAY + timedelta(days=3))
-    posts = [[eid, state, {k: v for k, v in attrs.items() if k != "version"}] for eid, state, attrs in fake_ha.posted]
+    told = [p for p in fake_ha.posted if p[0] != SKY_ENTITY]  # (an entity 8ad565f did not have)
+    posts = [[eid, state, {k: v for k, v in attrs.items() if k != "version"}] for eid, state, attrs in told]
     lines = [[e["level"], e["kind"], e["message"]] for e in reversed(eng.store.recent_log(1000))]
     calls = sum(1 for x in fake_ha.calls if x[:2] == ("calendar", "get_events"))
     return {"posts": posts, "calls": calls, "lines": lines, "views": views, "previews": previews}, added

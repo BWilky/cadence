@@ -84,7 +84,7 @@ from .journal import REPEAT_SECONDS, Journal
 from .lamp_runner import LampRunner, _night_of
 from .lamps import LampCaps, LampTarget, caps_for, diff, grab, read_level, resolve
 from .presence import timeout_minutes
-from .publish import COMMAND_EVENT, Publisher, build_days, build_entities
+from .publish import COMMAND_EVENT, Publisher, build_days, build_entities, build_sky
 from .quiet import quiet_for, quiet_step
 from .rules import (
     Events,
@@ -504,6 +504,8 @@ class Engine:
         self._night_went: tuple[date, datetime] | None = None
         self.sky_reading: SkyReading | None = None
         self._sky_down = False  # the light sensor was offline at the last reading, as Activity last said
+        # sensor.cadence_sky: the answer it last gave, and the readings and the time when it became that (`_sky_entity`)
+        self._sky_said: tuple[tuple[str, str | None, str], dict] | None = None
         self._wake = wake if wake is not None else asyncio.Event()  # shared, when given, by the engines of one site
         self._task: asyncio.Task | None = None
         self._stop = False
@@ -5631,6 +5633,7 @@ class Engine:
                 self._outlook_failed = str(exc)
                 log.warning("could not work out the template outlook", exc_info=True)
         try:
+            name = self.storyline_name()
             entities = build_entities(
                 self.last_status,
                 version=__version__,
@@ -5656,14 +5659,37 @@ class Engine:
                 day_detached=bool(plan and plan.chapters is not None),
                 last_command=self.last_command,
                 storyline=self.storyline,
-                storyline_name=self.storyline_name(),
+                storyline_name=name,
             )
         except Exception:  # noqa: BLE001 — publishing must never break a tick
             log.exception("could not build Home Assistant entities")
             return
         if self._days_entities:
             entities.update(self._days_entities)
+        entities.update(self._sky_entity(s, name))
         self.publisher.update(entities)
+
+    def _sky_entity(self, s: Settings, name: str) -> dict[str, tuple[str, dict]]:
+        """sensor.cadence_sky: dark or light, as a look's condition reads it (`_sky_ctx`), whatever level a quiet rule holds a look
+        at. The readings it shows are taken when the answer changes (dark or light, the level, or whether it is the light sensor
+        that is followed, also while a short dropout is waited out, or the sun), so a reading that only moves posts nothing. In
+        memory only: after a restart they are the first tick's."""
+        r, light = self.sky_reading, self._sky_ctx(self.sky.state)["light"]
+        state = "unknown" if light is None else "light" if light else "dark"
+        source = "sun" if self.sky.sun_leads or not s.sky.lux_entity else "sensor"
+        answer = (state, self.sky.state, source)
+        if self._sky_said is None or self._sky_said[0] != answer:
+            readings = {"lux": r.lux if r else None, "elevation": r.elevation if r else None}
+            self._sky_said = answer, {**readings, "since": self.now().isoformat(timespec="seconds")}
+        return build_sky(
+            state,
+            level=r.name if r else None,
+            level_key=self.sky.state,
+            source=source,
+            **self._sky_said[1],
+            storyline=self.storyline,
+            storyline_name=name,
+        )
 
     # ------------------------------------------------------------------ commands from Home Assistant
     def _on_command(self, event: dict) -> None:

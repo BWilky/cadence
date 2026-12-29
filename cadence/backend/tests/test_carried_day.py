@@ -397,6 +397,8 @@ async def _two_days(e: Engine) -> list[dict]:
             last[key] = value
         step["posted"] = []
         for eid, state, attrs in _json(getattr(e.ha, "posted", [])[nposted:]):
+            if eid == "sensor.cadence_sky":
+                continue  # an entity of its own that 0.29.0 did not have
             if eid == STATUS_ENTITY and "version" in attrs:
                 attrs["version"] = VERSION
             was = last_post.get(eid)

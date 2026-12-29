@@ -37,8 +37,8 @@ from .test_engine import _configure, _freeze
 
 ZONE = "Etc/GMT+7"  # a fixed clock: no time here depends on the machine's time-zone data
 NINE = datetime(2026, 9, 22, 9, 0, tzinfo=ZoneInfo(ZONE))
-FIRST = ("sensor.cadence_status", "sensor.cadence_chapter", "sensor.cadence_days")
-EXTERIOR = ("sensor.cadence_exterior_status", "sensor.cadence_exterior_chapter", "sensor.cadence_exterior_days")
+FIRST = ("sensor.cadence_status", "sensor.cadence_chapter", "sensor.cadence_days", "sensor.cadence_sky")
+EXTERIOR = tuple(e.replace("cadence_", "cadence_exterior_") for e in FIRST)
 X_NIGHT = ("scene", "turn_on", {"entity_id": "scene.x_night"}, None)
 
 
@@ -436,7 +436,7 @@ async def test_a_storyline_is_renamed_coloured_and_goes_live(store, fake_ha, tmp
     assert all("storyline" not in r for r in _said(store))  # in the first storyline's log
     await _pass(site)
     names = {eid: attrs["friendly_name"] for eid, _, attrs in fake_ha.posted}
-    assert [names[e] for e in EXTERIOR] == ["Cadence (Outside)", "Cadence chapter (Outside)", "Cadence days (Outside)"]
+    assert [names[e] for e in EXTERIOR] == [f"Cadence{what} (Outside)" for what in ("", " chapter", " days", " sky")]
     await site.change("exterior", dry_run=True)
     assert _said(store)[-1]["message"] == 'Storyline "Outside": dry run on'
     ext.save_settings(ext.settings())  # a Settings save keeps what is not a setting
@@ -736,7 +736,7 @@ async def test_a_removal_takes_every_document_of_that_storyline_and_none_of_anot
     assert _said(store)[-1]["message"] == f'Storyline "Exterior" removed, with {parts}'
     assert "storyline" not in _said(store)[-1] and len(store.recent_log(500)) == lines + 1  # its own lines are kept
     assert ticked is not None
-    # Its three entities are taken out of Home Assistant, not left there as unavailable.
+    # Its four entities are taken out of Home Assistant, not left there as unavailable.
     assert [c[:2] for c in fake_ha.rest_calls if c[1].startswith("/states/")] == [("DELETE", f"/states/{e}") for e in EXTERIOR]
     assert not [p for p in fake_ha.posted[posted:] if p[0] in EXTERIOR]
     assert set(fake_ha.made) & set(EXTERIOR) == set() and set(FIRST) <= set(fake_ha.made)
@@ -1007,7 +1007,7 @@ async def test_a_state_change_during_the_removal_raises_nothing(store, fake_ha, 
     n = len(fake_ha.calls)
     await site.remove("exterior")
     fake_ha.rest = plain
-    assert len([p for p in heard if p.startswith("/states/")]) == 3
+    assert len([p for p in heard if p.startswith("/states/")]) == len(EXTERIOR)
     await asyncio.sleep(0.1)
     assert fake_ha.calls[n:] == [] and _held(store, "exterior") == set()
     after = _listening(fake_ha)
@@ -1029,7 +1029,7 @@ async def test_home_assistant_refusing_the_removal_of_an_entity_is_passed_over(s
     fake_ha.rest = rest
     rows = len(store.recent_log(500))
     await site.remove("exterior")
-    assert len(tried) == 3 and "exterior" not in site.engines
+    assert len(tried) == len(EXTERIOR) and "exterior" not in site.engines
     assert len(store.recent_log(500)) == rows + 1 and not [r for r in caplog.records if r.levelname in ("WARNING", "ERROR")]
 
 
@@ -1239,7 +1239,7 @@ async def test_stopping_the_site_is_as_before(store, fake_ha, tmp_path):
     await asyncio.wait_for(site.stop(), 2)
     fake_ha.rest = plain
     gone = {eid for eid, state, _ in fake_ha.posted[posted:] if state == "unavailable"}
-    assert gone == set(FIRST) | {"sensor.cadence_cabins_status", "sensor.cadence_cabins_chapter", "sensor.cadence_cabins_days"}
+    assert gone == set(FIRST) | {e.replace("cadence_", "cadence_cabins_") for e in FIRST}
     assert fake_ha.rest_calls == [] and not site.main._mirror_tasks
     assert store.get("storyline", "cabins") and store.get("runtime:cabins", "state") and _held(store, "exterior") == set()
     assert ext.last_status is not None
