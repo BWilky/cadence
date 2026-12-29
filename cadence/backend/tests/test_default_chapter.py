@@ -127,7 +127,7 @@ async def test_with_no_default_the_default_takes_over_nowhere_and_ends_no_night(
         return entered[-1]
 
     with monkeypatch.context() as off:
-        off.setattr(Engine, "_default_for", lambda self, tmpl, plan, s: None)  # the default's part forced off
+        off.setattr(Engine, "_default_for", lambda self, pick, s: None)  # the default's part forced off
         off.setattr(Engine, "_picks_default", lambda self, day, s: False)
         before = await ends._whole_day(tmp_path, "off", late=True)
     monkeypatch.setattr(Engine, "_default_for", reading)

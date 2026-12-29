@@ -727,3 +727,34 @@ async def test_detach_day_then_refine_and_copy(engine, fake_ha):
     await engine.tick()
     assert engine.last_status.template_id == "standard_day" and engine.last_status.template_kind == "rule"
     assert engine.last_status.chapter["name"] == "Breakfast"
+
+
+async def test_settings_saved_while_a_tick_waits_count_from_the_next_tick(engine, fake_ha, monkeypatch):
+    """Another default template is saved while the tick waits for the calendars. That tick runs the old one to its end: its rows and
+    its chapters both, not the rows of the one and the chapters of the other, which have no id in common. The next runs the new."""
+    from cadence.engine.engine import KIND_TEMPLATE
+    from cadence.models import Chapter, ChapterStart, Template, Variant
+
+    _configure(engine, fake_ha)
+    for tid, scene in (("old", "day_sunny"), ("new", "evening_dark")):
+        look = Variant(key="on", label="On", scene_ids=[scene])
+        chapter = Chapter(id=f"{tid}_day", name=tid, start=ChapterStart(kind="clock", time="08:00"), variants=[look])
+        engine.store.put(KIND_TEMPLATE, tid, Template(id=tid, name=tid, chapters=[chapter]).model_dump())
+
+    def runs(tid: str) -> None:
+        s = engine.settings()
+        s.default_template_id = tid
+        engine.save_settings(s)
+
+    async def saved_meanwhile(day) -> None:
+        runs("new")
+
+    runs("old")
+    _freeze(engine, datetime(2026, 9, 22, 9, 0, tzinfo=TZ))
+    await engine.tick()
+    with monkeypatch.context() as waiting:
+        waiting.setattr(engine, "_refresh_calendar", saved_meanwhile)
+        await engine.tick()
+    assert (engine.last_status.template_id, engine.last_status.chapter["id"]) == ("old", "old_day")
+    await engine.tick()
+    assert (engine.last_status.template_id, engine.last_status.chapter["id"]) == ("new", "new_day")

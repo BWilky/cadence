@@ -565,7 +565,7 @@ async def _promise_trace(eng, fake_ha, store, monkeypatch, case: str) -> dict:
 # 0.29.0 the templates are read less (624 and 576 times): a past day no rule took is no longer judged again on every tick. Since
 # 0.30.0 the plans are read 312 times less, the templates and the settings 156: which default today has is worked out from those
 # already read. Since 0.31.0 the same holds of yesterday's (the plans 348 times less, the templates 174), and whoever asks for a
-# day's template hands on the settings (654 times less).
+# day's template or its chapters hands on the settings the tick began with (1590 times less).
 AS_BEFORE: dict[str, dict] = {
     "no_named": {
         "looks": [
@@ -593,7 +593,7 @@ AS_BEFORE: dict[str, dict] = {
         "said": 48,
         "digest": "f2442a79be30e7cc92e09ee1b4f23ad452434fdd8457b58ae0f6ef473d530a21",
         "calendar_calls": 78,
-        "reads": {"away": 312, "lamp_group": 54, "lamp_scene": 18, "plan": 7908, "scene": 192, "settings": 1848, "template": 6744},
+        "reads": {"away": 312, "lamp_group": 54, "lamp_scene": 18, "plan": 7908, "scene": 192, "settings": 912, "template": 6744},
     },
     "rule": {
         "looks": [
@@ -621,7 +621,7 @@ AS_BEFORE: dict[str, dict] = {
         "said": 49,
         "digest": "d58c9b0bd5fbe20052e5ce60979a43117eab03c5fc693730235d46e157644ee7",
         "calendar_calls": 78,
-        "reads": {"away": 312, "by_hand": 1, "lamp_group": 54, "lamp_scene": 18, "plan": 7763, "scene": 192, "settings": 1848, "template": 6648},
+        "reads": {"away": 312, "by_hand": 1, "lamp_group": 54, "lamp_scene": 18, "plan": 7763, "scene": 192, "settings": 912, "template": 6648},
     },
 }
 

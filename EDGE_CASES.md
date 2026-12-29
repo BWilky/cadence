@@ -1884,8 +1884,11 @@ default beneath is Nightlight, which fades over 10 minutes. The scenarios below 
 - **Catch:** the Now page's track and the Planner's today went by the id alone, and outlined the Evening of 18:00 to come as
   the one running. With an evening that ends when the building is quiet that is every night two such days follow each other.
   The latest time of the wrong Evening would have been read too, for what a fade-out says.
+  0.30.0 told the two apart by the row's start. That was still wrong for a chapter marked after midnight that both days have:
+  tonight's, started by hand early (at 20:00, say), was taken for last night's, which the status still names as carried over
+  though it has long ended, and the block at the top of the day was outlined.
 - **Rule now:** the status says whose the running chapter is (`carried`, from the tick, which knows it), and the pages go by
-  that. The carried block is outlined, and none of today's. (0.30.0 had the pages work it out, from the row's start.)
+  that. The carried block is outlined only while it runs, and then none of today's is.
 - **Guarded by:** `tests/test_carried_day.py::test_the_status_says_when_what_runs_is_yesterdays_and_only_then`; the pages were
   looked at in a browser on 0.30.0, at 00:30, during the fade-out and after it, and at 20:00 (the front end has no tests).
 
@@ -4559,6 +4562,12 @@ in this repository. That is a debt. Go through these again when the router, the 
 - A press between midnight and the first tick after it goes by the new day's template as it stands: the tick is what has the
   rules decide the day. It needs a day a rule is to take, and the press within `tick_seconds` (15) of midnight. Likelihood 1
   (it needs a press within one tick of midnight), effect 2, score 2. Read, not tried.
+- What is saved while a tick waits (for the calendars before it settles what runs, for Home Assistant while it sends) counts from
+  the next tick: another default template, or a storyline's other default beneath. A tick goes by the settings it began with and
+  by what it read when it settled what runs; before 0.31.0 some of its steps read them again, and it could be half the one and
+  half the other. What a template or its default gives the lamps a look does not name counts from the next look sent, as after any
+  save while a look is on. It needs a save within the moment a tick waits. Likelihood 1, effect 1, score 1. Guarded, for the
+  default template, by `tests/test_engine.py::test_settings_saved_while_a_tick_waits_count_from_the_next_tick`.
 - The look the lights fade out to when the building is quiet is chosen with the ending chapter's motion answer; the default's
   own motion sensor counts from when the default takes over. It needs a default with a look for motion and a sensor of its
   own, on which somebody is seen (in the yard, say) while the end's sensor is quiet: the lights fade to the look for nobody
