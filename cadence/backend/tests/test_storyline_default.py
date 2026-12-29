@@ -248,6 +248,20 @@ async def test_a_storyline_default_that_is_gone_is_no_default_and_is_said_once(s
     assert _logged(again, "cannot be read") == [GONE]  # once per start
 
 
+@pytest.mark.parametrize("chapter, said", [("night", "no template, with Night beneath"), (None, "nothing"), ("gone", "nothing")])
+async def test_a_change_to_no_template_says_that_the_storylines_default_runs(site, chapter, said):
+    """The answer and Activity name it. A storyline with none, or with one that is gone, runs nothing and says so as before."""
+    _beneath_every_day(site, chapter)
+    _evening(site, None)
+    await _tick(site, at("18:00"))
+    _, today = await site.swap_template({"template_id": "default"}, source="the app")
+    _, tomorrow = await site.swap_template({"template_id": "default", "date": DAY2}, source="the app")
+    assert _chapter(site) == ("default:night" if chapter == "night" else None)
+    assert today == f"Today switched to {said}" + ("" if chapter == "night" else "; nothing runs right now")
+    assert tomorrow == f"{DAY2} set to {said}"
+    assert _logged(site, "from the app") == [f"{DAY} switched to '{said}' from the app", f"{DAY2} set to '{said}' from the app"]
+
+
 # ------------------------------------------------------------------------------------------------- whose it is, and none
 
 

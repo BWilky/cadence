@@ -6232,7 +6232,8 @@ class Engine:
             plan.chapter_overrides = kept
             self._save_plan(plan)
 
-            name = after.name if after else "nothing"
+            beneath = self._default_for(None, None, self.settings()) if after is None else None
+            name = after.name if after else f"no template, with {beneath.name} beneath" if beneath else "nothing"
             unchanged = (before.id if before else None) == (after.id if after else None)
             detail.update(old=before.id if before else None, new=after.id if after else None, when=when, music=music, date=day.isoformat())
             if day != today:
