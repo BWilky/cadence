@@ -1015,7 +1015,8 @@ Most entries are one of a few mistakes. Check a new feature against each.
 - **Rule now:** a sensor that drops out changes state at that moment and counts from then: the group is quiet since the latest
   change of any of its members, readable or not, so the quiet minutes begin at 22:00. Whether somebody is seen still goes by
   the members that can be read. A chapter's motion does not take the dropping out for somebody seen: with nothing remembered
-  it counts from the members that can be read, so no look for motion comes up for a dead battery.
+  it counts from the members that can be read, so no look for motion comes up for a dead battery. (A sensor that keeps
+  dropping out and coming back: see "Known and accepted".)
 - **Guarded by:** `tests/test_quiet_end.py::test_a_sensor_that_drops_out_counts_from_when_it_did`,
   `::test_quiet_is_counted_from_the_latest_change_of_any_member`,
   `::test_with_nothing_remembered_a_sensor_that_drops_out_of_a_group_is_not_motion`.
@@ -4501,6 +4502,10 @@ in this repository. That is a debt. Go through these again when the router, the 
   that mode when it does. When an evening of yesterday's that has an end of its own, and whose day does not run only when
   occupied, is then carried on, that mode is not in force yet: the evening's look comes up over its own fade and stays
   until it ends. Read, not tried.
+- One sensor of a group that drops out and comes back every few minutes keeps the building from counting as quiet, since each
+  drop-out and each return is a change: when they come closer together than the quiet minutes no fade-out begins, and the
+  chapter ends at its end's latest time, which a save requires (Activity: "'Evening' ended at its latest time"). It errs
+  towards light. Tried by hand; no test.
 - An end that waits and has no latest time, carried into a day with no chapters, stops at the next midnight all the same:
   only yesterday's chapter is ever carried. Read, not tried.
 - While the storyline has a default beneath every day, no template can choose to have none, nor can a day, nor the Away
@@ -4544,3 +4549,9 @@ in this repository. That is a debt. Go through these again when the router, the 
   going off before that begins a manual hold in the building that is emptying, as any look could until 0.30.0 (see "The
   keypad lights move while a look is still being sent"). It needs that report to come before Home Assistant has answered. Older
   than this release, and left to where that mode is rebuilt. Tried by hand; no test.
+- A keypad light of the coming look that is already lit when the look is sent counts as the look's own from before the first
+  call (`_expect_leds`), so its going off during the sends is judged as a change by hand and can begin a manual hold. It needs
+  a look with more than one keypad scene whose scenes share lights: the first scene's call puts out the second scene's light.
+  One that the first call has lit and the second puts out is judged in the same way. A look with one keypad scene cannot meet
+  it, unless something else the look sends (an extra call, an ordinary scene) moves that scene's lights. Tried by hand; no
+  test.

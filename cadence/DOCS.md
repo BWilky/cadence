@@ -250,6 +250,9 @@ What then happens, with a default beneath the day that fades over 10 minutes:
   lights soon begin to fade again.
 - **A sensor that is unavailable** counts neither as somebody there nor as quiet. The latest time still
   ends the chapter.
+- **A sensor of the group that drops out and comes back every few minutes** starts the minutes again each
+  time, so the lights do not begin to fade and the chapter ends at its latest time, with
+  `'Evening' ended at its latest time` in Activity.
 - **With no default beneath** there is nothing to fade to: the chapter ends when it has been quiet for that
   long, and the lights stay as they are. The page warns of it.
 - **After a restart** of Cadence, or of Home Assistant, in the middle of the fade, the chapter still ends
