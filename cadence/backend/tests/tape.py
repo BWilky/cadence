@@ -38,6 +38,7 @@ same when it is the same. The `.gz` around it differs by the Python that wrote i
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import gzip
 import hashlib
 import importlib
@@ -50,15 +51,13 @@ import sys
 import time
 import traceback
 import uuid
-from _thread import LockType
 from collections import deque
-from collections.abc import Awaitable, Callable, Iterable, Iterator, Sequence
-from contextvars import ContextVar
+from collections.abc import Awaitable, Callable, Iterator, Sequence
 from datetime import date, datetime, timedelta
 from datetime import time as clock_time
 from functools import partial
 from pathlib import Path
-from types import BuiltinFunctionType, CellType, FunctionType, GeneratorType, MemberDescriptorType, ModuleType
+from types import FunctionType, MemberDescriptorType, ModuleType
 from typing import Any
 
 import anyio.to_thread
@@ -110,52 +109,24 @@ VALUES = (str, bytes, int, float, complex, type(None))  # what is the same when 
 Held = list[tuple[str, object]]  # what something holds, each with what to call it
 
 
-def _named(names: Iterable[tuple[str, object]]) -> Held:
-    """The names of a module, a class or an object that are its own: not Python's (`__doc__`), but for functions (`__init__`)."""
-    own = [(name, value) for name, value in names if isinstance(value, FunctionType) or not (name.startswith("__") and name.endswith("__"))]
-    return [(f".{name}", value) for name, value in own]
-
-
 def _holds(thing: Any) -> Held:
-    """What a thing holds and may come to hold otherwise. Nothing for a class or a function that is not Cadence's, for a logger and for
-    what the tests put in Cadence's place."""
-    package = str(getattr(thing if isinstance(thing, (type, FunctionType)) else type(thing), "__module__", "")).partition(".")[0]
-    if isinstance(thing, ModuleType):
-        return _named(vars(thing).items()) if thing.__name__.partition(".")[0] == "cadence" else []
+    """What a thing holds and may come to hold otherwise: a container its members, a module or a class of Cadence's its names, an object of
+    such a class its attributes. Nothing for anything else, which is not Cadence's own: what an object of another package's class keeps
+    inside (a `Path` its text, a router its index, a lock its loop) is that package's affair."""
     if isinstance(thing, dict):
         return [(f"[{key!r}]", value) for key, value in thing.items()] + [(f" (key {key!r})", key) for key in thing if not isinstance(key, VALUES)]
-    if isinstance(thing, (list, tuple, deque, set, frozenset)):
+    if isinstance(thing, (set, frozenset)):
+        return [(f"{{{member!r}}}", member) for member in thing]
+    if isinstance(thing, (list, tuple, deque)):
         return [(f"[{i}]", value) for i, value in enumerate(thing)]
-    if package in ("tests", "typing") or isinstance(thing, logging.Logger):
+    module = thing.__name__ if isinstance(thing, ModuleType) else (thing if isinstance(thing, type) else type(thing)).__module__
+    if str(module).partition(".")[0] != "cadence":
         return []
-    if isinstance(thing, type):
-        return _named(vars(thing).items()) if package == "cadence" else []
-    if isinstance(thing, FunctionType):
-        return _taken(thing) if package == "cadence" else []
-    slots = [name for cls in type(thing).__mro__ for name, slot in vars(cls).items() if isinstance(slot, MemberDescriptorType)]
-    held = [(f".{name}", getattr(thing, name)) for name in slots if hasattr(thing, name)] + _named(getattr(thing, "__dict__", {}).items())
-    if isinstance(thing, BuiltinFunctionType):
-        held.append((".__self__", thing.__self__))
-    if callable(getattr(type(thing), "cache_info", None)):  # (`functools.lru_cache`)
-        held += [(f".cache_info().{name}", value) for name, value in thing.cache_info()._asdict().items()]
-    if isinstance(thing, itertools.count):
-        held.append((" (where it is)", repr(thing)))
-    if isinstance(thing, GeneratorType):
-        held.append((" (where it is)", thing.gi_frame and thing.gi_frame.f_lasti))
-    if isinstance(thing, ContextVar):
-        held.append((".get()", thing.get(None)))
-    if isinstance(thing, LockType):
-        held.append((".locked()", thing.locked()))
-    return held
-
-
-def _taken(function: FunctionType) -> Held:
-    """What a function has beside its code: its defaults, what it closes over, and its own attributes."""
-    defaults = [*enumerate(function.__defaults__ or ()), *(function.__kwdefaults__ or {}).items()]
-    cells = zip(function.__code__.co_freevars, function.__closure__ or (), strict=True)
-    closed = [(name, cell.cell_contents) for name, cell in cells if cell != CellType()]  # (an empty cell has no contents to ask for)
-    named = [(f"(default {name})", value) for name, value in defaults] + [(f"(closure {name})", value) for name, value in closed]
-    return named + _named(vars(function).items())
+    names = list(getattr(thing, "__dict__", {}).items())
+    if not isinstance(thing, (ModuleType, type)):
+        slots = [name for cls in type(thing).__mro__ for name, slot in vars(cls).items() if isinstance(slot, MemberDescriptorType)]
+        names += [(name, getattr(thing, name)) for name in slots if hasattr(thing, name)]
+    return [(f".{name}", value) for name, value in names if not (name.startswith("__") and name.endswith("__"))]
 
 
 def _same(one: object, other: object) -> bool:
@@ -167,10 +138,12 @@ class _ProcessState:
     goes on, and `put_back` is its end.
 
     A dict, list, set or deque that a module has under a name of its own, or inside another such, is emptied and filled again with what
-    it held: the very same things, never copies of them. Nothing else can be put back without knowing what it is. So everything else
-    that is reached from the modules is only watched: names and the attributes of classes and objects, containers in a tuple, on a class or
-    in an object, what functions close over, caches, counters, locks. If any of it has changed, `put_back` fails and says where. (It sees
-    nothing in what keeps its state in C and tells nobody, such as an open file.)"""
+    it held: the very same things, never copies of them. Nothing else can be put back without knowing what it is, so what else is
+    Cadence's own is only watched: the names of its modules, the attributes of its classes and of their objects, and the containers in
+    those and in tuples. If any of it has changed, `look_again` fails and says where.
+
+    It sees nothing of what is kept elsewhere: in an object of another package's class (`functools.lru_cache` and `itertools.count` are
+    such), and in a function (its defaults, what it closes over)."""
 
     def __init__(self) -> None:
         self._plain: list[tuple[Any, list]] = []
@@ -210,15 +183,18 @@ class _ProcessState:
                     container[key] = value
             else:
                 (container.update if isinstance(container, set) else container.extend)(had)
-        changed = [f"{where}{what}" for where, thing, had in self._watched for what in self._differences(had, _holds(thing))]
+
+    def look_again(self) -> None:
+        """Fail if anything has changed that `put_back` leaves as it is."""
+        changed = [f"{where}{what}" for where, thing, had in self._watched for what in self._changes(thing, had)]
         assert not changed, (
             "the modules hold something in memory that has changed since the site began, and that a restart would lose, but the tape cannot "
             "put back (it can what a module has in a dict, list, set or deque of its own):\n  " + "\n  ".join(changed[:10])
         )
 
     @staticmethod
-    def _differences(had: Held, has: Held) -> Iterator[str]:
-        before, now = dict(had), dict(has)
+    def _changes(thing: Any, had: Held) -> Iterator[str]:
+        before, now = dict(had), dict(_holds(thing))
         for name in dict.fromkeys([*before, *now]):
             if name not in now:
                 yield f"{name}: was {_shortly(repr(before[name]))}, is gone"
@@ -227,7 +203,7 @@ class _ProcessState:
             elif not _same(before[name], now[name]):
                 was, is_now = _shortly(repr(before[name])), _shortly(repr(now[name]))
                 yield f"{name}: was {was}, is {is_now if is_now != was else 'another one like it'}"
-        if before.keys() == now.keys() and list(before) != list(now):
+        if isinstance(thing, dict) and before.keys() == now.keys() and list(before) != list(now):
             yield f": was in the order {_shortly(repr(list(before)))}, is in {_shortly(repr(list(now)))}"
 
 
@@ -330,13 +306,13 @@ class TapeClock:
 
     def next(self, hhmm: str, day: int | None = None) -> datetime:
         """The next time it is "HH:MM" (or "HH:MM:SS"), now included. With `day` it is that day of this month, or of the next one when that
-        is less than a week off; a time that is past fails."""
+        is less than a week off; a time that is past fails, and so does one further off than that."""
         today = datetime.combine(self._when.date(), clock_time.fromisoformat(hhmm), self._when.tzinfo)
         if day is None:
             return today if today >= self._when else today + timedelta(days=1)
-        when = next((date for n in range(62) if (date := today + timedelta(days=n)).day == day), None)
-        past = when is None or when < self._when or (when.month != today.month and when - today >= timedelta(days=7))
-        assert not past, f"{hhmm} on day {day} is past, or no day of this month: it is {self._when:%H:%M:%S} on day {self._when.day}"
+        when = next((later for n in range(62) if (later := today + timedelta(days=n)).day == day), None)
+        missed = when is None or when < self._when or (when.month != today.month and when - today >= timedelta(days=7))
+        assert not missed, f"{hhmm} on day {day} is past, or too far off in the next month: it is {self._when:%H:%M:%S} on day {self._when.day}"
         return when
 
     @staticmethod
@@ -422,7 +398,11 @@ class TapedHA(FakeHA):
 
     Every call is heard on the bus as it comes in, Cadence's own too. A keypad button (`button`) works from Home Assistant and from the
     wall alike: the lights of its scene go to their level, its LED comes on and those of the other buttons go off. Those lights obey
-    `light.` calls as well, a player (`player`) takes the volume it is given, and a scene is shown for each scene configuration held."""
+    `light.` calls as well, a player (`player`) takes the volume it is given, and a scene is shown for each scene configuration held.
+
+    Three things to know. All of it moves as soon as the call is answered: a lag is made with `TapedSite.answers`. A fade to a scene whose
+    lights are at its level already is a fade all the same, unless the scene is put in `lutron_at_level`. And a refusal is made with
+    `answers` as well, never with `failing`, which can give one call the context of another."""
 
     def __init__(self, note: Note) -> None:
         super().__init__()
@@ -652,7 +632,7 @@ class TapedSite:
     `documents` is what its store holds before it starts, as stored: `{kind: {id: body}}`, every storyline's. `storylines` are the
     storyline documents, for each storyline beside the first. What stands in the building the script puts there before `begin`, with
     `ha.button`, `ha.lamp`, `ha.switch`, `ha.player` and `ha.set`. After each of the methods below everything it began has come to rest, or
-    waits for the clock. A script waits with `until` alone."""
+    waits for the clock. A script waits with `until` alone, and does one thing at a time."""
 
     def __init__(self, tmp_path, monkeypatch, start: datetime, documents: dict, storylines: list[dict]) -> None:
         self.clock = TapeClock(monkeypatch, start)
@@ -685,10 +665,15 @@ class TapedSite:
         """Build the site and start its own loop. With `connected`, Home Assistant has answered by its first tick."""
         asyncio.get_running_loop().set_exception_handler(self._task_lost)
         self._process = _ProcessState()
-        await self._start(connected)
+        await self.start_addon(connected)
 
-    async def _start(self, connected: bool) -> None:
-        """What `cadence/main.py` does as the add-on starts, with this Home Assistant and this store, and without the sign-in."""
+    async def start_addon(self, connected: bool = False) -> None:
+        """Start the add-on again after `stop_addon`, on the same store. Unless `connected`, its first tick comes before Home Assistant has
+        answered; `connection(True)` is then for the script to say.
+
+        It is what `cadence/main.py` does, with this Home Assistant and this store, without the sign-in, and without the starter's
+        template that a store with none is given."""
+        assert self._process is not None and self._site is None, "the add-on runs already, or `begin` has not been called"
         site = Site(self.ha, self.store, self._options, partial(self._note, "page"))
         site.share_chapters()
         app = FastAPI()
@@ -701,18 +686,30 @@ class TapedSite:
             self.ha.connect(True)
         await self.clock.settle()
 
-    async def _stop(self) -> None:
-        """Stop the site, and end its process: its tasks, its listeners and what its modules hold in memory."""
+    async def stop_addon(self) -> None:
+        """Stop the add-on; what it posts while it stops is on the tape. Its process ends: its tasks, its listeners and what its modules
+        hold in memory. The building goes on without it, for as long as the script goes on: `until` moves the clock, `state` changes what
+        `start_addon` will find."""
+        assert self._site is not None, "the add-on is not running"
         site, self._site = self._site, None
-        await self.clock.finish(site.stop())
-        await self._http.aclose()
-        self.ha.forget_listeners()
-        # What still runs is cancelled, the oldest first (asyncio numbers the names it gives).
-        left = sorted(asyncio.all_tasks() - {asyncio.current_task()}, key=lambda task: (len(task.get_name()), task.get_name()))
-        for task in left:
-            task.cancel()
-        await self.clock.finish(asyncio.gather(*left, return_exceptions=True))
-        self._process.put_back()
+        try:
+            await self.clock.finish(site.stop())
+            await self._http.aclose()
+            self.ha.forget_listeners()
+            # What still runs is cancelled, the oldest first (asyncio numbers the names it gives), and what has a name of its own last.
+            left = sorted(asyncio.all_tasks() - {asyncio.current_task()}, key=self._age)
+            for task in left:
+                task.cancel()
+            await self.clock.finish(asyncio.gather(*left, return_exceptions=True))
+        finally:
+            self._process.put_back()
+        self._process.look_again()
+
+    @staticmethod
+    def _age(task: asyncio.Task) -> tuple[bool, int, str]:
+        name = task.get_name()
+        number = name.removeprefix("Task-")
+        return (False, int(number), "") if number.isdecimal() else (True, len(name), name)
 
     def _task_lost(self, loop: asyncio.AbstractEventLoop, context: dict) -> None:
         """A task failed and nobody asked how it went: asyncio says so, and it counts as an error of Cadence's."""
@@ -722,16 +719,15 @@ class TapedSite:
             self.python.tracebacks.append("".join(traceback.format_exception(exc)))
 
     async def restart(self, connected: bool = False) -> None:
-        """Stop the site and build it again on the same store. Unless `connected`, its first tick comes before Home Assistant has
-        answered; `connection(True)` is then for the script to say."""
-        await self._stop()
-        await self._start(connected)
+        """Stop the add-on and start it again at once (`stop_addon`, `start_addon`)."""
+        await self.stop_addon()
+        await self.start_addon(connected)
 
     async def end(self) -> None:
-        """Stop the site; what it posts while it stops is on the tape. A second time does nothing."""
+        """Stop the add-on for good, if it runs. A second time does nothing."""
         try:
             if self._site is not None:
-                await self._stop()
+                await self.stop_addon()
         finally:
             self.store.close()
             self._logger.setLevel(self._log_level)
@@ -740,7 +736,8 @@ class TapedSite:
     # ---- what happens around it
 
     async def until(self, hhmm: str, day: int | None = None) -> None:
-        """Move the clock to the next time it is "HH:MM" (or "HH:MM:SS"); with `day`, on that day of the month, which must be to come."""
+        """Move the clock to the next time it is "HH:MM" (or "HH:MM:SS"); with `day`, on that day of the month, which must be to come
+        (of the next month, less than a week off)."""
         await self.clock.until(self.clock.next(hhmm, day))
 
     def context(self, user: str | None = None) -> dict:
@@ -759,33 +756,38 @@ class TapedSite:
         await self.clock.finish(self.ha.emit_event(kind, data, context or self.context(user)))
 
     async def ask(self, method: str, path: str, **kw) -> None:
-        """A request to the app. The answer goes on the tape: it is `tape[-1][2]["body"]`, for a script that needs it."""
+        """A request to the app. The answer goes on the tape: it is `tape[-1][2]["body"]`, for a script that needs it. (Not `/api/me`: nobody
+        has signed in.)"""
+        assert self._site is not None, "the add-on is not running: nobody answers"
         answer = await self.clock.finish(self._http.request(method, path, **kw))
         asked = answer.request.url.raw_path.decode()  # (with its query)
         self._note("http", {"method": method, "path": asked, "status": answer.status_code, "body": answer.json()})
 
     async def connection(self, up: bool) -> None:
         """The connection to Home Assistant is lost, or comes back."""
+        assert self._site is not None, "the add-on is not running: it has no connection"
         self.ha.connect(up)
         await self.clock.settle()
 
     async def press(self, scene: str) -> None:
         """Somebody presses a keypad button at the wall."""
+        assert scene in self.ha.lutron_scenes, f"no keypad button has {scene}"
         await self.clock.finish(self.ha.press(scene))
 
     async def fade_goes_on(self, scene: str, part: float) -> None:
         """The Lutron fade to a keypad scene has brought its lights this part of the way that was left (0.5: half of it)."""
+        assert scene in self.ha.fades, f"no fade to {scene} is under way at {self.clock.now()}"
         await self.clock.finish(self.ha.fade_goes_on(scene, part))
 
     async def fade_finished(self, scene: str) -> None:
         """The Lutron fade to a keypad scene sends its last step, and the Lutron Scene Fade integration says it has finished."""
-        assert scene in self.ha.fades, f"no fade to {scene} is under way at {self.clock.now()}"
         await self.fade_goes_on(scene, 1)
         job = self.ha.fades.pop(scene)
         await self.event(f"{LUTRON_FADE}_finished", {"job_id": job, "scene": scene, "entity_ids": self.ha.lutron_scenes[scene]})
 
     def answers(self, service: str, *, after: float = 0, refusing: str | None = None) -> None:
-        """How Home Assistant answers a service ("scene.turn_on") from now on: after so many seconds, or refusing, in these words."""
+        """How Home Assistant answers a service ("scene.turn_on") from now on: after so many seconds, or refusing, in these words.
+        It holds for whatever the service is called on, over a restart too, until it is set again (`answers(service)`: at once, as ever)."""
         self.ha.answers[service] = (after, refusing)
 
     def deaf(self, lamp: str, deaf: bool = True) -> None:
@@ -793,7 +795,8 @@ class TapedSite:
         (self.ha.deaf.add if deaf else self.ha.deaf.discard)(lamp)
 
     def calendar_event(self, calendar: str, day: str, summary: str, **more) -> None:
-        """An event is put in a calendar: all day on a date, or from `start` to `end` when `more` gives them."""
+        """An event is put in a calendar: all day on `day`, or from `start` to `end` when `more` gives them (`day` is asked for all
+        the same). What is there is in `ha.calendar_events`, for a script that takes one away."""
         self.ha.add_event(calendar, day, summary, **more)
 
     def calendar_answers(self, calendar: str, answers: bool) -> None:
@@ -823,8 +826,11 @@ async def play(
     site = TapedSite(tmp_path, monkeypatch, **setup)
     try:
         await site.clock.oversee(script(site))
-    finally:
-        await site.end()
+    except BaseException:
+        with contextlib.suppress(AssertionError):  # (what the script failed on is what there is to know)
+            await site.end()
+        raise
+    await site.end()
     if late := site.clock.take_over():
         pytest.fail(f"{name}: imported during the run, these went by the machine's clock: {late}", pytrace=False)
     wrong = [entry for entry in site.tape if entry[0] == "py" and logging.getLevelName(entry[2]["level"]) >= logging.ERROR]
@@ -839,8 +845,9 @@ def held(name: str, tape: list, evidence: Sequence[tuple[str, str]]) -> None:
     """Hold a tape to its recording: fail at the first entry that is not as recorded, to the letter of its JSON (1 is not 1.0, nor true).
 
     `evidence` says what must be on the tape for the scenario to have happened: each a kind, and a text that the JSON of an entry of that
-    kind holds. A tape without it is not recorded; one that is only compared is held to its recording first, since that says best what
-    is otherwise."""
+    kind holds. That JSON has its keys in order and a space after each comma and colon (`"now": "2026-…", "type": …`), which a recording
+    has not: a text copied from one needs them put in. A tape without the evidence is not recorded; one that is only compared is held to
+    its recording first, since that says best what is otherwise."""
     file = RECORDINGS / f"{name}.json.gz"
     lines = [json.dumps(entry, sort_keys=True, ensure_ascii=False, separators=(",", ":")) for entry in tape]
     if os.environ.get(ASKED) == name:
@@ -879,7 +886,8 @@ def _record(name: str, file: Path, lines: list[str]) -> None:
     if not engine.is_file() or hashlib.sha256(engine.read_bytes()).hexdigest() != ENGINE_SHA256:
         pytest.fail("engine.py has changed: this would record what Cadence does now, not what 0.31.0 did", pytrace=False)
     if _code(package) != PACKAGE_SHA256:
-        pytest.fail("a file beside engine.py has changed: this would record what Cadence does now, not what 0.31.0 did", pytrace=False)
+        why = "a file beside engine.py has changed (`git status` and `git diff 44f90c8` say which)"
+        pytest.fail(f"{why}: this would record what Cadence does now, not what 0.31.0 did", pytrace=False)
     if file.exists():
         pytest.fail(f"there is a recording `{name}` already: delete the file first if it is to be made again", pytrace=False)
     file.parent.mkdir(parents=True, exist_ok=True)
@@ -887,10 +895,14 @@ def _record(name: str, file: Path, lines: list[str]) -> None:
 
 
 def _code(package: Path) -> str:
-    """One SHA-256 for every file of the package: each path within it, in order, with the file's bytes. Left out is what is not in the
-    repository: `__pycache__`, and hidden files, which a file manager leaves about."""
-    found = [(file.relative_to(package), file) for file in package.rglob("*") if file.is_file()]
-    files = sorted((path.as_posix(), file) for path, file in found if not any(part == "__pycache__" or part.startswith(".") for part in path.parts))
+    """One SHA-256 for every file of the package: each path within it, in order, with the file's bytes. Left out is what the repository
+    does not have: `__pycache__`, hidden files, which a file manager leaves about, and `static/`, where the web pages are built to and
+    which git ignores for that reason."""
+
+    def ours(path: Path) -> bool:
+        return path.parts[0] != "static" and not any(part == "__pycache__" or part.startswith(".") for part in path.parts)
+
+    files = sorted((path.as_posix(), file) for file in package.rglob("*") if file.is_file() and ours(path := file.relative_to(package)))
     return hashlib.sha256(b"".join(f"{path}\0".encode() + file.read_bytes() + b"\0" for path, file in files)).hexdigest()
 
 
