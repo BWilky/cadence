@@ -27,6 +27,10 @@ let toastListener: ((t: { text: string; err?: boolean } | null) => void) | null 
 export function toast(text: string, err = false): void {
   toastListener?.({ text, err });
 }
+/** How long a toast stays (ms): a second to notice it and a quarter of one for each word, but never less than a glance takes (a
+ * refusal's is longer), nor so long that it is in the way. */
+const toastTime = (text: string, err?: boolean) => Math.min(10_000, Math.max(err ? 6000 : 2800, 1000 + 250 * text.split(/\s+/).length));
+
 export function Toaster() {
   const [t, setT] = useState<{ text: string; err?: boolean } | null>(null);
   useEffect(() => {
@@ -37,7 +41,7 @@ export function Toaster() {
   }, []);
   useEffect(() => {
     if (!t) return;
-    const id = window.setTimeout(() => setT(null), t.err ? 6000 : 2800);
+    const id = window.setTimeout(() => setT(null), toastTime(t.text, t.err));
     return () => window.clearTimeout(id);
   }, [t]);
   if (!t) return null;

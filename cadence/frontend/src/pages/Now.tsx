@@ -29,7 +29,7 @@ import { presenceText } from "../components/Presence";
 import { Track, lightFrom, orSooner, runningIds, todaysRow } from "../components/Track";
 import { sensorLabel, useSensorGroups, useSkyLevels } from "../components/SensorRef";
 import { Act, Btn, Chip, Confirm, Icon, IconBtn, Loading, Page, Row, Section, toast } from "../components/ui";
-import type { AwayResult, EngineStatus, ResolvedChapter } from "../types";
+import type { EngineStatus, ResolvedChapter } from "../types";
 
 const OCC_REASON: Record<string, string> = { forced: "forced on", forced_off: "forced off", rule: "set by rule", template: "a template runs" };
 
@@ -95,8 +95,10 @@ export function Now({ live }: { live: Live }) {
   const late = !!latest && Date.parse(st.now) >= Date.parse(latest);
   // An evening carried from yesterday's template says so beside its start, while its end still waits.
   const lateUntil = st.carry_over?.template && st.chapter?.end_pending && !late ? latest : null;
-  // While Cadence is off the page promises nothing of what it does to the lights by itself, the end of a manual hold among it: the
-  // switch's own words say it all. (Which chapter runs and which is next still shows: the clock goes on.)
+  // While Cadence is off the page hides what Cadence would do by itself, and nothing else: a manual hold with its Resume, the Holding
+  // chip, what becomes of a change by hand, how the away lights stand, and Away lights now (the engine drops that request while off).
+  // Facts stay (an away period; which chapter runs and which is next, as the clock goes on), and so does what a person does: End
+  // away, Re-apply, Recompute.
   const state = stateOf(st);
   // The latest change by hand, from today, that did not start a hold. While a hold is in force only the hold card shows:
   // an earlier change's line (put back, say) would read as what is happening now.
@@ -105,12 +107,11 @@ export function Now({ live }: { live: Live }) {
   const handDone =
     hc && state === "running" && hc.outcome !== "hold" && handDid[hc.outcome] && hc.at.slice(0, 10) === st.date ? { ...hc, did: handDid[hc.outcome] } : null;
 
-  // `ok` is said once it is done; none where whoever asks says it.
-  const act = async (fn: () => Promise<unknown>, ok?: string) => {
+  const act = async (fn: () => Promise<unknown>, ok: string) => {
     setBusy(true);
     try {
       await fn();
-      if (ok) toast(ok);
+      toast(ok);
     } catch (e) {
       toast(String((e as Error).message), true);
     } finally {
@@ -118,8 +119,8 @@ export function Now({ live }: { live: Live }) {
     }
   };
 
-  // The away routes answer with a message written to be shown as it is, also when nothing was done.
-  const awayAct = async (fn: () => Promise<AwayResult>) => {
+  // The switch's route and the away ones answer with a message written to be shown as it is, also when nothing was done.
+  const answered = async (fn: () => Promise<{ ok: boolean; message: string | null }>) => {
     setBusy(true);
     try {
       const r = await fn();
@@ -298,40 +299,40 @@ export function Now({ live }: { live: Live }) {
         {/* ----------------------------------------------------------- right */}
         <div className="col">
           <Section icon={mdiTuneVariant} title="Control">
-            <CadenceSwitch paused={st.paused} disabled={busy} act={act} />
+            <CadenceSwitch paused={st.paused} disabled={busy} onSwitch={(mode) => answered(() => api.post("api/engine/switch", { mode }))} />
+            {st.presence ? (
+              <Row icon={mdiMotionSensor} tone={st.presence.state === "in_use" ? "on" : undefined} title={presenceText(st.presence)} sub={st.presence.state === "in_use" && st.presence.cause ? st.presence.cause : st.presence.sensor} />
+            ) : null}
+            {away?.active && awayLine ? (
+              <div className="sub">
+                <Row compact icon={AWAY_ICON} tone={state === "off" ? undefined : away.sensor_down ? "warn" : away.state === "visit" ? "on" : undefined} title={awayLine.title} sub={state === "off" ? null : awayLine.sub} />
+                <div className="join">
+                  {away.state === "visit" && state !== "off" ? (
+                    <Btn disabled={busy} title="For someone on the way out: go to the away lights without waiting for the quiet time" onClick={() => answered(awayApi.now)}>
+                      Away lights now
+                    </Btn>
+                  ) : null}
+                  <Confirm text="End away now?" disabled={busy} onYes={() => answered(awayApi.end)}>
+                    End away
+                  </Confirm>
+                </div>
+              </div>
+            ) : awayLine ? (
+              <Row
+                icon={AWAY_ICON}
+                title={awayLine.title}
+                sub={
+                  <>
+                    {away?.periods[0]?.note ? `${away.periods[0].note} · ` : ""}
+                    <a className="link" href={href("settings/away")}>
+                      Settings → Away
+                    </a>
+                  </>
+                }
+              />
+            ) : null}
             {state === "off" ? null : (
               <>
-                {st.presence ? (
-                  <Row icon={mdiMotionSensor} tone={st.presence.state === "in_use" ? "on" : undefined} title={presenceText(st.presence)} sub={st.presence.state === "in_use" && st.presence.cause ? st.presence.cause : st.presence.sensor} />
-                ) : null}
-                {away?.active && awayLine ? (
-                  <div className="sub">
-                    <Row compact icon={AWAY_ICON} tone={away.sensor_down ? "warn" : away.state === "visit" ? "on" : undefined} title={awayLine.title} sub={awayLine.sub} />
-                    <div className="join">
-                      {away.state === "visit" ? (
-                        <Btn disabled={busy} title="For someone on the way out: go to the away lights without waiting for the quiet time" onClick={() => awayAct(awayApi.now)}>
-                          Away lights now
-                        </Btn>
-                      ) : null}
-                      <Confirm text="End away now?" disabled={busy} onYes={() => awayAct(awayApi.end)}>
-                        End away
-                      </Confirm>
-                    </div>
-                  </div>
-                ) : awayLine ? (
-                  <Row
-                    icon={AWAY_ICON}
-                    title={awayLine.title}
-                    sub={
-                      <>
-                        {away?.periods[0]?.note ? `${away.periods[0].note} · ` : ""}
-                        <a className="link" href={href("settings/away")}>
-                          Settings → Away
-                        </a>
-                      </>
-                    }
-                  />
-                ) : null}
                 <div className="divider" />
                 {state === "hold" ? (
                   <div className="sub" style={{ background: "color-mix(in srgb, var(--danger) 10%, transparent)" }}>

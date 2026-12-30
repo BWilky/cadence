@@ -789,6 +789,7 @@ input[type="radio"] {
 .row-title {
   font-weight: 600;
   font-size: 15px;
+  overflow-wrap: anywhere; /* it can hold a name: one long word stays inside the card */
 }
 .row-sub {
   font-size: 13px;
@@ -1980,6 +1981,7 @@ label.row.toggle-row {
   /* what counts can stand at the end (until when, or why not): on a phone it takes the lines it needs */
   width: max-content;
   max-width: calc(100vw - 32px);
+  overflow-wrap: anywhere;
 }
 .toast.err {
   background: var(--danger);
