@@ -808,6 +808,16 @@ brings the look that is right then, by a rule of its own ("Switched on after ano
   kept and shown for each storyline.
 - **Guarded by:** `tests/test_site_storylines.py::test_the_switchs_answers_name_the_storyline_when_the_site_has_more_than_one`.
 
+### The second press of a double-click on "For the rest of today"
+- **Scenario:** on Now, on a phone, the switch is pressed and then **For the rest of today** is tapped twice.
+- **Catch:** the first tap closed the question, which stands at the middle of the window, and the second landed on what was beneath
+  it: **Re-apply current chapter**, a look, **Resume automation now**. Scenes went out and music started again, or a hold ended, with
+  Cadence just switched off. The switch had a guard of its own, which knew only its own place on the page.
+- **Rule now:** a pop-up that closes by a press on it (`Dialog`: a choice, the X, the backdrop) has the page swallow every press for
+  half a second, as a change of page does, by the same listeners (`swallowPresses` in `api.ts`). So it holds of every pop-up.
+- **Guarded by:** by hand: in headless Chrome at 390 pixels, with **Re-apply current chapter** scrolled under the choice, two presses
+  80, 200 and 350 ms apart sent the look before and send nothing now.
+
 ### A command that said the opposite
 - **Catch (would have):** the first build called the command `pause`, so `pause` with `on` switched Cadence off. The cards and
   anybody's scripts would have been written against that.

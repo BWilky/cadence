@@ -224,7 +224,7 @@ input[type="radio"] {
 .side > .storyline {
   margin: -8px 0 10px;
 }
-/* whose a setting is, in Settings with more than one storyline: a long name gives way to the title beside it */
+/* whose a setting is in Settings, or the switch on Now, with more than one storyline: a long name gives way to the title beside it */
 .whose {
   flex: 0 1 auto;
   max-width: 45%;
@@ -232,6 +232,11 @@ input[type="radio"] {
 .field > label > .whose {
   max-width: 160px;
   margin-left: 6px;
+  vertical-align: middle;
+}
+.toggle-row .row-title > .whose {
+  max-width: 100%;
+  margin-left: 8px;
   vertical-align: middle;
 }
 /* the list of storylines in Settings: colour and name, then what can be done with it, which wraps under them on a phone */

@@ -356,8 +356,17 @@ export function setLeaveBlocker(fn: LeaveBlocker | null): void {
   leaveBlocker = fn;
 }
 
-/** How long after a page opens a press is ignored (see `useHashRoute`). */
+/** How long after a page opens, or a pop-up closes, a press is ignored (see `swallowPresses`). */
 export const SETTLE_MS = 500;
+
+let changedAt = -Infinity;
+
+/** A press has just put something else under the pointer (a page opened, a pop-up closed), where the second press of a double-click
+ * or double-tap would land on what nobody chose. For SETTLE_MS from now no press reaches anything on the page: the router, whose
+ * listeners hear a press before any button, link or row does, swallows it (`useHashRoute`). */
+export function swallowPresses(): void {
+  changedAt = performance.now();
+}
 
 /** Simple hash router: "#/planner", "#/templates/<id>", "#/log?x=1", each with "s/<id>/" before it for another storyline.
  * A change of address to another storyline than the one shown loads the page afresh. */
@@ -365,14 +374,14 @@ export function useHashRoute(): { route: string; query: URLSearchParams; navigat
   const [{ route, query }, setState] = useState(parseAddress);
   useEffect(() => {
     // A row click opens a page whose one-press buttons (Test now, Make default) can sit exactly where the row was, so
-    // the second press of a double-click or double-tap would land on them. For SETTLE_MS after an accepted change of
-    // route every click is swallowed before any button, link or row sees it. The start of a press (`pointerdown`,
-    // `mousedown`) is stopped too, because a slider acts on that, not on the click, and the lamp scene page shows
-    // sliders from first paint; only `stopPropagation` there, so focus and text selection behave as usual. A change
-    // the leave blocker refuses does not count, and nothing is noted at first load, unless the page before this one
-    // loaded it for another storyline: the second press may only land here. The page being left takes no press at all.
-    let settledAt = ARRIVAL ? performance.now() : -Infinity;
-    const settling = () => loadingAfresh || performance.now() - settledAt < SETTLE_MS;
+    // presses are swallowed after an accepted change of route, as they are after a pop-up closes (`swallowPresses`).
+    // The start of a press (`pointerdown`, `mousedown`) is stopped too, because a slider acts on that, not on the
+    // click, and the lamp scene page shows sliders from first paint; only `stopPropagation` there, so focus and text
+    // selection behave as usual. A change the leave blocker refuses does not count, and nothing is noted at first
+    // load, unless the page before this one loaded it for another storyline: the second press may only land here. The
+    // page being left takes no press at all.
+    if (ARRIVAL) swallowPresses();
+    const settling = () => loadingAfresh || performance.now() - changedAt < SETTLE_MS;
     const swallow = (e: MouseEvent) => {
       if (settling()) {
         e.preventDefault();
@@ -397,7 +406,7 @@ export function useHashRoute(): { route: string; query: URLSearchParams; navigat
         loadAfresh(next.route, next.storyline);
         return;
       }
-      settledAt = performance.now();
+      swallowPresses();
       setState(next);
     };
     window.addEventListener("hashchange", on);

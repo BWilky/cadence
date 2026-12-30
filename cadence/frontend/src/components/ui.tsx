@@ -1,7 +1,7 @@
 import { mdiArrowLeft, mdiCheck, mdiChevronDown, mdiClose, mdiInformationOutline, mdiLoading, mdiMagnify } from "@mdi/js";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { api, SETTLE_MS } from "../api";
+import { api, SETTLE_MS, swallowPresses } from "../api";
 import { byName } from "../chapterUse";
 import type { ChapterDef, HAEntity } from "../types";
 
@@ -290,8 +290,9 @@ export function HourLabel({ hour, top }: { hour: number; top: number }) {
   );
 }
 
-/** Labelled switch row: title + help on the left, switch on the right. */
-export function Toggle(props: { checked: boolean; onChange: (v: boolean) => void; label: React.ReactNode; help?: React.ReactNode; tuck?: boolean; color?: "warn" | "ok"; disabled?: boolean; icon?: string; tone?: "on" | "ok" | "warn" | "bad" }) {
+/** Labelled switch row: title + help on the left, switch on the right. `name` names it for assistive technology when the label is not
+ * plain text. */
+export function Toggle(props: { checked: boolean; onChange: (v: boolean) => void; label: React.ReactNode; name?: string; help?: React.ReactNode; tuck?: boolean; color?: "warn" | "ok"; disabled?: boolean; icon?: string; tone?: "on" | "ok" | "warn" | "bad" }) {
   const [show, setShow] = useState(false);
   const tucked = !!props.help && !!props.tuck;
   return (
@@ -308,7 +309,7 @@ export function Toggle(props: { checked: boolean; onChange: (v: boolean) => void
         </span>
         {props.help && (!tucked || show) ? <span className="row-sub">{props.help}</span> : null}
       </span>
-      <Switch checked={props.checked} onChange={props.onChange} disabled={props.disabled} color={props.color} label={typeof props.label === "string" ? props.label : undefined} />
+      <Switch checked={props.checked} onChange={props.onChange} disabled={props.disabled} color={props.color} label={props.name ?? (typeof props.label === "string" ? props.label : undefined)} />
     </div>
   );
 }
@@ -647,7 +648,8 @@ export function Disclosure(props: { title: string; note?: string; dot?: boolean;
 
 /** Centred dialog with a backdrop. `label` names it for assistive technology when the title is not plain text.
  * It is drawn in its own layer at the end of the page, so one opened from a pane or from another dialog sits on top
- * of it and is not clipped by it. */
+ * of it and is not clipped by it. When a press on it closes it (a choice, the X, the backdrop), the second press of a
+ * double-click falls on whatever is beneath: the page swallows that one. */
 export function Dialog(props: { open: boolean; onClose: () => void; title: React.ReactNode; label?: string; icon?: string; children: React.ReactNode; sm?: boolean; head?: React.ReactNode; foot?: React.ReactNode }) {
   const layer = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -660,9 +662,19 @@ export function Dialog(props: { open: boolean; onClose: () => void; title: React
     document.addEventListener("keydown", key);
     return () => document.removeEventListener("keydown", key);
   }, [props.open, props.onClose]);
+  const pressedAt = useRef(-Infinity);
+  const pressed = () => (pressedAt.current = performance.now());
+  // As the closing is drawn, not after it: the next press may come at once. (Not when it closes long after the press, an answer
+  // having been waited for, or by Escape: no second press is on its way then.)
+  useLayoutEffect(() => {
+    if (!props.open) return;
+    return () => {
+      if (performance.now() - pressedAt.current < SETTLE_MS) swallowPresses();
+    };
+  }, [props.open]);
   if (!props.open) return null;
   return createPortal(
-    <div className="dlg-layer" ref={layer}>
+    <div className="dlg-layer" ref={layer} onPointerDownCapture={pressed} onClickCapture={pressed}>
       <div className="backdrop" onMouseDown={props.onClose} />
       <div className={"dialog" + (props.sm ? " sm" : "")} role="dialog" aria-label={props.label ?? (typeof props.title === "string" ? props.title : undefined)}>
         <header className="content-head">
