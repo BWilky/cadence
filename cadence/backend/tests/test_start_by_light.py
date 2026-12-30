@@ -214,7 +214,7 @@ async def test_a_template_with_no_light_start_never_arms_one(engine, fake_ha, tm
         for late in (False, True):
             await ends._whole_day(tmp_path, f"seed{late}", late=late)
         await _a_night_with_a_restart(tmp_path)
-    assert seen["calls"].count("_what_runs") > 100 and "_the_night" in seen["calls"]
+    assert seen["calls"].count("_the_day") > 100 and "_the_night" in seen["calls"]
     assert seen["lines"] and set(seen["lines"]) <= gate
     _dusk_day(engine, fake_ha)
     _lux(fake_ha, 30)
