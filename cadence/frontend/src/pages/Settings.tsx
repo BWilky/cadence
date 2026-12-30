@@ -5,7 +5,6 @@ import {
   mdiClose,
   mdiCogOutline,
   mdiConnection,
-  mdiContentCopy,
   mdiContentSave,
   mdiFilterOutline,
   mdiGoogle,
@@ -20,7 +19,6 @@ import {
   mdiPlus,
   mdiPowerPlugOutline,
   mdiRestoreAlert,
-  mdiRobotOutline,
   mdiShieldCheckOutline,
   mdiWeatherSunny,
 } from "@mdi/js";
@@ -29,7 +27,6 @@ import { STORYLINE, api, awayApi, boot, fmtDate, href, isFirstStoryline, navigat
 import { AWAY_ICON, awayRange } from "../components/Away";
 import { SensorRef, invalidateSensorGroups, levelName } from "../components/SensorRef";
 import { SkyLevelsEditor, SkyNow, levelsInOrder } from "../components/SkyLevels";
-import { WindowsEditor } from "../components/StartEditor";
 import { Storylines, Whose } from "../components/Storylines";
 import { TimeoutBands, timeoutsProblem } from "../components/TimeoutBands";
 import { AddCondition, ConditionRow, emptyCondition, invalidateNamedConditions } from "../components/RuleEditor";
@@ -38,11 +35,10 @@ import { Btn, Chip, Confirm, DefaultSelect, Disclosure, EntityPicker, Field, Ico
 import { SETTINGS_TABS, changedTabs, foldChanged, settingsToSave, tabFromPath, type SettingsTab } from "../settingsSave";
 import type { AwayConfig, AwayResult, AwayStatus, ChapterDef, NamedCondition, RuleCondition, SensorGroup, Settings, Template } from "../types";
 
-const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const NO_AWAY: AwayConfig = { template_id: null, sensor: null, timeouts: [], fade_back_minutes: 10 };
 const FINE_TUNING = { title: "Fine tuning", note: "Timings and thresholds that rarely need changing." };
 
-/** Settings, as six tabs chosen by the route (`settings/<tab>`). One draft of the whole settings document lives here,
+/** Settings, as five tabs chosen by the route (`settings/<tab>`). One draft of the whole settings document lives here,
  *  above the tabs, so switching tab keeps the edits; Save and Discard act on all of them at once. */
 export function SettingsPage({ live, path }: { live: ReturnType<typeof useLive>; path: string }) {
   const [s, setS] = useState<Settings | null>(null);
@@ -201,7 +197,6 @@ export function SettingsPage({ live, path }: { live: ReturnType<typeof useLive>;
   // The status says dry run whichever switch it comes from. Another storyline may be in one of its own, and is not told apart
   // from the add-on's until that is known to be off.
   const addonDry = live.status?.dry_run && !s.dry_run && (isFirstStoryline || ownDry === false);
-  const isBool = (e: { entity_id: string }) => e.entity_id.startsWith("binary_sensor.") || e.entity_id.startsWith("input_boolean.");
   const away = s.away ?? NO_AWAY;
   const setAway = (patch: Partial<AwayConfig>) => setS({ ...s, away: { ...away, ...patch } });
   const awayDirty = JSON.stringify(s.away) !== JSON.stringify(orig?.away);
@@ -297,44 +292,6 @@ export function SettingsPage({ live, path }: { live: ReturnType<typeof useLive>;
             <p className="help">LED grace: keypad LED changes this soon after Cadence fires a scene are treated as Cadence's own (extended automatically by each chapter's fade time).</p>
           </Disclosure>
         </>
-      ) : null}
-
-      {tab === "auto" ? (
-        <Section icon={mdiRobotOutline} title="Auto mode" actions={<Whose of="auto_source" />} intro='Cadence only drives the building while auto mode is active. Combine the weekly schedule with an external Home Assistant entity (for example a template binary_sensor for "building occupied").'>
-          <div className="form-grid">
-            <Field label="Auto is active when">
-              <select className="select sm w-full" value={s.auto_source} onChange={(e) => setS({ ...s, auto_source: e.target.value as Settings["auto_source"] })}>
-                <option value="either">schedule OR entity says so</option>
-                <option value="schedule">the weekly schedule says so</option>
-                <option value="entity">the entity is on</option>
-                <option value="always">always</option>
-              </select>
-            </Field>
-            <Field label="External auto entity">
-              <EntityPicker value={s.auto_entity} onChange={(v) => setS({ ...s, auto_entity: v })} filter={(e) => isBool(e) || e.entity_id.startsWith("switch.")} placeholder="binary_sensor / input_boolean…" />
-            </Field>
-          </div>
-          <div className="form-grid">
-            {DAYS.map((d, i) => (
-              <Field key={d} label={d}>
-                <WindowsEditor value={s.auto_schedule.windows[String(i)] ?? []} onChange={(w) => setS({ ...s, auto_schedule: { windows: { ...s.auto_schedule.windows, [String(i)]: w } } })} />
-              </Field>
-            ))}
-          </div>
-          <div>
-            <Btn
-              sm
-              variant="ghost"
-              icon={mdiContentCopy}
-              onClick={() => {
-                const mon = s.auto_schedule.windows["0"] ?? [];
-                setS({ ...s, auto_schedule: { windows: Object.fromEntries(DAYS.map((_, i) => [String(i), mon])) } });
-              }}
-            >
-              Copy Monday to every day
-            </Btn>
-          </div>
-        </Section>
       ) : null}
 
       {tab === "away" ? (
@@ -440,7 +397,7 @@ export function SettingsPage({ live, path }: { live: ReturnType<typeof useLive>;
                 <EntityPicker value={s.motion_entity} onChange={(v) => setS({ ...s, motion_entity: v })} domain="binary_sensor" />
               </Field>
               <Field label="Building asleep">
-                <EntityPicker value={s.asleep_entity} onChange={(v) => setS({ ...s, asleep_entity: v })} filter={isBool} />
+                <EntityPicker value={s.asleep_entity} onChange={(v) => setS({ ...s, asleep_entity: v })} filter={(e) => e.entity_id.startsWith("binary_sensor.") || e.entity_id.startsWith("input_boolean.")} />
               </Field>
             </div>
             <p className="help">"Asleep" is usually a template binary_sensor you define in Home Assistant (e.g. no motion anywhere for 30 minutes after 21:00). See DOCS for a ready-made example.</p>
@@ -814,7 +771,7 @@ function AwayPeriods({ live, saved, unsaved }: { live: AwayStatus | null | undef
                             On now
                           </Chip>
                         ) : p.current ? (
-                          <Chip sm title="It starts once Cadence is driving the building: auto mode on, Home Assistant connected and Away set up">
+                          <Chip sm title="It starts once Cadence is switched on, Home Assistant is connected and Away is set up">
                             Waiting to start
                           </Chip>
                         ) : null}

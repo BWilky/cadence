@@ -1,9 +1,10 @@
 import { mdiCheck, mdiClockAlertOutline, mdiFlashOutline, mdiLoading, mdiMusicNoteOutline, mdiRadioboxBlank, mdiRadioboxMarked, mdiRestore, mdiSkipNextOutline, mdiTransition } from "@mdi/js";
 import { useRef, useState } from "react";
-import { capital, planApi, SETTLE_MS } from "../api";
+import { capital, planApi } from "../api";
 import { withNoTemplate } from "../chapterUse";
-import type { DayView, SetTemplateBody, Template, TemplateOutlook } from "../types";
-import { Act, Btn, Chip, Confirm, Dialog, Icon, Segmented, toast, Toggle } from "./ui";
+import type { DayView, Paused, SetTemplateBody, Template, TemplateOutlook } from "../types";
+import { offText } from "./CadenceSwitch";
+import { Act, Btn, Chip, Confirm, Dialog, Icon, Segmented, toast, Toggle, useSettle } from "./ui";
 
 /** What `busy` holds while Back to automatic is on its way. No template has an empty id. */
 export const AUTOMATIC = "";
@@ -22,28 +23,6 @@ export function howDecided(view: DayView): string {
     default:
       return "No rule took this day and there is no default template.";
   }
-}
-
-/**
- * For `onClickCapture`: a press within SETTLE_MS of the component mounting, and with `afterPress` of the press before
- * it, is swallowed before anything inside sees it.
- */
-function useSettle(afterPress: boolean): { settle: (e: React.MouseEvent) => void; settling: () => boolean } {
-  const opened = useRef(performance.now());
-  const lastPress = useRef(-Infinity);
-  const settling = () => {
-    const t = performance.now();
-    return t - opened.current < SETTLE_MS || (afterPress && t - lastPress.current < SETTLE_MS);
-  };
-  const settle = (e: React.MouseEvent) => {
-    if (settling()) {
-      e.preventDefault();
-      e.stopPropagation();
-      return;
-    }
-    lastPress.current = performance.now();
-  };
-  return { settle, settling };
 }
 
 /** The few words beside the day's template. */
@@ -127,13 +106,12 @@ const FADES = [2, 5, 10, 20];
 /**
  * The pop-up a pick for today opens: a switch of today changes what the lights do, so it asks how. `template: null`
  * is Back to automatic. `outlook` is the template's entry of `planApi.outlook()`, fetched as the pop-up opens, or
- * null when it could not be fetched (or for Back to automatic): then the three choices show with no notice.
- * When the template would leave auto mode off, the switch changes nothing now, and the pop-up says so in place of
- * the choices. It sends the switch itself and hands the engine's answer to `onDone` as it came. `occupiedOnlyToday`
- * is whether today runs only when occupied right now (the live status has `presence`): switching out of it ends that.
+ * null when it could not be fetched (or for Back to automatic). While Cadence is switched off (`paused`, the live
+ * status's) the change is only saved, and the pop-up says so in place of the choices. It sends the switch itself and
+ * hands the engine's answer to `onDone` as it came.
  */
-export function SwitchTodayDialog(props: { date: string; template: Template | null; outlook: TemplateOutlook | null; detached: boolean; occupiedOnlyToday: boolean; onClose: () => void; onDone: (message: string) => void }) {
-  const { template, outlook } = props;
+export function SwitchTodayDialog(props: { date: string; template: Template | null; outlook: TemplateOutlook | null; detached: boolean; paused: Paused | undefined; onClose: () => void; onDone: (message: string) => void }) {
+  const { template, outlook, paused } = props;
   const [fade, setFade] = useState(5);
   const [keepMusic, setKeepMusic] = useState(false);
   const [sending, setSending] = useState<string | null>(null);
@@ -160,10 +138,6 @@ export function SwitchTodayDialog(props: { date: string; template: Template | nu
     }
   };
   const music = keepMusic ? ("keep" as const) : undefined;
-  // Under this template Cadence would not be driving now, so a switch would change nothing until auto mode comes on.
-  const autoOff = template && outlook && !outlook.auto_now ? { name: template.name, at: outlook.auto_at } : null;
-  // Leaving a day that runs only when occupied ends that: lights that are on no longer fade off by themselves.
-  const staysOn = props.occupiedOnlyToday && !outlook?.occupied_only ? " Lights that are on stay on: they no longer fade off when nobody is there." : "";
   // Into one, that mode starts at the switch, not at the next chapter: lit lights get the quiet time.
   const meanwhile = outlook?.occupied_only ? "Until then lights stay, or fade off after the quiet time if nobody is seen" : "Lights stay as they are until then";
 
@@ -172,14 +146,11 @@ export function SwitchTodayDialog(props: { date: string; template: Template | nu
       <div className="switch-today" onClickCapture={settle}>
         {template && outlook?.occupied_only ? <p className="help">Lights come on only when someone is there.</p> : null}
         {props.detached ? <p className="help">Today's own chapters are replaced.</p> : null}
-        {autoOff ? (
+        {paused ? (
           <>
             <div className="switch-note">
               <Icon path={mdiClockAlertOutline} />
-              <span>
-                {autoOff.at ? `With ${autoOff.name}, auto mode is off until ${autoOff.at}. Nothing changes until then.` : `With ${autoOff.name}, auto mode is off. Nothing changes until it comes on.`}
-                {staysOn}
-              </span>
+              <span>{offText(paused)}</span>
             </div>
             <Btn variant="primary" icon={sending ? mdiLoading : undefined} className={sending ? "busy" : undefined} disabled={sending !== null} onClick={() => go("set", {})}>
               Set for today

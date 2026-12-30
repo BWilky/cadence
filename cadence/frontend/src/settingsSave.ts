@@ -1,11 +1,10 @@
 import type { Settings } from "./types";
 
 /** The Settings page's tabs, in their order. Each has its own route: `#/settings` for General, else `#/settings/<path>`. */
-export type SettingsTab = "general" | "auto" | "away" | "light" | "sensors" | "system";
+export type SettingsTab = "general" | "away" | "light" | "sensors" | "system";
 
 export const SETTINGS_TABS: { id: SettingsTab; path: string; label: string }[] = [
   { id: "general", path: "", label: "General" },
-  { id: "auto", path: "auto", label: "Auto mode" },
   { id: "away", path: "away", label: "Away" },
   { id: "light", path: "light", label: "Light levels" },
   { id: "sensors", path: "sensors", label: "Sensors" },
@@ -30,9 +29,6 @@ const TAB_OF: Record<Exclude<keyof Settings, NotShown>, SettingsTab> = {
   resend_left_alone: "general",
   override_grace_seconds: "general",
   tick_seconds: "general",
-  auto_source: "auto",
-  auto_entity: "auto",
-  auto_schedule: "auto",
   away: "away",
   sky: "light",
   sensor_groups: "sensors",

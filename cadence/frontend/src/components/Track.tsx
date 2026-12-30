@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useRef, useState } from "react";
 import { capital, fmtTime, hhmm, minutesOfDay, snapMinute, todayISO } from "../api";
-import type { Beneath, CalendarEvent, CarryOver, EngineStatus, MusicAction, ResolvedChapter, TimeWindow } from "../types";
+import type { Beneath, CalendarEvent, CarryOver, EngineStatus, MusicAction, ResolvedChapter } from "../types";
 import { chapterVars } from "./ui";
 
 export interface TrackContext {
@@ -191,8 +191,6 @@ export function Track(props: {
   now?: string | null;
   sunrise?: string | null;
   sunset?: string | null;
-  autoWindows?: TimeWindow[];
-  autoMode?: string;
   events?: CalendarEvent[];
   currentId?: string | null; // the chapter of this day that runs now (or its default), outlined
   carriedId?: string | null; // the chapter that runs now when it is yesterday's (the status's `carried`): the carried block is outlined, and `currentId` is left out
@@ -373,22 +371,6 @@ export function Track(props: {
               {props.hourLabels !== false && h % labelEvery === 0 ? <span>{String(h).padStart(2, "0")}{labelEvery === 1 ? ":00" : ""}</span> : null}
             </div>
           ))
-        : null}
-      {props.autoMode === "on" ? <div className="auto" style={{ left: 0, right: 0 }} /> : null}
-      {props.autoMode === "windows"
-        ? (props.autoWindows ?? []).map((w, i) => {
-            const [sh, sm] = w.start.split(":").map(Number);
-            const [eh, em] = w.end.split(":").map(Number);
-            const s = sh * 60 + sm;
-            const e = eh * 60 + em;
-            if (e > s) return <div key={i} className="auto" style={{ left: pct(s) + "%", width: pct(e - s) + "%" }} />;
-            return (
-              <span key={i}>
-                <div className="auto" style={{ left: pct(s) + "%", right: 0 }} />
-                <div className="auto" style={{ left: 0, width: pct(e) + "%" }} />
-              </span>
-            );
-          })
         : null}
       {(props.events ?? []).map((ev, i) => {
         if (ev.all_day) return <div key={i} className="event" style={{ left: "0.5%", right: "0.5%" }} title={ev.summary ?? ""} />;

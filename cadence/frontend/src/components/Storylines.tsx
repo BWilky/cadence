@@ -72,7 +72,7 @@ export function Storylines({ siteDry, unsaved }: { siteDry: boolean; unsaved: bo
       title="Storylines"
       count="saved at once"
       actions={<Whose of="site" />}
-      intro="Each storyline is a set of lights with its own day: its own templates, scenes, rules and auto mode, running beside the others."
+      intro="Each storyline is a set of lights with its own day: its own templates, scenes, rules and on/off switch, running beside the others."
     >
       {!rows ? (
         settled ? (

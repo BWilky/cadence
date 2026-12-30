@@ -8,12 +8,12 @@ import { AUTOMATIC, DayTemplateList, SwitchTodayDialog } from "../components/Day
 import { musicSummary } from "../components/MusicRow";
 import { PlaceEditor, type NextDay } from "../components/PlaceEditor";
 import { useSensorGroups } from "../components/SensorRef";
-import { WindowsEditor, defaultStart, movedStart } from "../components/StartEditor";
+import { defaultStart, movedStart } from "../components/StartEditor";
 import { lightFrom, orSooner, runningIds, waitingEndText, type TrackContext } from "../components/Track";
 import { Btn, Chip, Confirm, Disclosure, doubleTapHandlers, DropMenu, Field, Fold, HourLabel, Icon, IconBtn, Loading, Page, Row, Section, Segmented, Toggle, Warnings, toast } from "../components/ui";
 import { useUnsavedGuard } from "../components/unsaved";
 import type { DropItem } from "../components/ui";
-import type { Chapter, ChapterDef, DayCondition, DayPlan, DayView, ResolvedChapter, RuleMatch, Settings, Template, TemplateOutlook } from "../types";
+import type { Chapter, ChapterDef, DayCondition, DayPlan, DayView, Paused, ResolvedChapter, RuleMatch, Settings, Template, TemplateOutlook } from "../types";
 
 const HOUR_H_DEFAULT = 96; // px per hour: a quarter hour is a 24px row, one readable line
 const HOUR_H_MIN = 48;
@@ -517,7 +517,7 @@ export function Planner({ live }: { live: ReturnType<typeof useLive> }) {
           statusDate={st?.date}
           statusNow={st?.now}
           nextDay={cache[addDays(openView.date, 1)] ? { first: firstOwnChapter(cache[addDays(openView.date, 1)].chapters) } : null}
-          occupiedOnlyToday={!!st?.presence}
+          paused={st?.paused}
           focusChapter={focusChapter}
           onClose={() => {
             setOpen(null);
@@ -662,7 +662,7 @@ function MonthPopover(props: { month: string; today: string; cache: Record<strin
 }
 
 function emptyPlan(date: string): DayPlan {
-  return { date, template_id: null, chapter_overrides: [], extra_chapters: [], chapters: null, auto: "default", auto_windows: [], occupied: null, notes: "", decision: null, default_chapter: null, unnamed_lamps: null };
+  return { date, template_id: null, chapter_overrides: [], extra_chapters: [], chapters: null, occupied: null, notes: "", decision: null, default_chapter: null, unnamed_lamps: null };
 }
 
 function setVariant(p: DayPlan, cid: string, key: string | null): DayPlan {
@@ -733,7 +733,7 @@ function ChapterDetail({ res, fade }: { res: ResolvedChapter | undefined; fade: 
 }
 
 /** Slide-over pane for one day. */
-function DayPane(props: { view: DayView; templates: Template[]; defaultId: string | null; chapters: ChapterDef[] | null; statusDate: string | undefined; statusNow: string | undefined; nextDay: NextDay | null; occupiedOnlyToday: boolean; focusChapter: string | null; onClose: () => void; onSaved: () => Promise<unknown>; onCopy: () => void }) {
+function DayPane(props: { view: DayView; templates: Template[]; defaultId: string | null; chapters: ChapterDef[] | null; statusDate: string | undefined; statusNow: string | undefined; nextDay: NextDay | null; paused: Paused | undefined; focusChapter: string | null; onClose: () => void; onSaved: () => Promise<unknown>; onCopy: () => void }) {
   const { view } = props;
   const groups = useSensorGroups();
   const [plan, setPlan] = useState<DayPlan>(view.plan ?? emptyPlan(view.date));
@@ -758,18 +758,13 @@ function DayPane(props: { view: DayView; templates: Template[]; defaultId: strin
     return () => document.removeEventListener("keydown", key, true);
   }, [props]);
   // A new view (after a template pick, or anything else saved from here) replaces the draft with the stored plan,
-  // but keeps auto mode, its hours and the notes where they were edited and not saved.
+  // but keeps the notes where they were edited and not saved.
   const stored = useRef<DayPlan>(view.plan ?? emptyPlan(view.date));
   useEffect(() => {
     const before = stored.current;
     const next = view.plan ?? emptyPlan(view.date);
     stored.current = next;
-    setPlan((draft) => ({
-      ...next,
-      auto: draft.auto !== before.auto ? draft.auto : next.auto,
-      auto_windows: JSON.stringify(draft.auto_windows) !== JSON.stringify(before.auto_windows) ? draft.auto_windows : next.auto_windows,
-      notes: draft.notes !== before.notes ? draft.notes : next.notes,
-    }));
+    setPlan((draft) => ({ ...next, notes: draft.notes !== before.notes ? draft.notes : next.notes }));
   }, [view]);
 
   const run = async (fn: () => Promise<unknown>, ok: string) => {
@@ -797,7 +792,7 @@ function DayPane(props: { view: DayView; templates: Template[]; defaultId: strin
     setBusy(templateId ?? AUTOMATIC);
     if (view.date === (props.statusDate ?? todayISO())) {
       const template = templateId === null ? null : (props.templates.find((t) => t.id === templateId) ?? null);
-      // Whether the switch would change anything now, fetched afresh each time; without it the pop-up asks with no notice.
+      // What the switch would mean, fetched afresh each time; without it the pop-up asks all the same.
       const outlook = template ? await planApi.outlook().then((all) => all[template.id] ?? null, () => null) : null;
       setAsking({ template, outlook });
       return;
@@ -900,7 +895,7 @@ function DayPane(props: { view: DayView; templates: Template[]; defaultId: strin
                 template={asking.template}
                 outlook={asking.outlook}
                 detached={view.detached}
-                occupiedOnlyToday={props.occupiedOnlyToday}
+                paused={props.paused}
                 onClose={picked}
                 onDone={(message) => {
                   toast(message);
@@ -1011,24 +1006,6 @@ function DayPane(props: { view: DayView; templates: Template[]; defaultId: strin
             ) : null}
           </Section>
 
-          <Field label="Auto mode">
-            <Segmented
-              sm
-              value={plan.auto}
-              onChange={(m) => setPlan({ ...plan, auto: m })}
-              options={[
-                { value: "default", label: "Weekly schedule" },
-                { value: "on", label: "On all day" },
-                { value: "off", label: "Off all day" },
-                { value: "windows", label: "Custom hours" },
-              ]}
-            />
-            {plan.auto === "windows" ? (
-              <div className="mt-2">
-                <WindowsEditor value={plan.auto_windows} onChange={(w) => setPlan({ ...plan, auto_windows: w })} />
-              </div>
-            ) : null}
-          </Field>
           <Field label="Notes for the team">
             <textarea className="textarea w-full" value={plan.notes} onChange={(e) => setPlan({ ...plan, notes: e.target.value })} placeholder="Retreat group arriving at 4, keep the lounge bright…" />
           </Field>

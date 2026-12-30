@@ -21,7 +21,7 @@ export function emptyCondition(kind: RuleConditionKind = "calendar"): RuleCondit
 }
 
 export function emptyRule(id: string, name: string, templateId: string | null): TemplateRule {
-  return { id, name, enabled: true, template_id: templateId, conditions: [emptyCondition()], valid_from: null, valid_until: null, set_occupied: null, auto: "default", note: "" };
+  return { id, name, enabled: true, template_id: templateId, conditions: [emptyCondition()], valid_from: null, valid_until: null, set_occupied: null, note: "" };
 }
 
 let namedCache: { at: number; list: NamedCondition[] } | null = null;
@@ -213,13 +213,6 @@ export function RuleEditor(props: {
               <option value="">Leave as is</option>
               <option value="yes">Occupied</option>
               <option value="no">Vacant</option>
-            </select>
-          </Field>
-          <Field label="Auto mode">
-            <select className="select sm w-full" value={r.auto} onChange={(e) => setR({ ...r, auto: e.target.value as TemplateRule["auto"] })}>
-              <option value="default">Leave as is</option>
-              <option value="on">On all day</option>
-              <option value="off">Off all day</option>
             </select>
           </Field>
           <Field label="Note for the team">

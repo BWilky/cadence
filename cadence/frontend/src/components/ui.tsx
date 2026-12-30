@@ -677,6 +677,27 @@ export function Dialog(props: { open: boolean; onClose: () => void; title: React
   );
 }
 
+/**
+ * For `onClickCapture`: a press within SETTLE_MS of the component mounting, and with `afterPress` of the press before
+ * it, is swallowed before anything inside sees it.
+ */
+export function useSettle(afterPress: boolean): { settle: (e: React.MouseEvent) => void; settling: () => boolean } {
+  const opened = useRef(performance.now());
+  const lastPress = useRef(-Infinity);
+  const settling = () => {
+    const t = performance.now();
+    return t - opened.current < SETTLE_MS || (afterPress && t - lastPress.current < SETTLE_MS);
+  };
+  const settle = (e: React.MouseEvent) => {
+    if (settling()) {
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
+    lastPress.current = performance.now();
+  };
+  return { settle, settling };
+}
 
 export function chapterColor(c: string | null | undefined): { base: string; fill: string; line: string } {
   const hex = c && /^#[0-9a-f]{6}$/i.test(c) ? c : "#7fb1d6";

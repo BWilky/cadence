@@ -1,9 +1,8 @@
-import { mdiClose, mdiPlus } from "@mdi/js";
 import { useEffect, useRef, useState } from "react";
 import { SNAP_MINUTES, api, fmtTime, hhmm, snapHHMM } from "../api";
-import type { ChapterStart, ResolvedChapter, StartKind, TimeWindow } from "../types";
+import type { ChapterStart, ResolvedChapter, StartKind } from "../types";
 import { SensorRef } from "./SensorRef";
-import { Btn, IconBtn, NumberInput, Toggle, Warnings } from "./ui";
+import { NumberInput, Toggle, Warnings } from "./ui";
 
 /** A start with no light level (sent as null so a save clears it; an end carries them too, where they mean nothing). */
 const NO_LIGHT = { light_lux: null, light_not_before: null };
@@ -275,27 +274,6 @@ export function StartEditor(props: StartProps | EndProps) {
           help="The chapter starts on the next calendar day and still belongs to this day: it runs until the next day's first chapter starts."
         />
       ) : null}
-    </div>
-  );
-}
-
-export function WindowsEditor({ value, onChange }: { value: TimeWindow[]; onChange: (w: TimeWindow[]) => void }) {
-  return (
-    <div className="flex flex-col gap-1.5">
-      {value.map((w, i) => (
-        <div className="join" key={i}>
-          <input type="time" className={TIME} value={w.start} onChange={(e) => onChange(value.map((x, j) => (j === i ? { ...x, start: e.target.value } : x)))} />
-          <span className="sep">to</span>
-          <input type="time" className={TIME} value={w.end} onChange={(e) => onChange(value.map((x, j) => (j === i ? { ...x, end: e.target.value } : x)))} />
-          <IconBtn icon={mdiClose} size="xs" label="Remove window" onClick={() => onChange(value.filter((_, j) => j !== i))} />
-        </div>
-      ))}
-      <div className="inline-text">
-        <Btn sm icon={mdiPlus} onClick={() => onChange([...value, { start: "06:30", end: "23:30" }])}>
-          Window
-        </Btn>
-        <span className="help">An end before the start wraps past midnight.</span>
-      </div>
     </div>
   );
 }

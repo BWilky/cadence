@@ -123,7 +123,7 @@ export function TemplateSlate(props: { template: Template; picked: string | null
   );
 }
 
-/** The preview as a day the column draws: no auto mode, no events, no plan; before the first chapter, what carries
+/** The preview as a day the column draws: no events, no plan; before the first chapter, what carries
  * over from the day before (this template's last chapter, as if it ran yesterday too); the default beneath. A chapter
  * after midnight is never drawn as carried over: it is drawn below midnight, at the end of its own day. */
 function dayOf(p: Preview): DayView {
@@ -136,8 +136,6 @@ function dayOf(p: Preview): DayView {
     chapters: p.chapters,
     sunrise: p.sunrise,
     sunset: p.sunset,
-    auto_mode: "off",
-    auto_windows: [],
     events: [],
     plan: null,
     detached: false,

@@ -373,7 +373,6 @@ export interface TemplateRule {
   valid_from?: string | null;
   valid_until?: string | null;
   set_occupied?: boolean | null;
-  auto: "default" | "on" | "off";
   note: string;
 }
 
@@ -460,11 +459,6 @@ export interface ComingMatches {
   picks: ComingPick[];
 }
 
-export interface TimeWindow {
-  start: string;
-  end: string;
-}
-
 export interface ChapterOverride {
   chapter_id: string;
   start?: ChapterStart | null;
@@ -478,8 +472,6 @@ export interface DayPlan {
   chapter_overrides: ChapterOverride[];
   extra_chapters: Chapter[];
   chapters?: Chapter[] | null; // set = the day runs its own chapters (detached from any template)
-  auto: "default" | "on" | "off" | "windows";
-  auto_windows: TimeWindow[];
   occupied?: boolean | null; // true = forced occupied; null = automatic
   notes: string;
   decision?: TemplateDecision | null; // the rule that took this day
@@ -505,11 +497,9 @@ export interface SetTemplateAnswer {
   plan: DayPlan | null;
 }
 
-/** GET api/template-outlook, per template id: whether Cadence would be driving under it now, and when it next would be. */
+/** GET api/template-outlook, per template id: what changing today to it would mean. */
 export interface TemplateOutlook {
   occupied_only: boolean; // runs only when someone is there
-  auto_now: boolean; // auto mode would be on right now
-  auto_at: string | null; // when not: HH:MM on the building's clock when it next comes on today, if it does
 }
 
 export type OccupiedReason = "forced" | "forced_off" | "rule" | "template" | "none";
@@ -564,9 +554,6 @@ export interface Settings {
   default_chapter: string | null; // a shared chapter's id: the default beneath every day whose template picks none, and all day on a day with no chapters
   rules: TemplateRule[];
   rule_scan_until: string;
-  auto_source: "either" | "schedule" | "entity" | "always";
-  auto_schedule: { windows: Record<string, TimeWindow[]> };
-  auto_entity?: string | null;
   motion_entity?: string | null;
   asleep_entity?: string | null;
   sky: SkyConfig;
@@ -655,8 +642,6 @@ export interface DayView {
   template_name: string | null;
   plan: DayPlan | null;
   chapters: ResolvedChapter[];
-  auto_windows: TimeWindow[];
-  auto_mode: string;
   occupied: boolean | null;
   occupied_reason: OccupiedReason;
   detached: boolean;
@@ -714,14 +699,18 @@ export interface ManualHold {
   timed?: boolean; // ends at `until` (a chapter that holds for a set time); otherwise at the next chapter
 }
 
+/** Cadence is switched off, for the storyline shown. */
+export interface Paused {
+  since: string; // ISO: when somebody switched it off
+  until: string | null; // ISO: when it comes back on by itself; null: only when somebody switches it on
+}
+
 export interface EngineStatus {
   ha_connected: boolean;
   dry_run: boolean;
   now: string;
   timezone: string;
-  auto_active: boolean;
-  auto_reason: string;
-  auto_override: "none" | "on" | "off";
+  paused?: Paused; // there only while Cadence is switched off
   date: string;
   template_id: string | null;
   template_name: string | null;

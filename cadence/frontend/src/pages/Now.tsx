@@ -1,7 +1,6 @@
 import {
   mdiAccountGroupOutline,
   mdiCalculatorVariantOutline,
-  mdiCalendarClock,
   mdiCalendarToday,
   mdiClockOutline,
   mdiClose,
@@ -9,12 +8,9 @@ import {
   mdiHistory,
   mdiLoading,
   mdiMotionSensor,
-  mdiPause,
   mdiPauseCircleOutline,
-  mdiPlay,
   mdiPlayCircleOutline,
   mdiRefresh,
-  mdiRobotOutline,
   mdiSkipNext,
   mdiSleep,
   mdiTuneVariant,
@@ -28,11 +24,12 @@ import { useState } from "react";
 import { api, awayApi, capital, fmtTime, hhmmAt, href, isFirstStoryline, minutesOfDay, type useLive } from "../api";
 import { withNoTemplate } from "../chapterUse";
 import { AWAY_ICON, awayText } from "../components/Away";
+import { CadenceSwitch } from "../components/CadenceSwitch";
 import { presenceText } from "../components/Presence";
 import { Track, lightFrom, orSooner, runningIds, todaysRow } from "../components/Track";
 import { sensorLabel, useSensorGroups, useSkyLevels } from "../components/SensorRef";
 import { Act, Btn, Chip, Confirm, Icon, IconBtn, Loading, Page, Row, Section, toast } from "../components/ui";
-import type { AwayResult, EngineStatus, ResolvedChapter } from "../types";
+import type { EngineStatus, ResolvedChapter } from "../types";
 
 const OCC_REASON: Record<string, string> = { forced: "forced on", forced_off: "forced off", rule: "set by rule", template: "a template runs" };
 
@@ -45,11 +42,11 @@ function endsBy(st: EngineStatus): string | null {
 }
 
 /** What Now says while the running chapter fades out, as the building is quiet. Someone seen brings the look back until the
- * end's latest time (`late`: it has passed); from then on the fade runs to its end whatever the sensor says. While nothing can
- * be sent (auto mode is off, or Home Assistant is away) neither is promised. */
+ * end's latest time (`late`: it has passed); from then on the fade runs to its end whatever the sensor says. While Home Assistant
+ * is away nothing can be sent, and neither is promised. (Switching Cadence off stops the fade-out, so none is under way then.) */
 function fadingOut(st: EngineStatus, until: string, late: boolean): string {
   const said = `Quiet: fading out until ${fmtTime(until)}.`;
-  if (!st.auto_active || !st.ha_connected) return said;
+  if (!st.ha_connected) return said;
   return late ? `${said} It is past its latest time, so it ends then.` : `${said} Someone seen brings it back.`;
 }
 
@@ -117,8 +114,8 @@ export function Now({ live }: { live: Live }) {
     }
   };
 
-  // The away routes answer with a message written to be shown as it is, also when nothing was done.
-  const awayAct = async (fn: () => Promise<AwayResult>) => {
+  // The switch's route and the away ones answer with a message written to be shown as it is, also when nothing was done.
+  const answered = async (fn: () => Promise<{ ok: boolean; message: string | null }>) => {
     setBusy(true);
     try {
       const r = await fn();
@@ -288,7 +285,7 @@ export function Now({ live }: { live: Live }) {
                     </Chip>
                   ))}
                 </div>
-                <p className="help">Applying a chapter by hand releases any hold and fires its scenes immediately. The schedule takes over again at the next chapter.</p>
+                <p className="help">Applying a chapter by hand releases any hold and fires its scenes immediately.{st.paused ? null : " The schedule takes over again at the next chapter."}</p>
               </div>
             ) : null}
           </Section>
@@ -297,12 +294,7 @@ export function Now({ live }: { live: Live }) {
         {/* ----------------------------------------------------------- right */}
         <div className="col">
           <Section icon={mdiTuneVariant} title="Control">
-            <div className="act-grid three">
-              <Act icon={mdiPlay} title="Force on today" sub="Auto runs whatever the schedule says" on={st.auto_override === "on"} disabled={busy} onClick={() => act(() => api.post("api/engine/auto", { mode: "on" }), "Auto forced on for today")} />
-              <Act icon={mdiPause} title="Off today" sub="Cadence leaves the building alone" on={st.auto_override === "off"} disabled={busy} onClick={() => act(() => api.post("api/engine/auto", { mode: "off" }), "Auto off for today")} />
-              <Act icon={mdiCalendarClock} title="Schedule" sub="Follow the weekly windows" on={st.auto_override === "none"} disabled={busy} onClick={() => act(() => api.post("api/engine/auto", { mode: "none" }), "Back to the schedule")} />
-            </div>
-            <Row icon={mdiRobotOutline} tone={st.auto_active ? "on" : undefined} title={st.auto_active ? "Auto mode" : "Manual"} sub={st.auto_reason} />
+            <CadenceSwitch paused={st.paused} disabled={busy} onSwitch={(mode) => answered(() => api.post("api/engine/switch", { mode }))} />
             {st.presence ? (
               <Row icon={mdiMotionSensor} tone={st.presence.state === "in_use" ? "on" : undefined} title={presenceText(st.presence)} sub={st.presence.state === "in_use" && st.presence.cause ? st.presence.cause : st.presence.sensor} />
             ) : null}
@@ -311,11 +303,11 @@ export function Now({ live }: { live: Live }) {
                 <Row compact icon={AWAY_ICON} tone={away.sensor_down ? "warn" : away.state === "visit" ? "on" : undefined} title={awayLine.title} sub={awayLine.sub} />
                 <div className="join">
                   {away.state === "visit" ? (
-                    <Btn disabled={busy} title="For someone on the way out: go to the away lights without waiting for the quiet time" onClick={() => awayAct(awayApi.now)}>
+                    <Btn disabled={busy} title="For someone on the way out: go to the away lights without waiting for the quiet time" onClick={() => answered(awayApi.now)}>
                       Away lights now
                     </Btn>
                   ) : null}
-                  <Confirm text="End away now?" disabled={busy} onYes={() => awayAct(awayApi.end)}>
+                  <Confirm text="End away now?" disabled={busy} onYes={() => answered(awayApi.end)}>
                     End away
                   </Confirm>
                 </div>
@@ -354,7 +346,7 @@ export function Now({ live }: { live: Live }) {
                   </Btn>
                 </div>
               </div>
-            ) : (
+            ) : st.paused ? null : ( // while Cadence is off a change by hand is not judged
               <p className="help">No manual hold. What happens when the lights are changed by hand depends on the chapter's choice.</p>
             )}
             <div className="act-grid">

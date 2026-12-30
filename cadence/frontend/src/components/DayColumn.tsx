@@ -267,22 +267,6 @@ export function DayColumn(props: {
           <div className="night" style={{ top: pct(ss) + "%", bottom: 0 }} />
         </>
       ) : null}
-      {d.auto_mode === "on" ? <div className="auto" style={{ top: 0, bottom: 0 }} /> : null}
-      {d.auto_mode === "windows"
-        ? d.auto_windows.map((w, i) => {
-            const [sh, sm] = w.start.split(":").map(Number);
-            const [eh, em] = w.end.split(":").map(Number);
-            const s = sh * 60 + sm;
-            const e = eh * 60 + em;
-            if (e > s) return <div key={i} className="auto" style={{ top: pct(s) + "%", height: pct(e - s) + "%" }} />;
-            return (
-              <span key={i}>
-                <div className="auto" style={{ top: pct(s) + "%", bottom: 0 }} />
-                <div className="auto" style={{ top: 0, height: pct(e) + "%" }} />
-              </span>
-            );
-          })
-        : null}
       {d.events.map((ev, i) => {
         if (ev.all_day) return <div key={i} className="event" style={{ top: "0.5%", bottom: "0.5%" }} title={ev.summary ?? ""} />;
         const s = minutesOfDay(ev.start);
