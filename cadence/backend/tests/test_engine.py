@@ -362,13 +362,13 @@ async def test_sensor_group_reference_any_and_all(engine, fake_ha):
     engine.save_settings(s)
     fake_ha.set("binary_sensor.a", "on")
     fake_ha.set("binary_sensor.b", "off")
-    assert engine._sensor_state("group:lounge") == "on"
-    assert engine._sensor_state("group:both") == "off"
-    assert engine._sensor_state("group:missing") is None
-    assert engine._sensor_state("binary_sensor.b") == "off"
-    assert engine._sensor_label("group:lounge") == "Lounge (group)"
+    assert engine._sensor_state("group:lounge", engine.settings()) == "on"
+    assert engine._sensor_state("group:both", engine.settings()) == "off"
+    assert engine._sensor_state("group:missing", engine.settings()) is None
+    assert engine._sensor_state("binary_sensor.b", engine.settings()) == "off"
+    assert engine._sensor_label("group:lounge", engine.settings()) == "Lounge (group)"
     fake_ha.set("binary_sensor.b", "on")
-    assert engine._sensor_state("group:both") == "on"
+    assert engine._sensor_state("group:both", engine.settings()) == "on"
 
 
 async def test_hold_on_sensor_group(engine, fake_ha):

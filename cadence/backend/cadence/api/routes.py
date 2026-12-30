@@ -1211,11 +1211,11 @@ def build_router(host: Engine | Site) -> APIRouter:
             raise HTTPException(400, str(exc)) from exc
         except Exception as exc:  # noqa: BLE001 — HA / Spotify error
             raise HTTPException(502, f"Spotify search failed: {exc}") from exc
-        return {"entity": engine.spotify_entity(), "items": items}
+        return {"entity": engine.spotify_entity(engine.settings()), "items": items}
 
     @r.get("/spotify/devices")
     async def spotify_devices(engine: Engine = Depends(pick)) -> dict:
-        eid = engine.spotify_entity()
+        eid = engine.spotify_entity(engine.settings())
         st = engine.ha.states.get(eid) if eid else None
         devices = list(((st or {}).get("attributes") or {}).get("source_list") or [])
         return {"entity": eid, "devices": devices}

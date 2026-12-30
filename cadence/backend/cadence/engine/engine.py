@@ -3662,7 +3662,7 @@ class Engine:
     ) -> Variant | None:
         """The look `chapter` gets in `ctx`. `day` is the chapter's own day (a chapter carried past midnight, or one
         marked after it, is its night's), for a look's own conditions (`_look_holds`); `s` the settings the caller
-        already has, read only when a look has such conditions and none was given."""
+        goes by, for the same: whoever may have a look with conditions gives both."""
         if not chapter.variants:
             return None
         if forced:
@@ -3695,7 +3695,7 @@ class Engine:
             return False
         return True
 
-    def _look_holds(self, conds: list[RuleCondition], day: date | None, s: Settings | None) -> bool:
+    def _look_holds(self, conds: list[RuleCondition], day: date | None, s: Settings) -> bool:
         """Whether a look's own conditions (`VariantCondition.conditions`: named conditions above all) all hold. Judged as a
         music choice's are: for `day`, the chapter's own day, with the site's named conditions, what is switched by hand or
         by a calendar pick for that day, the calendars as read for that day (one not read is asked for again, as for a
@@ -3706,7 +3706,6 @@ class Engine:
             return True
         if day is None or self._place is None:
             return False
-        s = s or self.settings()
         named, read = self._named_conditions(s), self._day_read(day, s)
         every = self._with_named(conds, named)
         if any(c.kind == "calendar" for c in every):
@@ -4457,12 +4456,11 @@ class Engine:
         self.music_failed = {k: v for k, v in self.music_failed.items() if k.split("|")[0] in keep}
 
     # ------------------------------------------------------------------ sensor references
-    def _sensor_state(self, ref: str | None, s: Settings | None = None) -> str | None:
+    def _sensor_state(self, ref: str | None, s: Settings) -> str | None:
         """State of a sensor reference: a Home Assistant entity or a Cadence sensor group (group:<id>)."""
         if not ref:
             return None
         if ref.startswith("group:"):
-            s = s or self.settings()
             g = next((g for g in s.sensor_groups if g.id == ref[6:]), None)
             if not g or not g.entities:
                 return None
@@ -4500,11 +4498,10 @@ class Engine:
                 return str(self.ha.attr(e, "friendly_name") or e)
         return self._sensor_label(ref, s) or "sensor"
 
-    def _sensor_label(self, ref: str | None, s: Settings | None = None) -> str | None:
+    def _sensor_label(self, ref: str | None, s: Settings) -> str | None:
         if not ref:
             return None
         if ref.startswith("group:"):
-            s = s or self.settings()
             g = next((g for g in s.sensor_groups if g.id == ref[6:]), None)
             return f"{g.name} (group)" if g else ref
         return ref
@@ -7566,8 +7563,7 @@ class Engine:
         self.wake()
 
     # ------------------------------------------------------------------ spotify
-    def spotify_entity(self, s: Settings | None = None) -> str | None:
-        s = s or self.settings()
+    def spotify_entity(self, s: Settings) -> str | None:
         if s.spotify_entity:
             return s.spotify_entity
         for eid, st in self.ha.states.items():
@@ -7577,7 +7573,7 @@ class Engine:
 
     async def spotify_search(self, query: str, kind: str, limit: int = 12) -> list[dict]:
         """Search playlists / albums / artists through the SpotifyPlus integration (read-only)."""
-        eid = self.spotify_entity()
+        eid = self.spotify_entity(self.settings())
         if not eid:
             raise RuntimeError("no SpotifyPlus media_player configured (Settings → System → Connections)")
         service = {"playlist": "search_playlists", "album": "search_albums", "artist": "search_artists"}.get(kind)
