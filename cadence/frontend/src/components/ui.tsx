@@ -117,11 +117,11 @@ export function Section(props: { icon?: string; title?: React.ReactNode; count?:
 }
 
 /** Icon + title + subtitle action tile. */
-export function Act(props: { icon: string; title: React.ReactNode; sub?: React.ReactNode; onClick?: () => void; disabled?: boolean; on?: boolean; danger?: boolean; busy?: boolean; inline?: boolean; className?: string; title_attr?: string }) {
+export function Act(props: { icon: string; title: React.ReactNode; sub?: React.ReactNode; onClick?: () => void; disabled?: boolean; danger?: boolean; busy?: boolean; inline?: boolean; className?: string; title_attr?: string }) {
   return (
     <button
       type="button"
-      className={"act" + (props.on ? " on" : "") + (props.danger ? " danger" : "") + (props.busy ? " busy" : "") + (props.inline ? " inline" : "") + (props.className ? " " + props.className : "")}
+      className={"act" + (props.danger ? " danger" : "") + (props.busy ? " busy" : "") + (props.inline ? " inline" : "") + (props.className ? " " + props.className : "")}
       onClick={props.onClick}
       disabled={props.disabled}
       title={props.title_attr}

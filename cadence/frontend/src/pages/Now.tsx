@@ -24,12 +24,12 @@ import { useState } from "react";
 import { api, awayApi, capital, fmtTime, hhmmAt, href, isFirstStoryline, minutesOfDay, type useLive } from "../api";
 import { withNoTemplate } from "../chapterUse";
 import { AWAY_ICON, awayText } from "../components/Away";
-import { CadenceSwitch } from "../components/CadenceSwitch";
+import { CadenceSwitch, stateOf } from "../components/CadenceSwitch";
 import { presenceText } from "../components/Presence";
 import { Track, lightFrom, orSooner, runningIds, todaysRow } from "../components/Track";
 import { sensorLabel, useSensorGroups, useSkyLevels } from "../components/SensorRef";
 import { Act, Btn, Chip, Confirm, Icon, IconBtn, Loading, Page, Row, Section, toast } from "../components/ui";
-import type { EngineStatus, ResolvedChapter } from "../types";
+import type { AwayResult, EngineStatus, ResolvedChapter } from "../types";
 
 const OCC_REASON: Record<string, string> = { forced: "forced on", forced_off: "forced off", rule: "set by rule", template: "a template runs" };
 
@@ -95,18 +95,22 @@ export function Now({ live }: { live: Live }) {
   const late = !!latest && Date.parse(st.now) >= Date.parse(latest);
   // An evening carried from yesterday's template says so beside its start, while its end still waits.
   const lateUntil = st.carry_over?.template && st.chapter?.end_pending && !late ? latest : null;
+  // While Cadence is off the page promises nothing of what it does to the lights by itself, the end of a manual hold among it: the
+  // switch's own words say it all. (Which chapter runs and which is next still shows: the clock goes on.)
+  const state = stateOf(st);
   // The latest change by hand, from today, that did not start a hold. While a hold is in force only the hold card shows:
   // an earlier change's line (put back, say) would read as what is happening now.
   const hc = st.hand_change;
   const handDid: Record<string, string> = { put_back: "put back", carry_on: "carrying on", gave_up: "Cadence has stopped putting it back" };
   const handDone =
-    hc && !st.hold.active && hc.outcome !== "hold" && handDid[hc.outcome] && hc.at.slice(0, 10) === st.date ? { ...hc, did: handDid[hc.outcome] } : null;
+    hc && state === "running" && hc.outcome !== "hold" && handDid[hc.outcome] && hc.at.slice(0, 10) === st.date ? { ...hc, did: handDid[hc.outcome] } : null;
 
-  const act = async (fn: () => Promise<unknown>, ok: string) => {
+  // `ok` is said once it is done; none where whoever asks says it.
+  const act = async (fn: () => Promise<unknown>, ok?: string) => {
     setBusy(true);
     try {
       await fn();
-      toast(ok);
+      if (ok) toast(ok);
     } catch (e) {
       toast(String((e as Error).message), true);
     } finally {
@@ -114,8 +118,8 @@ export function Now({ live }: { live: Live }) {
     }
   };
 
-  // The switch's route and the away ones answer with a message written to be shown as it is, also when nothing was done.
-  const answered = async (fn: () => Promise<{ ok: boolean; message: string | null }>) => {
+  // The away routes answer with a message written to be shown as it is, also when nothing was done.
+  const awayAct = async (fn: () => Promise<AwayResult>) => {
     setBusy(true);
     try {
       const r = await fn();
@@ -149,7 +153,7 @@ export function Now({ live }: { live: Live }) {
             {templateLabel}
             {templateHint ? <span className="muted"> · {templateHint}</span> : null}
           </Chip>
-          {st.hold.active ? <Chip tone="warn">Holding</Chip> : null}
+          {state === "hold" ? <Chip tone="warn">Holding</Chip> : null}
           {st.dry_run ? <Chip tone="attn">Dry run</Chip> : null}
         </div>
       }
@@ -285,7 +289,7 @@ export function Now({ live }: { live: Live }) {
                     </Chip>
                   ))}
                 </div>
-                <p className="help">Applying a chapter by hand releases any hold and fires its scenes immediately.{st.paused ? null : " The schedule takes over again at the next chapter."}</p>
+                <p className="help">Applying a chapter by hand releases any hold and fires its scenes immediately.{state === "off" ? null : " The schedule takes over again at the next chapter."}</p>
               </div>
             ) : null}
           </Section>
@@ -294,60 +298,64 @@ export function Now({ live }: { live: Live }) {
         {/* ----------------------------------------------------------- right */}
         <div className="col">
           <Section icon={mdiTuneVariant} title="Control">
-            <CadenceSwitch paused={st.paused} disabled={busy} onSwitch={(mode) => answered(() => api.post("api/engine/switch", { mode }))} />
-            {st.presence ? (
-              <Row icon={mdiMotionSensor} tone={st.presence.state === "in_use" ? "on" : undefined} title={presenceText(st.presence)} sub={st.presence.state === "in_use" && st.presence.cause ? st.presence.cause : st.presence.sensor} />
-            ) : null}
-            {away?.active && awayLine ? (
-              <div className="sub">
-                <Row compact icon={AWAY_ICON} tone={away.sensor_down ? "warn" : away.state === "visit" ? "on" : undefined} title={awayLine.title} sub={awayLine.sub} />
-                <div className="join">
-                  {away.state === "visit" ? (
-                    <Btn disabled={busy} title="For someone on the way out: go to the away lights without waiting for the quiet time" onClick={() => answered(awayApi.now)}>
-                      Away lights now
-                    </Btn>
-                  ) : null}
-                  <Confirm text="End away now?" disabled={busy} onYes={() => answered(awayApi.end)}>
-                    End away
-                  </Confirm>
-                </div>
-              </div>
-            ) : awayLine ? (
-              <Row
-                icon={AWAY_ICON}
-                title={awayLine.title}
-                sub={
-                  <>
-                    {away?.periods[0]?.note ? `${away.periods[0].note} · ` : ""}
-                    <a className="link" href={href("settings/away")}>
-                      Settings → Away
-                    </a>
-                  </>
-                }
-              />
-            ) : null}
-            <div className="divider" />
-            {st.hold.active ? (
-              <div className="sub" style={{ background: "color-mix(in srgb, var(--danger) 10%, transparent)" }}>
-                <Row
-                  compact
-                  icon={mdiHandBackRightOutline}
-                  tone="bad"
-                  title={`Manual hold — ${st.hold.reason}`}
-                  sub={
-                    <>
-                      Since {fmtTime(st.hold.since)} · resumes {st.hold.until ? fmtTime(st.hold.until) : st.chapter?.end_pending ? "when the chapter ends" : "at the next chapter"}
-                    </>
-                  }
-                />
-                <div>
-                  <Btn variant="primary" disabled={busy} onClick={() => act(() => api.post("api/engine/hold/release"), "Hold released")}>
-                    Resume automation now
-                  </Btn>
-                </div>
-              </div>
-            ) : st.paused ? null : ( // while Cadence is off a change by hand is not judged
-              <p className="help">No manual hold. What happens when the lights are changed by hand depends on the chapter's choice.</p>
+            <CadenceSwitch paused={st.paused} disabled={busy} act={act} />
+            {state === "off" ? null : (
+              <>
+                {st.presence ? (
+                  <Row icon={mdiMotionSensor} tone={st.presence.state === "in_use" ? "on" : undefined} title={presenceText(st.presence)} sub={st.presence.state === "in_use" && st.presence.cause ? st.presence.cause : st.presence.sensor} />
+                ) : null}
+                {away?.active && awayLine ? (
+                  <div className="sub">
+                    <Row compact icon={AWAY_ICON} tone={away.sensor_down ? "warn" : away.state === "visit" ? "on" : undefined} title={awayLine.title} sub={awayLine.sub} />
+                    <div className="join">
+                      {away.state === "visit" ? (
+                        <Btn disabled={busy} title="For someone on the way out: go to the away lights without waiting for the quiet time" onClick={() => awayAct(awayApi.now)}>
+                          Away lights now
+                        </Btn>
+                      ) : null}
+                      <Confirm text="End away now?" disabled={busy} onYes={() => awayAct(awayApi.end)}>
+                        End away
+                      </Confirm>
+                    </div>
+                  </div>
+                ) : awayLine ? (
+                  <Row
+                    icon={AWAY_ICON}
+                    title={awayLine.title}
+                    sub={
+                      <>
+                        {away?.periods[0]?.note ? `${away.periods[0].note} · ` : ""}
+                        <a className="link" href={href("settings/away")}>
+                          Settings → Away
+                        </a>
+                      </>
+                    }
+                  />
+                ) : null}
+                <div className="divider" />
+                {state === "hold" ? (
+                  <div className="sub" style={{ background: "color-mix(in srgb, var(--danger) 10%, transparent)" }}>
+                    <Row
+                      compact
+                      icon={mdiHandBackRightOutline}
+                      tone="bad"
+                      title={`Manual hold — ${st.hold.reason}`}
+                      sub={
+                        <>
+                          Since {fmtTime(st.hold.since)} · resumes {st.hold.until ? fmtTime(st.hold.until) : st.chapter?.end_pending ? "when the chapter ends" : "at the next chapter"}
+                        </>
+                      }
+                    />
+                    <div>
+                      <Btn variant="primary" disabled={busy} onClick={() => act(() => api.post("api/engine/hold/release"), "Hold released")}>
+                        Resume automation now
+                      </Btn>
+                    </div>
+                  </div>
+                ) : (
+                  <p className="help">No manual hold. What happens when the lights are changed by hand depends on the chapter's choice.</p>
+                )}
+              </>
             )}
             <div className="act-grid">
               <Act icon={mdiRefresh} title="Re-apply current chapter" sub="Fires the chapter's scenes and starts its music again" disabled={busy} onClick={() => act(() => api.post("api/engine/apply", {}), "Re-applied the current chapter")} />

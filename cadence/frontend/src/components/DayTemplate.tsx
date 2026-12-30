@@ -3,7 +3,7 @@ import { useRef, useState } from "react";
 import { capital, planApi } from "../api";
 import { withNoTemplate } from "../chapterUse";
 import type { DayView, Paused, SetTemplateBody, Template, TemplateOutlook } from "../types";
-import { offText } from "./CadenceSwitch";
+import { offText, useSubject } from "./CadenceSwitch";
 import { Act, Btn, Chip, Confirm, Dialog, Icon, Segmented, toast, Toggle, useSettle } from "./ui";
 
 /** What `busy` holds while Back to automatic is on its way. No template has an empty id. */
@@ -112,6 +112,7 @@ const FADES = [2, 5, 10, 20];
  */
 export function SwitchTodayDialog(props: { date: string; template: Template | null; outlook: TemplateOutlook | null; detached: boolean; paused: Paused | undefined; onClose: () => void; onDone: (message: string) => void }) {
   const { template, outlook, paused } = props;
+  const subject = useSubject();
   const [fade, setFade] = useState(5);
   const [keepMusic, setKeepMusic] = useState(false);
   const [sending, setSending] = useState<string | null>(null);
@@ -150,7 +151,7 @@ export function SwitchTodayDialog(props: { date: string; template: Template | nu
           <>
             <div className="switch-note">
               <Icon path={mdiClockAlertOutline} />
-              <span>{offText(paused)}</span>
+              <span>{offText(subject, paused)}</span>
             </div>
             <Btn variant="primary" icon={sending ? mdiLoading : undefined} className={sending ? "busy" : undefined} disabled={sending !== null} onClick={() => go("set", {})}>
               Set for today

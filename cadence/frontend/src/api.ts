@@ -250,6 +250,12 @@ export function runningStorylines(list: Storyline[] | null): Storyline[] {
   return (list ?? []).filter((s) => !s.problem);
 }
 
+/** The name of the storyline shown, on a site with more than one; null on a site with one, and until the list is known. */
+export function useShownName(): string | null {
+  const list = runningStorylines(useStorylines());
+  return list.length < 2 ? null : (list.find((s) => s.id === STORYLINE)?.name ?? null);
+}
+
 /** Whether a message or a log line, which names its storyline unless it is the first's or the site's, is this page's. */
 export const isOurs = (x: { storyline?: string }) => (x.storyline ?? FIRST) === STORYLINE;
 

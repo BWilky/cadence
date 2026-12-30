@@ -1,6 +1,6 @@
 import { mdiAlertCircleOutline, mdiInformationOutline, mdiLayersTripleOutline, mdiLightningBoltOutline, mdiPlus, mdiTrashCanOutline } from "@mdi/js";
 import { useEffect, useRef, useState } from "react";
-import { ApiError, SETTLE_MS, STORYLINE, api, href, isLoadingAfresh, loadStorylines, runningStorylines, useStorylines, useStorylinesSettled } from "../api";
+import { ApiError, SETTLE_MS, STORYLINE, api, href, isLoadingAfresh, loadStorylines, useShownName, useStorylines, useStorylinesSettled } from "../api";
 import { isStorylineField } from "../settingsSave";
 import type { Settings, Storyline, StorylineContents } from "../types";
 import { Btn, Chip, COLORS, ColorPicker, Confirm, Dialog, Field, Icon, Loading, Row, Section, Switch, toast } from "./ui";
@@ -8,12 +8,12 @@ import { Btn, Chip, COLORS, ColorPicker, Confirm, Dialog, Field, Icon, Loading, 
 /** Whose a setting is, as a chip: "Whole site", or the name of the storyline shown when each has its own. `of` is the
  * setting, or "site" where there is no setting to name. Nothing on a site with one storyline. */
 export function Whose({ of }: { of: keyof Settings | "site" }) {
-  const list = runningStorylines(useStorylines());
-  if (list.length < 2) return null;
+  const name = useShownName();
+  if (name === null) return null;
   const own = of !== "site" && isStorylineField(of);
   return (
     <Chip sm className="whose">
-      <span className="ell">{own ? list.find((s) => s.id === STORYLINE)?.name : "Whole site"}</span>
+      <span className="ell">{own ? name : "Whole site"}</span>
     </Chip>
   );
 }

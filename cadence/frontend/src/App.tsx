@@ -1,7 +1,7 @@
 import { mdiBookmarkMultipleOutline, mdiBookOpenPageVariantOutline, mdiCalendarMonthOutline, mdiCogOutline, mdiHistory, mdiHomeAssistant, mdiLampOutline, mdiLightningBoltOutline, mdiPaletteOutline, mdiPlayCircleOutline, mdiThemeLightDark } from "@mdi/js";
 import { useEffect, useState } from "react";
 import { ARRIVAL, boot, capital, href, useHashRoute, useLive } from "./api";
-import { howOff } from "./components/CadenceSwitch";
+import { howSwitched, stateOf } from "./components/CadenceSwitch";
 import { StorylineSwitch } from "./components/StorylineSwitch";
 import { Chip, Icon, Toaster, toast } from "./components/ui";
 import { Chapters } from "./pages/Chapters";
@@ -57,12 +57,12 @@ export default function App() {
     if (tab.left < box.left || tab.right > box.right) strip.scrollLeft += tab.left - box.left - (box.width - tab.width) / 2;
   }, [current]);
 
-  // One chip summarising the engine, like "1 offline" on the sheets. Off comes before a hold, as in the status entity's state.
+  // One chip summarising the engine, like "1 offline" on the sheets.
   const chip = !st ? (
     <Chip tone={live.connected ? undefined : "warn"}>{live.connected ? "connecting…" : "offline"}</Chip>
-  ) : st.paused ? (
-    <Chip>{capital(howOff(st.paused))}</Chip>
-  ) : st.hold.active ? (
+  ) : stateOf(st) === "off" ? (
+    <Chip>{capital(howSwitched(st.paused))}</Chip>
+  ) : stateOf(st) === "hold" ? (
     <Chip tone="warn">Holding</Chip>
   ) : (
     <Chip tone="on">{st.dry_run ? "Running · dry run" : "Running"}</Chip>
