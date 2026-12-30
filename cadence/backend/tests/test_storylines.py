@@ -49,7 +49,6 @@ def _storyline(store, fake_ha, tmp_path, sid="exterior", *, connect=True) -> Eng
         eng.store.put("template", "x_day", {"id": "x_day", "name": "Exterior day", "chapters": [night]})
         s = eng.settings()
         s.default_template_id = "x_day"
-        s.auto_source = "always"
         eng.save_settings(s)
     if connect:
         eng._on_connection(True)
@@ -182,29 +181,29 @@ async def test_entities_are_named_for_the_storyline(engine, store, fake_ha, tmp_
 
 async def test_a_command_goes_to_the_storyline_it_names(engine, store, fake_ha, tmp_path):
     ext = _storyline(store, fake_ha, tmp_path)
-    await fake_ha.emit_event("cadence_command", {"command": "auto", "mode": "off", "storyline": "exterior"})
+    await fake_ha.emit_event("cadence_command", {"command": "switch", "mode": "off", "storyline": "exterior"})
     await asyncio.gather(*engine._command_tasks, *ext._command_tasks)
-    assert ext.auto_override == "off" and engine.auto_override == "none"
-    await fake_ha.emit_event("cadence_command", {"command": "auto", "mode": "off"})
+    assert ext.paused is not None and engine.paused is None
+    await fake_ha.emit_event("cadence_command", {"command": "switch", "mode": "off"})
     await asyncio.gather(*engine._command_tasks, *ext._command_tasks)
-    assert engine.auto_override == "off"
+    assert engine.paused is not None
 
 
 async def test_a_command_for_an_unknown_storyline_is_answered_by_main(engine, store, fake_ha, tmp_path):
     ext = _storyline(store, fake_ha, tmp_path)
-    await fake_ha.emit_event("cadence_command", {"command": "auto", "mode": "off", "storyline": "nowhere"})
+    await fake_ha.emit_event("cadence_command", {"command": "switch", "mode": "off", "storyline": "nowhere"})
     await asyncio.gather(*engine._command_tasks, *ext._command_tasks)
     assert engine.last_command["ok"] is False and "nowhere" in engine.last_command["message"]
-    assert engine.auto_override == "none" and ext.auto_override == "none" and ext.last_command is None
+    assert engine.paused is None and ext.paused is None and ext.last_command is None
 
 
 async def test_a_direct_command_with_no_storyline_is_for_that_engine(engine, store, fake_ha, tmp_path):
     ext = _storyline(store, fake_ha, tmp_path)
-    assert await ext.handle_command({"command": "auto", "mode": "off"}, {}) is True
-    assert ext.auto_override == "off" and engine.auto_override == "none"
+    assert await ext.handle_command({"command": "switch", "mode": "off"}, {}) is True
+    assert ext.paused is not None and engine.paused is None
     assert ext.last_command["ok"] is True
-    assert await ext.handle_command({"command": "auto", "mode": "on", "storyline": "main"}, {}) is False
-    assert ext.auto_override == "off"
+    assert await ext.handle_command({"command": "switch", "mode": "on", "storyline": "main"}, {}) is False
+    assert ext.paused is not None
 
 
 async def test_the_mirror_keeps_every_storylines_lamp_scenes(engine, store, fake_ha, tmp_path):
@@ -342,7 +341,7 @@ async def test_a_0_13_store_runs_as_before_and_gains_nothing(store, fake_ha, tmp
     after = {kind: store.list(kind) for kind in before}
     assert after == before
     assert store.list("storyline") == []
-    assert eng.settings().schema_version == 2
+    assert eng.settings().schema_version == 3
     assert all("storyline" not in row for row in store.recent_log(200))
 
 

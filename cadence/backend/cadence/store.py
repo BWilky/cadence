@@ -7,10 +7,11 @@ the documents their shape; this module just gets them on and off disk safely.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import sqlite3
 import time
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +20,7 @@ class Store:
     def __init__(self, path: Path) -> None:
         self.path = path
         self._lock = asyncio.Lock()
+        self._together = False  # inside `together`: what is written waits for its end
         self._conn = sqlite3.connect(str(path), check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA journal_mode=WAL")
@@ -38,6 +40,21 @@ class Store:
 
     def close(self) -> None:
         self._conn.close()
+
+    @contextlib.contextmanager
+    def together(self) -> Iterator[None]:
+        """What is written within, documents and log lines, goes in together at the end, or, when anything fails or the add-on
+        stops, not at all. For work that waits for nothing: whatever else is written meanwhile would be part of it."""
+        self._together = True
+        try:
+            with self._conn:  # commits at the end, or puts everything back
+                yield
+        finally:
+            self._together = False
+
+    def _commit(self) -> None:
+        if not self._together:
+            self._conn.commit()
 
     # ---------------------------------------------------------------- documents
     def get(self, kind: str, id_: str) -> dict | None:
@@ -67,11 +84,11 @@ class Store:
             "ON CONFLICT(kind,id) DO UPDATE SET body=excluded.body, updated_at=excluded.updated_at",
             (kind, id_, json.dumps(body), time.time()),
         )
-        self._conn.commit()
+        self._commit()
 
     def delete(self, kind: str, id_: str) -> bool:
         cur = self._conn.execute("DELETE FROM docs WHERE kind=? AND id=?", (kind, id_))
-        self._conn.commit()
+        self._commit()
         return cur.rowcount > 0
 
     def forget_storyline(self, sid: str, tagged: Iterable[str], keyed: Iterable[str]) -> None:
@@ -95,7 +112,7 @@ class Store:
             "INSERT INTO log(ts,level,kind,message,detail,storyline) VALUES(?,?,?,?,?,?)",
             (ts, level, kind, message, det, storyline),
         )
-        self._conn.commit()
+        self._commit()
         # Keep the log bounded.
         self._conn.execute("DELETE FROM log WHERE seq < (SELECT MAX(seq) FROM log) - 5000")
         entry = {"seq": cur.lastrowid, "ts": ts, "level": level, "kind": kind, "message": message, "detail": detail}

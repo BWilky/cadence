@@ -56,7 +56,7 @@ def test_migration_from_0_11(store):
     )
     assert migrate_settings(store) is True
     s = Settings(**store.get("settings", "main"))
-    assert s.schema_version == 2 and s.sky.lux_entity == "sensor.lux"
+    assert s.schema_version == 3 and s.sky.lux_entity == "sensor.lux"
     assert [(lv.key, lv.low, lv.high) for lv in s.sky.levels] == [("dark", None, None), ("cloudy", 10, 90), ("sunny", 300, 500)]
 
 
@@ -92,7 +92,7 @@ def test_migration_run_again_keeps_the_owner_s_levels(store):
     migrate_settings(store)  # the engine runs this at every start
     s = Settings(**store.get("settings", "main"))
     assert [lv.key for lv in s.sky.levels] == ["dark", "overcast", "level_3", "sunny"]
-    assert (s.schema_version, s.sky.no_sensor_level) == (2, "overcast")
+    assert (s.schema_version, s.sky.no_sensor_level) == (3, "overcast")
 
 
 @pytest.mark.parametrize("bad", [None, 0, -5, "", "lots", True, [30], {"lux": 30}, "nan", "inf"])
@@ -182,8 +182,8 @@ def test_settings_are_stored_at_the_current_schema_whatever_the_body_says(engine
     body = engine.settings().model_dump()
     body["schema_version"] = 1
     r = _client(engine).put("/api/settings", json=body)
-    assert r.status_code == 200 and r.json()["schema_version"] == 2
-    assert engine.store.get("settings", "main")["schema_version"] == 2
+    assert r.status_code == 200 and r.json()["schema_version"] == 3
+    assert engine.store.get("settings", "main")["schema_version"] == 3
 
 
 def test_a_0_11_page_saving_keeps_the_light_levels(engine):
@@ -197,7 +197,7 @@ def test_a_0_11_page_saving_keeps_the_light_levels(engine):
     r = _client(engine).put("/api/settings", json=body)
     assert r.status_code == 200
     stored = engine.store.get("settings", "main")
-    assert stored["schema_version"] == 2
+    assert stored["schema_version"] == 3
     assert [lv["key"] for lv in stored["sky"]["levels"]] == ["dark", "overcast", "level_3", "sunny"]
     assert (stored["sky"]["no_sensor_level"], stored["sky"]["smooth_minutes"], stored["sky"]["lux_entity"]) == ("overcast", 20, "sensor.porch_lux")
 
@@ -206,22 +206,21 @@ def test_save_settings_and_a_seed_import_write_the_current_schema(engine):
     s = engine.settings()
     s.schema_version = 1
     engine.save_settings(s)
-    assert engine.store.get("settings", "main")["schema_version"] == 2
+    assert engine.store.get("settings", "main")["schema_version"] == 3
     raw = engine.store.get("settings", "main")
     raw["schema_version"] = 1
     engine.store.put("settings", "main", raw)
     load_seed(engine.store, "starter")
-    assert engine.store.get("settings", "main")["schema_version"] == 2
+    assert engine.store.get("settings", "main")["schema_version"] == 3
 
 
 def test_a_starter_set_up_keeps_the_sites_name(engine):
-    """A name is the building's, not a set-up's: neither "Add missing" nor "Replace" changes it. The rest of the settings the
-    set-up has, "Replace" takes from it, as before."""
+    """A name is the building's, not a set-up's: neither "Add missing" nor "Replace" changes it."""
     s = engine.settings()
     assert s.site_name == "Cadence"  # a first start takes the set-up's
-    s.site_name, s.auto_source = "Example Hall", "always"
+    s.site_name = "Example Hall"
     engine.save_settings(s)
     load_seed(engine.store, "starter")
-    assert (engine.settings().site_name, engine.settings().auto_source) == ("Example Hall", "always")
+    assert engine.settings().site_name == "Example Hall"
     load_seed(engine.store, "starter", replace=True)
-    assert (engine.settings().site_name, engine.settings().auto_source) == ("Example Hall", "either")
+    assert engine.settings().site_name == "Example Hall"

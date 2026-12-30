@@ -110,7 +110,7 @@ async def test_switched_on_off_and_back_for_today_through_the_route(eng, fake_ha
     assert _sent(fake_ha, n) == []  # the switch sends nothing: the tick judges
     await _tick(eng, DAY, 10, 0)
     assert _decision(eng) == ["group", "standard_day", True, {"occupied": True, "note": "Group in"}]
-    assert _extras(eng) == [True, "default", "Group in"]
+    assert _extras(eng) == [True, "Group in"]
     assert _said(eng)[1:] == ["2026-09-22: now 'Standard day' (Group), was 'Vacant' (Weekdays): switched on by hand, from the next chapter"]
     assert _sent(fake_ha, n) == [] and eng.applied["deferred"] and eng.last_status.template_id == "standard_day"
 
@@ -298,7 +298,6 @@ def _exterior(ext, fake_ha) -> None:
         ext.store.put(KIND_TEMPLATE, tid, Template(id=tid, name=name, chapters=[ch]).model_dump())
     s = ext.settings()
     s.default_template_id = "x_day"
-    s.auto_source = "always"
     s.rules = [
         TemplateRule(id="x_group", name="Outside group", template_id="x_group", conditions=[_named("group_in")]),
         TemplateRule(id="x_every", name="Every day outside", template_id="x_day"),
@@ -495,16 +494,17 @@ async def test_a_restart_keeps_the_switches_and_judges_nothing_twice(eng, fake_h
 # with this test's own counting; the same at this task's commit. Since 0.29.0 the templates are read four times fewer on a
 # tick (400 here): yesterday, which no rule took, is no longer judged again for its template. Since 0.30.0 the plans are read
 # twice fewer on a tick, the templates and the settings once: which default today has is worked out from those already read.
-# Since 0.31.0 the same holds of yesterday's (the plans twice fewer, the templates once), and the steps of a
-# tick go by the settings it began with (eleven or twelve times fewer).
+# Since 0.31.0 the same holds of yesterday's (the plans twice fewer, the templates once), the steps of a
+# tick go by the settings it began with (eleven or twelve times fewer), and what is posted of each template no longer asks for
+# the day's own hours (the plans once fewer).
 # To record them again (only for a change that is meant to read differently, and said in its report): export the commit
 # before the change with `git archive <commit> cadence/backend | tar -x -C <scratch dir>` (an export, not a worktree), copy
 # this file into its `tests/`, print `sorted(reads.items())` in the test below, and run it there with `PYTHONPATH` set to
 # that export's `cadence/backend` (check that `cadence.__file__` is the export's); paste the counts here and run the test in
 # both trees.
 READS_AS_BEFORE: dict[str, dict[str, int]] = {
-    "starter": {"away": 200, "lamp_group": 6, "lamp_scene": 2, "plan": 5100, "scene": 104, "settings": 402, "template": 4400},
-    "rules": {"away": 200, "lamp_group": 3, "lamp_scene": 1, "plan": 5199, "scene": 102, "settings": 403, "template": 4401},
+    "starter": {"away": 200, "lamp_group": 6, "lamp_scene": 2, "plan": 5000, "scene": 104, "settings": 402, "template": 4400},
+    "rules": {"away": 200, "lamp_group": 3, "lamp_scene": 1, "plan": 5099, "scene": 102, "settings": 403, "template": 4401},
 }
 
 

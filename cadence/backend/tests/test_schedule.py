@@ -4,7 +4,6 @@ from importlib import resources
 from zoneinfo import ZoneInfo
 
 from cadence.engine.schedule import (
-    auto_windows_for,
     covering,
     has_ends,
     has_tails,
@@ -22,10 +21,9 @@ from cadence.engine.schedule import (
     resolve_end_earliest,
     resolve_start,
     rises,
-    window_active,
 )
 from cadence.engine.suntimes import Sun
-from cadence.models import Chapter, ChapterOverride, ChapterStart, DayPlan, Settings, Template, TimeWindow, Variant, WeeklySchedule
+from cadence.models import Chapter, ChapterOverride, ChapterStart, DayPlan, Settings, Template, Variant
 
 TZ = ZoneInfo("America/Vancouver")
 SUN = Sun(49.0, -123.5, "America/Vancouver")
@@ -78,21 +76,6 @@ def test_latest_before_and_next_after():
     assert nxt.chapter_id == "d"  # sunset+20 comes before -5°
     early = datetime(2026, 9, 22, 3, 0, tzinfo=TZ)
     assert latest_before(res, early) is None
-
-
-def test_window_active_wraps_midnight():
-    w = [TimeWindow(start="22:00", end="02:00")]
-    assert window_active(w, datetime(2026, 9, 22, 23, 0, tzinfo=TZ))
-    assert window_active(w, datetime(2026, 9, 22, 1, 0, tzinfo=TZ))
-    assert not window_active(w, datetime(2026, 9, 22, 12, 0, tzinfo=TZ))
-
-
-def test_auto_windows_plan_override():
-    s = Settings(auto_schedule=WeeklySchedule(windows={"1": [TimeWindow(start="06:00", end="22:00")]}))
-    assert auto_windows_for(DAY, s, None) == ("windows", s.auto_schedule.windows["1"])  # 2026-09-22 is a Tuesday
-    assert auto_windows_for(DAY, s, DayPlan(date=DAY.isoformat(), auto="off"))[0] == "off"
-    m, w = auto_windows_for(DAY, s, DayPlan(date=DAY.isoformat(), auto="windows", auto_windows=[TimeWindow(start="09:00", end="10:00")]))
-    assert m == "windows" and w[0].start == "09:00"
 
 
 def test_day_only_chapters_are_resolved_and_tagged():

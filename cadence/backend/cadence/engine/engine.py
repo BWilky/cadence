@@ -83,7 +83,7 @@ from .hands import HAND_EVENTS, TARGET_KEYS, HandChange, HandWatch, look_changed
 from .journal import REPEAT_SECONDS, Journal
 from .lamp_runner import LampRunner, _night_of
 from .lamps import LampCaps, LampTarget, caps_for, diff, grab, read_level, resolve
-from .pause import SWITCH_MODES, Paused, ends_at, fixed_changes
+from .pause import SWITCH_MODES, SWITCHED_OFF, Paused, ends_at, fixed_changes
 from .presence import timeout_minutes
 from .publish import COMMAND_EVENT, Publisher, build_days, build_entities, build_sky
 from .quiet import quiet_for, quiet_step
@@ -108,7 +108,6 @@ from .schedule import (
     add_days,
     apply_overrides,
     at,
-    auto_windows_for,
     carried_until,
     has_ends,
     has_own_end,
@@ -121,10 +120,8 @@ from .schedule import (
     next_after,
     next_of_the_night,
     of_the_night,
-    parse_hhmm,
     resolve_day,
     runs_on_into,
-    window_active,
 )
 from .sky import SkyReading, SkyTracker
 from .suntimes import Sun
@@ -440,7 +437,7 @@ class Engine:
         self.emit = emit
         music_notes: list[str] = []
         if self.primary:  # once for the site: a storyline made after these migrations has no older documents
-            migrate_settings(store)
+            migrate_settings(store, datetime.now(UTC))
             music_notes = migrate_music(store)  # music saved inside looks moves to the chapters; told to Activity below
         self.exec = Executor(ha, store, self.is_dry_run, emit)
         # The last seconds of what Home Assistant did, to tell a wall control from a change made through it. Told of
@@ -576,8 +573,6 @@ class Engine:
         # Whether Cadence is switched off, and until when: the one answer, which everything that asks reads. None: it is on. Judged once a
         # tick, before any step asks (`_judge_paused`), and as the switch is used (`switch_off`, `switch_on`), which waits for a tick under way.
         self.paused: Paused | None = Paused.read(rt.get("pause"))
-        self.auto_override: str = rt.get("auto_override", "none")
-        self.auto_override_date: str | None = rt.get("auto_override_date")
         self.triggered: dict[str, str] = rt.get("triggered", {})  # "date|chapter_id" -> ISO start
         self.released: dict[str, str] = rt.get("released", {})  # "date|chapter_id" -> ISO time a chapter hold let go
         # "date|chapter_id" -> ISO time a waiting end came (a fixed end needs no memory: it is in the resolved row). Saved
@@ -860,8 +855,6 @@ class Engine:
                 "applied": self.applied,
                 "hold": self.hold.model_dump(),
                 "hand": self.hand_change,
-                "auto_override": self.auto_override,
-                "auto_override_date": self.auto_override_date,
                 "triggered": self.triggered,
                 "released": self.released,
                 **ended,
@@ -931,14 +924,12 @@ class Engine:
         if self.template_runs.pop(template_id, None) is not None:
             self._save_runs()
 
-    def _note_run(
-        self, t: Today, run: Running | None, tmpl: Template | None, plan: DayPlan | None, auto_active: bool, *, waits: bool = False
-    ) -> None:
+    def _note_run(self, t: Today, run: Running | None, tmpl: Template | None, plan: DayPlan | None, *, waits: bool = False) -> None:
         """Note that `tmpl` is running today, and what picked it: once per day and trigger. It runs when one of
         the template's own chapters is current while Cadence drives. `waits`: this tick's template change takes
         effect from the next chapter. It reads nothing from Home Assistant and never raises: the tick that calls
         it is driving real lights."""
-        if not (self._journal_live and auto_active and run is not None and not run.carried and tmpl is not None and tmpl.id):
+        if not (self._journal_live and self.paused is None and run is not None and not run.carried and tmpl is not None and tmpl.id):
             return
         try:
             if waits or ((self.applied or {}).get("deferred") and self._is_record_of(t.day, run.chapter.id)):
@@ -1020,13 +1011,13 @@ class Engine:
                 self._log("info", "sky", "light sensor back")
         self._sensor_trouble("sky", down, now)
 
-    def _band(self, auto_active: bool, current: ResolvedChapter | None) -> str:
+    def _band(self, current: ResolvedChapter | None) -> str:
         """The state the building is in from now on, as the day journal stamps it."""
         if self.away:
             if self.away.state == "visit":
                 return "hold" if self.hold.active else "lit"
             return "fading" if self.away.state == "returning" else "away"
-        if not auto_active or current is None:
+        if self.paused is not None or current is None:
             return "off"
         if self.presence and self.presence.state == "empty":
             return "empty"
@@ -1036,8 +1027,8 @@ class Engine:
             return "fading"
         return "hold" if self.hold.active else "lit"
 
-    def _journal_detect(self, t: Today, run: Running | None, tmpl: Template | None, auto_active: bool, auto_reason: str) -> None:
-        """Record chapter, template, switch and auto changes against what the journal last saw. The marks are stored,
+    def _journal_detect(self, t: Today, run: Running | None, tmpl: Template | None) -> None:
+        """Record chapter, template and switch changes against what the journal last saw. The marks are stored,
         so a restart compares with what was seen before it, and a chapter that started while Cadence was stopped
         is recorded then. Only a journal that has never taken note (a new one, or the first run of this version)
         records nothing the first time. A new day's own template is not a change, nor is Away swapping templates.
@@ -1058,14 +1049,11 @@ class Engine:
                 self._event("template", name=tmpl.name)
             if (self.paused is not None) != bool(m.get("paused")):
                 self._event("pause", off=self.paused is not None)
-            if self.paused is None and "auto" in m and auto_active != m["auto"]:
-                self._event("auto", on=auto_active, why=auto_reason)
         m.update(day=today, chapter=chapter, template=template, away=away)
         if self.paused is not None:
-            m["paused"] = True  # (a mark only while it is; auto mode's stays as it was: the switch is not its doing)
+            m["paused"] = True  # (a mark only while it is)
         else:
             m.pop("paused", None)
-            m["auto"] = auto_active
 
     # ------------------------------------------------------------------ config access
     def settings(self) -> Settings:
@@ -1494,7 +1482,7 @@ class Engine:
         except Exception:  # noqa: BLE001 — as above
             log.warning("a lamp scene's activation could not be handled: %s", entity_id, exc_info=True)
         s = self.settings()
-        watched = {s.sky.lux_entity, s.asleep_entity, s.auto_entity, "sun.sun"}
+        watched = {s.sky.lux_entity, s.asleep_entity, "sun.sun"}
         for rule in s.rules:
             for c in rule.conditions:
                 if c.live and c.entity_id:
@@ -1656,12 +1644,10 @@ class Engine:
         return self._not_running_the_look() is None
 
     def _not_running_the_look(self) -> str | None:
-        """Why Cadence is not running the look (in plain words), or None when it is: it is switched on and auto mode is, the building is
+        """Why Cadence is not running the look (in plain words), or None when it is: it is switched on, the building is
         in use, the lights are not on their way back to the away look, nor to the default beneath, and a look is on."""
         if self.paused is not None:
-            return "Cadence is off"
-        if not (self.last_status and self.last_status.auto_active):
-            return "auto mode is off"
+            return SWITCHED_OFF
         if self.presence and self.presence.state != "in_use":  # keypad LEDs follow the lights going off: nobody pressed anything
             return "the building is empty" if self.presence.state == "empty" else "the lights are fading off"
         if self.away and self.away.state == "returning":  # and here they follow the away look
@@ -1870,7 +1856,7 @@ class Engine:
             self._begin_hold(text, said=False)
             pending["since"] = self.hold.since
         if not self._holds_for(pending):
-            # A hold already in force, or Cadence no longer runs that look (the building emptied, auto mode went off, the
+            # A hold already in force, or Cadence no longer runs that look (the building emptied, Cadence was switched off, the
             # chapter changed): nothing begins, and the latest change kept for the Now page stays as it was.
             self._log("info", "override", f"{text}: left as set", {**detail, "outcome": None})
             return
@@ -2054,7 +2040,7 @@ class Engine:
         """When the restore's grace time ends: a restored LED still expected on and not lit means the restore was undone
         or did not land, and the keypad change is handed back as one more wall change, with the keypad lights' words.
         Nothing is done when what stops any restore holds now (`_put_back_stops`: a hold began, the look or chapter
-        changed, auto mode off, the building emptying, Home Assistant away or reconnected meanwhile)."""
+        changed, Cadence switched off, the building emptying, Home Assistant away or reconnected meanwhile)."""
         try:
             await asyncio.sleep(max(0.0, rec["until"] - time.time()))
             self._landing = None
@@ -3004,13 +2990,13 @@ class Engine:
             return None
         m = matches[0]
         rule = next((r for r in s.rules if r.id == m.rule_id), None)
-        extras = (rule.set_occupied, rule.auto, rule.note.strip()) if rule else None
+        extras = (rule.set_occupied, rule.note.strip()) if rule else None
         return (m.rule_id, m.template_id, extras)
 
     @staticmethod
     def _as_decided(dec: TemplateDecision | None, new: RuleMatch | None, s: Settings, plan: DayPlan | None) -> bool:
         """Whether the rule that wins now gives the day what its stored decision gave it: the same rule, its template, and
-        what the rule sets beside it (occupied, auto mode, its note) as the decision recorded it (`set`) against the rule as it
+        what the rule sets beside it (occupied, its note) as the decision recorded it (`set`) against the rule as it
         now stands. A field the decision did not set differs only when the rule now sets it and the day leaves it free (as
         `_apply_rule_extras` would write it); a field it set and a person changed since is not the rule's edit. No rule and no
         decision are the same."""
@@ -3022,7 +3008,6 @@ class Engine:
         note = rule.note.strip()
         sets = (
             ("occupied", rule.set_occupied, plan.occupied is None),
-            ("auto", None if rule.auto == "default" else rule.auto, plan.auto == "default"),
             ("note", note or None, note not in plan.notes),
         )
         return all(dec.set[key] == wants if key in dec.set else wants is None or not free for key, wants, free in sets)
@@ -3239,8 +3224,6 @@ class Engine:
         done: dict = {}
         if rule.set_occupied is not None and plan.occupied is None:
             plan.occupied = done["occupied"] = rule.set_occupied
-        if rule.auto != "default" and plan.auto == "default":
-            plan.auto = done["auto"] = rule.auto
         if rule.note.strip() and rule.note.strip() not in plan.notes:
             plan.notes = (plan.notes + "\n" if plan.notes else "") + rule.note.strip()
             done["note"] = rule.note.strip()
@@ -3249,12 +3232,10 @@ class Engine:
     @staticmethod
     def _take_back(plan: DayPlan, done: dict) -> None:
         """Undo what `_apply_rule_extras` set (`done`), only where the day still holds it: a rule sets a field only while it
-        is at its default (occupancy automatic, auto mode the template's, the note not there), so taking back puts the
+        is at its default (occupancy automatic, the note not there), so taking back puts the
         default again. A field a person changed since (another value, the note reworded or removed) is theirs: left alone."""
         if "occupied" in done and plan.occupied == done["occupied"]:
             plan.occupied = None
-        if "auto" in done and plan.auto == done["auto"]:
-            plan.auto = "default"
         if done.get("note"):
             plan.notes = without_line(plan.notes, done["note"])
 
@@ -4659,63 +4640,11 @@ class Engine:
                     release = rel
         return active
 
-    def _auto_state(
-        self, day: date, s: Settings, plan: DayPlan | None, now: datetime, *, presence: bool = False, away: bool = False
-    ) -> tuple[bool, str]:
-        if self.auto_override != "none" and self.auto_override_date != day.isoformat():
-            self.auto_override = "none"
-            self._persist_runtime()
-        return self._auto_decision(day, s, plan, now, presence=presence, away=away)
-
-    def _auto_decision(
-        self, day: date, s: Settings, plan: DayPlan | None, now: datetime, *, presence: bool = False, away: bool = False
-    ) -> tuple[bool, str]:
-        """What `_auto_state` decides, without clearing a stale override: safe to ask about any template."""
-        if self.paused is not None:
-            return False, f"Cadence is {self.paused.off}"
-        if self.auto_override != "none" and self.auto_override_date == day.isoformat():
-            return self.auto_override == "on", f"manual override: {self.auto_override} for today"
-        mode, wins = auto_windows_for(day, s, plan)
-        if mode == "on":
-            return True, "day plan: auto on"
-        if mode == "off":
-            return False, "day plan: auto off"
-        if (presence or away) and not (plan and plan.auto == "windows"):
-            # their timeouts cover the whole day; the weekly schedule does not apply
-            return True, "away mode" if away else "run only when occupied"
-        sched = window_active(wins, now)
-        ent = self.ha.is_on(s.auto_entity) if s.auto_entity else None
-        if s.auto_source == "always":
-            return True, "always on"
-        if s.auto_source == "schedule":
-            return sched, "schedule window" if sched else "outside schedule"
-        if s.auto_source == "entity":
-            return bool(ent), f"{s.auto_entity} is {'on' if ent else 'off'}"
-        if sched:
-            return True, "schedule window"
-        if ent:
-            return True, f"{s.auto_entity} is on"
-        if not wins and not s.auto_entity:
-            return False, "no schedule or entity configured"
-        return False, "outside schedule" + (f", {s.auto_entity} off" if s.auto_entity else "")
-
-    def template_outlook(self, s: Settings, now: datetime) -> dict[str, dict]:
-        """For each template, whether Cadence would be driving under it right now and, if not, when the weekly
-        schedule next turns auto on today. A template that runs only when occupied keeps auto on all day."""
-        day = now.date()
-        plan = self.plan(day)
-        mode, wins = auto_windows_for(day, s, plan)
-        overridden = self.paused is not None or self.auto_override != "none" and self.auto_override_date == day.isoformat()
-        starts = sorted(w.start for w in wins if parse_hhmm(w.start) > now.time())
-        out: dict[str, dict] = {}
-        for tid, t in self.templates().items():
-            occupied_only = self._presence_check(t, None, s)[0] is not None  # (no warning: today's tick gives it)
-            on, _ = self._auto_decision(day, s, plan, now, presence=occupied_only, away=self._away_on)
-            auto_at = None
-            if not on and not overridden and mode == "windows" and s.auto_source in ("schedule", "either") and starts:
-                auto_at = starts[0]
-            out[tid] = {"occupied_only": occupied_only, "auto_now": on, "auto_at": auto_at}
-        return out
+    def template_outlook(self, s: Settings) -> dict[str, dict]:
+        """What changing today to each template would mean, for whoever is about to: whether it runs only when occupied, so that
+        nothing comes on until somebody is there."""
+        # (no warning of a template that cannot run so: today's tick gives it)
+        return {tid: {"occupied_only": self._presence_check(t, None, s)[0] is not None} for tid, t in self.templates().items()}
 
     def _the_day(
         self, t: Today, chapters: list[ResolvedChapter], ych: list[ResolvedChapter]
@@ -5038,8 +4967,7 @@ class Engine:
         # Set aside during an away period: Away decides what an empty building looks like, and when.
         pcfg = None if self.away else self._presence_config(occupancy_tmpl, occupancy_plan, s)
         self._presence_members = self._sensor_members(pcfg.sensor, s) | self._sensor_members(pcfg.keep_awake, s) if pcfg else set()
-        auto_active, auto_reason = self._auto_state(day, s, plan, now, presence=pcfg is not None, away=self._away_on)
-        self._presence_off = pcfg.off_scene_id if pcfg and auto_active else None  # its press is never put back
+        self._presence_off = pcfg.off_scene_id if pcfg and self.paused is None else None  # its press is never put back
         if taken and swap is None and not on_away and current and not carried:
             # A first decision needs no template change: its chapter comes on because it is another than the one on. One the
             # tick could not tell from that comes in at once, by the change a replaced decision with nothing left to start makes.
@@ -5047,33 +4975,32 @@ class Engine:
                 swap = self._rules_change(tmpl, "now")
         try:
             if self._journal_live:
-                self._journal_detect(t, run, tmpl, auto_active, auto_reason)
+                self._journal_detect(t, run, tmpl)
         except Exception as exc:  # noqa: BLE001 — the journal is a record; it must never stop the lights
             self._journal_broke(exc)
         finally:
             self._started_by = {}
         # The swap as away left it: a change "from the next chapter" has its template chosen, not yet running.
-        self._note_run(t, run, tmpl, plan, auto_active, waits=bool(swap and swap.get("when") == "next_chapter"))
+        self._note_run(t, run, tmpl, plan, waits=bool(swap and swap.get("when") == "next_chapter"))
         pickup: str | None = None
         started = self.presence is None  # run only when occupied starts on this tick, if it runs
-        if pcfg and auto_active:
+        if pcfg and self.paused is None:
             if self.ha.connected.is_set():
                 pickup = await self._presence_step(pcfg, s, now)
         elif self.presence:
             half_way = self.presence.state == "fading_off"
             half_faded = self.presence.snapshot if half_way else {}
             half_lamps = self.presence.lamp_snapshot if half_way else {}
-            off = "Cadence is off" if self.paused is not None else "auto mode is off"
-            await self._presence_end(off if pcfg else "away mode is on" if self.away else "the day no longer runs only when occupied")
+            await self._presence_end(SWITCHED_OFF if pcfg else "away mode is on" if self.away else "the day no longer runs only when occupied")
             if (half_faded or half_lamps) and self.paused is None and swap and (carried or swap["when"] == "next_chapter"):
                 # "Nothing changes until the next chapter" must not leave the lights stopped part-way down, nor the lamps.
                 self._restore_lamps(half_lamps, set())  # returns at once: the lamps leave with the Lutron lights
                 await self._restore(half_faded, set())
-        presence = self.presence if pcfg and auto_active else None
+        presence = self.presence if pcfg and self.paused is None else None
         # Whether this tick's template change is about the chapter running. A change of today's template is not about one still
         # running from yesterday; a change Away makes is, whatever the hour: the building is moving to another template altogether.
         about_it = bool(swap and (not carried or swap.get("away")))
-        swap_applies = bool(about_it and swap["when"] == "now" and current and auto_active and self.ha.connected.is_set())
+        swap_applies = bool(about_it and swap["when"] == "now" and current and self.paused is None and self.ha.connected.is_set())
 
         # What the looks take for motion: the building in use, or a visit, in the two modes; else whether someone is seen on the
         # chapter's own sensor, which nobody asks in the modes (`seen` is None then, as when the sensor cannot tell).
@@ -5095,7 +5022,7 @@ class Engine:
         live_ctx = ctx
         applied = self.applied or {}
         its_record = chapter_obj is not None and self._is_record_of(src_day, chapter_obj.id)
-        can_apply = bool(auto_active and current and chapter_obj and self.ha.connected.is_set())
+        can_apply = bool(self.paused is None and current and chapter_obj and self.ha.connected.is_set())
         in_use = presence is None or presence.state == "in_use"
         fading = self._fading_out()
         # What this tick sends for the running chapter's end "when the building is quiet" (`_arm_end`): the fade-out to the default
@@ -5174,8 +5101,7 @@ class Engine:
         # default beneath that is still the day's default after the change.
         keeps_record = bool(swap and look_was_on and (not about_it or (t.dflt is not None and chapter_obj.id == t.dflt.id)))
         if swap and not can_apply:
-            off = "off" if self.paused is not None else "auto_off" if not auto_active else None
-            swap["outcome"] = off or ("disconnected" if not self.ha.connected.is_set() else "nothing")
+            swap["outcome"] = "off" if self.paused is not None else "disconnected" if not self.ha.connected.is_set() else "nothing"
             if swap["changed"] and swap["outcome"] != "nothing" and not keeps_record:
                 # Not applied now. Forget what was applied, so the new template's look comes up as soon as
                 # Cadence can act again, even when its chapter has the same id as the old one.
@@ -5409,7 +5335,7 @@ class Engine:
         if current and chapter_obj and not carried:
             # The running chapter's row shows the music that was started for it: a condition on a sensor may no
             # longer hold, and the music does not change while the chapter runs. While the chapter's music has not
-            # run (auto mode off, an empty building, a template change that kept what was playing), the row keeps
+            # run (Cadence switched off, an empty building, a template change that kept what was playing), the row keeps
             # the music Cadence would run now.
             on = self._music_on()
             if on.get("ran") and on.get("key") == f"{src_iso}|{current.chapter_id}" and chapter_obj.music:
@@ -5429,8 +5355,6 @@ class Engine:
             motion=motion,
             motion_entity=motion_entity,
             occupied=occupied,
-            auto_active=auto_active,
-            auto_reason=auto_reason,
         )
         if beneath is not None:
             self._beneath_status(beneath)
@@ -5454,7 +5378,7 @@ class Engine:
         # then the journal is left as it was stored, and the status shows it as it is.
         try:
             if self._journal_live:
-                self.journal.settle(now, self._band(auto_active, current), force=self._first_tick or not self.journal.events)
+                self.journal.settle(now, self._band(current), force=self._first_tick or not self.journal.events)
                 self._first_tick = False
                 self._save_journal()
         except Exception as exc:  # noqa: BLE001 — the journal is a record; it must never stop the lights
@@ -5475,7 +5399,7 @@ class Engine:
                 log.warning("could not work out tomorrow's chapters", exc_info=True)
         self._days_step(day, s, now)
         self.emit({"type": "status", "status": self.last_status.model_dump()})
-        self._publish(day, s, plan)
+        self._publish(s, plan)
         if was_connected and self.ha.connected.is_set() and self._place is not None:
             self._note_alive(s)
         if not self.ha.connected.is_set() or self._resend is not None:
@@ -5810,12 +5734,11 @@ class Engine:
                 self._days_failed = str(exc)
                 log.warning("could not work out the coming days", exc_info=True)
 
-    def _publish(self, day: date, s: Settings, plan: DayPlan | None) -> None:
+    def _publish(self, s: Settings, plan: DayPlan | None) -> None:
         if not self.last_status or not self.ha.connected.is_set():
             return
-        mode, wins = auto_windows_for(day, s, plan)
         try:
-            outlook = self.template_outlook(s, self.now())
+            outlook = self.template_outlook(s)
             self._outlook_failed = None
         except Exception as exc:  # noqa: BLE001 — what a switch would do is extra: the status entity is still posted
             outlook = {}
@@ -5828,10 +5751,6 @@ class Engine:
             entities = build_entities(
                 self.last_status,
                 version=__version__,
-                auto_mode=mode,
-                auto_windows=wins,
-                auto_source=s.auto_source,
-                auto_entity=s.auto_entity,
                 show=self.show_request,
                 templates=sorted(
                     (
@@ -5937,14 +5856,6 @@ class Engine:
 
     async def _run_command(self, cmd: str, data: dict, who: str | None) -> tuple[bool, str]:
         detail = {"command": cmd, "data": data, "user_id": who}
-        if cmd == "auto":
-            mode = str(data.get("mode") or "").strip().lower()
-            mode = {"schedule": "none", "default": "none", "": "none"}.get(mode, mode)
-            if mode not in ("on", "off", "none"):
-                self._log("warning", "command", f"Ignored auto command with mode {data.get('mode')!r}", detail)
-                return False, f"Unknown auto mode {data.get('mode')!r}"
-            self.set_auto_override(mode)
-            return True, {"on": "Auto mode on for today", "off": "Auto mode off for today", "none": "Auto mode back on its schedule"}[mode]
         if cmd == "switch":
             return await self.use_switch(data.get("mode"), who)
         if cmd in ("resume", "release"):
@@ -6436,17 +6347,11 @@ class Engine:
             if on := request.get("runs_on"):
                 runs_on = f"; {on['name']} runs on from yesterday" + (" until it ends" if on["ends"] else "")
             switched_off = f" (saved, Cadence is {self.paused.off})" if self.paused is not None else ""
-            auto_off = " (saved, auto mode is off)"
-            if outcome == "auto_off" and after:
-                auto_at = self.template_outlook(self.settings(), self.now()).get(after.id, {}).get("auto_at")
-                if auto_at:
-                    auto_off = f" (saved, auto mode is off until {auto_at})"
             tail = {
                 "next_chapter": takes_over,
                 "not_started": "; its first chapter has not started yet",
                 "runs_on": runs_on,
                 "off": switched_off,
-                "auto_off": auto_off,
                 "disconnected": " (saved, Home Assistant is not connected)",
                 "nothing": "; nothing runs right now",
                 "away": " (Away mode is on: it applies while someone is in the building)",
@@ -7343,7 +7248,7 @@ class Engine:
         a = self.away
         if not self._away_on:
             return self._away_finish(s, day, "the period is over" if not period else str(problem)) if a else None
-        if not self.ha.connected.is_set() or not self._auto_state(day, s, self.plan(day), now, away=True)[0]:
+        if not self.ha.connected.is_set() or self.paused is not None:
             return None  # Cadence is not driving the building: the period keeps its place until it is
 
         st = self._sensor_state(cfg.sensor, s)
@@ -7555,13 +7460,6 @@ class Engine:
                 self.expected_leds[led] = ("on", until)
         self.wake()
 
-    def set_auto_override(self, mode: str) -> None:
-        self.auto_override = mode
-        self.auto_override_date = self.now().date().isoformat()
-        self._persist_runtime()
-        self._log("info", "auto", f"Auto mode override set to {mode} for today")
-        self.wake()
-
     # ------------------------------------------------------------------ spotify
     def spotify_entity(self, s: Settings) -> str | None:
         if s.spotify_entity:
@@ -7627,8 +7525,6 @@ class Engine:
         motion: bool | None,
         motion_entity: str | None,
         occupied: bool,
-        auto_active: bool,
-        auto_reason: str,
     ) -> EngineStatus:
         day, s = t.day, t.s
         current = run.row if run is not None else None
@@ -7657,9 +7553,6 @@ class Engine:
             dry_run=self.is_dry_run(),
             now=t.now.isoformat(),
             timezone=str(self.tz),
-            auto_active=auto_active,
-            auto_reason=auto_reason,
-            auto_override=self.auto_override if self.auto_override_date == day.isoformat() else "none",  # type: ignore[arg-type]
             date=day.isoformat(),
             template_id=tmpl.id if tmpl else None,
             template_name=tmpl.name if tmpl else None,
@@ -7828,7 +7721,7 @@ class Engine:
 
     def reset_day(self, day: date) -> DayPlan | None:
         """Drop a day's own chapters, tweaks and any rule decision so rules and the default decide it again.
-        Keeps occupancy, auto, notes; but what today's dropped decision set is remembered (`_reset_set`): when the scan takes
+        Keeps occupancy and notes; but what today's dropped decision set is remembered (`_reset_set`): when the scan takes
         the day again, it takes that back where the day still holds it (`_take_back`) before it applies its own rule's, so a
         later replacement can take that back. When no rule takes the day again, they stay, as before."""
         plan = self.plan(day)
@@ -7867,8 +7760,8 @@ class Engine:
         return plan
 
     def copy_day(self, source: date, targets: list[date]) -> list[DayPlan]:
-        """Paste one day's chapters (and its auto-mode choice) onto other days. Targets become detached
-        and forced occupied; their notes and any explicit template choice are left alone."""
+        """Paste one day's chapters onto other days. Targets become detached and forced occupied; their notes and any
+        explicit template choice are left alone."""
         s, src_plan = self.settings(), self.plan(source)
         chapters, keep = self._snapshot_chapters(source, s, src_plan)
         src_tmpl = self._template_for(source, s)
@@ -7887,9 +7780,6 @@ class Engine:
             plan.presence = src_presence.model_copy(deep=True) if src_presence else None
             plan.default_chapter, plan.unnamed_lamps = src_default, src_lamps
             plan.occupied = True
-            if src_plan:
-                plan.auto = src_plan.auto
-                plan.auto_windows = [w.model_copy() for w in src_plan.auto_windows]
             self.store.put(KIND_PLAN, plan.date, plan.model_dump())
             out.append(plan)
         detail = {"source": source.isoformat(), "targets": [p.date for p in out]}
@@ -7905,7 +7795,6 @@ class Engine:
             and not p.template_id
             and not p.chapter_overrides
             and not p.extra_chapters
-            and p.auto == "default"
             and p.occupied is None
             and not p.notes
             and p.decision is None
@@ -7983,7 +7872,6 @@ class Engine:
                 # today reflects live holds/triggers: its own rows, then the rows marked after midnight that start tomorrow
                 chapters = [*self.last_status.timeline, *self.last_status.after_midnight]
             chapters = [*(r for r in chapters if not r.tail), *(r for r in chapters if r.tail)]  # a day's tails come after its own rows
-            mode, wins = auto_windows_for(d, s, plan)
             sr = self.sun.event(d, "sunrise") if self.sun else None
             ss = self.sun.event(d, "sunset") if self.sun else None
             carry = None
@@ -8017,8 +7905,6 @@ class Engine:
                     template_name=tmpl.name if tmpl else None,
                     plan=plan,
                     chapters=chapters,
-                    auto_windows=wins,
-                    auto_mode=mode,
                     occupied=occ,
                     occupied_reason=why,  # type: ignore[arg-type]
                     detached=bool(plan and plan.chapters is not None),

@@ -77,7 +77,7 @@ async def test_the_winning_rule_s_template_edited_before_decide_by_replaces_the_
     n = len(fake_ha.calls)
     await _tick(eng, DAY, 10, 0)
     assert _decision(eng) == ["weekdays", "standard_day", True, {"occupied": False, "note": "Quiet day"}]
-    assert _extras(eng) == [False, "default", "Quiet day"]
+    assert _extras(eng) == [False, "Quiet day"]
     assert _said(eng)[1:] == ["2026-09-22: now 'Standard day' (Weekdays), was 'Vacant' (Weekdays): Tuesday, from the next chapter"]
     assert _sent(fake_ha, n) == [] and eng.applied["deferred"]
     for mm in (1, 20):
@@ -89,11 +89,10 @@ async def test_the_winning_rule_s_template_edited_before_decide_by_replaces_the_
 @pytest.mark.parametrize(
     "edit, decision, extras",
     [
-        ({"note": "Very quiet day"}, {"occupied": False, "note": "Very quiet day"}, [False, "default", "Very quiet day"]),
-        ({"set_occupied": None}, {"note": "Quiet day"}, [None, "default", "Quiet day"]),
-        ({"auto": "off"}, {"occupied": False, "auto": "off", "note": "Quiet day"}, [False, "off", "Quiet day"]),
+        ({"note": "Very quiet day"}, {"occupied": False, "note": "Very quiet day"}, [False, "Very quiet day"]),
+        ({"set_occupied": None}, {"note": "Quiet day"}, [None, "Quiet day"]),
     ],
-    ids=["note", "occupied", "auto"],
+    ids=["note", "occupied"],
 )
 async def test_what_the_winning_rule_sets_beside_it_edited_before_decide_by_replaces_the_decision(eng, fake_ha, edit, decision, extras):
     """Only what Weekdays sets beside its template is edited: the old is taken back and the new applied, in one line; the
@@ -135,7 +134,7 @@ async def test_nothing_edited_in_the_winning_rule_changes_nothing(eng, fake_ha, 
     assert took == [DAY]
     assert KIND_PLAN not in puts and len(_said(eng)) == 1
     assert _decision(eng) == ["weekdays", "vacant", True, {"occupied": False, "note": "Quiet day"}]
-    assert _extras(eng) == [True, "default", "A quiet day"]
+    assert _extras(eng) == [True, "A quiet day"]
 
 
 async def test_a_field_the_rule_found_taken_is_not_an_edit(eng, fake_ha):
@@ -150,7 +149,7 @@ async def test_a_field_the_rule_found_taken_is_not_an_edit(eng, fake_ha):
     for mm in (0, 20):
         _stale(eng)
         await _tick(eng, DAY, 10, mm)
-    assert len(_said(eng)) == 1 and _extras(eng) == [True, "default", "Quiet day"]
+    assert len(_said(eng)) == 1 and _extras(eng) == [True, "Quiet day"]
 
 
 async def test_the_winning_rule_edited_after_decide_by_changes_nothing(eng, fake_ha):

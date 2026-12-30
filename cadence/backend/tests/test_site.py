@@ -139,9 +139,9 @@ async def test_a_command_for_a_storyline_left_out_is_answered_by_main(store, fak
     store.put("storyline", "cabins", {"id": "cabins", "name": "Cabins"})
     _leave_out_cabins(monkeypatch)
     site = _site(store, fake_ha, tmp_path)
-    await fake_ha.emit_event("cadence_command", {"command": "auto", "mode": "off", "storyline": "cabins"})
+    await fake_ha.emit_event("cadence_command", {"command": "switch", "mode": "off", "storyline": "cabins"})
     tasks = [t for e in site.engines.values() for t in e._command_tasks]
     await asyncio.gather(*tasks)
     assert site.main.last_command["ok"] is False
     assert site.main.last_command["message"] == "Storyline 'cabins' is not running"
-    assert all(e.auto_override == "none" for e in site.engines.values())
+    assert all(e.paused is None for e in site.engines.values())

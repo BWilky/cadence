@@ -13,6 +13,7 @@ from .schedule import add_days, lets_run, midnight
 
 # What the command `switch` and its route take: how Cadence is then to be. Off lasts until it is switched on, or for the rest of today.
 SWITCH_MODES = ("on", "off", "off_today")
+SWITCHED_OFF = "Cadence is off"  # why something is not done, as Activity says it (until when: `Paused.off`, to whoever asks)
 
 FIXED = ("clock", "sun")  # the kinds of a start or an end that comes at a time known ahead
 NOON = time(12, 0)  # a change from then on is no morning's: outside, a day's first can be at dusk

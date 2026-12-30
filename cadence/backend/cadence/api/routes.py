@@ -518,18 +518,17 @@ def _keep_default(body: Template | DayPlan, stored: dict) -> None:
 def _keep_decision(plan: DayPlan, stored: dict) -> None:
     """A day's decision is the server's: rules make it, judge it again and replace it (a reset and a template change have
     routes of their own), so whatever a page sends, the stored one is kept. A page that holds another decision than the
-    stored one was loaded before it changed: of the fields a rule sets beside the template, one the page sends as its own
-    decision left it (what that decision's `set` put there, else the default) was not touched by the person and keeps the
-    stored value; one they changed is theirs. The old decision's note line goes, the stored decision's stays."""
+    stored one was loaded before it changed: whether the day is occupied, sent as the page's own decision left it (what that
+    decision's `set` put there, else automatic), was not touched by the person and keeps the stored value; changed, it is
+    theirs. The old decision's note line goes, the stored decision's stays."""
     raw = stored.get("decision")
     kept = TemplateDecision(**raw) if raw else None
     sent, plan.decision = plan.decision, kept
     if (sent and (sent.rule_id, sent.template_id, sent.at)) == (kept and (kept.rule_id, kept.template_id, kept.at)):
         return  # the page holds the decision the server holds: everything it sends is the person's, as before
     left = sent.set if sent else {}
-    for field, default in (("occupied", None), ("auto", "default")):
-        if getattr(plan, field) == left.get(field, default):
-            setattr(plan, field, stored.get(field, default))
+    if plan.occupied == left.get("occupied"):
+        plan.occupied = stored.get("occupied")
     if left.get("note"):
         plan.notes = without_line(plan.notes, left["note"])
     note = kept.set.get("note") if kept else None
@@ -563,10 +562,6 @@ def _keep_hand_choice(chapter: ChapterDef, stored: dict | None) -> None:
 class ApplyBody(BaseModel):
     chapter_id: str | None = None
     variant_key: str | None = None
-
-
-class AutoBody(BaseModel):
-    mode: str  # on | off | none
 
 
 class SwitchBody(BaseModel):
@@ -986,8 +981,8 @@ def build_router(host: Engine | Site) -> APIRouter:
 
     @r.get("/template-outlook")
     async def template_outlook(engine: Engine = Depends(pick)) -> dict[str, dict]:
-        """For each template: whether Cadence would be driving under it now, and when it next would be."""
-        return engine.template_outlook(engine.settings(), engine.now())
+        """For each template: what changing today to it would mean (whether it runs only when occupied)."""
+        return engine.template_outlook(engine.settings())
 
     # ---------------------------------------------------------------- away mode
     @r.get("/away")
@@ -1231,13 +1226,6 @@ def build_router(host: Engine | Site) -> APIRouter:
     @r.post("/engine/hold/release")
     async def release(engine: Engine = Depends(pick)) -> dict:
         engine.resume_hold("released from the panel")
-        return {"ok": True}
-
-    @r.post("/engine/auto")
-    async def auto(body: AutoBody, engine: Engine = Depends(pick)) -> dict:
-        if body.mode not in ("on", "off", "none"):
-            raise HTTPException(400, "mode must be on, off or none")
-        engine.set_auto_override(body.mode)
         return {"ok": True}
 
     @r.post("/engine/switch")

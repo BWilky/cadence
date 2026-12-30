@@ -56,7 +56,7 @@ async def test_the_first_start_after_the_upgrade_sends_nothing(store, fake_ha, t
     _as_0_11_left_it(store)
 
     again = make_engine(store, fake_ha, tmp_path, connect=False)
-    assert again.settings().schema_version == 2
+    assert again.settings().schema_version == 3
     assert [(lv.key, lv.low, lv.high) for lv in again.settings().sky.levels] == [("dark", None, None), ("cloudy", 10, 90), ("sunny", 300, 500)]
     hour, minute = restart
     _freeze(again, datetime(2026, 9, 22, hour, minute, tzinfo=TZ))

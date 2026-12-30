@@ -38,7 +38,7 @@ Most entries are one of a few mistakes. Check a new feature against each.
 8. **Cadence mistaking its own actions for someone else's**, or someone else's for its own: its sends, its fade's
    steps, another storyline's sends, a restore's own LED change.
 9. **An empty building.** Anything new that sends must be stopped by "run only when occupied", an away period, Cadence
-   switched off, auto mode off, a hold and dry run, exactly as a look is.
+   switched off, a hold and dry run, exactly as a look is.
 10. **A new way a chapter can stop being current, or a current chapter that is in no template.** Since 0.23.0 a chapter
     can end, and the default runs under the id `default:<chapter id>`, which no template or plan holds. Everything that
     reads "the current chapter" by id, date or place (holds, the hand watch, the night for the lamps, the journal, the
@@ -262,6 +262,49 @@ Most entries are one of a few mistakes. Check a new feature against each.
   `tests/test_quiet_end_api.py::test_a_page_that_sends_no_end_keeps_the_stored_quiet_end`,
   `tests/test_old_documents.py::test_a_start_from_before_quiet_ends_loads_with_no_minutes`.
 
+### An upgrade that takes something away and says what it was
+- **Scenario:** 0.31.0 has no auto mode. The hours, the switch in Home Assistant, a day's and a rule's own choice, and "Off today" are
+  stored in the settings of each storyline, in planned days, in the runtime record and in the journal.
+- **Catch (would have):** the settings are written from the model at the first start, and the model no longer knows the fields: the
+  hours would have gone before anything could name them. Another storyline's settings are in a document of its own, which has no
+  version; and as soon as the fields are no longer a storyline's own, its view shows the first storyline's hours as if they were its.
+- **Rule now:** the step (`migrate._v2_to_v3`) comes before the settings are read or written by anything else, reads the documents as
+  they are stored, and takes every storyline in turn, the first one first, through its own view. Each storyline's Activity says what was
+  taken out of it: the hours and the switch, today and the days to come, the rules; one that always drove is told nothing. Nothing of
+  it is stored afterwards.
+- **Guarded by:** `tests/test_upgrade_from_auto_mode.py::test_the_upgrade_says_once_what_it_removed_for_each_storyline`,
+  `::test_the_upgrade_names_every_day_and_rule_that_loses_its_choice`, `::test_a_storyline_that_always_drove_is_told_nothing`,
+  `::test_nothing_of_auto_mode_is_stored_after_the_upgrade_or_after_an_old_pages_save`,
+  `tests/test_old_documents.py::test_documents_of_0_30_load`.
+
+### That upgrade stopped half-way
+- **Scenario:** the add-on is stopped, or the disk is full, after some of the documents were rewritten.
+- **Catch (would have):** said first, the lines would have been said again at the next start; said last, the days already rewritten
+  would never have been named.
+- **Rule now:** the documents and the lines go into the store in one transaction (`Store.together`), the settings' new version among
+  them: an upgrade that was stopped has not begun. Once the version is there the step never runs again; a settings file put back from
+  before is upgraded again, and what is in it is said again.
+- **Guarded by:** `tests/test_upgrade_from_auto_mode.py::test_an_upgrade_stopped_half_way_ends_as_a_clean_one_and_says_it_once` (stopped
+  at each of its writes), `::test_a_store_already_upgraded_is_not_touched`,
+  `::test_a_settings_file_put_back_from_before_is_upgraded_again`, `::test_a_stored_value_that_makes_no_sense_stops_nothing`.
+
+### "Off today" in force at that upgrade
+- **Scenario:** somebody pressed "Off today" at 19:00, and Cadence is updated at 22:00.
+- **Catch (would have):** dropped with the rest, the lights would have come on in the middle of what it was pressed for. And the date
+  it was for is the building's: told in UTC, "today" is over in the evening.
+- **Rule now:** it becomes the switch, off for the rest of today, from the moment of the upgrade, by the building's clock (the
+  runtime record's `place`). It comes back by itself as that does (the first fixed change of the next morning, not midnight). One for
+  another date, and "on", mean nothing any more and go.
+- **Guarded by:** `tests/test_upgrade_from_auto_mode.py::test_off_today_in_force_at_the_upgrade_is_still_off`,
+  `::test_a_second_storyline_off_today_is_still_off_and_comes_back`.
+
+### A page, a card or a script from before auto mode went
+- **Scenario:** a page left open saves the settings, a day or a rule with the old fields; a card or a script sends the command `auto`.
+- **Rule now:** the save goes through and the fields are not stored. The command and the route `/engine/auto` are unknown like any
+  other: "Unknown command 'auto'", in Activity and as the last command's answer, and nothing is switched.
+- **Guarded by:** `tests/test_upgrade_from_auto_mode.py::test_a_page_from_before_saves_settings_a_day_and_a_rule_without_harm`,
+  `::test_the_old_command_and_route_are_unknown`.
+
 ### Going back a version
 - **Scenario:** 0.19 cannot read templates saved by 0.20.
 - **Rule now:** none in code. The changelog says so, and an update is installed with a backup.
@@ -306,6 +349,12 @@ Most entries are one of a few mistakes. Check a new feature against each.
   So give every such chapter another end, or none, before going back. The default beneath every day is ignored, and gone once 0.29.0
   saves the settings. A chapter that was fading out reads as on, at the default's level, until the next chapter. Tried on an export of
   0.29.0 with the tests' Home Assistant; not on a building.
+- **0.31.0 to 0.30.0:** **put the settings saved before the update back first** (the backup taken with it), or set Auto mode again in
+  0.30.0's Settings, for each storyline. Everything loads without that, but **Cadence there drives nothing on ordinary days** until it is
+  done: the hours, the switch and the "always" are gone, and with none of them auto mode is off, except on days that run only when
+  occupied and in away periods. Nothing is kept for the way back, as the owner accepted. The switch (`pause`) is ignored, and dropped
+  when 0.30.0 next writes the runtime record: a storyline that was off is on once auto mode is. Coming forward again the upgrade runs
+  once more if 0.30.0 has saved the settings meanwhile. Tried on an export of 0.30.0 with the tests' Home Assistant; not on a building.
 
 ## Saving from the app
 
@@ -362,7 +411,7 @@ Most entries are one of a few mistakes. Check a new feature against each.
 - **Rule now:** a person's Resume (the `resume` / `release` command from Home Assistant and the cards, and **Resume
   automation now** on the Now page, both through `Engine.resume_hold`) ends the hold as before and asks the next tick to
   put the running chapter's look back at once, as a look applied by hand is (`apply(quick=True)`): by the branch of the
-  tick a timed hold's fade back takes when its minutes are up, with all its limits (auto mode off, an empty or emptying
+  tick a timed hold's fade back takes when its minutes are up, with all its limits (Cadence switched off, an empty or emptying
   building, a look only noted, a template change waiting, no chapter running: nothing is sent, nor tried again later; a
   dry run logs; the music is left as it is; a lamp left alone stays left). A timed hold's own fade back keeps the
   chapter's fade. The first build of 0.24.0 sent Resume's look over the chapter's fade (20 minutes on most chapters of the
@@ -770,7 +819,7 @@ One switch for each storyline, on or off, and off for good or "for the rest of t
   lit when its time is up, it counts as one more change, so it goes through the wait and the limits again; a dry
   run, which can never relight an LED, is not checked. A change of lamps alone never ends the check, whatever the
   wait is doing and even past the limits; what ends it is a keypad change by hand, a newer restore's check, a hold,
-  a new look or chapter, auto mode off, the building emptying, Home Assistant away or back, and a stop.
+  a new look or chapter, Cadence switched off, the building emptying, Home Assistant away or back, and a stop.
 - **Guarded by:** `tests/test_put_back.py::test_a_look_that_will_not_land_gives_up`,
   `::test_dry_run_logs_the_restore`; `tests/test_put_back_lamps.py::test_a_restore_that_landed_is_not_tried_again`,
   `::test_a_second_lamp_change_after_the_lamp_wait_keeps_the_landing_check`,
@@ -1362,7 +1411,7 @@ One switch for each storyline, on or off, and off for good or "for the rest of t
 ### Today's template is changed while yesterday's evening runs on
 - **Scenario:** at 00:20 yesterday's evening is still on, and today is given another template, by a person ("now" or "from
   the next chapter") or by a rule, when a booking is read. That template's first chapter is at 07:00. Or the same with
-  auto mode off, or while Home Assistant is away. Or today's old template had a chapter on since 00:00, and only the
+  Cadence switched off, or while Home Assistant is away. Or today's old template had a chapter on since 00:00, and only the
   change brings yesterday's evening back. Or yesterday's day runs only when occupied, and the building is empty and dark.
 - **Catch:** the tick wrote down that the chapter running waits for the next one and that its look was never sent, as it does
   for a change "from the next chapter" by day. By day that is said of the new template's chapter. Here it was said of
@@ -1528,7 +1577,7 @@ default beneath is Nightlight, which fades over 10 minutes. The scenarios below 
 - **Catch:** the dim look would have gone out in the middle of the fade-out. And the held level would have been used for
   the look the lights fade to, and for the one that comes back, though neither is on yet.
 - **Rule now:** no look of the chapter goes out while it fades out. The look it fades to, and the one brought back, are
-  for the light there is. While a fade-out cannot begin (auto mode off) the level is held as ever.
+  for the light there is. While a fade-out cannot begin (Cadence switched off) the level is held as ever.
 - **Guarded by:** `tests/test_quiet_end.py::test_the_sky_changing_during_the_fade_out_sends_no_look_of_the_chapter`,
   `::test_the_looks_of_a_fade_out_are_for_the_sky_as_it_is`,
   `::test_the_sky_is_held_as_ever_while_a_fade_out_cannot_begin`.
@@ -2661,11 +2710,11 @@ Nightlight has two looks: Lit while it is dark and somebody is in the hall, else
   the twin with no light level, tick by tick from the release), `::test_asking_an_end_changes_no_state_of_the_engine[motion
   on]`, `::test_asking_a_hold_changes_no_state_of_the_engine`.
 
-### Auto mode off when it fires
-- **Scenario:** auto mode is off until 18:00 and Dusk's light comes at 17:45.
+### Cadence switched off when it fires
+- **Scenario:** Cadence is off until 18:00 and Dusk's light comes at 17:45.
 - **Catch:** a start recorded with nothing sent could be told twice, or its look sent twice when Cadence drives again.
-- **Rule now:** as a waiting start is: recorded, saved and said at 17:45 with nothing sent; at 18:00 Dusk's look comes up once.
-- **Guarded by:** `tests/test_start_by_light.py::test_a_start_by_light_with_auto_mode_off_is_recorded_as_a_waiting_start_is`.
+- **Rule now:** as a waiting start is: recorded, saved and said at 17:45 with nothing sent; switched on at 18:00, Dusk's look comes up once.
+- **Guarded by:** `tests/test_start_by_light.py::test_a_start_by_light_while_cadence_is_off_is_recorded_as_a_waiting_start_is`.
 
 ### A start by light on the Away template
 - **Scenario:** away lights are on and the Away template's evening chapter starts by the sun with a light level.
@@ -2987,7 +3036,7 @@ Nightlight has two looks: Lit while it is dark and somebody is in the hall, else
   again at once, but recorded nothing it set (those fields were no longer free), so when the cancellation replaced the
   decision there was nothing to take back: the day became "Every day" (Vacant) and stayed forced occupied with the note
   "Group in". Without the Reset, occupancy went back to automatic and the note went.
-- **Rule now:** a Reset of today keeps occupancy, auto mode and notes on the day, as before, but remembers what the dropped
+- **Rule now:** a Reset of today keeps occupancy and notes on the day, as before, but remembers what the dropped
   decision set (`_reset_set`, in memory). When the scan takes the day again, it first takes that back where the day still
   holds it (`_take_back`: a field a person changed since is theirs and stays), then applies its own rule's and records
   them, so a later replacement takes them back. No rule taking the day again (a Reset after "decide by", a day with a
@@ -3163,7 +3212,7 @@ Nightlight has two looks: Lit while it is dark and somebody is in the hall, else
   started yet, yesterday's under the same id, and one under another
   id come in as they did. A light switched on by hand in the empty building gives way: its hold ends and the new look is sent.
   A chapter waiting "from the next chapter" goes on waiting, a person's change on the same tick wins, away lights stay, and
-  with auto mode off or Home Assistant away nothing is sent until Cadence can act again. **Known:** when what counts as on is
+  with Cadence switched off or Home Assistant away nothing is sent until Cadence can act again. **Known:** when what counts as on is
   the default beneath, only noted in an empty building, and both templates have the same default, nothing is sent until the
   next chapter, also when somebody comes in meanwhile (on a new day that runs only when occupied, whoever comes in gets the
   look). As in 0.28.0. Another default in the new template is another chapter, and its look is sent. As it was in
@@ -3195,8 +3244,8 @@ Nightlight has two looks: Lit while it is dark and somebody is in the hall, else
 - **Rule now:** a day's decision is the server's: `PUT /plans/{day}` keeps the stored one whatever the page sends (null
   included; a reset and a template change have routes of their own). A page whose decision is not the stored one (told by
   rule, template and time, so a page from before this release, which sends no `ahead` or `set`, holding the same decision is
-  not stale) was loaded before it changed: of occupancy and auto mode, a value still what the page's own decision left (its
-  `set`, else the default) was not touched there and keeps the stored value; a value the person changed is theirs and
+  not stale) was loaded before it changed: occupancy still as the page's own decision left it (its
+  `set`, else automatic) was not touched there and keeps the stored value; changed by the person it is theirs and
   wins. The page's old rule note is dropped and the stored decision's note line kept. A page holding the stored decision
   saves everything as sent, as before.
 - **Guarded by:** `tests/test_rejudge.py::test_a_planner_page_opened_before_a_replacement_cannot_put_the_old_decision_back`,
@@ -3213,8 +3262,8 @@ Nightlight has two looks: Lit while it is dark and somebody is in the hall, else
   `::test_a_day_decided_before_this_release_is_settled`, `::test_a_disabled_sensor_rule_above_does_not_settle_the_decision`.
 
 ### What a replaced rule set, and a person's change since
-- **Scenario:** the old rule set occupied, auto mode and a note; a person then changed one of them by hand.
-- **Rule now:** a rule only sets a field still at its default (occupancy automatic, auto mode "default", its note not yet
+- **Scenario:** the old rule set occupied and a note; a person then changed one of them by hand.
+- **Rule now:** a rule only sets a field still at its default (occupancy automatic, its note not yet
   there), so `set` records the value it wrote and taking back puts the default again (its note line removed), but only where
   the day still holds exactly what the rule wrote. A field a person has changed since (another value, the note reworded or
   removed) is theirs and is left; the new rule then sets only what is still free. A person who sets the very value the rule
@@ -3283,7 +3332,7 @@ Nightlight has two looks: Lit while it is dark and somebody is in the hall, else
 
 ### The winning rule itself edited before "decide by"
 - **Scenario:** "Weekdays" took the day (Vacant, occupied off, the note "Quiet day"); at 10:00, before "decide by", Weekdays
-  is set to run Standard day, or only its note, its occupancy or its auto mode is changed.
+  is set to run Standard day, or only its note or its occupancy is changed.
 - **Catch:** the judging compared only which rule won: the same rule still won, so the day kept the old template and the
   old extras, with no line, though "a rule edited before decide by applies today".
 - **Rule now:** the rule that wins is compared with the decision as made (`Engine._as_decided`): the rule, its template,
@@ -4270,7 +4319,7 @@ what the calendar says: read, kept and fixed with the day as any event, never a 
 
 ### A door light that comes back long after Cadence
 - **Scenario:** its circuit, or its hub, is back hours later the same night; or Home Assistant restarts once more and it is there
-  when that is over; or auto mode is off at that moment; or it is first seen the next day.
+  when that is over; or Cadence is switched off at that moment; or it is first seen the next day.
 - **Rule now:** the same night, its first sight since the start is taken as a lamp that comes back as it went: sent its level, or,
   while Cadence does not run the look, once it does. A change after that is somebody's. From the next night on it is as before: a
   lamp found changed.
@@ -4436,7 +4485,7 @@ in this repository. That is a debt. Go through these again when the router, the 
   the run before it: nothing is sent again, a hold begun meanwhile stays on, and the status's start is still the old
   one. The look that is on is that same default's.
 - Putting a day back on the default (`reset_day`) drops its decision but keeps what that decision's rule set beside the
-  template (occupancy, auto mode, its note): they stay on the day as the person's.
+  template (occupancy, its note): they stay on the day as the person's.
 - The first tick after a start ends no lamp night: a change to or from the default made while Cadence was stopped
   leaves the lamps left alone as they are, until the next change to or from the default, or a chapter of a later night.
   On a day whose template marks a chapter after midnight, once the day's night has begun (its first chapter has
@@ -4558,7 +4607,7 @@ in this repository. That is a debt. Go through these again when the router, the 
   every such day that the calendar and the rules would give something else.
 - A replaced decision's looks wait for the new template's next chapter, while the rest of the day changes at once: the new
   template's "run only when occupied" is taken on that tick, as for a template changed by hand "from the next chapter",
-  and what the new rule sets beside the template (occupancy, auto mode, its note) is written to the day when the decision
+  and what the new rule sets beside the template (occupancy, its note) is written to the day when the decision
   is replaced and counts at once. Found by the 0.26.0 simulation, where no rule set anything and what changed at
   once was the new template's "run only when occupied"; as ruled.
 - What a storyline began in dry run and has not finished goes on for real when the dry run goes off: a music volume fade still
@@ -4662,7 +4711,7 @@ in this repository. That is a debt. Go through these again when the router, the 
 - A day with no template counts as vacant while the storyline's default runs, which that default's looks can read, and
   `tomorrow` on the status stays null for such a day: the cards read null as "no template". Guarded by
   `tests/test_storyline_default.py::test_a_day_with_no_template_runs_the_storylines_default_all_day` for the default.
-- Somebody who comes on a tick that can send no look (a manual hold, auto mode off, a change to put back being judged, a
+- Somebody who comes on a tick that can send no look (a manual hold, Cadence switched off, a change to put back being judged, a
   look waiting to be sent after an outage, a fade-out past its latest time, Home Assistant away) has not just come on the
   next one: the look by motion then takes the chapter's fade. The first look after a start, a lost connection or a sensor
   that was unavailable fades too, when somebody is there already. (Not when Cadence is switched on by hand: that brings the look
@@ -4756,5 +4805,18 @@ in this repository. That is a debt. Go through these again when the router, the 
   after it. Likelihood 1 (a press within that answer's time), effect 1, score 1. Read, not tried.
 - After a restart of Cadence in the middle of a fade, switching it off does not stop that fade, which Home Assistant still runs:
   Cadence no longer knows of it, as for a manual hold. Likelihood 1, effect 2, score 2. Read, not tried.
-- "Go to the away lights now", asked for while Cadence is off, answers that it is going and does nothing, then or later. As with auto
-  mode off before. Likelihood 1, effect 1, score 1. Read, not tried.
+- "Go to the away lights now", asked for while Cadence is off, answers that it is going and does nothing, then or later. As before
+  0.31.0 with "Off today". Likelihood 1, effect 1, score 1. Read, not tried.
+- A storyline that had neither hours nor a switch for auto mode, and was not set to "always", never drove its lights; since 0.31.0 it
+  does, from the first start. Its Activity says so ("This storyline never drove its lights and now will"), and nothing asks first. Every
+  storyline made in the app started with "always" and in a dry run, so it needs an older or a hand-made one. Likelihood 1, effect 3,
+  score 3. The line is pinned by `tests/test_upgrade_from_auto_mode.py::test_what_a_storyline_is_told_goes_by_what_it_had`.
+- What 0.31.0 took out is said in Activity alone, among all its other lines, and nothing on a page points at it. Likelihood 2 (only a
+  storyline that had hours, a switch, or a day or a rule of its own), effect 1, score 2.
+- Hours that "always" passed over are named as removed too: they had no effect, and the line reads as if they had. Likelihood 2 (whoever
+  tried "always" and left the hours), effect 1, score 2. Pinned by the same test as the first.
+- A storyline document that is not used (its own mistake, said at every start) when 0.31.0 is first started is passed over by the upgrade.
+  Put right later it runs, and what it still holds of auto mode is ignored, and gone at its next save; that is not said. Likelihood 1,
+  effect 1, score 1. Read, not tried.
+- Back on 0.30.0 and forward again, without the settings saved in between: the version is still there, so the upgrade does not run, and
+  a day's or a rule's own auto mode choice made there is ignored without a word. Likelihood 1, effect 1, score 1. Read, not tried.

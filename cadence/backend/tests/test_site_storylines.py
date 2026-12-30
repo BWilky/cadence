@@ -191,7 +191,7 @@ async def test_a_storyline_is_added_while_the_site_runs(store, fake_ha, tmp_path
     await _pass(site)
     made = await site.add("  Exterior ", "#123456")
     assert (made.id, made.name, made.color, made.order, made.dry_run) == ("exterior", "Exterior", "#123456", 1, True)
-    assert made.settings == {"auto_source": "always", "resend_after_minutes": 10}
+    assert made.settings == {"resend_after_minutes": 10}
     assert Storyline(**store.get("storyline", "exterior")) == made
     assert list(site.engines) == ["main", "exterior"] and site.main.running == {"main", "exterior"}
     assert [s.id for s in site.storylines()] == ["main", "exterior"]
@@ -199,7 +199,7 @@ async def test_a_storyline_is_added_while_the_site_runs(store, fake_ha, tmp_path
     assert ext._lock is site.main._lock and ext._wake is site.main._wake and ext.ha_scenes is site.main.ha_scenes
     assert ext.switches is site.switches
     assert ext.templates() == {} and str(ext.tz) == ZONE and ext._place["time_zone"] == ZONE
-    assert ext.settings().auto_source == "always" and ext.settings().resend_after_minutes == 10
+    assert ext.settings().resend_after_minutes == 10
     _at(site, NINE)
     await _pass(site)
     assert ext.last_status is not None and ext.last_status.chapter is None and ext.last_status.dry_run is True
@@ -293,7 +293,7 @@ async def test_an_id_of_a_storyline_that_is_not_run_is_not_used_again(store, fak
         ("scene", "x_old", {"id": "x_old", "name": "Old", "storyline_id": "exterior"}),
         ("chapter", "x_old", {"id": "x_old", "name": "Old", "storyline_id": "exterior"}),
         ("plan:exterior", "2026-09-22", {"date": "2026-09-22"}),
-        ("runtime:exterior", "state", {"auto_override": "off"}),
+        ("runtime:exterior", "state", {"triggered": {}}),
     ],
 )
 async def test_an_id_that_still_has_a_document_is_not_used_again(store, fake_ha, tmp_path, kind, key, doc):
@@ -1069,7 +1069,7 @@ async def test_a_removal_whose_request_is_cancelled_is_carried_through(store, fa
     posted = len(fake_ha.posted)
     removing = asyncio.create_task(site.remove("exterior"))
     await asyncio.wait_for(here.wait(), 20)
-    ext.publisher.update({EXTERIOR[0]: ("auto", {})})
+    ext.publisher.update({EXTERIOR[0]: ("running", {})})
     removing.cancel()
     await asyncio.sleep(0)
     go.set()
@@ -1193,9 +1193,9 @@ async def test_a_command_for_a_removed_storyline_is_answered_by_the_first(store,
     site = _site(store, fake_ha, tmp_path)
     await site.add("Exterior")
     await site.remove("exterior")
-    await fake_ha.emit_event("cadence_command", {"command": "auto", "mode": "off", "storyline": "exterior"})
+    await fake_ha.emit_event("cadence_command", {"command": "switch", "mode": "off", "storyline": "exterior"})
     await asyncio.gather(*site.main._command_tasks)
-    assert site.main.last_command["message"] == "Unknown storyline 'exterior'" and site.main.auto_override == "none"
+    assert site.main.last_command["message"] == "Unknown storyline 'exterior'" and site.main.paused is None
 
 
 async def test_the_running_loop_takes_a_storyline_in_and_lets_it_go(store, fake_ha, tmp_path):

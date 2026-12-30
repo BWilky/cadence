@@ -9,9 +9,9 @@ from fastapi.testclient import TestClient
 
 from cadence.api import routes
 from cadence.config import Options
-from cadence.engine.engine import KIND_PLAN, KIND_TEMPLATE
+from cadence.engine.engine import KIND_TEMPLATE
 from cadence.engine.site import Site
-from cadence.models import Chapter, ChapterStart, DayPlan, Template, TemplateRun, Variant
+from cadence.models import Chapter, ChapterStart, Template, TemplateRun, Variant
 from cadence.seed import load_seed
 
 from .conftest import make_engine
@@ -89,9 +89,9 @@ async def test_a_new_day_adds_a_run_at_the_front(engine, fake_ha):
     assert [r["date"] for r in runs] == ["2026-09-23", D]
 
 
-async def test_no_run_with_auto_off(engine, fake_ha):
-    _configure(engine, fake_ha, auto_always=False)
-    engine.store.put(KIND_PLAN, D, DayPlan(date=D, auto="off").model_dump())
+async def test_no_run_while_cadence_is_off(engine, fake_ha):
+    _configure(engine, fake_ha)
+    await engine.switch_off()
     _freeze(engine, at(9))
     await engine.tick()
     assert engine.template_runs == {}

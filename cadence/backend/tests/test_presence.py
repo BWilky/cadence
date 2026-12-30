@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 from cadence.api.routes import build_router
 from cadence.engine.engine import KIND_PLAN, KIND_SCENE, KIND_TEMPLATE, Engine
 from cadence.engine.presence import timeout_minutes
-from cadence.models import CadenceScene, DayPlan, PresenceConfig, PresenceRuntime, SceneLink, Template, TimeoutBand
+from cadence.models import CadenceScene, PresenceConfig, PresenceRuntime, SceneLink, Template, TimeoutBand
 
 from .test_engine import _configure, _freeze
 
@@ -151,7 +151,6 @@ async def test_empty_building_stays_dark(engine, fake_ha):
     await engine.tick()
     assert _sent(fake_ha) == []
     assert engine.presence.state == "empty"
-    assert engine.last_status.auto_active and engine.last_status.auto_reason == "run only when occupied"
 
 
 async def test_motion_picks_up_quickly(engine, fake_ha):
@@ -195,28 +194,16 @@ async def test_scheduled_change_while_in_use_still_fades_slowly(engine, fake_ha)
     assert [c for c in _sent(fake_ha) if c[1] == "fade_to_scene"]
 
 
-async def test_runs_around_the_clock(engine, fake_ha):
+async def test_someone_who_comes_in_while_cadence_is_off_gets_no_look(engine, fake_ha):
     _setup(engine, fake_ha)
-    s = engine.settings()
-    s.auto_source = "schedule"
-    s.auto_schedule.windows = {}
-    engine.save_settings(s)
     await engine.tick()
-    assert engine.last_status.auto_active and engine.presence.state == "empty"
-    engine.set_auto_override("off")
+    assert engine.presence.state == "empty"
+    await engine.switch_off()
     await engine.tick()
-    assert not engine.last_status.auto_active and engine.presence is None
+    assert engine.presence is None
     await fake_ha.fire(SENSOR, "on")
     await engine.tick()
     assert _sent(fake_ha) == []
-
-
-async def test_day_plan_auto_off_wins(engine, fake_ha):
-    _setup(engine, fake_ha)
-    engine.store.put(KIND_PLAN, "2026-09-22", DayPlan(date="2026-09-22", auto="off").model_dump())
-    await fake_ha.fire(SENSOR, "on")
-    await engine.tick()
-    assert engine.presence is None and _sent(fake_ha) == []
 
 
 async def test_timeout_uses_the_band_for_now(engine, fake_ha):
@@ -304,7 +291,6 @@ async def test_template_without_presence_unchanged(engine, fake_ha):
     _freeze(engine, NINE)
     await engine.tick()
     assert engine.presence is None and LOOK in fake_ha.calls
-    assert engine.last_status.auto_reason == "always on"
 
 
 # ----------------------------------------------------------------------------- fade-off and coming back

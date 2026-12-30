@@ -55,7 +55,7 @@ def _two(store, fake_ha, tmp_path, *covered: str) -> Site:
     """The first storyline and "Exterior", both running their day; those in `covered` are set up for Away."""
     fake_ha.config["time_zone"] = ZONE
     load_seed(store, "starter")
-    store.put("storyline", "exterior", {"id": "exterior", "name": "Exterior", "settings": {"auto_source": "always"}})
+    store.put("storyline", "exterior", {"id": "exterior", "name": "Exterior", "settings": {}})
     site = Site(fake_ha, store, Options(dry_run=False, data_dir=tmp_path), lambda e: None)  # type: ignore[arg-type]
     _configure(site.main, fake_ha)
     for sid, eng in site.engines.items():

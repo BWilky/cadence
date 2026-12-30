@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 from cadence.engine import hands
 from cadence.engine.engine import KIND_SCENE
 from cadence.engine.hands import AROUND_S, BEFORE_S, BLIND_S, FADE_AFTER_S, KEEP_S, HandChange, HandWatch
-from cadence.models import CadenceScene, SceneLink, TimeWindow, WeeklySchedule
+from cadence.models import CadenceScene, SceneLink
 
 TZ = ZoneInfo("America/Vancouver")
 
@@ -664,8 +664,6 @@ def _configure(engine) -> None:
     s = engine.settings()
     s.sky.lux_entity = "sensor.lux"
     s.motion_entity = "binary_sensor.motion"
-    s.auto_source = "always"
-    s.auto_schedule = WeeklySchedule(windows={str(d): [TimeWindow(start="00:00", end="00:00")] for d in range(7)})
     engine.save_settings(s)
     for sid, scene, led in [
         ("day_sunny", "scene.day_sunny", "switch.led_day_sunny"),

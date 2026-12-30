@@ -113,7 +113,7 @@ def _decision(eng, d: date = DAY) -> list | None:
 
 def _extras(eng, d: date = DAY) -> list | None:
     p = eng.plan(d)
-    return [p.occupied, p.auto, p.notes] if p else None
+    return [p.occupied, p.notes] if p else None
 
 
 def _sent(fake_ha, since: int) -> list[tuple]:
@@ -141,7 +141,7 @@ async def test_a_booking_added_before_decide_by_replaces_the_decision_from_the_n
     _site(eng, BOOKED, WEEKDAYS)
     await _tick(eng, DAY, 0, 5)
     assert _decision(eng) == ["weekdays", "vacant", True, {"occupied": False, "note": "Quiet day"}]
-    assert _extras(eng) == [False, "default", "Quiet day"]
+    assert _extras(eng) == [False, "Quiet day"]
     assert _said(eng) == ["'Weekdays' takes 2026-09-22: Vacant (Tuesday)"]
     await _tick(eng, DAY, 9, 30)
     eng._begin_hold("The lights were changed by hand")
@@ -152,7 +152,7 @@ async def test_a_booking_added_before_decide_by_replaces_the_decision_from_the_n
     n = len(fake_ha.calls)
     await _tick(eng, DAY, 10, 0)
     assert _decision(eng) == ["booked", "standard_day", True, {"occupied": True, "note": "Group in"}]
-    assert _extras(eng) == [True, "default", "Group in"]
+    assert _extras(eng) == [True, "Group in"]
     assert _said(eng)[1:] == ["2026-09-22: now 'Standard day' (Booked), was 'Vacant' (Weekdays): calendar: Group visit, from the next chapter"]
     assert eng.plan(DAY).decision.at == _at(DAY, 10, 0).isoformat()  # a replacement is a decision of its own
     assert _sent(fake_ha, n) == []  # from the next chapter: nothing now
@@ -182,7 +182,7 @@ async def test_a_booking_added_after_decide_by_changes_nothing(eng, fake_ha):
     await _tick(eng, DAY, 13, 0)
     assert len(fake_ha.calls) > n  # the calendars were read
     assert _decision(eng) == ["weekdays", "vacant", True, {"occupied": False, "note": "Quiet day"}]
-    assert _extras(eng) == [False, "default", "Quiet day"]
+    assert _extras(eng) == [False, "Quiet day"]
     assert _said(eng) == ["'Weekdays' takes 2026-09-22: Vacant (Tuesday)"]
     assert _sent(fake_ha, n) == [] and eng.last_status.template_id == "vacant"
 
@@ -343,37 +343,36 @@ async def test_a_named_condition_of_calendars_and_dates_is_judged_again(eng, fak
 
 
 async def test_what_the_rule_set_is_taken_back_and_the_new_rule_s_applied(eng, fake_ha):
-    quiet = TemplateRule(id="quiet", name="Quiet", template_id="vacant", conditions=[_weekdays()], set_occupied=True, auto="on", note="Quiet day")
+    quiet = TemplateRule(id="quiet", name="Quiet", template_id="vacant", conditions=[_weekdays()], set_occupied=True, note="Quiet day")
     booked = TemplateRule(id="booked", name="Booked", template_id="standard_day", conditions=[_cal()], set_occupied=False, note="Group in")
     _site(eng, booked, quiet)
     eng.store.put(KIND_PLAN, DAY.isoformat(), {"date": DAY.isoformat(), "notes": "Bring the keys"})
     await _tick(eng, DAY, 0, 5)
-    assert _decision(eng) == ["quiet", "vacant", True, {"occupied": True, "auto": "on", "note": "Quiet day"}]
-    assert _extras(eng) == [True, "on", "Bring the keys\nQuiet day"]
+    assert _decision(eng) == ["quiet", "vacant", True, {"occupied": True, "note": "Quiet day"}]
+    assert _extras(eng) == [True, "Bring the keys\nQuiet day"]
     _booking(fake_ha, DAY, "Group visit")
     _stale(eng)
     await _tick(eng, DAY, 10, 0)
     assert _decision(eng) == ["booked", "standard_day", True, {"occupied": False, "note": "Group in"}]
-    assert _extras(eng) == [False, "default", "Bring the keys\nGroup in"]
+    assert _extras(eng) == [False, "Bring the keys\nGroup in"]
 
 
 async def test_a_field_a_person_changed_since_is_not_taken_back(eng, fake_ha):
-    quiet = TemplateRule(id="quiet", name="Quiet", template_id="vacant", conditions=[_weekdays()], set_occupied=True, auto="on", note="Quiet day")
-    booked = TemplateRule(id="booked", name="Booked", template_id="standard_day", conditions=[_cal()], set_occupied=True, auto="off", note="Group in")
+    quiet = TemplateRule(id="quiet", name="Quiet", template_id="vacant", conditions=[_weekdays()], set_occupied=True, note="Quiet day")
+    booked = TemplateRule(id="booked", name="Booked", template_id="standard_day", conditions=[_cal()], set_occupied=True, note="Group in")
     _site(eng, booked, quiet)
     await _tick(eng, DAY, 0, 5)
-    assert _extras(eng) == [True, "on", "Quiet day"]
-    # A person, after the decision: the day set vacant, auto mode off, the note reworded.
+    assert _extras(eng) == [True, "Quiet day"]
+    # A person, after the decision: the day set vacant, the note reworded.
     eng.set_occupied(DAY, False)
     plan = eng.plan(DAY)
-    plan.auto = "off"
     plan.notes = "Quiet day, side door open"
     eng.store.put(KIND_PLAN, DAY.isoformat(), plan.model_dump())
     _booking(fake_ha, DAY, "Group visit")
     _stale(eng)
     await _tick(eng, DAY, 10, 0)
     # Nothing of theirs is undone, and Booked sets only what is still free: its note.
-    assert _extras(eng) == [False, "off", "Quiet day, side door open\nGroup in"]
+    assert _extras(eng) == [False, "Quiet day, side door open\nGroup in"]
     assert _decision(eng) == ["booked", "standard_day", True, {"note": "Group in"}]
 
 
@@ -457,7 +456,7 @@ async def test_a_restart_between_the_decision_and_the_change(eng, fake_ha, store
     third = make_engine(store, fake_ha, tmp_path)
     await _tick(third, DAY, 10, 20)
     assert _decision(third)[:2] == ["booked", "standard_day"] and _said(third) == []
-    assert _extras(third) == [True, "default", "Group in"]
+    assert _extras(third) == [True, "Group in"]
 
 
 async def test_the_same_answers_read_again_change_nothing(eng, fake_ha, monkeypatch):
@@ -541,7 +540,7 @@ AS_BEFORE = {
             "2026-09-22",
             "00:05",
             ["summer", "standard_day", "in 06-01 – 09-24; Tuesday", "2026-09-22T00:05:00-07:00", ["summer"]],
-            [None, "on", "Summer"],
+            [None, "Summer"],
             "standard_day",
             "rule",
         ],
@@ -549,7 +548,7 @@ AS_BEFORE = {
             "2026-09-22",
             "00:21",
             ["summer", "standard_day", "in 06-01 – 09-24; Tuesday", "2026-09-22T00:05:00-07:00", ["summer"]],
-            [None, "on", "Summer"],
+            [None, "Summer"],
             "standard_day",
             "rule",
         ],
@@ -557,7 +556,7 @@ AS_BEFORE = {
             "2026-09-22",
             "09:00",
             ["summer", "standard_day", "in 06-01 – 09-24; Tuesday", "2026-09-22T00:05:00-07:00", ["summer"]],
-            [None, "on", "Summer"],
+            [None, "Summer"],
             "standard_day",
             "rule",
         ],
@@ -565,7 +564,7 @@ AS_BEFORE = {
             "2026-09-22",
             "09:16",
             ["summer", "standard_day", "in 06-01 – 09-24; Tuesday", "2026-09-22T00:05:00-07:00", ["summer"]],
-            [None, "on", "Summer"],
+            [None, "Summer"],
             "standard_day",
             "rule",
         ],
@@ -573,7 +572,7 @@ AS_BEFORE = {
             "2026-09-22",
             "10:00",
             ["summer", "standard_day", "in 06-01 – 09-24; Tuesday", "2026-09-22T00:05:00-07:00", ["summer"]],
-            [None, "on", "Summer"],
+            [None, "Summer"],
             "standard_day",
             "rule",
         ],
@@ -581,7 +580,7 @@ AS_BEFORE = {
             "2026-09-22",
             "13:00",
             ["summer", "standard_day", "in 06-01 – 09-24; Tuesday", "2026-09-22T00:05:00-07:00", ["summer"]],
-            [None, "on", "Summer"],
+            [None, "Summer"],
             "standard_day",
             "rule",
         ],
@@ -591,7 +590,7 @@ AS_BEFORE = {
             "2026-09-25",
             "09:00",
             ["guests", "standard_day", "input_boolean.guests is on", "2026-09-25T09:00:00-07:00", ["guests"]],
-            [None, "default", ""],
+            [None, ""],
             "standard_day",
             "rule",
         ],
@@ -599,7 +598,7 @@ AS_BEFORE = {
             "2026-09-25",
             "09:16",
             ["guests", "standard_day", "input_boolean.guests is on", "2026-09-25T09:00:00-07:00", ["guests"]],
-            [None, "default", ""],
+            [None, ""],
             "standard_day",
             "rule",
         ],
@@ -607,7 +606,7 @@ AS_BEFORE = {
             "2026-09-25",
             "10:00",
             ["guests", "standard_day", "input_boolean.guests is on", "2026-09-25T09:00:00-07:00", ["guests"]],
-            [None, "default", ""],
+            [None, ""],
             "standard_day",
             "rule",
         ],
@@ -615,21 +614,21 @@ AS_BEFORE = {
             "2026-09-25",
             "13:00",
             ["guests", "standard_day", "input_boolean.guests is on", "2026-09-25T09:00:00-07:00", ["guests"]],
-            [None, "default", ""],
+            [None, ""],
             "standard_day",
             "rule",
         ],
-        ["2026-09-26", "00:05", ["rest", "vacant", "Saturday", "2026-09-26T00:05:00-07:00", ["rest"]], [None, "default", ""], "vacant", "rule"],
-        ["2026-09-26", "00:21", ["rest", "vacant", "Saturday", "2026-09-26T00:05:00-07:00", ["rest"]], [None, "default", ""], "vacant", "rule"],
-        ["2026-09-26", "09:00", ["rest", "vacant", "Saturday", "2026-09-26T00:05:00-07:00", ["rest"]], [None, "default", ""], "vacant", "rule"],
-        ["2026-09-26", "09:16", ["rest", "vacant", "Saturday", "2026-09-26T00:05:00-07:00", ["rest"]], [None, "default", ""], "vacant", "rule"],
-        ["2026-09-26", "10:00", ["rest", "vacant", "Saturday", "2026-09-26T00:05:00-07:00", ["rest"]], [None, "default", ""], "vacant", "rule"],
-        ["2026-09-26", "13:00", ["rest", "vacant", "Saturday", "2026-09-26T00:05:00-07:00", ["rest"]], [None, "default", ""], "vacant", "rule"],
+        ["2026-09-26", "00:05", ["rest", "vacant", "Saturday", "2026-09-26T00:05:00-07:00", ["rest"]], [None, ""], "vacant", "rule"],
+        ["2026-09-26", "00:21", ["rest", "vacant", "Saturday", "2026-09-26T00:05:00-07:00", ["rest"]], [None, ""], "vacant", "rule"],
+        ["2026-09-26", "09:00", ["rest", "vacant", "Saturday", "2026-09-26T00:05:00-07:00", ["rest"]], [None, ""], "vacant", "rule"],
+        ["2026-09-26", "09:16", ["rest", "vacant", "Saturday", "2026-09-26T00:05:00-07:00", ["rest"]], [None, ""], "vacant", "rule"],
+        ["2026-09-26", "10:00", ["rest", "vacant", "Saturday", "2026-09-26T00:05:00-07:00", ["rest"]], [None, ""], "vacant", "rule"],
+        ["2026-09-26", "13:00", ["rest", "vacant", "Saturday", "2026-09-26T00:05:00-07:00", ["rest"]], [None, ""], "vacant", "rule"],
         [
             "2026-09-27",
             "00:05",
             ["sundays", "vacant", "Sunday", "2026-09-27T00:05:00-07:00", ["sundays"]],
-            [False, "default", "Sunday"],
+            [False, "Sunday"],
             "vacant",
             "rule",
         ],
@@ -637,7 +636,7 @@ AS_BEFORE = {
             "2026-09-27",
             "00:21",
             ["sundays", "vacant", "Sunday", "2026-09-27T00:05:00-07:00", ["sundays"]],
-            [False, "default", "Sunday"],
+            [False, "Sunday"],
             "vacant",
             "rule",
         ],
@@ -645,7 +644,7 @@ AS_BEFORE = {
             "2026-09-27",
             "09:00",
             ["sundays", "vacant", "Sunday", "2026-09-27T00:05:00-07:00", ["sundays"]],
-            [False, "default", "Sunday"],
+            [False, "Sunday"],
             "vacant",
             "rule",
         ],
@@ -653,7 +652,7 @@ AS_BEFORE = {
             "2026-09-27",
             "09:16",
             ["sundays", "vacant", "Sunday", "2026-09-27T00:05:00-07:00", ["sundays"]],
-            [False, "default", "Sunday"],
+            [False, "Sunday"],
             "vacant",
             "rule",
         ],
@@ -661,7 +660,7 @@ AS_BEFORE = {
             "2026-09-27",
             "10:00",
             ["sundays", "vacant", "Sunday", "2026-09-27T00:05:00-07:00", ["sundays"]],
-            [False, "default", "Sunday"],
+            [False, "Sunday"],
             "vacant",
             "rule",
         ],
@@ -669,7 +668,7 @@ AS_BEFORE = {
             "2026-09-27",
             "13:00",
             ["sundays", "vacant", "Sunday", "2026-09-27T00:05:00-07:00", ["sundays"]],
-            [False, "default", "Sunday"],
+            [False, "Sunday"],
             "vacant",
             "rule",
         ],
@@ -748,12 +747,9 @@ async def test_a_site_with_rules_on_dates_and_sensors_decides_as_before(eng, fak
         name="Summer weekdays",
         template_id="standard_day",
         conditions=[RuleCondition(kind="date_range", start="06-01", end="09-24"), _weekdays()],
-        auto="on",
         note="Summer",
     )
-    windy = TemplateRule(
-        id="windy", name="Windy", template_id=None, conditions=[RuleCondition(kind="numeric", entity_id="sensor.wind", above=80)], auto="off"
-    )
+    windy = TemplateRule(id="windy", name="Windy", template_id=None, conditions=[RuleCondition(kind="numeric", entity_id="sensor.wind", above=80)])
     rest = TemplateRule(id="rest", name="Saturdays", template_id="vacant", conditions=[_weekdays(5)])
     _site(eng, sundays, summer, GUESTS, windy, rest)
     _booking(fake_ha, DAY, "Something on the calendar")
@@ -775,7 +771,7 @@ async def test_a_site_with_rules_on_dates_and_sensors_decides_as_before(eng, fak
                     d.isoformat(),
                     f"{hh:02d}:{mm:02d}",
                     [dec.rule_id, dec.template_id, dec.why, dec.at, dec.matched] if dec else None,
-                    [p.occupied, p.auto, p.notes] if p else None,
+                    [p.occupied, p.notes] if p else None,
                     eng.last_status.template_id,
                     eng.last_status.template_kind,
                 ]
@@ -810,7 +806,7 @@ async def test_on_a_site_with_no_calendar_a_rule_edited_before_decide_by_is_judg
     n = len(fake_ha.calls)
     await _tick(eng, DAY, 10, 30)
     assert _decision(eng) == ["tuesdays", "standard_day", True, {"note": "Open"}]
-    assert _extras(eng) == [None, "default", "Open"]
+    assert _extras(eng) == [None, "Open"]
     assert _said(eng)[1:] == ["2026-09-22: now 'Standard day' (Tuesdays open), was 'Vacant' (Weekdays): Tuesday, from the next chapter"]
     assert _sent(fake_ha, n) == [] and eng.applied["deferred"]
     await _tick(eng, DAY, 10, 31)
@@ -881,7 +877,7 @@ async def test_a_rule_changed_before_decide_by_counts_at_the_next_read(eng, fake
     _stale(eng)
     await _tick(eng, DAY, 9, 0)
     assert _decision(eng) == ["every_day", "vacant", True, {}]
-    assert _extras(eng) == [None, "default", ""]  # Weekdays' occupancy and note taken back
+    assert _extras(eng) == [None, ""]  # Weekdays' occupancy and note taken back
     assert not eng.applied.get("deferred")  # the same template: nothing waits for the next chapter
     assert _said(eng)[1:] == ["2026-09-22: now 'Vacant' (Every day), was 'Vacant' (Weekdays): every day"]
 
@@ -1002,7 +998,7 @@ async def test_a_planner_page_opened_before_a_replacement_cannot_put_the_old_dec
     assert c.put(f"/api/plans/{DAY.isoformat()}", json=page).status_code == 200
     await _tick(eng, DAY, 10, 5)
     assert _decision(eng) == ["booked", "standard_day", True, {"occupied": True, "note": "Group in"}]
-    assert _extras(eng) == [True, "default", "Bring the keys\nGroup in"]  # Weekdays' line (taken back) is not put back
+    assert _extras(eng) == [True, "Bring the keys\nGroup in"]  # Weekdays' line (taken back) is not put back
     assert _sent(fake_ha, n) == [] and eng.applied["deferred"]
     _stale(eng)
     await _tick(eng, DAY, 10, 16)
@@ -1018,10 +1014,9 @@ async def test_on_a_page_opened_earlier_a_person_s_own_change_wins(eng, fake_ha)
     _stale(eng)
     await _tick(eng, DAY, 10, 0)
     page["occupied"] = None  # the person set occupancy back to automatic (Weekdays had set it vacant)
-    page["auto"] = "off"
     assert c.put(f"/api/plans/{DAY.isoformat()}", json=page).status_code == 200
     assert _decision(eng)[:2] == ["booked", "standard_day"]
-    assert _extras(eng) == [None, "off", "Group in"]
+    assert _extras(eng) == [None, "Group in"]
 
 
 async def test_a_page_that_is_not_stale_saves_as_before(eng, fake_ha):
@@ -1031,10 +1026,10 @@ async def test_a_page_that_is_not_stale_saves_as_before(eng, fake_ha):
     page = c.get(f"/api/plans/{DAY.isoformat()}").json()
     assert c.put(f"/api/plans/{DAY.isoformat()}", json={**page, "decision": None}).status_code == 200
     assert _decision(eng) == ["weekdays", "vacant", True, {"occupied": False, "note": "Quiet day"}]  # never removed by a page
-    assert _extras(eng) == [False, "default", "Quiet day"]
-    page.update(occupied=True, auto="on", notes="Changed")
+    assert _extras(eng) == [False, "Quiet day"]
+    page.update(occupied=True, notes="Changed")
     assert c.put(f"/api/plans/{DAY.isoformat()}", json=page).status_code == 200
-    assert _extras(eng) == [True, "on", "Changed"]  # the same decision: everything as sent
+    assert _extras(eng) == [True, "Changed"]  # the same decision: everything as sent
     assert _decision(eng)[:2] == ["weekdays", "vacant"]
 
 
@@ -1042,10 +1037,10 @@ async def test_a_day_planned_by_hand_or_with_no_decision_saves_as_before(eng, fa
     _site(eng, BOOKED, WEEKDAYS)
     c = _client(eng)
     later = (DAY + timedelta(days=2)).isoformat()
-    body = {"date": later, "template_id": "standard_day", "occupied": True, "notes": "x", "auto": "off"}
+    body = {"date": later, "template_id": "standard_day", "occupied": True, "notes": "x"}
     assert c.put(f"/api/plans/{later}", json=body).status_code == 200
     got = c.get(f"/api/plans/{later}").json()
-    assert [got["template_id"], got["occupied"], got["notes"], got["auto"], got["decision"]] == ["standard_day", True, "x", "off", None]
+    assert [got["template_id"], got["occupied"], got["notes"], got["decision"]] == ["standard_day", True, "x", None]
 
 
 async def test_a_page_from_before_this_release_saves_as_before(eng, fake_ha):
@@ -1059,7 +1054,7 @@ async def test_a_page_from_before_this_release_saves_as_before(eng, fake_ha):
     page.update(occupied=None, notes="Quiet day\nBring the keys")
     assert c.put(f"/api/plans/{DAY.isoformat()}", json=page).status_code == 200
     assert _decision(eng) == ["weekdays", "vacant", True, {"occupied": False, "note": "Quiet day"}]
-    assert _extras(eng) == [None, "default", "Quiet day\nBring the keys"]
+    assert _extras(eng) == [None, "Quiet day\nBring the keys"]
 
 
 # ---------------------------------------------------------------------------------------------------- nothing left to start today
@@ -1202,12 +1197,12 @@ async def test_a_reset_before_decide_by_takes_back_what_the_rule_set_so_a_cancel
     eng.reset_day(DAY)
     await _tick(eng, DAY, 9, 0)
     assert _decision(eng) == ["booked", "standard_day", True, {"occupied": True, "note": "Group in"}]
-    assert _extras(eng) == [True, "default", "Group in"]
+    assert _extras(eng) == [True, "Group in"]
     _cancel(fake_ha, "Camp")
     _stale(eng)
     await _tick(eng, DAY, 9, 30)
     assert _decision(eng) == ["every_day", "vacant", True, {}]
-    assert _extras(eng) == [None, "default", ""]
+    assert _extras(eng) == [None, ""]
 
 
 async def test_a_reset_after_decide_by_keeps_what_the_rule_set(eng, fake_ha):
@@ -1218,17 +1213,17 @@ async def test_a_reset_after_decide_by_keeps_what_the_rule_set(eng, fake_ha):
     await _tick(eng, DAY, 0, 5)
     await _tick(eng, DAY, 13, 0)
     plan = eng.reset_day(DAY)
-    assert plan is not None and plan.decision is None and [plan.occupied, plan.auto, plan.notes] == [True, "default", "Group in"]
+    assert plan is not None and plan.decision is None and [plan.occupied, plan.notes] == [True, "Group in"]
     await _tick(eng, DAY, 13, 1)
     _cancel(fake_ha, "Camp")
     _stale(eng)
     await _tick(eng, DAY, 13, 30)
-    assert _decision(eng) is None and _extras(eng) == [True, "default", "Group in"]
+    assert _decision(eng) is None and _extras(eng) == [True, "Group in"]
     assert _said(eng) == ["'Booked' takes 2026-09-22: Standard day (calendar: Camp)"]
     nxt = DAY + timedelta(days=1)
     eng.store.put(KIND_PLAN, nxt.isoformat(), {"date": nxt.isoformat(), "occupied": True, "notes": "Group in"})
     await _tick(eng, nxt, 0, 5)
-    assert _decision(eng, nxt) == ["every_day", "vacant", True, {}] and _extras(eng, nxt) == [True, "default", "Group in"]
+    assert _decision(eng, nxt) == ["every_day", "vacant", True, {}] and _extras(eng, nxt) == [True, "Group in"]
 
 
 async def test_a_reset_keeps_a_field_a_person_changed_since_the_decision(eng, fake_ha):
@@ -1243,12 +1238,12 @@ async def test_a_reset_keeps_a_field_a_person_changed_since_the_decision(eng, fa
     assert plan is not None and [plan.occupied, plan.notes] == [False, "Group in"]  # as before, until the scan takes the day
     await _tick(eng, DAY, 9, 0)
     assert _decision(eng) == ["booked", "standard_day", True, {"note": "Group in"}]
-    assert _extras(eng) == [False, "default", "Group in"]
+    assert _extras(eng) == [False, "Group in"]
     _cancel(fake_ha, "Camp")
     _stale(eng)
     await _tick(eng, DAY, 9, 30)
     assert _decision(eng) == ["every_day", "vacant", True, {}]
-    assert _extras(eng) == [False, "default", ""]
+    assert _extras(eng) == [False, ""]
 
 
 async def test_a_reset_on_a_day_with_no_decision_keeps_occupancy_and_notes(eng, fake_ha):
@@ -1259,9 +1254,9 @@ async def test_a_reset_on_a_day_with_no_decision_keeps_occupancy_and_notes(eng, 
     assert _decision(eng) is None
     _freeze(eng, _at(DAY, 9, 0))
     plan = eng.reset_day(DAY)
-    assert plan is not None and [plan.occupied, plan.auto, plan.notes] == [True, "default", "Group in"]
+    assert plan is not None and [plan.occupied, plan.notes] == [True, "Group in"]
     await _tick(eng, DAY, 9, 1)
-    assert _decision(eng) is None and _extras(eng) == [True, "default", "Group in"]
+    assert _decision(eng) is None and _extras(eng) == [True, "Group in"]
 
 
 
@@ -1276,16 +1271,16 @@ async def test_a_reset_of_a_day_with_a_template_chosen_is_taken_back_when_a_rule
     ok, _ = await eng.swap_template({"template_id": "vacant", "when": "next_chapter"}, source="the app")
     assert ok and eng.plan(DAY).decision is not None
     plan = eng.reset_day(DAY)
-    assert plan is not None and plan.decision is None and [plan.occupied, plan.auto, plan.notes] == [True, "default", "Group in"]
+    assert plan is not None and plan.decision is None and [plan.occupied, plan.notes] == [True, "Group in"]
     await _tick(eng, DAY, 9, 1)
-    assert _decision(eng) is None and _extras(eng) == [True, "default", "Group in"]
+    assert _decision(eng) is None and _extras(eng) == [True, "Group in"]
     _freeze(eng, _at(DAY, 9, 30))
     ok, _ = await eng.swap_template({"template_id": "default", "when": "now"}, source="the app")
     assert ok and _decision(eng) == ["booked", "standard_day", True, {"occupied": True, "note": "Group in"}]
     _cancel(fake_ha, "Camp")
     _stale(eng)
     await _tick(eng, DAY, 10, 0)
-    assert _decision(eng) == ["every_day", "vacant", True, {}] and _extras(eng) == [None, "default", ""]
+    assert _decision(eng) == ["every_day", "vacant", True, {}] and _extras(eng) == [None, ""]
 
 
 async def test_a_reset_of_a_past_day_leaves_today_s_reset_to_be_taken_back(eng, fake_ha):
@@ -1305,4 +1300,4 @@ async def test_a_reset_of_a_past_day_leaves_today_s_reset_to_be_taken_back(eng, 
     _cancel(fake_ha, "Camp")
     _stale(eng)
     await _tick(eng, DAY, 9, 30)
-    assert _decision(eng) == ["every_day", "vacant", True, {}] and _extras(eng) == [None, "default", ""]
+    assert _decision(eng) == ["every_day", "vacant", True, {}] and _extras(eng) == [None, ""]

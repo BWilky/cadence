@@ -1273,8 +1273,8 @@ async def test_a_template_with_no_default_sends_its_lamps_as_before(tmp_path, mo
 
 # What 0.22.0 posts, key for key and in order. A day with no default and no ends must post exactly these.
 MAIN_STATUS_KEYS = (
-    "friendly_name", "icon", "version", "date", "timezone", "dry_run", "ha_connected", "auto_active", "auto_reason",
-    "auto_override", "auto_mode", "auto_source", "auto_entity", "auto_windows", "template", "template_kind",
+    "friendly_name", "icon", "version", "date", "timezone", "dry_run", "ha_connected",
+    "template", "template_kind",
     "template_reason", "chapter", "variant", "scenes", "next", "hold", "chapter_hold", "carry_over", "sky", "sky_mode",
     "sky_sensor", "weather", "motion", "presence", "away", "occupied", "occupied_reason", "asleep", "sunrise", "sunset",
     "timeline", "show", "template_id", "templates", "day_detached", "last_command", "events", "events_dropped",
@@ -1282,7 +1282,7 @@ MAIN_STATUS_KEYS = (
 )  # fmt: skip
 MAIN_ROW_KEYS = ("id", "name", "color", "kind", "start", "nominal", "pending", "latest", "enabled", "fade", "held_by", "forced", "variants", "music")
 MAIN_CHAPTER_ENTITY_KEYS = (
-    "friendly_name", "icon", "chapter_id", "color", "since", "variant", "next", "next_at", "auto_active", "template", "template_id",
+    "friendly_name", "icon", "chapter_id", "color", "since", "variant", "next", "next_at", "template", "template_id",
 )  # fmt: skip
 MAIN_TOMORROW_KEYS = ("date", "template", "template_id", "template_kind", "pending", "away", "chapters")
 MAIN_TOMORROW_ROW_KEYS = ("id", "name", "color", "kind", "nominal", "latest", "fade")
@@ -1365,7 +1365,7 @@ async def test_the_chapter_entity_reads_the_defaults_name(engine, fake_ha):
     assert (attrs["next"], attrs["next_at"]) == ("Evening", at(18, 0).isoformat())
     assert tuple(attrs) == (*MAIN_CHAPTER_ENTITY_KEYS, "beneath")
     state, status = _posted(fake_ha, STATUS_ENTITY)
-    assert state == "auto" and (status["chapter"]["id"], status["chapter"]["name"]) == ("default:night", "Night")
+    assert state == "running" and (status["chapter"]["id"], status["chapter"]["name"]) == ("default:night", "Night")
     assert EVENING in await _tick(engine, at(18, 0))
     await _settle()
     state, attrs = _posted(fake_ha, CHAPTER_ENTITY)

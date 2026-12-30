@@ -473,7 +473,7 @@ async def test_two_storylines_share_the_site_s_named_conditions(store, fake_ha, 
     ext.store.put(KIND_TEMPLATE, "x_day", Template(id="x_day", name="Exterior day", chapters=[ch]).model_dump())
     s = ext.settings()
     assert [n.id for n in s.named_conditions] == ["group_in"] and s.calendars == [NORTH, SOUTH]  # the site's
-    s.default_template_id, s.auto_source, s.rules = "x_day", "always", []
+    s.default_template_id, s.rules = "x_day", []
     ext.save_settings(s)
     _booking(fake_ha, DAY, "Choir visit")
     for e in (main, ext):
@@ -564,8 +564,9 @@ async def _promise_trace(eng, fake_ha, store, monkeypatch, case: str) -> dict:
 # Recorded at ca5cfae (the commit before this task) from a `git archive` export, with this test's own `_promise_trace`. Since
 # 0.29.0 the templates are read less (624 and 576 times): a past day no rule took is no longer judged again on every tick. Since
 # 0.30.0 the plans are read 312 times less, the templates and the settings 156: which default today has is worked out from those
-# already read. Since 0.31.0 the same holds of yesterday's (the plans 348 times less, the templates 174), and the steps of
-# a tick go by the settings it began with (1764 times less).
+# already read. Since 0.31.0 the same holds of yesterday's (the plans 348 times less, the templates 174), the steps of
+# a tick go by the settings it began with (1764 times less), and what is posted of each template no longer asks for the day's own
+# hours (the plans 156 times less, once a tick).
 AS_BEFORE: dict[str, dict] = {
     "no_named": {
         "looks": [
@@ -593,7 +594,7 @@ AS_BEFORE: dict[str, dict] = {
         "said": 48,
         "digest": "f2442a79be30e7cc92e09ee1b4f23ad452434fdd8457b58ae0f6ef473d530a21",
         "calendar_calls": 78,
-        "reads": {"away": 312, "lamp_group": 54, "lamp_scene": 18, "plan": 7908, "scene": 192, "settings": 738, "template": 6744},
+        "reads": {"away": 312, "lamp_group": 54, "lamp_scene": 18, "plan": 7752, "scene": 192, "settings": 738, "template": 6744},
     },
     "rule": {
         "looks": [
@@ -621,7 +622,7 @@ AS_BEFORE: dict[str, dict] = {
         "said": 49,
         "digest": "d58c9b0bd5fbe20052e5ce60979a43117eab03c5fc693730235d46e157644ee7",
         "calendar_calls": 78,
-        "reads": {"away": 312, "by_hand": 1, "lamp_group": 54, "lamp_scene": 18, "plan": 7763, "scene": 192, "settings": 738, "template": 6648},
+        "reads": {"away": 312, "by_hand": 1, "lamp_group": 54, "lamp_scene": 18, "plan": 7607, "scene": 192, "settings": 738, "template": 6648},
     },
 }
 

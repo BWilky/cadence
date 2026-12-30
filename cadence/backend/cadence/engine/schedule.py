@@ -13,7 +13,6 @@ from ..models import (
     ResolvedChapter,
     Settings,
     Template,
-    TimeWindow,
 )
 from .suntimes import Sun
 
@@ -216,31 +215,6 @@ def hold_end(day: date, chapter_start: datetime, latest: str | None, tz: ZoneInf
     if end <= chapter_start:
         end += timedelta(days=1)
     return end
-
-
-def window_active(windows: list[TimeWindow], now: datetime) -> bool:
-    t = now.time()
-    for w in windows:
-        s, e = parse_hhmm(w.start), parse_hhmm(w.end)
-        if s < e:
-            if s <= t < e:
-                return True
-        else:  # wraps midnight (or start == end -> whole day)
-            if t >= s or t < e:
-                return True
-    return False
-
-
-def auto_windows_for(day: date, settings: Settings, plan: DayPlan | None) -> tuple[str, list[TimeWindow]]:
-    """Return (mode, windows) for the date. mode: on | off | windows."""
-    if plan and plan.auto == "on":
-        return "on", []
-    if plan and plan.auto == "off":
-        return "off", []
-    if plan and plan.auto == "windows":
-        return "windows", plan.auto_windows
-    wins = settings.auto_schedule.windows.get(str(day.weekday()), [])
-    return "windows", wins
 
 
 def latest_before(chapters: list[ResolvedChapter], now: datetime) -> ResolvedChapter | None:

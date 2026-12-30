@@ -53,17 +53,6 @@ async def test_chapter_change_is_an_event_with_its_name_and_colour(engine, fake_
     assert (e["id"], e["name"], e["band"]) == (nxt["id"], nxt["name"], "lit") and e["color"]
 
 
-async def test_auto_off_and_on_are_events(engine, fake_ha):
-    _configure(engine, fake_ha)
-    _freeze(engine, datetime(2026, 9, 22, 9, 0, tzinfo=TZ))
-    await engine.tick()
-    engine.set_auto_override("off")
-    await engine.tick()
-    engine.set_auto_override("on")
-    await engine.tick()
-    assert [(e["on"], e["band"]) for e in engine.last_status.events if e["type"] == "auto"] == [(False, "off"), (True, "lit")]
-
-
 async def test_restart_keeps_the_day_and_marks_it_once(engine, fake_ha, store, tmp_path):
     _configure(engine, fake_ha)
     _freeze(engine, datetime(2026, 9, 22, 9, 0, tzinfo=TZ))

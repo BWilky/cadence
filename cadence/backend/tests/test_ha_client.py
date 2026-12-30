@@ -206,8 +206,8 @@ async def test_client_custom_events_and_set_state(fake_server):
             await asyncio.sleep(0.02)
         assert [e["data"] for e in got] == [{"command": "resume"}]
 
-        await client.set_state("sensor.cadence_status", "auto", {"chapter": {"name": "Daytime"}})
-        assert app[POSTED] == [("sensor.cadence_status", {"state": "auto", "attributes": {"chapter": {"name": "Daytime"}}})]
+        await client.set_state("sensor.cadence_status", "running", {"chapter": {"name": "Daytime"}})
+        assert app[POSTED] == [("sensor.cadence_status", {"state": "running", "attributes": {"chapter": {"name": "Daytime"}}})]
         bad = HAClient("ws://unused", "wrong", f"http://127.0.0.1:{port}/api")
         with pytest.raises(Exception, match="401"):
             await bad.set_state("sensor.x", "1")

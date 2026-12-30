@@ -9,7 +9,7 @@ from pathlib import Path
 
 from cadence.engine.engine import KIND_PLAN, KIND_SCENE, KIND_TEMPLATE
 from cadence.engine.publish import CHAPTER_ENTITY, STATUS_ENTITY
-from cadence.models import CadenceScene, DayPlan, MusicAction, SceneLink, TimeWindow, WeeklySchedule
+from cadence.models import CadenceScene, DayPlan, MusicAction, SceneLink
 from cadence.seed import load_seed
 from cadence.store import Store
 
@@ -121,18 +121,18 @@ async def test_swap_releases_a_hold(engine, fake_ha):
     assert not engine.hold.active and fake_ha.calls == [OCC]
 
 
-async def test_auto_off_saves_and_applies_nothing(engine, fake_ha):
+async def test_switched_off_saves_and_applies_nothing(engine, fake_ha):
     await _running(engine, fake_ha)
-    engine.set_auto_override("off")
+    await engine.switch_off()
     assert await engine.handle_command(_swap())
     assert _plan(engine).template_id == "occupied" and fake_ha.calls == []
-    assert engine.last_command["ok"] and "auto mode is off" in engine.last_command["message"]
+    assert engine.last_command["ok"] and "Cadence is off" in engine.last_command["message"]
 
 
 async def test_detached_day_is_refused_without_replace_own(engine, fake_ha):
     await _running(engine, fake_ha)
     plan = engine.detach_day(NINE.date())
-    plan.notes, plan.auto, plan.occupied = "wedding", "on", True
+    plan.notes, plan.occupied = "wedding", True
     engine.store.put(KIND_PLAN, plan.date, plan.model_dump())
     assert not await engine.handle_command(_swap())
     assert _plan(engine).chapters is not None and _plan(engine).template_id is None and fake_ha.calls == []
@@ -140,7 +140,7 @@ async def test_detached_day_is_refused_without_replace_own(engine, fake_ha):
     assert await engine.handle_command(_swap(replace_own="true", fade_minutes=0))
     p = _plan(engine)
     assert p.chapters is None and p.template_id == "occupied" and p.presence is None
-    assert (p.notes, p.auto, p.occupied) == ("wedding", "on", True)
+    assert (p.notes, p.occupied) == ("wedding", True)
     assert fake_ha.calls == [OCC]
 
 
@@ -239,7 +239,7 @@ async def test_status_lists_templates_and_the_last_command(engine, fake_ha):
     attrs = next(p for p in reversed(fake_ha.posted) if p[0] == STATUS_ENTITY)[2]
     assert attrs["template_id"] == "occupied" and attrs["day_detached"] is False
     assert [(t["id"], t["default"]) for t in attrs["templates"]] == [("occupied", False), ("standard_day", True)]
-    assert set(attrs["templates"][0]) == {"id", "name", "color", "description", "default", "occupied_only", "auto_now", "auto_at"}
+    assert set(attrs["templates"][0]) == {"id", "name", "color", "description", "default", "occupied_only"}
     lc = attrs["last_command"]
     assert lc["command"] == "template" and lc["ok"] and lc["user_id"] == "u1" and "Occupied Day" in lc["message"] and lc["at"]
     assert next(p for p in reversed(fake_ha.posted) if p[0] == CHAPTER_ENTITY)[2]["template_id"] == "occupied"
@@ -357,21 +357,6 @@ async def test_answer_names_the_new_templates_next_chapter(engine, fake_ha):
     await engine.handle_command(_swap(when="next_chapter"))
     m = engine.last_command["message"]
     assert "Late lunch" in m and "13:15" in m
-
-
-async def test_answer_says_when_auto_mode_comes_back(engine, fake_ha):
-    _templates(engine, fake_ha)
-    _vacant_mode(engine, fake_ha)  # today runs the standard day, only when occupied: auto mode is on all day
-    s = engine.settings()
-    s.auto_source = "schedule"
-    s.auto_schedule = WeeklySchedule(windows={str(d): [TimeWindow(start="06:00", end="23:30")] for d in range(7)})
-    engine.save_settings(s)
-    _freeze(engine, datetime(2026, 9, 22, 4, 40, tzinfo=TZ))
-    await engine.tick()
-    fake_ha.calls.clear()
-    assert await engine.handle_command(_swap())  # "Occupied Day" runs on the schedule: off until 06:00
-    assert _outcome(engine) == "auto_off"
-    assert "06:00" in engine.last_command["message"] and fake_ha.calls == []
 
 
 async def test_answer_for_an_empty_building(engine, fake_ha):

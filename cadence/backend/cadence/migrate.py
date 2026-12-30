@@ -6,6 +6,9 @@ the default (what runs when no rule matches).
 
 Version 1 → 2: the sky's fixed dark / sunny lux thresholds become an ordered list of light levels with bands.
 
+Version 2 → 3: auto mode is gone: Cadence drives unless it is switched off (`Engine.paused`). What was stored of it is taken out of
+the documents of every storyline, not of the settings alone, and said in that storyline's Activity (`_without_auto_mode`).
+
 Every step is safe to run again on a document it has already changed, and never raises for a stored value: a
 settings file put back from before an upgrade must not wipe what was set since, nor stop the add-on starting.
 
@@ -26,12 +29,14 @@ import copy
 import json
 import logging
 import math
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 from .chapters import KIND_CHAPTER, promote
+from .engine.pause import Paused
 from .models import ChapterMusic, HAAction, RuleCondition, Settings, TemplateRule
 from .store import Store
-from .storylines import StorylineStore
+from .storylines import StorylineStore, scoped, storyline_ids
 
 log = logging.getLogger(__name__)
 
@@ -39,14 +44,17 @@ KIND_SETTINGS = "settings"
 KIND_SCENE = "scene"
 KIND_TEMPLATE = "template"
 KIND_PLAN = "plan"
-CURRENT = 2
+KIND_RUNTIME = "runtime"
+CURRENT = 3
 # Days from this many days before today onward have their chapters shared (by the upgrade, and by a save of the day);
 # older days keep the copy they have: they are history, and the Planner shows them as they ran.
 SHARE_DAYS_BACK = 2
 
 
-def migrate_settings(store: Store) -> bool:
-    """Bring the stored settings document up to the current schema. Returns True if anything changed."""
+def migrate_settings(store: Store | StorylineStore, now: datetime | None = None) -> bool:
+    """Bring the stored settings up to the current schema, and with them what else that version changed in any storyline. Returns
+    True if anything changed. The version is the site's, in its settings document. All of it goes into the store together: an upgrade
+    that is stopped half-way has not begun, and what it says is said once."""
     raw = store.get(KIND_SETTINGS, "main")
     if raw is None:
         return False
@@ -57,8 +65,11 @@ def migrate_settings(store: Store) -> bool:
         raw = _v0_to_v1(raw)
     if version < 2:
         raw = _v1_to_v2(raw)
-    raw["schema_version"] = CURRENT
-    store.put(KIND_SETTINGS, "main", Settings(**raw).model_dump())
+    with store.together():
+        store.put(KIND_SETTINGS, "main", raw)
+        _v2_to_v3(store, now or datetime.now(UTC))
+        raw = {**(store.get(KIND_SETTINGS, "main") or {}), "schema_version": CURRENT}
+        store.put(KIND_SETTINGS, "main", Settings(**raw).model_dump())
     log.info("settings migrated to schema %s", CURRENT)
     return True
 
@@ -136,6 +147,88 @@ def _v1_to_v2(raw: dict) -> dict:
     ]
     out["sky"] = sky
     return out
+
+
+def _v2_to_v3(store: Store | StorylineStore, now: datetime) -> None:
+    """Every storyline without auto mode, each through its own view of the store; the first storyline first, because the others' views
+    show what its settings hold."""
+    base = scoped(store).base
+    for sid in storyline_ids(base):
+        view = scoped(base, sid)
+        for note in _without_auto_mode(view, now):
+            view.log("info", "system", note)
+            log.info("auto mode (storyline %s): %s", sid, note)
+
+
+def _without_auto_mode(store: StorylineStore, now: datetime) -> list[str]:
+    """Take everything of auto mode out of one storyline's documents (`store` is its view): out of the settings and their rules, the
+    planned days, the runtime record and the journal. Returns what to tell the owner: what was there and is gone, and whatever will
+    now run that did not. "Off today" in force becomes the switch, off for the rest of today, from `now` on."""
+    state = store.get(KIND_RUNTIME, "state")
+    state = state if isinstance(state, dict) else {}
+    now = _in_the_building(now, state)
+    today = now.date().isoformat()
+    notes: list[str] = []
+
+    settings = store.get(KIND_SETTINGS, "main") or {}
+    source, hours, entity = settings.pop("auto_source", "either"), settings.pop("auto_schedule", None), settings.pop("auto_entity", None)
+    windows = hours.get("windows") if isinstance(hours, dict) else None
+    days = sum(1 for of_the_day in windows.values() if of_the_day) if isinstance(windows, dict) else 0
+    had = [f"hours on {days} day{'' if days == 1 else 's'}"] if days else []
+    if isinstance(entity, str) and entity:
+        had.append(f"the switch {entity}")
+    if had:
+        notes.append(
+            f"Auto mode is gone: Cadence now drives all day. Removed here: {', '.join(had)}. "
+            "Cadence has one switch now: on, off, or off for the rest of today."
+        )
+    elif source != "always":  # with nothing to go by it was never on
+        notes.append("This storyline never drove its lights and now will")
+    rules = [rule for rule in _entries(settings.get("rules")) if rule.pop("auto", "default") != "default"]
+    store.put(KIND_SETTINGS, "main", settings)
+
+    chose: list[str] = []
+    for plan in store.list(KIND_PLAN):
+        if not isinstance(plan, dict) or not isinstance(plan.get("date"), str):
+            continue  # no day Cadence could run
+        choice, _ = plan.pop("auto", "default"), plan.pop("auto_windows", None)
+        decision = plan.get("decision")
+        if isinstance(decision, dict) and isinstance(decision.get("set"), dict):
+            decision["set"].pop("auto", None)
+        store.put(KIND_PLAN, plan["date"], plan)
+        if choice != "default" and plan["date"] >= today:
+            chose.append(plan["date"])
+    if chose:
+        notes.append(f"These days lose their own auto mode choice and will run: {', '.join(chose)}")
+    if rules:
+        notes.append(f"These rules no longer switch auto mode: {', '.join(str(rule.get('name') or rule.get('id')) for rule in rules)}")
+
+    if state:
+        override, day = state.pop("auto_override", None), state.pop("auto_override_date", None)
+        if override == "off" and day == today:
+            state["pause"] = Paused(since=now, today=True).stored()
+        store.put(KIND_RUNTIME, "state", state)
+    journal = store.get(KIND_RUNTIME, "journal")
+    if isinstance(journal, dict):
+        if isinstance(journal.get("events"), list):
+            journal["events"] = [e for e in journal["events"] if not (isinstance(e, dict) and e.get("type") == "auto")]
+        if isinstance(journal.get("marks"), dict):
+            journal["marks"].pop("auto", None)
+        store.put(KIND_RUNTIME, "journal", journal)
+    return notes
+
+
+def _in_the_building(now: datetime, state: dict) -> datetime:
+    """`now` by the building's clock, as the runtime record has its place; as it was given when that says none."""
+    try:
+        return now.astimezone(ZoneInfo(state["place"]["time_zone"]))
+    except Exception:  # noqa: BLE001 — nothing saved yet, or not what was saved
+        return now
+
+
+def _entries(stored: object) -> list[dict]:
+    """The documents in a stored list, whatever else is in it, or none."""
+    return [entry for entry in stored if isinstance(entry, dict)] if isinstance(stored, list) else []
 
 
 # ----------------------------------------------------------------------------- music: from the looks to the chapter

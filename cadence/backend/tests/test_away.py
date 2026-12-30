@@ -335,24 +335,12 @@ async def test_a_restart_keeps_the_state(engine, fake_ha, store, tmp_path):
 
 
 # ----------------------------------------------------------------------------- things that get in the way
-async def test_auto_off_for_today_stops_away_from_acting(engine, fake_ha):
+async def test_switched_off_for_today_away_does_not_act(engine, fake_ha):
     _setup(engine, fake_ha)
-    engine.set_auto_override("off")
+    await engine.switch_off(today=True)
     await engine.tick()
     assert _sent(fake_ha) == []
-    assert engine.last_status.auto_active is False
-
-
-async def test_away_runs_outside_the_weekly_schedule(engine, fake_ha):
-    _setup(engine, fake_ha, datetime(2026, 9, 22, 23, 45, tzinfo=TZ))
-    s = engine.settings()
-    s.auto_source = "schedule"
-    for wins in s.auto_schedule.windows.values():
-        wins[0].start, wins[0].end = "06:00", "23:30"
-    engine.save_settings(s)
-    await engine.tick()
-    assert engine.last_status.auto_active and engine.last_status.auto_reason == "away mode"
-    assert _sent(fake_ha) == [AWAY_NIGHT]
+    assert engine.last_status.paused is not None and engine.away is None  # (the period waits where it is: it has not begun)
 
 
 async def test_a_dead_sensor_never_sends_the_building_back_to_away(engine, fake_ha):

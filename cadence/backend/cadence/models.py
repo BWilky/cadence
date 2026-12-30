@@ -20,8 +20,7 @@ Vocabulary
   It may hold **music choices**: other music for the days that pass their conditions (a date range, a weekday,
   a calendar event, a sensor). The first that matches is used; otherwise the chapter's own.
 * **Template** — a full day's ordered list of chapters.
-* **DayPlan** — per-date override: a different template, tweaked chapter starts, forced variants,
-  an auto-mode override.
+* **DayPlan** — per-date override: a different template, tweaked chapter starts, forced variants.
 """
 
 from __future__ import annotations
@@ -573,7 +572,6 @@ class TemplateRule(BaseModel):
     valid_until: str | None = None
     # Extras applied to the day when the rule decides it
     set_occupied: bool | None = None
-    auto: Literal["default", "on", "off"] = "default"
     note: str = ""
 
     _v = field_validator("valid_from", "valid_until")(classmethod(lambda cls, v: _check_rule_date(v)))
@@ -596,7 +594,7 @@ class TemplateDecision(BaseModel):
     # conditions. Such a decision is judged again whenever the calendars are read, until the "decide by" time that day.
     # A decision stored before this was recorded reads False: settled.
     ahead: bool = False
-    # What the rule set beside the template, as `Engine._apply_rule_extras` wrote it ("occupied", "auto", "note"): what a
+    # What the rule set beside the template, as `Engine._apply_rule_extras` wrote it ("occupied", "note"): what a
     # replaced decision takes back, where the field still holds it.
     set: dict = Field(default_factory=dict)
     # Made on what a calendar that could not be read last said of the day (`Engine._day_read`). The next good read
@@ -629,18 +627,6 @@ class TemplateRun(BaseModel):
 # ----------------------------------------------------------------------------- planning
 
 
-class TimeWindow(BaseModel):
-    start: str  # HH:MM
-    end: str  # HH:MM ; end <= start means the window wraps past midnight
-
-    _v = field_validator("start", "end")(classmethod(lambda cls, v: _check_hhmm(v)))
-
-
-class WeeklySchedule(BaseModel):
-    # keys "0".."6", Monday == 0
-    windows: dict[str, list[TimeWindow]] = Field(default_factory=dict)
-
-
 class ChapterOverride(BaseModel):
     chapter_id: str
     start: ChapterStart | None = None
@@ -656,8 +642,6 @@ class DayPlan(BaseModel):
     # The day's own chapters. When set the day is "detached": it no longer follows a template, and these
     # chapters (plus chapter_overrides) are everything that runs. Never referenced elsewhere; copy/paste only.
     chapters: list[Chapter] | None = None
-    auto: Literal["default", "on", "off", "windows"] = "default"
-    auto_windows: list[TimeWindow] = Field(default_factory=list)
     occupied: bool | None = None  # True = forced occupied; None = from the rule that decided the day / whether anything runs
     notes: str = ""
     presence: PresenceConfig | None = None  # copied from the template when the day got its own chapters
@@ -769,9 +753,6 @@ STORYLINE_FIELDS: tuple[str, ...] = (
     "default_chapter",
     "rules",
     "rule_scan_until",
-    "auto_source",
-    "auto_schedule",
-    "auto_entity",
     "motion_entity",
     "asleep_entity",
     "away",
@@ -802,17 +783,13 @@ class Storyline(BaseModel):
 
 
 class Settings(BaseModel):
-    schema_version: int = 2  # bumped by cadence.migrate when stored settings change shape
+    schema_version: int = 3  # bumped by cadence.migrate when stored settings change shape
     default_template_id: str | None = None  # runs on any day no rule or manual choice takes; None -> nothing runs
     # A shared chapter's id: the default beneath every template, and every day with its own chapters, that picks none, and all
     # day on a day with no chapters
     default_chapter: str | None = None
     rules: list[TemplateRule] = Field(default_factory=list)  # checked top to bottom, first match wins
     rule_scan_until: str = "12:00"  # today's provisional default can still be taken by a rule until this time
-    # Auto-mode gating
-    auto_source: Literal["either", "schedule", "entity", "always"] = "either"
-    auto_schedule: WeeklySchedule = Field(default_factory=WeeklySchedule)
-    auto_entity: str | None = None  # external binary_sensor / input_boolean
     # Building senses
     motion_entity: str | None = None
     asleep_entity: str | None = None
@@ -974,8 +951,6 @@ class DayView(BaseModel):
     template_name: str | None
     plan: DayPlan | None
     chapters: list[ResolvedChapter]
-    auto_windows: list[TimeWindow]
-    auto_mode: str
     occupied: bool | None
     occupied_reason: OccupiedReason = "none"
     detached: bool = False  # the day runs its own chapters instead of a template
@@ -1026,9 +1001,6 @@ class EngineStatus(BaseModel):
     dry_run: bool
     now: str
     timezone: str
-    auto_active: bool
-    auto_reason: str
-    auto_override: Literal["none", "on", "off"] = "none"
     date: str
     template_id: str | None
     template_name: str | None

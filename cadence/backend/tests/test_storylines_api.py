@@ -226,7 +226,7 @@ def test_a_storyline_added_takes_a_template_and_lays_out_its_days(store, fake_ha
         template = {"id": "car_park_day", "name": "Car park day", "chapters": [night]}
         assert c.put("/api/templates/car_park_day", json=template, params=mine).status_code == 200
         settings = c.get("/api/settings", params=mine).json()
-        assert settings["auto_source"] == "always" and settings["resend_after_minutes"] == 10
+        assert settings["resend_after_minutes"] == 10
         assert c.put("/api/settings", json={**settings, "default_template_id": "car_park_day"}, params=mine).status_code == 200
         span = {"start": "2027-01-04", "end": "2027-01-05"}
         days = c.get("/api/days", params={**span, **mine}).json()

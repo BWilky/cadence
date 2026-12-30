@@ -5,17 +5,15 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from cadence.engine.engine import KIND_SCENE, KIND_SETTINGS
-from cadence.models import CadenceScene, SceneLink, Settings, TimeWindow, WeeklySchedule
+from cadence.models import CadenceScene, SceneLink, Settings
 
 TZ = ZoneInfo("America/Vancouver")
 
 
-def _configure(engine, fake_ha, *, auto_always=True):
+def _configure(engine, fake_ha):
     s = engine.settings()
     s.sky.lux_entity = "sensor.lux"
     s.motion_entity = "binary_sensor.motion"
-    s.auto_source = "always" if auto_always else "schedule"
-    s.auto_schedule = WeeklySchedule(windows={str(d): [TimeWindow(start="00:00", end="00:00")] for d in range(7)})
     engine.save_settings(s)
     # Give the starter scenes real HA scene links + LEDs so we can watch them.
     for sid, scene, led in [
@@ -99,21 +97,6 @@ async def test_manual_led_change_starts_hold_until_next_chapter(engine, fake_ha)
     await engine.tick()
     assert not engine.hold.active
     assert engine.last_status.chapter["name"] == "Daytime Meal"
-
-
-async def test_auto_off_outside_schedule(engine, fake_ha):
-    _configure(engine, fake_ha, auto_always=False)
-    s = engine.settings()
-    s.auto_schedule = WeeklySchedule(windows={"1": [TimeWindow(start="10:00", end="12:00")]})
-    engine.save_settings(s)
-    _freeze(engine, datetime(2026, 9, 22, 9, 0, tzinfo=TZ))
-    await engine.tick()
-    assert not engine.last_status.auto_active
-    assert fake_ha.calls == []
-    _freeze(engine, datetime(2026, 9, 22, 10, 30, tzinfo=TZ))
-    await engine.tick()
-    assert engine.last_status.auto_active
-    assert fake_ha.calls
 
 
 async def test_asleep_chapter_waits_then_triggers(engine, fake_ha):
@@ -635,21 +618,20 @@ async def test_manual_choice_beats_rule_and_reset_reopens_the_day(engine, fake_h
     assert engine.plan(datetime(2026, 9, 22).date()).decision.rule_id == "camp"
 
 
-async def test_rule_extras_auto_and_nothing_runs(engine, fake_ha):
+async def test_rule_extras_and_nothing_runs(engine, fake_ha):
     from cadence.models import RuleCondition, TemplateRule
 
     _rules_setup(engine, fake_ha)
     s = engine.settings()
     monday = [RuleCondition(kind="weekday", weekdays=[0])]
-    s.rules = [TemplateRule(id="closed", name="Closed Mondays", template_id=None, conditions=monday, auto="off", set_occupied=False)]
+    s.rules = [TemplateRule(id="closed", name="Closed Mondays", template_id=None, conditions=monday, set_occupied=False)]
     engine.save_settings(s)
     _events(engine, "2026-09-21")
     _freeze(engine, datetime(2026, 9, 21, 9, 0, tzinfo=TZ))  # a Monday
     await engine.tick()
     st = engine.last_status
     assert st.template_id is None and st.chapter is None and st.template_kind == "rule"
-    assert st.auto_active is False and st.occupied is False and st.occupied_reason == "forced_off"
-    assert engine.plan(datetime(2026, 9, 21).date()).auto == "off"
+    assert st.occupied is False and st.occupied_reason == "forced_off"
     assert not [c for c in fake_ha.calls if c[0] == "scene"]
 
 

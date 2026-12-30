@@ -1074,26 +1074,23 @@ async def test_a_chapter_holds_hard_end_after_a_restart_is_read_against_the_sun_
     await again.stop()
 
 
-# ----------------------------------------------------------------------------------------------- auto mode off, away lights
+# ----------------------------------------------------------------------------------------------- Cadence switched off, away lights
 
 
-async def test_a_start_by_light_with_auto_mode_off_is_recorded_as_a_waiting_start_is(engine, fake_ha):
-    """Auto mode is off until 18:00. Dusk starts by light at 17:45 as a waiting start would start then: recorded, saved and said,
-    with nothing sent; at 18:00, when Cadence drives again, Dusk's look comes up once, and nothing is said by light again."""
-    from cadence.models import TimeWindow, WeeklySchedule
-
+async def test_a_start_by_light_while_cadence_is_off_is_recorded_as_a_waiting_start_is(engine, fake_ha):
+    """Cadence is off until 18:00. Dusk starts by light at 17:45 as a waiting start would start then: recorded, saved and said,
+    with nothing sent; at 18:00, when it is switched on again, Dusk's look comes up once, at once, and nothing is said by light again."""
     _dusk_day(engine, fake_ha)
-    s = engine.settings()
-    s.auto_source = "schedule"
-    s.auto_schedule = WeeklySchedule(windows={str(d): [TimeWindow(start="18:00", end="23:00")] for d in range(7)})
-    engine.save_settings(s)
+    await engine.switch_off()
     _lux(fake_ha, 30)
     walked = await _chapters(engine, at(17, 30), at(17, 59))
-    assert _started_at(walked, "dusk") == at(17, 45) and fake_ha.calls == [] and not engine.last_status.auto_active
+    assert _started_at(walked, "dusk") == at(17, 45) and fake_ha.calls == [] and engine.last_status.paused is not None
     assert engine.store.get(KIND_RUNTIME, "state")["triggered"] == {f"{D}|dusk": at(17, 45).isoformat()}
     assert _by_light(engine) == ["'Dusk' started by light: 30 lx (the sun time was 19:43)"]
+    await engine.switch_on()
     walked = await _chapters(engine, at(18, 0), at(18, 5))
-    assert [c for _, _, s in walked for c in s] == [DUSK_FADE] and len(_by_light(engine)) == 1
+    dusk = ("scene", "turn_on", {"entity_id": "scene.evening"}, None)
+    assert [c for _, _, s in walked for c in s] == [dusk] and len(_by_light(engine)) == 1
 
 
 async def test_a_start_by_light_on_the_away_template(engine, fake_ha):

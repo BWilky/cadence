@@ -1,6 +1,6 @@
 """Mirror the engine status into Home Assistant as four state-only entities.
 
-    sensor.cadence_status   state: auto | hold | off | idle
+    sensor.cadence_status   state: running | hold | off | idle
                             attributes: everything the Lovelace card needs to draw the day
     sensor.cadence_chapter  state: the current chapter's name, the default's while it runs (or "none")
     sensor.cadence_days     state: how many of the coming days have a template chosen by hand
@@ -39,7 +39,7 @@ import logging
 from collections.abc import Callable
 from typing import Any
 
-from ..models import EngineStatus, TimeWindow
+from ..models import EngineStatus
 from ..storylines import MAIN
 from .schedule import has_own_end
 
@@ -190,14 +190,17 @@ def _warn_if_over(entity_id: str, size: int) -> None:
         )
 
 
+_ICONS = {"running": "mdi:robot-outline", "hold": "mdi:hand-back-left-outline", "off": "mdi:robot-off-outline"}  # by `status_state`
+
+
 def status_state(st: EngineStatus) -> str:
-    if not st.auto_active:
+    if st.paused:
         return "off"
     if st.hold.active:
         return "hold"
     if not st.chapter:
         return "idle"
-    return "auto"
+    return "running"
 
 
 def entity_ids(storyline: str) -> tuple[str, str]:
@@ -296,10 +299,6 @@ def build_entities(
     st: EngineStatus,
     *,
     version: str,
-    auto_mode: str,
-    auto_windows: list[TimeWindow],
-    auto_source: str,
-    auto_entity: str | None = None,
     show: dict | None = None,
     templates: list[dict] | None = None,
     day_detached: bool = False,
@@ -320,20 +319,13 @@ def build_entities(
     state = status_state(st)
     attrs: dict[str, Any] = {
         "friendly_name": f"Cadence{suffix}",
-        "icon": {"auto": "mdi:robot-outline", "hold": "mdi:hand-back-left-outline", "off": "mdi:robot-off-outline"}.get(state, "mdi:movie-open-play"),
+        "icon": _ICONS.get(state, "mdi:movie-open-play"),
         "version": version,
         "date": st.date,
         "timezone": st.timezone,
         "dry_run": st.dry_run,
         "ha_connected": st.ha_connected,
         **({"paused": st.paused} if st.paused else {}),  # only while Cadence is switched off
-        "auto_active": st.auto_active,
-        "auto_reason": st.auto_reason,
-        "auto_override": st.auto_override,
-        "auto_mode": auto_mode,
-        "auto_source": auto_source,
-        "auto_entity": auto_entity,
-        "auto_windows": [{"start": w.start, "end": w.end} for w in auto_windows],
         "template": st.template_name,
         "template_kind": st.template_kind,
         "template_reason": st.template_reason,
@@ -404,7 +396,6 @@ def build_entities(
         "variant": (st.variant or {}).get("label"),
         "next": nxt.get("name") if nxt else None,
         "next_at": nxt.get("at") if nxt else None,
-        "auto_active": st.auto_active,
         "template": st.template_name,
         "template_id": None if day_detached else st.template_id,
         **({"beneath": True} if ch and ch.get("beneath") else {}),  # only while the default is the chapter

@@ -30,7 +30,6 @@ from cadence.models import (
     LampScene,
     MusicAction,
     ResolvedChapter,
-    TimeWindow,
 )
 from cadence.seed import load_seed
 
@@ -252,7 +251,7 @@ async def _all_day(e: Engine, *times: tuple[str, int]) -> None:
     """Ticks at those times: each sends nothing, and Cadence is still off."""
     for hhmm, day in times:
         assert await _tick(e, at(hhmm, day)) == [], (hhmm, day)
-        assert e.paused is not None and e.last_status.auto_active is False, (hhmm, day)
+        assert e.paused is not None and e.last_status.paused is not None, (hhmm, day)
 
 
 def _client(e: Engine) -> TestClient:
@@ -266,8 +265,8 @@ def _stored(e: Engine) -> dict:
 
 
 def _events(e: Engine) -> list[tuple]:
-    """The journal's events for the switch, and any of auto mode's: (type, whether Cadence was switched off, band)."""
-    return [(x["type"], x.get("off", x.get("on")), x["band"]) for x in e.last_status.events if x["type"] in ("pause", "auto")]
+    """The journal's events for the switch: (type, whether Cadence was switched off, band)."""
+    return [(x["type"], x["off"], x["band"]) for x in e.last_status.events if x["type"] == "pause"]
 
 
 # ------------------------------------------------------------------------------------- off for the rest of today
@@ -684,7 +683,7 @@ async def test_a_manual_hold_in_force_stays_and_goes_at_the_next_chapter(site):
     await e.switch_off()
     await _all_day(e, ("22:05", 22))
     await e.switch_on()
-    assert await _tick(e, at("22:06")) == [] and e.hold.active and e.last_status.auto_active  # (on again: the hold is the person's)
+    assert await _tick(e, at("22:06")) == [] and e.hold.active and e.last_status.paused is None  # (on again: the hold is the person's)
     await e.switch_off(today=True)
     await _all_day(e, ("01:29", 23))
     assert e.hold.active
@@ -827,7 +826,7 @@ async def test_paused_is_posted_only_while_it_is(site):
         return state, attrs
 
     state, on = posted()
-    assert state == "auto" and "paused" not in on and "paused" not in e.last_status.model_dump()
+    assert state == "running" and "paused" not in on and "paused" not in e.last_status.model_dump()
     for today, until in ((False, None), (True, at("06:46", 23).isoformat())):
         await e.switch_off(today=today)
         await _tick(e, at("22:01"))
@@ -835,26 +834,13 @@ async def test_paused_is_posted_only_while_it_is(site):
         state, attrs = posted()
         assert state == "off" and attrs["paused"] == {"since": e.paused.since.isoformat(), "until": until}
         assert e.last_status.model_dump()["paused"] == attrs["paused"]
-        assert (attrs["auto_active"], attrs["auto_reason"]) == (False, f"Cadence is {e.paused.off}")
-        assert {(t["auto_now"], t["auto_at"]) for t in attrs["templates"]} == {(False, None)}  # one answer: under no template would it drive
-        assert e.journal.marks["paused"] is True and e.journal.marks["auto"] is True
+        assert e.journal.marks["paused"] is True
     await e.switch_on()
     await _tick(e, at("22:02"))
     await _settle()
     state, attrs = posted()
-    assert state == "auto" and set(attrs) == set(on) and "paused" not in e.journal.marks
-    assert _events(e) == [("pause", True, "off"), ("pause", False, "lit")]  # and none of auto mode's beside them
-
-
-async def test_no_template_says_when_its_hours_would_begin(site):
-    """(Goes with auto mode.) Outside the hours a template says from when Cadence would drive under it: not while it is switched off."""
-    e, _ = site
-    s = e.settings()
-    s.auto_source, s.auto_schedule.windows = "schedule", {str(d): [TimeWindow(start="22:30", end="23:30")] for d in range(7)}
-    e.save_settings(s)
-    assert {t["auto_at"] for t in e.template_outlook(s, at("22:01")).values()} == {"22:30"}
-    await e.switch_off()
-    assert {t["auto_at"] for t in e.template_outlook(s, at("22:01")).values()} == {None}
+    assert state == "running" and set(attrs) == set(on) and "paused" not in e.journal.marks
+    assert _events(e) == [("pause", True, "off"), ("pause", False, "lit")]
 
 
 @pytest.mark.parametrize(("today", "off"), [(False, "off"), (True, "off until 06:46")])

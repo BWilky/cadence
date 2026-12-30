@@ -8,7 +8,10 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from cadence.engine.engine import KIND_LAMP_GROUP, KIND_SCENE, KIND_SETTINGS
+import pytest
+
+from cadence.engine import engine as engine_module
+from cadence.engine.engine import KIND_LAMP_GROUP, KIND_PLAN, KIND_RUNTIME, KIND_SCENE, KIND_SETTINGS
 from cadence.models import LampGroup
 
 from .conftest import make_engine
@@ -160,3 +163,50 @@ def test_a_named_condition_from_before_the_words_loads_with_none(store, engine):
     (loaded,) = engine.settings().named_conditions
     assert (loaded.on_words, loaded.off_words) == ([], [])
     assert store.get(KIND_SETTINGS, "main")["named_conditions"] == [old]
+
+
+@pytest.mark.parametrize(
+    ("source", "windows", "entity", "override", "paused"),
+    [
+        ("schedule", {str(d): [{"start": "06:00", "end": "23:30"}] for d in range(7)}, None, "none", False),
+        ("either", {}, "input_boolean.cadence", "on", False),
+        ("always", {}, None, "off", True),
+    ],
+    ids=["hours", "entity", "off today"],
+)
+async def test_documents_of_0_30_load(engine, store, fake_ha, tmp_path, monkeypatch, source, windows, entity, override, paused):
+    """0.30.0 had auto mode, and is updated while a chapter is on: its settings, a rule, a planned day, the runtime record and the
+    journal, each with auto mode's fields. (What is said of it, and that nothing stays: `test_upgrade_from_auto_mode.py`.)"""
+    _configure(engine, fake_ha)
+    nine = datetime(2026, 9, 22, 9, 0, tzinfo=TZ)
+    _freeze(engine, nine)
+    engine.set_occupied(nine.date(), True)
+    await engine.tick()
+    assert fake_ha.calls
+    settings = store.get(KIND_SETTINGS, "main")
+    sundays = [{"kind": "weekday", "weekdays": [6]}]
+    rule = {"id": "closed", "name": "Closed", "enabled": True, "template_id": None, "conditions": sundays, "auto": "off"}
+    settings.update(schema_version=2, auto_source=source, auto_schedule={"windows": windows}, auto_entity=entity, rules=[rule])
+    store.put(KIND_SETTINGS, "main", settings)
+    hours = {"auto": "windows", "auto_windows": [{"start": "10:00", "end": "11:00"}]}
+    store.put(KIND_PLAN, "2026-09-22", {**store.get(KIND_PLAN, "2026-09-22"), **hours})
+    store.put(KIND_RUNTIME, "state", {**store.get(KIND_RUNTIME, "state"), "auto_override": override, "auto_override_date": "2026-09-22"})
+    journal = store.get(KIND_RUNTIME, "journal")
+    events = [*journal["events"], {"t": "2026-09-22T08:00:00-07:00", "type": "auto", "on": True, "why": "schedule window", "band": "lit"}]
+    store.put(KIND_RUNTIME, "journal", {**journal, "events": events, "marks": {**journal["marks"], "auto": True}})
+    fake_ha.calls.clear()
+
+    class Now(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return nine.astimezone(tz)
+
+    monkeypatch.setattr(engine_module, "datetime", Now)
+    again = make_engine(store, fake_ha, tmp_path)  # the first start of the version after it
+    await again.tick()
+
+    assert again.last_status.chapter["name"] == "Daytime" and again.last_status.occupied is True
+    assert [e["type"] for e in again.last_status.events] == [e["type"] for e in journal["events"]] + ["pause" if paused else "state"]
+    assert (again.paused is not None) is paused
+    assert fake_ha.calls == []  # the look was on, and stays as it is
+    assert [(r.id, r.template_id) for r in again.settings().rules] == [("closed", None)]

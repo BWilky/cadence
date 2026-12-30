@@ -28,13 +28,11 @@ async def test_status_entities_published(engine, fake_ha):
     await engine.tick()
     await _settle()
     _, state, attrs = _last(fake_ha, STATUS_ENTITY)
-    assert state == "auto"
-    assert attrs["auto_active"] is True
+    assert state == "running"
     assert attrs["chapter"]["name"] == "Daytime"
     assert attrs["variant"]["key"] == "sunny"
     assert attrs["next"]["name"]
     assert attrs["timeline"] and {"id", "name", "start", "variants"} <= set(attrs["timeline"][0])
-    assert attrs["auto_mode"] == "windows" and attrs["auto_windows"] == [{"start": "00:00", "end": "00:00"}]
     json.dumps(attrs)  # must be JSON-serialisable for the REST API
     assert len(json.dumps(attrs)) < 16000  # recorder skips attributes over 16 kB
     _, chapter, _ = _last(fake_ha, CHAPTER_ENTITY)
@@ -59,21 +57,6 @@ async def test_unchanged_status_is_not_reposted(engine, fake_ha):
     assert len(fake_ha.posted) == n + 4
 
 
-async def test_auto_command_turns_auto_off_and_back(engine, fake_ha):
-    _configure(engine, fake_ha)
-    _freeze(engine, datetime(2026, 9, 22, 9, 0, tzinfo=TZ))
-    assert await engine.handle_command({"command": "auto", "mode": "off"})
-    await engine.tick()
-    await _settle()
-    _, state, attrs = _last(fake_ha, STATUS_ENTITY)
-    assert state == "off" and attrs["auto_override"] == "off"
-    assert await engine.handle_command({"command": "auto", "mode": "schedule"})
-    await engine.tick()
-    await _settle()
-    assert _last(fake_ha, STATUS_ENTITY)[1] == "auto"
-    assert not await engine.handle_command({"command": "auto", "mode": "sideways"})
-
-
 async def test_apply_resume_and_show_commands(engine, fake_ha):
     _configure(engine, fake_ha)
     _freeze(engine, datetime(2026, 9, 22, 9, 0, tzinfo=TZ))
@@ -96,9 +79,9 @@ async def test_command_event_runs_off_the_reader(engine, fake_ha):
     _configure(engine, fake_ha)
     _freeze(engine, datetime(2026, 9, 22, 9, 0, tzinfo=TZ))
     for cb in fake_ha._events["cadence_command"]:
-        cb({"event_type": "cadence_command", "data": {"command": "auto", "mode": "on"}, "context": {"user_id": "abc"}})
+        cb({"event_type": "cadence_command", "data": {"command": "switch", "mode": "off"}, "context": {"user_id": "abc"}})
     await _settle()
-    assert engine.auto_override == "on"
+    assert engine.paused is not None
 
 
 # ---------------------------------------------------------------- chapter music on the timeline
@@ -197,14 +180,12 @@ async def test_running_chapters_music_is_the_same_whatever_the_look(engine, fake
 
 
 async def test_running_chapters_music_before_anything_is_applied(engine, fake_ha):
-    _configure(engine, fake_ha, auto_always=False)
-    s = engine.settings()
-    s.auto_schedule.windows = {str(d): [] for d in range(7)}  # auto mode off all day
-    engine.save_settings(s)
+    _configure(engine, fake_ha)
+    await engine.switch_off()
     _give_music(engine, "daytime_am", SUNNY_MUSIC)
     _freeze(engine, datetime(2026, 9, 22, 9, 0, tzinfo=TZ))
     rows, attrs = await _timeline(engine, fake_ha)
-    assert attrs["auto_active"] is False and engine.applied is None
+    assert attrs["paused"] and engine.applied is None
     assert rows["daytime_am"]["music"] == SUNNY_PUBLISHED  # nothing applied: the music Cadence would run
 
 
@@ -340,8 +321,6 @@ def _heavy_tomorrow_status(events: int):
         dry_run=False,
         now="2026-09-22T09:00:00-07:00",
         timezone="America/Vancouver",
-        auto_active=True,
-        auto_reason="always",
         date="2026-09-22",
         template_id="standard_day",
         template_name="Standard day",
@@ -377,7 +356,7 @@ def test_trimming_order():
     from cadence.engine.publish import MAX_ATTR_BYTES, build_entities
 
     def attrs_of(st):
-        return build_entities(st, version="0", auto_mode="windows", auto_windows=[], auto_source="always")[STATUS_ENTITY][1]
+        return build_entities(st, version="0")[STATUS_ENTITY][1]
 
     # Over the limit by tomorrow alone: cover art goes, then tomorrow; today's events and music stay.
     st = _heavy_tomorrow_status(events=12)
@@ -403,7 +382,7 @@ def test_the_rows_ends_and_the_default_go_last():
     from cadence.models import ResolvedChapter
 
     def attrs_of(st):
-        return build_entities(st, version="0", auto_mode="windows", auto_windows=[], auto_source="always")[STATUS_ENTITY][1]
+        return build_entities(st, version="0")[STATUS_ENTITY][1]
 
     beneath = {"id": "night", "name": "Night", "color": "#223344"}
     st = _heavy_tomorrow_status(events=30)
@@ -428,7 +407,7 @@ def test_the_status_entity_names_a_fade_out_only_while_there_is_one():
     from cadence.models import ResolvedChapter
 
     def attrs_of(st):
-        return build_entities(st, version="0", auto_mode="windows", auto_windows=[], auto_source="always")[STATUS_ENTITY][1]
+        return build_entities(st, version="0")[STATUS_ENTITY][1]
 
     st = _heavy_tomorrow_status(events=3).model_copy(update={"tomorrow": None})
     assert "closing" not in attrs_of(st) and "closing" not in st.model_dump()
@@ -448,7 +427,7 @@ def test_small_status_publishes_everything():
 
     st = _heavy_tomorrow_status(events=30)
     st.tomorrow["chapters"] = st.tomorrow["chapters"][:3]
-    attrs = build_entities(st, version="0", auto_mode="windows", auto_windows=[], auto_source="always")[STATUS_ENTITY][1]
+    attrs = build_entities(st, version="0")[STATUS_ENTITY][1]
     assert attrs["events"] == st.events and attrs["events_dropped"] == 3
     assert attrs["tomorrow"] == st.tomorrow and attrs["transition"] == st.transition
     assert attrs["timeline"][0]["music"][0]["image"] == "https://example.com/a.png"
@@ -461,7 +440,7 @@ def test_a_status_still_over_the_limit_after_every_trim_is_logged_once_per_run(c
     monkeypatch.setattr(publish, "_over_limit", set())
 
     def attrs_of(st):
-        return publish.build_entities(st, version="0", auto_mode="windows", auto_windows=[], auto_source="always")[STATUS_ENTITY][1]
+        return publish.build_entities(st, version="0")[STATUS_ENTITY][1]
 
     def warnings():
         return [r for r in caplog.records if r.levelno == logging.WARNING and "over" in r.getMessage()]
@@ -508,7 +487,7 @@ async def test_status_publishes_while_the_sky_is_held_for_want_of_home_assistant
     await engine.tick()
     st = engine.last_status
     st.sky = {**st.sky, "sensor": "unknown", "mode": None, "held": True}
-    attrs = build_entities(st, version="t", auto_mode="windows", auto_windows=[], auto_source="always")[STATUS_ENTITY][1]
+    attrs = build_entities(st, version="t")[STATUS_ENTITY][1]
     assert attrs["sky_mode"] is None and attrs["sky_sensor"] == "unknown"
     json.dumps(attrs)
 
@@ -523,7 +502,7 @@ def test_light_sensor_dropouts_stay_out_of_the_published_events():
         {"t": "2026-09-22T08:31:00-07:00", "type": "sensor", "which": "presence", "down": True},
         {"t": "2026-09-22T08:32:00-07:00", "type": "sensor", "which": "away", "down": True},
     ]
-    attrs = build_entities(st, version="t", auto_mode="windows", auto_windows=[], auto_source="always")[STATUS_ENTITY][1]
+    attrs = build_entities(st, version="t")[STATUS_ENTITY][1]
     assert [e.get("which") for e in attrs["events"]] == [None, None, "presence", "away"]
     assert attrs["events_dropped"] == 3 and len(st.events) == 5  # not counted as dropped; the status is left alone
 
@@ -554,12 +533,12 @@ TIMELINE_ROW_KEYS = (
     ("id", "name", "color", "kind", "start", "nominal", "pending", "latest") + ("enabled", "fade", "held_by", "forced", "variants", "music")
 )
 STATUS_KEYS_0_23 = (
-    "friendly_name icon version date timezone dry_run ha_connected auto_active auto_reason auto_override auto_mode auto_source auto_entity "
-    "auto_windows template template_kind template_reason chapter variant scenes next hold chapter_hold carry_over sky sky_mode sky_sensor weather "
+    "friendly_name icon version date timezone dry_run ha_connected "
+    "template template_kind template_reason chapter variant scenes next hold chapter_hold carry_over sky sky_mode sky_sensor weather "
     "motion presence away occupied occupied_reason asleep sunrise sunset timeline show template_id templates day_detached last_command events "
     "events_dropped transition tomorrow"
 ).split()
-CHAPTER_KEYS_0_23 = ("friendly_name", "icon", "chapter_id", "color", "since", "variant", "next", "next_at", "auto_active", "template", "template_id")
+CHAPTER_KEYS_0_23 = ("friendly_name", "icon", "chapter_id", "color", "since", "variant", "next", "next_at", "template", "template_id")
 
 
 def _with_ends(keys: tuple, row: dict, after: str = "latest") -> tuple:
@@ -685,7 +664,7 @@ def test_the_tails_go_last_in_the_trim():
     from cadence.engine.publish import _TRIMS, MAX_ATTR_BYTES, _drop_after_midnight, _drop_ends
 
     def attrs_of(st):
-        return build_entities(st, version="0", auto_mode="windows", auto_windows=[], auto_source="always")[STATUS_ENTITY][1]
+        return build_entities(st, version="0")[STATUS_ENTITY][1]
 
     assert _TRIMS[-2:] == (_drop_ends, _drop_after_midnight)  # after the ends, and the last
     small = attrs_of(_tails_status(2))
@@ -714,7 +693,7 @@ def test_light_from_goes_with_the_other_optional_keys_in_the_trim():
     from cadence.models import ResolvedChapter
 
     def attrs_of(st):
-        return build_entities(st, version="0", auto_mode="windows", auto_windows=[], auto_source="always")[STATUS_ENTITY][1]
+        return build_entities(st, version="0")[STATUS_ENTITY][1]
 
     window = "2026-09-22T16:43:20-07:00"
 
@@ -766,7 +745,7 @@ def _untrimmed(st) -> dict:
     saved = publish._TRIMS
     publish._TRIMS = ()
     try:
-        return publish.build_entities(st, version="0", auto_mode="windows", auto_windows=[], auto_source="always")[STATUS_ENTITY][1]
+        return publish.build_entities(st, version="0")[STATUS_ENTITY][1]
     finally:
         publish._TRIMS = saved
 

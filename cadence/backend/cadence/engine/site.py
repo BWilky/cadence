@@ -46,9 +46,8 @@ _CONTENTS = (
     ("days", KIND_PLAN, "planned day", "planned days"),
 )
 
-# What a new storyline starts with, beside its own dry run: auto mode always on (the usual default, a weekly schedule with no
-# windows, would leave it off for ever), and its look sent again after ten minutes away.
-_NEW_SETTINGS = {"auto_source": "always", "resend_after_minutes": 10}
+# What a new storyline starts with, beside its own dry run: its look sent again after ten minutes away.
+_NEW_SETTINGS = {"resend_after_minutes": 10}
 
 _NAME_MAX = 60  # characters in a storyline's name
 _COLOUR = re.compile(r"#[0-9a-fA-F]{6}")
