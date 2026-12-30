@@ -13,7 +13,7 @@ from .schedule import add_days, lets_run, midnight
 
 # What the command `switch` and its route take: how Cadence is then to be. Off lasts until it is switched on, or for the rest of today.
 SWITCH_MODES = ("on", "off", "off_today")
-SWITCHED_OFF = "Cadence is off"  # why something is not done, as Activity says it (until when: `Paused.off`, to whoever asks)
+SWITCHED_OFF = "Cadence is off"  # why something is not done, as Activity says it (until when, and whose: `Engine._as_switched`, to whoever asks)
 
 FIXED = ("clock", "sun")  # the kinds of a start or an end that comes at a time known ahead
 NOON = time(12, 0)  # a change from then on is no morning's: outside, a day's first can be at dusk
@@ -41,9 +41,14 @@ class Paused:
         return {"since": self.since.isoformat(), "today": self.today}
 
     @property
+    def till(self) -> str:
+        """Until when it is off, as it ends a sentence: " until 06:46". Nothing, when only somebody ends it."""
+        return f" until {self.until.strftime('%H:%M')}" if self.until is not None else ""
+
+    @property
     def off(self) -> str:
         """How it is off, as people are told it: "off", or "off until 06:46"."""
-        return f"off until {self.until.strftime('%H:%M')}" if self.until is not None else "off"
+        return f"off{self.till}"
 
     def shown(self) -> dict[str, str | None]:
         """As the status has it, for the pages and the cards."""

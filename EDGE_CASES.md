@@ -800,9 +800,12 @@ brings the look that is right then, by a rule of its own ("Switched on after ano
 - **Scenario:** a site with an indoor and an outdoor storyline; somebody switches one of them off from a card, or changes its template
   while it is off.
 - **Catch:** the answer was "Cadence is off" whichever it was, though each has a switch of its own; and the pages, which had begun to
-  name the storyline by a rule of their own, said it otherwise than the server.
-- **Rule now:** the server words how the switch stands, in one place (`Engine._as_switched`): "Cadence" on a site with one storyline that
-  runs, the storyline's name where there are more. Activity says Cadence as ever: its lines are kept and shown for each storyline.
+  name the storyline by a rule of their own, said it otherwise than the server. The first words for it, "Exterior is off", read as the
+  lights outside being off, when they stay as they are.
+- **Rule now:** what is off is always Cadence. The server words how the switch stands, in one place (`Engine._as_switched`): "Cadence is
+  off until 06:46", and on a site with more than one storyline that runs "Cadence is off for Exterior until 06:46". The pages say it by
+  the same rule (`CadenceSwitch.tsx`). On the cards the storyline's name stands beside the words. Activity names none: its lines are
+  kept and shown for each storyline.
 - **Guarded by:** `tests/test_site_storylines.py::test_the_switchs_answers_name_the_storyline_when_the_site_has_more_than_one`.
 
 ### A command that said the opposite

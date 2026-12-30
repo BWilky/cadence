@@ -257,24 +257,26 @@ async def _switched(site, eng) -> list[str]:
 
 
 async def test_the_switchs_answers_name_the_storyline_when_the_site_has_more_than_one(store, fake_ha, tmp_path):
-    """Each has a switch of its own: "Cadence is off" would leave open whose. Activity says Cadence as ever: it is kept for each."""
+    """Each has a switch of its own: "Cadence is off" would leave open whose, and "Exterior is off" would say that its lights are.
+    Activity says Cadence as ever: it is kept for each."""
 
-    def of(subject: str) -> list[str]:  # (both run a template with a chapter at 00:00)
-        return [f"{subject} is off", f"{subject} is off until 00:00", f"{subject} is on", f"{subject} is off until 00:00)"]
+    def of(whose: str = "") -> list[str]:  # (both run a template with a chapter at 00:00)
+        off, today = f"Cadence is off{whose}", f"Cadence is off{whose} until 00:00"
+        return [off, today, f"Cadence is on{whose}", f"{today})"]
 
     site = _site(store, fake_ha, tmp_path)
     s = site.main.settings()
     s.site_name = "Example Hall"
     site.main.save_settings(s)
-    assert await _switched(site, site.main) == of("Cadence")  # one storyline: whatever the site is called
+    assert await _switched(site, site.main) == of()  # one storyline: whatever the site is called
     ext = await _exterior(site, fake_ha)
-    assert await _switched(site, ext) == of("Exterior") and await _switched(site, site.main) == of("Example Hall")
+    assert await _switched(site, ext) == of(" for Exterior") and await _switched(site, site.main) == of(" for Example Hall")
     await site.change("exterior", name="Outside")
-    assert await _switched(site, ext) == of("Outside")
+    assert await _switched(site, ext) == of(" for Outside")
     lines = {line["message"] for line in store.recent_log(500) if line["kind"] == "switch"}
     assert lines == {"Cadence switched off", "Cadence switched off until 00:00", "Cadence switched on"}
     await site.remove("exterior")
-    assert await _switched(site, site.main) == of("Cadence")
+    assert await _switched(site, site.main) == of()
 
 
 async def test_a_storyline_added_while_home_assistant_is_away(store, fake_ha, tmp_path):

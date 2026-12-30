@@ -2426,10 +2426,13 @@ class Engine:
         return True, self._as_switched()
 
     def _as_switched(self) -> str:
-        """How the switch stands, as whoever asks is told: "Cadence is off until 06:46". On a site with more than one storyline that
-        runs it names this one, whose switch it is. (Activity says Cadence: its lines are kept and shown for each storyline.)"""
-        subject = self.storyline_name() if list(self.others()) else "Cadence"
-        return f"{subject} is {self.paused.off if self.paused is not None else 'on'}"
+        """How the switch stands, as whoever asks is told: "Cadence is off until 06:46", and "Cadence is off for Exterior until 06:46" on
+        a site with more than one storyline that runs, where each has a switch of its own. It is never the storyline that is off: its
+        lights stay as they are. (Activity names none: its lines are kept and shown for each storyline.)"""
+        whose = f" for {self.storyline_name()}" if list(self.others()) else ""
+        if self.paused is None:
+            return f"Cadence is on{whose}"
+        return f"Cadence is off{whose}{self.paused.till}"
 
     async def switch_off(self, today: bool = False, who: str | None = None) -> None:
         """Cadence is off from now, until somebody switches it on, or with `today` for the rest of today. It then sends nothing that
