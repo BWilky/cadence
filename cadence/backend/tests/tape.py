@@ -27,13 +27,17 @@ What Home Assistant does in answer is the stand-in's part (`FakeHA` in `conftest
 was recorded as the engine is, so a change to either changes the tapes. They hold the order of everything too, down to which task gets its
 turn first: a tape that fails says that something is done otherwise, not yet that a building would notice.
 
+For whoever writes a scenario: a keypad's LEDs follow presses alone (`press`, or a scene turned on), and it is by the LEDs that Cadence
+sees a change at the wall. A light that a script changes by itself leaves every LED as it was, where a real keypad's would go off, and
+Cadence notices nothing: change the LED as well, or use `press`.
+
 To record (once, on 0.31.0's code; anything else is refused): `CADENCE_RECORD_TAPE=<name> python -m pytest tests/test_tape_<name>.py`.
-To read a recording: `gzip -dc tests/data/tape_0_31/<name>.json.gz`, one entry on a line."""
+To read a recording: `gzip -dc tests/data/tape_0_31/<name>.json.gz`, one entry on a line. That text is what a recording is: two are the
+same when it is the same. The `.gz` around it differs by the Python that wrote it (one byte of its header)."""
 
 from __future__ import annotations
 
 import asyncio
-import copy
 import gzip
 import hashlib
 import importlib
@@ -46,13 +50,15 @@ import sys
 import time
 import traceback
 import uuid
+from _thread import LockType
 from collections import deque
-from collections.abc import Awaitable, Callable, Iterator, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Iterator, Sequence
+from contextvars import ContextVar
 from datetime import date, datetime, timedelta
 from datetime import time as clock_time
 from functools import partial
 from pathlib import Path
-from types import FunctionType, ModuleType
+from types import BuiltinFunctionType, CellType, FunctionType, GeneratorType, MemberDescriptorType, ModuleType
 from typing import Any
 
 import anyio.to_thread
@@ -72,7 +78,7 @@ from . import conftest
 from .conftest import FakeHA
 
 ENGINE_SHA256 = "758c7071e26593d93c5cfafe5230ece87c8a7fffa7cf1e0ecc663419553145f4"  # engine.py at 44f90c8
-PACKAGE_SHA256 = "748d7692985b2398f12c47cd1e06d478aee9716aeef7fe223ff8a2d7e72dc3f6"  # every Python file of `cadence` at 44f90c8, by `_code`
+PACKAGE_SHA256 = "b148041f546779b74d3a9fdb9ecf7253632469aecdaf4c4b4462054a3a65afa6"  # every file of `cadence` at 44f90c8 (`_code`)
 RECORDINGS = Path(__file__).parent / "data" / "tape_0_31"
 ASKED = "CADENCE_RECORD_TAPE"  # the environment variable that names the tape to record
 VERSION = "VERSION"
@@ -98,24 +104,131 @@ def _import_every_module() -> None:
             importlib.import_module(found.name)
 
 
+CONTAINERS = (dict, list, set, deque)
+VALUES = (str, bytes, int, float, complex, type(None))  # what is the same when it is equal
+
+Held = list[tuple[str, object]]  # what something holds, each with what to call it
+
+
+def _named(names: Iterable[tuple[str, object]]) -> Held:
+    """The names of a module, a class or an object that are its own: not Python's (`__doc__`), but for functions (`__init__`)."""
+    own = [(name, value) for name, value in names if isinstance(value, FunctionType) or not (name.startswith("__") and name.endswith("__"))]
+    return [(f".{name}", value) for name, value in own]
+
+
+def _holds(thing: Any) -> Held:
+    """What a thing holds and may come to hold otherwise. Nothing for a class or a function that is not Cadence's, for a logger and for
+    what the tests put in Cadence's place."""
+    package = str(getattr(thing if isinstance(thing, (type, FunctionType)) else type(thing), "__module__", "")).partition(".")[0]
+    if isinstance(thing, ModuleType):
+        return _named(vars(thing).items()) if thing.__name__.partition(".")[0] == "cadence" else []
+    if isinstance(thing, dict):
+        return [(f"[{key!r}]", value) for key, value in thing.items()] + [(f" (key {key!r})", key) for key in thing if not isinstance(key, VALUES)]
+    if isinstance(thing, (list, tuple, deque, set, frozenset)):
+        return [(f"[{i}]", value) for i, value in enumerate(thing)]
+    if package in ("tests", "typing") or isinstance(thing, logging.Logger):
+        return []
+    if isinstance(thing, type):
+        return _named(vars(thing).items()) if package == "cadence" else []
+    if isinstance(thing, FunctionType):
+        return _taken(thing) if package == "cadence" else []
+    slots = [name for cls in type(thing).__mro__ for name, slot in vars(cls).items() if isinstance(slot, MemberDescriptorType)]
+    held = [(f".{name}", getattr(thing, name)) for name in slots if hasattr(thing, name)] + _named(getattr(thing, "__dict__", {}).items())
+    if isinstance(thing, BuiltinFunctionType):
+        held.append((".__self__", thing.__self__))
+    if callable(getattr(type(thing), "cache_info", None)):  # (`functools.lru_cache`)
+        held += [(f".cache_info().{name}", value) for name, value in thing.cache_info()._asdict().items()]
+    if isinstance(thing, itertools.count):
+        held.append((" (where it is)", repr(thing)))
+    if isinstance(thing, GeneratorType):
+        held.append((" (where it is)", thing.gi_frame and thing.gi_frame.f_lasti))
+    if isinstance(thing, ContextVar):
+        held.append((".get()", thing.get(None)))
+    if isinstance(thing, LockType):
+        held.append((".locked()", thing.locked()))
+    return held
+
+
+def _taken(function: FunctionType) -> Held:
+    """What a function has beside its code: its defaults, what it closes over, and its own attributes."""
+    defaults = [*enumerate(function.__defaults__ or ()), *(function.__kwdefaults__ or {}).items()]
+    cells = zip(function.__code__.co_freevars, function.__closure__ or (), strict=True)
+    closed = [(name, cell.cell_contents) for name, cell in cells if cell != CellType()]  # (an empty cell has no contents to ask for)
+    named = [(f"(default {name})", value) for name, value in defaults] + [(f"(closure {name})", value) for name, value in closed]
+    return named + _named(vars(function).items())
+
+
+def _same(one: object, other: object) -> bool:
+    return one is other or (type(one) is type(other) and isinstance(one, VALUES) and one == other)
+
+
 class _ProcessState:
-    """What the `cadence` modules hold in names of their own, as it was when this was made. In the add-on it lasts as long as the process,
-    and here the process goes on: `put_back` is its end."""
+    """What the `cadence` modules hold in memory, as it was when this was made. In the add-on it ends with the process; here the process
+    goes on, and `put_back` is its end.
+
+    A dict, list, set or deque that a module has under a name of its own, or inside another such, is emptied and filled again with what
+    it held: the very same things, never copies of them. Nothing else can be put back without knowing what it is. So everything else
+    that is reached from the modules is only watched: names and the attributes of classes and objects, containers in a tuple, on a class or
+    in an object, what functions close over, caches, counters, locks. If any of it has changed, `put_back` fails and says where. (It sees
+    nothing in what keeps its state in C and tells nobody, such as an open file.)"""
 
     def __init__(self) -> None:
-        self._names = [(module, {name: value for name, value in vars(module).items() if not name.startswith("__")}) for module in _modules()]
-        held = {id(value): value for _, names in self._names for value in names.values() if isinstance(value, (dict, list, set, deque))}
-        self._held = [(container, copy.deepcopy(container)) for container in held.values()]
+        self._plain: list[tuple[Any, list]] = []
+        self._watched: list[tuple[str, Any, Held]] = []
+        seen: set[int] = set()  # (by id: each thing seen is kept, in `_plain` or `_watched`)
+        rest: Held = []
+        waiting = [(f"{module.__name__}{name}", value) for module in _modules() for name, value in _holds(module)]
+        while waiting:
+            where, thing = waiting.pop()
+            if not isinstance(thing, CONTAINERS):
+                rest.append((where, thing))
+            elif id(thing) not in seen:
+                seen.add(id(thing))
+                self._plain.append((thing, self._members(thing)))
+                waiting += [(where + name, value) for name, value in _holds(thing)]
+        rest += [(module.__name__, module) for module in _modules()]
+        while rest:
+            where, thing = rest.pop()
+            if not isinstance(thing, VALUES) and id(thing) not in seen:
+                seen.add(id(thing))
+                held = _holds(thing)
+                self._watched.append((where, thing, held))
+                rest += [(where + name, value) for name, value in held]
+
+    @staticmethod
+    def _members(container: Any) -> list:
+        return [pair for item in container.items() for pair in item] if isinstance(container, dict) else list(container)
 
     def put_back(self) -> None:
-        for module, names in self._names:
-            for name, value in names.items():
-                if getattr(module, name, None) is not value:
-                    setattr(module, name, value)
-        for container, was in self._held:
-            if container != was:  # (one that is as it was keeps the order it has)
-                container.clear()
-                (container.extend if isinstance(container, (list, deque)) else container.update)(copy.deepcopy(was))
+        for container, had in self._plain:
+            has = self._members(container)
+            if len(has) == len(had) and all(map(_same, has, had)):
+                continue
+            container.clear()
+            if isinstance(container, dict):
+                for key, value in zip(had[::2], had[1::2], strict=True):
+                    container[key] = value
+            else:
+                (container.update if isinstance(container, set) else container.extend)(had)
+        changed = [f"{where}{what}" for where, thing, had in self._watched for what in self._differences(had, _holds(thing))]
+        assert not changed, (
+            "the modules hold something in memory that has changed since the site began, and that a restart would lose, but the tape cannot "
+            "put back (it can what a module has in a dict, list, set or deque of its own):\n  " + "\n  ".join(changed[:10])
+        )
+
+    @staticmethod
+    def _differences(had: Held, has: Held) -> Iterator[str]:
+        before, now = dict(had), dict(has)
+        for name in dict.fromkeys([*before, *now]):
+            if name not in now:
+                yield f"{name}: was {_shortly(repr(before[name]))}, is gone"
+            elif name not in before:
+                yield f"{name}: was not there, is {_shortly(repr(now[name]))}"
+            elif not _same(before[name], now[name]):
+                was, is_now = _shortly(repr(before[name])), _shortly(repr(now[name]))
+                yield f"{name}: was {was}, is {is_now if is_now != was else 'another one like it'}"
+        if before.keys() == now.keys() and list(before) != list(now):
+            yield f": was in the order {_shortly(repr(list(before)))}, is in {_shortly(repr(list(now)))}"
 
 
 # ------------------------------------------------------------------------------------- the clock
@@ -216,10 +329,14 @@ class TapeClock:
         return self._when.timestamp()
 
     def next(self, hhmm: str, day: int | None = None) -> datetime:
-        """The next time it is "HH:MM" (or "HH:MM:SS"), now included; with `day`, on that day of the month."""
-        when = datetime.combine(self._when.date(), clock_time.fromisoformat(hhmm), self._when.tzinfo)
-        while when < self._when or day not in (None, when.day):
-            when += timedelta(days=1)
+        """The next time it is "HH:MM" (or "HH:MM:SS"), now included. With `day` it is that day of this month, or of the next one when that
+        is less than a week off; a time that is past fails."""
+        today = datetime.combine(self._when.date(), clock_time.fromisoformat(hhmm), self._when.tzinfo)
+        if day is None:
+            return today if today >= self._when else today + timedelta(days=1)
+        when = next((date for n in range(62) if (date := today + timedelta(days=n)).day == day), None)
+        past = when is None or when < self._when or (when.month != today.month and when - today >= timedelta(days=7))
+        assert not past, f"{hhmm} on day {day} is past, or no day of this month: it is {self._when:%H:%M:%S} on day {self._when.day}"
         return when
 
     @staticmethod
@@ -612,16 +729,18 @@ class TapedSite:
 
     async def end(self) -> None:
         """Stop the site; what it posts while it stops is on the tape. A second time does nothing."""
-        if self._site is not None:
-            await self._stop()
-        self.store.close()
-        self._logger.setLevel(self._log_level)
-        asyncio.get_running_loop().set_exception_handler(None)
+        try:
+            if self._site is not None:
+                await self._stop()
+        finally:
+            self.store.close()
+            self._logger.setLevel(self._log_level)
+            asyncio.get_running_loop().set_exception_handler(None)
 
     # ---- what happens around it
 
     async def until(self, hhmm: str, day: int | None = None) -> None:
-        """Move the clock to the next time it is "HH:MM" (or "HH:MM:SS"); with `day`, on that day of the month."""
+        """Move the clock to the next time it is "HH:MM" (or "HH:MM:SS"); with `day`, on that day of the month, which must be to come."""
         await self.clock.until(self.clock.next(hhmm, day))
 
     def context(self, user: str | None = None) -> dict:
@@ -768,9 +887,11 @@ def _record(name: str, file: Path, lines: list[str]) -> None:
 
 
 def _code(package: Path) -> str:
-    """One SHA-256 for every Python file of the package, by name and content."""
-    files = sorted((file.relative_to(package).as_posix(), file) for file in package.rglob("*.py"))
-    return hashlib.sha256(b"".join(f"{name}\0".encode() + file.read_bytes() + b"\0" for name, file in files)).hexdigest()
+    """One SHA-256 for every file of the package: each path within it, in order, with the file's bytes. Left out is what is not in the
+    repository: `__pycache__`, and hidden files, which a file manager leaves about."""
+    found = [(file.relative_to(package), file) for file in package.rglob("*") if file.is_file()]
+    files = sorted((path.as_posix(), file) for path, file in found if not any(part == "__pycache__" or part.startswith(".") for part in path.parts))
+    return hashlib.sha256(b"".join(f"{path}\0".encode() + file.read_bytes() + b"\0" for path, file in files)).hexdigest()
 
 
 def _shortly(text: str) -> str:
