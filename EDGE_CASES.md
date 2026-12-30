@@ -1,15 +1,21 @@
 # Edge cases
 
-Things that went wrong, or would have, and the rule that now stops each one. Read the section for the part of
-Cadence you are changing before you build, and add an entry when a review or the building finds a new one.
+This file keeps two kinds of entry:
 
-Each entry: **the scenario**, **the catch** (what went wrong or would have), **the rule now**, and the test that
-guards it.
+- **Fixed**, every section but the last: things that went wrong, or would have, and the rule that now stops each one. Each entry has
+  **the scenario**, **the catch** (what went wrong or would have), **the rule now**, and the test that guards it.
+- **Known and accepted**, the last section: things that can still go wrong and are left. Each has **the case**, **what it needs**, a
+  score by **likelihood** and **effect**, **why it is not fixed**, and when to **look again**. (Some older entries of the other
+  sections still end with a "Known" of their own. Those have no score yet.)
+
+Read the section for the part of Cadence you are changing before you build, and add an entry when a review or the building finds a
+new one.
 
 ## How to use this file
 
 - Before a feature: read the sections it touches and ask whether your change reopens any entry.
 - In review: a finding that is a new scenario gets an entry here in the same change as its fix.
+- A finding that is not fixed gets a scored row in "Known and accepted", in the same change.
 - An entry without a guarding test is a debt: say so in the entry.
 
 ## What these have in common
@@ -2767,7 +2773,7 @@ Nightlight has two looks: Lit while it is dark and somebody is in the hall, else
   on]`, `::test_asking_a_hold_changes_no_state_of_the_engine`.
 
 ### Cadence switched off when it fires
-- **Scenario:** Cadence is off until 18:00 and Dusk's light comes at 17:45.
+- **Scenario:** Cadence is switched off, Dusk's light comes at 17:45, and somebody switches it on at 18:00.
 - **Catch:** a start recorded with nothing sent could be told twice, or its look sent twice when Cadence drives again.
 - **Rule now:** as a waiting start is: recorded, saved and said at 17:45 with nothing sent; switched on at 18:00, Dusk's look comes up once.
 - **Guarded by:** `tests/test_start_by_light.py::test_a_start_by_light_while_cadence_is_off_is_recorded_as_a_waiting_start_is`.
@@ -4522,388 +4528,781 @@ in this repository. That is a debt. Go through these again when the router, the 
 
 ## Known and accepted
 
-- A parentless, userless call on a light Cadence is fading, from something that is neither an automation nor a
-  script, cannot be told from a fade step. It ends in a hold, never a restore.
-- After an add-on restart in the middle of a fade Cadence tracks no fade job; changes then lean to a hold.
-- An app that talks to the Lutron system directly, and the repeater's own timeclock, read as a wall control.
-- Every read of a template also reads the chapter list.
-- Another storyline's look changing a light of this storyline's look reads as a wall control.
-- A lamp changed in colour only is not put back.
-- A door light dimmed by hand after a Try, a Test or a preview, in steps of two points or fewer per report, is not
-  heard as a change: each report is compared with the one before it, within the brightness tolerance.
-- A "Hold for a set time" hold can announce an end time later than the next chapter, which ends it first. The
-  announced time is not shortened, because the next chapter's start is not always known (a chapter that starts on a
-  condition, such as bedtime, a sensor or the sun, may start later than its earliest time), and a hold must never
-  outlast its minutes.
-- "Hold for a set time" has no give-up limit: something that keeps changing a light is undone each time the minutes
-  run out, all chapter.
-- A default that cannot be read across a midnight and then comes back with the same chapter id is kept as one run with
-  the run before it: nothing is sent again, a hold begun meanwhile stays on, and the status's start is still the old
-  one. The look that is on is that same default's.
-- Putting a day back on the default (`reset_day`) drops its decision but keeps what that decision's rule set beside the
-  template (occupancy, its note): they stay on the day as the person's.
-- The first tick after a start ends no lamp night: a change to or from the default made while Cadence was stopped
-  leaves the lamps left alone as they are, until the next change to or from the default, or a chapter of a later night.
-  On a day whose template marks a chapter after midnight, once the day's night has begun (its first chapter has
-  started) and while a chapter marked so is still to come, the next change to or from the default does not end it
-  either: the lamps stay left until the night's last chapter marked after midnight has ended.
-- A lamp added to a lamp group while a look is on, the default's among them, is sent nothing until the next look is
-  applied: the look's targets, the default's "every other lamp off" included, are worked out when the look is applied.
-- After a restart, a default that has run across more than one midnight reads as started at 00:00 of the day it took
-  over on: when in that day it took over is not saved.
-- A door light marked by hand in a dry run has no press noted: if it is then changed during an outage after the run goes
-  live and before the next look, that change is not found, and the light can be switched back on once.
-- A hold the tick itself begins on the tick the default takes over, in an empty building that runs only when occupied,
-  keeps a time already past ("until 12:00") until the next chapter, as a hold begun on any chapter's start does. A hold
-  begun between two ticks is released by the takeover on the next tick.
-- The Now page's track works out for itself that a waiting end's `earliest` at or before the chapter's start is the next
-  morning, and draws a waiting end up to its latest with a mark, not a tail: it passes no earliest. (The template's slate
-  and the Planner no longer do: since 0.24.0 they read the row's `end_earliest`, which the app computes; only the Ends help
-  line in the editor still says "the next morning" of a draft time, which is help, not drawing.) A row whose end waits but
-  has no hard latest carries no `end_earliest`, and the pages fall back to the chapter's own earliest on its own date.
-- The dashboard cards installed today draw `carry_over` as one column from 00:00 to today's first chapter named for the
-  running row. On a night with a chapter marked after midnight, from the moment that chapter starts the column is under its
-  name from 00:00, so the first hour after midnight reads as that chapter though the default (or the evening's last
-  chapter) ran then; the "runs until" line is true. `since` and `after_midnight` are for the card release.
-- On the status, `beneath` in a gap of a night says what is running: the night's own day's default, or none when that day
-  picks none, though the new date picks one (nothing is beneath that night).
-- Pressing Resume has no limit on how late its look can arrive after an outage within one chapter (the same as a
-  timed hold's end).
-- A restart between a Resume and the next tick loses the look: the release is saved, the lights stay as they are until
-  the next look (see "A restart between Resume and the tick" under Holds).
-- Reading yesterday's default for a marked row (`Today.ydflt`) can journal "default cannot be read" a tick earlier on a marked night; and after a
-  day with only marked rows the Planner's carry-over for the next day is None while the live tick says the row runs from
-  01:00 (it is listed on its own day).
-- A day with no chapters of its own that is sent a `default_chapter` stores it and ignores it.
-- A manual hold announced "until the chapter ends" reads "until the next chapter" after a restart (the words only: the hold
-  ends at the same moment).
-- A hold begun while the running chapter has a chapter hold of its own, with the next chapter armed and waiting for its
-  condition, is announced until the chapter's end even when that hold's sensor stays clear: the next chapter then starts
-  by its hard start, which ends the hold earlier than announced (the words only; nothing more is sent).
-- A waiting end with a hard latest does not quiet the sky, as a fixed end or a next chapter armed with a hard start
-  does: its time is not known until it comes, so a look may change in the minutes before it.
-- After an end with no default, a keypad change still begins a hold until the next chapter, as before a day's first
-  chapter. With the default after it, the default's own choice for a change by hand applies.
-- `ended` keys of days older than yesterday are pruned only when an end or a waiting start fires (as `triggered`): a
-  building that tried ends and removed them keeps a harmless key in its saved record.
-- On a first tick before Home Assistant has said where the building is (the clock reads UTC), a chapter hold of
-  yesterday's own chapters is judged by that clock, and a release is remembered and saved, as it was before chapters
-  could be marked after midnight (see "The clock before Home Assistant has said where the building is"). Only chapters
-  marked after midnight are kept out of it.
-- On a day whose template marks a chapter after midnight, the day's night begins at its first own chapter. When that
-  chapter is in the morning (Morning 06:00 to 09:00, Dusk 17:00, Late marked 01:00), a door light changed by hand at
-  10:00, under the default after Morning, is left until the night's last chapter marked after midnight has ended (or a
-  chapter of the next day starts): neither the default at 09:00 nor Dusk at 17:00 takes it back, as each would with
-  nothing marked. Guarded by `tests/test_lamps_left.py::test_a_lamp_changed_by_day_after_the_first_chapter_stays_left_until_the_night_ends`.
-- A day whose template holds only chapters marked after midnight has no first chapter for its night to begin at, and a
-  chapter marked so never ends a night by starting: from the end of the night before (or 00:00) nothing ends the day's
-  night until the default after its last such chapter. A door light changed at 10:00 or at 20:30 is left through the day
-  and through Late, until the default after sunrise. Guarded by
-  `tests/test_lamps_left.py::test_a_day_with_only_a_chapter_after_midnight_ends_its_night_only_after_it`.
-- When a chapter marked after midnight that was still to come is switched off (or its template changed) while the
-  night's own default fills the gap, the new date's default takes over from the tick that finds it so, not from the
-  moment of the change, and that is kept in memory only: after a restart in that gap the default beneath is as for a
-  night with nothing marked (the same default runs on as one run, or the new date's from 00:00). Guarded by
-  `tests/test_lamps_left.py::test_a_tail_switched_off_in_the_gap_ends_the_night_then`.
-- A sensor's last word is believed for one smoothing time (`fresh` is a report within the smoothing time), before the window
-  of a start by light and inside it: having last said it was dark and then gone quiet, it can start the chapter when the
-  window opens, at the "not before" time, or about half a smoothing time after the report, on a report up to that old. A
-  sensor that repeats the same value is quiet to Cadence (Home Assistant moves `last_updated` only on a change). Pinned by
-  `tests/test_start_by_light.py::test_a_sensor_silent_for_less_than_the_smoothing_time_can_still_start_it` and
-  `::test_a_sensor_that_goes_quiet_in_the_stretch_is_believed_for_a_judging_time`.
-- A sensor that reports less often than the smoothing time (only on a change, or every 20 minutes) is believed only within
-  the smoothing time after each report, so it can start a chapter by light only then; a sensor that says nothing in steady
-  light is not believed in between. Guarded by `tests/test_start_by_light.py::test_a_slow_sensor_starts_it_only_within_the_smoothing_time_after_a_report`.
-- A start that sets, with a light level of 0, can never start by light: the smoothed light is never below 0. (A rising start with
-  0 starts on any light above 0.) With the smoothing time set to 0, one reading is enough: `steady` is true on the first live
-  reading. Guarded by `tests/test_sky.py::test_steady_with_no_smoothing_is_true_on_the_first_live_reading` and
-  `tests/test_start_by_light.py::test_with_smoothing_off_the_stale_time_is_the_limit`.
-- A start by light is unannounced: until it fires the row is a plain sun start, so the status's next chapter, a manual hold's
-  announced end and the sky's quiet time before a chapter all count from the sun time. A hold begun in the window is announced
-  "until" the sun time and released by the start by light when it comes. Guarded by
-  `tests/test_start_by_light.py::test_a_chapter_started_by_light_can_be_held_and_ended_by_a_waiting_end_with_no_earliest`.
-- After a restart (or Home Assistant coming back) nothing starts by light for a whole smoothing time; a chapter already started
-  by light stays started. Guarded by `tests/test_start_by_light.py::test_a_restart_before_it_fired_waits_for_a_steady_reading`
-  and `::test_a_restart_after_it_fired_keeps_it_started`.
-- When a start's sun event does not happen that day (the noon fallback), a start by light still gets a window, from the fallback
-  time.
-- The start editor's "Outside now" is the smoothed light read when the panel opens or the switch is turned on, not live, and it does not
-  say whether Cadence would believe the reading at that moment. Saving with the switch on and the number empty stores the start with no
-  level, as the panel says ("Give a light level. Without one this is saved as off.").
-- The "not before" warning on the start's panel is judged on the one day drawn (today in a template, the day in the Planner),
-  and says so with that day's sun time: a time that closes the stretch in winter may leave one in summer.
-- A row of last night released after midnight by its own night's hold has no `carry_over.since` (it is set only for marked
-  rows). Older than 0.25.0.
-- `light_lux` takes `true` and `"40"` by pydantic's lax numbers, as the other numbers do, and `-0.0` is stored as `-0.0`.
-- The first-tick branch of "the chapter running started on this tick" in `_arm_light` (no previous tick) is covered by no test: a
-  first tick never has a steady reading, so it never decides anything.
-- A booking added to today's calendar within the last 15 minutes before "decide by" can be read only after it, and then
-  changes nothing: the calendars are read every 15 minutes (a read at exactly the "decide by" time is already past it).
-  Found by the 0.26.0 simulation; the 15-minute read is as before.
-- A look or a music choice by a condition reads the calendar and the calendar picks as they are when it is judged, also after
-  today's template is fixed: `Cadence: Occupied` read at 14:00 changes the look of a chapter that changes look while it runs,
-  though the day stays as decided. As in 0.28.0.
-- A switch in the app after "decide by" that changes which rule wins brings the day up to date with everything as it is then,
-  a late booking or calendar pick included. As in 0.28.0 (see "A switch that changes the winner, after something else
-  changed").
-- After "decide by", switching a condition in the app to what the calendar already says changes nothing: a booking cancelled
-  at 13:00, then "Group in" switched off. The switch has no effect of its own (`_judge_switch`). As in 0.28.0; choosing the
-  template does it, and the page says so. Guarded, for a late pick, by
-  `tests/test_calendar_picks.py::test_an_app_switch_to_what_a_late_pick_already_says_changes_nothing`.
-- A fixed day whose decision read a sensor says nothing of the calendar: the calendar alone cannot be held against it. Guarded by
-  `tests/test_day_is_fixed.py::test_nothing_is_said_of_a_decision_that_read_a_sensor`.
-- A template's default that runs for days with no chapter above it is dated by the day it began on. That day is no longer read
-  once it is before yesterday, so its look by a calendar event or a calendar pick is lost on the third day, with every
-  calendar answering (tried by hand). An event's was lost so in 0.28.0. As it was in 0.30.0 too.
-- With "decide by" at 00:00 no rule takes a day by itself, by a calendar, a date or a sensor. A switch in the app still does
-  what it does after any "decide by" (`_judge_switch`), made for today or days ahead: when it changes which rule wins, the day
-  goes to the rule that then wins, as the day begins or on the next tick. "Group in" switched on with nothing booked gives the
-  day to "Group"; with a group booked already it changes no winner, and the day stays on the default. As in 0.28.0 (tried by
-  hand on both). The coming days still show what the rules would give; and with a rule that reads a calendar, today says on
-  every such day that the calendar and the rules would give something else.
-- A replaced decision's looks wait for the new template's next chapter, while the rest of the day changes at once: the new
-  template's "run only when occupied" is taken on that tick, as for a template changed by hand "from the next chapter",
-  and what the new rule sets beside the template (occupancy, its note) is written to the day when the decision
-  is replaced and counts at once. Found by the 0.26.0 simulation, where no rule set anything and what changed at
-  once was the new template's "run only when occupied"; as ruled.
-- What a storyline began in dry run and has not finished goes on for real when the dry run goes off: a music volume fade still
-  under way, music that waits for its delay. A lamp fade begun before the dry run was switched on goes on too, if it has not
-  ended. The site's own switch has always done this. Nothing is sent at the moment of switching.
-- On a chapter that puts its lights back, a change at a wall control that is still being judged, or still waits to be put back
-  (a minute at most), when a storyline's dry run goes off is put back for real. A change made through Home Assistant that is still
-  being judged then (two seconds) begins its hold just after the dry run has ended, so that hold is a real one, until the next
-  chapter. No test guards either.
-- A Lutron fade already handed to Home Assistant runs to its end when its storyline is removed, and the keypad button may not
-  light: stopping it would mean sending.
-- The entities of a removed storyline stay in Home Assistant until it restarts when Home Assistant cannot be reached at the
-  removal, and when the storyline had no engine (one that could not be started).
-- A host with no clock battery whose clock is put right more than ten minutes after Cadence started, or in more than one step,
-  may miss the outage or name it too short. The next chapter puts the lights right.
-- A host that is frozen for an hour and goes on without losing the connection is not seen as an outage: only a start or a lost
-  connection is judged.
-- A host suspended (a virtual machine, say) within ten minutes of Cadence's start reads as a clock put forward: the clock that
-  nothing puts forward stands still meanwhile. The outage is judged once more, with that time in it. That is right: Cadence was
-  stopped.
-- After a power cut the outage can read up to a minute longer than it was: the time is written once a minute.
-- A power cut of the lights alone, or one shorter than the minutes, is not recognised: door lights that come back changed are
-  taken for somebody's, as before 0.28.0. The minutes are those of the cut, not of the outage: nine minutes without power on a
-  machine where Home Assistant answers six minutes after Cadence are nine.
-- After a power cut a change made by hand before Cadence has seen the light for the first time is taken for the light's own doing.
-- When Cadence is stopped while it keeps back that door lights are left alone, and the next start finds that nothing sets them
-  right, those lines are never said; the lights are left alone all the same.
-- After a power cut a door light that is first seen at one level and reports another a moment later, before the look has gone
-  out (hardware that comes up in steps, an integration that shows an old state first), is taken for changed by somebody, and
-  left alone. Once the look has gone out its check covers that.
-- When Cadence is started again before a door light has come back after a power cut (and after the look went out), the light is
-  taken as found changed: that it was awaited is not saved.
-- When a look goes out in the minutes before a host's clock is right (a chapter that starts, or one applied by hand), the outage
-  is not judged again, and the door lights stay as the power cut left them, until the night ends.
-- On a chapter set to carry on, a light changed by hand before an outage is taken back when the look is sent again.
-- While a template change waits for the next chapter, nothing is sent after an outage. (One made while a chapter of
-  yesterday's is on, or a default that stays the day's default, leaves it as it was: its look is sent again.)
-- A template change cancels a look that waits to be sent again after an outage, also for a chapter of yesterday's or a
-  default, which the change is not about: a booking read on the first tick after a power cut at night does it. The look that is on
-  is then not sent again; the next one puts the lights right. No test.
-- After a template change at night a building that "run only when occupied" had emptied can be lit before today's first
-  chapter, where 0.29.0 kept it dark. It needs all of this: yesterday runs only when occupied and today does not; yesterday's
-  last chapter has no end and is still the one running; its look was sent, and the building emptied, before the mode ended at
-  00:00; and today's template is changed before its first chapter. The mode's state is gone by then, so the look counts as
-  on. The next change of light then sends that chapter's look for it into the dark building (only a chapter that changes look
-  while it runs and has another look for the new level), and so does an outage, on a storyline that sends the look again after
-  one. With no template change both are as in 0.29.0, which lit the building too. To be settled where "run only when
-  occupied" is rebuilt: a mark on the record for a look that was sent and then taken off by the mode, written as the mode ends
-  and read by `_look_is_on`. Not `noted`, a look never sent: a Resume would then bring nothing back. No test.
-- The site's name saved through `PUT /api/settings` by hand could give two storylines one name: the app never sends one there.
-- The older end "when motion is quiet" stays beside the end when the building is quiet, and the two overlap. It ends the
-  chapter at once, on the chapter's own motion sensor and its minutes, with nothing for somebody seen to bring back. A
-  candidate for a later release to remove.
-- In a building that is still quiet a look applied by hand is faded out again from the next tick. Guarded by
-  `tests/test_quiet_end.py::test_a_look_applied_by_hand_ends_the_fade_out`.
-- A fade-out that begins before midnight goes to the old day's default, though it ends after it: the new day's then comes
-  in at the end, over its own fade.
-- While a chapter fades out the status goes on naming the default as next, waiting, and a carry-over whose latest time
-  passes during the fade says an "until" that is already past for the minutes the fade has left (`closing` has the right
-  time).
-- A template changed "from the next chapter" in the middle of a fade-out, to one whose chapter has the same id and no
-  quiet end: that chapter's look comes up on the next tick, not at the next chapter, as when an end is taken off. Guarded
-  by `tests/test_quiet_end.py::test_a_template_change_in_mid_fade_to_the_same_chapter_with_no_quiet_end_comes_up_at_once`.
-- The same change to a template whose chapter at that hour has another id: the lights go on to the default's look and stay
-  there until the next chapter, also when somebody is seen. Guarded by
-  `tests/test_quiet_end.py::test_a_template_change_in_mid_fade_to_another_chapter_leaves_the_lights_at_the_defaults_look`.
-- A look that comes back before the keypad light of its scene has gone out goes on expecting that light to go out, until
-  it next does, however much later. So the first time somebody switches such a look off is taken for that and not judged,
-  and so is the default's keypad light coming on; the next change is judged. Older than the fade-out: any look that leaves
-  and comes back so quickly. Guarded by `tests/test_quiet_end.py::test_a_look_that_comes_back_within_its_grace_time`, and
-  `::test_a_look_whose_keypad_light_went_out_before_it_comes_back_is_judged_as_ever` for the rest.
-- After a restart of Cadence in the middle of a fade-out, a look that comes back does not stop the fade that still runs in
-  Home Assistant, since Cadence no longer knows of it. As for any look after a restart; that fade lets go of each light
-  the keypad scene moves. Read, not tried.
-- A manual hold that begins on the very tick on which the end of a chapter that is fading out is found gone can be
-  announced until a time already past. The words only. No test.
-- An end when the building is quiet among the chapters a day adds to its template (`extra_chapters`, which no page makes
-  any more) is not checked against that template's "run only when occupied". An empty building is sent nothing all the
-  same.
-- On a night with a chapter after midnight, between two days with different occupancy settings, those settings change over
-  and back: the default in the gap has no end, so it takes the new day's at 00:00, as in 0.29.0, and the chapter after
-  midnight, when it has an end, its own day's again. So with nobody there the gap of an occupied night fades off a quarter
-  of an hour into a vacant day, and the chapter after midnight still comes on. The reason beside "occupied" on the status
-  changes in the same way. Guarded by
-  `tests/test_carried_day.py::test_the_gap_before_a_chapter_after_midnight_goes_by_the_new_days_occupancy_settings` and
-  `::test_the_occupied_reason_is_the_nights_own_while_its_chapter_after_midnight_runs`.
-- An away period that ends at midnight asks only whether today runs only when occupied, and leaves an empty building to
-  that mode when it does. When an evening of yesterday's that has an end of its own, and whose day does not run only when
-  occupied, is then carried on, that mode is not in force yet: the evening's look comes up over its own fade and stays
-  until it ends. Read, not tried.
-- One sensor of a group that drops out and comes back every few minutes keeps the building from counting as quiet, since each
-  drop-out and each return is a change: when they come closer together than the quiet minutes no fade-out begins, and the
-  chapter ends at its end's latest time, which a save requires (Activity: "'Evening' ended at its latest time"). It errs
-  towards light. Tried by hand; no test.
-- An end that waits and has no latest time, carried into a day with no chapters, stops at the next midnight all the same:
-  only yesterday's chapter is ever carried. Read, not tried.
-- While the storyline has a default beneath every day, no template can choose to have none, nor can a day, nor the Away
-  template: its gaps, the time before its first chapter included, run that default. And whatever a chapter brings with it
-  holds then, where nothing was current before: its choice for a change by hand, a manual hold, the look sent again after
-  an outage.
-- A day with no template counts as vacant while the storyline's default runs, which that default's looks can read, and
-  `tomorrow` on the status stays null for such a day: the cards read null as "no template". Guarded by
-  `tests/test_storyline_default.py::test_a_day_with_no_template_runs_the_storylines_default_all_day` for the default.
-- Somebody who comes on a tick that can send no look (a manual hold, Cadence switched off, a change to put back being judged, a
-  look waiting to be sent after an outage, a fade-out past its latest time, Home Assistant away) has not just come on the
-  next one: the look by motion then takes the chapter's fade. The first look after a start, a lost connection or a sensor
-  that was unavailable fades too, when somebody is there already. (Not when Cadence is switched on by hand: that brings the look
-  at once, whoever is there.) Guarded, for a manual hold, by
-  `tests/test_motion_look.py::test_whoever_comes_while_nothing_can_be_sent_gets_the_look_at_the_chapters_pace_when_it_can`.
-- While the night's own default fills a gap, that default is taken away and today's cannot be read: nothing is current.
-  When today's can be read again it takes over with a start of 00:00 on the status, not of the moment the night was found
-  over; or, where the night had been found over once before, of that earlier moment (`_night_went` is let go of only where
-  the ends step runs). The status only. Found by reading; no test.
-- A sky entity that fails to build on every tick writes a traceback in the add-on's log on every tick, as a status entity
-  that does always has.
-- "Re-apply current chapter" pressed in the few seconds between an end and the tick that finds it applies the default that
-  follows. A lamp left alone for the night then stays as it was until the next look: a look applied by hand never takes
-  such a lamp, and the tick, which ends the night, finds the default's look on and sends nothing. It needs a default, a lamp
-  of a left-alone group changed by hand that evening, and the press within `tick_seconds` (15) of the end. Likelihood 1 (it
-  needs a press within one tick of an end), effect 2, score 2. Tried by hand; no test.
-- A press between midnight and the first tick after it goes by the new day's template as it stands: the tick is what has the
-  rules decide the day. It needs a day a rule is to take, and the press within `tick_seconds` (15) of midnight. Likelihood 1
-  (it needs a press within one tick of midnight), effect 2, score 2. Read, not tried.
-- Settings saved while a tick waits (for the calendars before it settles what runs, for Home Assistant while it sends) count from
-  the next tick: another default template, another default beneath every day, the slow fades switched off. A tick goes by the
-  settings it began with; before 0.31.0 some of its steps read them again, and it could be half the one and half the other. What
-  picks the default, read when the tick settled what runs, stands for its looks too: another choice for the lamps a look does not
-  name counts from the next look sent, as after any save while a look is on. What is read as it is used counts at once, in the
-  middle of an apply too: a single option, the dry run first of all; and whether the lights left alone are set right too after a
-  power cut, which the lamp runner asks as it saves and says what it marks (`keeps_whose`, `_may_be_set_right`, which read the
-  minutes of **Send the look again after an outage** and the switch below them), while the look under way goes by the answer the
-  tick began with. It needs a save within the moment a tick waits. Likelihood 1, effect 1, score 1. Guarded, for the default
-  template, by `tests/test_engine.py::test_settings_saved_while_a_tick_waits_count_from_the_next_tick`; the lamp runner's question
-  was read, not tried.
-- The Away template is the exception: it is read from the settings wherever it is asked for (`_away_look`). One chosen or cleared
-  while a tick on the away lights waits for the calendars counts on that tick for what the building runs, while Away's own step
-  went by the settings before it. The next tick has both. Likelihood 1, effect 1, score 1. Read, not tried.
-- The look the lights fade out to when the building is quiet is chosen with the ending chapter's motion answer; the default's
-  own motion sensor counts from when the default takes over. It needs a default with a look for motion and a sensor of its
-  own, on which somebody is seen (in the yard, say) while the end's sensor is quiet: the lights fade to the look for nobody
-  and, when the chapter has ended, over the default's fade to the one for motion.
-- When the fade-out is over the default's look is sent once more, over its whole fade, and its keypad light comes on only
-  then. It needs no more than an end when the building is quiet, with a default beneath it that has a fade.
-- The default beneath never touches music, so an evening's music plays on after the evening has ended by quiet. It needs a
-  chapter that starts music, and nothing else that stops it.
-- A change of dark or light while Home Assistant is away is found by the first tick after it is back: the sky entity's
-  `since`, light and sun are then that tick's, not those of the moment it changed. After a restart of Cadence they are the
-  first tick's in any case.
-- The pages of 0.30.0 were looked at in headless Chrome only. Nobody has looked at them through Home Assistant's own window,
-  on a phone, in Safari, or on a second storyline.
-- The fade-off of "run only when occupied" expects its keypad lights only once its fade has been asked for: the look's own light
-  going off before that begins a manual hold in the building that is emptying, as any look could until 0.30.0 (see "The
-  keypad lights move while a look is still being sent"). It needs that report to come before Home Assistant has answered. Older
-  than this release, and left to where that mode is rebuilt. Tried by hand; no test.
-- A keypad light of the coming look that is already lit when the look is sent counts as the look's own from before the first
-  call (`_expect_leds`), so its going off during the sends is judged as a change by hand and can begin a manual hold. In the
-  sends of a fade-out that hold stops the fades just begun.
-  With two keypad scenes that share lights, the first scene's call puts out the second scene's light, or the second's call
-  the one the first has just lit. So it was in 0.29.0.
-  With one keypad scene it needs something else in the look that moves that scene's lights: an extra call, or an ordinary
-  scene. That is new in 0.30.0 where the scene's light is already lit and the look replaces another: 0.29.0 began no hold
-  there. Where the look's first call lit it, or the look that is on is sent again, 0.29.0 began one too. A look with one
-  keypad scene and nothing else that moves its lights cannot meet it. All tried by hand; no test.
-- A template change "from the next chapter" that is taken back before the new template's first chapter starts (a condition
-  switched on and off again the same afternoon, say) can leave that template recorded as having run that day, though none of
-  its own chapters came on. It needs a default beneath that is running with its look on, or since an earlier day, and is the
-  default of both templates, and a tick between the two changes: a default that is on counts as its template running, so
-  `_note_run` notes the new template on the tick after the change. With a default that took over that same day 0.29.0 recorded
-  nothing; with one from an earlier day it did the same. A person who takes the change back by choosing the old template for
-  the day has that one recorded once more, at that time. Only the stored runs and "Last ran" on the Templates page show it: no
-  light, no line in Activity and nothing posted differs. Tried by hand on both versions; no test.
-- "Off for the rest of today" where a chapter of the night has a set end in the small hours, 01:00 say, switched off before it:
-  Cadence is back at 01:00, not in the morning. Nothing of the night is left to send then but what is beneath. The time is said.
-  Likelihood 1 (it needs such an end), effect 1, score 1. Pinned by `tests/test_off_today.py::test_when_a_pause_ends`.
-- On a template with a chapter at 00:00, as the starter's, "for the rest of today" pressed by day ends at midnight, when that chapter
-  starts. This is the rule and not a fault: that start is the next morning's first fixed change. The page shows "off until 00:00",
-  and switching Cadence off for the day did the same until 0.30.0. Likelihood 3 (every site on such a template), effect 1, score 3.
-  Pinned by the same test.
-- A morning whose first chapter waits for a sensor, after an evening with a set end at 09:00: switched off in the night, Cadence is
-  back at 09:00, as it said, though the sensor has brought that chapter earlier and the evening's end no longer comes. Likelihood 1
-  (it needs both), effect 1, score 1. Pinned by the same test.
-- "For the rest of today" pressed on a first start, before Home Assistant has ever said where the building is: `_judge_paused` reads
-  the clock in UTC until then, and can end it early or name another time. Likelihood 1 (the first seconds of a new install), effect
-  1, score 1. Read, not tried.
-- Where nothing is fixed before noon on either day, "the rest of today" is over at midnight, and an evening that is still on then
-  comes up at once, in the middle of the night. Likelihood 1 (no fixed change in the morning, and an evening that runs past
-  midnight), effect 2, score 2. Read, not tried.
-- Whether this day's morning has begun is asked of the day as it now is. When today's template is changed after the press to one
-  whose first chapter of the morning is still to come, that one ends "the rest of today", the same day. Likelihood 1 (off, in the
-  morning, and then another template whose day begins later), effect 2, score 2. Read, not tried.
-- Cadence on again on a day that runs only when occupied, with lights on and nobody on the sensors, sends nothing: that mode starts
-  afresh and holds the lights it finds on, as whenever it starts, until they fade off after the quiet time. With somebody on the
-  sensors the look goes out at once. What to do about it: "Re-apply current chapter" brings the look at once; Resume does too while
-  the chapter is the one that was on when Cadence was switched off. Walking in does not, for the hold stays; once the lights have
-  faded off, whoever walks in gets the look. When Cadence comes back by itself, that meets the morning's first chapter: it is only
-  noted, the lights of the evening before stay on, and whoever walks in before they have faded off has them until the next chapter.
-  The hold then names the start of the chapter that has just begun as its end ("holding until 06:46", at 06:46), though it lasts
-  until the next one: `_begin_hold` reads the next chapter of the tick before. (0.30.0 was on again at midnight, so by the morning
-  those lights had faded off.) Likelihood 2 (switched on from a phone, or off overnight with the lights on and the next day vacant),
-  effect 2, score 4. Left to where that mode is rebuilt. Tried by hand, and seen in the simulation of 0.31.0; no test.
-- Music that waited for its delay when Cadence was switched off counts as started: switched on again in the same chapter, it does
-  not start. Likelihood 1 (a press within the delay, and on again before the next chapter), effect 2, score 2. Read, not tried.
-- A volume fade whose first call Home Assistant has not answered yet when Cadence is switched off, or a manual hold begins, starts
-  after it. Likelihood 1 (a press within that answer's time), effect 1, score 1. Read, not tried.
-- After a restart of Cadence in the middle of a fade, switching it off does not stop that fade, which Home Assistant still runs:
-  Cadence no longer knows of it, as for a manual hold. Likelihood 1, effect 2, score 2. Read, not tried.
-- "Go to the away lights now", asked for while Cadence is off, answers that it is going and does nothing, then or later. As before
-  0.31.0, switched off for the day. Likelihood 1, effect 1, score 1. Read, not tried.
-- A storyline that had nothing to go by to drive its lights (no hours, no switch in Home Assistant, not "always") has them driven all
-  day since 0.31.0, from the first start. Its Activity says so (the words are in "Hours that counted for nothing"), and nothing asks
-  first. What it did until then the upgrade cannot know, and does not say: it was driven all the same on a day, or by a rule or a
-  person, that switched it on; on a day given hours of its own; on a day that runs only when occupied; and in an away period. Every
-  storyline made in the app started with "always" and in a dry run, so it needs an older or a hand-made one. Likelihood 1, effect 3,
-  score 3. The line is pinned by `::test_what_a_storyline_is_told_goes_by_what_it_had`, in the test file that "An upgrade that takes
-  something away and says what it was" names, as are the others of that upgrade below.
-- What 0.31.0 took out is said in Activity alone, among all its other lines, and nothing on a page points at it. Likelihood 2 (only a
-  storyline that had hours, a switch, or a day or a rule of its own), effect 1, score 2.
-- Hours that "always" passed over are named as removed too: they had no effect, and the line reads as if they had. Likelihood 2 (whoever
-  tried "always" and left the hours), effect 1, score 2. Pinned by the same test as the first.
-- A storyline document that is not used (its own mistake, said at every start) when 0.31.0 is first started is passed over by the upgrade.
-  Put right later it runs, and what it still holds of what 0.31.0 takes out is ignored, and gone at its next save; that is not said.
-  Likelihood 1, effect 1, score 1. Read, not tried.
-- Back on 0.30.0 and forward again, without the settings saved in between: the version is still there, so the upgrade does not run, and
-  what a day or a rule was given there of what 0.31.0 takes out is ignored without a word. Likelihood 1, effect 1, score 1. Read, not tried.
-- A pre-upgrade settings document put back by hand, as it was stored, makes the upgrade of 0.31.0 run again. A second storyline that was
-  set to "always" is then told that there was nothing for it to go by: its "always" is in its own document, and was taken out the first
-  time. Only the line is wrong. Likelihood 1, effect 1, score 1. Pinned by
-  `::test_a_settings_file_put_back_from_before_is_upgraded_again`.
-- A storyline switched off for the day under 0.30.0 is off for the rest of today from the moment of the upgrade. Pressed after
-  midnight and upgraded before that day's first chapter, it is over at that morning's first fixed change, where it would have lasted
-  to midnight. Likelihood 1 (an update in the small hours, with that pressed), effect 2, score 2. Read, not tried.
-- With no place stored in the runtime record (Home Assistant has never said where the building is) the upgrade tells "today" by UTC, so
-  that a storyline switched off for the day would come on again, in an evening west of Greenwich. Likelihood 1, effect 1, score 1. The
-  date by UTC is pinned by `::test_a_stored_value_that_makes_no_sense_stops_nothing`.
-- While Cadence is off for the rest of today, a fault in its own working out of tomorrow's rows fails every tick of that storyline: the
-  status goes stale and it does not come back by itself; switched on by hand it does. With Cadence on it is a warning in the log, until
-  today's last chapter has started. Loud by choice: passed over, it would say "off until 00:00" with nobody knowing why. Likelihood 1,
-  effect 2, score 2. That it comes out is pinned by
-  `tests/test_off_today.py::test_a_fault_of_the_code_is_not_taken_for_a_day_that_cannot_be_read`.
-- A keypad light that lights after the first tick of a start and before the first tick connected to Home Assistant is judged as a press.
-  When it is the look that was still fading in as the add-on stopped, that begins a manual hold until the next chapter: which LEDs are
-  expected is kept in memory only. As it was for a building that always drove. Likelihood 1 (the seconds between two ticks, at the end of
-  a fade that ran across the restart), effect 2, score 2. Tried by hand; no test. (See "A change before the first tick has got through".)
+What can still go wrong and is left as it is, the highest score first. A case that is fixed leaves this table for the section it
+belongs to, in the same change.
+
+- **Likelihood**, in a building in ordinary use: 1, it needs several unusual things at once, or a set-up few buildings have; 2, it
+  can happen a few times a year; 3, it happens most weeks.
+- **Effect:** 1, a wrong word or drawing, with nothing sent wrongly; 2, lights or music wrong for a while, and put right by Cadence
+  itself; 3, lights or music wrong until a person acts, or people left in the dark.
+- **Score:** the one times the other. Where a number could not be settled the higher one is given, and the row says so.
+- **Look again when** names what would change the case. Four of these are planned releases. *"Run only when occupied" and Away are
+  rebuilt*: the two become one. *The calendar reads leave the tick*: what is fetched goes into an object of its own, and a tick takes one
+  frozen copy of it, so nothing that lands while a tick waits counts half. *One function decides the day*: its template, its chapter and
+  the reason. *A chapter started by hand stays*: it is then the one running.
+
+A name that is a link leads to the case in full, below the table.
+
+| Case | Needs | Likelihood | Effect | Score | Why not fixed | Look again when |
+|---|---|---|---|---|---|---|
+| [Music plays on after the evening has ended](#music-plays-on-after-the-evening-has-ended) | A chapter that starts music and an end when the building is quiet, with nothing after it that stops the music: every such evening. Not settled whether effect 2 or 3: a next chapter with music of its own puts it right, else somebody has to | 3 | 3 | 9 | The default beneath has no music to set. A pause among the extra actions of its scene stops it without a change to Cadence | It is decided whether an end can stop the music |
+| [A replaced decision's looks wait for the next chapter](#a-replaced-decisions-looks-wait-for-the-next-chapter) | A day a rule had taken, given to another before "decide by" (a booking added or cancelled). People are left in the dark when the old template runs only when occupied, nobody is in, and somebody comes before the next chapter. Not settled how often: 1 or 2 | 2 | 3 | 6 | Ruled for a lit building, where a booking is not to change the light over people. That an empty one stays dark for whoever comes was seen only now | "Run only when occupied" and Away are rebuilt |
+| [A template picked "from the next chapter" for an empty, dark building](#a-template-picked-from-the-next-chapter-for-an-empty-dark-building) | Today on a template that runs only when occupied, nobody in, a template that is lit whoever is there picked with those words, and people before its next chapter. Not settled how often: 1 or 2 | 2 | 3 | 6 | A look that is not on waits, by the rule for every such change. "Now", or a fade, lights the building. Whether the choice should be offered then is an open question | "Run only when occupied" and Away are rebuilt |
+| [A chapter started by hand does not stay](#a-chapter-started-by-hand-does-not-stay) | "Apply now" on Now or in the Planner, or a card's start button, on a chapter that is not the one running. Not settled how often it is used: 2 or 3 | 3 | 2 | 6 | What it should hold until, and how a person goes back, has a design of its own | A chapter started by hand stays |
+| An app that talks to the Lutron system directly, and the repeater's own timeclock, read as a wall control. | Somebody who uses that app, or a timeclock left on in the Lutron system. On a chapter that puts its lights back, what was set that way is undone | 2 | 2 | 4 | No call passes through Home Assistant, so nothing tells it from a keypad | A building reports it |
+| [A light sensor that reports seldom](#a-light-sensor-that-reports-seldom) | A start by light, a sensor that reports less often than every 15 minutes, and an evening that is dark early. Not settled how common such a sensor is: 1 or 2 | 2 | 2 | 4 | The chapter then comes at its sun time, as with no light level; an old reading would be worse | A building reports it |
+| [A power cut of the lights alone, or a short one](#a-power-cut-of-the-lights-alone-or-a-short-one) | Left-alone lights that come back changed, after a cut the host did not have or one shorter than the minutes | 2 | 2 | 4 | Cadence cannot know that the power was out | A building reports it |
+| [A look applied by hand in a quiet building](#a-look-applied-by-hand-in-a-quiet-building) | An end when the building is quiet, nobody seen for its minutes, and a look applied from the app or a card | 2 | 2 | 4 | A quiet building is to go dark; somebody seen brings the look back | A building reports it |
+| [A sensor that keeps dropping out](#a-sensor-that-keeps-dropping-out) | An end when the building is quiet, and one sensor of its group that drops out more often than the quiet minutes | 2 | 2 | 4 | It errs towards light, and the latest time ends the chapter | A building reports it |
+| [Somebody comes while no look can be sent](#somebody-comes-while-no-look-can-be-sent) | A look by motion, and somebody there as a hold ends or as Cadence, Home Assistant or the sensor comes back | 2 | 2 | 4 | Whether somebody was there a moment before is not known then, so nobody counts as having just come | A building reports it |
+| [The look the lights fade out to goes by the evening's sensor](#the-look-the-lights-fade-out-to-goes-by-the-evenings-sensor) | A default with a look for motion and a sensor of its own, on which somebody is seen while the end's sensor is quiet. Not settled how common: 1 or 2 | 2 | 2 | 4 | The default's own sensor counts from when it takes over; its look for motion follows then | A building reports it |
+| [The keypad light of a look that a fade-off takes down](#the-keypad-light-of-a-look-that-a-fade-off-takes-down) | Run only when occupied, and that report before Home Assistant has answered the first call. Not settled how often: 1 or 2 | 2 | 2 | 4 | The lights go off all the same when the fade's time is up | "Run only when occupied" and Away are rebuilt |
+| [Cadence switched on with lights on and nobody seen](#cadence-switched-on-with-lights-on-and-nobody-seen) | A day that runs only when occupied, lights on, nobody on the sensors, and the switch used from a phone | 2 | 2 | 4 | That mode starts afresh, and leaves lights it finds on alone. Re-apply brings the look | "Run only when occupied" and Away are rebuilt |
+| [A morning that runs only when occupied, after a night off](#cadence-switched-on-with-lights-on-and-nobody-seen) | "For the rest of today" pressed with lights on, a next day that runs only when occupied, and nobody on the sensors as Cadence comes back | 2 | 2 | 4 | The mode starts afresh as Cadence comes back, and leaves lights it finds on alone. Re-apply brings the look | "Run only when occupied" and Away are rebuilt |
+| [A booking added just before "decide by"](#a-booking-added-just-before-decide-by) | A booking for the same day, added in the 15 minutes before that time | 1 | 3 | 3 | The calendars are read every 15 minutes. Today then says what the calendar would give, and a person can choose the template | The calendar reads leave the tick |
+| [A switch that says what the calendar already says](#a-switch-that-says-what-the-calendar-already-says) | A booking cancelled after "decide by", and its condition then switched off in the app | 1 | 3 | 3 | The switch has no effect of its own; the page says to choose the template | One function decides the day |
+| [A default's look by a calendar, on the third day](#a-defaults-look-by-a-calendar-on-the-third-day) | A default with a look by a calendar, and more than two days with no chapter above it. Not settled whether effect 2 or 3: the next chapter puts it right, which can be days away | 1 | 3 | 3 | A day before yesterday is no longer read | The calendar reads leave the tick |
+| ["Decide by" at 00:00](#decide-by-at-0000) | Somebody who sets that time, and rules that were to take days | 1 | 3 | 3 | The field's help says that no rule then takes a day by itself, and today says what the calendar would give | One function decides the day |
+| [The older end, "when motion is quiet"](#the-older-end-when-motion-is-quiet) | A chapter that uses it, and people who sit still: it ends on them, and nobody seen brings its look back | 1 | 3 | 3 | Kept for the chapters that have it; the editor offers the newer end beside it | It is taken out (a candidate, no release named) |
+| [A template changed in a fade-out, to another chapter](#a-template-changed-in-a-fade-out-to-another-chapter) | A change "from the next chapter" in the minutes of a fade-out, and people who are there or come back | 1 | 3 | 3 | The change was asked for from the next chapter; one made at once lights the building | A building reports it |
+| [The 0.31.0 upgrade: a storyline that had nothing to go by](#the-0310-upgrade-a-storyline-that-had-nothing-to-go-by) | An older or a hand-made storyline (see [Upgrades and stored documents](#upgrades-and-stored-documents)) | 1 | 3 | 3 | Its Activity says so; what the storyline did until then cannot be known | No building comes from 0.30.0 or earlier any more |
+| [A fault in working out tomorrow, while Cadence is off](#a-fault-in-working-out-tomorrow-while-cadence-is-off) | A fault in Cadence's own code that shows in tomorrow's rows alone | 1 | 3 | 3 | Loud by choice: passed over, nobody would know why | A building reports it |
+| [A template for tomorrow that cannot be read](#a-template-for-tomorrow-that-cannot-be-read) | A stored template or day that does not read: damaged, written by hand, or saved by a later version | 1 | 3 | 3 | No page saves one, and the log says it on every tick | A building reports it |
+| [The day's music, when its chapter passed while Cadence was off](#the-days-music-when-its-chapter-passed-while-cadence-was-off) | Cadence off until somebody switches it on, over the start of the one chapter that starts the music | 1 | 3 | 3 | A chapter that has passed is not made up for. Starting it by hand starts its music | A building reports it |
+| [The one sensor that sees the people drops out](#the-one-sensor-that-sees-the-people-drops-out) | An end when the building is quiet, people whom one sensor of its group alone sees, and that sensor out for longer than the quiet minutes | 1 | 3 | 3 | The others say that nobody is there; waiting for a sensor that is gone would keep a building lit for a flat battery | A building reports it |
+| Every read of a template also reads the chapter list. | Nothing: every tick does | 3 | 1 | 3 | It costs a read; no light differs | Ticks are seen to be slow |
+| [The Now page draws a waiting end up to its latest](#the-now-page-draws-a-waiting-end-up-to-its-latest) | A chapter with an end that waits: whenever one is on the track | 3 | 1 | 3 | The drawing alone; the template's slate and the Planner have it right | The Now page's track is next changed |
+| [A start by light is not announced](#a-start-by-light-is-not-announced) | A start by light that comes before the sun time, as on any dull evening | 3 | 1 | 3 | When it will come cannot be known | A building reports it |
+| [Words during a fade-out](#words-during-a-fade-out) | An end when the building is quiet: whenever it comes | 3 | 1 | 3 | The words only, for the minutes of the fade | A building reports it |
+| [The default's look is sent twice](#the-defaults-look-is-sent-twice) | An end when the building is quiet with a default that has a fade beneath it: whenever it comes | 3 | 1 | 3 | The default takes over as after any end, and that sends its look | A building reports it |
+| ["For the rest of today", with a chapter at 00:00](#for-the-rest-of-today-with-a-chapter-at-0000) | A template with such a chapter, as every site has that kept the starter's | 3 | 1 | 3 | It is the rule, and the time is said as it is pressed | A building reports it |
+| [A call nobody signed, on a light that is fading](#a-call-nobody-signed-on-a-light-that-is-fading) | Something other than an automation, a script or a person that sends to a light while Cadence fades it | 1 | 2 | 2 | It carries nothing that tells it from the fade's own step; it leans to a hold | A building reports it |
+| After an add-on restart in the middle of a fade Cadence tracks no fade job; changes then lean to a hold. | A restart in the middle of a fade, and a change by hand after it | 1 | 2 | 2 | Which fade is Cadence's is kept in memory only; it leans to a hold | A building reports it |
+| Another storyline's look changing a light of this storyline's look reads as a wall control. | Two storylines whose looks share a keypad light | 1 | 2 | 2 | The keypad scene changes the light on the Lutron side, with nothing to say whose it was. Keep a light in one storyline's looks | A building reports it |
+| A lamp changed in colour only is not put back. | A chapter that puts its lights back, and a lamp whose colour is changed by its own app or remote | 1 | 2 | 2 | Only the brightness is compared; the next look sets the colour | A building reports it |
+| [Dimmed by hand in very small steps after a Try](#dimmed-by-hand-in-very-small-steps-after-a-try) | A left-alone light, a Try, a Test or a preview on it, and then dimming in steps of two points or fewer | 1 | 2 | 2 | A step within the tolerance is not told from the light's own rounding | A building reports it |
+| "Hold for a set time" has no give-up limit: something that keeps changing a light is undone each time the minutes run out, all chapter. | A chapter that holds for a set time, and something that keeps changing one of its lights | 1 | 2 | 2 | Only putting the lights back has a limit; a hold until the next chapter does not meet it | A building reports it |
+| [What a rule set stays on a day put back on the default](#what-a-rule-set-stays-on-a-day-put-back-on-the-default) | A day put back by hand whose rule had set occupancy or a note, and no rule that takes the day again | 1 | 2 | 2 | It counts as the person's; the Planner shows it, and it can be cleared there | A building reports it |
+| [A change to or from the default made while Cadence was stopped](#a-change-to-or-from-the-default-made-while-cadence-was-stopped) | Cadence stopped as the default takes over or gives way, and a light left alone before it | 1 | 2 | 2 | The chapter last found is kept in memory only; it leans to leaving a light alone | A building reports it |
+| [A lamp added to a group while a look is on](#a-lamp-added-to-a-group-while-a-look-is-on) | Set-up work: a lamp added while the default, or a look with the default's lamps beneath it, is on | 1 | 2 | 2 | A look's targets are worked out as it is applied; the next look has the lamp | A building reports it |
+| [A door light marked in a dry run, then changed in an outage](#a-door-light-marked-in-a-dry-run-then-changed-in-an-outage) | A light changed by hand in a dry run, an outage soon after going live, and another change during it | 1 | 2 | 2 | It can happen once, just after a dry run | A building reports it |
+| Pressing Resume has no limit on how late its look can arrive after an outage within one chapter (the same as a timed hold's end). | Resume pressed while Home Assistant is away, for long, within one chapter | 1 | 2 | 2 | The look is what was asked for, only late | A building reports it |
+| [A restart between a Resume and the next tick](#a-restart-between-a-resume-and-the-next-tick) | A restart within one tick (15 seconds) of the press | 1 | 2 | 2 | The wish is kept in memory only; Re-apply brings the look | A building reports it |
+| [Yesterday's chapter hold on a very first start](#yesterdays-chapter-hold-on-a-very-first-start) | A first start with no place stored, and a chapter hold of yesterday's | 1 | 2 | 2 | From the second start on the place is stored, and the clock is right | A building reports it |
+| [A door light changed by day stays left until after midnight](#a-door-light-changed-by-day-stays-left-until-after-midnight) | A left-alone light changed by day, a chapter in the morning, the default after it, and a chapter marked after midnight | 1 | 2 | 2 | The night is one stretch from the day's first chapter; it leans to leaving a light alone | A building reports it |
+| [A day with only chapters after midnight](#a-day-with-only-chapters-after-midnight) | A template that holds only such chapters, and a left-alone light changed by hand | 1 | 2 | 2 | There is no first chapter for its night to begin at | A building reports it |
+| [A light sensor's last word is believed for a while](#a-light-sensors-last-word-is-believed-for-a-while) | A start by light, and a sensor that goes quiet just after a dark report | 1 | 2 | 2 | Ruled to stand; the report is at most one smoothing time old (15 minutes unless it was changed) | A building reports it |
+| [No start by light just after a restart](#no-start-by-light-just-after-a-restart) | A restart, or Home Assistant coming back, in the hours before the sun time | 1 | 2 | 2 | One reading is not enough to start a chapter; at the latest it comes at its sun time | A building reports it |
+| When a start's sun event does not happen that day (the noon fallback), a start by light still gets a window, from the fallback time. | A place where the sun does not rise or set that day | 1 | 2 | 2 | The start is at noon then in any case | A building reports it |
+| [Looks and music go by the calendar after the day is fixed](#looks-and-music-go-by-the-calendar-after-the-day-is-fixed) | A look or a music choice with a condition that reads a calendar, and a change there after "decide by" | 1 | 2 | 2 | Only the template is fixed with the day | The calendar reads leave the tick |
+| [A switch that also brings in a late booking](#a-switch-that-also-brings-in-a-late-booking) | A switch in the app after "decide by" that changes which rule wins, and something else that changed since | 1 | 2 | 2 | The day is judged once, with everything as it is then; Activity says what it became | One function decides the day |
+| [What was begun in a dry run goes on for real](#what-was-begun-in-a-dry-run-goes-on-for-real) | A dry run switched off while music fades or waits, or a lamp fades | 1 | 2 | 2 | The site's own dry run has always done this; nothing is sent at the moment of switching | A building reports it |
+| [A change by hand in the last moments of a dry run](#a-change-by-hand-in-the-last-moments-of-a-dry-run) | A change at a wall control within a minute of switching the dry run off, or one through Home Assistant within two seconds | 1 | 2 | 2 | The change is a real one, and is treated as one from then on | A building reports it |
+| [A clock put right late after a power cut](#a-clock-put-right-late-after-a-power-cut) | A host with no clock battery whose clock is put right more than ten minutes after the start, or in steps | 1 | 2 | 2 | The next chapter puts the lights right | A building reports it |
+| A host that is frozen for an hour and goes on without losing the connection is not seen as an outage: only a start or a lost connection is judged. | A host that stands still and goes on | 1 | 2 | 2 | Nothing tells Cadence so; the next chapter puts the lights right | A building reports it |
+| After a power cut a change made by hand before Cadence has seen the light for the first time is taken for the light's own doing. | A change by hand in the first moments after a power cut | 1 | 2 | 2 | At first sight nothing tells the two apart | A building reports it |
+| [A light that comes back in two steps after a power cut](#a-light-that-comes-back-in-two-steps-after-a-power-cut) | The lights left alone set right too, a cut longer than the minutes, and a light whose first report is not its last | 1 | 2 | 2 | It cannot be told from somebody's change; once the look has gone out its check covers it | A building reports it |
+| [A second start before a light has come back](#a-second-start-before-a-light-has-come-back) | Cadence started twice around one power cut, and a left-alone light that is slow to come back | 1 | 2 | 2 | That it was awaited is not saved | A building reports it |
+| [A look that goes out before the host's clock is right](#a-look-that-goes-out-before-the-hosts-clock-is-right) | A host with no clock battery, and a look in the minutes before its clock is put right | 1 | 2 | 2 | The look that went out ends the judging; the left-alone lights wait for the night to end | A building reports it |
+| On a chapter set to carry on, a light changed by hand before an outage is taken back when the look is sent again. | A chapter that carries on, a light changed by hand, and then an outage longer than the minutes | 1 | 2 | 2 | On such a chapter whatever is sent next replaces the change | A building reports it |
+| [An outage while a template change waits](#an-outage-while-a-template-change-waits) | A change "from the next chapter", and an outage before that chapter | 1 | 2 | 2 | Nothing is to be sent until then, and that chapter puts the lights right | A building reports it |
+| [A template change cancels a look that waits after an outage](#a-template-change-cancels-a-look-that-waits-after-an-outage) | A booking read, or a template changed, on the first ticks after an outage at night | 1 | 2 | 2 | The next look puts the lights right | A building reports it |
+| [An emptied building lit after a template change at night](#an-emptied-building-lit-after-a-template-change-at-night) | Several things together, which the text names | 1 | 2 | 2 | What would tell it belongs to the mode that is to be rebuilt | "Run only when occupied" and Away are rebuilt |
+| [A fade-out that crosses midnight](#a-fade-out-that-crosses-midnight) | Two days with different defaults, and a fade-out just before midnight | 1 | 2 | 2 | The new day's default follows when the fade is over | A building reports it |
+| [A template changed in a fade-out, to the same chapter](#a-template-changed-in-a-fade-out-to-the-same-chapter) | A change "from the next chapter" in the minutes of a fade-out, to a template whose chapter has the same id and no quiet end | 1 | 2 | 2 | The chapter has no quiet end any more, so its look comes back | A building reports it |
+| [A look that comes back before its keypad light has gone out](#a-look-that-comes-back-before-its-keypad-light-has-gone-out) | Somebody seen in the first moments of a fade-out, and that look switched off by hand later on | 1 | 2 | 2 | Older than the fade-out; the next change is judged | A building reports it |
+| [A restart in a fade-out, and somebody comes back](#a-restart-in-a-fade-out-and-somebody-comes-back) | A restart in the minutes of a fade-out, and somebody seen before it is over | 1 | 2 | 2 | As for any fade after a restart: Cadence no longer knows of it | A building reports it |
+| [Occupancy settings that change over and back in one night](#occupancy-settings-that-change-over-and-back-in-one-night) | A chapter after midnight with an end, a gap before it, and two days of which one runs only when occupied | 1 | 2 | 2 | The default in the gap has no end of its own, so it goes by the new day, as in 0.29.0 | "Run only when occupied" and Away are rebuilt |
+| [An away period that ends at midnight](#an-away-period-that-ends-at-midnight) | An away period, then a day that runs only when occupied, and an evening before it with an end of its own that does not | 1 | 2 | 2 | The evening ends by itself | "Run only when occupied" and Away are rebuilt |
+| [A waiting end with no latest time, into a day with no chapters](#a-waiting-end-with-no-latest-time-into-a-day-with-no-chapters) | An end that waits for something other than quiet, with no latest time, and a next day with no chapters | 1 | 2 | 2 | Only yesterday's chapter is ever carried; a latest time avoids it | A building reports it |
+| [No template can do without the storyline's default](#no-template-can-do-without-the-storylines-default) | A default beneath every day, and a template, a day or the Away template that should have nothing beneath it | 1 | 2 | 2 | Built so. Whether Away should be an exception is an open question | "Run only when occupied" and Away are rebuilt |
+| ["Re-apply" in the seconds after an end](#re-apply-in-the-seconds-after-an-end) | A default, a left-alone lamp changed by hand that evening, and a press within one tick (15 seconds) of the end | 1 | 2 | 2 | The next look puts the lamp right | A building reports it |
+| [A press in the seconds after midnight](#a-press-in-the-seconds-after-midnight) | A day a rule is to take, and a press within one tick (15 seconds) of midnight | 1 | 2 | 2 | The tick is what has the rules decide the day, and it comes within those seconds | A building reports it |
+| [A keypad light that is lit already when its look is sent](#a-keypad-light-that-is-lit-already-when-its-look-is-sent) | A look with two keypad scenes that share lights, or one keypad scene and something else that moves its lights | 1 | 2 | 2 | Such a light going off is not told from a press | A building reports it |
+| ["For the rest of today", with an end in the small hours](#for-the-rest-of-today-with-an-end-in-the-small-hours) | A chapter with a set end after midnight, and a press before it | 1 | 2 | 2 | It is the rule, and the time is said as it is pressed | A building reports it |
+| ["For the rest of today", with nothing fixed in the morning](#for-the-rest-of-today-with-nothing-fixed-in-the-morning) | No fixed change before noon on either day, and an evening that runs past midnight | 1 | 2 | 2 | With no morning to wait for, the day's end is all that is left; the time is said | A building reports it |
+| ["For the rest of today", then another template](#for-the-rest-of-today-then-another-template) | Switched off in the morning, and then a template whose first chapter is still to come that morning | 1 | 2 | 2 | The day is taken as it now is; the page says the new time | A building reports it |
+| [Music that waited when Cadence was switched off](#music-that-waited-when-cadence-was-switched-off) | Switched off within the music's delay, and on again before the next chapter | 1 | 2 | 2 | It counts as started; starting the chapter by hand starts it | A building reports it |
+| [A volume fade that begins just after the switch](#a-volume-fade-that-begins-just-after-the-switch) | A press in the moment Home Assistant takes to answer the fade's first call | 1 | 2 | 2 | The fade is not there yet to be stopped; it ends at the volume it was to reach | A building reports it |
+| [A fade from before a restart, and the switch](#a-fade-from-before-a-restart-and-the-switch) | A restart in the middle of a fade, and Cadence switched off before it is over | 1 | 2 | 2 | Cadence no longer knows of it, as for a manual hold | A building reports it |
+| [The 0.31.0 upgrade: a storyline that was off for the day](#the-0310-upgrade-a-storyline-that-was-off-for-the-day) | An update in the small hours, with that pressed after midnight (see [Upgrades and stored documents](#upgrades-and-stored-documents)) | 1 | 2 | 2 | It is over with the morning, as every "rest of today" | No building comes from 0.30.0 or earlier any more |
+| [The 0.31.0 upgrade: no place stored](#the-0310-upgrade-no-place-stored) | A runtime record that never had a place, a storyline off for the day, and an evening west of Greenwich (see [Upgrades and stored documents](#upgrades-and-stored-documents)) | 1 | 2 | 2 | With no place there is no other clock to go by | No building comes from 0.30.0 or earlier any more |
+| [A keypad light that lights just after a start](#a-keypad-light-that-lights-just-after-a-start) | The seconds between the first tick and the first connected one, at the end of a fade that ran across the restart | 1 | 2 | 2 | Which keypad lights are expected is kept in memory only | A building reports it |
+| ["For the rest of today", before a late first chapter](#for-the-rest-of-today-before-a-late-first-chapter) | A day whose first chapter starts late in the morning, before noon, and a press before it | 1 | 2 | 2 | The same rule lets a press at 00:30 last until that same morning; the time is said as it is pressed | A building reports it |
+| [The end of a night is stated twice](#the-end-of-a-night-is-stated-twice) | A change to the rule for a night's end that visits only one of the two | 1 | 2 | 2 | The switch has to know the time ahead; the tick judges the end as it comes | The rule for a night's end is changed |
+| [What a rule sets is named in five places](#what-a-rule-sets-is-named-in-five-places) | A third such field, or a change to one of the two, made in some of the five only | 1 | 2 | 2 | The two that there are agree in all five | "Run only when occupied" and Away are rebuilt |
+| [An away period that begins while Cadence is off](#an-away-period-that-begins-while-cadence-is-off) | The first day of a period, and Cadence off on it | 1 | 2 | 2 | As it was before 0.31.0: a period is not stepped while Cadence is off | "Run only when occupied" and Away are rebuilt |
+| [A timed hold announced for longer than it lasts](#a-timed-hold-announced-for-longer-than-it-lasts) | A chapter that holds for a set time, changed by hand less than those minutes before the next chapter | 2 | 1 | 2 | The next chapter's start is not always known, and a hold must never outlast its minutes | A building reports it |
+| [A look may change just before a waiting end's latest time](#a-look-may-change-just-before-a-waiting-ends-latest-time) | A chapter that follows the light outside, and an end that waits | 2 | 1 | 2 | When it comes is not known; the look is right for the light | A building reports it |
+| [A change by hand after an end with no default](#a-change-by-hand-after-an-end-with-no-default) | A chapter that ends with nothing beneath it, and a keypad pressed after it | 2 | 1 | 2 | Nothing would be sent then in any case, and the next chapter ends the hold | A building reports it |
+| ["Outside now" on a start's panel is not live](#outside-now-on-a-starts-panel-is-not-live) | A panel left open while the light changes, or a switch turned on with no number | 2 | 1 | 2 | It is a help beside the field; opening the panel again reads it | A building reports it |
+| [The "not before" warning knows one day only](#the-not-before-warning-knows-one-day-only) | A time that leaves a stretch of light in one season and none in another | 2 | 1 | 2 | It says which day it speaks of | A building reports it |
+| After a power cut the outage can read up to a minute longer than it was: the time is written once a minute. | A power cut | 2 | 1 | 2 | A minute is near enough to judge an outage by | A building reports it |
+| [A day with no template counts as vacant](#a-day-with-no-template-counts-as-vacant) | A storyline with a default beneath every day, and days with no template | 2 | 1 | 2 | Nothing on such a day says otherwise | "Run only when occupied" and Away are rebuilt |
+| [Pages looked at in one browser only](#pages-looked-at-in-one-browser-only) | Another browser, a phone, or Home Assistant's own window. What 0.31.0 changed on the pages was looked at in headless Chrome only, too. Not settled what a look would find | 2 | 1 | 2 | No fault is known | Somebody has looked at them there |
+| [The 0.31.0 upgrade is said in Activity alone](#the-0310-upgrade-is-said-in-activity-alone) | A storyline that had hours, a switch, or a day or a rule of its own (see [Upgrades and stored documents](#upgrades-and-stored-documents)) | 2 | 1 | 2 | The changelog says it too | No building comes from 0.30.0 or earlier any more |
+| [The 0.31.0 upgrade: hours that had no effect](#the-0310-upgrade-hours-that-had-no-effect) | Whoever tried "always" and left the hours (see [Upgrades and stored documents](#upgrades-and-stored-documents)) | 2 | 1 | 2 | They are removed all the same; the words only | No building comes from 0.30.0 or earlier any more |
+| ["Off until 06:46" does not say which day](#off-until-0646-does-not-say-which-day) | "For the rest of today" pressed by day, or just after midnight | 2 | 1 | 2 | The time is right; the status has the date | A building reports it |
+| "Off until 6:46 AM" on a card does not say that it is tomorrow's. | "For the rest of today" pressed by day, and a look at a card | 2 | 1 | 2 | The time is right; `paused.until` on the status has the date | The cards are next changed |
+| Between the answer to a press on the switch and the next status, the pages show the old control for a moment. | Any press on the switch | 2 | 1 | 2 | The pages go by the status alone, and the answer is shown at once | A building reports it |
+| The wall tablet's own card has no switch: Cadence can be switched on again only from the pop-up, a phone or the app. | A tablet page with that card and no `cadence-card` tile | 2 | 1 | 2 | A `cadence-card` tile on the same page has the switch | The cards are next changed |
+| [A default that cannot be read across midnight, and comes back](#a-default-that-cannot-be-read-across-midnight-and-comes-back) | A default's chapter that stops reading before midnight and reads again after it, with the same id | 1 | 1 | 1 | The look that is on is that default's, so nothing wrong is to be seen | A building reports it |
+| [When the default took over, after a restart](#when-the-default-took-over-after-a-restart) | A default that has run across more than one midnight, and a restart | 1 | 1 | 1 | When in that day it took over is not saved; only the status shows it | A building reports it |
+| [A hold until a time already past, in an empty building](#a-hold-until-a-time-already-past-in-an-empty-building) | Run only when occupied, an end with a default after it, and a hold the tick begins on that very tick | 1 | 1 | 1 | The words only; the building is empty | "Run only when occupied" and Away are rebuilt |
+| [Cards from before chapters after midnight](#cards-from-before-chapters-after-midnight) | A card file older than `cadence-card` 1.4.0 or `station-cadence-view` 1.14.0, and a chapter marked after midnight | 1 | 1 | 1 | The later card files read `since` and `after_midnight` | No building has such a card file any more |
+| [What is beneath a gap of the night, on the status](#what-is-beneath-a-gap-of-the-night-on-the-status) | A night with a chapter after midnight, between two days with different defaults | 1 | 1 | 1 | It says what runs | A building reports it |
+| [Two readings of yesterday on a night with a chapter after midnight](#two-readings-of-yesterday-on-a-night-with-a-chapter-after-midnight) | A chapter marked after midnight, and a default that cannot be read or a day with only such chapters | 1 | 1 | 1 | A line in Activity a tick early, and one missing in the Planner; no light differs | A building reports it |
+| A day with no chapters of its own that is sent a `default_chapter` stores it and ignores it. | A day saved with a default and no chapters of its own | 1 | 1 | 1 | It does nothing | A building reports it |
+| A manual hold announced "until the chapter ends" reads "until the next chapter" after a restart (the words only: the hold ends at the same moment). | A hold on a chapter whose end waits, and a restart during it | 1 | 1 | 1 | The words only | A building reports it |
+| [A hold announced past the next chapter's hard start](#a-hold-announced-past-the-next-chapters-hard-start) | A chapter hold whose sensor stays clear, a next chapter that waits for its condition, and a change by hand | 1 | 1 | 1 | The words only; the sensor could still have kept the next chapter back | A building reports it |
+| [A key left over from an end that was removed](#a-key-left-over-from-an-end-that-was-removed) | Ends tried, and taken off again | 1 | 1 | 1 | It is harmless, and goes with the next end or waiting start | A building reports it |
+| [A chapter after midnight switched off in the gap before it](#a-chapter-after-midnight-switched-off-in-the-gap-before-it) | That change made in the gap itself, and a restart before the morning | 1 | 1 | 1 | The same default runs either way; only since when is told otherwise | A building reports it |
+| [A start that sets, at a light level of 0](#a-start-that-sets-at-a-light-level-of-0) | That number typed by somebody, or the smoothing time set to 0 | 1 | 1 | 1 | The start then comes at its sun time, as with no level | A building reports it |
+| A row of last night released after midnight by its own night's hold has no `carry_over.since` (it is set only for marked rows). Older than 0.25.0. | A chapter hold of last night's that lets go after midnight | 1 | 1 | 1 | Only what a card draws | A building reports it |
+| `light_lux` takes `true` and `"40"` by pydantic's lax numbers, as the other numbers do, and `-0.0` is stored as `-0.0`. | A template written by hand or by a script | 1 | 1 | 1 | As every other number of a template | A building reports it |
+| [A branch that no test reaches](#a-branch-that-no-test-reaches) | Nothing reaches it today | 1 | 1 | 1 | A first tick never has a steady reading | The start by light is next changed |
+| [A fixed day that read a sensor says nothing of the calendar](#a-fixed-day-that-read-a-sensor-says-nothing-of-the-calendar) | A day taken by a rule with a sensor, and a calendar that would now give another | 1 | 1 | 1 | The calendar alone cannot be held against it | One function decides the day |
+| [A storyline removed during a keypad fade](#a-storyline-removed-during-a-keypad-fade) | A removal in the minutes of such a fade | 1 | 1 | 1 | Stopping it would mean sending | A building reports it |
+| [Entities of a removed storyline stay for a while](#entities-of-a-removed-storyline-stay-for-a-while) | A removal while Home Assistant cannot be reached, or of a storyline that had no engine | 1 | 1 | 1 | Home Assistant drops them when it restarts | A building reports it |
+| [A host suspended just after the start](#a-host-suspended-just-after-the-start) | A suspension within ten minutes of the start | 1 | 1 | 1 | It is right: Cadence was stopped | A building reports it |
+| [Lines about lights left alone that are never said](#lines-about-lights-left-alone-that-are-never-said) | A stop while they are kept back, and a next start that sets nothing right | 1 | 1 | 1 | The words only | A building reports it |
+| The site's name saved through `PUT /api/settings` by hand could give two storylines one name: the app never sends one there. | A request made by hand | 1 | 1 | 1 | The app never sends one | A building reports it |
+| [A hold begun as a fading chapter's end is taken off](#a-hold-begun-as-a-fading-chapters-end-is-taken-off) | An edit of the template and a hold on the same tick of a fade-out | 1 | 1 | 1 | The words only | A building reports it |
+| [A quiet end among a day's added chapters](#a-quiet-end-among-a-days-added-chapters) | A day written by hand: no page makes `extra_chapters` any more | 1 | 1 | 1 | An empty building is sent nothing all the same | "Run only when occupied" and Away are rebuilt |
+| [A default taken away in a gap of the night](#a-default-taken-away-in-a-gap-of-the-night) | A default removed and another that cannot be read, both in a gap of one night | 1 | 1 | 1 | The status only | A building reports it |
+| A sky entity that fails to build on every tick writes a traceback in the add-on's log on every tick, as a status entity that does always has. | A fault in Cadence's own code | 1 | 1 | 1 | The log only, and it is loud | A building reports it |
+| [Settings saved while a tick waits](#settings-saved-while-a-tick-waits) | A save within the moment a tick waits | 1 | 1 | 1 | The next tick has them | The calendar reads leave the tick |
+| [The Away template chosen while a tick waits](#the-away-template-chosen-while-a-tick-waits) | A save of the Away template within the moment a tick on the away lights waits | 1 | 1 | 1 | The next tick has both | The calendar reads leave the tick |
+| [A change of dark or light while Home Assistant is away](#a-change-of-dark-or-light-while-home-assistant-is-away) | The light changing during an outage or a restart, and an automation that reads since when | 1 | 1 | 1 | The moment itself was not seen | A building reports it |
+| ["Last ran" for a template that never took over](#last-ran-for-a-template-that-never-took-over) | A template change "from the next chapter" taken back the same day, under a default both templates share | 1 | 1 | 1 | Only that column shows it | A building reports it |
+| ["For the rest of today", with an evening that ends at 09:00](#for-the-rest-of-today-with-an-evening-that-ends-at-0900) | A first chapter that waits for a sensor, and an evening before it with a set end in the morning | 1 | 1 | 1 | Cadence is back when it said it would be | A building reports it |
+| ["For the rest of today" on a very first start](#for-the-rest-of-today-on-a-very-first-start) | The first seconds of a new install | 1 | 1 | 1 | From the first connection on the clock is right | A building reports it |
+| [Away lights asked for while Cadence is off](#away-lights-asked-for-while-cadence-is-off) | An away period with somebody there, Cadence off, and that button | 1 | 1 | 1 | As before 0.31.0; nothing is sent while Cadence is off | "Run only when occupied" and Away are rebuilt |
+| [The 0.31.0 upgrade: a storyline that was not used](#the-0310-upgrade-a-storyline-that-was-not-used) | A storyline document with a mistake of its own at the first start (see [Upgrades and stored documents](#upgrades-and-stored-documents)) | 1 | 1 | 1 | That it is not used is said at every start | No building comes from 0.30.0 or earlier any more |
+| [The 0.31.0 upgrade: back to 0.30.0 and forward again](#the-0310-upgrade-back-to-0300-and-forward-again) | Going back, a choice made there, and no save of the settings (see [Upgrades and stored documents](#upgrades-and-stored-documents)) | 1 | 1 | 1 | What is ignored is gone in 0.31.0 in any case | No building comes from 0.30.0 or earlier any more |
+| [The 0.31.0 upgrade: an old settings document put back](#the-0310-upgrade-an-old-settings-document-put-back) | A document put back by hand, and a second storyline (see [Upgrades and stored documents](#upgrades-and-stored-documents)) | 1 | 1 | 1 | The line only | No building comes from 0.30.0 or earlier any more |
+| A card takes the answer to the same command word, sent from another screen within six seconds, for its own: the answer carries no request number. | Two screens that send the same command within six seconds | 1 | 1 | 1 | The switch checks the state as well, so it does not show what is not so | A request number is added to the answer |
+| On a site with more than one storyline whose first still has the name it came with, that one's switch and card say "Cadence", as if they were the whole site's. | A second storyline, and a first one that nobody named | 1 | 1 | 1 | Giving the site its name cures it | A building reports it |
+
+The cases in full, in the order they were found:
+
+### A call nobody signed, on a light that is fading
+A parentless, userless call on a light Cadence is fading, from something that is neither an automation nor a script, cannot
+be told from a fade step. It ends in a hold, never a restore.
+
+### Dimmed by hand in very small steps after a Try
+A door light dimmed by hand after a Try, a Test or a preview, in steps of two points or fewer per report, is not heard as a
+change: each report is compared with the one before it, within the brightness tolerance.
+
+### A timed hold announced for longer than it lasts
+A "Hold for a set time" hold can announce an end time later than the next chapter, which ends it first. The announced time is
+not shortened, because the next chapter's start is not always known (a chapter that starts on a condition, such as bedtime, a
+sensor or the sun, may start later than its earliest time), and a hold must never outlast its minutes.
+
+### A default that cannot be read across midnight, and comes back
+A default that cannot be read across a midnight and then comes back with the same chapter id is kept as one run with the run
+before it: nothing is sent again, a hold begun meanwhile stays on, and the status's start is still the old one. The look that
+is on is that same default's.
+
+### What a rule set stays on a day put back on the default
+Putting a day back on the default (`reset_day`) drops its decision but keeps what that decision's rule set beside the
+template (occupancy, its note): they stay on the day as the person's.
+
+### A change to or from the default made while Cadence was stopped
+The first tick after a start ends no lamp night: a change to or from the default made while Cadence was stopped leaves the
+lamps left alone as they are, until the next change to or from the default, or a chapter of a later night. On a day whose
+template marks a chapter after midnight, once the day's night has begun (its first chapter has started) and while a chapter
+marked so is still to come, the next change to or from the default does not end it either: the lamps stay left until the
+night's last chapter marked after midnight has ended.
+
+### A lamp added to a group while a look is on
+A lamp added to a lamp group while a look is on, the default's among them, is sent nothing until the next look is applied:
+the look's targets, the default's "every other lamp off" included, are worked out when the look is applied.
+
+### When the default took over, after a restart
+After a restart, a default that has run across more than one midnight reads as started at 00:00 of the day it took over on:
+when in that day it took over is not saved.
+
+### A door light marked in a dry run, then changed in an outage
+A door light marked by hand in a dry run has no press noted: if it is then changed during an outage after the run goes live
+and before the next look, that change is not found, and the light can be switched back on once.
+
+### A hold until a time already past, in an empty building
+A hold the tick itself begins on the tick the default takes over, in an empty building that runs only when occupied, keeps a
+time already past ("until 12:00") until the next chapter, as a hold begun on any chapter's start does. A hold begun between
+two ticks is released by the takeover on the next tick.
+
+### The Now page draws a waiting end up to its latest
+The Now page's track works out for itself that a waiting end's `earliest` at or before the chapter's start is the next
+morning, and draws a waiting end up to its latest with a mark, not a tail: it passes no earliest. (The template's slate and
+the Planner no longer do: since 0.24.0 they read the row's `end_earliest`, which the app computes; only the Ends help line in
+the editor still says "the next morning" of a draft time, which is help, not drawing.) A row whose end waits but has no hard
+latest carries no `end_earliest`, and the pages fall back to the chapter's own earliest on its own date.
+
+### Cards from before chapters after midnight
+The dashboard cards installed today draw `carry_over` as one column from 00:00 to today's first chapter named for the running
+row. On a night with a chapter marked after midnight, from the moment that chapter starts the column is under its name from
+00:00, so the first hour after midnight reads as that chapter though the default (or the evening's last chapter) ran then;
+the "runs until" line is true. `since` and `after_midnight` are for the card release.
+
+### What is beneath a gap of the night, on the status
+On the status, `beneath` in a gap of a night says what is running: the night's own day's default, or none when that day picks
+none, though the new date picks one (nothing is beneath that night).
+
+### A restart between a Resume and the next tick
+A restart between a Resume and the next tick loses the look: the release is saved, the lights stay as they are until the next
+look (see "A restart between Resume and the tick" under Holds).
+
+### Two readings of yesterday on a night with a chapter after midnight
+Reading yesterday's default for a marked row (`Today.ydflt`) can journal "default cannot be read" a tick earlier on a marked
+night; and after a day with only marked rows the Planner's carry-over for the next day is None while the live tick says the
+row runs from 01:00 (it is listed on its own day).
+
+### A hold announced past the next chapter's hard start
+A hold begun while the running chapter has a chapter hold of its own, with the next chapter armed and waiting for its
+condition, is announced until the chapter's end even when that hold's sensor stays clear: the next chapter then starts by its
+hard start, which ends the hold earlier than announced (the words only; nothing more is sent).
+
+### A look may change just before a waiting end's latest time
+A waiting end with a hard latest does not quiet the sky, as a fixed end or a next chapter armed with a hard start does: its
+time is not known until it comes, so a look may change in the minutes before it.
+
+### A change by hand after an end with no default
+After an end with no default, a keypad change still begins a hold until the next chapter, as before a day's first chapter.
+With the default after it, the default's own choice for a change by hand applies.
+
+### A key left over from an end that was removed
+`ended` keys of days older than yesterday are pruned only when an end or a waiting start fires (as `triggered`): a building
+that tried ends and removed them keeps a harmless key in its saved record.
+
+### Yesterday's chapter hold on a very first start
+On a first tick before Home Assistant has said where the building is (the clock reads UTC), a chapter hold of yesterday's own
+chapters is judged by that clock, and a release is remembered and saved, as it was before chapters could be marked after
+midnight (see "The clock before Home Assistant has said where the building is"). Only chapters marked after midnight are kept
+out of it.
+
+### A door light changed by day stays left until after midnight
+On a day whose template marks a chapter after midnight, the day's night begins at its first own chapter. When that chapter is
+in the morning (Morning 06:00 to 09:00, Dusk 17:00, Late marked 01:00), a door light changed by hand at 10:00, under the
+default after Morning, is left until the night's last chapter marked after midnight has ended (or a chapter of the next day
+starts): neither the default at 09:00 nor Dusk at 17:00 takes it back, as each would with nothing marked. Guarded by
+`tests/test_lamps_left.py::test_a_lamp_changed_by_day_after_the_first_chapter_stays_left_until_the_night_ends`.
+
+### A day with only chapters after midnight
+A day whose template holds only chapters marked after midnight has no first chapter for its night to begin at, and a chapter
+marked so never ends a night by starting: from the end of the night before (or 00:00) nothing ends the day's night until the
+default after its last such chapter. A door light changed at 10:00 or at 20:30 is left through the day and through Late,
+until the default after sunrise. Guarded by
+`tests/test_lamps_left.py::test_a_day_with_only_a_chapter_after_midnight_ends_its_night_only_after_it`.
+
+### A chapter after midnight switched off in the gap before it
+When a chapter marked after midnight that was still to come is switched off (or its template changed) while the night's own
+default fills the gap, the new date's default takes over from the tick that finds it so, not from the moment of the change,
+and that is kept in memory only: after a restart in that gap the default beneath is as for a night with nothing marked (the
+same default runs on as one run, or the new date's from 00:00). Guarded by
+`tests/test_lamps_left.py::test_a_tail_switched_off_in_the_gap_ends_the_night_then`.
+
+### A light sensor's last word is believed for a while
+A sensor's last word is believed for one smoothing time (`fresh` is a report within the smoothing time), before the window of
+a start by light and inside it: having last said it was dark and then gone quiet, it can start the chapter when the window
+opens, at the "not before" time, or about half a smoothing time after the report, on a report up to that old. A sensor that
+repeats the same value is quiet to Cadence (Home Assistant moves `last_updated` only on a change). Pinned by
+`tests/test_start_by_light.py::test_a_sensor_silent_for_less_than_the_smoothing_time_can_still_start_it` and
+`::test_a_sensor_that_goes_quiet_in_the_stretch_is_believed_for_a_judging_time`.
+
+### A light sensor that reports seldom
+A sensor that reports less often than the smoothing time (only on a change, or every 20 minutes) is believed only within the
+smoothing time after each report, so it can start a chapter by light only then; a sensor that says nothing in steady light is
+not believed in between. Guarded by
+`tests/test_start_by_light.py::test_a_slow_sensor_starts_it_only_within_the_smoothing_time_after_a_report`.
+
+### A start that sets, at a light level of 0
+A start that sets, with a light level of 0, can never start by light: the smoothed light is never below 0. (A rising start
+with 0 starts on any light above 0.) With the smoothing time set to 0, one reading is enough: `steady` is true on the first
+live reading. Guarded by `tests/test_sky.py::test_steady_with_no_smoothing_is_true_on_the_first_live_reading` and
+`tests/test_start_by_light.py::test_with_smoothing_off_the_stale_time_is_the_limit`.
+
+### A start by light is not announced
+A start by light is unannounced: until it fires the row is a plain sun start, so the status's next chapter, a manual hold's
+announced end and the sky's quiet time before a chapter all count from the sun time. A hold begun in the window is announced
+"until" the sun time and released by the start by light when it comes. Guarded by
+`tests/test_start_by_light.py::test_a_chapter_started_by_light_can_be_held_and_ended_by_a_waiting_end_with_no_earliest`.
+
+### No start by light just after a restart
+After a restart (or Home Assistant coming back) nothing starts by light for a whole smoothing time; a chapter already started
+by light stays started. Guarded by `tests/test_start_by_light.py::test_a_restart_before_it_fired_waits_for_a_steady_reading`
+and `::test_a_restart_after_it_fired_keeps_it_started`.
+
+### "Outside now" on a start's panel is not live
+The start editor's "Outside now" is the smoothed light read when the panel opens or the switch is turned on, not live, and it
+does not say whether Cadence would believe the reading at that moment. Saving with the switch on and the number empty stores
+the start with no level, as the panel says ("Give a light level. Without one this is saved as off.").
+
+### The "not before" warning knows one day only
+The "not before" warning on the start's panel is judged on the one day drawn (today in a template, the day in the Planner),
+and says so with that day's sun time: a time that closes the stretch in winter may leave one in summer.
+
+### A branch that no test reaches
+The first-tick branch of "the chapter running started on this tick" in `_arm_light` (no previous tick) is covered by no test:
+a first tick never has a steady reading, so it never decides anything.
+
+### A booking added just before "decide by"
+A booking added to today's calendar within the last 15 minutes before "decide by" can be read only after it, and then changes
+nothing: the calendars are read every 15 minutes (a read at exactly the "decide by" time is already past it). Found by the
+0.26.0 simulation; the 15-minute read is as before.
+
+### Looks and music go by the calendar after the day is fixed
+A look or a music choice by a condition reads the calendar and the calendar picks as they are when it is judged, also after
+today's template is fixed: `Cadence: Occupied` read at 14:00 changes the look of a chapter that changes look while it runs,
+though the day stays as decided. As in 0.28.0.
+
+### A switch that also brings in a late booking
+A switch in the app after "decide by" that changes which rule wins brings the day up to date with everything as it is then, a
+late booking or calendar pick included. As in 0.28.0 (see "A switch that changes the winner, after something else changed").
+
+### A switch that says what the calendar already says
+After "decide by", switching a condition in the app to what the calendar already says changes nothing: a booking cancelled at
+13:00, then "Group in" switched off. The switch has no effect of its own (`_judge_switch`). As in 0.28.0; choosing the
+template does it, and the page says so. Guarded, for a late pick, by
+`tests/test_calendar_picks.py::test_an_app_switch_to_what_a_late_pick_already_says_changes_nothing`.
+
+### A fixed day that read a sensor says nothing of the calendar
+A fixed day whose decision read a sensor says nothing of the calendar: the calendar alone cannot be held against it. Guarded
+by `tests/test_day_is_fixed.py::test_nothing_is_said_of_a_decision_that_read_a_sensor`.
+
+### A default's look by a calendar, on the third day
+A template's default that runs for days with no chapter above it is dated by the day it began on. That day is no longer read
+once it is before yesterday, so its look by a calendar event or a calendar pick is lost on the third day, with every calendar
+answering (tried by hand). An event's was lost so in 0.28.0. As it was in 0.30.0 too.
+
+### "Decide by" at 00:00
+With "decide by" at 00:00 no rule takes a day by itself, by a calendar, a date or a sensor. A switch in the app still does
+what it does after any "decide by" (`_judge_switch`), made for today or days ahead: when it changes which rule wins, the day
+goes to the rule that then wins, as the day begins or on the next tick. "Group in" switched on with nothing booked gives the
+day to "Group"; with a group booked already it changes no winner, and the day stays on the default. As in 0.28.0 (tried by
+hand on both). The coming days still show what the rules would give; and with a rule that reads a calendar, today says on
+every such day that the calendar and the rules would give something else.
+
+### A replaced decision's looks wait for the next chapter
+A replaced decision's looks wait for the new template's next chapter, while the rest of the day changes at once: the new
+template's "run only when occupied" is taken on that tick, as for a template changed by hand "from the next chapter", and
+what the new rule sets beside the template (occupancy, its note) is written to the day when the decision is replaced and
+counts at once. Found by the 0.26.0 simulation, where no rule set anything and what changed at once was the new template's
+"run only when occupied"; as ruled. Tried for its score: the old template runs only when occupied and the building is empty
+and dark at 08:15, when a booking replaces the day's decision with a template that is lit whoever is there. That mode is over
+at once, and no look goes out before the new template's next chapter, so whoever walks in at 08:20 has no light until then
+(18:00 there). A first decision does not do this: it comes in at once ("A first decision part-way through a chapter, with the
+same chapter ids").
+
+### What was begun in a dry run goes on for real
+What a storyline began in dry run and has not finished goes on for real when the dry run goes off: a music volume fade still
+under way, music that waits for its delay. A lamp fade begun before the dry run was switched on goes on too, if it has not
+ended. The site's own switch has always done this. Nothing is sent at the moment of switching.
+
+### A change by hand in the last moments of a dry run
+On a chapter that puts its lights back, a change at a wall control that is still being judged, or still waits to be put back
+(a minute at most), when a storyline's dry run goes off is put back for real. A change made through Home Assistant that is
+still being judged then (two seconds) begins its hold just after the dry run has ended, so that hold is a real one, until the
+next chapter. No test guards either.
+
+### A storyline removed during a keypad fade
+A Lutron fade already handed to Home Assistant runs to its end when its storyline is removed, and the keypad button may not
+light: stopping it would mean sending.
+
+### Entities of a removed storyline stay for a while
+The entities of a removed storyline stay in Home Assistant until it restarts when Home Assistant cannot be reached at the
+removal, and when the storyline had no engine (one that could not be started).
+
+### A clock put right late after a power cut
+A host with no clock battery whose clock is put right more than ten minutes after Cadence started, or in more than one step,
+may miss the outage or name it too short. The next chapter puts the lights right.
+
+### A host suspended just after the start
+A host suspended (a virtual machine, say) within ten minutes of Cadence's start reads as a clock put forward: the clock that
+nothing puts forward stands still meanwhile. The outage is judged once more, with that time in it. That is right: Cadence was
+stopped.
+
+### A power cut of the lights alone, or a short one
+A power cut of the lights alone, or one shorter than the minutes, is not recognised: door lights that come back changed are
+taken for somebody's, as before 0.28.0. The minutes are those of the cut, not of the outage: nine minutes without power on a
+machine where Home Assistant answers six minutes after Cadence are nine.
+
+### Lines about lights left alone that are never said
+When Cadence is stopped while it keeps back that door lights are left alone, and the next start finds that nothing sets them
+right, those lines are never said; the lights are left alone all the same.
+
+### A light that comes back in two steps after a power cut
+After a power cut a door light that is first seen at one level and reports another a moment later, before the look has gone
+out (hardware that comes up in steps, an integration that shows an old state first), is taken for changed by somebody, and
+left alone. Once the look has gone out its check covers that.
+
+### A second start before a light has come back
+When Cadence is started again before a door light has come back after a power cut (and after the look went out), the light is
+taken as found changed: that it was awaited is not saved.
+
+### A look that goes out before the host's clock is right
+When a look goes out in the minutes before a host's clock is right (a chapter that starts, or one applied by hand), the
+outage is not judged again, and the door lights stay as the power cut left them, until the night ends.
+
+### An outage while a template change waits
+While a template change waits for the next chapter, nothing is sent after an outage. (One made while a chapter of yesterday's
+is on, or a default that stays the day's default, leaves it as it was: its look is sent again.)
+
+### A template change cancels a look that waits after an outage
+A template change cancels a look that waits to be sent again after an outage, also for a chapter of yesterday's or a default,
+which the change is not about: a booking read on the first tick after a power cut at night does it. The look that is on is
+then not sent again; the next one puts the lights right. No test.
+
+### An emptied building lit after a template change at night
+After a template change at night a building that "run only when occupied" had emptied can be lit before today's first
+chapter, where 0.29.0 kept it dark. It needs all of this: yesterday runs only when occupied and today does not; yesterday's
+last chapter has no end and is still the one running; its look was sent, and the building emptied, before the mode ended at
+00:00; and today's template is changed before its first chapter. The mode's state is gone by then, so the look counts as on.
+The next change of light then sends that chapter's look for it into the dark building (only a chapter that changes look while
+it runs and has another look for the new level), and so does an outage, on a storyline that sends the look again after one.
+With no template change both are as in 0.29.0, which lit the building too. To be settled where "run only when occupied" is
+rebuilt: a mark on the record for a look that was sent and then taken off by the mode, written as the mode ends and read by
+`_look_is_on`. Not `noted`, a look never sent: a Resume would then bring nothing back. No test.
+
+### The older end, "when motion is quiet"
+The older end "when motion is quiet" stays beside the end when the building is quiet, and the two overlap. It ends the
+chapter at once, on the chapter's own motion sensor and its minutes, with nothing for somebody seen to bring back. A
+candidate for a later release to remove.
+
+### A look applied by hand in a quiet building
+In a building that is still quiet a look applied by hand is faded out again from the next tick. Guarded by
+`tests/test_quiet_end.py::test_a_look_applied_by_hand_ends_the_fade_out`.
+
+### A fade-out that crosses midnight
+A fade-out that begins before midnight goes to the old day's default, though it ends after it: the new day's then comes in at
+the end, over its own fade.
+
+### Words during a fade-out
+While a chapter fades out the status goes on naming the default as next, waiting, and a carry-over whose latest time passes
+during the fade says an "until" that is already past for the minutes the fade has left (`closing` has the right time).
+
+### A template changed in a fade-out, to the same chapter
+A template changed "from the next chapter" in the middle of a fade-out, to one whose chapter has the same id and no quiet
+end: that chapter's look comes up on the next tick, not at the next chapter, as when an end is taken off. Guarded by
+`tests/test_quiet_end.py::test_a_template_change_in_mid_fade_to_the_same_chapter_with_no_quiet_end_comes_up_at_once`.
+
+### A template changed in a fade-out, to another chapter
+A template changed "from the next chapter" in the middle of a fade-out, to one whose chapter at that hour has another id: the
+lights go on to the default's look and stay there until the next chapter, also when somebody is seen. Guarded by
+`tests/test_quiet_end.py::test_a_template_change_in_mid_fade_to_another_chapter_leaves_the_lights_at_the_defaults_look`.
+
+### A look that comes back before its keypad light has gone out
+A look that comes back before the keypad light of its scene has gone out goes on expecting that light to go out, until it
+next does, however much later. So the first time somebody switches such a look off is taken for that and not judged, and so
+is the default's keypad light coming on; the next change is judged. Older than the fade-out: any look that leaves and comes
+back so quickly. Guarded by `tests/test_quiet_end.py::test_a_look_that_comes_back_within_its_grace_time`, and
+`::test_a_look_whose_keypad_light_went_out_before_it_comes_back_is_judged_as_ever` for the rest.
+
+### A restart in a fade-out, and somebody comes back
+After a restart of Cadence in the middle of a fade-out, a look that comes back does not stop the fade that still runs in Home
+Assistant, since Cadence no longer knows of it. As for any look after a restart; that fade lets go of each light the keypad
+scene moves. Read, not tried.
+
+### A hold begun as a fading chapter's end is taken off
+A manual hold that begins on the very tick on which the end of a chapter that is fading out is found gone can be announced
+until a time already past. The words only. No test.
+
+### A quiet end among a day's added chapters
+An end when the building is quiet among the chapters a day adds to its template (`extra_chapters`, which no page makes any
+more) is not checked against that template's "run only when occupied". An empty building is sent nothing all the same.
+
+### Occupancy settings that change over and back in one night
+On a night with a chapter after midnight, between two days with different occupancy settings, those settings change over and
+back: the default in the gap has no end, so it takes the new day's at 00:00, as in 0.29.0, and the chapter after midnight,
+when it has an end, its own day's again. So with nobody there the gap of an occupied night fades off a quarter of an hour
+into a vacant day, and the chapter after midnight still comes on. The reason beside "occupied" on the status changes in the
+same way. Guarded by
+`tests/test_carried_day.py::test_the_gap_before_a_chapter_after_midnight_goes_by_the_new_days_occupancy_settings` and
+`::test_the_occupied_reason_is_the_nights_own_while_its_chapter_after_midnight_runs`.
+
+### An away period that ends at midnight
+An away period that ends at midnight asks only whether today runs only when occupied, and leaves an empty building to that
+mode when it does. When an evening of yesterday's that has an end of its own, and whose day does not run only when occupied,
+is then carried on, that mode is not in force yet: the evening's look comes up over its own fade and stays until it ends.
+Read, not tried.
+
+### A sensor that keeps dropping out
+One sensor of a group that drops out and comes back every few minutes keeps the building from counting as quiet, since each
+drop-out and each return is a change: when they come closer together than the quiet minutes no fade-out begins, and the
+chapter ends at its end's latest time, which a save requires (Activity: "'Evening' ended at its latest time"). It errs
+towards light. Tried by hand; no test.
+
+### A waiting end with no latest time, into a day with no chapters
+An end that waits and has no latest time, carried into a day with no chapters, stops at the next midnight all the same: only
+yesterday's chapter is ever carried. Read, not tried.
+
+### No template can do without the storyline's default
+While the storyline has a default beneath every day, no template can choose to have none, nor can a day, nor the Away
+template: its gaps, the time before its first chapter included, run that default. And whatever a chapter brings with it holds
+then, where nothing was current before: its choice for a change by hand, a manual hold, the look sent again after an outage.
+
+### A day with no template counts as vacant
+A day with no template counts as vacant while the storyline's default runs, which that default's looks can read, and
+`tomorrow` on the status stays null for such a day: the cards read null as "no template". Guarded by
+`tests/test_storyline_default.py::test_a_day_with_no_template_runs_the_storylines_default_all_day` for the default.
+
+### Somebody comes while no look can be sent
+Somebody who comes on a tick that can send no look (a manual hold, Cadence switched off, a change to put back being judged, a
+look waiting to be sent after an outage, a fade-out past its latest time, Home Assistant away) has not just come on the next
+one: the look by motion then takes the chapter's fade. The first look after a start, a lost connection or a sensor that was
+unavailable fades too, when somebody is there already. (Not when Cadence is switched on by hand: that brings the look at
+once, whoever is there.) Guarded, for a manual hold, by
+`tests/test_motion_look.py::test_whoever_comes_while_nothing_can_be_sent_gets_the_look_at_the_chapters_pace_when_it_can`.
+
+### A default taken away in a gap of the night
+While the night's own default fills a gap, that default is taken away and today's cannot be read: nothing is current. When
+today's can be read again it takes over with a start of 00:00 on the status, not of the moment the night was found over; or,
+where the night had been found over once before, of that earlier moment (`_night_went` is let go of only where the ends step
+runs). The status only. Found by reading; no test.
+
+### "Re-apply" in the seconds after an end
+"Re-apply current chapter" pressed in the few seconds between an end and the tick that finds it applies the default that
+follows. A lamp left alone for the night then stays as it was until the next look: a look applied by hand never takes such a
+lamp, and the tick, which ends the night, finds the default's look on and sends nothing. It needs a default, a lamp of a
+left-alone group changed by hand that evening, and the press within `tick_seconds` (15) of the end. Tried by hand; no test.
+
+### A press in the seconds after midnight
+A press between midnight and the first tick after it goes by the new day's template as it stands: the tick is what has the
+rules decide the day. It needs a day a rule is to take, and the press within `tick_seconds` (15) of midnight. Read, not
+tried.
+
+### Settings saved while a tick waits
+Settings saved while a tick waits (for the calendars before it settles what runs, for Home Assistant while it sends) count
+from the next tick: another default template, another default beneath every day, the slow fades switched off. A tick goes by
+the settings it began with; before 0.31.0 some of its steps read them again, and it could be half the one and half the other.
+What picks the default, read when the tick settled what runs, stands for its looks too: another choice for the lamps a look
+does not name counts from the next look sent, as after any save while a look is on. What is read as it is used counts at
+once, in the middle of an apply too: a single option, the dry run first of all; and whether the lights left alone are set
+right too after a power cut, which the lamp runner asks as it saves and says what it marks (`keeps_whose`,
+`_may_be_set_right`, which read the minutes of **Send the look again after an outage** and the switch below them), while the
+look under way goes by the answer the tick began with. It needs a save within the moment a tick waits. Guarded, for the
+default template, by `tests/test_engine.py::test_settings_saved_while_a_tick_waits_count_from_the_next_tick`; the lamp
+runner's question was read, not tried.
+
+### The Away template chosen while a tick waits
+The Away template is the exception to "Settings saved while a tick waits": it is read from the settings wherever it is asked
+for (`_away_look`). One chosen or cleared while a tick on the away lights waits for the calendars counts on that tick for
+what the building runs, while Away's own step went by the settings before it. The next tick has both. Read, not tried.
+
+### The look the lights fade out to goes by the evening's sensor
+The look the lights fade out to when the building is quiet is chosen with the ending chapter's motion answer; the default's
+own motion sensor counts from when the default takes over. It needs a default with a look for motion and a sensor of its own,
+on which somebody is seen (in the yard, say) while the end's sensor is quiet: the lights fade to the look for nobody and,
+when the chapter has ended, over the default's fade to the one for motion.
+
+### The default's look is sent twice
+When the fade-out is over the default's look is sent once more, over its whole fade, and its keypad light comes on only then.
+It needs no more than an end when the building is quiet, with a default beneath it that has a fade.
+
+### Music plays on after the evening has ended
+The default beneath never touches music, so an evening's music plays on after the evening has ended by quiet. It needs a
+chapter that starts music, and nothing else that stops it. Tried by hand: nothing is sent to the player after the end. A
+pause among the extra actions of the default's scene stops it as the fade-out begins, and is sent once more when that is
+over; somebody who brings the evening back in between does not bring the music back.
+
+### A change of dark or light while Home Assistant is away
+A change of dark or light while Home Assistant is away is found by the first tick after it is back: the sky entity's `since`,
+light and sun are then that tick's, not those of the moment it changed. After a restart of Cadence they are the first tick's
+in any case.
+
+### Pages looked at in one browser only
+The pages of 0.30.0 were looked at in headless Chrome only. Nobody has looked at them through Home Assistant's own window, on
+a phone, in Safari, or on a second storyline.
+
+### The keypad light of a look that a fade-off takes down
+The fade-off of "run only when occupied" expects its keypad lights only once its fade has been asked for: the look's own
+light going off before that begins a manual hold in the building that is emptying, as any look could until 0.30.0 (see "The
+keypad lights move while a look is still being sent"). It needs that report to come before Home Assistant has answered. Older
+than this release, and left to where that mode is rebuilt. Tried by hand; no test.
+
+### A keypad light that is lit already when its look is sent
+A keypad light of the coming look that is already lit when the look is sent counts as the look's own from before the first
+call (`_expect_leds`), so its going off during the sends is judged as a change by hand and can begin a manual hold. In the
+sends of a fade-out that hold stops the fades just begun. With two keypad scenes that share lights, the first scene's call
+puts out the second scene's light, or the second's call the one the first has just lit. So it was in 0.29.0. With one keypad
+scene it needs something else in the look that moves that scene's lights: an extra call, or an ordinary scene. That is new in
+0.30.0 where the scene's light is already lit and the look replaces another: 0.29.0 began no hold there. Where the look's
+first call lit it, or the look that is on is sent again, 0.29.0 began one too. A look with one keypad scene and nothing else
+that moves its lights cannot meet it. All tried by hand; no test.
+
+### "Last ran" for a template that never took over
+A template change "from the next chapter" that is taken back before the new template's first chapter starts (a condition
+switched on and off again the same afternoon, say) can leave that template recorded as having run that day, though none of
+its own chapters came on. It needs a default beneath that is running with its look on, or since an earlier day, and is the
+default of both templates, and a tick between the two changes: a default that is on counts as its template running, so
+`_note_run` notes the new template on the tick after the change. With a default that took over that same day 0.29.0 recorded
+nothing; with one from an earlier day it did the same. A person who takes the change back by choosing the old template for
+the day has that one recorded once more, at that time. Only the stored runs and "Last ran" on the Templates page show it: no
+light, no line in Activity and nothing posted differs. Tried by hand on both versions; no test.
+
+### "For the rest of today", with an end in the small hours
+"Off for the rest of today" where a chapter of the night has a set end in the small hours, 01:00 say, switched off before it:
+Cadence is back at 01:00, not in the morning. Nothing of the night is left to send then but what is beneath. The time is
+said. Pinned by `tests/test_off_today.py::test_when_a_pause_ends`.
+
+### "For the rest of today", with a chapter at 00:00
+On a template with a chapter at 00:00, as the starter's, "for the rest of today" pressed by day ends at midnight, when that
+chapter starts. This is the rule and not a fault: that start is the next morning's first fixed change. The page shows "off
+until 00:00", and switching Cadence off for the day did the same until 0.30.0. Pinned by
+`tests/test_off_today.py::test_when_a_pause_ends`.
+
+### "For the rest of today", with an evening that ends at 09:00
+A morning whose first chapter waits for a sensor, after an evening with a set end at 09:00: switched off in the night,
+Cadence is back at 09:00, as it said, though the sensor has brought that chapter earlier and the evening's end no longer
+comes. Pinned by `tests/test_off_today.py::test_when_a_pause_ends`.
+
+### "For the rest of today" on a very first start
+"For the rest of today" pressed on a first start, before Home Assistant has ever said where the building is: `_judge_paused`
+reads the clock in UTC until then, and can end it early or name another time. Read, not tried.
+
+### "For the rest of today", with nothing fixed in the morning
+Where nothing is fixed before noon on either day, "the rest of today" is over at midnight, and an evening that is still on
+then comes up at once, in the middle of the night. Read, not tried.
+
+### "For the rest of today", then another template
+Whether this day's morning has begun is asked of the day as it now is. When today's template is changed after the press to
+one whose first chapter of the morning is still to come, that one ends "the rest of today", the same day. Read, not tried.
+
+### Cadence switched on with lights on and nobody seen
+Cadence on again on a day that runs only when occupied, with lights on and nobody on the sensors, sends nothing: that mode
+starts afresh and holds the lights it finds on, as whenever it starts, until they fade off after the quiet time. With
+somebody on the sensors the look goes out at once. What to do about it: "Re-apply current chapter" brings the look at once;
+Resume does too while the chapter is the one that was on when Cadence was switched off. Walking in does not, for the hold
+stays; once the lights have faded off, whoever walks in gets the look. When Cadence comes back by itself, that meets the
+morning's first chapter: it is only noted, the lights of the evening before stay on, and whoever walks in before they have
+faded off has them until the next chapter. The hold then names the start of the chapter that has just begun as its end
+("holding until 06:46", at 06:46), though it lasts until the next one: `_begin_hold` reads the next chapter of the tick
+before. (0.30.0 was on again at midnight, so by the morning those lights had faded off.) Left to where that mode is rebuilt.
+Tried by hand, and seen in the simulation of 0.31.0; no test.
+
+### Music that waited when Cadence was switched off
+Music that waited for its delay when Cadence was switched off counts as started: switched on again in the same chapter, it
+does not start. Read, not tried.
+
+### A volume fade that begins just after the switch
+A volume fade whose first call Home Assistant has not answered yet when Cadence is switched off, or a manual hold begins,
+starts after it. Read, not tried.
+
+### A fade from before a restart, and the switch
+After a restart of Cadence in the middle of a fade, switching it off does not stop that fade, which Home Assistant still
+runs: Cadence no longer knows of it, as for a manual hold. Read, not tried.
+
+### Away lights asked for while Cadence is off
+"Go to the away lights now", asked for while Cadence is off, answers that it is going and does nothing, then or later. As
+before 0.31.0, switched off for the day. Read, not tried.
+
+### The 0.31.0 upgrade: a storyline that had nothing to go by
+A storyline that had nothing to go by to drive its lights (no hours, no switch in Home Assistant, not "always") has them
+driven all day since 0.31.0, from the first start. Its Activity says so (the words are in "Hours that counted for nothing"),
+and nothing asks first. What it did until then the upgrade cannot know, and does not say: it was driven all the same on a
+day, or by a rule or a person, that switched it on; on a day given hours of its own; on a day that runs only when occupied;
+and in an away period. Every storyline made in the app started with "always" and in a dry run, so it needs an older or a
+hand-made one. The line is pinned by `::test_what_a_storyline_is_told_goes_by_what_it_had`, in the test file that "An upgrade
+that takes something away and says what it was" names, as are the others of that upgrade below.
+
+### The 0.31.0 upgrade is said in Activity alone
+What 0.31.0 took out is said in Activity alone, among all its other lines, and nothing on a page points at it.
+
+### The 0.31.0 upgrade: hours that had no effect
+Hours that "always" passed over are named as removed too: they had no effect, and the line reads as if they had. Pinned by
+`::test_what_a_storyline_is_told_goes_by_what_it_had`.
+
+### The 0.31.0 upgrade: a storyline that was not used
+A storyline document that is not used (its own mistake, said at every start) when 0.31.0 is first started is passed over by
+the upgrade. Put right later it runs, and what it still holds of what 0.31.0 takes out is ignored, and gone at its next save;
+that is not said. Read, not tried.
+
+### The 0.31.0 upgrade: back to 0.30.0 and forward again
+Back on 0.30.0 and forward again, without the settings saved in between: the version is still there, so the upgrade does not
+run, and what a day or a rule was given there of what 0.31.0 takes out is ignored without a word. Read, not tried.
+
+### The 0.31.0 upgrade: an old settings document put back
+A pre-upgrade settings document put back by hand, as it was stored, makes the upgrade of 0.31.0 run again. A second storyline
+that was set to "always" is then told that there was nothing for it to go by: its "always" is in its own document, and was
+taken out the first time. Only the line is wrong. Pinned by `::test_a_settings_file_put_back_from_before_is_upgraded_again`.
+
+### The 0.31.0 upgrade: a storyline that was off for the day
+A storyline switched off for the day under 0.30.0 is off for the rest of today from the moment of the upgrade. Pressed after
+midnight and upgraded before that day's first chapter, it is over at that morning's first fixed change, where it would have
+lasted to midnight. Read, not tried.
+
+### The 0.31.0 upgrade: no place stored
+With no place stored in the runtime record (Home Assistant has never said where the building is) the upgrade tells "today" by
+UTC, so that a storyline switched off for the day would come on again, in an evening west of Greenwich. The date by UTC is
+pinned by `::test_a_stored_value_that_makes_no_sense_stops_nothing`.
+
+### A fault in working out tomorrow, while Cadence is off
+While Cadence is off for the rest of today, a fault in its own working out of tomorrow's rows fails every tick of that
+storyline: the status goes stale and it does not come back by itself; switched on by hand it does. With Cadence on it is a
+warning in the log, until today's last chapter has started. Loud by choice: passed over, it would say "off until 00:00" with
+nobody knowing why. That it comes out is pinned by
+`tests/test_off_today.py::test_a_fault_of_the_code_is_not_taken_for_a_day_that_cannot_be_read`.
+
+### A keypad light that lights just after a start
+A keypad light that lights after the first tick of a start and before the first tick connected to Home Assistant is judged as
+a press. When it is the look that was still fading in as the add-on stopped, that begins a manual hold until the next
+chapter: which LEDs are expected is kept in memory only. As it was for a building that always drove. Tried by hand; no test.
+(See "A change before the first tick has got through".)
+
+### "For the rest of today", before a late first chapter
+The day of the press counts as long as none of its own chapters has started. So with a first chapter at 11:00, "for the rest
+of today" pressed at 10:00 is over at 11:00 the same day, an hour later. It is the rule (`ends_at` in `engine/pause.py`), and
+the page shows the time: "off until 11:00". Pinned by `tests/test_off_today.py::test_when_a_pause_ends`.
+
+### A template for tomorrow that cannot be read
+Once today's last chapter has started the tick asks tomorrow what comes next. When tomorrow's template or plan cannot be
+read, every tick of that storyline fails from then on until it is mended, with Cadence on or off: the look of that last
+chapter does not go out, the status goes stale, and after midnight it is today that cannot be read. Older than 0.31.0. (The
+switch itself does not fail on it: see "A day whose template cannot be read, while Cadence is off".) Tried by hand; no test.
+
+### The day's music, when its chapter passed while Cadence was off
+The chapter that starts the day's music begins while Cadence is off. Switched on in a later chapter, that one's look comes
+up, and with no music of its own there is none, all day. Starting the first chapter by hand starts its music; its look comes
+up too and goes again (see "A chapter started by hand does not stay"). With "for the rest of today" Cadence is back for the
+morning's first fixed change. Seen in the simulation of 0.31.0, and tried by hand; no test.
+
+### A chapter started by hand does not stay
+A chapter started by hand that is not the one running by the clock: its look goes out, and the next tick, within seconds,
+finds another chapter running and sends that one's look again, over its fade. So does one that a chapter hold keeps waiting:
+the press does not let go of the hold, since `manual_apply` asks `held_by` of a row that `_apply_holds` has not seen. A
+chapter that waits for its condition, with nothing holding it back, starts and stays. What Now says beside the button, that
+the schedule takes over again at the next chapter, is not so. Older than 0.31.0. Tried by hand, for a later chapter and for
+one held back; no test.
+
+### A template picked "from the next chapter" for an empty, dark building
+Today runs only when occupied and the building is empty and dark. Another template, lit whoever is there, is picked "From the
+next chapter": the mode is over at once, and no look goes out before that chapter. Whoever walks in meanwhile has no light,
+which the old template would have given them. The pop-up says "Lights stay as they are until then". The same as in "A
+replaced decision's looks wait for the next chapter", by a person's hand. Tried by hand: picked at 08:15, dark until 18:00;
+no test.
+
+### The one sensor that sees the people drops out
+An evening that ends when the building is quiet, late enough that it may, with people whom one sensor of the group alone
+sees. That sensor drops out and stays out: the quiet minutes begin then ("One sensor of a group drops out"), and when they
+are up the lights fade out on the people. Nothing brings the look back until another sensor sees them. With every sensor out
+nothing counts as quiet, and the evening goes on to its latest time. Read, not tried.
+
+### The end of a night is stated twice
+`pause.fixed_changes` forecasts which set end of the night really comes, for the time at which "the rest of today" is over.
+That is a second statement of the rule the tick goes by (`Engine._chapter_ends`, `schedule.carried_until`). A change that
+misses one of them would bring Cadence back at another time than the night's end. A debt of structure: no fault is known.
+
+### What a rule sets is named in five places
+What a rule sets beside the template, whether the day is occupied and a note, is named one by one in five places: `_winner`,
+`_as_decided`, `_apply_rule_extras` and `_take_back` in the engine, and `_keep_decision` in the routes. A new one that is
+missed in one of them would stay on a day that has lost the rule, or be lost by a save in the Planner. A debt of structure:
+no fault is known.
+
+### An away period that begins while Cadence is off
+An away period whose first day comes while Cadence is off is not started until Cadence is switched on. Until then the Now
+page shows it as a coming one ("Away from … to …"), with no **End away**. Read, not seen on the page.
+
+### "Off until 06:46" does not say which day
+The pages, the answer to the press and Activity say "off until 06:46", and no day. It can be tomorrow's: pressed at 10:00 it
+is the next morning's, and pressed just after midnight, on a day with nothing fixed in its own morning, it is some 30 hours
+away.
