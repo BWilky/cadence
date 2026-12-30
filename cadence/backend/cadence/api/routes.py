@@ -565,7 +565,10 @@ class ApplyBody(BaseModel):
 
 
 class SwitchBody(BaseModel):
-    mode: str  # how Cadence is then to be: on | off (until it is switched on) | off_today (for the rest of today)
+    """How Cadence is then to be: on, off (until it is switched on) or off_today (for the rest of today). Any value is let through, and
+    none: `Engine.use_switch` judges it, for the route as for the command, and answers in the same words."""
+
+    mode: Any = None
 
 
 class SeedBody(BaseModel):

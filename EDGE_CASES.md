@@ -693,15 +693,19 @@ One switch for each storyline, on or off, and off for good or "for the rest of t
   dusk, "for the rest of today" pressed at 10:00 brought the lights back the same evening. And with the first change after the press,
   whichever it is, a press at 10:00 on a day with chapters at 06:46, 07:30, 08:30 and 11:45 would be over at 11:45. Whether the
   morning had begun was then read from the timetable: a chapter that came by light at 06:50, twenty minutes before its sun time, or
-  one that a sensor had started, did not count, and a press at 07:00 was over the same morning.
+  one that a sensor had started, did not count, and a press at 07:00 was over the same morning. And a chapter that waits has its hard
+  start recorded by the first tick after it, at the time it was due: pressed at 07:00:20, before that tick, the page said "off until
+  11:45", and a few seconds later the morning after.
 - **Rule now:** the first fixed change of the next morning, that is, before noon: a start by the clock or the sun, or such an end of
   the chapter that runs on after midnight. It is still this day's own morning when none of the day's chapters had started since
-  midnight, by the clock, by light or by a sensor, as they really started. What starts after the press moves nothing. With nothing fixed before noon on either day, midnight: the rest of today, and no more. A chapter
-  that another takes over from does not end by its end, and an end at 00:00 is the evening's.
+  midnight, by the clock, by light or by a sensor, as they really started; one that waits has started by its hard start, whether or not
+  a tick has recorded it. What starts after the press moves nothing. With nothing fixed before noon on either day, midnight: the rest
+  of today, and no more. A chapter that another takes over from does not end by its end, and an end at 00:00 is the evening's.
 - **Guarded by:** `::test_when_a_pause_ends`, `::test_what_a_fixed_change_is`, `::test_pressed_after_midnight_it_ends_that_same_morning`,
   `::test_outside_it_ends_at_the_sunrise_that_ends_the_night`,
   `::test_outside_pressed_by_day_the_lights_stay_off_that_evening`,
-  `::test_its_end_goes_by_the_days_own_chapters_on_away_lights_too`, `::test_tomorrows_template_changed_during_it_moves_its_end`.
+  `::test_its_end_goes_by_the_days_own_chapters_on_away_lights_too`, `::test_tomorrows_template_changed_during_it_moves_its_end`,
+  `::test_a_press_between_a_hard_start_and_the_tick_that_records_it_says_what_that_tick_says`.
 
 ### Off for days, then "for the rest of today"
 - **Catch (would have):** counted from the first press, the rest of that day was over long ago: Cadence would have come back on at once.
@@ -721,13 +725,23 @@ One switch for each storyline, on or off, and off for good or "for the rest of t
 - **Scenario:** a stored template is damaged: today's as somebody switches Cadence off, or tomorrow's while it is off for the rest of
   today.
 - **Catch (would have):** the page was answered with an error and nothing was switched off; and every tick failed on tomorrow, which
-  the tick does not otherwise ask for as long as a chapter of today's is still to come.
-- **Rule now:** a day that cannot be read has no fixed change (`Engine._own_rows`). Cadence can always be switched off; the rest of
-  today is then over at midnight, until the template can be read again. The page and the cards are answered by the same code
-  (`Engine.use_switch`). As before, and with Cadence on as well: once today's last chapter has started every tick fails on a
-  tomorrow that cannot be read, since what comes next is asked of it.
+  the tick does not otherwise ask for as long as a chapter of today's is still to come. The first answer to that passed over whatever
+  went wrong, a fault in Cadence's own working out of the day included: "off until 00:00", and nobody would have known why.
+- **Rule now:** a day that cannot be read has no fixed change (`Engine._own_rows`): a document that does not read, and nothing else. A
+  fault in choosing the template or in working out the rows comes out, with nothing half switched. A damaged
+  document never keeps Cadence from being switched off; the rest of today is then over at midnight, until the template can be read
+  again. The page and the cards are answered by the same code (`Engine.use_switch`). As before, and with Cadence on as well:
+  once today's last chapter has started every tick fails on a tomorrow that cannot be read, since what comes next is asked of it.
 - **Guarded by:** `::test_it_can_always_be_switched_off`,
-  `::test_a_template_of_tomorrows_that_cannot_be_read_does_not_stop_the_ticks`.
+  `::test_a_template_of_tomorrows_that_cannot_be_read_does_not_stop_the_ticks`,
+  `::test_a_day_whose_plan_is_no_document_has_no_fixed_change_either`,
+  `::test_a_fault_of_the_code_is_not_taken_for_a_day_that_cannot_be_read`.
+
+### The switch asked for with true or false
+- **Scenario:** a script or a page sends `mode: off` without quotes, which is `false`.
+- **Catch:** the command took it as off; the route refused it with a 422 of its own, before the switch was asked.
+- **Rule now:** the route lets any value through (`SwitchBody`), and none, and `Engine.use_switch` judges it for both, in the same words.
+- **Guarded by:** `::test_the_command_and_the_route`.
 
 ### A command that said the opposite
 - **Catch (would have):** the first build called the command `pause`, so `pause` with `on` switched Cadence off. The cards and

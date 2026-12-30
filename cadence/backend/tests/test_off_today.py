@@ -17,7 +17,7 @@ from fastapi.testclient import TestClient
 
 from cadence.api.routes import build_router
 from cadence.engine import engine as engine_module
-from cadence.engine.engine import KIND_RUNTIME, KIND_SCENE, KIND_TEMPLATE, Engine
+from cadence.engine.engine import KIND_PLAN, KIND_RUNTIME, KIND_SCENE, KIND_TEMPLATE, Engine
 from cadence.engine.pause import Paused, ends_at, fixed_changes
 from cadence.engine.publish import STATUS_ENTITY
 from cadence.models import (
@@ -100,6 +100,17 @@ def _sensed_rows(day: int) -> list[ResolvedChapter]:
     return [_waiting("breakfast", "06:00", None, day, **came), _row("evening", "18:00", day, end="09:00", end_day=day + 1)]
 
 
+def _hard_start_rows(day: int) -> list[ResolvedChapter]:
+    """Breakfast waits for a sensor, and starts at 07:00 whatever that says: no tick has recorded it yet."""
+    return [_waiting("breakfast", "06:00", "07:00", day), _row("late", "11:45", day)]
+
+
+def _hard_started_rows(day: int) -> list[ResolvedChapter]:
+    """The same a tick later, on the 22nd: it is recorded as started at 07:00."""
+    came = {"start": at("07:00").isoformat(), "pending_condition": False} if day == 22 else {}
+    return [_waiting("breakfast", "06:00", "07:00", day, **came), _row("late", "11:45", day)]
+
+
 def _busy_rows(day: int) -> list[ResolvedChapter]:
     return [_row(f"at {hhmm}", hhmm, day) for hhmm in ("06:46", "07:30", "08:30", "11:45", "18:30")]
 
@@ -128,6 +139,11 @@ NOTHING_FIXED = {day: [_waiting("morning", "06:00", "09:00", day)] for day in (2
         (_by_light_rows, at("06:40"), at("07:10")),
         (_sensed_rows, at("07:00"), at("09:00", 23)),
         (_sensed_rows, at("00:30"), at("09:00")),  # (breakfast has come since: the time it was off until stands)
+        # its hard start passed seconds before the press: the morning has begun, whether or not a tick has recorded it
+        (_hard_start_rows, at("07:00").replace(second=20), at("11:45", 23)),
+        (_hard_started_rows, at("07:00").replace(second=20), at("11:45", 23)),
+        (_hard_start_rows, at("06:59"), at("11:45")),  # (a minute sooner it had not)
+        (_hard_started_rows, at("06:59"), at("11:45")),
         (_outside_rows, at("22:00"), at("07:58", 23)),
         (_outside_rows, at("00:30"), at("07:58")),  # (the start at 01:00 is the night's, no morning's)
         (_outside_rows, at("10:00"), at("07:58", 23)),
@@ -461,6 +477,45 @@ async def test_a_template_of_tomorrows_that_cannot_be_read_does_not_stop_the_tic
     assert e.last_status.paused["until"] == at("06:46", 23).isoformat()
 
 
+async def test_a_day_whose_plan_is_no_document_has_no_fixed_change_either(site):
+    e, _ = site
+    e.store.put(KIND_PLAN, "2026-09-23", ["what"])
+    await e.switch_off(today=True)
+    assert e.paused.until == at("00:00", 23)
+
+
+@pytest.mark.parametrize("fault_in", ["the choice of the day's template", "the working out of its rows"])
+async def test_a_fault_of_the_code_is_not_taken_for_a_day_that_cannot_be_read(site, monkeypatch, fault_in):
+    """It would have said "off until 00:00", and nobody would have known why. It comes out, and nothing is half switched."""
+    e, _ = site
+
+    def fault(day, *args, **kwargs):
+        raise TypeError("can't compare offset-naive and offset-aware datetimes")
+
+    if fault_in == "the choice of the day's template":
+        monkeypatch.setattr(e, "_decide", fault)
+    else:
+        monkeypatch.setattr(engine_module, "resolve_day", fault)
+    with pytest.raises(TypeError):
+        await e.switch_off(today=True)
+    assert e.paused is None and "pause" not in _stored(e)
+
+
+async def test_a_press_between_a_hard_start_and_the_tick_that_records_it_says_what_that_tick_says(site):
+    """Breakfast waits for a sensor, at the latest until 07:00; Lunch is at 11:45. Pressed at 07:00:20, before the tick: this morning
+    has begun, so it is not over at 11:45 today."""
+    e, _ = site
+    waits = ChapterStart(kind="sensor", entity_id=SENSOR, to_state="on", earliest="06:00", latest="07:00")
+    _tmpl(e, _ch("breakfast", waits, "day_cloudy"), _ch("lunch", clock("11:45"), "day_sunny"), default="nightlight")
+    await _tick(e, at("06:59", 23))
+    e.now = lambda: at("07:00", 23).replace(second=20)
+    await e.switch_off(today=True)
+    said = e.paused.until
+    await _tick(e, at("07:00", 23).replace(second=30))
+    assert e.triggered["2026-09-23|breakfast"] == at("07:00", 23).isoformat()
+    assert said == e.paused.until == at("11:45", 24)
+
+
 async def test_off_can_be_changed_to_off_for_today_and_back_without_anything_sent(site):
     e, _ = site
     await e.switch_off()
@@ -782,6 +837,13 @@ async def test_the_command_and_the_route(site):
     for bad in ({}, {"mode": "today"}, {"mode": None}):
         ok, message = await command(**bad)
         assert not ok and message.startswith("mode must be on, off or off_today, not") and e.paused is None
+    # the route takes what the command takes: `true` and `false`, and it answers in the same words to what is neither
+    assert c.post("/api/engine/switch", json={"mode": False}).json() == {"ok": True, "message": "Cadence is off"} and e.paused is not None
+    assert c.post("/api/engine/switch", json={"mode": True}).json() == {"ok": True, "message": "Cadence is on"} and e.paused is None
+    for body in ({}, {"mode": None}, {"mode": 1}, {"mode": ["off"]}):
+        ok, message = await command(**body)
+        answer = c.post("/api/engine/switch", json=body)
+        assert not ok and (answer.status_code, answer.json()["detail"]) == (400, message) and e.paused is None, body
     refused = c.post("/api/engine/switch", json={"mode": "today"})
     assert refused.status_code == 400 and refused.json()["detail"] == "mode must be on, off or off_today, not 'today'" and e.paused is None
 

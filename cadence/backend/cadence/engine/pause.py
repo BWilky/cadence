@@ -55,7 +55,7 @@ class Fixed(NamedTuple):
 
     starts: list[datetime]  # of the day's own chapters
     ends: list[datetime]  # after midnight, of the chapters of the night before
-    begins: datetime | None  # when the first of its own chapters since midnight starts, or did, whatever starts it. None: not known
+    begins: datetime | None  # by when the first of its own chapters since midnight has started, whatever starts it. None: not known
 
 
 def _starts_by(r: ResolvedChapter) -> str | None:
@@ -70,7 +70,8 @@ def fixed_changes(rows_today: list[ResolvedChapter], rows_yesterday: list[Resolv
     for its start and may never have it."""
     own = [r for r in rows_today if r.enabled and not r.tail]
     starts = [datetime.fromisoformat(r.nominal) for r in own if r.kind in FIXED]
-    started = [datetime.fromisoformat(r.start) for r in own if r.start]  # (as they really started: by light, or by a sensor)
+    # as they really started, by light or by a sensor; one that waits, at its hard start, which a tick records only after it has passed
+    started = [datetime.fromisoformat(by) for r in own if (by := _starts_by(r))]
     begins = min((start for start in started if start > midnight(day, tz)), default=None)
     ends = []
     night = [r for r in rows_yesterday if r.enabled and _starts_by(r) and (not r.tail or lets_run(r, rows_today))]

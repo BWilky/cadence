@@ -1322,7 +1322,7 @@ class Engine:
 
     def plan(self, day: date) -> DayPlan | None:
         raw = self.store.get(KIND_PLAN, day.isoformat())
-        return DayPlan(**raw) if raw else None
+        return DayPlan.model_validate(raw) if raw else None  # (what is no document at all is a ValidationError too)
 
     def is_dry_run(self) -> bool:
         """Whether nothing may be sent: the add-on's switch or the site's is on, or, for another storyline than the first
@@ -2468,10 +2468,12 @@ class Engine:
 
     def _own_rows(self, day: date, s: Settings) -> list[ResolvedChapter]:
         """A day's own chapters. A day whose template or plan cannot be read has none, as a default that cannot be read is none: nothing
-        fixed is known of it. (That it cannot be read is said when that day comes.)"""
-        with contextlib.suppress(ValidationError, TypeError):
-            return self._resolve(day, s)[2]
-        return []
+        fixed is known of it. (That it cannot be read is said when that day comes.) Only the reading may fail so."""
+        try:
+            template, plan = self._template_for(day, s), self.plan(day)
+        except ValidationError:
+            return []
+        return self._rows_of(day, template, plan, s)
 
     def _judge_paused(self, moment: Moment, rows: list[ResolvedChapter]) -> None:
         """Judge whether Cadence is still switched off at this moment (`paused`), once a tick, before any step of it asks: "for the
@@ -3724,18 +3726,24 @@ class Engine:
         look = away or (self._away_look() if live else None)
         t = look or self._template_for(day, s)
         p = self.plan(day)
-        chapters = resolve_day(day, t, None if look else p, s, self.tz, self.sun)
+        chapters = self._rows_of(day, t, p, s, on_away=look is not None)
+        if with_music:
+            # _chapters_for: a day with its own chapters (detached) has music too
+            self._enrich_music(chapters, {c.id: c for c in self._chapters_for(day, s, live=live)}, day, s)
+        return t, p, chapters
+
+    def _rows_of(self, day: date, t: Template | None, p: DayPlan | None, s: Settings, *, on_away: bool = False) -> list[ResolvedChapter]:
+        """The rows of a day, worked out from its template and its plan as they were read, and from what is remembered of its starts
+        and ends. `on_away`: the template is the Away template's, and the plan plays no part."""
+        chapters = resolve_day(day, t, None if on_away else p, s, self.tz, self.sun)
         for r in chapters:
             if r.start_entity:
                 r.start_entity = self._sensor_label(r.start_entity, s)
             if r.hold:
                 r.hold["label"] = self._sensor_label(r.hold.get("entity_id"), s)
-        if with_music:
-            # _chapters_for: a day with its own chapters (detached) has music too
-            self._enrich_music(chapters, {c.id: c for c in self._chapters_for(day, s, live=live)}, day, s)
         # Apply previously triggered conditional starts, starts by light, and waiting ends that came.
         for r in chapters:
-            key = self._ck(day, r.chapter_id, away=look is not None)
+            key = self._ck(day, r.chapter_id, away=on_away)
             if r.pending_condition and key in self.triggered:
                 r.start = self.triggered[key]
                 r.pending_condition = False
@@ -3745,7 +3753,7 @@ class Engine:
             if r.end_pending and key in self.ended:
                 r.end = self.ended[key]
                 r.end_pending = False
-        return t, p, chapters
+        return chapters
 
     def _ck(self, day: date, chapter_id: str, *, away: bool | None = None) -> str:
         """Where a chapter's start or hold release is remembered. The Away template's chapters get keys of
