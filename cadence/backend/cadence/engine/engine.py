@@ -2457,7 +2457,7 @@ class Engine:
         days = (add_days(day, -1), day, add_days(day, 1))
         before, that_day, after = (known[d] if known and d in known else self._resolve(d, s)[2] for d in days)
         changes = fixed_changes(that_day, before, day, self.tz), fixed_changes(after, that_day, add_days(day, 1), self.tz)
-        return ends_at(off.since, *changes, midnight(add_days(day, 2), self.tz))
+        return ends_at(off.since, *changes, self.tz)
 
     def _judge_paused(self, moment: Moment, rows: list[ResolvedChapter]) -> None:
         """Judge whether Cadence is still switched off at this moment (`paused`), once a tick, before any step of it asks: "for the

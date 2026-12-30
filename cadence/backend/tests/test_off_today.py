@@ -1,7 +1,8 @@
 """Cadence has one switch for each storyline, on or off, and off has one option: for the rest of today. Off without it stays off until
-somebody switches it on again. Off for the rest of today comes back by itself at the next morning's first fixed change: a chapter's
-start at a set time, or the set end of a chapter of the night. While it is off nothing is sent that nobody asks for, and the clock
-goes on: chapters start and end and are remembered, so that switching on gives the look that is right then.
+somebody switches it on again. Off for the rest of today comes back by itself at the first fixed change of the next morning: a
+chapter's start at a set time before noon, or the set end of a chapter of the night; at midnight, where a morning has none. While it
+is off nothing is sent that nobody asks for, and the clock goes on: chapters start and end and are remembered, so that switching on
+gives the look that is right then.
 
 That it is off has one answer (`Engine.paused`), judged once a tick, before anything asks (`Engine._judge_paused`)."""
 
@@ -89,6 +90,14 @@ def _waiting(cid: str, earliest: str, latest: str | None, day: int = 22, **field
     return _row(cid, earliest, day, **{"kind": "sensor", "start": None, "pending_condition": True, "latest": by, **fields})
 
 
+def _busy_rows(day: int) -> list[ResolvedChapter]:
+    return [_row(f"at {hhmm}", hhmm, day) for hhmm in ("06:46", "07:30", "08:30", "11:45", "18:30")]
+
+
+def _from_midnight_rows(day: int) -> list[ResolvedChapter]:
+    return [_row("nightlight", "00:00", day), *_busy_rows(day)]
+
+
 NOTHING_FIXED = {day: [_waiting("morning", "06:00", "09:00", day)] for day in (21, 22, 23)}
 
 
@@ -98,23 +107,31 @@ NOTHING_FIXED = {day: [_waiting("morning", "06:00", "09:00", day)] for day in (2
         (_inside_rows, at("22:00"), at("06:46", 23)),
         (_inside_rows, at("00:30"), at("06:46")),
         (_inside_rows, at("10:00"), at("06:46", 23)),
-        (_inside_rows, at("06:46"), at("06:46", 23)),  # as the first one comes: that morning's has been
+        (_inside_rows, at("06:46"), at("06:46", 23)),  # as the morning begins: it is the next one's
+        (_busy_rows, at("00:30"), at("06:46")),
+        (_busy_rows, at("07:00"), at("06:46", 23)),  # (not 07:30, nor 11:45: this morning has begun)
+        (_busy_rows, at("10:00"), at("06:46", 23)),
+        (_from_midnight_rows, at("22:00"), at("00:00", 23)),
+        (_from_midnight_rows, at("00:30"), at("06:46")),  # (a chapter that comes with the day does not begin its morning)
         (_outside_rows, at("22:00"), at("07:58", 23)),
         (_outside_rows, at("00:30"), at("07:58")),  # (the start at 01:00 is the night's, no morning's)
         (_outside_rows, at("10:00"), at("07:58", 23)),
-        (_dusk_rows, at("10:00"), at("17:10")),  # known, and accepted: a day's first is its morning's, whenever it comes
-        (_dusk_rows, at("20:00"), at("17:10", 23)),
+        (_dusk_rows, at("10:00"), at("00:00", 23)),  # the day's first fixed change is no morning's: the lights stay off this evening
+        (_dusk_rows, at("20:00"), at("00:00", 23)),
         (_late_rows, at("22:00"), at("01:00", 23)),  # known, and accepted: a set end in the small hours is one too
-        (_late_rows, at("02:00"), at("01:00", 23)),
-        (NOTHING_FIXED.get, at("22:00"), at("00:00", 24)),
-        (lambda day: [], at("00:30"), at("00:00", 24)),
+        (_late_rows, at("00:30"), at("01:00")),
+        (_late_rows, at("02:00"), at("06:46")),
+        (_late_rows, at("10:00"), at("01:00", 23)),
+        (lambda day: [_row("lunch", "12:00", day)], at("10:00"), at("00:00", 23)),
+        (lambda day: [_row("brunch", "11:59", day)], at("10:00"), at("11:59")),
+        (NOTHING_FIXED.get, at("22:00"), at("00:00", 23)),
+        (lambda day: [], at("00:30"), at("00:00", 23)),
         (lambda day: _inside_rows(day) if day == 23 else [], at("00:30"), at("06:46", 23)),
     ],
-    ids="in 22,in 00:30,in 10,in 06:46,out 22,out 00:30,out 10,dusk 10,dusk 20,late 22,late 02,none fixed,none,none today".split(","),
 )
 def test_when_a_pause_ends(rows, since, until):
     changes = [fixed_changes(rows(day), rows(day - 1), date(2026, 9, day), ZONE) for day in (22, 23)]
-    assert ends_at(since, *changes, at("00:00", 24)) == until
+    assert ends_at(since, *changes, ZONE) == until
 
 
 @pytest.mark.parametrize(
@@ -148,7 +165,8 @@ def test_when_a_pause_ends(rows, since, until):
     ],
 )
 def test_what_a_fixed_change_is(today, yesterday, changes):
-    assert fixed_changes(today, yesterday, date(2026, 9, 23), ZONE) == [at(hhmm, 23) for hhmm in changes]
+    fixed = fixed_changes(today, yesterday, date(2026, 9, 23), ZONE)
+    assert sorted([*fixed.starts, *fixed.ends]) == [at(hhmm, 23) for hhmm in changes]
 
 
 def test_how_it_is_off_is_worded_once():
@@ -272,6 +290,19 @@ async def test_outside_it_ends_at_the_sunrise_that_ends_the_night(site_outside):
     assert e.paused.until == e.sun.event(date(2026, 9, 24), "sunrise")
 
 
+async def test_outside_pressed_by_day_the_lights_stay_off_that_evening(site_outside):
+    """A template that starts at dusk and has nothing in the morning: the rest of today is this evening too, and over at midnight."""
+    e, ha = site_outside
+    _tmpl(e, _ch("dusk", ChapterStart(kind="sun", sun_event="sunset"), "evening_dark", end=clock("23:00")), default="daytime")
+    await _tick(e, at("10:00", 23))
+    ha.calls.clear()
+    await e.pause(True, today=True)
+    assert e.paused.until == at("00:00", 24) and _lines(e)[-1] == "Cadence switched off until 00:00"
+    await _all_day(e, ("10:01", 23), ("20:00", 23), ("23:30", 23), ("23:59", 23))
+    assert [x["id"] for x in e.last_status.events if x["type"] == "chapter"][-2:] == ["dusk", "default:daytime"]
+    assert _faded(await _tick(e, at("00:00", 24))) == [("scene.all_off", 120)] and e.paused is None
+
+
 async def test_tomorrows_template_changed_during_it_moves_its_end(site):
     e, _ = site
     await e.pause(True, today=True)
@@ -305,10 +336,10 @@ async def test_a_day_with_nothing_fixed_ends_it_as_the_day_ends_and_the_look_com
     await _tick(e, at("22:10"))
     assert _chapter(e) == "default:nightlight"
     await e.pause(True, today=True)
-    assert e.paused.until == at("00:00", 24)
+    assert e.paused.until == at("00:00", 23)
     ha.calls.clear()
-    await _all_day(e, ("23:59", 22), ("12:00", 23), ("23:59", 23))
-    calls = await _tick(e, at("00:00", 24))
+    await _all_day(e, ("22:11", 22), ("23:59", 22))
+    calls = await _tick(e, at("00:00", 23))
     assert _pressed(calls) == ["scene.night_quiet"] and _faded(calls) == [] and BACK in _lines(e)
 
 

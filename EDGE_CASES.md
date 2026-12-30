@@ -637,12 +637,16 @@ One switch for each storyline, on or off, and off for good or "for the rest of t
 - **Scenario:** pressed at 22:00, or at 00:30 with the evening still on; outside, where the day's first chapter is at dusk and what
   switches the lights off in the morning is the end of the night's chapter.
 - **Catch (would have):** "the next day's first chapter" would have kept the lights outside on until the next dusk; and, pressed at
-  00:30, the whole new day off, some 30 hours.
-- **Rule now:** the next morning's first fixed change: a start by the clock or the sun, or such an end of the chapter that runs on
-  after midnight. Pressed in the small hours it is that same morning's. A chapter that another takes over from does not end by its
-  end, and an end at 00:00 is the evening's.
+  00:30, the whole new day off, some 30 hours. The first build took a day's first fixed change for its morning's: where that is
+  dusk, "for the rest of today" pressed at 10:00 brought the lights back the same evening. And with the first change after the press,
+  whichever it is, a press at 10:00 on a day with chapters at 06:46, 07:30, 08:30 and 11:45 would be over at 11:45.
+- **Rule now:** the first fixed change of the next morning, that is, before noon: a start by the clock or the sun, or such an end of
+  the chapter that runs on after midnight. It is still this day's own morning for as long as none of the day's chapters has started
+  at a fixed time since midnight. With nothing fixed before noon on either day, midnight: the rest of today, and no more. A chapter
+  that another takes over from does not end by its end, and an end at 00:00 is the evening's.
 - **Guarded by:** `::test_when_a_pause_ends`, `::test_what_a_fixed_change_is`, `::test_pressed_after_midnight_it_ends_that_same_morning`,
   `::test_outside_it_ends_at_the_sunrise_that_ends_the_night`,
+  `::test_outside_pressed_by_day_the_lights_stay_off_that_evening`,
   `::test_its_end_goes_by_the_days_own_chapters_on_away_lights_too`, `::test_tomorrows_template_changed_during_it_moves_its_end`.
 
 ### Off for days, then "for the rest of today"
@@ -4707,25 +4711,24 @@ in this repository. That is a debt. Go through these again when the router, the 
   nothing; with one from an earlier day it did the same. A person who takes the change back by choosing the old template for
   the day has that one recorded once more, at that time. Only the stored runs and "Last ran" on the Templates page show it: no
   light, no line in Activity and nothing posted differs. Tried by hand on both versions; no test.
-- "Off for the rest of today" on a day whose first fixed change comes late: lights outside whose template starts at dusk and has no
-  chapter past midnight. Switched off at 10:00, Cadence is back at dusk the same day; switched off at 20:00, at dusk the next. The
-  first fixed change of a day counts as its morning's, whenever it comes (`ends_at`). The page and Activity say the time at once.
-  Likelihood 2 (an ordinary set-up outside, a press by day), effect 2, score 4. Pinned by `tests/test_off_today.py::test_when_a_pause_ends`.
-- "Off for the rest of today" where a chapter of the night has a set end in the small hours, 01:00 say: switched off in the evening,
-  Cadence is back at 01:00, for what is beneath; switched off at 02:00, it is back at 01:00 the next night, since that morning's
-  first fixed change has been. The time is said. Likelihood 1 (it needs such an end, and a press in the night), effect 2, score 2.
-  Pinned by the same test.
-- On a template with a chapter at 00:00, as the starter's, "the rest of today" is over at midnight: that is the next day's first
-  fixed change, and what "Off today" did until 0.30.0. Likelihood 3 (every site on such a template), effect 1, score 3.
-- Which day's morning ends "the rest of today" is asked of the days as they now are. When today's template is changed after the
-  press to one whose first fixed change is later than the press, that change ends it, the same day. Likelihood 1 (off, by day, and
-  then another template whose day begins later), effect 2, score 2. Read, not tried.
-- "Cadence is off until 00:00", on days with nothing fixed, names the midnight after the next: only the time is said, no day.
-  Likelihood 1, effect 1, score 1.
+- "Off for the rest of today" where a chapter of the night has a set end in the small hours, 01:00 say, switched off before it:
+  Cadence is back at 01:00, not in the morning. Nothing of the night is left to send then but what is beneath. The time is said.
+  Likelihood 1 (it needs such an end), effect 1, score 1. Pinned by `tests/test_off_today.py::test_when_a_pause_ends`.
+- On a template with a chapter at 00:00, as the starter's, "the rest of today" switched off by day is over at midnight: that is the
+  next morning's first fixed change, and what "Off today" did until 0.30.0. Likelihood 3 (every site on such a template), effect 1,
+  score 3. Pinned by the same test.
+- Where nothing is fixed before noon on either day, "the rest of today" is over at midnight, and an evening that is still on then
+  comes up at once, in the middle of the night. Likelihood 1 (no fixed change in the morning, and an evening that runs past
+  midnight), effect 2, score 2. Read, not tried.
+- Whether this day's morning has begun is asked of the day as it now is. When today's template is changed after the press to one
+  whose first chapter of the morning is still to come, that one ends "the rest of today", the same day. Likelihood 1 (off, in the
+  morning, and then another template whose day begins later), effect 2, score 2. Read, not tried.
 - Cadence switched on by hand on a day that runs only when occupied, with lights on and nobody on the sensors, sends nothing: that
   mode starts afresh and holds the lights it finds on, as whenever it starts, until they fade off after the quiet time. With somebody
-  on the sensors the look goes out at once. Likelihood 2 (switched on from a phone), effect 2, score 4. Left to where that mode is
-  rebuilt. Tried by hand; no test.
+  on the sensors the look goes out at once. What to do about it: "Re-apply current chapter" brings the look at once; Resume does too
+  while the chapter is the one that was on when Cadence was switched off. Walking in does not, for the hold stays; once the lights
+  have faded off, whoever walks in gets the look. Likelihood 2 (switched on from a phone), effect 2, score 4. Left to where that mode
+  is rebuilt. Tried by hand; no test.
 - Music that waited for its delay when Cadence was switched off counts as started: switched on again in the same chapter, it does
   not start. Likelihood 1 (a press within the delay, and on again before the next chapter), effect 2, score 2. Read, not tried.
 - A volume fade whose first call Home Assistant has not answered yet when Cadence is switched off, or a manual hold begins, starts
