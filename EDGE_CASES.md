@@ -4854,12 +4854,16 @@ in this repository. That is a debt. Go through these again when the router, the 
 - Whether this day's morning has begun is asked of the day as it now is. When today's template is changed after the press to one
   whose first chapter of the morning is still to come, that one ends "the rest of today", the same day. Likelihood 1 (off, in the
   morning, and then another template whose day begins later), effect 2, score 2. Read, not tried.
-- Cadence switched on by hand on a day that runs only when occupied, with lights on and nobody on the sensors, sends nothing: that
-  mode starts afresh and holds the lights it finds on, as whenever it starts, until they fade off after the quiet time. With somebody
-  on the sensors the look goes out at once. What to do about it: "Re-apply current chapter" brings the look at once; Resume does too
-  while the chapter is the one that was on when Cadence was switched off. Walking in does not, for the hold stays; once the lights
-  have faded off, whoever walks in gets the look. Likelihood 2 (switched on from a phone), effect 2, score 4. Left to where that mode
-  is rebuilt. Tried by hand; no test.
+- Cadence on again on a day that runs only when occupied, with lights on and nobody on the sensors, sends nothing: that mode starts
+  afresh and holds the lights it finds on, as whenever it starts, until they fade off after the quiet time. With somebody on the
+  sensors the look goes out at once. What to do about it: "Re-apply current chapter" brings the look at once; Resume does too while
+  the chapter is the one that was on when Cadence was switched off. Walking in does not, for the hold stays; once the lights have
+  faded off, whoever walks in gets the look. When Cadence comes back by itself, that meets the morning's first chapter: it is only
+  noted, the lights of the evening before stay on, and whoever walks in before they have faded off has them until the next chapter.
+  The hold then names the start of the chapter that has just begun as its end ("holding until 06:46", at 06:46), though it lasts
+  until the next one: `_begin_hold` reads the next chapter of the tick before. (0.30.0 was on again at midnight, so by the morning
+  those lights had faded off.) Likelihood 2 (switched on from a phone, or off overnight with the lights on and the next day vacant),
+  effect 2, score 4. Left to where that mode is rebuilt. Tried by hand, and seen in the simulation of 0.31.0; no test.
 - Music that waited for its delay when Cadence was switched off counts as started: switched on again in the same chapter, it does
   not start. Likelihood 1 (a press within the delay, and on again before the next chapter), effect 2, score 2. Read, not tried.
 - A volume fade whose first call Home Assistant has not answered yet when Cadence is switched off, or a manual hold begins, starts

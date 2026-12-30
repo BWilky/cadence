@@ -1495,8 +1495,9 @@ holding the lights on, and `presence.active` is true.
 Things worth knowing:
 
 - While Cadence is switched off this stops too: nothing comes up for whoever walks in, and nothing fades
-  off. Switched on again it starts afresh. With somebody on the sensor the look comes at once. Lights that
-  are on with nobody seen are left as they are until the quiet time is up; **Re-apply current chapter** on
+  off. Once it is on again, by hand or by itself in the morning, it starts afresh. With somebody on the sensor
+  the look comes at once. Lights that are still on with nobody seen are left as they are until the quiet time
+  is up or the next chapter starts, also for somebody who walks in meanwhile; **Re-apply current chapter** on
   the Now page brings the look sooner.
 - Lights switched on by hand get the same timeout. While the building is empty, the off scene's LED
   going dark means someone switched a light on: Cadence counts the building as in use and leaves
@@ -1749,7 +1750,8 @@ beneath every day**) when you want "the rest of today" to last until morning.
 **On again.** Switched on by hand, the look that is right at that moment comes up at once. When another chapter
 has started meanwhile, its music starts too; otherwise the music is left as it is. (Not under a manual hold that
 is still in force, nor in an empty building on a day that *runs only when occupied*.) When it comes back by
-itself in the morning, that morning's chapter comes on over its own fade, as every day.
+itself in the morning, that morning's chapter comes on over its own fade, as every day (on a day that *runs only
+when occupied* see also there).
 
 Activity says "Cadence switched off", "Cadence switched off until 06:46", "Cadence switched on" and, by itself,
 "Cadence is back on".
