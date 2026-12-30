@@ -67,5 +67,7 @@ npm run build      # emits dist/, which the backend serves
 ## Releasing
 
 Bump `version` in `cadence/config.yaml` and `cadence/backend/pyproject.toml`, add a
-`CHANGELOG.md` entry, push to `main`. The workflow builds `ghcr.io/bwilky/cadence-{aarch64,amd64}`
-tagged with that version; Home Assistant offers the update.
+`CHANGELOG.md` entry, push to `main`. Home Assistant offers the update once the version in
+`config.yaml` changes, and builds the add-on on its own machine from the `Dockerfile`: the `image:`
+line in `config.yaml` is commented out. The workflow also builds `ghcr.io/bwilky/cadence-{aarch64,amd64}`
+tagged with that version, when its tests pass; nothing pulls those yet.

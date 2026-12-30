@@ -26,7 +26,7 @@ changed by hand* below).
 
 1. **Settings → Add-ons → Add-on store → ⋮ → Repositories**, add
    `https://github.com/bwilky/cadence`.
-2. Install **Cadence**. Prebuilt images are pulled for aarch64 and amd64.
+2. Install **Cadence**. Home Assistant builds it on its own machine (aarch64 or amd64), so the first install and each update take a few minutes.
 3. In the add-on **Configuration** tab leave **Dry run** on for now, then **Start**.
 4. Open **Cadence** from the sidebar (ingress). Go to **Settings → System → Starter configurations** and
    import a seed, or build scenes, chapters, a template and rules by hand. On a phone the eight pages
