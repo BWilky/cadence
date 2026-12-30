@@ -1,10 +1,14 @@
 """A market hall and the square before it, two storylines whose days a calendar decides, from a Tuesday morning to the Thursday morning:
 what 0.31.0 did, held to its recording (`tape.py`).
 
-The hall may be given another day until 12:00 ("decide by"), the square until 09:00. Tuesday is not booked until somebody books it at
-09:22: in time for the hall, too late for the square. Wednesday is booked from the start, and its rule is edited twice. Thursday begins
-while the calendar of bookings does not answer. A condition is switched by an event's title ("Cadence: Market"), another by hand
-("Stocktaking").
+The hall may be given another day until 12:00 ("decide by"), the square until 09:00. Day by day, and what each gives:
+
+    Tuesday    is not booked until somebody books it, in time for the hall alone. The hall: Quiet day, Booked day, then Stocktaking day
+               and Market day by hand. The square: Plain square all day.
+    Wednesday  is booked from the start. The hall: Long day, then Booked day, since its rule is edited a second before 12:00. The
+               square: Market square, because the stalls' power is on as the day starts.
+    Thursday   starts while the calendar of bookings does not answer. The hall: Booked day, as last known, then Market day. The square:
+               Booked square, as last known, then Market square.
 
 Cadence ticks once in five minutes here, not once in fifteen seconds: two nights would cost too much otherwise. Each storyline reads the
 calendars for itself, as it ticks, once what it read last is fifteen minutes old, and at midnight; whoever goes through the hall's door
@@ -18,25 +22,26 @@ from .tape import TapedHA, TapedSite, held, play
 from .tape_sites import ZONE, at, lamp_scene, look, place, scene, stored, storyline, together
 
 BOOKINGS, NOTICES = "calendar.hall_bookings", "calendar.town_notices"
-DOOR = "binary_sensor.hall_door"
+DOOR, POWER = "binary_sensor.hall_door", "binary_sensor.square_power"
 READ = "calendar.get_events"
 
 # ------------------------------------------------------------------------------------- the site
 
 
 def the_building(ha: TapedHA) -> None:
-    """A keypad with eight buttons for the hall's lights and a sensor at its door; two lamps on the square."""
+    """A keypad with eight buttons for the hall's lights and a sensor at its door; two lamps on the square, and its stalls' power."""
     looks = {"morning": 30, "quiet": 20, "booked": 90, "market": 100, "stock": 70, "evening": 50, "evening_market": 60, "evening_in_use": 80}
     for button, percent in looks.items():
         ha.button(f"scene.hall_{button}", f"switch.hall_{button}_led", ["light.hall_roof", "light.hall_stalls"], percent)
     for lamp in ("light.square_east", "light.square_west"):
         ha.lamp(lamp, friendly_name=lamp)
     ha.set(DOOR, "off", _age_s=7200, device_class="motion")
+    ha.set(POWER, "off", _age_s=7200, device_class="power")
 
 
-def booked() -> RuleCondition:
-    """Any event on the calendar of bookings."""
-    return RuleCondition(kind="calendar", calendars=[BOOKINGS])
+def booked(*words: str) -> RuleCondition:
+    """An event on the calendar of bookings, whose title has one of the words when any are given."""
+    return RuleCondition(kind="calendar", calendars=[BOOKINGS], terms=list(words))
 
 
 def when(condition: str) -> RuleCondition:
@@ -52,7 +57,7 @@ def the_hall() -> dict:
         "booked_day": ("Booked day", place("booked", at("11:00")), place("evening", at("19:00"))),
         "long_day": ("Long day", place("booked", at("09:00")), place("evening", at("20:00"))),
         "market_day": ("Market day", place("market", at("10:00")), place("evening", at("19:00"))),
-        "stock_day": ("Stocktaking day", place("stock", at("15:00")), place("evening", at("18:00"))),
+        "stock_day": ("Stocktaking day", place("stock", at("15:00")), place("evening", at("21:00"))),
     }
     rules = [
         TemplateRule(id="stock", name="Stocktaking", template_id="stock_day", conditions=[when("stocktaking")]),
@@ -70,7 +75,7 @@ def the_hall() -> dict:
     saturday = RuleCondition(kind="weekday", weekdays=[5])
     settings = Settings(
         site_name="Market Hall",
-        default_template_id="quiet_day",
+        default_template_id="long_day",
         rules=rules,
         rule_scan_until="12:00",
         calendars=[BOOKINGS, NOTICES],
@@ -135,12 +140,18 @@ SQUARE = Settings(
     default_template_id="square_plain",
     rules=[
         TemplateRule(id="square_market", name="Market outside", template_id="square_market", conditions=[when("market_on")]),
-        TemplateRule(id="square_booked", name="Booked outside", template_id="square_booked", conditions=[booked()]),
+        TemplateRule(id="square_booked", name="Booked outside", template_id="square_booked", conditions=[booked("outside")]),
+        TemplateRule(
+            id="square_power",
+            name="Power outside",
+            template_id="square_market",
+            conditions=[RuleCondition(kind="entity", entity_id=POWER)],
+        ),
     ],
     rule_scan_until="09:00",
 )
 SETUP = {
-    "start": datetime(2026, 9, 22, 8, 50, tzinfo=ZONE),
+    "start": datetime(2026, 9, 22, 9, 10, tzinfo=ZONE),
     "documents": together(the_hall(), the_square()),
     "storylines": [storyline("square", "Square", SQUARE, color="#c78a3b", order=1)],
 }
@@ -154,49 +165,71 @@ async def the_week(site: TapedSite, storyline: str) -> None:
     await site.ask("GET", "/api/days", params={"start": "2026-09-21", "end": "2026-09-27", "storyline": storyline})
 
 
-async def the_rule_booked_gives(site: TapedSite, template: str) -> None:
+async def the_rule_booked_is(site: TapedSite, **edited: str) -> None:
     """The rule "Booked" is edited in the app, which reads the settings and saves them whole."""
     await site.ask("GET", "/api/settings")
     settings = site.tape[-1][2]["body"]
-    rules = [{**rule, "template_id": template} if rule["id"] == "booked" else rule for rule in settings["rules"]]
+    rules = [{**rule, **edited} if rule["id"] == "booked" else rule for rule in settings["rules"]]
     await site.ask("PUT", "/api/settings", json={**settings, "rules": rules})
 
 
-async def stocktaking(site: TapedSite, day: str, value: bool) -> None:
+async def stocktaking(site: TapedSite, day: str, value: bool | None) -> None:
     await site.ask("PUT", "/api/conditions/stocktaking/by-hand", json={"date": day, "value": value})
 
 
 async def tuesday(site: TapedSite) -> None:
-    await site.until("09:22")
+    site.mark("the first read: a tick that did not wait for it would light the hall for 'Long day', the default, before 'Quiet day'")
+    await site.begin()
+    await site.until("09:27")
     site.mark("a booking for today: before the hall's 'decide by', after the square's")
-    site.calendar_event(BOOKINGS, "2026-09-22", "Flower club", start="2026-09-22T14:00:00-07:00", end="2026-09-22T17:00:00-07:00")
-    await site.until("09:23")
+    times = {"start": "2026-09-22T14:00:00-07:00", "end": "2026-09-22T17:00:00-07:00"}
+    site.calendar_event(BOOKINGS, "2026-09-22", "Flower club, outside", **times)
+    await site.until("09:28")
     await the_week(site, "main")
-    await site.until("09:34")
+    await site.until("09:39")
     site.mark("somebody goes in and out of the hall: a tick fourteen minutes after the tick that read last, and one fifteen minutes after it")
     await site.state(DOOR, "on")
-    await site.until("09:35")
+    await site.until("09:40")
     await site.state(DOOR, "off")
-    await site.until("09:36")
+    await site.until("09:56")
     await the_week(site, "square")
+    await site.until("12:00")
+    site.mark("the hall's 'decide by', to the second: the rule 'Booked' is edited to give 'Long day', too late for today")
+    await the_rule_booked_is(site, template_id="long_day")
     await site.until("13:10")
     site.mark("'Cadence: Market' for today, after both have decided")
     site.calendar_event(NOTICES, "2026-09-22", "Cadence: Market")
     await site.until("14:20")
     site.mark("'Stocktaking' is switched on by hand for today, after 'decide by'")
     await stocktaking(site, "2026-09-22", True)
+    await site.until("19:00")
+    site.mark("and back to its own rules: at once, as the last chapter of 'Market day' starts this very second")
+    await stocktaking(site, "2026-09-22", None)
+    await site.until("22:00")
+    site.mark("the stalls' power goes on")
+    await site.state(POWER, "on")
 
 
 async def wednesday(site: TapedSite) -> None:
     await site.until("07:20", 23)
     await the_week(site, "main")
     await the_week(site, "square")
+    await site.until("07:50")
+    site.mark("a booking outside for today, on a day that a sensor gave the square: it is not judged again")
+    site.calendar_event(BOOKINGS, "2026-09-23", "Bulb sale, outside")
     await site.until("08:10")
-    site.mark("the rule 'Booked' is edited while the day is open: it now gives 'Long day'")
-    await the_rule_booked_gives(site, "long_day")
-    await site.until("13:10")
-    site.mark("and edited back, now that the day is fixed")
-    await the_rule_booked_gives(site, "booked_day")
+    site.mark("the rule 'Booked' is edited while the day is open, in its note alone")
+    await the_rule_booked_is(site, note="Choir in")
+    await site.until("10:00")
+    site.mark("the stalls' power goes off")
+    await site.state(POWER, "off")
+    await site.until("11:59:59")
+    site.mark("a second before the hall's 'decide by': the rule 'Booked' is edited to give 'Booked day' again")
+    await the_rule_booked_is(site, template_id="booked_day")
+    await site.until("12:00")
+    await site.state(DOOR, "on")  # (whoever comes in wakes a tick: from here on they are on the five minutes again)
+    await site.until("12:05")
+    await site.state(DOOR, "off")
 
 
 async def the_night_without_bookings(site: TapedSite) -> None:
@@ -213,7 +246,7 @@ async def the_night_without_bookings(site: TapedSite) -> None:
     await site.until("00:25")
     await site.state(DOOR, "off")
     await site.until("00:48")
-    site.mark("the calendar answers again, but takes four seconds; somebody comes in while the tick waits for it")
+    site.mark("a slow read holds up whoever comes in: the calendar answers again, but takes four seconds, and the tick waits for it")
     site.calendar_answers(BOOKINGS, True)
     site.answers(READ, after=4)
     await site.until("00:50:01")
@@ -238,6 +271,9 @@ async def thursday(site: TapedSite) -> None:
     await site.until("07:33")
     site.mark("and reads them again")
     site.answers(READ)
+    await site.until("07:41")
+    await the_week(site, "main")
+    await the_week(site, "square")
     await site.until("08:12")
     site.mark("'Cadence: Market' for today, while both days are open")
     site.calendar_event(NOTICES, "2026-09-24", "Cadence: Market")
@@ -251,57 +287,67 @@ async def thursday(site: TapedSite) -> None:
 
 async def script(site: TapedSite) -> None:
     the_building(site.ha)
+    site.calendar_event(NOTICES, "2026-09-22", "Street closed for paving")  # (no booking: on the calendar that no rule reads for one)
     site.calendar_event(BOOKINGS, "2026-09-23", "Choir rehearsal")
-    site.calendar_event(BOOKINGS, "2026-09-24", "Youth theatre")
-    await site.begin()
+    site.calendar_event(BOOKINGS, "2026-09-24", "Youth theatre, outside")
+    site.calendar_event(NOTICES, "2026-09-26", "Cadence: No market")  # (a Saturday)
     await tuesday(site)
     await wednesday(site)
     await the_night_without_bookings(site)
     await thursday(site)
 
 
+# What happened, and not the second at which a read brought it: that is for the recording to hold.
 EVIDENCE = [
-    # A calendar rule takes a day as it starts, in the hall and on the square; the rule beneath it takes a day that is not booked.
-    ("log", "'Booked' takes 2026-09-23: Booked day (calendar: Choir rehearsal)"),
-    ("log", "'Booked outside' takes 2026-09-23: Booked square (calendar: Choir rehearsal)"),
-    ("put", '"at": "2026-09-23T00:00:00-07:00"'),
+    # The first read: the first look sent is that of the day the rules give.
     ("log", "'Weekdays' takes 2026-09-22: Quiet day (Tuesday)"),
-    # A booking read before "decide by" replaces the day, by the first tick after the Planner's own read, from the next chapter.
-    ("log", "2026-09-22: now 'Booked day' (Booked), was 'Quiet day' (Weekdays): calendar: Flower club, from the next chapter"),
-    ("put", '"at": "2026-09-22T09:25:00-07:00"'),
+    ("log", "Entering 'Quiet'"),
+    # A calendar rule takes a day as it starts; an event on a calendar the rule does not read is no booking, though it is read.
+    ("log", "'Booked' takes 2026-09-23: Long day (calendar: Choir rehearsal)"),
+    ("put", '"at": "2026-09-23T00:00:00-07:00"'),
+    ("http", '"summary": "Street closed for paving"'),
+    # A booking read before "decide by" replaces the day from the next chapter.
+    ("log", "2026-09-22: now 'Booked day' (Booked), was 'Quiet day' (Weekdays): calendar: Flower club, outside, from the next chapter"),
     ("put", '"name": "Booked", "t": "2026-09-22T11:00:00-07:00"'),
     # Read after "decide by" it is only said, in Activity and in the Planner.
     ("log", "2026-09-22: the calendar and the rules now give 'Booked square' (Booked outside); today stays as decided"),
     ("http", '"calendar_says": "the calendar and the rules now give \'Booked square\' (Booked outside); today stays as decided"'),
-    # One calendar does not answer: the day that starts meanwhile is as last known, until it answers, late.
+    # On a day that a sensor gave, one is read and changes nothing, nor does the sensor.
+    ("log", "'Power outside' takes 2026-09-23: Market square (binary_sensor.square_power is on)"),
+    ("http", '"summary": "Bulb sale, outside"'),
+    ("put", '"name": "Stalls", "t": "2026-09-23T08:30:00-07:00"'),
+    # One calendar does not answer: the day that starts meanwhile is as last known, until it answers, and somebody comes in then.
     ("log", 'The calendar \\"calendar.hall_bookings\\" could not be read'),
-    ("log", "'Booked' takes 2026-09-24: Booked day (calendar: Youth theatre), as last known: the calendar could not be read"),
-    ("page", '"now": "2026-09-24T00:20:20-07:00"'),
+    ("log", "'Booked' takes 2026-09-24: Booked day (calendar: Youth theatre, outside), as last known: the calendar could not be read"),
     ("log", 'The calendar \\"calendar.hall_bookings\\" is being read again'),
-    ("put", '"from": "On", "t": "2026-09-24T00:50:04-07:00", "to": "In use"'),
+    ("put", '"from": "On", "t": "2026-09-24T00:50:'),
     # Every calendar is refused, for a page and for a tick, and they are read again.
     ("refused", '"error": "the calendars are not loaded"'),
     ("log", "The calendars could not be read: the calendars are not loaded"),
     ("log", "The calendars are being read again"),
-    # A condition picked by a calendar: before "decide by" it gives the day, after it is only said.
+    # A condition picked by a calendar: before "decide by" it gives the day, after it is only said; and it can be picked off.
     ("log", "2026-09-24: now 'Market day' (Market), was 'Booked day' (Booked): switched on by the calendar: Cadence: Market, from the next chapter"),
     ("log", "2026-09-24: now 'Market square' (Market outside), was 'Booked square' (Booked outside): switched on by the calendar"),
     ("put", '"name": "Stalls", "t": "2026-09-24T08:30:00-07:00"'),
     ("log", "2026-09-22: the calendar and the rules now give 'Market day' (Market); today stays as decided"),
-    # A look goes by the same condition, also on that fixed day.
-    ("log", "Entering 'Evening' · Market on"),
+    ("http", '"why": "switched off by the calendar: Cadence: No market"'),
     # One switched by hand gives the day before "decide by", and after it too; switched off, the day goes back.
     ("log", "2026-09-24: now 'Stocktaking day' (Stocktaking), was 'Market day' (Market): switched on by hand, from the next chapter"),
     ("log", "2026-09-24: now 'Market day' (Market), was 'Stocktaking day' (Stocktaking): switched on by the calendar: Cadence: Market"),
     ("put", '"name": "Market", "t": "2026-09-24T10:00:00-07:00"'),
     ("log", "2026-09-22: now 'Stocktaking day' (Stocktaking), was 'Booked day' (Booked): switched on by hand, from the next chapter"),
     ("put", '"name": "Stocktaking", "t": "2026-09-22T15:00:00-07:00"'),
-    # A rule edited: the open day follows it, a fixed one says so.
-    ("log", "2026-09-23: now 'Long day' (Booked), was 'Booked day' (Booked): calendar: Choir rehearsal, from the next chapter"),
-    ("put", '"name": "Booked", "t": "2026-09-23T09:00:00-07:00"'),
-    ("log", "2026-09-23: the calendar and the rules now give 'Booked day' (Booked); today stays as decided"),
+    # A day replaced when its new template has no chapter still to start changes at once; the look goes by the picked condition too.
+    ("log", "2026-09-22: now 'Market day' (Market), was 'Stocktaking day' (Stocktaking): switched on by the calendar: Cadence: Market, at once"),
+    ("log", "Template change → 'Evening' · Market on"),
+    # A rule edited: a second before "decide by" the day follows it, at "decide by" it is only said. An edit of its note alone counts.
+    ("log", "2026-09-23: now 'Booked day' (Booked), was 'Long day' (Booked): calendar: Choir rehearsal, from the next chapter"),
+    ("put", '"name": "Evening", "t": "2026-09-23T19:00:00-07:00"'),
+    ("log", "2026-09-22: the calendar and the rules now give 'Long day' (Booked); today stays as decided"),
+    ("log", "2026-09-23: now 'Long day' (Booked), was 'Long day' (Booked): calendar: Choir rehearsal"),
+    ("put", '"set": {"note": "Choir in", "occupied": true}'),
     # The Planner is answered each morning, with the day as it was decided then.
-    ("http", '"at": "2026-09-22T08:50:00-07:00"'),
+    ("http", '"at": "2026-09-22T09:10:00-07:00"'),
     ("http", '"at": "2026-09-23T00:00:00-07:00", "matched": ["booked", "weekdays"]'),
     ("http", '"at": "2026-09-24T00:00:00-07:00"'),
 ]
