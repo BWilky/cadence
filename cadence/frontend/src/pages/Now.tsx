@@ -99,7 +99,8 @@ export function Now({ live }: { live: Live }) {
   // chip, what becomes of a change by hand, how the away lights stand, and Away lights now (the engine drops that request while off).
   // Facts stay (an away period; which chapter runs and which is next, as the clock goes on), and so does what a person does: End
   // away, Re-apply, Recompute.
-  const state = stateOf(st);
+  const { state } = stateOf(st);
+  const off = state === "off";
   // The latest change by hand, from today, that did not start a hold. While a hold is in force only the hold card shows:
   // an earlier change's line (put back, say) would read as what is happening now.
   const hc = st.hand_change;
@@ -290,7 +291,7 @@ export function Now({ live }: { live: Live }) {
                     </Chip>
                   ))}
                 </div>
-                <p className="help">Applying a chapter by hand releases any hold and fires its scenes immediately.{state === "off" ? null : " The schedule takes over again at the next chapter."}</p>
+                <p className="help">Applying a chapter by hand releases any hold and fires its scenes immediately.{off ? null : " The schedule takes over again at the next chapter."}</p>
               </div>
             ) : null}
           </Section>
@@ -305,9 +306,9 @@ export function Now({ live }: { live: Live }) {
             ) : null}
             {away?.active && awayLine ? (
               <div className="sub">
-                <Row compact icon={AWAY_ICON} tone={state === "off" ? undefined : away.sensor_down ? "warn" : away.state === "visit" ? "on" : undefined} title={awayLine.title} sub={state === "off" ? null : awayLine.sub} />
+                <Row compact icon={AWAY_ICON} tone={off ? undefined : away.sensor_down ? "warn" : away.state === "visit" ? "on" : undefined} title={awayLine.title} sub={off ? null : awayLine.sub} />
                 <div className="join">
-                  {away.state === "visit" && state !== "off" ? (
+                  {away.state === "visit" && !off ? (
                     <Btn disabled={busy} title="For someone on the way out: go to the away lights without waiting for the quiet time" onClick={() => answered(awayApi.now)}>
                       Away lights now
                     </Btn>
@@ -331,7 +332,7 @@ export function Now({ live }: { live: Live }) {
                 }
               />
             ) : null}
-            {state === "off" ? null : (
+            {off ? null : (
               <>
                 <div className="divider" />
                 {state === "hold" ? (

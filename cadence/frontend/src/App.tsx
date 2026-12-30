@@ -58,11 +58,12 @@ export default function App() {
   }, [current]);
 
   // One chip summarising the engine, like "1 offline" on the sheets.
-  const chip = !st ? (
+  const stands = st && stateOf(st);
+  const chip = !stands ? (
     <Chip tone={live.connected ? undefined : "warn"}>{live.connected ? "connecting…" : "offline"}</Chip>
-  ) : stateOf(st) === "off" ? (
-    <Chip>{capital(howOff(st.paused!))}</Chip>
-  ) : stateOf(st) === "hold" ? (
+  ) : stands.state === "off" ? (
+    <Chip>{capital(howOff(stands.paused))}</Chip>
+  ) : stands.state === "hold" ? (
     <Chip tone="warn">Holding</Chip>
   ) : (
     <Chip tone="on">{st.dry_run ? "Running · dry run" : "Running"}</Chip>

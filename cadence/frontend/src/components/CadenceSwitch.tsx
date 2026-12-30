@@ -5,9 +5,11 @@ import type { EngineStatus, Paused } from "../types";
 import { Act, Btn, Dialog, Row, Toggle, useSettle } from "./ui";
 
 /** How the storyline shown stands, in the order of the status entity's state (`publish.status_state`): off comes before a manual
- * hold, which neither keeps nor gives back anything while it is off. Whatever a page says of what Cadence does by itself asks this. */
-export function stateOf(st: EngineStatus): "off" | "hold" | "running" {
-  return st.paused ? "off" : st.hold.active ? "hold" : "running";
+ * hold, which neither keeps nor gives back anything while it is off. Whatever a page says of what Cadence does by itself asks this.
+ * With "off" comes how it is off, for `howOff`. */
+export function stateOf(st: EngineStatus): { state: "off"; paused: Paused } | { state: "hold" | "running" } {
+  if (st.paused) return { state: "off", paused: st.paused };
+  return { state: st.hold.active ? "hold" : "running" };
 }
 
 /** How Cadence is off, in the server's words for it (`Paused.off`): "off", or "off until 06:46". */

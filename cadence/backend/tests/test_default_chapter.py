@@ -1251,13 +1251,13 @@ async def test_a_template_with_no_default_sends_its_lamps_as_before(tmp_path, mo
     name, every look's lamp targets and every call the lamp runner makes are the same, step by step, as with the new
     step forced off (the targets of the look's own lamp scenes, as in 0.22.0); and each look's targets are exactly those."""
     with monkeypatch.context() as off:
-        off.setattr(Engine, "_look_lamps", lambda self, chapter, chosen, ctx, src_day: self._lamp_targets(chosen))
+        off.setattr(Engine, "_look_lamps", lambda self, run, chosen, ctx, t: self._lamp_targets(chosen))
         before = await _lamps_day(tmp_path, "off", unnamed, default)
     looked: list[tuple] = []
     look = Engine._look_lamps
 
-    def spied(self, chapter, chosen, ctx, src_day):
-        got = look(self, chapter, chosen, ctx, src_day)
+    def spied(self, run, chosen, ctx, t):
+        got = look(self, run, chosen, ctx, t)
         looked.append((got, self._lamp_targets(chosen)))
         return got
 

@@ -728,7 +728,7 @@ async def test_settings_saved_while_a_tick_waits_count_from_the_next_tick(engine
         s.default_template_id = tid
         engine.save_settings(s)
 
-    async def saved_meanwhile(day) -> None:
+    async def saved_meanwhile(moment) -> None:
         runs("new")
 
     runs("old")
