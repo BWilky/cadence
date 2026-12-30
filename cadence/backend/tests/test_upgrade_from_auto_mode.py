@@ -38,7 +38,9 @@ HOURS = {"windows": {str(day): [{"start": "06:00", "end": "23:30"}] for day in r
 NO_HOURS = {"windows": {}}
 MONDAYS = {"windows": {"0": [{"start": "06:00", "end": "09:00"}, {"start": "17:00", "end": "22:00"}], "1": []}}
 SWITCH = "Cadence has one switch now: on, off, or off for the rest of today."
-NEVER = "This storyline never drove its lights and now will"
+NOTHING_TO_GO_BY = (
+    "Auto mode had nothing to go by here, so by itself it never switched this storyline on. Cadence now drives its lights all day."
+)
 
 
 # ------------------------------------------------------------------------------------- what 0.30.0 left
@@ -78,7 +80,7 @@ def _storyline(store: Store, sid: str, name: str, auto: dict, **own) -> None:
 
 
 def _left_by_0_30(store: Store) -> None:
-    """Four storylines: the first by hours, one that always drove, one by hours and a switch, and one that never drove, whose document
+    """Four storylines: the first by hours, one that always drove, one by hours and a switch, and one with nothing to go by, whose document
     says nothing of auto mode (made by hand): its view must not take the first one's hours for its own."""
     rules = [_rule("closed", "Closed Mondays", "off"), _rule("group", "Groups"), _rule("open", "Open house", "on")]
     site = {**Settings().model_dump(), "schema_version": 2, "site_name": "Example Hall", "rules": rules}
@@ -109,7 +111,7 @@ SAID = {
         "These days lose their own auto mode choice and will run: 2026-12-31",
         "These rules no longer switch auto mode: Lit garden",
     ],
-    "cabins": [NEVER],
+    "cabins": [NOTHING_TO_GO_BY],
 }
 
 
@@ -168,17 +170,17 @@ def _gone(what: str) -> str:
     ("auto", "says"),
     [
         # by its hours alone: the switch counted for nothing
-        (_auto("schedule"), [NEVER]),
+        (_auto("schedule"), [NOTHING_TO_GO_BY]),
         (_auto("schedule", HOURS), [_gone("hours on 7 days")]),
-        (_auto("schedule", entity="switch.a"), [_gone("the switch switch.a"), NEVER]),
+        (_auto("schedule", entity="switch.a"), [_gone("the switch switch.a"), NOTHING_TO_GO_BY]),
         (_auto("schedule", HOURS, "switch.a"), [_gone("hours on 7 days, the switch switch.a")]),
         # by the switch alone: the hours did
-        (_auto("entity"), [NEVER]),
-        (_auto("entity", MONDAYS), [_gone("hours on 1 day"), NEVER]),
+        (_auto("entity"), [NOTHING_TO_GO_BY]),
+        (_auto("entity", MONDAYS), [_gone("hours on 1 day"), NOTHING_TO_GO_BY]),
         (_auto("entity", entity="switch.a"), [_gone("the switch switch.a")]),
         (_auto("entity", MONDAYS, "switch.a"), [_gone("hours on 1 day, the switch switch.a")]),
         # by whichever there was
-        (_auto("either"), [NEVER]),
+        (_auto("either"), [NOTHING_TO_GO_BY]),
         (_auto("either", MONDAYS), [_gone("hours on 1 day")]),
         (_auto("either", entity="switch.a"), [_gone("the switch switch.a")]),
         (_auto("either", HOURS, "switch.a"), [_gone("hours on 7 days, the switch switch.a")]),
@@ -188,7 +190,7 @@ def _gone(what: str) -> str:
         (_auto("always", entity="switch.a"), [_gone("the switch switch.a")]),
         (_auto("always", HOURS, "switch.a"), [_gone("hours on 7 days, the switch switch.a")]),
         # one that does not say went by whichever there was
-        ({}, [NEVER]),
+        ({}, [NOTHING_TO_GO_BY]),
         ({"auto_schedule": HOURS}, [_gone("hours on 7 days")]),
     ],
 )
@@ -283,7 +285,7 @@ def test_a_store_already_upgraded_is_not_touched(store, fake_ha, tmp_path):
 
 
 def test_the_next_version_does_not_run_this_step_again(store, monkeypatch):
-    """Run on a store without auto mode it would find nothing to go by, and tell every storyline that it never drove."""
+    """Run on a store without auto mode it would find nothing to go by, and tell every storyline so."""
     _left_by_0_30(store)
     migrate_settings(store, NOW)
     before = _documents(store)
@@ -377,9 +379,9 @@ def test_a_settings_file_put_back_from_before_is_upgraded_again(store, fake_ha, 
     hours, _, rules = SAID["main"]
     assert _said(store) == {
         "main": [*SAID["main"], hours, rules],  # they were there again; the days are its own documents, and were not
-        "exterior": [NEVER],  # known, and accepted: that it always drove was in its own document, and went the first time
-        "garden": [*SAID["garden"], NEVER],
-        "cabins": [NEVER, NEVER],
+        "exterior": [NOTHING_TO_GO_BY],  # known, and accepted: that it always drove was in its own document, and went the first time
+        "garden": [*SAID["garden"], NOTHING_TO_GO_BY],
+        "cabins": [NOTHING_TO_GO_BY, NOTHING_TO_GO_BY],
     }
 
 

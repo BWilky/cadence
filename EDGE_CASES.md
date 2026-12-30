@@ -291,18 +291,19 @@ Most entries are one of a few mistakes. Check a new feature against each.
 
 ### The next version's upgrade, on a store that has had that one
 - **Catch (would have):** the step ran whenever the store was not at the newest version, and not only from a version below its own. At
-  the next change of the settings' shape it would have run on a store without auto mode, found nothing to go by, and told every
-  storyline that it never drove its lights.
+  the next change of the settings' shape it would have run on a store without auto mode, and told every storyline that auto mode had
+  nothing to go by there.
 - **Rule now:** each step asks for its own version (`if version < 3`), as the two before it do.
 - **Guarded by:** `tests/test_upgrade_from_auto_mode.py::test_the_next_version_does_not_run_this_step_again`.
 
 ### Hours that counted for nothing
 - **Scenario:** a storyline was set to go by its switch in Home Assistant and had hours but no switch; or by its hours, and had a switch
   but no hours.
-- **Catch (would have):** it never drove its lights and now does, but was told only that its hours were removed: whether it had driven was
-  judged by whether it had anything, not by what it went by.
+- **Catch (would have):** auto mode never came on there by itself, and now Cadence drives its lights all day; but it was told only that its
+  hours were removed: that was judged by whether it had anything, not by what it went by.
 - **Rule now:** judged by the source: hours for "schedule", the switch for "entity", one of the two for "either". Such a storyline is told
-  both: what was removed, and that it now drives.
+  both: what was removed, and "Auto mode had nothing to go by here, so by itself it never switched this storyline on. Cadence now drives
+  its lights all day." The first wording was "never drove its lights", which the upgrade cannot know (see "Known and accepted").
 - **Guarded by:** `tests/test_upgrade_from_auto_mode.py::test_what_a_storyline_is_told_goes_by_what_it_had` (every combination).
 
 ### "Off today" in force at that upgrade
@@ -510,14 +511,15 @@ Most entries are one of a few mistakes. Check a new feature against each.
 - **Guarded by:** `tests/test_resume.py::test_resume_on_lights_found_on_with_nothing_sent_yet_sends_nothing`,
   `::test_resume_on_lights_found_on_after_the_look_was_sent_puts_it_back`.
 
-### A change before the first tick after a start
-- **Scenario:** the add-on starts while Home Assistant is up, and an LED of a keypad lights before the first tick: somebody presses it, or
-  the look that was fading in when the add-on stopped lands.
-- **Catch:** what runs is not worked out yet, and nothing in memory says what is still coming up, so it would have been taken for a press
-  and begun a manual hold until the next chapter. Until 0.30.0 it was passed over by the way: "auto mode is off" was also said when there
-  was no tick yet. That went with auto mode, and for a moment in 0.31.0's making such a press held.
-- **Rule now:** it is said for itself: until a tick has got through since the start Cadence is not running the look
-  (`_not_running_the_look`: "Cadence has only just started"), and nothing is judged. That holds as long as every tick fails.
+### A change before the first tick has got through
+- **Scenario:** an LED of a keypad lights while the engine hears Home Assistant and has not got through a tick yet: a storyline just added
+  to a running site, a first tick that comes late or takes long, or every tick failing since the start.
+- **Catch:** what runs is not worked out yet, so the change would have been judged against nothing and begun a manual hold until the next
+  chapter. Until 0.30.0 it was passed over by the way: "auto mode is off" was also said when there was no tick yet. That went with auto
+  mode, and for a moment in 0.31.0's making such a change began a hold.
+- **Rule now:** it is said for itself: until a tick has got through Cadence is not running the look (`_not_running_the_look`: "Cadence has
+  only just started"), and nothing is judged. At an ordinary start this covers nothing: the first tick is through before Home Assistant
+  has connected. What is left open then is under "Known and accepted".
 - **Guarded by:** `tests/test_restart_watch.py::test_a_change_before_the_first_tick_after_a_start_is_nobodys`.
 
 ### A change just after a restart
@@ -769,6 +771,15 @@ One switch for each storyline, on or off, and off for good or "for the rest of t
 - **Catch:** the command took it as off; the route refused it with a 422 of its own, before the switch was asked.
 - **Rule now:** the route lets any value through (`SwitchBody`), and none, and `Engine.use_switch` judges it for both, in the same words.
 - **Guarded by:** `::test_the_command_and_the_route`.
+
+### Whose switch it was
+- **Scenario:** a site with an indoor and an outdoor storyline; somebody switches one of them off from a card, or changes its template
+  while it is off.
+- **Catch:** the answer was "Cadence is off" whichever it was, though each has a switch of its own; and the pages, which had begun to
+  name the storyline by a rule of their own, said it otherwise than the server.
+- **Rule now:** the server words how the switch stands, in one place (`Engine._as_switched`): "Cadence" on a site with one storyline that
+  runs, the storyline's name where there are more. Activity says Cadence as ever: its lines are kept and shown for each storyline.
+- **Guarded by:** `tests/test_site_storylines.py::test_the_switchs_answers_name_the_storyline_when_the_site_has_more_than_one`.
 
 ### A command that said the opposite
 - **Catch (would have):** the first build called the command `pause`, so `pause` with `on` switched Cadence off. The cards and
@@ -4848,11 +4859,13 @@ in this repository. That is a debt. Go through these again when the router, the 
   Cadence no longer knows of it, as for a manual hold. Likelihood 1, effect 2, score 2. Read, not tried.
 - "Go to the away lights now", asked for while Cadence is off, answers that it is going and does nothing, then or later. As before
   0.31.0 with "Off today". Likelihood 1, effect 1, score 1. Read, not tried.
-- A storyline whose auto mode had nothing to go by (no hours, no switch in Home Assistant, not "always") never drove its lights; since
-  0.31.0 it does, from the first start. Its Activity says so ("This storyline never drove its lights and now will"), and nothing asks
-  first. It says so too of one that did drive on the days that run only when occupied, or in away periods: those passed over the hours.
-  Every storyline made in the app started with "always" and in a dry run, so it needs an older or a hand-made one. Likelihood 1, effect 3,
-  score 3. The line is pinned by `tests/test_upgrade_from_auto_mode.py::test_what_a_storyline_is_told_goes_by_what_it_had`.
+- A storyline whose auto mode had nothing to go by (no hours, no switch in Home Assistant, not "always") has its lights driven all day
+  since 0.31.0, from the first start. Its Activity says so ("Auto mode had nothing to go by here, so by itself it never switched this
+  storyline on. Cadence now drives its lights all day."), and nothing asks first. What it did until then the upgrade cannot know, and does
+  not say. It was driven all the same on: a day set to "On all day", or given hours of its own; a day a rule had set to on; a day somebody
+  had pressed "Force on today"; a day that runs only when occupied; and in an away period. Every storyline made in the app started with
+  "always" and in a dry run, so it needs an older or a hand-made one. Likelihood 1, effect 3, score 3. The line is
+  pinned by `tests/test_upgrade_from_auto_mode.py::test_what_a_storyline_is_told_goes_by_what_it_had`.
 - What 0.31.0 took out is said in Activity alone, among all its other lines, and nothing on a page points at it. Likelihood 2 (only a
   storyline that had hours, a switch, or a day or a rule of its own), effect 1, score 2.
 - Hours that "always" passed over are named as removed too: they had no effect, and the line reads as if they had. Likelihood 2 (whoever
@@ -4862,9 +4875,9 @@ in this repository. That is a debt. Go through these again when the router, the 
   effect 1, score 1. Read, not tried.
 - Back on 0.30.0 and forward again, without the settings saved in between: the version is still there, so the upgrade does not run, and
   a day's or a rule's own auto mode choice made there is ignored without a word. Likelihood 1, effect 1, score 1. Read, not tried.
-- A pre-upgrade settings document put back by hand, as it was stored, makes the upgrade of 0.31.0 run again. A second storyline that always
-  drove is then told that it never did: its own "always" is in its own document, and was taken out the first time. Only the line is
-  wrong. Likelihood 1, effect 1, score 1. Pinned by
+- A pre-upgrade settings document put back by hand, as it was stored, makes the upgrade of 0.31.0 run again. A second storyline that was
+  set to "always" is then told that auto mode had nothing to go by: its "always" is in its own document, and was taken out the first
+  time. Only the line is wrong. Likelihood 1, effect 1, score 1. Pinned by
   `tests/test_upgrade_from_auto_mode.py::test_a_settings_file_put_back_from_before_is_upgraded_again`.
 - "Off today" carried over by the upgrade counts from the moment of the upgrade. Pressed after midnight and upgraded before that day's
   first chapter, it is over at that morning's first fixed change, where it would have lasted to midnight. Likelihood 1 (an update in the
@@ -4877,3 +4890,7 @@ in this repository. That is a debt. Go through these again when the router, the 
   today's last chapter has started. Loud by choice: passed over, it would say "off until 00:00" with nobody knowing why. Likelihood 1,
   effect 2, score 2. That it comes out is pinned by
   `tests/test_off_today.py::test_a_fault_of_the_code_is_not_taken_for_a_day_that_cannot_be_read`.
+- A keypad light that lights after the first tick of a start and before the first tick connected to Home Assistant is judged as a press.
+  When it is the look that was still fading in as the add-on stopped, that begins a manual hold until the next chapter: which LEDs are
+  expected is kept in memory only. As it was for a building that always drove. Likelihood 1 (the seconds between two ticks, at the end of
+  a fade that ran across the restart), effect 2, score 2. Tried by hand; no test. (See "A change before the first tick has got through".)

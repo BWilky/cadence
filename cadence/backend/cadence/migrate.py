@@ -191,10 +191,14 @@ def _without_auto_mode(store: StorylineStore, now: datetime) -> list[str]:
             f"Auto mode is gone: Cadence now drives all day. Removed here: {', '.join(had)}. "
             "Cadence has one switch now: on, off, or off for the rest of today."
         )
-    # What the source went by: with none of that it was never on, whatever else was set ("either", the default, went by both).
+    # What the source went by: with none of that it never came on by itself, whatever else was set ("either", the default, went by both).
+    # Whether it was on all the same is not known here: a day, a rule or a person could switch it on, and so could the modes that ask
+    # whether anyone is there.
     went_by = {"always": True, "schedule": days, "entity": entity}.get(str(source), days or entity)
     if not went_by:
-        notes.append("This storyline never drove its lights and now will")
+        notes.append(
+            "Auto mode had nothing to go by here, so by itself it never switched this storyline on. Cadence now drives its lights all day."
+        )
     rules = [rule for rule in _entries(settings.get("rules")) if rule.pop("auto", "default") != "default"]
     put(KIND_SETTINGS, "main", settings, was)
 

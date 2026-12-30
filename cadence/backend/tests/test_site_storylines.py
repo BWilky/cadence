@@ -10,7 +10,10 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
+from cadence.api.routes import build_router
 from cadence.config import Options
 from cadence.engine import hands, lamp_runner
 from cadence.engine.hands import HandChange
@@ -235,6 +238,43 @@ async def test_a_new_storyline_changes_nothing_of_the_firsts(tmp_path):
     alone, beside = await morning("alone", add=False), await morning("beside", add=True)
     assert len(alone[0]) > 3 and alone[1]
     assert beside == alone
+
+
+async def _switched(site, eng) -> list[str]:
+    """What a storyline's switch answers, by the command and by the route, and a template changed today while it is off."""
+    app = FastAPI()
+    app.include_router(build_router(site))
+    page, said = TestClient(app), []
+    for mode in ("off", "off_today", "on"):
+        assert await eng.handle_command({"command": "switch", "mode": mode})
+        answer = page.post("/api/engine/switch", json={"mode": mode}, params={"storyline": eng.storyline}).json()
+        assert answer == {"ok": True, "message": eng.last_command["message"]}
+        said.append(answer["message"])
+    await eng.switch_off(today=True)
+    said.append((await eng.swap_template({"template_id": eng.settings().default_template_id}))[1].partition(" (saved, ")[2])
+    await eng.switch_on()
+    return said
+
+
+async def test_the_switchs_answers_name_the_storyline_when_the_site_has_more_than_one(store, fake_ha, tmp_path):
+    """Each has a switch of its own: "Cadence is off" would leave open whose. Activity says Cadence as ever: it is kept for each."""
+
+    def of(subject: str) -> list[str]:  # (both run a template with a chapter at 00:00)
+        return [f"{subject} is off", f"{subject} is off until 00:00", f"{subject} is on", f"{subject} is off until 00:00)"]
+
+    site = _site(store, fake_ha, tmp_path)
+    s = site.main.settings()
+    s.site_name = "Example Hall"
+    site.main.save_settings(s)
+    assert await _switched(site, site.main) == of("Cadence")  # one storyline: whatever the site is called
+    ext = await _exterior(site, fake_ha)
+    assert await _switched(site, ext) == of("Exterior") and await _switched(site, site.main) == of("Example Hall")
+    await site.change("exterior", name="Outside")
+    assert await _switched(site, ext) == of("Outside")
+    lines = {line["message"] for line in store.recent_log(500) if line["kind"] == "switch"}
+    assert lines == {"Cadence switched off", "Cadence switched off until 00:00", "Cadence switched on"}
+    await site.remove("exterior")
+    assert await _switched(site, site.main) == of("Cadence")
 
 
 async def test_a_storyline_added_while_home_assistant_is_away(store, fake_ha, tmp_path):

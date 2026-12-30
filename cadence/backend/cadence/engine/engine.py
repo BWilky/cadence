@@ -2423,7 +2423,13 @@ class Engine:
             await self.switch_on(who)
         else:
             await self.switch_off(today=given == "off_today", who=who)
-        return True, f"Cadence is {self.paused.off if self.paused is not None else 'on'}"
+        return True, self._as_switched()
+
+    def _as_switched(self) -> str:
+        """How the switch stands, as whoever asks is told: "Cadence is off until 06:46". On a site with more than one storyline that
+        runs it names this one, whose switch it is. (Activity says Cadence: its lines are kept and shown for each storyline.)"""
+        subject = self.storyline_name() if list(self.others()) else "Cadence"
+        return f"{subject} is {self.paused.off if self.paused is not None else 'on'}"
 
     async def switch_off(self, today: bool = False, who: str | None = None) -> None:
         """Cadence is off from now, until somebody switches it on, or with `today` for the rest of today. It then sends nothing that
@@ -6363,7 +6369,7 @@ class Engine:
             runs_on = ""
             if on := request.get("runs_on"):
                 runs_on = f"; {on['name']} runs on from yesterday" + (" until it ends" if on["ends"] else "")
-            switched_off = f" (saved, Cadence is {self.paused.off})" if self.paused is not None else ""
+            switched_off = f" (saved, {self._as_switched()})" if self.paused is not None else ""
             tail = {
                 "next_chapter": takes_over,
                 "not_started": "; its first chapter has not started yet",
