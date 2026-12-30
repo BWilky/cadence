@@ -10,8 +10,8 @@ native Home Assistant scenes and **lamp scenes** (levels for ordinary Home Assis
 fade with the Lutron lights). The chapter itself carries the **music** (Bose CSP zone fades, mute,
 source, SpotifyPlus playlists, Sonos players), so every look of a chapter plays the same thing.
 
-Cadence only drives the building while **auto mode** is active: a weekly schedule, an external
-Home Assistant entity (a template `binary_sensor` you define), or either of them.
+Cadence drives the building around the clock. It has one switch, on or off: off until somebody switches it
+on again, or for the rest of today (see *Switching Cadence off* below).
 
 A building can have more than one storyline, each with its own lights and its own day: the rooms inside
 and the lights outside, say. See *Storylines* below. Everything before that chapter is about one
@@ -213,9 +213,7 @@ every template. Now a use can **end**, and a template can name a chapter that ru
   hand. To convert one that has a Nightlight chapter at both ends of the day: pick Nightlight as the
   default; give the evening chapter an end, with the condition the late Nightlight's start had or when
   the building is quiet; then remove the two Nightlight places from the template.
-- **Not yet.** Starting the default early by hand ("end this chapter now") is not offered. The
-  dashboard cards draw a chapter until the next one starts, an ended one included, until their own
-  release; the name on the tile is right.
+- **Not yet.** Starting the default early by hand ("end this chapter now") is not offered.
 
 **Ending when the building is quiet.** Choose **Ends when the building is quiet** and the evening lasts as
 long as people stay: until 22:00 on a quiet night, until two in the morning on a late one. You set four
@@ -259,8 +257,7 @@ What then happens, with a default beneath the day that fades over 10 minutes:
   when it was due, and somebody seen before that still brings the look back.
 - **It does not go with *Run only when occupied*,** which fades the lights off by itself. A template, or a day
   with its own chapters, that has both cannot be saved.
-- **Auto mode has to be on for it.** With a weekly schedule that stops at 23:30 nothing is sent after that,
-  so an evening that ends by itself wants auto mode set to *always*, or a schedule that covers the night.
+- **While Cadence is switched off** no fade begins: the chapter ends at its latest time.
 
 **A default beneath every day.** **Settings → General → Default beneath every day** is one chapter for the
 whole storyline, None to begin with. It is the default of every template, and of every day with its own
@@ -377,8 +374,8 @@ The rules, in the order you would meet them:
 - **What Activity and the day say.** Activity says `'Evening' started by light: 35 lx (the sun time was
   17:29)`, then the usual "Entering 'Evening' · On". The number is the smoothed light. The day's journal
   marks the chapter event `by: "light"`. It is remembered as a start that waits is: a restart keeps the
-  chapter started and sends nothing again. With auto mode off it is recorded and said with nothing sent,
-  and the look comes up once when auto mode returns.
+  chapter started and sends nothing again. While Cadence is switched off it is recorded and said with nothing
+  sent, and the look comes up once when Cadence is on again.
 - **Ends.** An end is read against the chapter's sun time, whatever moment it started by light, so a
   template means the same on a dark day as on a clear one. A chapter whose end is set to 19:00 and whose
   sun time is 19:43 ends at 19:00 the next day on both. An end that waits for a condition with no "no
@@ -517,7 +514,8 @@ goes by its own sensor, and already lights at once for whoever walks in. Three t
 
 - Somebody who is there already when Cadence starts, or when the sensor or Home Assistant comes back, gets the
   look over the fade. The next one to walk in gets it at once.
-- So does somebody who came while nothing could be sent: under a manual hold, or with auto mode off.
+- So does somebody who came while nothing could be sent, under a manual hold, say. (When Cadence is switched
+  on by hand the look comes at once, whoever is there.)
 - A motion sensor that is unavailable says nothing, and a look for motion then waits until it answers
   (motion seen just before still counts for the chapter's minutes).
 
@@ -633,7 +631,7 @@ week alone (no sensor in it, nor in any rule above it, nor in a named condition 
 the named conditions or the calendars are saved changed, the day is judged again, and if another rule
 now takes it, or none does, or the rule that took it has had its template or what it sets beside the
 template edited, the decision is replaced. What the old rule set beside the template
-(occupied, auto mode, its note) is taken back where the day still holds it, the new rule's is applied,
+(occupied, its note) is taken back where the day still holds it, the new rule's is applied,
 and Activity says what changed and why (`2026-12-24: now 'Standard day' (Booked), was 'Vacant'
 (Weekdays): calendar: Group visit, from the next chapter`). The new template comes in from its next
 chapter today, as **From the next chapter** does, or at once when it has no chapter left to start
@@ -724,8 +722,8 @@ template, it is when the new template's chapter, or its default, comes on. A cha
 chapter* is recorded when that chapter starts. When the default is running and the new template has
 the same one, it is recorded straight after the change instead; only a default that began that same
 day and whose look is not on, as in an empty building, still waits for the chapter. It counts on dry
-run, and on a *run only when occupied* day when nobody came in. It does not count when auto mode is
-off, while yesterday's last chapter is still running, on a day with its own chapters, or for a
+run, and on a *run only when occupied* day when nobody came in. It does not count while Cadence is
+switched off, while yesterday's last chapter is still running, on a day with its own chapters, or for a
 template that was chosen but replaced before it had run in any of these ways. Cadence keeps the last
 20 runs of each template, and begins from version 0.15.0: until a template next runs it reads
 "Not yet". Deleting a template deletes its runs.
@@ -810,8 +808,8 @@ name in the week, for today only while the day may still change.
   the rules, then the default template.
 - **A day with its own chapters** still shows the list. Choosing a template replaces the day's own
   arrangement of chapters, so the row asks you to press it again.
-- **Changes you have not saved are kept.** If you have changed auto mode or the notes and then pick a
-  template, your changes stay in the pane, waiting for **Save day**. **Save day** never changes the
+- **Notes you have not saved are kept.** If you have changed the day's notes and then pick a
+  template, they stay in the pane, waiting for **Save day**. **Save day** never changes the
   template: it keeps the one you picked.
 
 **Today asks how to switch.** A template picked for today changes what the lights do, so a pop-up
@@ -828,11 +826,9 @@ before you switch:
 
 - If the template runs only when occupied, it says the lights come on only when someone is there.
   Switching to it never lights an empty building (see *Changing today's template* below).
-- If auto mode would be off under the template, so the switch would change nothing yet, it says so in
-  place of the three choices, with the time auto mode comes on when the schedule gives one ("auto
-  mode is off until 18:00"). Its one button, **Set for today**, saves the choice, and the new
-  look comes up when auto mode does. If today runs only when occupied, switching out of it ends that,
-  and the pop-up says so: lights that are on stay on, and no longer fade off when nobody is there.
+- While Cadence is switched off, so that the change would do nothing yet, it says so in place of the
+  three choices ("Cadence is off until 06:46. Nothing changes by itself until then."). Its one button,
+  **Set for today**, saves the choice, and the new look comes up when Cadence is on again.
 
 The message after the switch says what it did: for *From the next chapter*, which chapter of the new
 template takes over and when; for a template that runs only when occupied, why the lights stayed as
@@ -900,7 +896,7 @@ day's times and chapters**. It starts closed. It starts open when the day alread
 chapters, and when you opened the day from a chapter. **Customise** gives the day its own
 arrangement: a list of the template's chapters, the same chapters from the Chapters page, that this
 date can arrange for itself; dragging or right-clicking a chapter on the grid does the same in one
-step. **Reset** puts the day back on its template. Chapter changes, auto mode and the notes are saved
+step. **Reset** puts the day back on its template. Chapter changes and the notes are saved
 with **Save day**; occupied or vacant is saved as you press it. Closing the fold does not lose
 anything you have changed inside it. If you have changes not yet saved and leave the Planner (for
 example with **Edit chapter**), Cadence asks whether to discard them. Closing the pane does not ask:
@@ -1213,8 +1209,8 @@ is switched off because of it.
   seconds. A lamp coming on starts at its group's lowest level; one going off steps down to it and is
   switched off at the end. At the end each lamp is sent its exact level and checked, as after a
   burst. A fade carries on from where it should be by then if Cadence restarts or loses Home
-  Assistant for a while. A manual hold stops it where it is; turning auto mode off does not, as for
-  Lutron fades. With **Settings → General → Fade Lutron scenes and lamps** off the lamps take their levels at once (the fade-off
+  Assistant for a while. A manual hold stops it where it is, as it stops Lutron fades, and so does
+  switching Cadence off. With **Settings → General → Fade Lutron scenes and lamps** off the lamps take their levels at once (the fade-off
   of *Run only when occupied* is not affected: see below).
 - **Bursts, with a check.** Everything else arrives at once: someone walking into an empty building,
   a look applied by hand, a fade under a minute. Every lamp is sent its level at the same moment as
@@ -1302,7 +1298,7 @@ forgets which lamps were left alone, so the next look may switch one back on.
 **A lamp switched off at its own switch** shows as unavailable in Home Assistant, and Cadence sends it
 nothing. When it comes back:
 
-- If its level is on, and Cadence is running the look (auto mode is on, there is no manual hold and,
+- If its level is on, and Cadence is running the look (it is switched on, there is no manual hold and,
   on a day that runs only when occupied, the building is in use), it is sent its level at once.
   During a slow fade it joins the fade where it is.
 - If its level is off and it comes back on, it is left on (someone wanted that light) and counts as
@@ -1498,8 +1494,10 @@ holding the lights on, and `presence.active` is true.
 
 Things worth knowing:
 
-- It runs around the clock. The weekly auto schedule does not apply to these days; **Auto off for
-  today** and a day plan set to *auto off* or to its own windows still do.
+- While Cadence is switched off this stops too: nothing comes up for whoever walks in, and nothing fades
+  off. Switched on again it starts afresh. With somebody on the sensor the look comes at once. Lights that
+  are on with nobody seen are left as they are until the quiet time is up; **Re-apply current chapter** on
+  the Now page brings the look sooner.
 - Lights switched on by hand get the same timeout. While the building is empty, the off scene's LED
   going dark means someone switched a light on: Cadence counts the building as in use and leaves
   their lights alone (a manual hold, which ends at the next chapter, or after the chapter's set time if
@@ -1558,8 +1556,9 @@ Things worth knowing:
   occupied* nothing is brought up for an empty building: its own timeout takes the away lights off.
 - **Where the Away template has no chapter running,** the default beneath every day does, when the storyline has
   one.
-- **It runs around the clock**, whatever the weekly auto schedule says. **Auto off for today** and a
-  day plan set to *auto off* or to its own windows still win.
+- **While Cadence is switched off** a period keeps its place: nothing moves to or from the away lights until
+  it is on again, and **Away lights now** does nothing. The period still ends with its last day, or when
+  somebody ends it.
 - ***Run only when occupied* is set aside** for the length of a period: Away decides what the empty
   building looks like, and its quiet times are the ones that count.
 - **A hand-picked template, a rule or a day's own chapters** inside a period decide what a visitor gets
@@ -1599,8 +1598,8 @@ building: Settings no longer has "Manual hold behaviour". There are four choices
   beneath the day (if the template has one) takes over.
 - **Hold for a set time.** The same hold, but it lasts the **Minutes** you give. When they are up the
   lights fade back to the chapter's look, over the chapter's own fade. The music is not started again.
-  Nothing fades back into an empty building, or while auto mode is off, and it is not tried again
-  later. The hold still ends early at the next chapter, on **Resume automation now** (which puts the look back at once: see *Manual hold*), and so on. The
+  Nothing fades back into an empty building, or while Cadence is switched off, and it is not tried again
+  later (switching Cadence on brings the look that is right then). The hold still ends early at the next chapter, on **Resume automation now** (which puts the look back at once: see *Manual hold*), and so on. The
   length is fixed when the hold begins: editing the chapter during a hold changes the next hold, not
   this one. There is no limit to how often this happens: something that keeps changing a light is
   undone each time the minutes run out, all chapter long.
@@ -1666,7 +1665,7 @@ a look applied by hand, a template change) always work, whatever the chapter's c
   limits; the lamp is left as it is until the next look.
   A lamp Cadence gives up on, or one changed through Home Assistant, is left as it was set and does
   not hold the building: the rest carries on. Only a change to the keypad lights begins a hold here.
-- Nothing is put back into an empty building, while a hold is in force, while auto mode is off, or
+- Nothing is put back into an empty building, while a hold is in force, while Cadence is switched off, or
   while the lights are fading back to the away look after a visit. During an away period, on the away
   look itself, a change at a wall keypad on a chapter set to **Put them back** is put back. In a dry
   run nothing is sent: Activity says "would be put back (dry run)", and nothing counts toward the
@@ -1700,8 +1699,8 @@ a script too), ends it early, and the running chapter's look is put back at once
 chapter** does; a hold for a set time that runs out fades back over the chapter's own fade instead. The
 music is not started again, and a lamp that is left alone stays left alone. On the Activity page the line
 "Manual hold released from the panel" (or "from Home Assistant") is followed by `Resumed: back to
-'<chapter>' · <look>`. Pressing Resume when no hold is on does nothing. Nothing is sent while auto mode
-is off, into an empty building on a day that runs only when occupied, in a dry run (Activity says what
+'<chapter>' · <look>`. Pressing Resume when no hold is on does nothing. Nothing is sent while Cadence
+is switched off, into an empty building on a day that runs only when occupied, in a dry run (Activity says what
 it would send), when no chapter is running, when the chapter's look was never sent (only noted, as in an
 empty building), or while a template change waits for the next chapter; the hold still ends, and the
 look is not tried again later. Pressed just as the next chapter starts, only the new chapter's look is
@@ -1710,6 +1709,58 @@ connected again, unless the chapter has changed meanwhile. A restart in the mome
 the look loses it. Every other way a hold ends (the next chapter, the minutes running out, an away
 period, a template change, a look applied by hand) is as it was. Before 0.24.0 Resume only ended the
 hold and sent nothing.
+
+### Switching Cadence off
+
+Cadence drives its lights and music around the clock, on every day. One switch stops it. It is at the top of
+**Control** on the Now page and on the dashboard cards, and an automation can use it too (see *Switching
+Cadence from Home Assistant* below). It reads **Cadence** and *On*. With more than one storyline it reads the
+storyline's name instead, because each has a switch of its own: switching **Exterior** off leaves the rooms
+inside as they were.
+
+Pressing it asks until when:
+
+- **Until I switch it back on.** It stays off over midnights, restarts and updates, until somebody does.
+- **For the rest of today.** It comes back by itself the next morning.
+
+While it is off the switch's place says what that means, "Cadence is off until 06:46. Nothing changes by itself
+until then.", with **Switch on** under it, and the chip beside the title says "Off until 06:46".
+
+**When "the rest of today" is over.** At the first change before noon that has a set time: a chapter that starts
+at a clock time or by the sun, or the set end of a chapter that ran through the night. Pressed at 22:00, or at
+10:00 in the morning, that is tomorrow's. Pressed at 00:30, it is that same morning's. A start or an end that
+waits for a sensor does not count, and neither does anything from noon on: outside, where the day's first
+chapter starts at dusk, it is over when the night's chapter ends at sunrise. When nothing before noon has a set
+time, it is over at midnight. On a template with a chapter at 00:00, as the starter's, it is over at midnight
+too, because that chapter is the first of the new day: put a night look beneath the day instead (**Default
+beneath every day**) when you want "the rest of today" to last until morning.
+
+**What happens while it is off:**
+
+- What is under way stops where it is: a slow fade of the lights or the lamps, a music fade, music that was to
+  start after a delay.
+- Nothing is sent by itself: no chapter, no change of look, nothing for somebody who walks in. A change by hand
+  begins no hold and is not put back.
+- The day goes on. Chapters start and end on the Now page and in Activity, and a template picked for today is
+  saved.
+- What you press yourself still goes out: **Re-apply current chapter**, a chapter or a look on the Now page,
+  **Test now**, **Try it**.
+
+**On again.** Switched on by hand, the look that is right at that moment comes up at once. When another chapter
+has started meanwhile, its music starts too; otherwise the music is left as it is. (Not under a manual hold that
+is still in force, nor in an empty building on a day that *runs only when occupied*.) When it comes back by
+itself in the morning, that morning's chapter comes on over its own fade, as every day.
+
+Activity says "Cadence switched off", "Cadence switched off until 06:46", "Cadence switched on" and, by itself,
+"Cadence is back on".
+
+**If you are coming from 0.30.0 or earlier.** Auto mode is gone, and this switch is what there is in its place.
+Until then Cadence drove a storyline only during a weekly schedule, while a Home Assistant entity said so, or
+always; a day or a rule could choose otherwise, and Now had **Force on today** and **Off today**. The update
+takes all of that out and says in Activity what it removed. A building that had hours is now driven at night as
+well: see that nothing in the small hours is unwanted, and let the evening end by itself (*Ending when the
+building is quiet*, over a **Default beneath every day**). A helper made only for it, such as "Cadence Auto",
+can be deleted; use it in a rule or a named condition if it should still choose the day.
 
 ### Send the look again after an outage
 
@@ -1729,7 +1780,7 @@ it; the least is 1 minute.
   the look then.
 - If another chapter has started meanwhile, that chapter's look comes up as always, and there is nothing to
   send again.
-- Nothing is sent under a manual hold, with auto mode off, into an empty building on a day that *runs
+- Nothing is sent under a manual hold, while Cadence is switched off, into an empty building on a day that *runs
   only when occupied*, for a look that was never sent, while a template change waits for the next
   chapter, or while the chapter fades out because the building is quiet (the default's look comes when
   that is over). It is asked once: what stops it then stops it for good.
@@ -1755,8 +1806,8 @@ is for that:
 - A lamp that comes back later than Cadence, the same night, is sent its level the first time it is seen,
   however it comes back. Once it has been seen, a change to it is somebody's again, and it is left alone as
   always.
-- Nothing is sent, and nothing is forgotten, where the look itself is not sent: under a manual hold, with
-  auto mode off, or into an empty building; nor in a dry run, where Activity says what would be done.
+- Nothing is sent, and nothing is forgotten, where the look itself is not sent: under a manual hold, while
+  Cadence is switched off, or into an empty building; nor in a dry run, where Activity says what would be done.
 - Activity does not first say of each of these lamps that it was found changed and is left alone: that is said
   only once it is clear that they are not set right.
 - A connection to Home Assistant that was lost while Cadence ran is not a power cut: the marks stay, however
@@ -1910,8 +1961,8 @@ Planner's switch (see *Switching a condition from Home Assistant* below).
 
 ### The Settings page
 
-Settings has six tabs under the title: **General**, **Auto mode**, **Away**, **Light levels**,
-**Sensors** and **System**. Each tab has its own address, so a link or a bookmark opens it.
+Settings has five tabs under the title: **General**, **Away**, **Light levels**, **Sensors** and
+**System**. Each tab has its own address, so a link or a bookmark opens it.
 
 There is one **Save settings** button, and **Discard** beside it once something has changed. They act
 on every tab at once, and switching tab keeps your unsaved changes. A new light level or a new away
@@ -1925,7 +1976,7 @@ message names the tab and takes you to it.
 A save writes only what you changed on this page, onto the settings as they are stored now. So a
 rule, a default template or a light level added elsewhere while Settings was open is kept, unless you
 changed that same setting here. A list changed here (the light levels, the quiet-time rows, the sensor
-groups, the calendars, the weekly schedule, the conditions) is stored as you left it. Two things do not wait
+groups, the calendars, the conditions) is stored as you left it. Two things do not wait
 for the button: away periods and storylines are saved as you add, change or remove them.
 
 - **General.** **Safety** has **Dry run**; the add-on's own Dry run option is a second guard, and while
@@ -1939,9 +1990,6 @@ for the button: away periods and storylines are saved as you add, change or remo
   Under **Fine tuning** are **LED grace (s)**, how soon after Cadence fires a scene a keypad LED change
   is counted as Cadence's own (each chapter's fade time is added to it), and **Tick (s)**, how often
   Cadence checks the building, at least 5 seconds.
-- **Auto mode.** **Auto is active when**, with four choices (the schedule or the entity says so, the
-  weekly schedule, the entity, or always); **External auto entity**; the weekly schedule; and **Copy
-  Monday to every day**. Cadence only drives the building while auto mode is active.
 - **Away.** The Away template, the sensor, the fade-back time and the quiet-time rows, then the away
   periods (see *Away mode*). A sensor group made on the Sensors tab can be chosen here once it has
   been saved.
@@ -1969,7 +2017,7 @@ until** are not on Settings: they are on the Templates page (see *The Templates 
 
 ## Storylines
 
-A **storyline** is a set of lights with its own day: its own templates, scenes, rules and auto mode, running
+A **storyline** is a set of lights with its own day: its own templates, scenes, rules and on/off switch, running
 beside the others. A building starts with one, and many need no more. A second is worth having when some
 lights keep other hours than the rest: "Exterior", with its own evening, its own late night and its own
 dark morning, whatever the rooms inside are doing.
@@ -1978,7 +2026,7 @@ dark morning, whatever the rooms inside are doing.
 | --- | --- |
 | Templates, chapters, scenes, lamp groups and lamp scenes | The light sensor, the light levels and their fine tuning |
 | Planned days, rules, the default template, the default beneath every day, **Rules may take today until** | The calendars, and the conditions with their calendar words and what is switched by hand |
-| Auto mode (its schedule or entity, and today's on or off) and the manual hold | The sensor groups |
+| Its switch, on or off, and the manual hold | The sensor groups |
 | **Motion** and **Building asleep** | The away periods |
 | The Away set-up: template, sensor, quiet times | The weather entity, the SpotifyPlus player and **Tick** |
 | **Fade Lutron scenes and lamps**, **LED grace**, **Send the look again after an outage** and the switch below it | The whole site's dry run |
@@ -1992,8 +2040,8 @@ as somebody at a wall control.
 ### Adding one, and its dry run
 
 Under **Settings → System → Storylines** type a name and press **Add storyline**. It is there at once, with
-nothing in it, and nothing of the first storyline changes. **Open** goes to its Now page. Its auto mode is set
-to **always**, so it runs as soon as it has a day. The starter configurations are for the first storyline
+nothing in it, and nothing of the first storyline changes. **Open** goes to its Now page. It is
+switched on, so it runs as soon as it has a day. The starter configurations are for the first storyline
 only.
 
 It starts **in a dry run of its own**: Cadence works everything out and writes in Activity what it would
@@ -2120,20 +2168,15 @@ script as well; with an older one they say so and send nothing to the other stor
 not know `storyline:` or `storylines:`: it shows the first storyline, and its buttons are for that one. So put
 the script in first, then update the card files, and only then name a storyline on a dashboard.
 
-## Helper sensors you will want
+## A helper sensor you will want
 
-Cadence reads plain Home Assistant entities. Two template sensors cover the common needs. Create
-them under **Settings → Devices & services → Helpers → Template**, or in YAML:
+Cadence reads plain Home Assistant entities. One that most buildings do not have yet is a template sensor
+that says when the building is asleep. Create it under **Settings → Devices & services → Helpers →
+Template**, or in YAML:
 
 ```yaml
 template:
   - binary_sensor:
-      # Auto mode source: the site is in use.
-      - name: "Cadence Auto"
-        unique_id: cadence_auto
-        state: >
-          {{ is_state('input_boolean.propertyoccupied', 'on') }}
-
       # Building asleep: no motion in the common areas for 30 minutes, evenings only.
       - name: "Building Asleep"
         unique_id: building_asleep
@@ -2145,28 +2188,40 @@ template:
           {{ quiet and late }}
 ```
 
-Point **Settings → Auto mode → External auto entity** at `binary_sensor.cadence_auto` and
-**Settings → Sensors → Building senses → Building asleep** at `binary_sensor.building_asleep`.
+Point **Settings → Sensors → Building senses → Building asleep** at `binary_sensor.building_asleep`.
 
 ## Dashboard card
 
 The dashboard cards live in their own repository,
 [`cadence-card`](https://github.com/BWilky/cadence-card): **cadence-card**, a tile for any dashboard
-with a sheet (phones) or dialog (tablets) showing auto mode, the current chapter, today's ribbon,
+with a sheet (phones) or dialog (tablets) showing the switch, the current chapter, today's ribbon,
 away mode, and controls for all of them; **station-cadence-view**, a phone view that wraps a
-dashboard's light zones and swaps the layout with auto mode; and **station-cadence-tablet**, the same
-for wall tablets. Installation, options and the
+dashboard's light zones and opens them up while Cadence is switched off; and **station-cadence-tablet**, which
+does the same on wall tablets. Installation, options and the
 `script.cadence_command` script they use are in that repository's README. They show the first storyline; newer
 versions can show another as well (see *In Home Assistant*, under *Storylines*).
+
+This version needs `cadence-card` 1.6.0, `station-cadence-view` 1.17.0 and `station-cadence-tablet` 1.4.0, or
+later. Older card files show Cadence as off whatever it does. Put the new files in when you update Cadence, and
+reload every screen.
 
 Cadence publishes four entities, for it and for your own automations:
 
 | Entity | State | Useful attributes |
 | --- | --- | --- |
-| `sensor.cadence_status` | `auto`, `hold`, `off` or `idle` | `auto_active`, `auto_reason`, `auto_override`, `chapter`, `variant`, `next`, `hold`, `timeline`, `auto_windows`, `dry_run`, `template`, `template_id`, `templates`, `day_detached`, `presence`, `away`, `last_command`, `events`, `events_dropped`, `sky`, `sky_mode`, `sky_sensor`, `weather`, `transition`, `tomorrow`, and, from 0.24.0, `after_midnight` (only when today has chapters that start after midnight), and, from 0.30.0, `closing` (only while the chapter fades out because the building is quiet: `until`, when that is over) |
+| `sensor.cadence_status` | `running`, `hold`, `idle` or `off` (see below) | `paused` (only while Cadence is switched off), `chapter`, `variant`, `next`, `hold`, `timeline`, `dry_run`, `template`, `template_id`, `templates`, `day_detached`, `presence`, `away`, `last_command`, `events`, `events_dropped`, `sky`, `sky_mode`, `sky_sensor`, `weather`, `transition`, `tomorrow`, and, from 0.24.0, `after_midnight` (only when today has chapters that start after midnight), and, from 0.30.0, `closing` (only while the chapter fades out because the building is quiet: `until`, when that is over) |
 | `sensor.cadence_chapter` | current chapter name, or `none` | `variant`, `since`, `next`, `next_at`, `template`, `template_id` |
 | `sensor.cadence_days` (from 0.19.0) | how many of the coming days have a template chosen by hand | `days`, `dropped` (see *The coming days* below) |
 | `sensor.cadence_sky` (from 0.30.0) | `dark` or `light` outside, as Cadence's looks read it (`unknown` until there is a level) | `level`, `level_key`, `lux`, `elevation`, `source`, `since` (see *Dark or light outside* below) |
+
+The states of `sensor.cadence_status`:
+
+| State | Meaning |
+| --- | --- |
+| `running` | Cadence is on and a chapter, or the default beneath the day, is running. |
+| `hold` | A manual hold is in force. |
+| `idle` | Cadence is on and no chapter is running. |
+| `off` | Cadence is switched off, whatever else is so. Then, and only then, `paused` is there: `since`, when it was switched off, and `until`, when it comes back by itself, or `null` when somebody has to switch it on. |
 
 They are state-only entities: they are not in the entity registry, so they cannot be renamed,
 and they reappear as soon as Cadence reconnects after a Home Assistant restart.
@@ -2280,7 +2335,7 @@ The events:
 | `chapter_hold_released` | `name`, `why` | A chapter that was holding the following ones back let go: `sensor_cleared` or `hard_end`. |
 | `applied` | `name`, `variant` | A chapter was applied by hand; `variant` is the label of the variant applied. |
 | `template` | `name`, `when` | Today's template changed. `when` (`now` or `next_chapter`) is there when the `template` command or a template picked in the Planner made the change, and left out when a rule did, or the Planner's Reset or Undo. |
-| `auto` | `on`, `why` | Auto mode went on (`true`) or off (`false`); `why` is the reason, as in `auto_reason`. |
+| `pause` (from 0.31.0) | `off` | Cadence was switched off (`true`), or is on again (`false`), by somebody or by itself. |
 | `music_failed` | `entity_id`, `label`, `error` | Home Assistant refused one of a chapter's music actions (see `failed` above). |
 | `away` | `what`, `cause` | A step of an away period: `started` (the away lights), `visit` (someone is in; `cause` is what saw them), `returning` (fading back to the away lights) or `ended` (`cause` says why, such as `ended early` or `the period is over`). A period that begins with someone in starts with `visit`, without a `started`. |
 | `sensor` | `which`, `down` | The *Run only when occupied* sensor (`presence`), the Away sensor (`away`) or the light sensor (`sky`, from 0.12.0) became unavailable (`down: true`) or came back (`down: false`). The light sensor's events are not published in `events` yet: the phone view would show them as the presence sensors. Cadence's Activity page shows them, and `sky_sensor` says `offline` while the light sensor is. The light sensor's `down: true` is recorded once Cadence has begun to follow the sun, after the **Judge the reading over** wait, so a dropout shorter than that records nothing. |
@@ -2295,7 +2350,7 @@ recorded while Cadence is starting up, until it has connected to Home Assistant.
 | `hold` | on a manual hold |
 | `fading` | fading off (*Run only when occupied*), fading out to the default beneath, or fading back to the away lights |
 | `empty` | empty, with its lights off (*Run only when occupied*) |
-| `off` | not run by Cadence: auto mode is off, or no chapter is running |
+| `off` | not run by Cadence: it is switched off, or no chapter is running |
 | `away` | on the away lights |
 
 A day keeps at most 60 events: when another comes, the oldest goes and `events_dropped` counts it.
@@ -2328,7 +2383,7 @@ then `away` and `pending` false); and `chapters`, the enabled ones, with `id`, `
 
 Home Assistant's recorder stores no attributes at all for a state whose attributes pass 16,384
 bytes, so Cadence keeps those of `sensor.cadence_status` under 14,000. On a day that carries more,
-things go in this order until they fit: `light_from` (no card reads it, and `start` is true without it),
+things go in this order until they fit: `light_from` (`start` is true without it),
 the `error` of music actions that failed (`failed` stays),
 cover art (`image`), all but the newest 20 events, `tomorrow` (it becomes `null`), `music` on every
 `timeline` row, and the rest of the events. Events cut this way are counted in `events_dropped`.
@@ -2340,8 +2395,7 @@ Automations can drive Cadence with the `cadence_command` event (or the script):
 ```yaml
 action: script.cadence_command
 data:
-  command: auto      # auto | resume | apply | template | away | condition | recompute | show
-  mode: "off"        # auto: on | off | schedule
+  command: resume    # switch | resume | apply | template | away | condition | recompute | show
 ```
 
 The `condition` command needs the event form, not the script: see *Switching a condition from Home
@@ -2350,6 +2404,29 @@ Assistant* below.
 The event returns nothing to whoever fired it, so the outcome of the latest command is published
 as `last_command` on `sensor.cadence_status`: `command`, `ok`, a `message` fit to show a person
 ("Today switched to Occupied Day", or the reason it was refused), `at` and `user_id`.
+
+### Switching Cadence from Home Assistant
+
+The `switch` command (from 0.31.0) is the switch of the Now page (see *Switching Cadence off*):
+
+```yaml
+action: script.cadence_command
+data:
+  command: switch
+  mode: off_today        # on | off | off_today
+```
+
+| `mode` | Cadence is then |
+| --- | --- |
+| `on` | on: the look that is right now comes up at once. |
+| `off` | off until somebody switches it on. |
+| `off_today` | off for the rest of today. |
+
+`on` and `off` written without quotes, which YAML reads as true and false, are taken as on and off. Any other mode
+is refused. With several storylines the command is for the first unless `storyline` names another. The outcome is
+in `last_command`: "Cadence is off until 06:46", or "Exterior is off" with the storyline's name on a site with more
+than one. Sending the same mode again changes nothing. To follow it in an automation, watch for the state `off` of
+`sensor.cadence_status`.
 
 ### Changing today's template
 
@@ -2374,14 +2451,14 @@ command, so the two always agree.
 | `when` | `now`, `next_chapter` | `now` | `now` applies the new template's current chapter at once, even when it has the same chapter id as the one running. `next_chapter` changes nothing visible until the next chapter starts. |
 | `fade_minutes` | number, 0 or more | the chapter's own fade | For `when: now`. `0` is instant. Lutron keypad scenes fade over this time (under a minute they fire directly); other scenes use their own transition. |
 | `music` | `auto`, `keep`, `restart` | `auto` | `auto` starts the new chapter's music only when it differs from the music that is on. `keep` leaves music alone. `restart` runs the chapter's music as on entry. |
-| `replace_own` | `true`, `false` | `false` | A day with its own chapters is refused unless this is true; true drops them (and the day's chapter tweaks) and keeps its notes, auto mode and occupancy. |
+| `replace_own` | `true`, `false` | `false` | A day with its own chapters is refused unless this is true; true drops them (and the day's chapter tweaks) and keeps its notes and occupancy. |
 | `date` | `YYYY-MM-DD` | today | Sets another day's template. Stored only: nothing is applied. |
 
 A hold is released, because the person asked for the change (unless the switch is into a template
-that runs only when occupied and nothing is sent; see below). With auto mode off the choice is
-saved and nothing is applied; `last_command` says so, with the time auto mode comes on when the
-schedule gives one ("saved, auto mode is off until 18:00"), and the new look comes up when
-auto mode returns. With `when: next_chapter` the message names the new template's next chapter today
+that runs only when occupied and nothing is sent; see below). While Cadence is switched off the choice is
+saved and nothing is applied; `last_command` says so, with the time it comes back when it does so by itself
+("Today switched to Occupied Day (saved, Cadence is off until 06:46)"), and the new look comes up when
+Cadence is on again. With `when: next_chapter` the message names the new template's next chapter today
 and its time ("it takes over at its next chapter, Evening, at 18:30"), since that is where the
 change shows; a chapter still waiting on a sensor has no time yet. When today is left with no template there is
 no such chapter: "the lights stay as they are until the next chapter". And after midnight, while an evening of
@@ -2421,16 +2498,9 @@ look came up even in an empty building, and the quiet time started from the swit
 `templates` on `sensor.cadence_status` lists every template (`id`, `name`, `color`, `description`,
 `default`) for a picker, `template_id` is the one today runs (`null` on a day with its own
 chapters), and `day_detached` says when to ask before sending `replace_own`. From 0.19.0 each entry of
-`templates` also says what a switch to it would do right now, so a picker can warn before it sends:
-
-| Key | Meaning |
-| --- | --- |
-| `occupied_only` | `true` when the template runs only when occupied. |
-| `auto_now` | `true` when Cadence would be driving the lights right now if today ran this template: the same test as `auto_active` (today's auto override, the day's own auto setting, *Run only when occupied* and Away, then **Auto is active when**). |
-| `auto_at` | When `auto_now` is `false`: the time (`HH:MM`) the weekly schedule, or the day's own hours, next turns auto mode on today, if it does. Otherwise `null`, for example when auto mode is off for today by hand, the day is set to *Off all day*, or auto mode follows only an entity. |
-
-They change only when something they depend on does (a template, the settings, auto mode for today,
-a boundary of the schedule), not every minute.
+`templates` also has `occupied_only`: `true` when the template runs only when occupied, so that a picker can
+say, before it sends, that nothing comes on until somebody is there. It changes only when a template or the
+settings do.
 
 ### Switching a condition from Home Assistant
 

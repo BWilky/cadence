@@ -515,8 +515,8 @@ Most entries are one of a few mistakes. Check a new feature against each.
 - **Scenario:** an LED of a keypad lights while the engine hears Home Assistant and has not got through a tick yet: a storyline just added
   to a running site, a first tick that comes late or takes long, or every tick failing since the start.
 - **Catch:** what runs is not worked out yet, so the change would have been judged against nothing and begun a manual hold until the next
-  chapter. Until 0.30.0 it was passed over by the way: "auto mode is off" was also said when there was no tick yet. That went with auto
-  mode, and for a moment in 0.31.0's making such a change began a hold.
+  chapter. Until 0.30.0 it was passed over by the way: the question whether Cadence drives, which 0.31.0 took out, also answered no
+  while there was no tick yet. In 0.31.0's making such a change began a hold for a while.
 - **Rule now:** it is said for itself: until a tick has got through Cadence is not running the look (`_not_running_the_look`: "Cadence has
   only just started"), and nothing is judged. At an ordinary start this covers nothing: the first tick is through before Home Assistant
   has connected. What is left open then is under "Known and accepted".
@@ -646,8 +646,12 @@ Most entries are one of a few mistakes. Check a new feature against each.
 
 ## Cadence switched off
 
-One switch for each storyline, on or off, and off for good or "for the rest of today" (0.31.0). The tests are in
+One switch for each storyline, on or off, and off until somebody switches it on or "for the rest of today" (0.31.0). The tests are in
 `tests/test_off_today.py`.
+
+Entries elsewhere say of a Resume, a timed hold's fade back and the look after an outage that what Cadence being off stops is not
+tried again later. That holds of each of them. The look comes all the same once Cadence is switched on, because switching it on
+brings the look that is right then, by a rule of its own ("Switched on after another chapter has started").
 
 `pause.fixed_changes` forecasts which set end of the night really comes. That is a second statement of the rule the tick goes by
 (`Engine._chapter_ends`, `schedule.carried_until`): a change to the night's rule must visit both.
@@ -672,7 +676,7 @@ One switch for each storyline, on or off, and off for good or "for the rest of t
 ### Switched off while something fades, or waits
 - **Scenario:** the evening is coming up over 20 minutes, with its lamps and its music, or its music waits for a delay, when
   Cadence is switched off.
-- **Catch:** until 0.30.0 "Off today" let a fade run on, though the cards said that everything stays as it is.
+- **Catch:** until 0.30.0 switching Cadence off for the day let a fade run on, though the cards said that everything stays as it is.
 - **Rule now:** the fades of the keypad scenes, the lamps and the music's volume stop where they are, as under a manual hold, and
   music that waits for its delay is not started.
 - **Guarded by:** `::test_it_stops_a_fade_under_way`, `::test_music_that_waits_for_its_delay_is_not_started`,
@@ -1376,7 +1380,7 @@ One switch for each storyline, on or off, and off for good or "for the rest of t
   new is posted (`beneath` and a row's `end` are left out of the entities, not nulls).
 - **Also:** until this release's final review the two whole-day tests below compared the day with the new step forced
   off, not with 0.22.0 itself, and were named as if they did. Days recorded from 0.22.0 were then kept and compared; since
-  0.31.0 the record is one made just before auto mode went, which said the same of these days.
+  0.31.0 the record is one made on 0.30.0 with Cadence driving round the clock, which said the same of these days.
 - **Guarded by:** `tests/test_as_before.py::test_a_day_with_no_default_and_no_ends_runs_as_on_0_22` (three whole days,
   compared with their record step by step: the calls, the Activity lines, `applied`, the journal, what is stored, the hold,
   the status and the posted entities),
@@ -4787,9 +4791,13 @@ in this repository. That is a debt. Go through these again when the router, the 
   the next tick: another default template, another default beneath every day, the slow fades switched off. A tick goes by the
   settings it began with; before 0.31.0 some of its steps read them again, and it could be half the one and half the other. What
   picks the default, read when the tick settled what runs, stands for its looks too: another choice for the lamps a look does not
-  name counts from the next look sent, as after any save while a look is on. (A single option read as it is used counts at once,
-  the dry run first of all.) It needs a save within the moment a tick waits. Likelihood 1, effect 1, score 1. Guarded, for the
-  default template, by `tests/test_engine.py::test_settings_saved_while_a_tick_waits_count_from_the_next_tick`.
+  name counts from the next look sent, as after any save while a look is on. What is read as it is used counts at once, in the
+  middle of an apply too: a single option, the dry run first of all; and whether the lights left alone are set right too after a
+  power cut, which the lamp runner asks as it saves and says what it marks (`keeps_whose`, `_may_be_set_right`, which read the
+  minutes of **Send the look again after an outage** and the switch below them), while the look under way goes by the answer the
+  tick began with. It needs a save within the moment a tick waits. Likelihood 1, effect 1, score 1. Guarded, for the default
+  template, by `tests/test_engine.py::test_settings_saved_while_a_tick_waits_count_from_the_next_tick`; the lamp runner's question
+  was read, not tried.
 - The Away template is the exception: it is read from the settings wherever it is asked for (`_away_look`). One chosen or cleared
   while a tick on the away lights waits for the calendars counts on that tick for what the building runs, while Away's own step
   went by the settings before it. The next tick has both. Likelihood 1, effect 1, score 1. Read, not tried.
@@ -4832,7 +4840,8 @@ in this repository. That is a debt. Go through these again when the router, the 
   Likelihood 1 (it needs such an end), effect 1, score 1. Pinned by `tests/test_off_today.py::test_when_a_pause_ends`.
 - On a template with a chapter at 00:00, as the starter's, "for the rest of today" pressed by day ends at midnight, when that chapter
   starts. This is the rule and not a fault: that start is the next morning's first fixed change. The page shows "off until 00:00",
-  and "Off today" did the same until 0.30.0. Likelihood 3 (every site on such a template), effect 1, score 3. Pinned by the same test.
+  and switching Cadence off for the day did the same until 0.30.0. Likelihood 3 (every site on such a template), effect 1, score 3.
+  Pinned by the same test.
 - A morning whose first chapter waits for a sensor, after an evening with a set end at 09:00: switched off in the night, Cadence is
   back at 09:00, as it said, though the sensor has brought that chapter earlier and the evening's end no longer comes. Likelihood 1
   (it needs both), effect 1, score 1. Pinned by the same test.
@@ -4858,33 +4867,33 @@ in this repository. That is a debt. Go through these again when the router, the 
 - After a restart of Cadence in the middle of a fade, switching it off does not stop that fade, which Home Assistant still runs:
   Cadence no longer knows of it, as for a manual hold. Likelihood 1, effect 2, score 2. Read, not tried.
 - "Go to the away lights now", asked for while Cadence is off, answers that it is going and does nothing, then or later. As before
-  0.31.0 with "Off today". Likelihood 1, effect 1, score 1. Read, not tried.
-- A storyline whose auto mode had nothing to go by (no hours, no switch in Home Assistant, not "always") has its lights driven all day
-  since 0.31.0, from the first start. Its Activity says so ("Auto mode had nothing to go by here, so by itself it never switched this
-  storyline on. Cadence now drives its lights all day."), and nothing asks first. What it did until then the upgrade cannot know, and does
-  not say. It was driven all the same on: a day set to "On all day", or given hours of its own; a day a rule had set to on; a day somebody
-  had pressed "Force on today"; a day that runs only when occupied; and in an away period. Every storyline made in the app started with
-  "always" and in a dry run, so it needs an older or a hand-made one. Likelihood 1, effect 3, score 3. The line is
-  pinned by `tests/test_upgrade_from_auto_mode.py::test_what_a_storyline_is_told_goes_by_what_it_had`.
+  0.31.0, switched off for the day. Likelihood 1, effect 1, score 1. Read, not tried.
+- A storyline that had nothing to go by to drive its lights (no hours, no switch in Home Assistant, not "always") has them driven all
+  day since 0.31.0, from the first start. Its Activity says so (the words are in "Hours that counted for nothing"), and nothing asks
+  first. What it did until then the upgrade cannot know, and does not say: it was driven all the same on a day, or by a rule or a
+  person, that switched it on; on a day given hours of its own; on a day that runs only when occupied; and in an away period. Every
+  storyline made in the app started with "always" and in a dry run, so it needs an older or a hand-made one. Likelihood 1, effect 3,
+  score 3. The line is pinned by `::test_what_a_storyline_is_told_goes_by_what_it_had`, in the test file that "An upgrade that takes
+  something away and says what it was" names, as are the others of that upgrade below.
 - What 0.31.0 took out is said in Activity alone, among all its other lines, and nothing on a page points at it. Likelihood 2 (only a
   storyline that had hours, a switch, or a day or a rule of its own), effect 1, score 2.
 - Hours that "always" passed over are named as removed too: they had no effect, and the line reads as if they had. Likelihood 2 (whoever
   tried "always" and left the hours), effect 1, score 2. Pinned by the same test as the first.
 - A storyline document that is not used (its own mistake, said at every start) when 0.31.0 is first started is passed over by the upgrade.
-  Put right later it runs, and what it still holds of auto mode is ignored, and gone at its next save; that is not said. Likelihood 1,
-  effect 1, score 1. Read, not tried.
+  Put right later it runs, and what it still holds of what 0.31.0 takes out is ignored, and gone at its next save; that is not said.
+  Likelihood 1, effect 1, score 1. Read, not tried.
 - Back on 0.30.0 and forward again, without the settings saved in between: the version is still there, so the upgrade does not run, and
-  a day's or a rule's own auto mode choice made there is ignored without a word. Likelihood 1, effect 1, score 1. Read, not tried.
+  what a day or a rule was given there of what 0.31.0 takes out is ignored without a word. Likelihood 1, effect 1, score 1. Read, not tried.
 - A pre-upgrade settings document put back by hand, as it was stored, makes the upgrade of 0.31.0 run again. A second storyline that was
-  set to "always" is then told that auto mode had nothing to go by: its "always" is in its own document, and was taken out the first
+  set to "always" is then told that there was nothing for it to go by: its "always" is in its own document, and was taken out the first
   time. Only the line is wrong. Likelihood 1, effect 1, score 1. Pinned by
-  `tests/test_upgrade_from_auto_mode.py::test_a_settings_file_put_back_from_before_is_upgraded_again`.
-- "Off today" carried over by the upgrade counts from the moment of the upgrade. Pressed after midnight and upgraded before that day's
-  first chapter, it is over at that morning's first fixed change, where it would have lasted to midnight. Likelihood 1 (an update in the
-  small hours, with that pressed), effect 2, score 2. Read, not tried.
+  `::test_a_settings_file_put_back_from_before_is_upgraded_again`.
+- A storyline switched off for the day under 0.30.0 is off for the rest of today from the moment of the upgrade. Pressed after
+  midnight and upgraded before that day's first chapter, it is over at that morning's first fixed change, where it would have lasted
+  to midnight. Likelihood 1 (an update in the small hours, with that pressed), effect 2, score 2. Read, not tried.
 - With no place stored in the runtime record (Home Assistant has never said where the building is) the upgrade tells "today" by UTC, so
-  that an evening's "Off today" west of Greenwich would be dropped, and the lights come on. Likelihood 1, effect 1, score 1. The date by
-  UTC is pinned by `tests/test_upgrade_from_auto_mode.py::test_a_stored_value_that_makes_no_sense_stops_nothing`.
+  that a storyline switched off for the day would come on again, in an evening west of Greenwich. Likelihood 1, effect 1, score 1. The
+  date by UTC is pinned by `::test_a_stored_value_that_makes_no_sense_stops_nothing`.
 - While Cadence is off for the rest of today, a fault in its own working out of tomorrow's rows fails every tick of that storyline: the
   status goes stale and it does not come back by itself; switched on by hand it does. With Cadence on it is a warning in the log, until
   today's last chapter has started. Loud by choice: passed over, it would say "off until 00:00" with nobody knowing why. Likelihood 1,

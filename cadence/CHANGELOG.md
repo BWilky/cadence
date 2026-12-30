@@ -1,5 +1,88 @@
 # Changelog
 
+## 0.31.0
+
+- **Auto mode is gone. Cadence drives around the clock, and has one switch.** The hours, the switch in Home
+  Assistant that Cadence could go by, a day's and a rule's own auto mode choice, **Force on today** and **Off
+  today** are taken out, with the Auto mode tab in Settings. In their place each storyline has one switch, at the top
+  of **Control** on the Now page and on the dashboard cards: Cadence on or off. With more than one storyline it reads
+  the storyline's name, and switching one off leaves the others as they are.
+- **Switching off asks until when.** **Until I switch it back on** lasts over midnights and restarts, until somebody
+  does. **For the rest of today** comes back by itself at the first set change of the next morning: the start of a
+  chapter by the clock or the sun, or the set end of the night's chapter, before noon. Pressed at 22:00 or at 10:00 that
+  is tomorrow morning's; pressed at 00:30 it is that same morning's. While it is off the page says so: "Cadence is off
+  until 06:46. Nothing changes by itself until then." On a template with a chapter at 00:00 it is over at midnight, when
+  that chapter starts, as "Off today" was. With no set change before noon it is over at midnight too.
+- **Off stops what is under way.** A slow fade, of the lights, the lamps or the music, stops where it is; "Off today" let
+  it run on. While Cadence is off nothing is sent by itself and a change by hand is nobody's business; the day goes on in
+  Activity, and what you press yourself still goes out.
+- **Switching on gives the look back at once,** the one that is right at that moment, also when another chapter has
+  started meanwhile. Before, nothing came until the next change. When Cadence comes back by itself in the morning, that
+  morning's chapter comes on over its own fade.
+
+**If your building had hours**
+
+- **Cadence now changes chapters all night.** A chapter at 00:00 that switches the lights off was never sent on a
+  building whose hours ended at 23:30; now it is, also with people still up. Look at every template for chapters that
+  start outside the old hours.
+- **The look that was sent when the hours began is not sent any more.** With hours from 06:00, Cadence sent the running
+  chapter's look at 06:00 whatever the lights were doing. Now a look goes out when its chapter starts, and not again in the
+  morning.
+- **What to set up instead:** a night look as the **Default beneath every day** (Settings → General), and an evening that
+  ends **when the building is quiet**; then take the night's own places out of the template. Both are in 0.30.0's
+  notes below, and can be set up before this update, with auto mode on *always*.
+
+**What the update does and says**
+
+It takes everything of auto mode out of what is stored, once, for every storyline, and says in that storyline's Activity
+what was there. A storyline that was set to *always* and had nothing else is told nothing.
+
+- `Auto mode is gone: Cadence now drives all day. Removed here: hours on 7 days, the switch input_boolean.site_open.
+  Cadence has one switch now: on, off, or off for the rest of today.`
+- `These days lose their own auto mode choice and will run: 2026-12-31, 2027-01-01`
+- `These rules no longer switch auto mode: Closed on Mondays`
+- `Auto mode had nothing to go by here, so by itself it never switched this storyline on. Cadence now drives its lights all
+  day.` This is for a storyline that was never given hours, a switch or *always*. If its lights should stay as they are,
+  switch it off.
+
+"Off today" in force at the update becomes "for the rest of today", from the moment of the update.
+
+**For dashboards, automations and scripts**
+
+- **Update the dashboard cards in the same sitting,** and reload every screen: `cadence-card` 1.6.0,
+  `station-cadence-view` 1.17.0 and `station-cadence-tablet` 1.4.0, or later. An older card file shows auto mode as off
+  whatever Cadence does.
+- `sensor.cadence_status` (and each storyline's own) says `running` where it said `auto`. `hold`, `idle` and `off` are as
+  they were, but `off` now means only that somebody switched Cadence off: it no longer comes every night when the hours
+  end. While it is off, and only then, there is the attribute `paused`, with `since` and `until` (`null` when it does not
+  come back by itself).
+- The command is `switch`, with `mode` `on`, `off` or `off_today`. The command `auto` is gone and is answered "Unknown
+  command 'auto'".
+- Gone from `sensor.cadence_status`: `auto_active` (from `sensor.cadence_chapter` too), `auto_reason`, `auto_override`,
+  `auto_mode`, `auto_source`, `auto_entity` and `auto_windows`, and `auto_now` and `auto_at` on each entry of `templates`. In
+  `events`, `pause` with `off` (true or false) takes the place of `auto`.
+- In a card's `popup:` on a dashboard, `auto:` is now `switch:`. The old key is ignored.
+- A helper made only to tell Cadence when to drive can be deleted.
+
+**Going back to 0.30.0.** **Put the settings saved before this update back first,** from the backup taken with it, or set
+Auto mode again in 0.30.0's Settings for every storyline. Until you do, 0.30.0 loads everything and drives nothing on
+ordinary days: the hours, the switch and the *always* are gone from what is stored. A storyline you had switched off is on
+again there once auto mode is. Take a backup before updating.
+
+**Fixed, and changed on the way**
+
+- **"Re-apply current chapter" after midnight.** While yesterday's evening was still running it answered "Nothing to apply",
+  and picking one of its looks started its music again and was undone a moment later. A look applied by hand now goes to
+  the chapter that is running, whoever's day it is.
+- **"Re-apply" in the seconds between a change and Cadence's next check** goes by what runs at that moment. It could
+  apply the default beneath the day though a chapter had just started, or find nothing to apply though the default had.
+- **Settings saved in the middle of a check** count from the next one, seconds later, whole. Before, one check could go
+  half by the old settings and half by the new.
+- A keypad light that comes on before Cadence's first check after a start, or in a storyline just added, begins no manual hold,
+  as before. The reason given is "Cadence has only just started", no longer "auto mode is off".
+- On a night with the same template on both days, the page no longer marks last night's block as the running one when
+  tonight's chapter after midnight was started early by hand.
+
 ## 0.30.0
 
 - **Whoever walks in has light at once.** A look that changes because somebody has just been seen now comes
