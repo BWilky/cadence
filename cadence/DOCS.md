@@ -1734,8 +1734,9 @@ until then.", with **Switch on** under it, and the chip beside the title says "O
 - the set end, after midnight and before noon, of a chapter that ran on from the evening. One at 01:00 counts too.
 
 Which morning is the next one goes by whether today's has begun. It has once a chapter of today's has started
-after 00:00, whether by the clock, by light or by a sensor: the next morning is then tomorrow's. Before that it is
-today's, as long as a set change is still to come this morning.
+after 00:00, whether by the clock, the sun, light or a sensor: the next morning is then tomorrow's. Before that it is
+today's, as long as a set change is still to come this morning; otherwise tomorrow's. When the next morning has no
+set change, it is over at the coming midnight.
 
 | The day's chapters start at | Pressed at | Off until |
 |---|---|---|
@@ -1743,15 +1744,17 @@ today's, as long as a set change is still to come this morning.
 | the same | 07:00 | 06:46 tomorrow, not 07:30 |
 | the same | 00:30 | 06:46, that same morning |
 | 11:00 and later | 10:00 | 11:00, that same day |
-| dusk, and the night's last chapter ends at sunrise | 10:00 | sunrise tomorrow |
+| dusk, and the night's last chapter ends at sunrise | before sunrise | sunrise, that same morning |
+| the same | 10:00 | sunrise tomorrow |
+| dusk, and nothing is set before noon | 10:00 | the coming midnight |
+| 00:00, 06:46 and later | 07:00 | the coming midnight |
+| the same | 00:30 | 06:46, that same morning |
 
 What does not count: a start or an end that waits for a sensor; the start of a chapter marked **After midnight**,
-which belongs to the night (its set end does count); and anything from noon on. When no set change is to come on
-either morning, it is over at midnight. On a template with a chapter at 00:00, as the starter's, it is over at
-midnight too, because that chapter is the first of the new day (pressed after midnight, it lasts until the next set
-change that morning): put a night look beneath the day instead (**Default beneath every day**) when you want "the rest
-of today" to last until morning. The page always shows the time you got, "off until 11:00", though not which day that
-is.
+which belongs to the night (its set end does count); and anything from noon on. A chapter at 00:00, as the starter's
+template has, is the first of the new day, so pressed by day "the rest of today" is over at midnight there: put a night
+look beneath the day instead (**Default beneath every day**) when you want it to last until morning. The page always
+shows the time you got, "off until 11:00", though not which day that is.
 
 **What happens while it is off:**
 
@@ -1761,11 +1764,12 @@ is.
   begins no hold and is not put back.
 - **Lights that are on stay on, all night too.** Nothing fades out when the building empties, so whoever wants a dark
   building switches the lights off as well.
-- **Lights that are off stay off.** Pressed in the morning on a storyline whose lights come on at dusk, "for the rest
-  of today" leaves them off that evening and that night.
+- **Lights that are off stay off.** On a storyline whose lights come on at dusk and whose night ends at sunrise, "for
+  the rest of today" pressed after sunrise leaves them off that evening and that night. Where nothing before noon has a
+  set time Cadence is back at midnight, and an evening chapter that is still running then comes on.
 - Music that a chapter would have started meanwhile is not started later, unless that chapter is still the one running
-  when Cadence is on again. So a morning that is switched on late can stay silent until the chapter with the music is
-  pressed on the Now page.
+  when Cadence is on again. So a morning that is switched on late can stay silent until a later chapter with music
+  starts, or until the one with the music is pressed on the Now page.
 - The day goes on. Chapters start and end on the Now page and in Activity, and a template picked for today is
   saved.
 - What you press yourself still goes out: **Re-apply current chapter**, a chapter or a look on the Now page,
@@ -1776,7 +1780,8 @@ has started meanwhile, its music starts too; otherwise the music is left as it i
 is still in force, nor in an empty building on a day that *runs only when occupied*.)
 
 When it comes back by itself, the chapter that starts then comes on over its own fade, as every morning. When
-the chapter that was on as Cadence was switched off is still the one running, its look comes up at once.
+the chapter that was on as Cadence was switched off is still the one running, its look comes up at once. One that
+started meanwhile and is still running takes its own fade.
 
 **After a night switched off with the lights left on,** a morning that *runs only when occupied* begins with those
 lights. With nobody on the sensors as Cadence comes back, they stay for the usual quiet time, and also for somebody who

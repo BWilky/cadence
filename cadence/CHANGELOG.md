@@ -10,15 +10,17 @@
 - **Switching off asks until when.** **Until I switch it back on** lasts over midnights and restarts, until somebody
   does. **For the rest of today** comes back by itself at the first set change of the next morning: the start of a
   chapter by the clock or the sun, or the set end of the night's chapter, before noon. Pressed at 22:00, or in the morning
-  once the day's first chapter has started, that is tomorrow's. Pressed at 00:30, or any time before the day's first
-  chapter, it is that same morning's, when it has one still to come. The start of a chapter marked after midnight does not
-  count, nor one that waits for a sensor. While it is off the page says so, always with the time: "Cadence is off until
-  06:46. Nothing changes by itself until then." On a template with a chapter at 00:00 it is over at midnight, when that
-  chapter starts, as "Off today" was. With no set change before noon it is over at midnight too. (*Switching Cadence off*
-  in the manual has the whole rule, with examples.)
+  once a chapter has started after 00:00, that is tomorrow's. Pressed at 00:30, or any time before that, it is that same
+  morning's as long as it has one still to come, otherwise tomorrow's. The start of a chapter marked after midnight does not
+  count, nor one that waits for a sensor. While it is off for the rest of today the page says until when: "Cadence is off
+  until 06:46. Nothing changes by itself until then." When the next morning has no set change it is over at the coming
+  midnight. So it is, pressed by day, on a template with a chapter at 00:00, which is the new day's first, as "Off today"
+  was; pressed in the small hours it goes by that morning's changes there as anywhere. (*Switching Cadence off* in the
+  manual has the whole rule, with examples.)
 - **Off stops what is under way.** A slow fade, of the lights, the lamps or the music, stops where it is; "Off today" let
   it run on. While Cadence is off nothing is sent by itself, and a change by hand begins no hold and is not put back. Lights
-  that are on stay on, all night too, in an empty building as well: whoever wants it dark switches them off. The day goes on in Activity, and what you press yourself still goes out.
+  that are on stay on, all night too, in an empty building as well: whoever wants it dark switches them off. The day goes on
+  in Activity, and what you press yourself still goes out.
 - **Switching on gives the look back at once,** the one that is right at that moment, also when another chapter has
   started meanwhile. Before, nothing came until the next change. When Cadence comes back by itself in the morning, that
   morning's chapter comes on over its own fade. (On a day that runs only when occupied, lights that are still on with nobody
