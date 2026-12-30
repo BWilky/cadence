@@ -746,6 +746,20 @@ brings the look that is right then, by a rule of its own ("Switched on after ano
   `::test_its_end_goes_by_the_days_own_chapters_on_away_lights_too`, `::test_tomorrows_template_changed_during_it_moves_its_end`,
   `::test_a_press_between_a_hard_start_and_the_tick_that_records_it_says_what_that_tick_says`.
 
+### A hard start after midnight that never comes, and "the rest of today"
+- **Scenario:** Breakfast at 06:46, Evening at 18:30 with a set end at 02:00, and Late, which waits for a sensor from 21:00 with a
+  hard start at 01:00 and is not marked **After midnight**. The sensor stays quiet. "For the rest of today" is pressed at 22:00.
+- **Catch:** the switch said "off until 06:46", but at 02:00 the evening ended, and with Cadence off its look stayed on all night.
+  The forecast took a chapter that waits as started by its hard start, whenever that is; the tick starts one on its own date only
+  (see "A marked start, a waiting start that is not marked, and a marked start on a change of clock"). So Late, which never came,
+  was taken to take over from the evening before its end. With a set end of its own at 06:00 it was Late's end that counted: at
+  06:00 Cadence was back on, and the evening's look went out until Breakfast.
+- **Rule now:** a chapter counts as started by its hard start only where the tick would start it: before the midnight that ends its
+  day, or marked after midnight. One answer (`pause._started_by`) says so for the day's own chapters, for which chapters are of the
+  night, and for which takes over from which. The two say "off until 02:00" and "off until 06:46".
+- **Guarded by:** `::test_when_a_pause_ends`, `::test_what_a_fixed_change_is`,
+  `::test_a_hard_start_after_midnight_that_never_comes_changes_nothing_of_the_night`.
+
 ### Off for days, then "for the rest of today"
 - **Catch (would have):** counted from the first press, the rest of that day was over long ago: Cadence would have come back on at once.
 - **Rule now:** a change of the way it is off counts from then. Nothing is sent by it.

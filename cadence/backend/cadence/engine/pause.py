@@ -58,9 +58,14 @@ class Fixed(NamedTuple):
     begins: datetime | None  # by when the first of its own chapters since midnight has started, whatever starts it. None: not known
 
 
-def _starts_by(r: ResolvedChapter) -> str | None:
-    """When the row has started at the latest (ISO). None: it waits, and nothing says until when."""
-    return r.start or r.latest
+def _started_by(r: ResolvedChapter, over: datetime) -> datetime | None:
+    """When the row has started at the latest. None: it waits, and nothing says until when. `over` is the midnight its day ends at:
+    only a tick of its own date starts a row that waits (`Engine._what_runs`), so a hard start from then on never comes; that of a
+    row marked after midnight does (`Engine._the_night`)."""
+    if r.start:
+        return datetime.fromisoformat(r.start)
+    hard = datetime.fromisoformat(r.latest) if r.latest else None
+    return hard if hard is not None and (r.tail or hard < over) else None
 
 
 def fixed_changes(rows_today: list[ResolvedChapter], rows_yesterday: list[ResolvedChapter], day: date, tz: ZoneInfo) -> Fixed:
@@ -68,19 +73,20 @@ def fixed_changes(rows_today: list[ResolvedChapter], rows_yesterday: list[Resolv
     its sun time; one marked after midnight starts on the next day), and such an end of the chapter that runs on into it from the
     day before. A row that another row of its night takes over from before its end does not end then, and neither does one that waits
     for its start and may never have it."""
+    begin, over = midnight(day, tz), midnight(add_days(day, 1), tz)
     own = [r for r in rows_today if r.enabled and not r.tail]
     starts = [datetime.fromisoformat(r.nominal) for r in own if r.kind in FIXED]
     # as they really started, by light or by a sensor; one that waits, at its hard start, which a tick records only after it has passed
-    started = [datetime.fromisoformat(by) for r in own if (by := _starts_by(r))]
-    begins = min((start for start in started if start > midnight(day, tz)), default=None)
+    begins = min((by for r in own if (by := _started_by(r, over)) and by > begin), default=None)
     ends = []
-    night = [r for r in rows_yesterday if r.enabled and _starts_by(r) and (not r.tail or lets_run(r, rows_today))]
-    for i, r in enumerate(night):
+    may_run = (r for r in rows_yesterday if r.enabled and (not r.tail or lets_run(r, rows_today)))
+    night = [(r, by) for r in may_run if (by := _started_by(r, begin))]
+    for i, (r, _) in enumerate(night):
         if r.end is None or r.end_kind not in FIXED:
             continue
         end = datetime.fromisoformat(r.end)
-        taken_over = any(datetime.fromisoformat(_starts_by(later)) <= end for later in night[i + 1 :])
-        if midnight(day, tz) < end < midnight(add_days(day, 1), tz) and not taken_over:
+        taken_over = any(by <= end for _, by in night[i + 1 :])
+        if begin < end < over and not taken_over:
             ends.append(end)
     return Fixed(starts, ends, begins)
 

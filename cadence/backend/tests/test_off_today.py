@@ -84,8 +84,8 @@ def _late_rows(day: int) -> list[ResolvedChapter]:
     return [_row("breakfast", "06:46", day), _row("evening", "18:30", day, end="01:00", end_day=day + 1)]
 
 
-def _waiting(cid: str, earliest: str, latest: str | None, day: int = 22, **fields) -> ResolvedChapter:
-    by = at(latest, day).isoformat() if latest else None
+def _waiting(cid: str, earliest: str, latest: str | None, day: int = 22, *, latest_day: int | None = None, **fields) -> ResolvedChapter:
+    by = at(latest, latest_day or day + fields.get("tail", False)).isoformat() if latest else None
     return _row(cid, earliest, day, **{"kind": "sensor", "start": None, "pending_condition": True, "latest": by, **fields})
 
 
@@ -109,6 +109,19 @@ def _hard_started_rows(day: int) -> list[ResolvedChapter]:
     """The same a tick later, on the 22nd: it is recorded as started at 07:00."""
     came = {"start": at("07:00").isoformat(), "pending_condition": False} if day == 22 else {}
     return [_waiting("breakfast", "06:00", "07:00", day, **came), _row("late", "11:45", day)]
+
+
+def _never_late_rows(day: int) -> list[ResolvedChapter]:
+    """The evening ends at 02:00. Late waits for a sensor that stays quiet, and its hard start, 01:00, comes after midnight: only its
+    own date starts a chapter that waits, unless it is marked after midnight, so it never comes."""
+    late = _waiting("late", "21:00", "01:00", day, latest_day=day + 1)
+    return [_row("breakfast", "06:46", day), _row("evening", "18:30", day, end="02:00", end_day=day + 1), late]
+
+
+def _never_late_with_an_end_rows(day: int) -> list[ResolvedChapter]:
+    """The same, but it is Late that has a set end, 06:00."""
+    late = _waiting("late", "21:00", "01:00", day, latest_day=day + 1, end="06:00", end_day=day + 1)
+    return [_row("breakfast", "06:46", day), _row("evening", "18:30", day), late]
 
 
 def _busy_rows(day: int) -> list[ResolvedChapter]:
@@ -153,6 +166,8 @@ NOTHING_FIXED = {day: [_waiting("morning", "06:00", "09:00", day)] for day in (2
         (_late_rows, at("00:30"), at("01:00")),
         (_late_rows, at("02:00"), at("06:46")),
         (_late_rows, at("10:00"), at("01:00", 23)),
+        (_never_late_rows, at("22:00"), at("02:00", 23)),  # (a hard start after midnight that never comes takes over from nothing)
+        (_never_late_with_an_end_rows, at("22:00"), at("06:46", 23)),  # (nor does what never started end)
         (lambda day: [_row("lunch", "12:00", day)], at("10:00"), at("00:00", 23)),
         (lambda day: [_row("brunch", "11:59", day)], at("10:00"), at("11:59")),
         (NOTHING_FIXED.get, at("22:00"), at("00:00", 23)),
@@ -184,6 +199,24 @@ def test_when_a_pause_ends(rows, since, until):
         # one that waits with no hard start may never come: until it has, the evening ends when it says
         ([_row("b", "10:00", 23)], [_row("e", "18:00", end="01:00", end_day=23), _waiting("l", "21:00", None)], ["01:00", "10:00"]),
         ([_row("b", "10:00", 23)], [_waiting("l", "21:00", None, end="01:00", end_day=23)], ["10:00"]),
+        # nor does one whose hard start is after midnight, or as it strikes: only a tick of its own date starts it
+        (
+            [_row("b", "10:00", 23)],
+            [_row("e", "18:00", end="02:00", end_day=23), _waiting("l", "21:00", "01:00", latest_day=23)],
+            ["02:00", "10:00"],
+        ),
+        (
+            [_row("b", "10:00", 23)],
+            [_row("e", "18:00", end="02:00", end_day=23), _waiting("l", "21:00", "00:00", latest_day=23)],
+            ["02:00", "10:00"],
+        ),
+        ([_row("b", "10:00", 23)], [_waiting("l", "21:00", "01:00", latest_day=23, end="06:00", end_day=23)], ["10:00"]),
+        # but one marked after midnight is started by the ticks of that night, and takes over
+        (
+            [_row("b", "10:00", 23)],
+            [_row("e", "18:00", end="02:00", end_day=23), _waiting("t", "00:30", "01:00", tail=True, end="06:00", end_day=23)],
+            ["06:00", "10:00"],
+        ),
         # two chapters after midnight: the first is over when the second starts
         (
             [_row("b", "10:00", 23)],
@@ -514,6 +547,29 @@ async def test_a_press_between_a_hard_start_and_the_tick_that_records_it_says_wh
     await _tick(e, at("07:00", 23).replace(second=30))
     assert e.triggered["2026-09-23|breakfast"] == at("07:00", 23).isoformat()
     assert said == e.paused.until == at("11:45", 24)
+
+
+@pytest.mark.parametrize(
+    ("evening_ends", "late_ends", "back"),
+    [("02:00", None, "02:00"), (None, "06:00", "06:46")],
+    ids=["the evening's end comes", "the end of what never started does not"],
+)
+async def test_a_hard_start_after_midnight_that_never_comes_changes_nothing_of_the_night(site, evening_ends, late_ends, back):
+    """Late waits for a sensor that stays quiet, with its hard start at 01:00 and no mark for after midnight: the tick never starts it,
+    and what the press says is when the night really ends."""
+    e, _ = site
+    waits = ChapterStart(kind="sensor", entity_id=SENSOR, to_state="on", earliest="21:00", latest="01:00")
+    evening = _ch("evening", clock("18:30"), "evening_dark", end=clock(evening_ends) if evening_ends else None)
+    late = _ch("late", waits, "day_sunny", end=clock(late_ends) if late_ends else None)
+    _tmpl(e, _ch("breakfast", clock("06:46"), "day_cloudy"), evening, late, default="nightlight")
+    await _tick(e, at("22:00"))
+    await e.switch_off(today=True)
+    said = e.paused.until
+    assert said == at(back, 23)
+    for hhmm in ("00:30", "01:01", "01:59", "02:00", "06:00", "06:45", "06:46"):
+        await _tick(e, at(hhmm, 23))
+        assert (e.paused is None) == (at(hhmm, 23) >= said), hhmm
+        assert _chapter(e) != "late"
 
 
 async def test_off_can_be_changed_to_off_for_today_and_back_without_anything_sent(site):
