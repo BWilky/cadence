@@ -978,6 +978,13 @@ Home Assistant refused. Picking one of the running chapter's looks by hand chang
 After midnight, while yesterday's last chapter is still the one running, both go to that chapter, also
 when today has a chapter of the same name later on.
 
+**Which look comes up then.** With no look chosen, Cadence picks one as for a day that is not occupied, with nobody
+seen and nobody asleep (on a day that *runs only when occupied*, as if somebody had just been seen). The light outside
+and the named conditions count as ever. So where a chapter has a look for an occupied day, for motion or for people
+asleep, the press can bring another of its looks than the one that is right. A chapter that changes look while it
+runs is put right at Cadence's next check, seconds later, over its fade; one that picks its look once keeps it until
+the next chapter. Press the look itself on the Now page to have that one.
+
 **Upgrading from 0.12 or earlier.** Music used to sit in Cadence Scenes. At the first start Cadence
 moves it onto the chapters whose looks used those scenes, once, and says what it did in the Activity
 log:
@@ -1498,7 +1505,8 @@ Things worth knowing:
   off. Once it is on again, by hand or by itself in the morning, it starts afresh. With somebody on the sensor
   the look comes at once. Lights that are still on with nobody seen are left as they are until the quiet time
   is up or the next chapter starts, also for somebody who walks in meanwhile; **Re-apply current chapter** on
-  the Now page brings the look sooner.
+  the Now page brings the light sooner. It picks the look as for a day that is not occupied, with nobody asleep: where
+  the chapter's looks go by either, press the look itself (*Starting a chapter by hand*, under **Music**).
 - Lights switched on by hand get the same timeout. While the building is empty, the off scene's LED
   going dark means someone switched a light on: Cadence counts the building as in use and leaves
   their lights alone (a manual hold, which ends at the next chapter, or after the chapter's set time if
@@ -1715,9 +1723,9 @@ hold and sent nothing.
 
 Cadence drives its lights and music around the clock, on every day. One switch stops it. It is at the top of
 **Control** on the Now page and on the dashboard cards, and an automation can use it too (see *Switching
-Cadence from Home Assistant* below). It reads **Cadence** and *On*. With more than one storyline it reads the
-storyline's name instead, because each has a switch of its own: switching **Exterior** off leaves the rooms
-inside as they were.
+Cadence from Home Assistant* below). It reads **Cadence** and *On*. With more than one storyline each has a switch
+of its own, so the storyline's name stands beside it: Cadence off for **Exterior** leaves the rooms inside as
+they were.
 
 Pressing it asks until when:
 
@@ -1725,7 +1733,9 @@ Pressing it asks until when:
 - **For the rest of today.** It comes back by itself, as a rule the next morning (see below).
 
 While it is off the switch's place says what that means, "Cadence is off until 06:46. Nothing changes by itself
-until then.", with **Switch on** under it, and the chip beside the title says "Off until 06:46".
+until then.", with **Switch on** under it, and the chip beside the title says "Off until 06:46". With more than one
+storyline the words say whose switch it was: "Cadence is off for Exterior until 06:46". It is Cadence that is off, not
+the lights: they stay as they are. (On the dashboard cards the storyline's name stands beside the words instead.)
 
 **When "the rest of today" is over.** At the next morning's first change that has a set time. Such a change is:
 
@@ -1744,13 +1754,13 @@ set change, it is over at the coming midnight.
 | the same | 07:00 | 06:46 tomorrow, not 07:30 |
 | the same | 00:30 | 06:46, that same morning |
 | 11:00 and later | 10:00 | 11:00, that same day |
-| dusk, and the night's last chapter ends at sunrise | before sunrise | sunrise, that same morning |
+| dusk, and the night's last chapter ends at sunrise | 00:30, or any time before sunrise that night | sunrise, that same morning |
 | the same | 10:00 | sunrise tomorrow |
 | dusk, and nothing is set before noon | 10:00 | the coming midnight |
 | 00:00, 06:46 and later | 07:00 | the coming midnight |
 | the same | 00:30 | 06:46, that same morning |
 
-What does not count: a start or an end that waits for a sensor; the start of a chapter marked **After midnight**,
+What does not count: a start or an end that waits for a sensor, whatever the latest time it has; the start of a chapter marked **After midnight**,
 which belongs to the night (its set end does count); and anything from noon on. A chapter at 00:00, as the starter's
 template has, is the first of the new day, so pressed by day "the rest of today" is over at midnight there: put a night
 look beneath the day instead (**Default beneath every day**) when you want it to last until morning. The page always
@@ -1786,7 +1796,8 @@ started meanwhile and is still running takes its own fade.
 **After a night switched off with the lights left on,** a morning that *runs only when occupied* begins with those
 lights. With nobody on the sensors as Cadence comes back, they stay for the usual quiet time, and also for somebody who
 walks in meanwhile, until the next chapter. **Re-apply current chapter** on the Now page brings the chapter's light at
-once.
+once. It picks the look as for a day that is not occupied, with nobody asleep: where the chapter's looks go by either,
+press the look itself.
 
 Activity says "Cadence switched off", "Cadence switched off until 06:46", "Cadence switched on" and, by itself,
 "Cadence is back on".
@@ -2098,7 +2109,8 @@ all when another automation runs them today:
 5. **Switch the other automation off.**
 6. **Go live:** switch its **Dry run** off in the list and press **Go live**. Nothing is sent at that moment.
 7. **Press Re-apply current chapter** on its Now page to put its lights right at once (it starts the chapter's
-   music again too), or wait for its next chapter.
+   music again too), or wait for its next chapter. It picks the look as for a day that is not occupied, with nobody seen
+   and nobody asleep: where the chapter's looks go by any of these, press the look itself.
 
 What to know of its dry run:
 
@@ -2239,7 +2251,7 @@ does the same on wall tablets. Installation, options and the
 `script.cadence_command` script they use are in that repository's README. They show the first storyline; newer
 versions can show another as well (see *In Home Assistant*, under *Storylines*).
 
-This version needs `cadence-card` 1.6.0, `station-cadence-view` 1.17.0 and `station-cadence-tablet` 1.4.0, or
+This version needs `cadence-card` 1.6.0, `station-cadence-view` 1.17.0 and `station-cadence-tablet` 1.4.1, or
 later. Older card files show Cadence as off whatever it does. Put the new files in when you update Cadence, and
 reload every screen.
 
@@ -2462,8 +2474,8 @@ data:
 
 `on` and `off` written without quotes, which YAML reads as true and false, are taken as on and off. Any other mode
 is refused. With several storylines the command is for the first unless `storyline` names another. The outcome is
-in `last_command`: "Cadence is off until 06:46", or "Exterior is off" with the storyline's name on a site with more
-than one. Sending the same mode again changes nothing. To follow it in an automation, watch for the state `off` of
+in `last_command`: "Cadence is off until 06:46", or "Cadence is off for Exterior until 06:46" on a site with more than
+one storyline. Sending the same mode again changes nothing. To follow it in an automation, watch for the state `off` of
 `sensor.cadence_status`.
 
 ### Changing today's template

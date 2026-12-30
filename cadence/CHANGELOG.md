@@ -5,13 +5,15 @@
 - **Auto mode is gone. Cadence drives around the clock, and has one switch.** The hours, the switch in Home
   Assistant that Cadence could go by, a day's and a rule's own auto mode choice, **Force on today** and **Off
   today** are taken out, with the Auto mode tab in Settings. In their place each storyline has one switch, at the top
-  of **Control** on the Now page and on the dashboard cards: Cadence on or off. With more than one storyline it reads
-  the storyline's name, and switching one off leaves the others as they are.
+  of **Control** on the Now page and on the dashboard cards: Cadence on or off. With more than one storyline the
+  storyline's name stands beside it, and Cadence says whose switch it was: "Cadence is off for Exterior until 06:46".
+  Switching one off leaves the others as they are.
 - **Switching off asks until when.** **Until I switch it back on** lasts over midnights and restarts, until somebody
   does. **For the rest of today** comes back by itself at the first set change of the next morning: the start of a
   chapter by the clock or the sun, or the set end of the night's chapter, before noon. Pressed at 22:00, or in the morning
-  once a chapter has started after 00:00, that is tomorrow's. Pressed at 00:30, or any time before that, it is that same
-  morning's as long as it has one still to come, otherwise tomorrow's. The start of a chapter marked after midnight does not
+  once a chapter has started after 00:00, that is tomorrow's. Pressed at 00:30, or at any time before the day's
+  first chapter after 00:00 has started, it is that same morning's as long as a set change is still to come before noon;
+  otherwise tomorrow's. The start of a chapter marked after midnight does not
   count, nor one that waits for a sensor. While it is off for the rest of today the page says until when: "Cadence is off
   until 06:46. Nothing changes by itself until then." When the next morning has no set change it is over at the coming
   midnight. So it is, pressed by day, on a template with a chapter at 00:00, which is the new day's first, as "Off today"
@@ -56,7 +58,7 @@ what was there. A storyline that was set to *always* and had nothing else is tol
 **For dashboards, automations and scripts**
 
 - **Update the dashboard cards in the same sitting,** and reload every screen: `cadence-card` 1.6.0,
-  `station-cadence-view` 1.17.0 and `station-cadence-tablet` 1.4.0, or later. An older card file shows auto mode as off
+  `station-cadence-view` 1.17.0 and `station-cadence-tablet` 1.4.1, or later. An older card file shows auto mode as off
   whatever Cadence does.
 - `sensor.cadence_status` (and each storyline's own) says `running` where it said `auto`. `hold`, `idle` and `off` are as
   they were, but `off` now means only that somebody switched Cadence off: it no longer comes every night when the hours
@@ -67,7 +69,8 @@ what was there. A storyline that was set to *always* and had nothing else is tol
 - Gone from `sensor.cadence_status`: `auto_active` (from `sensor.cadence_chapter` too), `auto_reason`, `auto_override`,
   `auto_mode`, `auto_source`, `auto_entity` and `auto_windows`, and `auto_now` and `auto_at` on each entry of `templates`. In
   `events`, `pause` with `off` (true or false) takes the place of `auto`.
-- In a card's `popup:` on a dashboard, `auto:` is now `switch:`. The old key is ignored.
+- In a card's `popup:` on a dashboard, `auto:` is now `switch:`. The old key is refused: the tile shows an error that names
+  it. Change the word on the dashboard first (an older card file ignores `switch:`), then put the new files in.
 - A helper made only to tell Cadence when to drive can be deleted.
 
 **Going back to 0.30.0.** **Put the settings saved before this update back first,** from the backup taken with it, or set
