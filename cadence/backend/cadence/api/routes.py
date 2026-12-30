@@ -15,6 +15,7 @@ from pydantic import BaseModel, ValidationError
 
 from ..chapters import KIND_CHAPTER, SHARED_FIELDS, default_users, promote, users
 from ..engine.engine import KIND_LAMP_SCENE, KIND_PLAN, KIND_SCENE, KIND_TEMPLATE, Engine, without_line
+from ..engine.pause import MODES as PAUSE_MODES
 from ..engine.quiet import MAX_QUIET_MINUTES, quiet_for
 from ..engine.schedule import rises
 from ..engine.site import Site, UnknownStoryline
@@ -567,6 +568,10 @@ class ApplyBody(BaseModel):
 
 class AutoBody(BaseModel):
     mode: str  # on | off | none
+
+
+class PauseBody(BaseModel):
+    mode: str  # on (Cadence is off until it is switched on) | today (for the rest of today) | off (Cadence is on again)
 
 
 class SeedBody(BaseModel):
@@ -1234,6 +1239,13 @@ def build_router(host: Engine | Site) -> APIRouter:
         if body.mode not in ("on", "off", "none"):
             raise HTTPException(400, "mode must be on, off or none")
         engine.set_auto_override(body.mode)
+        return {"ok": True}
+
+    @r.post("/engine/pause")
+    async def pause(body: PauseBody, engine: Engine = Depends(pick)) -> dict:
+        if body.mode not in PAUSE_MODES:
+            raise HTTPException(400, "mode must be on, today or off")
+        await engine.pause(*PAUSE_MODES[body.mode])
         return {"ok": True}
 
     @r.post("/engine/recompute")

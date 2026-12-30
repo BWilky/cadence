@@ -37,8 +37,8 @@ Most entries are one of a few mistakes. Check a new feature against each.
    never a send.
 8. **Cadence mistaking its own actions for someone else's**, or someone else's for its own: its sends, its fade's
    steps, another storyline's sends, a restore's own LED change.
-9. **An empty building.** Anything new that sends must be stopped by "run only when occupied", an away period,
-   auto mode off, a hold and dry run, exactly as a look is.
+9. **An empty building.** Anything new that sends must be stopped by "run only when occupied", an away period, Cadence
+   switched off, auto mode off, a hold and dry run, exactly as a look is.
 10. **A new way a chapter can stop being current, or a current chapter that is in no template.** Since 0.23.0 a chapter
     can end, and the default runs under the id `default:<chapter id>`, which no template or plan holds. Everything that
     reads "the current chapter" by id, date or place (holds, the hand watch, the night for the lamps, the journal, the
@@ -375,7 +375,7 @@ Most entries are one of a few mistakes. Check a new feature against each.
   midnight is dated by its own day, the default's is the default's.
 - **Guarded by:** `tests/test_resume.py` (`::test_resume_puts_the_chapters_look_back_at_once`,
   `::test_resume_from_the_panel_does_the_same`, `::test_resume_does_not_start_the_music_again`,
-  `::test_resume_sends_nothing_with_auto_off`, `::test_resume_sends_nothing_into_a_building_fading_off`,
+  `::test_resume_sends_nothing_while_cadence_is_off`, `::test_resume_sends_nothing_into_a_building_fading_off`,
   `::test_resume_sends_nothing_after_a_lamp_switched_on_in_an_empty_building`, `::test_resume_in_a_dry_run_only_logs`,
   `::test_the_look_put_back_is_not_a_change_by_hand`, `::test_a_hold_that_ends_at_the_next_chapter_is_as_before`,
   `::test_a_timed_hold_running_out_is_as_before`, `::test_a_release_by_code_is_not_a_resume`,
@@ -565,6 +565,105 @@ Most entries are one of a few mistakes. Check a new feature against each.
 - **Scenario:** pressing another scene drops the current look's LED and lights the other's.
 - **Rule now:** one judging, one message.
 - **Guarded by:** `tests/test_hand_changes.py::test_one_press_one_message`.
+
+## Cadence switched off
+
+One switch for each storyline, on or off, and off for good or "for the rest of today" (0.31.0). The tests are in
+`tests/test_off_today.py`.
+
+### Switched off in the middle of a tick
+- **Scenario:** a chapter starts and its look is being sent; Home Assistant answers slowly; somebody switches Cadence off.
+- **Catch (would have):** half the tick would have gone by "on" and half by "off", and the fades the tick began after the press would
+  have run on, twenty minutes of them, with Cadence off.
+- **Rule now:** the switch takes the lock the tick holds. It waits until the tick is through and then stops what that has begun.
+  Within a tick there is one answer, judged before any step asks (`Engine.paused`).
+- **Guarded by:** `::test_a_press_in_the_middle_of_a_tick_waits_for_it_and_stops_what_it_began`.
+
+### Lights changed between the press and the next tick
+- **Catch (would have):** whether a change by hand is judged went by the last status, which still said that Cadence was driving: a
+  light switched off a second after the press would have begun a manual hold.
+- **Rule now:** what judges a change by hand asks the switch itself. A change waiting to be put back is not put back: "…: not put
+  back, Cadence is off".
+- **Guarded by:** `::test_a_change_by_hand_is_not_judged_from_the_press_on`,
+  `tests/test_put_back.py::test_no_restore_when_cadence_no_longer_runs_the_look`,
+  `tests/test_put_back_lamps.py::test_a_wait_that_ends_without_a_restore_leaves_the_lamp_by_hand`.
+
+### Switched off while something fades, or waits
+- **Scenario:** the evening is coming up over 20 minutes, with its lamps and its music, or its music waits for a delay, when
+  Cadence is switched off.
+- **Catch:** until 0.30.0 "Off today" let a fade run on, though the cards said that everything stays as it is.
+- **Rule now:** the fades of the keypad scenes, the lamps and the music's volume stop where they are, as under a manual hold, and
+  music that waits for its delay is not started.
+- **Guarded by:** `::test_it_stops_a_fade_under_way`, `::test_music_that_waits_for_its_delay_is_not_started`,
+  `::test_run_only_when_occupied_stops_where_it_is`.
+
+### Switched off while the evening fades out to the default
+- **Scenario:** the building has been quiet, the evening is fading out, and Cadence is switched off half-way. Then people come back.
+- **Catch (would have):** the fade was stopped, but the record went on saying that the evening was fading out: it would have ended
+  when that fade was due, "the building stayed quiet", with a full hall, and switching Cadence on would have brought the night.
+- **Rule now:** the mark of the fade-out goes with the fade: the evening runs on. Switched on again its look comes back, or, in a
+  building that is still quiet, it fades out from where the lights are.
+- **Guarded by:** `::test_switched_off_while_the_evening_fades_out_the_chapter_goes_on`,
+  `::test_switched_on_in_a_quiet_building_the_evening_fades_out_from_there`.
+
+### Lights stopped half-way down, and a template changed before the next tick
+- **Scenario:** a building that runs only when occupied is fading off; somebody switches Cadence off and at once changes the template
+  "from the next chapter".
+- **Catch:** such a change puts lights that were stopped half-way back to where they were, and did not ask whether anything may be
+  sent.
+- **Rule now:** not while Cadence is switched off. Nothing is sent then.
+- **Guarded by:** `::test_a_template_changed_before_the_next_tick_puts_no_light_back`.
+
+### Switched on after another chapter has started
+- **Scenario:** off in the afternoon, switched on at 20:00, in the evening's chapter.
+- **Catch (would have):** the branch a person's Resume takes leaves a chapter that has changed to its own fade. After hours that is
+  the usual case: whoever switches Cadence on would have seen nothing for 20 minutes.
+- **Rule now:** switched on by hand, the look that is right then goes out at once, whichever chapter it is, and a chapter that
+  started meanwhile starts its music. Coming back by itself a chapter takes its own fade, as every morning.
+- **Guarded by:** `::test_ended_by_hand_the_look_comes_back_at_once`,
+  `::test_a_chapter_that_started_meanwhile_comes_on_at_once_with_its_music`,
+  `::test_off_today_sends_nothing_until_the_morning_and_then_the_chapter_comes_up`.
+
+### Back by itself, and no chapter starts
+- **Scenario:** a storyline that runs its default all day, with no chapter; or a morning whose first chapter is kept back by the
+  hold of last night's. "The rest of today" is over and the chapter running is the one that ran when Cadence was switched off.
+- **Catch (would have):** nothing is new to the tick, so nothing would have been sent, and what somebody changed meanwhile would have
+  stayed: until the next chapter, or for good.
+- **Rule now:** whenever Cadence is on again the look that is right goes out.
+- **Guarded by:** `::test_a_day_with_nothing_fixed_ends_it_as_the_day_ends_and_the_look_comes_back`,
+  `::test_a_morning_kept_waiting_by_last_nights_chapter_brings_that_ones_look_back`.
+
+### Which morning ends "the rest of today"
+- **Scenario:** pressed at 22:00, or at 00:30 with the evening still on; outside, where the day's first chapter is at dusk and what
+  switches the lights off in the morning is the end of the night's chapter.
+- **Catch (would have):** "the next day's first chapter" would have kept the lights outside on until the next dusk; and, pressed at
+  00:30, the whole new day off, some 30 hours.
+- **Rule now:** the next morning's first fixed change: a start by the clock or the sun, or such an end of the chapter that runs on
+  after midnight. Pressed in the small hours it is that same morning's. A chapter that another takes over from does not end by its
+  end, and an end at 00:00 is the evening's.
+- **Guarded by:** `::test_when_a_pause_ends`, `::test_what_a_fixed_change_is`, `::test_pressed_after_midnight_it_ends_that_same_morning`,
+  `::test_outside_it_ends_at_the_sunrise_that_ends_the_night`,
+  `::test_its_end_goes_by_the_days_own_chapters_on_away_lights_too`, `::test_tomorrows_template_changed_during_it_moves_its_end`.
+
+### Off for days, then "for the rest of today"
+- **Catch (would have):** counted from the first press, the rest of that day was over long ago: Cadence would have come back on at once.
+- **Rule now:** a change of the way it is off counts from then. Nothing is sent by it.
+- **Guarded by:** `::test_the_rest_of_today_counts_from_when_it_was_asked_for`,
+  `::test_off_can_be_changed_to_off_for_today_and_back_without_anything_sent`.
+
+### A restart while it is off, or over its end
+- **Rule now:** it is stored, only while it is off. The first tick, before Home Assistant has answered, already finds it off; when the
+  morning came while Cadence was stopped it says "Cadence is back on" and the look goes out on the first connected tick. A stored
+  switch that cannot be read is on.
+- **Guarded by:** `::test_it_survives_a_restart`, `::test_one_whose_end_came_while_cadence_was_stopped_is_over_on_the_first_tick`,
+  `::test_switched_off_without_today_it_stays_off_over_two_midnights_and_a_restart`,
+  `::test_a_stored_switch_that_cannot_be_read_is_on`.
+
+### Switched off when the day's template cannot be read
+- **Catch (would have):** until when it lasts was worked out for either way, so a broken template would have kept anybody from
+  switching Cadence off.
+- **Rule now:** only "for the rest of today" asks what the days run. When that cannot be told, nothing changes and the answer says so.
+- **Guarded by:** `::test_it_can_always_be_switched_off`.
 
 ## Telling who changed a light
 
@@ -1351,7 +1450,7 @@ default beneath is Nightlight, which fades over 10 minutes. The scenarios below 
   `::test_with_no_default_beneath_it_ends_when_quiet_and_sends_nothing`, `::test_with_slow_fades_off_it_ends_when_quiet`.
 
 ### Quiet while nothing can be sent
-- **Scenario:** auto mode is off, or Home Assistant is away, when the 15 minutes are up.
+- **Scenario:** Cadence is switched off, or Home Assistant is away, when the 15 minutes are up.
 - **Catch:** noted as fading out all the same, the chapter would have ended ten minutes later over lights that never
   changed.
 - **Rule now:** that it is quiet is only asked, and nothing is remembered by the asking. The fade-out begins on the first
@@ -2268,8 +2367,8 @@ Nightlight has two looks: Lit while it is dark and somebody is in the hall, else
   `::test_after_a_restart_someone_who_is_there_already_changes_nothing`.
 
 ### The tick on which they come breaks, or cannot send
-- **Scenario:** sending the look fails on the tick on which somebody walks in; or auto mode is off then, and is switched
-  on a minute later.
+- **Scenario:** sending the look fails on the tick on which somebody walks in; or a manual hold is in force then, and ends
+  a minute later.
 - **Catch:** what the tick saw was remembered before it sent. After a tick that broke while sending they had no longer
   just come, and the look took ten minutes. Read from the posted status, it would have gone with any change to that.
 - **Rule now:** it is a value of its own, remembered once the tick is through what it sends: the next tick still sends the
@@ -3054,7 +3153,7 @@ Nightlight has two looks: Lit while it is dark and somebody is in the hall, else
   `::test_a_booking_read_on_the_first_tick_after_a_restart_sends_the_new_look`,
   `::test_lights_switched_on_by_hand_give_way_to_the_new_day`,
   `::test_they_give_way_to_a_new_day_that_runs_only_when_occupied_too`,
-  `::test_a_day_taken_while_auto_mode_is_off_comes_up_when_it_is_on_again`,
+  `::test_a_day_taken_while_cadence_is_off_comes_up_when_it_is_on_again`,
   `::test_a_day_taken_while_home_assistant_is_away_comes_up_when_it_is_back`,
   `::test_the_same_chapter_already_on_is_not_sent_again`,
   `::test_a_day_that_also_runs_only_when_occupied_leaves_an_emptied_building_alone`,
@@ -3945,12 +4044,12 @@ what the calendar says: read, kept and fixed with the day as any event, never a 
 ### An update in the evening, and a night without power
 - **Scenario:** the add-on is restarted for an update and is back within a minute; or it was down for an hour.
 - **Rule now:** under the storyline's minutes nothing is sent, as always. Over them the running chapter's look goes out once
-  more, by the path a timed hold's end takes, with that path's limits: not under a manual hold, not with auto mode off, not
+  more, by the path a timed hold's end takes, with that path's limits: not under a manual hold, not while Cadence is off, not
   into an empty building, not for a look that was only noted. It is asked once: a limit that goes later brings nothing up.
   With the setting off nothing is kept and nothing sent.
 - **Guarded by:** `tests/test_after_outage.py::test_a_short_stop_sends_nothing`,
   `::test_an_hours_stop_sends_the_look_again_once`, `::test_a_connection_lost_for_an_hour_does_the_same`,
-  `::test_nothing_is_sent_under_a_manual_hold`, `::test_nothing_is_sent_with_auto_mode_off`,
+  `::test_nothing_is_sent_under_a_manual_hold`, `::test_nothing_is_sent_while_cadence_is_off`,
   `::test_nothing_is_sent_to_an_empty_building`, `::test_nothing_is_sent_for_a_look_only_noted`,
   `::test_with_the_setting_off_nothing_is_kept_and_nothing_sent`, `::test_each_storyline_goes_by_its_own_setting`.
 
@@ -4547,7 +4646,8 @@ in this repository. That is a debt. Go through these again when the router, the 
 - Somebody who comes on a tick that can send no look (a manual hold, auto mode off, a change to put back being judged, a
   look waiting to be sent after an outage, a fade-out past its latest time, Home Assistant away) has not just come on the
   next one: the look by motion then takes the chapter's fade. The first look after a start, a lost connection or a sensor
-  that was unavailable fades too, when somebody is there already. Guarded, for auto mode off, by
+  that was unavailable fades too, when somebody is there already. (Not when Cadence is switched on by hand: that brings the look
+  at once, whoever is there.) Guarded, for a manual hold, by
   `tests/test_motion_look.py::test_whoever_comes_while_nothing_can_be_sent_gets_the_look_at_the_chapters_pace_when_it_can`.
 - While the night's own default fills a gap, that default is taken away and today's cannot be read: nothing is current.
   When today's can be read again it takes over with a start of 00:00 on the status, not of the moment the night was found
@@ -4607,3 +4707,30 @@ in this repository. That is a debt. Go through these again when the router, the 
   nothing; with one from an earlier day it did the same. A person who takes the change back by choosing the old template for
   the day has that one recorded once more, at that time. Only the stored runs and "Last ran" on the Templates page show it: no
   light, no line in Activity and nothing posted differs. Tried by hand on both versions; no test.
+- "Off for the rest of today" on a day whose first fixed change comes late: lights outside whose template starts at dusk and has no
+  chapter past midnight. Switched off at 10:00, Cadence is back at dusk the same day; switched off at 20:00, at dusk the next. The
+  first fixed change of a day counts as its morning's, whenever it comes (`ends_at`). The page and Activity say the time at once.
+  Likelihood 2 (an ordinary set-up outside, a press by day), effect 2, score 4. Pinned by `tests/test_off_today.py::test_when_a_pause_ends`.
+- "Off for the rest of today" where a chapter of the night has a set end in the small hours, 01:00 say: switched off in the evening,
+  Cadence is back at 01:00, for what is beneath; switched off at 02:00, it is back at 01:00 the next night, since that morning's
+  first fixed change has been. The time is said. Likelihood 1 (it needs such an end, and a press in the night), effect 2, score 2.
+  Pinned by the same test.
+- On a template with a chapter at 00:00, as the starter's, "the rest of today" is over at midnight: that is the next day's first
+  fixed change, and what "Off today" did until 0.30.0. Likelihood 3 (every site on such a template), effect 1, score 3.
+- Which day's morning ends "the rest of today" is asked of the days as they now are. When today's template is changed after the
+  press to one whose first fixed change is later than the press, that change ends it, the same day. Likelihood 1 (off, by day, and
+  then another template whose day begins later), effect 2, score 2. Read, not tried.
+- "Cadence is off until 00:00", on days with nothing fixed, names the midnight after the next: only the time is said, no day.
+  Likelihood 1, effect 1, score 1.
+- Cadence switched on by hand on a day that runs only when occupied, with lights on and nobody on the sensors, sends nothing: that
+  mode starts afresh and holds the lights it finds on, as whenever it starts, until they fade off after the quiet time. With somebody
+  on the sensors the look goes out at once. Likelihood 2 (switched on from a phone), effect 2, score 4. Left to where that mode is
+  rebuilt. Tried by hand; no test.
+- Music that waited for its delay when Cadence was switched off counts as started: switched on again in the same chapter, it does
+  not start. Likelihood 1 (a press within the delay, and on again before the next chapter), effect 2, score 2. Read, not tried.
+- A volume fade whose first call Home Assistant has not answered yet when Cadence is switched off, or a manual hold begins, starts
+  after it. Likelihood 1 (a press within that answer's time), effect 1, score 1. Read, not tried.
+- After a restart of Cadence in the middle of a fade, switching it off does not stop that fade, which Home Assistant still runs:
+  Cadence no longer knows of it, as for a manual hold. Likelihood 1, effect 2, score 2. Read, not tried.
+- "Go to the away lights now", asked for while Cadence is off, answers that it is going and does nothing, then or later. As with auto
+  mode off before. Likelihood 1, effect 1, score 1. Read, not tried.

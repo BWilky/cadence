@@ -209,16 +209,16 @@ async def test_a_booking_read_on_the_first_tick_after_a_restart_sends_the_new_lo
     assert _decision(again)[:2] == ["booked", "group"] and _sent(fake_ha, n) == [BRIGHT]
 
 
-async def test_a_day_taken_while_auto_mode_is_off_comes_up_when_it_is_on_again(eng, fake_ha):
-    """Under the same id, another chapter: nothing is sent while auto mode is off, and it is not taken for the one on after."""
+async def test_a_day_taken_while_cadence_is_off_comes_up_when_it_is_on_again(eng, fake_ha):
+    """Under the same id, another chapter: nothing is sent while Cadence is off, and it is not taken for the one on after."""
     _two_days(eng, BOOKING, coffee="coffee_group")
     await _tick(eng, DAY, 8, 0)
-    eng.set_auto_override("off")
+    await eng.pause(True)
     _booking(fake_ha, DAY, "Group visit")
     n = len(fake_ha.calls)
     await _read(eng, 8, 15)
     assert _decision(eng)[:2] == ["booked", "group"] and _sent(fake_ha, n) == []
-    eng.set_auto_override("on")
+    await eng.pause(False)
     await _tick(eng, DAY, 8, 30)
     assert _sent(fake_ha, n) == [BRIGHT]
 

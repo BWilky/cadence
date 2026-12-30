@@ -1066,11 +1066,13 @@ class EngineStatus(BaseModel):
     after_midnight: list[ResolvedChapter] = Field(default_factory=list)
     # {since, until} (ISO) while the running chapter fades out to the default beneath, as the building is quiet. Dumped only then
     closing: dict | None = None
+    # {since, until} (ISO) while Cadence is switched off; `until` None: until somebody switches it on. Dumped only then
+    paused: dict | None = None
 
     @model_serializer(mode="wrap")
     def _without_what_there_is_not(self, handler):
         out = handler(self)
-        for key in ("carried", "after_midnight", "closing"):
+        for key in ("carried", "after_midnight", "closing", "paused"):
             if not out.get(key):
                 out.pop(key, None)
         return out

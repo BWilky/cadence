@@ -47,7 +47,7 @@ from .test_sky_engine import quick
 DAY2 = "2026-09-23"
 UNTIL_FOUR = QUIET_END.model_copy(update={"latest": "04:00"})
 CHANGES = ["now", "next_chapter", "a booking"]  # a person's, at once or from the next chapter; or a rule's
-OFF, GONE = "auto mode off", "Home Assistant away"  # why nothing can be sent (no booking is read while Home Assistant is away)
+OFF, GONE = "Cadence off", "Home Assistant away"  # why nothing can be sent (no booking is read while Home Assistant is away)
 SENDS_NOTHING = [(OFF, None), (GONE, None), *((OFF, how) for how in CHANGES), (GONE, "now"), (GONE, "next_chapter")]
 
 BY_THE_SKY = [
@@ -86,16 +86,16 @@ async def _sent(e: Engine, when: str) -> list:
     return [c for c in await _tick(e, at(when, day=23)) if c[0] != "calendar"]
 
 
-def _stop_sending(e: Engine, why: str) -> None:
+async def _stop_sending(e: Engine, why: str) -> None:
     if why == OFF:
-        e.set_auto_override("off")
+        await e.pause(True)
     else:
         e.ha.connected.clear()
 
 
-def _send_again(e: Engine, why: str) -> None:
+async def _send_again(e: Engine, why: str) -> None:
     if why == OFF:
-        e.set_auto_override("none")
+        await e.pause(False)
     else:
         e.ha.connected.set()
         e._on_connection(True)
@@ -215,25 +215,28 @@ async def test_a_chapter_after_midnight_goes_on_when_a_rule_replaces_todays_deci
 # ------------------------------------------------------------------------------ the change is made while nothing can be sent
 
 
-SAVED = {OFF: " (saved, auto mode is off)", GONE: " (saved, Home Assistant is not connected)"}
+SAVED = {OFF: " (saved, Cadence is off)", GONE: " (saved, Home Assistant is not connected)"}
 
 
 @pytest.mark.parametrize("held", [False, True], ids=["", "a manual hold"])
 @pytest.mark.parametrize("why, how", SENDS_NOTHING)
 async def test_nothing_of_yesterdays_evening_is_sent_again_when_cadence_can_act_again(store, fake_ha, tmp_path, why, how, held):
-    """Not its look, not its music, and a manual hold on it stays."""
+    """Not its look, not its music, and a manual hold on it stays. Switching Cadence on brings the look of what is running back, at
+    once, and that is the evening's: its record is as it was."""
     e, ha = await _after_midnight(store, fake_ha, tmp_path, end=UNTIL_FOUR, music=_playlist("A"))
     if held:
         e._begin_hold("dimmed at the wall")
     await _settle()
     ha.calls.clear()
     on = copy.deepcopy(e.applied)
-    _stop_sending(e, why)
+    await _stop_sending(e, why)
     await _sent(e, "00:15")
     if how:
         assert await _change(e, ha, how, "00:20", SAVED[why]) == []
-    _send_again(e, why)
-    assert await _sent(e, "00:40") == await _sent(e, "00:41") == [] and e.applied == on and e.hold.active is held
+    await _send_again(e, why)
+    back = why == OFF and not held
+    assert _pressed(await _sent(e, "00:40")) == (["scene.evening"] if back else []) and await _sent(e, "00:41") == []
+    assert e.applied == ({**on, "at": at("00:40", day=23).isoformat()} if back else on) and e.hold.active is held
     await _settle()
     assert _music_calls(ha.calls) == [] and _logged(e, "Music for") == ["Music for 'Evening'"]
 
@@ -242,18 +245,21 @@ async def test_nothing_of_yesterdays_evening_is_sent_again_when_cadence_can_act_
 @pytest.mark.parametrize("why, how", SENDS_NOTHING)
 async def test_a_quiet_evening_of_yesterdays_still_fades_out_when_cadence_can_act_again(store, fake_ha, tmp_path, why, how, fading):
     """Nothing can be sent from 00:37 to 00:40. The last people left at 00:24, so the fade-out begins at 00:40; or at 00:20, and it
-    has been under way since 00:35, and ends when it was due."""
+    has been under way since 00:35, and ends when it was due. Switching Cadence off stops it: then it begins again at 00:40."""
     e, ha = await _after_midnight(store, fake_ha, tmp_path, end=UNTIL_FOUR)
     _quiet_since(ha, "00:20" if fading else "00:24", day=23)
     assert _faded(await _sent(e, "00:35")) == ([("scene.night_quiet", 600)] if fading else [])
     on = copy.deepcopy(e.applied)
-    _stop_sending(e, why)
+    await _stop_sending(e, why)
     await _sent(e, "00:37")
     if how:
+        if why == OFF:
+            on.pop("closing", None)
         assert await _change(e, ha, how, "00:38", SAVED[why]) == [] and e.applied == on
-    _send_again(e, why)
-    assert _faded(await _sent(e, "00:40")) == ([] if fading else [("scene.night_quiet", 600)])
-    over = "00:45" if fading else "00:50"
+    await _send_again(e, why)
+    goes_on = fading and why != OFF
+    assert _faded(await _sent(e, "00:40")) == ([] if goes_on else [("scene.night_quiet", 600)])
+    over = "00:45" if goes_on else "00:50"
     assert e.applied["closing"]["until"] == at(over, day=23).isoformat() and await _sent(e, "00:44") == []
     assert _faded(await _sent(e, over)) == [("scene.night_quiet", 600)]
     assert e.ended == {f"{DAY}|evening": at(over, day=23).isoformat()} and _chapter(e) == "default:nightlight"
@@ -265,10 +271,10 @@ async def test_a_chapter_of_todays_comes_up_when_cadence_can_act_again_as_before
     e, ha = await _site(store, fake_ha, tmp_path)
     _tmpl(e, _ch("evening", clock("18:30"), "evening_dim"), default="nightlight", tid="other", name="Other")
     _freeze(e, at("21:00"))
-    _stop_sending(e, why)
+    await _stop_sending(e, why)
     assert await e.swap_template({"template_id": "other"}) == (True, f"Today switched to Other{SAVED[why]}")
     assert ha.calls == [] and e.applied is None
-    _send_again(e, why)
+    await _send_again(e, why)
     assert _pressed(await _tick(e, at("21:10"))) == ["scene.evening_dim"] and e.applied["scenes"] == ["evening_dim"]
 
 
@@ -284,9 +290,9 @@ async def test_a_move_of_aways_is_about_yesterdays_chapter_too(store, fake_ha, t
     assert e.away_add(DAY, DAY)[0]
     assert _faded(await _tick(e, at("20:10"))) == [("scene.evening_dim", 600)]
     e.exec.forget_lutron_fades()
-    _stop_sending(e, GONE)
+    await _stop_sending(e, GONE)
     assert await _sent(e, "00:05") == [] and e.away is None
-    _send_again(e, GONE)
+    await _send_again(e, GONE)
     assert _faded(await _sent(e, "00:10")) == [("scene.evening", 300)]
     assert (e.applied["date"], e.applied["chapter_id"], e.applied["scenes"]) == (DAY, "evening", ["evening_dark"])
 
@@ -359,15 +365,18 @@ async def test_a_booking_cancelled_at_night_leaves_the_storylines_default_on(sto
 @pytest.mark.parametrize("held", [False, True], ids=["", "a manual hold"])
 @pytest.mark.parametrize("why, how", [(OFF, "now"), (OFF, "a booking"), (GONE, "next_chapter")])
 async def test_nothing_of_that_default_is_sent_again_when_cadence_can_act_again(store, fake_ha, tmp_path, why, how, held):
+    """But for the look of what is running, which switching Cadence on brings back at once: that default's own."""
     e, ha = await _under_nightlight(store, fake_ha, tmp_path)
     if held:
         e._begin_hold("dimmed at the wall")
     on = copy.deepcopy(e.applied)
-    _stop_sending(e, why)
+    await _stop_sending(e, why)
     await _sent(e, "00:15")
     assert await _change(e, ha, how, "00:20", SAVED[why]) == []
-    _send_again(e, why)
-    assert await _sent(e, "00:40") == await _sent(e, "00:41") == [] and e.applied == on and e.hold.active is held
+    await _send_again(e, why)
+    back = why == OFF and not held
+    assert _pressed(await _sent(e, "00:40")) == (["scene.night_quiet"] if back else []) and await _sent(e, "00:41") == []
+    assert e.applied == ({**on, "at": at("00:40", day=23).isoformat()} if back else on) and e.hold.active is held
 
 
 @pytest.mark.parametrize("why", [None, OFF])
@@ -377,11 +386,11 @@ async def test_a_default_that_the_change_replaces_with_another_waits_as_before(s
     e, ha = await _under_nightlight(store, fake_ha, tmp_path, other="owl")
     _def(e, "owl", "Owl", variants=[BY_MOTION[0], Variant(key="owl", label="Owl", scene_ids=["day_cloudy"])], motion_entity=YARD, reevaluate=True)
     if why:
-        _stop_sending(e, why)
+        await _stop_sending(e, why)
     assert await _change(e, ha, "next_chapter", "00:20", SAVED[why] if why else FROM_MORNING) == [] and _chapter(e) == "default:owl"
     if why:
         assert e.applied is None
-        _send_again(e, why)
+        await _send_again(e, why)
         assert _pressed(await _sent(e, "00:21")) == ["scene.day_cloudy"]
         return
     assert (e.applied["chapter_id"], e.applied["scenes"], e.applied["deferred"]) == ("default:owl", [], True)
@@ -422,9 +431,9 @@ async def test_a_move_of_aways_is_not_about_the_storylines_default(store, fake_h
     await _tick(e, at("20:10"))
     assert _faded(await _tick(e, at("23:00"))) == [("scene.night_quiet", 300)] and e.away is not None
     on = copy.deepcopy(e.applied)
-    _stop_sending(e, GONE)
+    await _stop_sending(e, GONE)
     assert await _sent(e, "00:05") == [] and e.away is None
-    _send_again(e, GONE)
+    await _send_again(e, GONE)
     assert await _sent(e, "00:10") == [] and _chapter(e) == "default:nightlight" and e.applied == on
 
 
@@ -521,13 +530,13 @@ async def test_a_second_change_while_an_evening_waits_is_as_the_first(store, fak
     await _change(e, ha, "now", "00:20")
     assert e.applied["deferred"] and _chapter(e) == "evening"
     if why:
-        _stop_sending(e, why)
+        await _stop_sending(e, why)
     _freeze(e, at("00:30", day=23))
     n = len(ha.calls)
     assert (await e.swap_template({"template_id": "third"}))[0] and ha.calls[n:] == []
     assert e.applied is None if why else e.applied["deferred"]
     if why:
-        _send_again(e, why)
+        await _send_again(e, why)
     assert _pressed(await _sent(e, "00:40")) == (["scene.evening"] if why else [])
     assert await _sent(e, "05:59") == [] and _pressed(await _sent(e, "06:00")) == ["scene.day_sunny"]
 

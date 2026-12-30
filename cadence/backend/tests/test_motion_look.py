@@ -275,16 +275,24 @@ async def test_whoever_comes_on_a_tick_that_breaks_while_sending_gets_the_look_a
     assert _pressed(calls) == ["scene.night_lit"] and _faded(calls) == [] and site.transition is None
 
 
-async def test_whoever_comes_while_nothing_can_be_sent_gets_the_look_at_the_chapters_pace_when_it_can(site):
-    """Known, and accepted: on a tick that sends nothing (here auto mode is off) they are seen all the same, and on the next they
-    have not just come."""
+@pytest.mark.parametrize("why", ["a manual hold", "Cadence is off"])
+async def test_whoever_comes_while_nothing_can_be_sent_gets_the_look_at_the_chapters_pace_when_it_can(site, why):
+    """Known, and accepted: on a tick that sends nothing (here under a manual hold) they are seen all the same, and on the next they
+    have not just come. Not when Cadence is switched on: that brings the look at once, whoever is there."""
     await _nightlight(site)
-    site.set_auto_override("off")
+    if why == "a manual hold":
+        site._begin_hold("Held from the app")
+    else:
+        await site.pause(True)
     _hall(site.ha, "on")
     assert await _tick(site, at("22:00")) == [] and site.applied["variant_key"] == "quiet"
-    site.set_auto_override("none")
+    if why == "a manual hold":
+        site.release_hold("released by the test")
+    else:
+        await site.pause(False)
     calls = await _tick(site, at("22:01"))
-    assert _faded(calls) == [("scene.night_lit", 600)] and _pressed(calls) == []
+    paced = [("scene.night_lit", 600)], []
+    assert (_faded(calls), _pressed(calls)) == (paced if why == "a manual hold" else ([], ["scene.night_lit"]))
 
 
 async def test_after_a_restart_someone_who_is_there_already_changes_nothing(site, store, fake_ha, tmp_path):

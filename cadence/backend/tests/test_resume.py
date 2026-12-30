@@ -134,9 +134,9 @@ async def test_resume_does_not_start_the_music_again(engine, fake_ha):
     assert not [c for c in fake_ha.calls if c[0] == "media_player"]
 
 
-async def test_resume_sends_nothing_with_auto_off(engine, fake_ha):
+async def test_resume_sends_nothing_while_cadence_is_off(engine, fake_ha):
     await _lit_and_held(engine, fake_ha, None)
-    engine.set_auto_override("off")
+    await engine.pause(True)
     await engine.tick()
     fake_ha.calls.clear()
     await _resume(engine)
@@ -144,10 +144,11 @@ async def test_resume_sends_nothing_with_auto_off(engine, fake_ha):
     await _settle()
     assert not engine.hold.active and _fades(fake_ha) == []
     assert not _logged(engine, "Resumed")
-    engine.set_auto_override("none")  # auto mode back on: nothing is tried again later, as for a timed hold
+    await engine.tick()  # nothing is tried again later, as for a timed hold
+    await engine.pause(False)
     await engine.tick()
     await _settle()
-    assert _fades(fake_ha) == []
+    assert _fades(fake_ha) == [AT_ONCE]  # switched on again: the look, once, for the switch
 
 
 async def test_resume_sends_nothing_into_a_building_fading_off(engine, fake_ha):

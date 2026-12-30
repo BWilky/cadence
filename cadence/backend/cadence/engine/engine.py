@@ -16,7 +16,7 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from functools import partial
-from typing import Any, NamedTuple
+from typing import Any, Literal, NamedTuple
 from zoneinfo import ZoneInfo
 
 from pydantic import ValidationError
@@ -83,6 +83,8 @@ from .hands import HAND_EVENTS, TARGET_KEYS, HandChange, HandWatch, look_changed
 from .journal import REPEAT_SECONDS, Journal
 from .lamp_runner import LampRunner, _night_of
 from .lamps import LampCaps, LampTarget, caps_for, diff, grab, read_level, resolve
+from .pause import MODES as PAUSE_MODES
+from .pause import Paused, ends_at, fixed_changes
 from .presence import timeout_minutes
 from .publish import COMMAND_EVENT, Publisher, build_days, build_entities, build_sky
 from .quiet import quiet_for, quiet_step
@@ -572,6 +574,9 @@ class Engine:
         self._dry_hold: str | None = rt.get("dry_hold")
         # The latest change by hand Cadence judged: {at, text, outcome}, for the Now page.
         self.hand_change: dict | None = rt.get("hand") if isinstance(rt.get("hand"), dict) else None
+        # Whether Cadence is switched off, and until when: the one answer, which everything that asks reads. None: it is on. Judged once a
+        # tick, before any step asks (`_judge_paused`), and as the switch is used (`pause`), which waits for a tick under way.
+        self.paused: Paused | None = Paused.read(rt.get("pause"))
         self.auto_override: str = rt.get("auto_override", "none")
         self.auto_override_date: str | None = rt.get("auto_override_date")
         self.triggered: dict[str, str] = rt.get("triggered", {})  # "date|chapter_id" -> ISO start
@@ -660,9 +665,11 @@ class Engine:
         self._reset_set: tuple[str, dict] | None = None
         self.publisher = Publisher(ha)
         self._swap: dict | None = None  # a template change waiting for the tick that carries it out
-        # A person's Resume released a hold: the next tick connected to Home Assistant puts the chapter's look back at once
-        # (`resume_hold`). In memory only: a restart before that tick loses it, and the lights stay as they are.
-        self._resumed = False
+        # The next tick connected to Home Assistant puts the running chapter's look back at once: a person's Resume released a hold
+        # (`resume_hold`), or Cadence came back on by itself ("look": a chapter that has started since comes on as at any chapter
+        # change), or a person switched it on ("chapter": that one at once too, since it can have started hours ago). In memory
+        # only: a restart before that tick loses it, and the lights stay as they are.
+        self._resumed: Literal["look", "chapter"] | None = None
         # After an outage (`Settings.resend_after_minutes`): when the last tick that was connected to Home Assistant from
         # beginning to end was over (UTC), kept only while the setting is on, and what the store has of it (at most a minute
         # older). `_back_at`: when the connection came back (UTC), after a start or a loss of it, until a tick has judged for how
@@ -846,6 +853,7 @@ class Engine:
         dry = {"dry_hold": self._dry_hold} if self._held_in_dry_run() else {}
         self._judged_saved = self._judged_on
         judged = {"judged_on": self._judged_on} if self._judged_on else {}  # (none: no rule reads a calendar, as before)
+        off = {"pause": self.paused.stored()} if self.paused is not None else {}  # (none: Cadence is on, as before)
         self.store.put(
             KIND_RUNTIME,
             "state",
@@ -862,6 +870,7 @@ class Engine:
                 **says,
                 **judged,
                 **dry,
+                **off,
                 "music_failed": self.music_failed,
                 "presence": self.presence.model_dump() if self.presence else None,
                 "away": self.away.model_dump() if self.away else None,
@@ -1029,7 +1038,7 @@ class Engine:
         return "hold" if self.hold.active else "lit"
 
     def _journal_detect(self, t: Today, run: Running | None, tmpl: Template | None, auto_active: bool, auto_reason: str) -> None:
-        """Record chapter, template and auto changes against what the journal last saw. The marks are stored,
+        """Record chapter, template, switch and auto changes against what the journal last saw. The marks are stored,
         so a restart compares with what was seen before it, and a chapter that started while Cadence was stopped
         is recorded then. Only a journal that has never taken note (a new one, or the first run of this version)
         records nothing the first time. A new day's own template is not a change, nor is Away swapping templates.
@@ -1048,9 +1057,16 @@ class Engine:
                 self._event("chapter", id=row.chapter_id, name=row.name, color=row.color, by=self._started_by.get(row.chapter_id))
             if tmpl and template != m.get("template") and not (away or m.get("away") or new_day):
                 self._event("template", name=tmpl.name)
-            if "auto" in m and auto_active != m["auto"]:
+            if (self.paused is not None) != bool(m.get("paused")):
+                self._event("pause", on=self.paused is not None)
+            if self.paused is None and "auto" in m and auto_active != m["auto"]:
                 self._event("auto", on=auto_active, why=auto_reason)
-        m.update(day=today, chapter=chapter, template=template, auto=auto_active, away=away)
+        m.update(day=today, chapter=chapter, template=template, away=away)
+        if self.paused is not None:
+            m["paused"] = True  # (a mark only while it is; auto mode's stays as it was: the switch is not its doing)
+        else:
+            m.pop("paused", None)
+            m["auto"] = auto_active
 
     # ------------------------------------------------------------------ config access
     def settings(self) -> Settings:
@@ -1641,8 +1657,10 @@ class Engine:
         return self._not_running_the_look() is None
 
     def _not_running_the_look(self) -> str | None:
-        """Why Cadence is not running the look (in plain words), or None when it is: auto mode is on, the building is in use, the
-        lights are not on their way back to the away look, nor to the default beneath, and a look is on."""
+        """Why Cadence is not running the look (in plain words), or None when it is: it is switched on and auto mode is, the building is
+        in use, the lights are not on their way back to the away look, nor to the default beneath, and a look is on."""
+        if self.paused is not None:
+            return "Cadence is off"
         if not (self.last_status and self.last_status.auto_active):
             return "auto mode is off"
         if self.presence and self.presence.state != "in_use":  # keypad LEDs follow the lights going off: nobody pressed anything
@@ -2334,16 +2352,21 @@ class Engine:
         self.hold = ManualHold(active=True, since=now.isoformat(), until=until, reason=reason, timed=timed)
         self._held_to_end = self.hold.since if to_end else None
         self._dry_hold = self.hold.since if self._own_dry_run() else None
-        self.exec.cancel_all_fades()
-        self.exec.stop_lutron_fades_soon()
-        self.lamps.stop()
-        self.lamps.running = False  # the tick says so too; a lamp that comes back before it must not be sent to
-        self.transition = None
+        self._stop_fades()
         self._persist_runtime()
         if said:
             self._log("warning", "override", f"{reason[:1].upper()}{reason[1:]}: {self._holding_words()}")
         self._event("hold", reason=reason, until=datetime.fromisoformat(until).isoformat(timespec="seconds") if until else None)
         self._emit_status_soon()
+
+    def _stop_fades(self) -> None:
+        """Cadence lets go of the lights: what it still has under way, of the keypad scenes, the lamps and the music's volume, stops
+        where it is. Whoever asks saves it."""
+        self.exec.cancel_all_fades()
+        self.exec.stop_lutron_fades_soon()
+        self.lamps.stop()
+        self.lamps.running = False  # the tick says so too; a lamp that comes back before it must not be sent to
+        self.transition = None
 
     def _set_hold_reason(self, reason: str) -> None:
         """Give the hold in force its reason once the change that began it is known; the day journal's `hold` event
@@ -2396,7 +2419,59 @@ class Engine:
         held = self.hold.active
         self.release_hold(reason, "resume")
         if held:
-            self._resumed = True
+            self._resumed = "look"
+
+    # ------------------------------------------------------------------ the switch
+    async def pause(self, on: bool, today: bool = False, who: str | None = None) -> None:
+        """Cadence's one switch, used by a person (`who`: their Home Assistant account). `on`: Cadence is off from now, until somebody
+        switches it on, or with `today` for the rest of today. Off, it sends nothing that nobody asks for; what it has under way
+        stops, as under a manual hold, and the clock goes on. Not `on`: it is on again, and the look that is right now goes out at
+        once on the next tick connected to Home Assistant, by the path a person's Resume takes, with its limits.
+
+        It waits for a tick under way (the lock), so that a tick has one answer from beginning to end, and what that tick has only
+        just begun is stopped with the rest."""
+        async with self._lock:
+            was = self.paused
+            if on and was is not None and was.today == today or not on and was is None:
+                return  # it is so already
+            if on:
+                off = Paused(since=self.now(), today=today)  # (the rest of today counts from now, however long it has been off)
+                self.paused = replace(off, until=self._paused_until(off, self.settings()))
+                if was is None:
+                    self._stop_fades()
+                    self.exec.drop_waiting_music()
+                    if self.applied:
+                        self.applied.pop("closing", None)  # a fade-out to the default beneath stops too: the chapter runs on
+            else:
+                self.paused, self._resumed = None, "chapter"
+            self._persist_runtime()
+            self._log("info", "switch", f"Cadence switched {self.paused.off if self.paused else 'on'}", {"user_id": who})
+            self.wake()
+
+    def _paused_until(self, off: Paused, s: Settings, known: dict[date, list[ResolvedChapter]] | None = None) -> datetime | None:
+        """When Cadence, switched off so, comes back on by itself. None: it does not. By the days' own chapters, never the Away
+        template's; `known` are the rows of a day worked out already (`_resolve`, not `live`)."""
+        if not off.today:
+            return None
+        day = off.since.astimezone(self.tz).date()
+        days = (add_days(day, -1), day, add_days(day, 1))
+        before, that_day, after = (known[d] if known and d in known else self._resolve(d, s)[2] for d in days)
+        changes = fixed_changes(that_day, before, day, self.tz), fixed_changes(after, that_day, add_days(day, 1), self.tz)
+        return ends_at(off.since, *changes, midnight(add_days(day, 2), self.tz))
+
+    def _judge_paused(self, moment: Moment, rows: list[ResolvedChapter]) -> None:
+        """Judge whether Cadence is still switched off at this moment (`paused`), once a tick, before any step of it asks: "for the
+        rest of today" is over once its time has come, and says so. That time is worked out anew each time, since tomorrow's template
+        can still change. `rows` are today's own."""
+        if self.paused is None:
+            return
+        until = self._paused_until(self.paused, moment.s, {moment.day: rows})
+        if until is None or moment.now < until:
+            self.paused = replace(self.paused, until=until)
+            return
+        self.paused, self._resumed = None, "look"
+        self._persist_runtime()
+        self._log("info", "switch", "Cadence is back on")
 
     # ------------------------------------------------------------------ helpers
     @staticmethod
@@ -4583,6 +4658,8 @@ class Engine:
         self, day: date, s: Settings, plan: DayPlan | None, now: datetime, *, presence: bool = False, away: bool = False
     ) -> tuple[bool, str]:
         """What `_auto_state` decides, without clearing a stale override: safe to ask about any template."""
+        if self.paused is not None:
+            return False, f"Cadence is {self.paused.off}"
         if self.auto_override != "none" and self.auto_override_date == day.isoformat():
             return self.auto_override == "on", f"manual override: {self.auto_override} for today"
         mode, wins = auto_windows_for(day, s, plan)
@@ -4615,7 +4692,7 @@ class Engine:
         day = now.date()
         plan = self.plan(day)
         mode, wins = auto_windows_for(day, s, plan)
-        overridden = self.auto_override != "none" and self.auto_override_date == day.isoformat()
+        overridden = self.paused is not None or self.auto_override != "none" and self.auto_override_date == day.isoformat()
         starts = sorted(w.start for w in wins if parse_hhmm(w.start) > now.time())
         out: dict[str, dict] = {}
         for tid, t in self.templates().items():
@@ -4884,6 +4961,10 @@ class Engine:
             # from its next chapter today, or at once when it has none still to start today; a person's own change on this
             # tick keeps what they asked for.
             swap = self._rules_change(self._template_for(day, s), comes)
+        # Today's own chapters, now that the rules have had their say: what the building runs, unless it is on away lights (below).
+        # From them it is judged whether Cadence is switched off, before anything asks.
+        tmpl, plan, chapters = self._resolve(day, s)
+        self._judge_paused(moment, chapters)
         # Away mode: step the period first. It decides which template the building runs on right now.
         move = await self._away_step(moment)
         on_away = self._away_look() is not None
@@ -4894,7 +4975,9 @@ class Engine:
         elif swap and on_away:
             swap["outcome"] = "away"  # the choice is saved; the away lights stay until someone is there
             swap = None
-        tmpl, plan, chapters = self._resolve(day, s, with_music=True, live=True)
+        if on_away:
+            tmpl, plan, chapters = self._resolve(day, s, live=True)
+        self._enrich_music(chapters, {c.id: c for c in self._chapters_for(day, s, live=True)}, day, s)
         self._compare_fixed(moment, plan)  # (what the day runs is settled: what the calendar would now give is only said)
 
         # Senses
@@ -4960,8 +5043,9 @@ class Engine:
             half_way = self.presence.state == "fading_off"
             half_faded = self.presence.snapshot if half_way else {}
             half_lamps = self.presence.lamp_snapshot if half_way else {}
-            await self._presence_end("auto mode is off" if pcfg else "away mode is on" if self.away else "the day no longer runs only when occupied")
-            if (half_faded or half_lamps) and swap and (carried or swap["when"] == "next_chapter"):
+            off = "Cadence is off" if self.paused is not None else "auto mode is off"
+            await self._presence_end(off if pcfg else "away mode is on" if self.away else "the day no longer runs only when occupied")
+            if (half_faded or half_lamps) and self.paused is None and swap and (carried or swap["when"] == "next_chapter"):
                 # "Nothing changes until the next chapter" must not leave the lights stopped part-way down, nor the lamps.
                 self._restore_lamps(half_lamps, set())  # returns at once: the lamps leave with the Lutron lights
                 await self._restore(half_faded, set())
@@ -5070,7 +5154,8 @@ class Engine:
         # default beneath that is still the day's default after the change.
         keeps_record = bool(swap and look_was_on and (not about_it or (t.dflt is not None and chapter_obj.id == t.dflt.id)))
         if swap and not can_apply:
-            swap["outcome"] = "auto_off" if not auto_active else "disconnected" if not self.ha.connected.is_set() else "nothing"
+            off = "off" if self.paused is not None else "auto_off" if not auto_active else None
+            swap["outcome"] = off or ("disconnected" if not self.ha.connected.is_set() else "nothing")
             if swap["changed"] and swap["outcome"] != "nothing" and not keeps_record:
                 # Not applied now. Forget what was applied, so the new template's look comes up as soon as
                 # Cadence can act again, even when its chapter has the same id as the old one.
@@ -5131,12 +5216,14 @@ class Engine:
                 self.release_hold("timeout elapsed", "timeout")
                 lasted = (datetime.fromisoformat(until) - datetime.fromisoformat(since)).total_seconds() / 60 if since and until else 0
                 fade_back = f"Hold over after {round(lasted, 1):g} minutes: fading back to "
+        at_once = False  # a chapter that comes on goes at once
         if self._resumed and self.ha.connected.is_set():
-            # A person's Resume since the last tick (`resume_hold`): the look goes back by the fade back's path, below, on
-            # the same conditions (a hold begun again since is one of them), but at once, as a look applied by hand is.
-            # Not when the chapter changed meanwhile: its own look comes up, as at any chapter change. Taken once; while
-            # Home Assistant is not connected it waits, as a timed hold's end does.
-            self._resumed = False
+            # A person's Resume since the last tick (`resume_hold`), or Cadence is on again (`pause`): the look goes back by the
+            # fade back's path, below, on the same conditions (a hold begun again since is one of them), but at once, as a look
+            # applied by hand is. When the chapter changed meanwhile its own look comes up, as at any chapter change, and at once
+            # only for a person who switched Cadence on. Taken once; while Home Assistant is not connected it waits, as a timed
+            # hold's end does.
+            at_once, self._resumed = self._resumed == "chapter", None
             if not chapter_changed:
                 fade_back, resumed = "Resumed: back to ", True
         # After an outage the look goes out again by the fade back's path, below, on the same conditions, once its keypads are
@@ -5281,7 +5368,7 @@ class Engine:
                     if seen is True and self._last_sighting is False and not chapter_changed:
                         unseen = self.choose_variant(chapter_obj, forced, {**ctx, "motion": False}, src_day, s)
                         just_seen = (unseen.key if unseen else None) != vkey
-                    await self.apply(t, run, variant, entering_chapter=chapter_changed, ctx=ctx, quick=just_seen)
+                    await self.apply(t, run, variant, entering_chapter=chapter_changed, ctx=ctx, quick=just_seen or at_once)
         self._last_sighting = seen  # (not before: whoever came on a tick that broke while sending has still just come on the next)
         if here and self._resend is None:
             # The outage is dealt with: its look went out, or something stopped it on the tick it was due, for good. (With the
@@ -5838,6 +5925,14 @@ class Engine:
                 return False, f"Unknown auto mode {data.get('mode')!r}"
             self.set_auto_override(mode)
             return True, {"on": "Auto mode on for today", "off": "Auto mode off for today", "none": "Auto mode back on its schedule"}[mode]
+        if cmd == "pause":
+            mode = PAUSE_MODES.get(str(data.get("mode") or "").strip().lower())
+            if mode is None:
+                message = f"mode must be on, today or off, not {data.get('mode')!r}"
+                self._log("warning", "command", f"Cadence was not switched: {message}", detail)
+                return False, message
+            await self.pause(*mode, who=who)
+            return True, f"Cadence is {self.paused.off if self.paused else 'on'}"
         if cmd in ("resume", "release"):
             self.resume_hold("released from Home Assistant")
             return True, "Hold released"
@@ -6315,8 +6410,8 @@ class Engine:
             detail.update({k: request[k] for k in ("outcome", "chapter", "variant", "fade_seconds") if k in request})
             note = " (unchanged template, re-applied)" if unchanged and request.get("outcome") == "applied" else ""
             self._log("info", "plan", f"{day.isoformat()} switched to {into} from {source}{note}", detail)
-            # What the switch did, which the card and the app cannot work out for themselves: where the new template
-            # takes over, when auto mode comes back, why nothing was sent.
+            # What the change did, which the card and the app cannot work out for themselves: where the new template
+            # takes over, until when Cadence is off, why nothing was sent.
             outcome = request.get("outcome") or ""
             # (With no template there is no chapter of today's to wait for, and the default beneath is not sent before one starts.)
             takes_over = " from the next chapter" if after else "; the lights stay as they are until the next chapter"
@@ -6326,6 +6421,7 @@ class Engine:
             runs_on = ""
             if on := request.get("runs_on"):
                 runs_on = f"; {on['name']} runs on from yesterday" + (" until it ends" if on["ends"] else "")
+            switched_off = f" (saved, Cadence is {self.paused.off})" if self.paused is not None else ""
             auto_off = " (saved, auto mode is off)"
             if outcome == "auto_off" and after:
                 auto_at = self.template_outlook(self.settings(), self.now()).get(after.id, {}).get("auto_at")
@@ -6335,6 +6431,7 @@ class Engine:
                 "next_chapter": takes_over,
                 "not_started": "; its first chapter has not started yet",
                 "runs_on": runs_on,
+                "off": switched_off,
                 "auto_off": auto_off,
                 "disconnected": " (saved, Home Assistant is not connected)",
                 "nothing": "; nothing runs right now",
@@ -7411,7 +7508,7 @@ class Engine:
             if run is None:
                 return False
             self.release_hold("released by manual apply", "other")
-            self._resumed = False  # the look picked by hand stands: no look put back after a Resume just before it
+            self._resumed = None  # the look picked by hand stands: no look put back after a Resume just before it
             if self.presence:
                 # A look applied by hand counts as someone being there: the timeout starts from now.
                 self._presence_in_use(now, "a look was applied by hand")
@@ -7602,6 +7699,7 @@ class Engine:
             asleep=t.asleep,
             occupied=occupied,
             hold=self.hold,
+            paused=self.paused.shown() if self.paused is not None else None,
             sun={
                 "sunrise": sunrise,
                 "sunset": sunset,

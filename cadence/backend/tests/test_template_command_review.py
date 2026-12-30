@@ -169,13 +169,13 @@ async def test_f7_next_chapter_out_of_fading_off(engine, fake_ha):
     assert not any(c[0] == "lutron_scene_fade" and c[1] == "stop" for c in fake_ha.calls) or any(c[0] in ("light", "scene") for c in fake_ha.calls)
 
 
-# 8 ---------------------------------------------------------------- auto off, then on again
-async def test_f8_auto_back_on_brings_up_the_new_template(engine, fake_ha):
+# 8 ---------------------------------------------------------------- switched off, then on again
+async def test_f8_switched_back_on_brings_up_the_new_template(engine, fake_ha):
     await _running(engine, fake_ha)
-    engine.set_auto_override("off")
+    await engine.pause(True)
     await engine.tick()
     assert await engine.handle_command(_swap())
-    engine.set_auto_override("on")
+    await engine.pause(False)
     await engine.tick()
     await engine.tick()
     assert OCC in fake_ha.calls

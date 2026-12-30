@@ -26,7 +26,8 @@ never trimmed.
 
 The default beneath the day (`beneath` on the status, `beneath: true` on the chapter while it runs) and a row's end
 (`end`, `end_pending`) are posted only when there is one: a day with no default and no ends posts exactly what it did
-before chapters could end. So is `closing`, until when the running chapter fades out to that default, while it does.
+before chapters could end. So is `closing`, until when the running chapter fades out to that default, while it does; and
+`paused`, since when and until when Cadence is switched off, while it is (`until` null: until somebody switches it on).
 """
 
 from __future__ import annotations
@@ -325,6 +326,7 @@ def build_entities(
         "timezone": st.timezone,
         "dry_run": st.dry_run,
         "ha_connected": st.ha_connected,
+        **({"paused": st.paused} if st.paused else {}),  # only while Cadence is switched off
         "auto_active": st.auto_active,
         "auto_reason": st.auto_reason,
         "auto_override": st.auto_override,

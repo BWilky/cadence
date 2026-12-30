@@ -162,10 +162,10 @@ async def test_a_restart_restores_each_storyline_its_own_state(engine, store, fa
     await engine.tick()
     await ext.tick()
     assert ext.applied["chapter_id"] == "night"
-    ext.set_auto_override("off")
+    await ext.pause(True)
     main2, ext2 = make_engine(store, fake_ha, tmp_path), _storyline(store, fake_ha, tmp_path)
-    assert ext2.auto_override == "off" and ext2.applied == ext.applied
-    assert main2.auto_override == "none" and main2.applied == engine.applied
+    assert ext2.paused is not None and ext2.paused == ext.paused and ext2.applied == ext.applied
+    assert main2.paused is None and main2.applied == engine.applied
 
 
 async def test_entities_are_named_for_the_storyline(engine, store, fake_ha, tmp_path):

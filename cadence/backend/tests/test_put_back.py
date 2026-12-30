@@ -800,20 +800,20 @@ async def test_no_restore_in_an_empty_building(engine, fake_ha, state, words):
     assert _said(engine) == [f"{TEXT}: not put back, {words}"]
 
 
-@pytest.mark.parametrize("what", ["auto off", "away"])
+@pytest.mark.parametrize("what", ["off", "away"])
 async def test_no_restore_when_cadence_no_longer_runs_the_look(engine, fake_ha, what):
     await _ready(engine, fake_ha)
     await _wall(fake_ha)
     await _judged()
-    if what == "auto off":
-        engine.set_auto_override("off")
+    if what == "off":
+        await engine.pause(True)
         await engine.tick()
     else:
         engine.away = AwayRuntime(state="returning", since=NINE.isoformat(), last_activity=NINE.isoformat())
     fake_ha.calls.clear()
     await _still()
     assert _restores(fake_ha) == []
-    words = "auto mode is off" if what == "auto off" else "the away lights are coming back"
+    words = "Cadence is off" if what == "off" else "the away lights are coming back"
     assert _said(engine) == [f"{TEXT}: not put back, {words}"]
 
 

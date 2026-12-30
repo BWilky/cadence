@@ -789,8 +789,8 @@ async def test_a_removal_that_the_store_refuses_leaves_the_storyline_running(sto
     with pytest.raises(Exception, match="disk full"):
         await site.remove("exterior")
     assert _everything(store) == before and site.engine("exterior") is ext and site.main.running == {"main", "exterior"}
-    ext.set_auto_override("off")  # it still writes, and still hears
-    assert store.get("runtime:exterior", "state")["auto_override"] == "off"
+    await ext.pause(True)  # it still writes, and still hears
+    assert "pause" in store.get("runtime:exterior", "state")
     assert ext._on_state in fake_ha._listeners and not site._lock.locked()
 
 
@@ -1160,17 +1160,17 @@ async def test_a_removed_name_can_be_added_again_and_starts_empty(store, fake_ha
     site = _site(store, fake_ha, tmp_path)
     first = await _exterior(site, fake_ha)
     first.store.put("plan", "2026-09-22", {"date": "2026-09-22", "notes": "old"})
-    first.set_auto_override("off")
+    await first.pause(True)
     await _pass(site)
     await site.remove("exterior")
     made = await site.add("Exterior")
     again = site.engine("exterior")
     assert made.id == "exterior" and made.dry_run is True and again is not first
-    assert set(site.contents("exterior").values()) == {0} and again.auto_override == "none" and again.applied is None
+    assert set(site.contents("exterior").values()) == {0} and again.paused is None and again.applied is None
     _at(site, NINE)
     first._persist_runtime()  # what is left of the old one cannot write into the new one's record
     await _pass(site, 2)
-    assert store.get("runtime:exterior", "state")["auto_override"] == "none"
+    assert "pause" not in store.get("runtime:exterior", "state")
     assert set(EXTERIOR) <= set(fake_ha.made)
     await _exterior_day_runs(site, again, fake_ha)
 

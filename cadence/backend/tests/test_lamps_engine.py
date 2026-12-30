@@ -116,13 +116,13 @@ async def test_a_look_without_lamps_after_one_with_them_lets_them_go(engine, fak
     assert engine.store.get(KIND_RUNTIME, "state")["lamps"] == {"targets": {}, "by_hand": [], "fade": None}
 
 
-async def test_lamps_are_not_run_with_auto_mode_off(engine, fake_ha):
+async def test_lamps_are_not_run_while_cadence_is_off(engine, fake_ha):
     _lamps(engine, fake_ha)
     _freeze(engine, NINE)
     await engine.tick()
     await engine.lamps.settle()
     assert engine.lamps.running
-    engine.set_auto_override("off")
+    await engine.pause(True)
     await engine.tick()
     assert not engine.lamps.running
     await fake_ha.fire("light.a", "unavailable")

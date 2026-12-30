@@ -257,6 +257,11 @@ class Executor:
         else:
             self._spawn(self._reported_music(m, on_result))
 
+    def drop_waiting_music(self) -> None:
+        """Music that waits for its delay is not started after all."""
+        for t in list(self._delayed):
+            t.cancel()
+
     async def _delayed_music(self, m: MusicAction, on_result: Callable[[MusicAction, str | None], Any] | None = None) -> None:
         await asyncio.sleep(m.delay_seconds)
         await self._reported_music(m, on_result)

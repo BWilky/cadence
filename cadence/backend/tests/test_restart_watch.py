@@ -153,11 +153,11 @@ async def test_a_chapter_that_changed_while_down_is_applied_as_usual(engine, fak
 
 async def test_a_look_no_longer_wanted_is_not_taken(engine, fake_ha, store, tmp_path):
     await _look_up(engine, fake_ha, "hold")  # Daytime's Sunny, its LED lit
-    engine.set_auto_override("off")
+    await engine.pause(True)
     again = await _restart(engine, fake_ha, store, tmp_path, datetime(2026, 9, 22, 12, 0, tzinfo=TZ))  # lunch now
     await again.tick()
     await _settle()
-    assert again.applied["chapter_id"] == "daytime_am"  # auto mode is off: nothing was sent
+    assert again.applied["chapter_id"] == "daytime_am"  # Cadence is off: nothing was sent
     assert again.active_leds == set() and again._look_asked == 0
 
 

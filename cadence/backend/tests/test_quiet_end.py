@@ -577,12 +577,12 @@ async def test_a_sensor_that_drops_out_counts_from_when_it_did(site):
     assert _faded(await _tick(e, at("22:15"))) == [("scene.night_quiet", 600)]
 
 
-@pytest.mark.parametrize("why", ["auto mode off", "Home Assistant away"])
+@pytest.mark.parametrize("why", ["Cadence off", "Home Assistant away"])
 async def test_quiet_while_nothing_can_be_sent_begins_when_it_can(site, why):
     e, ha = site
     _quiet_since(ha, "21:40")
-    if why == "auto mode off":
-        e.set_auto_override("off")
+    if why == "Cadence off":
+        await e.pause(True)
     else:
         ha.connected.clear()
         e._on_connection(False)
@@ -592,8 +592,8 @@ async def test_quiet_while_nothing_can_be_sent_begins_when_it_can(site, why):
         assert await _tick(e, at("21:55") + timedelta(minutes=minute)) == []
     assert "closing" not in e.applied and e.last_status.closing is None and _chapter(e) == "evening"
     assert len(_lines(e)) == lines and _journal(e, "fading_off") == []
-    if why == "auto mode off":
-        e.set_auto_override("on")
+    if why == "Cadence off":
+        await e.pause(False)
     else:
         ha.connected.set()
         e._on_connection(True)
@@ -841,7 +841,7 @@ async def test_the_looks_of_a_fade_out_are_for_the_sky_as_it_is(store, fake_ha, 
 
 async def test_the_sky_is_held_as_ever_while_a_fade_out_cannot_begin(store, fake_ha, tmp_path):
     """Close to the next chapter a new light level moves no look, and the status says so: also while the building is quiet
-    but auto mode is off, so that nothing fades out."""
+    but Cadence is off, so that nothing fades out."""
     looks = [
         Variant(key="on", label="On", when=VariantCondition(sky=["sunny"]), scene_ids=["evening_dark"]),
         Variant(key="dim", label="Dim", scene_ids=["evening_dim"]),
@@ -850,7 +850,7 @@ async def test_the_sky_is_held_as_ever_while_a_fade_out_cannot_begin(store, fake
     quick(e)
     _quiet_since(ha, "21:40")
     await _tick(e, at("21:50"))
-    e.set_auto_override("off")
+    await e.pause(True)
     ha.set("sensor.lux", "100")
     for when in ("21:54", "21:55", "21:56"):
         assert await _tick(e, at(when)) == [], when
