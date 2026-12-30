@@ -806,7 +806,7 @@ async def test_no_restore_when_cadence_no_longer_runs_the_look(engine, fake_ha, 
     await _wall(fake_ha)
     await _judged()
     if what == "off":
-        await engine.pause(True)
+        await engine.switch_off()
         await engine.tick()
     else:
         engine.away = AwayRuntime(state="returning", since=NINE.isoformat(), last_activity=NINE.isoformat())

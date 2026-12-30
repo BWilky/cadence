@@ -789,7 +789,7 @@ async def test_a_removal_that_the_store_refuses_leaves_the_storyline_running(sto
     with pytest.raises(Exception, match="disk full"):
         await site.remove("exterior")
     assert _everything(store) == before and site.engine("exterior") is ext and site.main.running == {"main", "exterior"}
-    await ext.pause(True)  # it still writes, and still hears
+    await ext.switch_off()  # it still writes, and still hears
     assert "pause" in store.get("runtime:exterior", "state")
     assert ext._on_state in fake_ha._listeners and not site._lock.locked()
 
@@ -1160,7 +1160,7 @@ async def test_a_removed_name_can_be_added_again_and_starts_empty(store, fake_ha
     site = _site(store, fake_ha, tmp_path)
     first = await _exterior(site, fake_ha)
     first.store.put("plan", "2026-09-22", {"date": "2026-09-22", "notes": "old"})
-    await first.pause(True)
+    await first.switch_off()
     await _pass(site)
     await site.remove("exterior")
     made = await site.add("Exterior")

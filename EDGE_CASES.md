@@ -571,6 +571,9 @@ Most entries are one of a few mistakes. Check a new feature against each.
 One switch for each storyline, on or off, and off for good or "for the rest of today" (0.31.0). The tests are in
 `tests/test_off_today.py`.
 
+`pause.fixed_changes` forecasts which set end of the night really comes. That is a second statement of the rule the tick goes by
+(`Engine._chapter_ends`, `schedule.carried_until`): a change to the night's rule must visit both.
+
 ### Switched off in the middle of a tick
 - **Scenario:** a chapter starts and its look is being sent; Home Assistant answers slowly; somebody switches Cadence off.
 - **Catch (would have):** half the tick would have gone by "on" and half by "off", and the fades the tick began after the press would
@@ -639,10 +642,12 @@ One switch for each storyline, on or off, and off for good or "for the rest of t
 - **Catch (would have):** "the next day's first chapter" would have kept the lights outside on until the next dusk; and, pressed at
   00:30, the whole new day off, some 30 hours. The first build took a day's first fixed change for its morning's: where that is
   dusk, "for the rest of today" pressed at 10:00 brought the lights back the same evening. And with the first change after the press,
-  whichever it is, a press at 10:00 on a day with chapters at 06:46, 07:30, 08:30 and 11:45 would be over at 11:45.
+  whichever it is, a press at 10:00 on a day with chapters at 06:46, 07:30, 08:30 and 11:45 would be over at 11:45. Whether the
+  morning had begun was then read from the timetable: a chapter that came by light at 06:50, twenty minutes before its sun time, or
+  one that a sensor had started, did not count, and a press at 07:00 was over the same morning.
 - **Rule now:** the first fixed change of the next morning, that is, before noon: a start by the clock or the sun, or such an end of
-  the chapter that runs on after midnight. It is still this day's own morning for as long as none of the day's chapters has started
-  at a fixed time since midnight. With nothing fixed before noon on either day, midnight: the rest of today, and no more. A chapter
+  the chapter that runs on after midnight. It is still this day's own morning when none of the day's chapters had started since
+  midnight, by the clock, by light or by a sensor, as they really started. What starts after the press moves nothing. With nothing fixed before noon on either day, midnight: the rest of today, and no more. A chapter
   that another takes over from does not end by its end, and an end at 00:00 is the evening's.
 - **Guarded by:** `::test_when_a_pause_ends`, `::test_what_a_fixed_change_is`, `::test_pressed_after_midnight_it_ends_that_same_morning`,
   `::test_outside_it_ends_at_the_sunrise_that_ends_the_night`,
@@ -658,16 +663,28 @@ One switch for each storyline, on or off, and off for good or "for the rest of t
 ### A restart while it is off, or over its end
 - **Rule now:** it is stored, only while it is off. The first tick, before Home Assistant has answered, already finds it off; when the
   morning came while Cadence was stopped it says "Cadence is back on" and the look goes out on the first connected tick. A stored
-  switch that cannot be read is on.
+  switch that cannot be read is on, and so is one whose time is in no time zone: every tick would have failed on comparing it.
 - **Guarded by:** `::test_it_survives_a_restart`, `::test_one_whose_end_came_while_cadence_was_stopped_is_over_on_the_first_tick`,
   `::test_switched_off_without_today_it_stays_off_over_two_midnights_and_a_restart`,
   `::test_a_stored_switch_that_cannot_be_read_is_on`.
 
-### Switched off when the day's template cannot be read
-- **Catch (would have):** until when it lasts was worked out for either way, so a broken template would have kept anybody from
-  switching Cadence off.
-- **Rule now:** only "for the rest of today" asks what the days run. When that cannot be told, nothing changes and the answer says so.
-- **Guarded by:** `::test_it_can_always_be_switched_off`.
+### A day whose template cannot be read, while Cadence is off
+- **Scenario:** a stored template is damaged: today's as somebody switches Cadence off, or tomorrow's while it is off for the rest of
+  today.
+- **Catch (would have):** the page was answered with an error and nothing was switched off; and every tick failed on tomorrow, which
+  the tick does not otherwise ask for as long as a chapter of today's is still to come.
+- **Rule now:** a day that cannot be read has no fixed change (`Engine._own_rows`). Cadence can always be switched off; the rest of
+  today is then over at midnight, until the template can be read again. The page and the cards are answered by the same code
+  (`Engine.use_switch`). As before, and with Cadence on as well: once today's last chapter has started every tick fails on a
+  tomorrow that cannot be read, since what comes next is asked of it.
+- **Guarded by:** `::test_it_can_always_be_switched_off`,
+  `::test_a_template_of_tomorrows_that_cannot_be_read_does_not_stop_the_ticks`.
+
+### A command that said the opposite
+- **Catch (would have):** the first build called the command `pause`, so `pause` with `on` switched Cadence off. The cards and
+  anybody's scripts would have been written against that.
+- **Rule now:** the command, the route and the code are named for what Cadence then is: `switch` with `on`, `off` or `off_today`.
+- **Guarded by:** `::test_the_command_and_the_route`, `::test_there_is_no_command_that_says_the_opposite`.
 
 ## Telling who changed a light
 
@@ -4462,8 +4479,6 @@ in this repository. That is a debt. Go through these again when the router, the 
   does: its time is not known until it comes, so a look may change in the minutes before it.
 - After an end with no default, a keypad change still begins a hold until the next chapter, as before a day's first
   chapter. With the default after it, the default's own choice for a change by hand applies.
-- On the tick a waiting end comes on a chapter whose hold keeps the next one waiting, the status's carry-over can show a
-  different `until` from the next tick's. Only the status.
 - `ended` keys of days older than yesterday are pruned only when an end or a waiting start fires (as `triggered`): a
   building that tried ends and removed them keeps a harmless key in its saved record.
 - On a first tick before Home Assistant has said where the building is (the clock reads UTC), a chapter hold of
@@ -4714,9 +4729,15 @@ in this repository. That is a debt. Go through these again when the router, the 
 - "Off for the rest of today" where a chapter of the night has a set end in the small hours, 01:00 say, switched off before it:
   Cadence is back at 01:00, not in the morning. Nothing of the night is left to send then but what is beneath. The time is said.
   Likelihood 1 (it needs such an end), effect 1, score 1. Pinned by `tests/test_off_today.py::test_when_a_pause_ends`.
-- On a template with a chapter at 00:00, as the starter's, "the rest of today" switched off by day is over at midnight: that is the
-  next morning's first fixed change, and what "Off today" did until 0.30.0. Likelihood 3 (every site on such a template), effect 1,
-  score 3. Pinned by the same test.
+- On a template with a chapter at 00:00, as the starter's, "for the rest of today" pressed by day ends at midnight, when that chapter
+  starts. This is the rule and not a fault: that start is the next morning's first fixed change. The page shows "off until 00:00",
+  and "Off today" did the same until 0.30.0. Likelihood 3 (every site on such a template), effect 1, score 3. Pinned by the same test.
+- A morning whose first chapter waits for a sensor, after an evening with a set end at 09:00: switched off in the night, Cadence is
+  back at 09:00, as it said, though the sensor has brought that chapter earlier and the evening's end no longer comes. Likelihood 1
+  (it needs both), effect 1, score 1. Pinned by the same test.
+- "For the rest of today" pressed on a first start, before Home Assistant has ever said where the building is: `_judge_paused` reads
+  the clock in UTC until then, and can end it early or name another time. Likelihood 1 (the first seconds of a new install), effect
+  1, score 1. Read, not tried.
 - Where nothing is fixed before noon on either day, "the rest of today" is over at midnight, and an evening that is still on then
   comes up at once, in the middle of the night. Likelihood 1 (no fixed change in the morning, and an evening that runs past
   midnight), effect 2, score 2. Read, not tried.

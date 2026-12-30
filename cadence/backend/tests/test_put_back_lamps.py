@@ -333,7 +333,7 @@ async def test_a_wait_that_ends_without_a_restore_leaves_the_lamp_by_hand(engine
     await _lamps_up(engine, fake_ha)
     await _at_its_switch(fake_ha)
     await _judged()
-    await engine.pause(True)
+    await engine.switch_off()
     await engine.tick()
     await _still()
     assert not [c for c in fake_ha.calls if c[0] == "light"]

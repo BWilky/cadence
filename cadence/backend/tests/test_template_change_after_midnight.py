@@ -88,14 +88,14 @@ async def _sent(e: Engine, when: str) -> list:
 
 async def _stop_sending(e: Engine, why: str) -> None:
     if why == OFF:
-        await e.pause(True)
+        await e.switch_off()
     else:
         e.ha.connected.clear()
 
 
 async def _send_again(e: Engine, why: str) -> None:
     if why == OFF:
-        await e.pause(False)
+        await e.switch_on()
     else:
         e.ha.connected.set()
         e._on_connection(True)

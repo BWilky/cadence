@@ -11,8 +11,8 @@ from zoneinfo import ZoneInfo
 from ..models import ResolvedChapter
 from .schedule import add_days, lets_run, midnight
 
-# What the command `pause` and its route take, and what each asks of `Engine.pause`: (on, today).
-MODES = {"on": (True, False), "today": (True, True), "off": (False, False)}
+# What the command `switch` and its route take: how Cadence is then to be. Off lasts until it is switched on, or for the rest of today.
+SWITCH_MODES = ("on", "off", "off_today")
 
 FIXED = ("clock", "sun")  # the kinds of a start or an end that comes at a time known ahead
 NOON = time(12, 0)  # a change from then on is no morning's: outside, a day's first can be at dusk
@@ -28,9 +28,10 @@ class Paused:
 
     @classmethod
     def read(cls, raw: Any) -> Paused | None:
-        """The switch as it was stored (`stored`). None: it is on; so is one that cannot be read."""
+        """The switch as it was stored (`stored`). None: it is on; so is one that cannot be read, or whose time is in no time zone."""
         try:
-            return cls(since=datetime.fromisoformat(raw["since"]), today=raw.get("today") is True) if raw else None
+            since = datetime.fromisoformat(raw["since"]) if raw else None
+            return cls(since=since, today=raw.get("today") is True) if since is not None and since.tzinfo is not None else None
         except (AttributeError, KeyError, TypeError, ValueError):
             return None
 
@@ -49,10 +50,11 @@ class Paused:
 
 
 class Fixed(NamedTuple):
-    """When the light changes on one day at times known ahead."""
+    """When the light changes on one day at times known ahead, and when its morning begins."""
 
     starts: list[datetime]  # of the day's own chapters
     ends: list[datetime]  # after midnight, of the chapters of the night before
+    begins: datetime | None  # when the first of its own chapters since midnight starts, or did, whatever starts it. None: not known
 
 
 def _starts_by(r: ResolvedChapter) -> str | None:
@@ -65,7 +67,10 @@ def fixed_changes(rows_today: list[ResolvedChapter], rows_yesterday: list[Resolv
     its sun time; one marked after midnight starts on the next day), and such an end of the chapter that runs on into it from the
     day before. A row that another row of its night takes over from before its end does not end then, and neither does one that waits
     for its start and may never have it."""
-    starts = [datetime.fromisoformat(r.nominal) for r in rows_today if r.enabled and not r.tail and r.kind in FIXED]
+    own = [r for r in rows_today if r.enabled and not r.tail]
+    starts = [datetime.fromisoformat(r.nominal) for r in own if r.kind in FIXED]
+    started = [datetime.fromisoformat(r.start) for r in own if r.start]  # (as they really started: by light, or by a sensor)
+    begins = min((start for start in started if start > midnight(day, tz)), default=None)
     ends = []
     night = [r for r in rows_yesterday if r.enabled and _starts_by(r) and (not r.tail or lets_run(r, rows_today))]
     for i, r in enumerate(night):
@@ -75,16 +80,15 @@ def fixed_changes(rows_today: list[ResolvedChapter], rows_yesterday: list[Resolv
         taken_over = any(datetime.fromisoformat(_starts_by(later)) <= end for later in night[i + 1 :])
         if midnight(day, tz) < end < midnight(add_days(day, 1), tz) and not taken_over:
             ends.append(end)
-    return Fixed(starts, ends)
+    return Fixed(starts, ends, begins)
 
 
 def ends_at(since: datetime, that_day: Fixed, next_day: Fixed, tz: ZoneInfo) -> datetime:
     """When "off for the rest of today", switched off at `since`, is over: at the first fixed change of the next morning. That is
-    still this day's own for as long as the morning has not begun, that is, no chapter of the day's own has started at a fixed time
-    since midnight: later in the morning it would come back while today goes on. With no such change before noon on either day, when
-    the day it was switched off on is over."""
-    day = since.astimezone(tz).date()
-    begun = any(midnight(day, tz) < start <= since for start in that_day.starts)
+    still this day's own when its morning had not begun by then, that is, no chapter of the day's own had started since midnight:
+    later in the morning it would come back while today goes on. With no such change before noon on either day, when the day it was
+    switched off on is over."""
+    begun = that_day.begins is not None and that_day.begins <= since
     ahead = [*next_day.starts, *next_day.ends, *([] if begun else [*that_day.starts, *that_day.ends])]
     mornings = (change for change in ahead if change > since and change.astimezone(tz).time() < NOON)
-    return min(mornings, default=midnight(add_days(day, 1), tz))
+    return min(mornings, default=midnight(add_days(since.astimezone(tz).date(), 1), tz))

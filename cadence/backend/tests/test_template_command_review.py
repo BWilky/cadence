@@ -172,10 +172,10 @@ async def test_f7_next_chapter_out_of_fading_off(engine, fake_ha):
 # 8 ---------------------------------------------------------------- switched off, then on again
 async def test_f8_switched_back_on_brings_up_the_new_template(engine, fake_ha):
     await _running(engine, fake_ha)
-    await engine.pause(True)
+    await engine.switch_off()
     await engine.tick()
     assert await engine.handle_command(_swap())
-    await engine.pause(False)
+    await engine.switch_on()
     await engine.tick()
     await engine.tick()
     assert OCC in fake_ha.calls

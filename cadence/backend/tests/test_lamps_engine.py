@@ -122,7 +122,7 @@ async def test_lamps_are_not_run_while_cadence_is_off(engine, fake_ha):
     await engine.tick()
     await engine.lamps.settle()
     assert engine.lamps.running
-    await engine.pause(True)
+    await engine.switch_off()
     await engine.tick()
     assert not engine.lamps.running
     await fake_ha.fire("light.a", "unavailable")

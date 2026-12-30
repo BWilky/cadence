@@ -83,8 +83,7 @@ from .hands import HAND_EVENTS, TARGET_KEYS, HandChange, HandWatch, look_changed
 from .journal import REPEAT_SECONDS, Journal
 from .lamp_runner import LampRunner, _night_of
 from .lamps import LampCaps, LampTarget, caps_for, diff, grab, read_level, resolve
-from .pause import MODES as PAUSE_MODES
-from .pause import Paused, ends_at, fixed_changes
+from .pause import SWITCH_MODES, Paused, ends_at, fixed_changes
 from .presence import timeout_minutes
 from .publish import COMMAND_EVENT, Publisher, build_days, build_entities, build_sky
 from .quiet import quiet_for, quiet_step
@@ -575,7 +574,7 @@ class Engine:
         # The latest change by hand Cadence judged: {at, text, outcome}, for the Now page.
         self.hand_change: dict | None = rt.get("hand") if isinstance(rt.get("hand"), dict) else None
         # Whether Cadence is switched off, and until when: the one answer, which everything that asks reads. None: it is on. Judged once a
-        # tick, before any step asks (`_judge_paused`), and as the switch is used (`pause`), which waits for a tick under way.
+        # tick, before any step asks (`_judge_paused`), and as the switch is used (`switch_off`, `switch_on`), which waits for a tick under way.
         self.paused: Paused | None = Paused.read(rt.get("pause"))
         self.auto_override: str = rt.get("auto_override", "none")
         self.auto_override_date: str | None = rt.get("auto_override_date")
@@ -1058,7 +1057,7 @@ class Engine:
             if tmpl and template != m.get("template") and not (away or m.get("away") or new_day):
                 self._event("template", name=tmpl.name)
             if (self.paused is not None) != bool(m.get("paused")):
-                self._event("pause", on=self.paused is not None)
+                self._event("pause", off=self.paused is not None)
             if self.paused is None and "auto" in m and auto_active != m["auto"]:
                 self._event("auto", on=auto_active, why=auto_reason)
         m.update(day=today, chapter=chapter, template=template, away=away)
@@ -2422,31 +2421,53 @@ class Engine:
             self._resumed = "look"
 
     # ------------------------------------------------------------------ the switch
-    async def pause(self, on: bool, today: bool = False, who: str | None = None) -> None:
-        """Cadence's one switch, used by a person (`who`: their Home Assistant account). `on`: Cadence is off from now, until somebody
-        switches it on, or with `today` for the rest of today. Off, it sends nothing that nobody asks for; what it has under way
-        stops, as under a manual hold, and the clock goes on. Not `on`: it is on again, and the look that is right now goes out at
-        once on the next tick connected to Home Assistant, by the path a person's Resume takes, with its limits.
+    async def use_switch(self, mode: Any, who: str | None = None) -> tuple[bool, str]:
+        """Cadence's one switch, as the command `switch` and the app use it: `mode` (`SWITCH_MODES`) names how Cadence is then to be,
+        and the answer says how it is. `who` is a person's Home Assistant account. (A script's `on` and `off` written without quotes
+        reach here as true and false, and are taken as on and off.)"""
+        given = ("on" if mode else "off") if isinstance(mode, bool) else str(mode or "").strip().lower()
+        if given not in SWITCH_MODES:
+            message = f"mode must be on, off or off_today, not {mode!r}"
+            self._log("warning", "command", f"Cadence was not switched: {message}", {"mode": mode, "user_id": who})
+            return False, message
+        if given == "on":
+            await self.switch_on(who)
+        else:
+            await self.switch_off(today=given == "off_today", who=who)
+        return True, f"Cadence is {self.paused.off if self.paused is not None else 'on'}"
+
+    async def switch_off(self, today: bool = False, who: str | None = None) -> None:
+        """Cadence is off from now, until somebody switches it on, or with `today` for the rest of today. It then sends nothing that
+        nobody asks for; what it has under way stops, as under a manual hold, and the clock goes on. Off already, in the other way:
+        only that changes.
 
         It waits for a tick under way (the lock), so that a tick has one answer from beginning to end, and what that tick has only
         just begun is stopped with the rest."""
         async with self._lock:
             was = self.paused
-            if on and was is not None and was.today == today or not on and was is None:
-                return  # it is so already
-            if on:
-                off = Paused(since=self.now(), today=today)  # (the rest of today counts from now, however long it has been off)
-                self.paused = replace(off, until=self._paused_until(off, self.settings()))
-                if was is None:
-                    self._stop_fades()
-                    self.exec.drop_waiting_music()
-                    if self.applied:
-                        self.applied.pop("closing", None)  # a fade-out to the default beneath stops too: the chapter runs on
-            else:
+            if was is not None and was.today == today:
+                return
+            off = Paused(since=self.now(), today=today)  # (the rest of today counts from now, however long it has been off)
+            self.paused = replace(off, until=self._paused_until(off, self.settings()))
+            if was is None:
+                self._stop_fades()
+                self.exec.drop_waiting_music()
+                if self.applied:
+                    self.applied.pop("closing", None)  # a fade-out to the default beneath stops too: the chapter runs on
+            self._switched(who)
+
+    async def switch_on(self, who: str | None = None) -> None:
+        """Cadence is on again, and the look that is right now goes out at once on the next tick connected to Home Assistant, by the
+        path a person's Resume takes, with its limits. It waits for a tick under way, as `switch_off` does."""
+        async with self._lock:
+            if self.paused is not None:
                 self.paused, self._resumed = None, "chapter"
-            self._persist_runtime()
-            self._log("info", "switch", f"Cadence switched {self.paused.off if self.paused else 'on'}", {"user_id": who})
-            self.wake()
+                self._switched(who)
+
+    def _switched(self, who: str | None) -> None:
+        self._persist_runtime()
+        self._log("info", "switch", f"Cadence switched {self.paused.off if self.paused is not None else 'on'}", {"user_id": who})
+        self.wake()
 
     def _paused_until(self, off: Paused, s: Settings, known: dict[date, list[ResolvedChapter]] | None = None) -> datetime | None:
         """When Cadence, switched off so, comes back on by itself. None: it does not. By the days' own chapters, never the Away
@@ -2455,9 +2476,16 @@ class Engine:
             return None
         day = off.since.astimezone(self.tz).date()
         days = (add_days(day, -1), day, add_days(day, 1))
-        before, that_day, after = (known[d] if known and d in known else self._resolve(d, s)[2] for d in days)
+        before, that_day, after = (known[d] if known and d in known else self._own_rows(d, s) for d in days)
         changes = fixed_changes(that_day, before, day, self.tz), fixed_changes(after, that_day, add_days(day, 1), self.tz)
         return ends_at(off.since, *changes, self.tz)
+
+    def _own_rows(self, day: date, s: Settings) -> list[ResolvedChapter]:
+        """A day's own chapters. A day whose template or plan cannot be read has none, as a default that cannot be read is none: nothing
+        fixed is known of it. (That it cannot be read is said when that day comes.)"""
+        with contextlib.suppress(ValidationError, TypeError):
+            return self._resolve(day, s)[2]
+        return []
 
     def _judge_paused(self, moment: Moment, rows: list[ResolvedChapter]) -> None:
         """Judge whether Cadence is still switched off at this moment (`paused`), once a tick, before any step of it asks: "for the
@@ -5213,7 +5241,7 @@ class Engine:
                 fade_back = f"Hold over after {round(lasted, 1):g} minutes: fading back to "
         at_once = False  # a chapter that comes on goes at once
         if self._resumed and self.ha.connected.is_set():
-            # A person's Resume since the last tick (`resume_hold`), or Cadence is on again (`pause`): the look goes back by the
+            # A person's Resume since the last tick (`resume_hold`), or Cadence is on again (`switch_on`): the look goes back by the
             # fade back's path, below, on the same conditions (a hold begun again since is one of them), but at once, as a look
             # applied by hand is. When the chapter changed meanwhile its own look comes up, as at any chapter change, and at once
             # only for a person who switched Cadence on. Taken once; while Home Assistant is not connected it waits, as a timed
@@ -5920,14 +5948,8 @@ class Engine:
                 return False, f"Unknown auto mode {data.get('mode')!r}"
             self.set_auto_override(mode)
             return True, {"on": "Auto mode on for today", "off": "Auto mode off for today", "none": "Auto mode back on its schedule"}[mode]
-        if cmd == "pause":
-            mode = PAUSE_MODES.get(str(data.get("mode") or "").strip().lower())
-            if mode is None:
-                message = f"mode must be on, today or off, not {data.get('mode')!r}"
-                self._log("warning", "command", f"Cadence was not switched: {message}", detail)
-                return False, message
-            await self.pause(*mode, who=who)
-            return True, f"Cadence is {self.paused.off if self.paused else 'on'}"
+        if cmd == "switch":
+            return await self.use_switch(data.get("mode"), who)
         if cmd in ("resume", "release"):
             self.resume_hold("released from Home Assistant")
             return True, "Hold released"
