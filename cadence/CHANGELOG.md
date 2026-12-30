@@ -89,6 +89,8 @@ again there once auto mode is. Take a backup before updating.
   half by the old settings and half by the new.
 - A keypad light that comes on before Cadence's first check after a start, or in a storyline just added, begins no manual hold,
   as before. The reason given is "Cadence has only just started", no longer "auto mode is off".
+- The second press of a double-click on a button of a pop-up no longer lands on what is beneath it, now that the pop-up
+  has closed.
 - On a night with the same template on both days, the page no longer marks last night's block as the running one when
   tonight's chapter after midnight was started early by hand.
 
