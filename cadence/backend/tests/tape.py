@@ -17,28 +17,36 @@ The tape is a list of `[kind, at, payload]`; `at` is the clock's time. The kinds
     page      a message told to the pages
     http      a route's answer, written down once everything the request began has come to rest: how many turns of the event loop the
               web framework takes to send an answer is not Cadence's doing
-    py        a line of a `cadence` logger: its level and its text, without the module's name (modules move); and, as an ERROR, what
-              asyncio says of a task that failed with nobody asking how it went
+    py        a line of a `cadence` logger: its level and its text; and, as an ERROR, what asyncio says of a task that failed with
+              nobody asking how it went
 
-One thing is replaced as it is written: the status entity's `version`, by `"<version>"`. It says which release is installed, not
-what it did. Nothing else is left out or changed.
+Two things are not on it as they were, and nothing else. The status entity's `version` is replaced by `"VERSION"`: it says which release
+is installed, not what it did. And a `py` line is without its logger's name, which is a module's, and without the traceback it may carry.
 
-To record (once, on 0.31.0's `engine.py`; anything else is refused): `CADENCE_RECORD_TAPE=<name> python -m pytest tests/test_tape_<name>.py`.
+What Home Assistant does in answer is the stand-in's part (`FakeHA` in `conftest.py`, and `TapedHA` here): it is as much a part of what
+was recorded as the engine is, so a change to either changes the tapes. They hold the order of everything too, down to which task gets its
+turn first: a tape that fails says that something is done otherwise, not yet that a building would notice.
+
+To record (once, on 0.31.0's code; anything else is refused): `CADENCE_RECORD_TAPE=<name> python -m pytest tests/test_tape_<name>.py`.
 To read a recording: `gzip -dc tests/data/tape_0_31/<name>.json.gz`, one entry on a line."""
 
 from __future__ import annotations
 
 import asyncio
+import copy
 import gzip
 import hashlib
+import importlib
 import itertools
 import json
 import logging
 import os
+import pkgutil
 import sys
 import time
 import traceback
 import uuid
+from collections import deque
 from collections.abc import Awaitable, Callable, Iterator, Sequence
 from datetime import date, datetime, timedelta
 from datetime import time as clock_time
@@ -60,17 +68,54 @@ from cadence.engine.site import Site
 from cadence.ha.client import HAError
 from cadence.store import Store
 
-from . import conftest, tape_sites
+from . import conftest
 from .conftest import FakeHA
 
 ENGINE_SHA256 = "758c7071e26593d93c5cfafe5230ece87c8a7fffa7cf1e0ecc663419553145f4"  # engine.py at 44f90c8
+PACKAGE_SHA256 = "748d7692985b2398f12c47cd1e06d478aee9716aeef7fe223ff8a2d7e72dc3f6"  # every Python file of `cadence` at 44f90c8, by `_code`
 RECORDINGS = Path(__file__).parent / "data" / "tape_0_31"
 ASKED = "CADENCE_RECORD_TAPE"  # the environment variable that names the tape to record
-VERSION = "<version>"
+VERSION = "VERSION"
+ENTRY_POINTS = ("cadence.main", "cadence.__main__")  # to import one is to start the add-on, with a real client and a real store
 
 LUTRON_FADE = "lutron_scene_fade"
 SCENE_CONFIG = "/config/scene/config/"  # Home Assistant's REST path for a scene's configuration
 READS = ("get_", "search_")  # how the name of a service that changes nothing begins
+
+
+# ------------------------------------------------------------------------------------- the package's modules
+
+
+def _modules() -> list[ModuleType]:
+    """Every module of `cadence` that is imported."""
+    return [module for name, module in sorted(sys.modules.items()) if name.partition(".")[0] == "cadence"]
+
+
+def _import_every_module() -> None:
+    """Import what nothing has imported yet, so that a module first asked for in the middle of a run is known before it."""
+    for found in pkgutil.walk_packages(cadence.__path__, "cadence."):
+        if found.name not in ENTRY_POINTS:
+            importlib.import_module(found.name)
+
+
+class _ProcessState:
+    """What the `cadence` modules hold in names of their own, as it was when this was made. In the add-on it lasts as long as the process,
+    and here the process goes on: `put_back` is its end."""
+
+    def __init__(self) -> None:
+        self._names = [(module, {name: value for name, value in vars(module).items() if not name.startswith("__")}) for module in _modules()]
+        held = {id(value): value for _, names in self._names for value in names.values() if isinstance(value, (dict, list, set, deque))}
+        self._held = [(container, copy.deepcopy(container)) for container in held.values()]
+
+    def put_back(self) -> None:
+        for module, names in self._names:
+            for name, value in names.items():
+                if getattr(module, name, None) is not value:
+                    setattr(module, name, value)
+        for container, was in self._held:
+            if container != was:  # (one that is as it was keeps the order it has)
+                container.clear()
+                (container.extend if isinstance(container, (list, deque)) else container.update)(copy.deepcopy(was))
 
 
 # ------------------------------------------------------------------------------------- the clock
@@ -111,8 +156,17 @@ class TapeClock:
 
         class Now(datetime, metaclass=_Kin):
             @classmethod
-            def now(cls, tz):  # (a time with no zone would be the machine's: asking for one is an error)
+            def now(cls, tz=None):
+                assert tz is not None, "asks for the time in the machine's own zone"
                 return clock.now().astimezone(tz)
+
+            @classmethod
+            def today(cls):
+                return cls.now()
+
+            @classmethod
+            def utcnow(cls):
+                return cls.now()
 
         class Today(date, metaclass=_Kin):
             @classmethod
@@ -129,14 +183,14 @@ class TapeClock:
                 (uuid.uuid4, lambda: uuid.UUID(int=next(ids) << 96)),
             )
         }
+        _import_every_module()
         self.take_over()
 
     def take_over(self) -> list[str]:
         """Give this clock to everything in a `cadence` module that has one of the machine's, whatever it is called there. Answers where
         one was found: a second time that is nowhere, unless a module was first imported meanwhile."""
-        modules = [module for name, module in list(sys.modules.items()) if name.partition(".")[0] == "cadence"]
         places = [(time, "time", "time.time"), (time, "monotonic", "time.monotonic"), (uuid, "uuid4", "uuid.uuid4")]
-        for module in (*modules, conftest):  # (`conftest` stamps the states of Home Assistant)
+        for module in (*_modules(), conftest):  # (`conftest` stamps the states of Home Assistant)
             places += _places(module)
         found: list[str] = []
         for owner, name, where in places:
@@ -160,6 +214,13 @@ class TapeClock:
 
     def seconds(self) -> float:
         return self._when.timestamp()
+
+    def next(self, hhmm: str, day: int | None = None) -> datetime:
+        """The next time it is "HH:MM" (or "HH:MM:SS"), now included; with `day`, on that day of the month."""
+        when = datetime.combine(self._when.date(), clock_time.fromisoformat(hhmm), self._when.tzinfo)
+        while when < self._when or day not in (None, when.day):
+            when += timedelta(days=1)
+        return when
 
     @staticmethod
     def _loop() -> Any:
@@ -203,6 +264,32 @@ class TapeClock:
             assert await self._next_timer(), f"waits for something that never comes: {task}"
         return task.result()
 
+    async def oversee(self, script: Awaitable[None]) -> None:
+        """Run a script, which waits through this clock alone. One that awaits something by itself (`asyncio.sleep`, an event, a task)
+        would wait for ever, since nobody moves the clock meanwhile: it fails there and then. That is seen where the event loop, with
+        nothing left to run, asks its selector to wait."""
+        selector, playing, stuck = self._loop()._selector, asyncio.current_task(), False
+        select = selector.select
+
+        def select_at_once(timeout: float | None = None) -> Any:
+            nonlocal stuck
+            if timeout is None or timeout > 0:
+                stuck = True
+                playing.cancel()
+            return select(0)
+
+        selector.select = select_at_once
+        try:
+            await script
+        except asyncio.CancelledError as exc:
+            if not stuck:
+                raise
+            while playing.cancelling():
+                playing.uncancel()
+            raise AssertionError("the script waits by itself, and the clock stands still while it does: wait with `site.until`") from exc
+        finally:
+            del selector.select
+
 
 # ------------------------------------------------------------------------------------- Home Assistant and the store
 
@@ -210,23 +297,54 @@ Note = Callable[[str, Any], None]  # writes an entry: its kind and its payload
 
 
 class TapedHA(FakeHA):
-    """Home Assistant as `FakeHA` stands in for it, with everything it is asked written down.
+    """Home Assistant as `FakeHA` stands in for it, with everything it is asked written down, and with more of what a building does.
 
-    Beside that it is only there while it is connected (`connect`). `building` is how things are; `states` is what Cadence knows of it,
-    as the real client keeps it: nothing before the first answer, and once the connection is lost how things were then. Meanwhile no
-    change and no event is heard, and a call is refused.
+    It is only there while it is connected (`connect`). `building` is how things are; `states` is what Cadence knows of it, as the real
+    client keeps it: nothing before the first answer, and once the connection is lost how things were then. Meanwhile no change and no
+    event is heard, and a call is refused.
 
-    It shows a scene for each scene configuration it holds, and its keypads answer: when a scene is pressed, the LED of its button
-    comes on and those of the other buttons go off (`keypads`: for each keypad, scene -> LED)."""
+    Every call is heard on the bus as it comes in, Cadence's own too. A keypad button (`button`) works from Home Assistant and from the
+    wall alike: the lights of its scene go to their level, its LED comes on and those of the other buttons go off. Those lights obey
+    `light.` calls as well, a player (`player`) takes the volume it is given, and a scene is shown for each scene configuration held."""
 
     def __init__(self, note: Note) -> None:
         super().__init__()
         self.building, self.states = self.states, {}
         self.connected.clear()
         self._note = note
-        self.keypads: list[dict[str, str]] = []
+        self.keypads: dict[str, dict[str, str]] = {}  # keypad -> its buttons: scene -> LED
+        self.levels: dict[str, int] = {}  # keypad scene -> the brightness (0 to 255) its lights go to
+        self.players: set[str] = set()
         self.fades: dict[str, int] = {}  # keypad scene -> the job of the Lutron fade to it, until it has finished or is stopped
-        self._answers: set[asyncio.Task] = set()
+        self.answers: dict[str, tuple[float, str | None]] = {}  # service -> how it is answered: after how many seconds, the refusal
+        self._answering: set[asyncio.Task] = set()
+        self._given: dict | None = None  # the context of the call that is being carried out
+
+    # ---- what stands in the building (beside `set`, `lamp` and `switch`)
+
+    def button(self, scene: str, led: str, lights: list[str], percent: int, keypad: str = "") -> None:
+        """A keypad button: its scene, its LED, and the lights it brings to a level. All of it is the Lutron system's."""
+        self.lutron_scenes[scene] = lights
+        self.levels[scene] = round(percent * 255 / 100)
+        self.keypads.setdefault(keypad, {})[scene] = led
+        for entity in (scene, led, *lights):
+            if not any(entry["entity_id"] == entity for entry in self.registry_entities):
+                self.registry_entities.append({"entity_id": entity, "platform": "lutron", "area_id": None, "device_id": None, "labels": []})
+                self.set(entity, "unknown" if entity == scene else "off", friendly_name=entity)
+
+    def player(self, player: str, state: str = "idle", volume: float = 0.2) -> None:
+        """A media player that takes the volume it is given."""
+        self.players.add(player)
+        self.set(player, state, volume_level=volume)
+
+    def set(self, eid, state, _age_s=0, **attrs):
+        known, self.states = self.states, self.building
+        try:
+            return super().set(eid, state, _age_s, **attrs)
+        finally:
+            self.states = known
+
+    # ---- the connection
 
     def connect(self, up: bool) -> None:
         """The connection comes or goes, and whoever listens is told."""
@@ -242,13 +360,6 @@ class TapedHA(FakeHA):
         for listeners in (self._listeners, self._conn, *getattr(self, "_events", {}).values()):
             listeners.clear()
 
-    def set(self, eid, state, _age_s=0, **attrs):
-        known, self.states = self.states, self.building
-        try:
-            return super().set(eid, state, _age_s, **attrs)
-        finally:
-            self.states = known
-
     async def fire(self, eid, state, context=None, **attrs):
         if self.connected.is_set():
             await super().fire(eid, state, context, **attrs)
@@ -256,34 +367,99 @@ class TapedHA(FakeHA):
             _, new = self.set(eid, state, **attrs)
             new["context"] = context or self.context()
 
+    async def emit_event(self, event_type, data, context=None):
+        """A bus event, in the context given or in one of its own, as Home Assistant gives every event one."""
+        event = {"event_type": event_type, "data": data, "context": context or self.context()}
+        for heard in list(getattr(self, "_events", {}).get(event_type, [])) if self.connected.is_set() else ():
+            answer = heard(event)
+            if asyncio.iscoroutine(answer):
+                await answer
+
+    # ---- what it is asked
+
+    def context(self, user_id=None, parent_id=None):
+        given, self._given = self._given, None  # (`FakeHA` makes a call's context as it carries the call out: it was heard before)
+        return given or super().context(user_id, parent_id)
+
     async def call_service(self, domain, service, *, target=None, data=None, return_response=False):
-        call = {"service": f"{domain}.{service}", "target": target, "data": data, "return_response": return_response}
+        name = f"{domain}.{service}"
+        call = {"service": name, "target": target, "data": data, "return_response": return_response}
         self._note("query" if service.startswith(READS) else "call", call)
         try:
             if not self.connected.is_set():
                 raise HAError("not connected")
+            context = self.context()
+            await self.emit_event("call_service", {"domain": domain, "service": service, "service_data": {**(data or {}), **(target or {})}}, context)
+            after, refusal = self.answers.get(name, (0, None))
+            if after:
+                await asyncio.sleep(after)
+            if refusal is not None:
+                raise HAError(refusal)
+            self._given = context
             answer = await super().call_service(domain, service, target=target, data=data, return_response=return_response)
         except Exception as exc:
+            self._given = None
             self._note("refused", {**call, "error": str(exc)})
             raise
-        if (domain, service) == (LUTRON_FADE, "fade_to_scene"):
-            if (job := answer["response"]["job_id"]) is not None:  # (None: its lights are there already)
-                self.fades[data["scene"]] = job
-        elif (domain, service) == (LUTRON_FADE, "stop"):
-            stopped = set(data["entity_id"])
-            self.fades = {scene: job for scene, job in self.fades.items() if not stopped & set(self.lutron_scenes[scene])}
-        elif (domain, service) == ("scene", "turn_on"):
-            answering = asyncio.create_task(self._keypads_answer(target["entity_id"]))
-            self._answers.add(answering)
-            answering.add_done_callback(self._answers.discard)
+        await self._done(name, target or {}, data or {}, answer)
         return answer
 
-    async def _keypads_answer(self, scene: str) -> None:
-        for keypad in self.keypads:
-            for button, led in keypad.items() if scene in keypad else ():
+    async def _done(self, name: str, target: dict, data: dict, answer: dict) -> None:
+        """What a call that was taken does to the building, beyond what `FakeHA` sees to."""
+        named = target.get("entity_id") or []
+        named = [named] if isinstance(named, str) else named
+        if name == f"{LUTRON_FADE}.get_scene":
+            for load in answer["response"]["loads"]:
+                load["level"] = round(self._level(data["scene"]) / 255 * 100, 1)
+        elif name == f"{LUTRON_FADE}.fade_to_scene":
+            if (job := answer["response"]["job_id"]) is not None:  # (None: its lights are there already)
+                self.fades[data["scene"]] = job
+        elif name == f"{LUTRON_FADE}.stop":
+            stopped = set(data["entity_id"])
+            self.fades = {scene: job for scene, job in self.fades.items() if not stopped & set(self.lutron_scenes[scene])}
+        elif name == "scene.turn_on":  # (the Lutron system reports what follows by itself, once the call has been answered)
+            answering = asyncio.create_task(self.press(named[0]))
+            self._answering.add(answering)
+            answering.add_done_callback(self._answering.discard)
+        elif name in ("light.turn_on", "light.turn_off"):
+            asked = data.get("brightness", round(data.get("brightness_pct", 100) * 255 / 100)) if name == "light.turn_on" else 0
+            for light in named:
+                if light not in self.lamps and any(light in lights for lights in self.lutron_scenes.values()):
+                    await self._goes_to(light, asked, answer["context"])
+        elif name == "media_player.volume_set":
+            for player in (one for one in named if one in self.players):
+                now = self.building[player]
+                await self.fire(player, now["state"], answer["context"], **{**now["attributes"], "volume_level": data["volume_level"]})
+
+    async def press(self, scene: str) -> None:
+        """A keypad scene is pressed, from Home Assistant or at the wall."""
+        for light in self.lutron_scenes.get(scene, ()):
+            await self._goes_to(light, self._level(scene))
+        for buttons in self.keypads.values():
+            for button, led in buttons.items() if scene in buttons else ():
                 lit = "on" if button == scene else "off"
-                if self.state(led) != lit:
-                    await self.fire(led, lit)
+                if self.building[led]["state"] != lit:
+                    await self.fire(led, lit, **self.building[led]["attributes"])
+
+    async def fade_goes_on(self, scene: str, part: float) -> None:
+        """The Lutron fade to a scene brings each light this part of the way that is left, a call on each in the job's own context."""
+        context = {"id": f"fadejob{self.fades[scene]}", "user_id": None, "parent_id": None}
+        for light in self.lutron_scenes[scene]:
+            now = self.building[light]["attributes"].get("brightness") or 0
+            level = round(now + (self._level(scene) - now) * part)
+            if level != now:
+                step = {"domain": "light", "service": "turn_on" if level else "turn_off", "service_data": {"entity_id": light}}
+                await self.emit_event("call_service", step, context)
+                await self._goes_to(light, level, context)
+
+    def _level(self, scene: str) -> int:
+        return self.levels.get(scene, 128)  # (128: the 50 % that `FakeHA` answers for every keypad scene)
+
+    async def _goes_to(self, light: str, brightness: int, context: dict | None = None) -> None:
+        """A light of the Lutron system reports the level it has gone to, unless it was there."""
+        had = self.building[light]["attributes"]
+        if (had.get("brightness") or 0) != brightness:
+            await self.fire(light, "on" if brightness else "off", context, **{**had, "brightness": brightness or None})
 
     async def set_state(self, entity_id, state, attributes=None):
         attributes = dict(attributes or {})
@@ -307,16 +483,6 @@ class TapedHA(FakeHA):
         if not self.connected.is_set():
             raise HAError("not connected")
         return await super().command(msg_type, **kwargs)
-
-    async def emit_event(self, event_type, data, user=None):
-        """A bus event, in a context of its own that says which user it comes from (None: no one's)."""
-        if not self.connected.is_set():
-            return
-        event = {"event_type": event_type, "data": data, "context": self.context(user_id=user)}
-        for heard in list(getattr(self, "_events", {}).get(event_type, [])):
-            answer = heard(event)
-            if asyncio.iscoroutine(answer):
-                await answer
 
 
 class TapedStore(Store):
@@ -367,8 +533,9 @@ class TapedSite:
     """A site on the tape's clock, driven from outside only, and the tape of what it does.
 
     `documents` is what its store holds before it starts, as stored: `{kind: {id: body}}`, every storyline's. `storylines` are the
-    storyline documents, for each storyline beside the first. What Home Assistant has (`ha`: its lights, sensors and keypad scenes)
-    the script puts there before `begin`. After each of the methods below everything it began has come to rest."""
+    storyline documents, for each storyline beside the first. What stands in the building the script puts there before `begin`, with
+    `ha.button`, `ha.lamp`, `ha.switch`, `ha.player` and `ha.set`. After each of the methods below everything it began has come to rest, or
+    waits for the clock. A script waits with `until` alone."""
 
     def __init__(self, tmp_path, monkeypatch, start: datetime, documents: dict, storylines: list[dict]) -> None:
         self.clock = TapeClock(monkeypatch, start)
@@ -379,12 +546,6 @@ class TapedSite:
         for kind, docs in {**documents, "storyline": {doc["id"]: doc for doc in storylines}}.items():
             for id_, body in docs.items():
                 Store.put(self.store, kind, id_, body)  # (not on the tape: Cadence did not write it)
-        keypads: dict[str, dict[str, str]] = {}  # a storyline's buttons are on one keypad
-        for scene in documents.get("scene", {}).values():
-            for link in scene["ha_scenes"]:
-                if link["led_entity"]:
-                    keypads.setdefault(scene.get("storyline_id", ""), {})[link["entity_id"]] = link["led_entity"]
-        self.ha.keypads = list(keypads.values())
         self.python = _PythonLog(self._note)
         self._logger = logging.getLogger("cadence")
         monkeypatch.setattr(self._logger, "handlers", [self.python])
@@ -395,6 +556,7 @@ class TapedSite:
         self._options = Options(dry_run=False, data_dir=tmp_path)
         self._site: Site | None = None
         self._http: httpx.AsyncClient | None = None
+        self._process: _ProcessState | None = None
 
     def _note(self, kind: str, payload: Any) -> None:
         """Write an entry: the payload as it is now, whatever becomes of the object later."""
@@ -405,9 +567,11 @@ class TapedSite:
     async def begin(self, connected: bool = True) -> None:
         """Build the site and start its own loop. With `connected`, Home Assistant has answered by its first tick."""
         asyncio.get_running_loop().set_exception_handler(self._task_lost)
+        self._process = _ProcessState()
         await self._start(connected)
 
     async def _start(self, connected: bool) -> None:
+        """What `cadence/main.py` does as the add-on starts, with this Home Assistant and this store, and without the sign-in."""
         site = Site(self.ha, self.store, self._options, partial(self._note, "page"))
         site.share_chapters()
         app = FastAPI()
@@ -421,18 +585,17 @@ class TapedSite:
         await self.clock.settle()
 
     async def _stop(self) -> None:
+        """Stop the site, and end its process: its tasks, its listeners and what its modules hold in memory."""
         site, self._site = self._site, None
         await self.clock.finish(site.stop())
         await self._http.aclose()
         self.ha.forget_listeners()
-        await self._end_tasks()
-
-    async def _end_tasks(self) -> None:
-        """What still runs once the site has stopped ends with the process, the oldest first (asyncio numbers the names it gives)."""
+        # What still runs is cancelled, the oldest first (asyncio numbers the names it gives).
         left = sorted(asyncio.all_tasks() - {asyncio.current_task()}, key=lambda task: (len(task.get_name()), task.get_name()))
         for task in left:
             task.cancel()
         await self.clock.finish(asyncio.gather(*left, return_exceptions=True))
+        self._process.put_back()
 
     def _task_lost(self, loop: asyncio.AbstractEventLoop, context: dict) -> None:
         """A task failed and nobody asked how it went: asyncio says so, and it counts as an error of Cadence's."""
@@ -458,23 +621,23 @@ class TapedSite:
     # ---- what happens around it
 
     async def until(self, hhmm: str, day: int | None = None) -> None:
-        """Move the clock to "HH:MM" (or "HH:MM:SS"): on that day of the month, or without one the next time it is that late."""
-        now = self.clock.now()
-        when = datetime.combine(now.date() if day is None else now.date().replace(day=day), clock_time.fromisoformat(hhmm), now.tzinfo)
-        if day is None and when < now:
-            when += timedelta(days=1)
-        await self.clock.until(when)
+        """Move the clock to the next time it is "HH:MM" (or "HH:MM:SS"); with `day`, on that day of the month."""
+        await self.clock.until(self.clock.next(hhmm, day))
 
-    async def state(self, entity: str, state: str, **attrs) -> None:
-        """An entity changes, and no call made it (a wall control, a sensor, the lamp's own app). It keeps the attributes it had but
-        for `attrs`; a light that goes off has no brightness and no colour left."""
+    def context(self, user: str | None = None) -> dict:
+        """A context, as Home Assistant gives one to what somebody does: hand it to `event` and `state` to say that both are that."""
+        return self.ha.context(user_id=user)
+
+    async def state(self, entity: str, state: str, *, context: dict | None = None, **attrs) -> None:
+        """An entity changes: with no `context` no call made it (a wall control, a sensor, the lamp's own app). It keeps the attributes
+        it had but for `attrs`; a light that goes off has no brightness and no colour left."""
         had = (self.ha.building.get(entity) or {}).get("attributes") or {}
         off = {"brightness": None, "color_mode": None} if entity.startswith("light.") and state == "off" else {}
-        await self.clock.finish(self.ha.fire(entity, state, **{**had, **off, **attrs}))
+        await self.clock.finish(self.ha.fire(entity, state, context, **{**had, **off, **attrs}))
 
-    async def event(self, kind: str, data: dict, user: str | None = None) -> None:
-        """An event on Home Assistant's bus, from that user. While the connection is lost nobody hears it."""
-        await self.clock.finish(self.ha.emit_event(kind, data, user))
+    async def event(self, kind: str, data: dict, user: str | None = None, context: dict | None = None) -> None:
+        """An event on Home Assistant's bus, from that user or in that context. While the connection is lost nobody hears it."""
+        await self.clock.finish(self.ha.emit_event(kind, data, context or self.context(user)))
 
     async def ask(self, method: str, path: str, **kw) -> None:
         """A request to the app. The answer goes on the tape: it is `tape[-1][2]["body"]`, for a script that needs it."""
@@ -487,11 +650,36 @@ class TapedSite:
         self.ha.connect(up)
         await self.clock.settle()
 
+    async def press(self, scene: str) -> None:
+        """Somebody presses a keypad button at the wall."""
+        await self.clock.finish(self.ha.press(scene))
+
+    async def fade_goes_on(self, scene: str, part: float) -> None:
+        """The Lutron fade to a keypad scene has brought its lights this part of the way that was left (0.5: half of it)."""
+        await self.clock.finish(self.ha.fade_goes_on(scene, part))
+
     async def fade_finished(self, scene: str) -> None:
-        """The Lutron Scene Fade integration says that its fade to a keypad scene has sent its last step."""
+        """The Lutron fade to a keypad scene sends its last step, and the Lutron Scene Fade integration says it has finished."""
         assert scene in self.ha.fades, f"no fade to {scene} is under way at {self.clock.now()}"
+        await self.fade_goes_on(scene, 1)
         job = self.ha.fades.pop(scene)
         await self.event(f"{LUTRON_FADE}_finished", {"job_id": job, "scene": scene, "entity_ids": self.ha.lutron_scenes[scene]})
+
+    def answers(self, service: str, *, after: float = 0, refusing: str | None = None) -> None:
+        """How Home Assistant answers a service ("scene.turn_on") from now on: after so many seconds, or refusing, in these words."""
+        self.ha.answers[service] = (after, refusing)
+
+    def deaf(self, lamp: str, deaf: bool = True) -> None:
+        """A lamp stops doing what it is sent, though each call succeeds; or it does so again."""
+        (self.ha.deaf.add if deaf else self.ha.deaf.discard)(lamp)
+
+    def calendar_event(self, calendar: str, day: str, summary: str, **more) -> None:
+        """An event is put in a calendar: all day on a date, or from `start` to `end` when `more` gives them."""
+        self.ha.add_event(calendar, day, summary, **more)
+
+    def calendar_answers(self, calendar: str, answers: bool) -> None:
+        """A calendar stops answering, or answers again."""
+        (self.ha.unanswered_calendars.discard if answers else self.ha.unanswered_calendars.add)(calendar)
 
     def mark(self, text: str) -> None:
         """A line on the tape saying what the script did."""
@@ -507,17 +695,19 @@ async def _at_once(func: Callable, *args: Any, **kwargs: Any) -> Any:
 # ------------------------------------------------------------------------------------- playing, showing, holding
 
 
-async def play(name: str, script: Callable[[TapedSite], Awaitable[None]], *, tmp_path, monkeypatch, expects_errors: Sequence[str] = ()) -> list:
-    """Run `script(site)` on the site that `tape_sites` sets up under the tape's name, and return the tape. A line of level ERROR on
-    it fails, unless `expects_errors` names a text it holds: a tick that raises is only logged, and a building where nothing happens
-    must not pass for a quiet one."""
-    site = TapedSite(tmp_path, monkeypatch, **getattr(tape_sites, name)())
+async def play(
+    name: str, script: Callable[[TapedSite], Awaitable[None]], setup: dict, *, tmp_path, monkeypatch, expects_errors: Sequence[str] = ()
+) -> list:
+    """Run `script(site)` on the site that `setup` describes (the `start`, `documents` and `storylines` of a `TapedSite`), and return the
+    tape. A line of level ERROR on it fails, unless `expects_errors` names a text it holds: a tick that raises is only logged, and a
+    building where nothing happens must not pass for a quiet one."""
+    site = TapedSite(tmp_path, monkeypatch, **setup)
     try:
-        await script(site)
+        await site.clock.oversee(script(site))
     finally:
         await site.end()
-    late = site.clock.take_over()
-    assert not late, f"these were imported during the run, and went by the machine's clock: {late}"
+    if late := site.clock.take_over():
+        pytest.fail(f"{name}: imported during the run, these went by the machine's clock: {late}", pytrace=False)
     wrong = [entry for entry in site.tape if entry[0] == "py" and logging.getLevelName(entry[2]["level"]) >= logging.ERROR]
     wrong = [entry for entry in wrong if not any(text in entry[2]["text"] for text in expects_errors)]
     if wrong:
@@ -526,30 +716,17 @@ async def play(name: str, script: Callable[[TapedSite], Awaitable[None]], *, tmp
     return site.tape
 
 
-def shown(tape: list, evidence: list[tuple[str, str]]) -> None:
-    """Fail unless each of the evidence is on the tape: an entry of that kind whose payload, as JSON, holds that text."""
-    missing = list(evidence)
-    for kind, _, payload in tape:
-        if any(of == kind for of, _ in missing):
-            text = json.dumps(payload, sort_keys=True, ensure_ascii=False)
-            missing = [(of, wanted) for of, wanted in missing if of != kind or wanted not in text]
-    if missing:
-        pytest.fail("\n  ".join(["the scenario did not happen: not on the tape", *map(str, missing)]), pytrace=False)
+def held(name: str, tape: list, evidence: Sequence[tuple[str, str]]) -> None:
+    """Hold a tape to its recording: fail at the first entry that is not as recorded, to the letter of its JSON (1 is not 1.0, nor true).
 
-
-def held(name: str, tape: list) -> None:
-    """Fail at the first entry that is not as recorded, to the letter of its JSON (1 is not 1.0, nor true). Or record the tape, when
-    asked to and only on 0.31.0's `engine.py`."""
+    `evidence` says what must be on the tape for the scenario to have happened: each a kind, and a text that the JSON of an entry of that
+    kind holds. A tape without it is not recorded; one that is only compared is held to its recording first, since that says best what
+    is otherwise."""
     file = RECORDINGS / f"{name}.json.gz"
     lines = [json.dumps(entry, sort_keys=True, ensure_ascii=False, separators=(",", ":")) for entry in tape]
     if os.environ.get(ASKED) == name:
-        engine = Path(cadence.__file__).parent / "engine" / "engine.py"
-        if not engine.is_file() or hashlib.sha256(engine.read_bytes()).hexdigest() != ENGINE_SHA256:
-            pytest.fail("engine.py has changed: this would record what Cadence does now, not what 0.31.0 did", pytrace=False)
-        if file.exists():
-            pytest.fail(f"there is a recording `{name}` already: delete the file first if it is to be made again", pytrace=False)
-        file.parent.mkdir(parents=True, exist_ok=True)
-        file.write_bytes(gzip.compress(("[\n" + ",\n".join(lines) + "\n]\n").encode(), mtime=0))
+        _shown(tape, evidence)
+        _record(name, file, lines)
         return
     if not file.exists():
         pytest.fail(f"no recording `{name}`: record it on 44f90c8", pytrace=False)
@@ -563,6 +740,37 @@ def held(name: str, tape: list) -> None:
                 f"was: {_shortly(was)}\nis:  {_shortly(now)}\nwhat differs:\n{differs}",
                 pytrace=False,
             )
+    _shown(tape, evidence)
+
+
+def _shown(tape: list, evidence: Sequence[tuple[str, str]]) -> None:
+    missing = list(evidence)
+    for kind, _, payload in tape:
+        if any(of == kind for of, _ in missing):
+            text = json.dumps(payload, sort_keys=True, ensure_ascii=False)
+            missing = [(of, wanted) for of, wanted in missing if of != kind or wanted not in text]
+    if missing:
+        pytest.fail("\n  ".join(["the scenario did not happen: not on the tape", *map(str, missing)]), pytrace=False)
+
+
+def _record(name: str, file: Path, lines: list[str]) -> None:
+    """Write a recording that is not there yet, on 0.31.0's code."""
+    package = Path(cadence.__file__).parent
+    engine = package / "engine" / "engine.py"
+    if not engine.is_file() or hashlib.sha256(engine.read_bytes()).hexdigest() != ENGINE_SHA256:
+        pytest.fail("engine.py has changed: this would record what Cadence does now, not what 0.31.0 did", pytrace=False)
+    if _code(package) != PACKAGE_SHA256:
+        pytest.fail("a file beside engine.py has changed: this would record what Cadence does now, not what 0.31.0 did", pytrace=False)
+    if file.exists():
+        pytest.fail(f"there is a recording `{name}` already: delete the file first if it is to be made again", pytrace=False)
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_bytes(gzip.compress(("[\n" + ",\n".join(lines) + "\n]\n").encode(), mtime=0))
+
+
+def _code(package: Path) -> str:
+    """One SHA-256 for every Python file of the package, by name and content."""
+    files = sorted((file.relative_to(package).as_posix(), file) for file in package.rglob("*.py"))
+    return hashlib.sha256(b"".join(f"{name}\0".encode() + file.read_bytes() + b"\0" for name, file in files)).hexdigest()
 
 
 def _shortly(text: str) -> str:
