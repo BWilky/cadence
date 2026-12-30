@@ -17,9 +17,9 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 import cadence
+from cadence import migrate as migrate_module
 from cadence.api.routes import build_router
 from cadence.config import Options
-from cadence.engine import engine as engine_module
 from cadence.engine.engine import KIND_PLAN, KIND_RUNTIME, KIND_SETTINGS
 from cadence.engine.publish import CHAPTER_ENTITY, STATUS_ENTITY
 from cadence.engine.site import Site
@@ -115,14 +115,14 @@ SAID = {
 
 @pytest.fixture(autouse=True)
 def _it_is_now(monkeypatch):
-    """The engine's clock, for a start."""
+    """The upgrade's clock, for a start."""
 
     class Now(datetime):
         @classmethod
         def now(cls, tz=None):
             return NOW.astimezone(tz)
 
-    monkeypatch.setattr(engine_module, "datetime", Now)
+    monkeypatch.setattr(migrate_module, "datetime", Now)
 
 
 def _start(store: Store, fake_ha, tmp_path) -> Site:
@@ -160,19 +160,36 @@ def test_the_upgrade_says_once_what_it_removed_for_each_storyline(store, fake_ha
     assert _said(store) == SAID and _documents(store) == after
 
 
+def _gone(what: str) -> str:
+    return f"Auto mode is gone: Cadence now drives all day. Removed here: {what}. {SWITCH}"
+
+
 @pytest.mark.parametrize(
     ("auto", "says"),
     [
-        (_auto("schedule", HOURS), [f"Auto mode is gone: Cadence now drives all day. Removed here: hours on 7 days. {SWITCH}"]),
-        (_auto("entity", entity="switch.a"), [f"Auto mode is gone: Cadence now drives all day. Removed here: the switch switch.a. {SWITCH}"]),
-        # hours that "always" passed over are somebody's too: they are gone, and that is said
-        (_auto("always", MONDAYS), [f"Auto mode is gone: Cadence now drives all day. Removed here: hours on 1 day. {SWITCH}"]),
-        (_auto("always"), []),
-        # with nothing to go by it never drove, whichever of the three it was set to; so did one that says nothing at all
+        # by its hours alone: the switch counted for nothing
         (_auto("schedule"), [NEVER]),
-        (_auto("either"), [NEVER]),
+        (_auto("schedule", HOURS), [_gone("hours on 7 days")]),
+        (_auto("schedule", entity="switch.a"), [_gone("the switch switch.a"), NEVER]),
+        (_auto("schedule", HOURS, "switch.a"), [_gone("hours on 7 days, the switch switch.a")]),
+        # by the switch alone: the hours did
         (_auto("entity"), [NEVER]),
+        (_auto("entity", MONDAYS), [_gone("hours on 1 day"), NEVER]),
+        (_auto("entity", entity="switch.a"), [_gone("the switch switch.a")]),
+        (_auto("entity", MONDAYS, "switch.a"), [_gone("hours on 1 day, the switch switch.a")]),
+        # by whichever there was
+        (_auto("either"), [NEVER]),
+        (_auto("either", MONDAYS), [_gone("hours on 1 day")]),
+        (_auto("either", entity="switch.a"), [_gone("the switch switch.a")]),
+        (_auto("either", HOURS, "switch.a"), [_gone("hours on 7 days, the switch switch.a")]),
+        # whatever there was: what it passed over is somebody's too, and gone
+        (_auto("always"), []),
+        (_auto("always", MONDAYS), [_gone("hours on 1 day")]),
+        (_auto("always", entity="switch.a"), [_gone("the switch switch.a")]),
+        (_auto("always", HOURS, "switch.a"), [_gone("hours on 7 days, the switch switch.a")]),
+        # one that does not say went by whichever there was
         ({}, [NEVER]),
+        ({"auto_schedule": HOURS}, [_gone("hours on 7 days")]),
     ],
 )
 def test_what_a_storyline_is_told_goes_by_what_it_had(store, auto, says):
@@ -265,6 +282,32 @@ def test_a_store_already_upgraded_is_not_touched(store, fake_ha, tmp_path):
     assert _documents(store) == before and _said(store) == {}
 
 
+def test_the_next_version_does_not_run_this_step_again(store, monkeypatch):
+    """Run on a store without auto mode it would find nothing to go by, and tell every storyline that it never drove."""
+    _left_by_0_30(store)
+    migrate_settings(store, NOW)
+    before = _documents(store)
+    monkeypatch.setattr(migrate_module, "CURRENT", 4)
+    assert migrate_settings(store, NOW) is True
+    before[(KIND_SETTINGS, "main")]["schema_version"] = 4
+    assert _documents(store) == before and _said(store) == SAID
+
+
+def test_only_what_holds_something_of_it_is_written_and_where_it_was(store, monkeypatch):
+    _left_by_0_30(store)
+    store.put(KIND_PLAN, "2027-01-04", DayPlan(date="2027-01-04").model_dump())  # saved since: nothing of auto mode in it
+    store.put(KIND_PLAN, "2027-01-08", _day("2027-01-09", "off"))  # it names another day than the one it is stored for
+    written: list[tuple[str, str]] = []
+    put = Store.put
+    monkeypatch.setattr(Store, "put", lambda self, kind, key, doc: (written.append((kind, key)), put(self, kind, key, doc)))
+    migrate_settings(store, NOW)
+    days = [key for kind, key in written if kind == KIND_PLAN]
+    assert days == ["2026-12-27", TODAY, "2027-01-02", "2027-01-03", "2027-01-08"]
+    assert store.get(KIND_PLAN, "2027-01-09") is None and "auto" not in store.get(KIND_PLAN, "2027-01-08")
+    assert SAID["main"][1] + ", 2027-01-08" in _said(store)["main"]
+    assert ("runtime:garden", "journal") not in written  # (there is none)
+
+
 def _writes(monkeypatch, fail_at: int | None = None) -> list[str]:
     """Counts what is written to a store, documents and Activity lines, and fails at one of them."""
     made: list[str] = []
@@ -310,7 +353,7 @@ def test_an_upgrade_stopped_half_way_ends_as_a_clean_one_and_says_it_once(tmp_pa
 def test_a_stored_value_that_makes_no_sense_stops_nothing(store, fake_ha, tmp_path):
     _left_by_0_30(store)
     raw = store.get(KIND_SETTINGS, "main")
-    store.put(KIND_SETTINGS, "main", {**raw, "auto_source": 7, "auto_schedule": "always", "auto_entity": ["a"]})
+    store.put(KIND_SETTINGS, "main", {**raw, "auto_source": ["always"], "auto_schedule": "always", "auto_entity": ["a"]})
     store.put(KIND_PLAN, "2027-01-04", {"auto": "off"})  # a day that does not say which, one that says it oddly, one that is none
     store.put(KIND_PLAN, "2027-01-06", {"date": 20270106, "auto": "off"})
     store.put(KIND_PLAN, "2027-01-07", ["what"])
@@ -331,7 +374,13 @@ def test_a_settings_file_put_back_from_before_is_upgraded_again(store, fake_ha, 
     store.put(KIND_SETTINGS, "main", old)
     _start(store, fake_ha, tmp_path)
     assert _stored_words(store) == [] and store.get(KIND_SETTINGS, "main")["schema_version"] == CURRENT
-    assert [line for line in _said(store)["main"] if "hours on 7 days" in line] == [SAID["main"][0]] * 2  # they were there again
+    hours, _, rules = SAID["main"]
+    assert _said(store) == {
+        "main": [*SAID["main"], hours, rules],  # they were there again; the days are its own documents, and were not
+        "exterior": [NEVER],  # known, and accepted: that it always drove was in its own document, and went the first time
+        "garden": [*SAID["garden"], NEVER],
+        "cabins": [NEVER, NEVER],
+    }
 
 
 # ------------------------------------------------------------------------------------- nothing of it is stored
@@ -425,8 +474,20 @@ async def test_the_old_command_and_route_are_unknown(store, fake_ha, tmp_path):
 
 NAMED = re.compile(r"auto_[a-z]+|auto[- ]mode|engine/auto|AutoBody|WeeklySchedule|TimeWindow|window_active", re.IGNORECASE)
 WORD = re.compile(r"\bauto\b", re.IGNORECASE)
-# The word alone has two other uses: how a template change deals with the music, and a named condition put back to its own rules.
-OTHER_USES = re.compile(r"music|on, off,? or auto|\"on\": True, \"off\": False, \"auto\": None")
+# The word alone has two other uses, here to the letter: how a template change deals with the music, and a named condition put back to
+# its own rules. Whatever else a line says of `auto` is found.
+OTHER_USES = (
+    '"music": "auto"',
+    "# music auto: when the new chapter's music",
+    'swap["music"] == "auto"',
+    'str(given("music") or "auto")',
+    'music not in ("auto", "keep", "restart")',
+    "music must be auto, keep or restart",
+    "`value`: on, off, or auto (back to its own rules)",
+    '{"on": True, "off": False, "auto": None}',
+    "value is missing: send on, off or auto",
+    "value must be on, off or auto, not",
+)
 
 
 def test_the_code_names_auto_mode_only_where_it_strips_it():
@@ -434,9 +495,15 @@ def test_the_code_names_auto_mode_only_where_it_strips_it():
     package = Path(cadence.__file__).parent
     files = [p for p in sorted(package.rglob("*")) if p.suffix in (".py", ".json") and "static" not in p.parts]
     assert len(files) > 30 and package / "seed_data" / "starter.json" in files
-    found = []
+    found, used = [], set()
     for path in files:
         for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
-            if NAMED.search(line) or (WORD.search(line) and not OTHER_USES.search(line)):
+            rest = line
+            for use in OTHER_USES:
+                if use in rest:
+                    rest = rest.replace(use, "")
+                    used.add(use)
+            if NAMED.search(rest) or WORD.search(rest):
                 found.append((path.name, number, line.strip()))
+    assert used == set(OTHER_USES)  # (one that is no longer there would let the next line that has it through)
     assert {name for name, _, _ in found} == {"migrate.py"}, "\n".join(f"{n}:{i}: {line}" for n, i, line in found if n != "migrate.py")

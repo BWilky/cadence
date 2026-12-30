@@ -44,7 +44,8 @@ class Store:
     @contextlib.contextmanager
     def together(self) -> Iterator[None]:
         """What is written within, documents and log lines, goes in together at the end, or, when anything fails or the add-on
-        stops, not at all. For work that waits for nothing: whatever else is written meanwhile would be part of it."""
+        stops, not at all. For work that waits for nothing: whatever else is written meanwhile would be part of it. Never one inside
+        another: the end of the inner one would be the end of both."""
         self._together = True
         try:
             with self._conn:  # commits at the end, or puts everything back

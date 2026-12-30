@@ -12,7 +12,7 @@ from fastapi import FastAPI
 
 from cadence.api import routes
 from cadence.chapters import MISSING_NAME, PLACE_FIELDS
-from cadence.models import ChapterDef, ChapterMusic, MusicAction, Template, Variant
+from cadence.models import ChapterDef, ChapterMusic, MusicAction, SensorGroup, Template, Variant
 
 from .test_engine import TZ, _configure, _freeze
 from .test_storylines_api import _site_client
@@ -338,6 +338,23 @@ def test_preview_resolves_a_draft_template(store, fake_ha, tmp_path):
 
     assert c.get("/api/templates").json() == templates
     assert store.get("template", "draft") is None
+
+
+def test_a_sensor_has_one_name_in_a_preview_and_on_the_day(store, fake_ha, tmp_path):
+    """The sensor a chapter waits for, and the one it is held by: a group by its name, wherever a day is drawn."""
+    site, c = _site_client(store, fake_ha, tmp_path)
+    s = site.main.settings()
+    s.sensor_groups = [SensorGroup(id="lounge", name="Lounge", entities=["binary_sensor.motion"])]
+    s.default_template_id = "waits"
+    site.main.save_settings(s)
+    c.put("/api/chapters/c1", json=_def())
+    start = {"kind": "sensor", "entity_id": "group:lounge", "to_state": "on", "earliest": "08:00"}
+    template = _template("waits", "Waits", {**_place("a", "c1"), "start": start, "hold": {"entity_id": "group:lounge", "while_state": "on"}})
+    assert c.put("/api/templates/waits", json=template).status_code == 200
+    preview = c.post("/api/templates/preview", json={"template": template, "day": "2026-09-22"}).json()["chapters"]
+    (day,) = c.get("/api/days", params={"start": "2026-09-22", "end": "2026-09-22"}).json()
+    for (row,) in (preview, day["chapters"]):
+        assert (row["start_entity"], row["hold"]["label"]) == ("Lounge (group)", "Lounge (group)")
 
 
 def test_the_preview_carries_the_default_and_the_ends(store, fake_ha, tmp_path):

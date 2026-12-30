@@ -105,6 +105,21 @@ async def test_after_a_restart_a_wall_change_is_put_back(engine, fake_ha, store,
     assert _said(again) == [f"{TEXT}: put back"] and not again.hold.active
 
 
+async def test_a_change_before_the_first_tick_after_a_start_is_nobodys(engine, fake_ha, store, tmp_path):
+    """Nothing has worked out yet what runs, nor what is still fading in from before: an LED that lights is no press."""
+    await _look_up(engine, fake_ha, "hold")
+    again = await _restart(engine, fake_ha, store, tmp_path)
+    await fake_ha.fire(EVENING_LED, "on")
+    await _judged()
+    assert not again.hold.active and again._hand_pending is None and _said(again) == []
+    assert again._not_running_the_look() == "Cadence has only just started"
+    await fake_ha.fire(EVENING_LED, "off")
+    await again.tick()
+    await _settle()
+    await fake_ha.fire(EVENING_LED, "on")  # and from then on it is one
+    assert again.hold.active
+
+
 # ----------------------------------------------------------------------------- what is not taken
 async def test_an_led_that_is_off_is_not_taken(engine, fake_ha, store, tmp_path):
     await _look_up(engine, fake_ha, "carry_on")

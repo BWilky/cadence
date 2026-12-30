@@ -10,7 +10,7 @@ from datetime import datetime
 
 import pytest
 
-from cadence.engine import engine as engine_module
+from cadence import migrate as migrate_module
 from cadence.engine.engine import KIND_LAMP_GROUP, KIND_PLAN, KIND_RUNTIME, KIND_SCENE, KIND_SETTINGS
 from cadence.models import LampGroup
 
@@ -201,8 +201,9 @@ async def test_documents_of_0_30_load(engine, store, fake_ha, tmp_path, monkeypa
         def now(cls, tz=None):
             return nine.astimezone(tz)
 
-    monkeypatch.setattr(engine_module, "datetime", Now)
+    monkeypatch.setattr(migrate_module, "datetime", Now)
     again = make_engine(store, fake_ha, tmp_path)  # the first start of the version after it
+    _freeze(again, nine)
     await again.tick()
 
     assert again.last_status.chapter["name"] == "Daytime" and again.last_status.occupied is True

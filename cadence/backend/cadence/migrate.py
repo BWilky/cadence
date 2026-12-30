@@ -66,9 +66,9 @@ def migrate_settings(store: Store | StorylineStore, now: datetime | None = None)
     if version < 2:
         raw = _v1_to_v2(raw)
     with store.together():
-        store.put(KIND_SETTINGS, "main", raw)
-        _v2_to_v3(store, now or datetime.now(UTC))
-        raw = {**(store.get(KIND_SETTINGS, "main") or {}), "schema_version": CURRENT}
+        if version < 3:
+            raw = _v2_to_v3(store, raw, now or datetime.now(UTC))
+        raw["schema_version"] = CURRENT
         store.put(KIND_SETTINGS, "main", Settings(**raw).model_dump())
     log.info("settings migrated to schema %s", CURRENT)
     return True
@@ -149,72 +149,85 @@ def _v1_to_v2(raw: dict) -> dict:
     return out
 
 
-def _v2_to_v3(store: Store | StorylineStore, now: datetime) -> None:
+def _v2_to_v3(store: Store | StorylineStore, raw: dict, now: datetime) -> dict:
     """Every storyline without auto mode, each through its own view of the store; the first storyline first, because the others' views
-    show what its settings hold."""
+    show what its settings hold. They are read from the store: `raw` is written first, and answered as this leaves it."""
+    store.put(KIND_SETTINGS, "main", raw)
     base = scoped(store).base
     for sid in storyline_ids(base):
         view = scoped(base, sid)
         for note in _without_auto_mode(view, now):
             view.log("info", "system", note)
             log.info("auto mode (storyline %s): %s", sid, note)
+    return store.get(KIND_SETTINGS, "main") or {}
 
 
 def _without_auto_mode(store: StorylineStore, now: datetime) -> list[str]:
     """Take everything of auto mode out of one storyline's documents (`store` is its view): out of the settings and their rules, the
-    planned days, the runtime record and the journal. Returns what to tell the owner: what was there and is gone, and whatever will
-    now run that did not. "Off today" in force becomes the switch, off for the rest of today, from `now` on."""
+    planned days, the runtime record and the journal; a document with nothing of it is not written. Returns what to tell the owner:
+    what was there and is gone, and whatever will now run that did not. "Off today" in force becomes the switch, off for the rest of
+    today, from `now` on."""
     state = store.get(KIND_RUNTIME, "state")
     state = state if isinstance(state, dict) else {}
     now = _in_the_building(now, state)
     today = now.date().isoformat()
     notes: list[str] = []
 
+    def put(kind: str, key: str, doc: dict, was: dict) -> None:
+        if doc != was:
+            store.put(kind, key, doc)
+
     settings = store.get(KIND_SETTINGS, "main") or {}
-    source, hours, entity = settings.pop("auto_source", "either"), settings.pop("auto_schedule", None), settings.pop("auto_entity", None)
+    was = copy.deepcopy(settings)
+    source, hours, entity = settings.pop("auto_source", None), settings.pop("auto_schedule", None), settings.pop("auto_entity", None)
     windows = hours.get("windows") if isinstance(hours, dict) else None
     days = sum(1 for of_the_day in windows.values() if of_the_day) if isinstance(windows, dict) else 0
+    entity = entity if isinstance(entity, str) else ""
     had = [f"hours on {days} day{'' if days == 1 else 's'}"] if days else []
-    if isinstance(entity, str) and entity:
+    if entity:
         had.append(f"the switch {entity}")
     if had:
         notes.append(
             f"Auto mode is gone: Cadence now drives all day. Removed here: {', '.join(had)}. "
             "Cadence has one switch now: on, off, or off for the rest of today."
         )
-    elif source != "always":  # with nothing to go by it was never on
+    # What the source went by: with none of that it was never on, whatever else was set ("either", the default, went by both).
+    went_by = {"always": True, "schedule": days, "entity": entity}.get(str(source), days or entity)
+    if not went_by:
         notes.append("This storyline never drove its lights and now will")
     rules = [rule for rule in _entries(settings.get("rules")) if rule.pop("auto", "default") != "default"]
-    store.put(KIND_SETTINGS, "main", settings)
+    put(KIND_SETTINGS, "main", settings, was)
 
     chose: list[str] = []
-    for plan in store.list(KIND_PLAN):
-        if not isinstance(plan, dict) or not isinstance(plan.get("date"), str):
-            continue  # no day Cadence could run
+    for day, plan in store.stored_plans():
+        if not isinstance(plan, dict):
+            continue
+        was = copy.deepcopy(plan)
         choice, _ = plan.pop("auto", "default"), plan.pop("auto_windows", None)
         decision = plan.get("decision")
         if isinstance(decision, dict) and isinstance(decision.get("set"), dict):
             decision["set"].pop("auto", None)
-        store.put(KIND_PLAN, plan["date"], plan)
-        if choice != "default" and plan["date"] >= today:
-            chose.append(plan["date"])
+        put(KIND_PLAN, day, plan, was)
+        if choice != "default" and day >= today:
+            chose.append(day)
     if chose:
         notes.append(f"These days lose their own auto mode choice and will run: {', '.join(chose)}")
     if rules:
         notes.append(f"These rules no longer switch auto mode: {', '.join(str(rule.get('name') or rule.get('id')) for rule in rules)}")
 
-    if state:
-        override, day = state.pop("auto_override", None), state.pop("auto_override_date", None)
-        if override == "off" and day == today:
-            state["pause"] = Paused(since=now, today=True).stored()
-        store.put(KIND_RUNTIME, "state", state)
+    was = copy.deepcopy(state)
+    override, day = state.pop("auto_override", None), state.pop("auto_override_date", None)
+    if override == "off" and day == today:
+        state["pause"] = Paused(since=now, today=True).stored()
+    put(KIND_RUNTIME, "state", state, was)
     journal = store.get(KIND_RUNTIME, "journal")
     if isinstance(journal, dict):
+        was = copy.deepcopy(journal)
         if isinstance(journal.get("events"), list):
             journal["events"] = [e for e in journal["events"] if not (isinstance(e, dict) and e.get("type") == "auto")]
         if isinstance(journal.get("marks"), dict):
             journal["marks"].pop("auto", None)
-        store.put(KIND_RUNTIME, "journal", journal)
+        put(KIND_RUNTIME, "journal", journal, was)
     return notes
 
 

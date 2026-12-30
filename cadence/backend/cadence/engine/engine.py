@@ -437,7 +437,7 @@ class Engine:
         self.emit = emit
         music_notes: list[str] = []
         if self.primary:  # once for the site: a storyline made after these migrations has no older documents
-            migrate_settings(store, datetime.now(UTC))
+            migrate_settings(store)
             music_notes = migrate_music(store)  # music saved inside looks moves to the chapters; told to Activity below
         self.exec = Executor(ha, store, self.is_dry_run, emit)
         # The last seconds of what Home Assistant did, to tell a wall control from a change made through it. Told of
@@ -1644,10 +1644,13 @@ class Engine:
         return self._not_running_the_look() is None
 
     def _not_running_the_look(self) -> str | None:
-        """Why Cadence is not running the look (in plain words), or None when it is: it is switched on, the building is
-        in use, the lights are not on their way back to the away look, nor to the default beneath, and a look is on."""
+        """Why Cadence is not running the look (in plain words), or None when it is: it is switched on, a tick has got through since
+        the start, the building is in use, the lights are not on their way back to the away look, nor to the default beneath,
+        and a look is on."""
         if self.paused is not None:
             return SWITCHED_OFF
+        if self.last_status is None:  # what runs is not worked out yet, nor what is still coming up from before the start
+            return "Cadence has only just started"
         if self.presence and self.presence.state != "in_use":  # keypad LEDs follow the lights going off: nobody pressed anything
             return "the building is empty" if self.presence.state == "empty" else "the lights are fading off"
         if self.away and self.away.state == "returning":  # and here they follow the away look
@@ -3234,8 +3237,8 @@ class Engine:
     @staticmethod
     def _take_back(plan: DayPlan, done: dict) -> None:
         """Undo what `_apply_rule_extras` set (`done`), only where the day still holds it: a rule sets a field only while it
-        is at its default (occupancy automatic, the note not there), so taking back puts the
-        default again. A field a person changed since (another value, the note reworded or removed) is theirs: left alone."""
+        is at its default (occupancy automatic, the note not there), so taking back puts the default again. A field a person
+        changed since (another value, the note reworded or removed) is theirs: left alone."""
         if "occupied" in done and plan.occupied == done["occupied"]:
             plan.occupied = None
         if done.get("note"):
@@ -3735,12 +3738,7 @@ class Engine:
     def _rows_of(self, day: date, t: Template | None, p: DayPlan | None, s: Settings, *, on_away: bool = False) -> list[ResolvedChapter]:
         """The rows of a day, worked out from its template and its plan as they were read, and from what is remembered of its starts
         and ends. `on_away`: the template is the Away template's, and the plan plays no part."""
-        chapters = resolve_day(day, t, None if on_away else p, s, self.tz, self.sun)
-        for r in chapters:
-            if r.start_entity:
-                r.start_entity = self._sensor_label(r.start_entity, s)
-            if r.hold:
-                r.hold["label"] = self._sensor_label(r.hold.get("entity_id"), s)
+        chapters = self._laid_out(day, t, None if on_away else p, s)
         # Apply previously triggered conditional starts, starts by light, and waiting ends that came.
         for r in chapters:
             key = self._ck(day, r.chapter_id, away=on_away)
@@ -3753,6 +3751,17 @@ class Engine:
             if r.end_pending and key in self.ended:
                 r.end = self.ended[key]
                 r.end_pending = False
+        return chapters
+
+    def _laid_out(self, day: date, t: Template | None, p: DayPlan | None, s: Settings) -> list[ResolvedChapter]:
+        """The rows of a day by its template and its plan alone, nothing remembered: with their times, and their sensors by the names
+        people are shown."""
+        chapters = resolve_day(day, t, p, s, self.tz, self.sun)
+        for r in chapters:
+            if r.start_entity:
+                r.start_entity = self._sensor_label(r.start_entity, s)
+            if r.hold:
+                r.hold["label"] = self._sensor_label(r.hold.get("entity_id"), s)
         return chapters
 
     def _ck(self, day: date, chapter_id: str, *, away: bool | None = None) -> str:
@@ -5748,7 +5757,7 @@ class Engine:
         try:
             outlook = self.template_outlook(s)
             self._outlook_failed = None
-        except Exception as exc:  # noqa: BLE001 — what a switch would do is extra: the status entity is still posted
+        except Exception as exc:  # noqa: BLE001 — which templates run only when occupied is extra: the status entity is still posted
             outlook = {}
             if self._outlook_failed != str(exc):
                 self._outlook_failed = str(exc)
@@ -7816,12 +7825,7 @@ class Engine:
         says nothing."""
         s = self.settings()
         template = Template(**join(t.model_dump(), self.store.chapter_defs()))
-        chapters = resolve_day(day, template, None, s, self.tz, self.sun)
-        for r in chapters:  # sensors by the names the Planner shows them by, as in _resolve
-            if r.start_entity:
-                r.start_entity = self._sensor_label(r.start_entity, s)
-            if r.hold:
-                r.hold["label"] = self._sensor_label(r.hold.get("entity_id"), s)
+        chapters = self._laid_out(day, template, None, s)
         self._enrich_music(chapters, {c.id: c for c in template.chapters}, day, s)
         sr = self.sun.event(day, "sunrise") if self.sun else None
         ss = self.sun.event(day, "sunset") if self.sun else None

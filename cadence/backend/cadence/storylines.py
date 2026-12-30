@@ -120,6 +120,10 @@ class StorylineStore:
         docs = [d for d in docs if self._mine(d)] if kind in _TAGGED else docs
         return self._joined(docs) if kind in _JOINED else docs
 
+    def stored_plans(self) -> list[tuple[str, dict]]:
+        """This storyline's planned days as they are stored, each with its key (the date it is for): shared chapters not filled in."""
+        return self.base.keyed(self._kind("plan"))
+
     def put(self, kind: str, id_: str, body: dict) -> None:
         if self._closed:
             return
