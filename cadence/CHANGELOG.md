@@ -14,11 +14,12 @@
   until 06:46. Nothing changes by itself until then." On a template with a chapter at 00:00 it is over at midnight, when
   that chapter starts, as "Off today" was. With no set change before noon it is over at midnight too.
 - **Off stops what is under way.** A slow fade, of the lights, the lamps or the music, stops where it is; "Off today" let
-  it run on. While Cadence is off nothing is sent by itself and a change by hand is nobody's business; the day goes on in
-  Activity, and what you press yourself still goes out.
+  it run on. While Cadence is off nothing is sent by itself, and a change by hand begins no hold and is not put back. Lights
+  that are on stay on, all night too. The day goes on in Activity, and what you press yourself still goes out.
 - **Switching on gives the look back at once,** the one that is right at that moment, also when another chapter has
   started meanwhile. Before, nothing came until the next change. When Cadence comes back by itself in the morning, that
-  morning's chapter comes on over its own fade.
+  morning's chapter comes on over its own fade. (On a day that runs only when occupied, lights that are still on with nobody
+  seen are left as they are first, until their quiet time is up or the next chapter starts.)
 
 **If your building had hours**
 
