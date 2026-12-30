@@ -924,39 +924,29 @@ class Engine:
             self._save_runs()
 
     def _note_run(
-        self,
-        day: date,
-        tmpl: Template | None,
-        current: ResolvedChapter | None,
-        carried: bool,
-        auto_active: bool,
-        now: datetime,
-        s: Settings,
-        plan: DayPlan | None,
-        *,
-        waits: bool = False,
+        self, t: Today, run: Running | None, tmpl: Template | None, plan: DayPlan | None, auto_active: bool, *, waits: bool = False
     ) -> None:
         """Note that `tmpl` is running today, and what picked it: once per day and trigger. It runs when one of
         the template's own chapters is current while Cadence drives. `waits`: this tick's template change takes
         effect from the next chapter. It reads nothing from Home Assistant and never raises: the tick that calls
         it is driving real lights."""
-        if not (self._journal_live and auto_active and current is not None and not carried and tmpl is not None and tmpl.id):
+        if not (self._journal_live and auto_active and run is not None and not run.carried and tmpl is not None and tmpl.id):
             return
         try:
-            if waits or ((self.applied or {}).get("deferred") and self._is_record_of(day, current.chapter_id)):
+            if waits or ((self.applied or {}).get("deferred") and self._is_record_of(t.day, run.chapter.id)):
                 return  # a change "from the next chapter": the template is chosen, but its chapters have not come on
             if self._away_look() is not None:
                 via, why, rule_id = "away", "", None
             else:
-                d = self._decide(day, s, plan, details=False)
+                d = self._decide(t.day, t.s, plan, details=False)
                 via = {"default": "default", "rule": "rule", "custom": "chosen"}.get(d["kind"])
                 if via is None:
                     return  # the day's own chapters, or nothing runs: no template to record
                 why = d["reason"] if via == "rule" else ""
                 rule_id = d.get("rule_id")
-            seen = self.template_runs.get(tmpl.id)
-            if not (seen and seen[0]["date"] == day.isoformat() and seen[0]["via"] == via):
-                self._add_run(tmpl.id, TemplateRun(date=day.isoformat(), at=now.isoformat(), via=via, why=why, rule_id=rule_id))
+            seen, iso = self.template_runs.get(tmpl.id), t.day.isoformat()
+            if not (seen and seen[0]["date"] == iso and seen[0]["via"] == via):
+                self._add_run(tmpl.id, TemplateRun(date=iso, at=t.now.isoformat(), via=via, why=why, rule_id=rule_id))
             self._runs_failed = None
         except Exception as exc:  # noqa: BLE001 — the record must never stop the lights
             if str(exc) != self._runs_failed:
@@ -1038,31 +1028,29 @@ class Engine:
             return "fading"
         return "hold" if self.hold.active else "lit"
 
-    def _journal_detect(
-        self, day: date, tmpl: Template | None, current: ResolvedChapter | None, src_day: date, auto_active: bool, auto_reason: str
-    ) -> None:
+    def _journal_detect(self, t: Today, run: Running | None, tmpl: Template | None, auto_active: bool, auto_reason: str) -> None:
         """Record chapter, template and auto changes against what the journal last saw. The marks are stored,
         so a restart compares with what was seen before it, and a chapter that started while Cadence was stopped
         is recorded then. Only a journal that has never taken note (a new one, or the first run of this version)
         records nothing the first time. A new day's own template is not a change, nor is Away swapping templates.
         The new day is told from `marks["day"]`, not from the roll: an event recorded between midnight and the
         day's first tick has already rolled the journal."""
-        m = self.journal.marks
-        self.journal.roll(day.isoformat())
-        new_day = m.get("day") != day.isoformat()
+        m, today = self.journal.marks, t.day.isoformat()
+        self.journal.roll(today)
+        new_day = m.get("day") != today
         # The running chapter as a heading shows it: a swap to a copy with the same ids, or a rename, is a change.
-        chapter = [src_day.isoformat(), current.chapter_id, current.name, current.color] if current else None
+        row = run.row if run is not None else None
+        chapter = [run.day.isoformat(), row.chapter_id, row.name, row.color] if run is not None else None
         template = tmpl.id if tmpl else None
         away = self.away is not None
         if m.get("day"):
-            if current and not _same_chapter(m.get("chapter"), chapter):
-                by = self._started_by.get(current.chapter_id)
-                self._event("chapter", id=current.chapter_id, name=current.name, color=current.color, by=by)
+            if row is not None and not _same_chapter(m.get("chapter"), chapter):
+                self._event("chapter", id=row.chapter_id, name=row.name, color=row.color, by=self._started_by.get(row.chapter_id))
             if tmpl and template != m.get("template") and not (away or m.get("away") or new_day):
                 self._event("template", name=tmpl.name)
             if "auto" in m and auto_active != m["auto"]:
                 self._event("auto", on=auto_active, why=auto_reason)
-        m.update(day=day.isoformat(), chapter=chapter, template=template, auto=auto_active, away=away)
+        m.update(day=today, chapter=chapter, template=template, auto=auto_active, away=away)
 
     # ------------------------------------------------------------------ config access
     def settings(self) -> Settings:
@@ -4956,13 +4944,13 @@ class Engine:
                 swap = self._rules_change(tmpl, "now")
         try:
             if self._journal_live:
-                self._journal_detect(day, tmpl, current, src_day, auto_active, auto_reason)
+                self._journal_detect(t, run, tmpl, auto_active, auto_reason)
         except Exception as exc:  # noqa: BLE001 — the journal is a record; it must never stop the lights
             self._journal_broke(exc)
         finally:
             self._started_by = {}
         # The swap as away left it: a change "from the next chapter" has its template chosen, not yet running.
-        self._note_run(day, tmpl, current, carried, auto_active, now, s, plan, waits=bool(swap and swap.get("when") == "next_chapter"))
+        self._note_run(t, run, tmpl, plan, auto_active, waits=bool(swap and swap.get("when") == "next_chapter"))
         pickup: str | None = None
         started = self.presence is None  # run only when occupied starts on this tick, if it runs
         if pcfg and auto_active:
@@ -5325,7 +5313,17 @@ class Engine:
         self._mark_failed_music(day, chapters)
 
         self.last_status = self._build_status(
-            now, s, day, tmpl, current, chapter_obj, variant, nxt, chapters, motion, motion_entity, t.asleep, occupied, auto_active, auto_reason
+            t,
+            run,
+            variant,
+            tmpl=tmpl,
+            chapters=chapters,
+            nxt=nxt,
+            motion=motion,
+            motion_entity=motion_entity,
+            occupied=occupied,
+            auto_active=auto_active,
+            auto_reason=auto_reason,
         )
         if beneath is not None:
             self._beneath_status(beneath)
@@ -7508,8 +7506,22 @@ class Engine:
         self.wake()
 
     def _build_status(
-        self, now, s, day, tmpl, current, chapter_obj, variant, nxt, chapters, motion, motion_entity, asleep, occupied, auto_active, auto_reason
+        self,
+        t: Today,
+        run: Running | None,
+        variant: Variant | None,
+        *,
+        tmpl: Template | None,
+        chapters: list[ResolvedChapter],
+        nxt: ResolvedChapter | None,
+        motion: bool | None,
+        motion_entity: str | None,
+        occupied: bool,
+        auto_active: bool,
+        auto_reason: str,
     ) -> EngineStatus:
+        day, s = t.day, t.s
+        current = run.row if run is not None else None
         scenes = self.scenes()
         chosen = [scenes[sid] for sid in (variant.scene_ids if variant else []) if sid in scenes]
         decision = self._decide(day, s, self.plan(day))
@@ -7533,7 +7545,7 @@ class Engine:
         return EngineStatus(
             ha_connected=self.ha.connected.is_set(),
             dry_run=self.is_dry_run(),
-            now=now.isoformat(),
+            now=t.now.isoformat(),
             timezone=str(self.tz),
             auto_active=auto_active,
             auto_reason=auto_reason,
@@ -7587,7 +7599,7 @@ class Engine:
                     else None
                 ),
             },
-            asleep=asleep,
+            asleep=t.asleep,
             occupied=occupied,
             hold=self.hold,
             sun={
