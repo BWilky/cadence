@@ -172,8 +172,8 @@ async def _whole_day(tmp_path, name: str, *, late: bool) -> list[dict]:
 async def test_with_no_ends_the_ends_step_is_never_entered_and_nothing_ended_is_saved(tmp_path, monkeypatch):
     """What this proves: for a template whose chapters have no ends, the gate in front of the tick's ends step stays
     closed all day (the step is never entered), forcing the gate shut changes nothing the day sends, says, records or
-    saves, and no `ended` is ever saved. It does not compare with 0.22.0: `tests/test_as_before.py` does, against a day
-    recorded from it."""
+    saves, and no `ended` is ever saved. It does not compare with an earlier release: `tests/test_as_before.py` does, against
+    days recorded on 0.30.0, which ran them as 0.22.0 did."""
     entered = []
     step = Engine._chapter_ends
 

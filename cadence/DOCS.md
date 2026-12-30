@@ -1722,19 +1722,36 @@ inside as they were.
 Pressing it asks until when:
 
 - **Until I switch it back on.** It stays off over midnights, restarts and updates, until somebody does.
-- **For the rest of today.** It comes back by itself the next morning.
+- **For the rest of today.** It comes back by itself, as a rule the next morning (see below).
 
 While it is off the switch's place says what that means, "Cadence is off until 06:46. Nothing changes by itself
 until then.", with **Switch on** under it, and the chip beside the title says "Off until 06:46".
 
-**When "the rest of today" is over.** At the first change before noon that has a set time: a chapter that starts
-at a clock time or by the sun, or the set end of a chapter that ran through the night. Pressed at 22:00, or at
-10:00 in the morning, that is tomorrow's. Pressed at 00:30, it is that same morning's. A start or an end that
-waits for a sensor does not count, and neither does anything from noon on: outside, where the day's first
-chapter starts at dusk, it is over when the night's chapter ends at sunrise. When nothing before noon has a set
-time, it is over at midnight. On a template with a chapter at 00:00, as the starter's, it is over at midnight
-too, because that chapter is the first of the new day: put a night look beneath the day instead (**Default
-beneath every day**) when you want "the rest of today" to last until morning.
+**When "the rest of today" is over.** At the next morning's first change that has a set time. Such a change is:
+
+- the start of a chapter, before noon, at a clock time or by the sun (at its sun time, also where it may start
+  sooner by light); or
+- the set end, after midnight and before noon, of a chapter that ran on from the evening. One at 01:00 counts too.
+
+Which morning is the next one goes by whether today's has begun. It has once a chapter of today's has started
+after 00:00, whether by the clock, by light or by a sensor: the next morning is then tomorrow's. Before that it is
+today's, as long as a set change is still to come this morning.
+
+| The day's chapters start at | Pressed at | Off until |
+|---|---|---|
+| 06:46, 07:30 and 11:45 | 22:00 | 06:46 tomorrow |
+| the same | 07:00 | 06:46 tomorrow, not 07:30 |
+| the same | 00:30 | 06:46, that same morning |
+| 11:00 and later | 10:00 | 11:00, that same day |
+| dusk, and the night's last chapter ends at sunrise | 10:00 | sunrise tomorrow |
+
+What does not count: a start or an end that waits for a sensor; the start of a chapter marked **After midnight**,
+which belongs to the night (its set end does count); and anything from noon on. When no set change is to come on
+either morning, it is over at midnight. On a template with a chapter at 00:00, as the starter's, it is over at
+midnight too, because that chapter is the first of the new day (pressed after midnight, it lasts until the next set
+change that morning): put a night look beneath the day instead (**Default beneath every day**) when you want "the rest
+of today" to last until morning. The page always shows the time you got, "off until 11:00", though not which day that
+is.
 
 **What happens while it is off:**
 
@@ -1742,6 +1759,13 @@ beneath every day**) when you want "the rest of today" to last until morning.
   start after a delay.
 - Nothing is sent by itself: no chapter, no change of look, nothing for somebody who walks in. A change by hand
   begins no hold and is not put back.
+- **Lights that are on stay on, all night too.** Nothing fades out when the building empties, so whoever wants a dark
+  building switches the lights off as well.
+- **Lights that are off stay off.** Pressed in the morning on a storyline whose lights come on at dusk, "for the rest
+  of today" leaves them off that evening and that night.
+- Music that a chapter would have started meanwhile is not started later, unless that chapter is still the one running
+  when Cadence is on again. So a morning that is switched on late can stay silent until the chapter with the music is
+  pressed on the Now page.
 - The day goes on. Chapters start and end on the Now page and in Activity, and a template picked for today is
   saved.
 - What you press yourself still goes out: **Re-apply current chapter**, a chapter or a look on the Now page,
@@ -1749,9 +1773,15 @@ beneath every day**) when you want "the rest of today" to last until morning.
 
 **On again.** Switched on by hand, the look that is right at that moment comes up at once. When another chapter
 has started meanwhile, its music starts too; otherwise the music is left as it is. (Not under a manual hold that
-is still in force, nor in an empty building on a day that *runs only when occupied*.) When it comes back by
-itself in the morning, that morning's chapter comes on over its own fade, as every day (on a day that *runs only
-when occupied* see also there).
+is still in force, nor in an empty building on a day that *runs only when occupied*.)
+
+When it comes back by itself, the chapter that starts then comes on over its own fade, as every morning. When
+the chapter that was on as Cadence was switched off is still the one running, its look comes up at once.
+
+**After a night switched off with the lights left on,** a morning that *runs only when occupied* begins with those
+lights. With nobody on the sensors as Cadence comes back, they stay for the usual quiet time, and also for somebody who
+walks in meanwhile, until the next chapter. **Re-apply current chapter** on the Now page brings the chapter's light at
+once.
 
 Activity says "Cadence switched off", "Cadence switched off until 06:46", "Cadence switched on" and, by itself,
 "Cadence is back on".
@@ -1762,7 +1792,8 @@ always; a day or a rule could choose otherwise, and Now had **Force on today** a
 takes all of that out and says in Activity what it removed. A building that had hours is now driven at night as
 well: see that nothing in the small hours is unwanted, and let the evening end by itself (*Ending when the
 building is quiet*, over a **Default beneath every day**). A helper made only for it, such as "Cadence Auto",
-can be deleted; use it in a rule or a named condition if it should still choose the day.
+can be deleted; use it in a rule or a named condition if it should still choose the day. Update the dashboard cards
+in the same sitting (see *Dashboard card*).
 
 ### Send the look again after an outage
 

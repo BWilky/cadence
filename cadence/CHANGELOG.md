@@ -9,13 +9,16 @@
   the storyline's name, and switching one off leaves the others as they are.
 - **Switching off asks until when.** **Until I switch it back on** lasts over midnights and restarts, until somebody
   does. **For the rest of today** comes back by itself at the first set change of the next morning: the start of a
-  chapter by the clock or the sun, or the set end of the night's chapter, before noon. Pressed at 22:00 or at 10:00 that
-  is tomorrow morning's; pressed at 00:30 it is that same morning's. While it is off the page says so: "Cadence is off
-  until 06:46. Nothing changes by itself until then." On a template with a chapter at 00:00 it is over at midnight, when
-  that chapter starts, as "Off today" was. With no set change before noon it is over at midnight too.
+  chapter by the clock or the sun, or the set end of the night's chapter, before noon. Pressed at 22:00, or in the morning
+  once the day's first chapter has started, that is tomorrow's. Pressed at 00:30, or any time before the day's first
+  chapter, it is that same morning's, when it has one still to come. The start of a chapter marked after midnight does not
+  count, nor one that waits for a sensor. While it is off the page says so, always with the time: "Cadence is off until
+  06:46. Nothing changes by itself until then." On a template with a chapter at 00:00 it is over at midnight, when that
+  chapter starts, as "Off today" was. With no set change before noon it is over at midnight too. (*Switching Cadence off*
+  in the manual has the whole rule, with examples.)
 - **Off stops what is under way.** A slow fade, of the lights, the lamps or the music, stops where it is; "Off today" let
   it run on. While Cadence is off nothing is sent by itself, and a change by hand begins no hold and is not put back. Lights
-  that are on stay on, all night too. The day goes on in Activity, and what you press yourself still goes out.
+  that are on stay on, all night too, in an empty building as well: whoever wants it dark switches them off. The day goes on in Activity, and what you press yourself still goes out.
 - **Switching on gives the look back at once,** the one that is right at that moment, also when another chapter has
   started meanwhile. Before, nothing came until the next change. When Cadence comes back by itself in the morning, that
   morning's chapter comes on over its own fade. (On a day that runs only when occupied, lights that are still on with nobody
@@ -43,8 +46,8 @@ what was there. A storyline that was set to *always* and had nothing else is tol
 - `These days lose their own auto mode choice and will run: 2026-12-31, 2027-01-01`
 - `These rules no longer switch auto mode: Closed on Mondays`
 - `Auto mode had nothing to go by here, so by itself it never switched this storyline on. Cadence now drives its lights all
-  day.` This is for a storyline that was never given hours, a switch or *always*. If its lights should stay as they are,
-  switch it off.
+  day.` This is for a storyline whose setting had nothing to go by: set to its hours with none entered, to its switch with
+  none chosen, or to either with neither. If its lights should stay as they are, switch it off.
 
 "Off today" in force at the update becomes "for the rest of today", from the moment of the update.
 
