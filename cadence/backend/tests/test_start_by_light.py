@@ -1649,15 +1649,17 @@ async def test_asking_whether_an_end_would_come_records_nothing(engine, fake_ha)
 # ----------------------------------------------------------------------------------------------- an ask writes nothing
 
 
-def _plain(value, seen: set[int] | None = None, depth: int = 0):
+def _plain(value, seen: dict[int, object] | None = None, depth: int = 0):
     """A value as plain data, for comparing an engine's state before and after: containers and models by their contents,
-    any other object by its attributes (each object once; what holds no data of its own, a lock or a task, by its type)."""
-    seen = set() if seen is None else seen
+    any other object by its attributes (each object once; what holds no data of its own, a lock or a task, by its type).
+
+    `seen` keeps each object it has met, by its id: one made on the way (a `model_dump`) and let go gives its id to the next."""
+    seen = {} if seen is None else seen
     if value is None or isinstance(value, (bool, int, float, str, bytes, date, datetime, timedelta)):
         return value
     if id(value) in seen or depth > 12:
         return ("seen", type(value).__name__)
-    seen.add(id(value))
+    seen[id(value)] = value
     if isinstance(value, dict):
         return {repr(k): _plain(v, seen, depth + 1) for k, v in value.items()}
     if isinstance(value, (list, tuple)):
