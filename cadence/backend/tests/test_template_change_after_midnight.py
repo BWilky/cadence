@@ -14,7 +14,7 @@ from datetime import date
 import pytest
 
 from cadence.engine.engine import Engine
-from cadence.engine.publish import STATUS_ENTITY
+from cadence.engine.reporting.publish import STATUS_ENTITY
 from cadence.models import AwayConfig, ChapterMusic, MusicAction, RuleCondition, TemplateRule, Variant, VariantCondition
 from cadence.seed import load_seed
 from cadence.services import away_periods

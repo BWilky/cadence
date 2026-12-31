@@ -33,7 +33,7 @@ from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from .chapters import KIND_CHAPTER, promote
-from .engine.pause import Paused
+from .engine.overlays.pause import Paused
 from .models import ChapterMusic, HAAction, RuleCondition, Settings, TemplateRule
 from .store import Store
 from .storylines import StorylineStore, scoped, storyline_ids

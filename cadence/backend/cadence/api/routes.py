@@ -16,9 +16,9 @@ from pydantic import BaseModel, ValidationError
 from ..chapters import KIND_CHAPTER, SHARED_FIELDS, default_users, promote, users
 from ..engine.day.plan_edits import without_line
 from ..engine.engine import Engine
-from ..engine.quiet import MAX_QUIET_MINUTES, quiet_for
 from ..engine.schedule import rises
 from ..engine.site import Site, UnknownStoryline
+from ..engine.timetable.quiet import MAX_QUIET_MINUTES, quiet_for
 from ..migrate import SHARE_DAYS_BACK, migrate_chapters
 from ..models import (
     HHMM,

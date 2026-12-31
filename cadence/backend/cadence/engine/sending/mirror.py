@@ -7,9 +7,9 @@ import logging
 from collections.abc import Callable
 from typing import Any
 
-from ..models import LampGroup, LampScene
-from ..store import KIND_LAMP_GROUP, KIND_LAMP_SCENE
-from ..storylines import StorylineStore, scoped, storyline_ids
+from ...models import LampGroup, LampScene
+from ...store import KIND_LAMP_GROUP, KIND_LAMP_SCENE
+from ...storylines import StorylineStore, scoped, storyline_ids
 from .ha_scenes import HASceneSync
 
 log = logging.getLogger(__name__)

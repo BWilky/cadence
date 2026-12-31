@@ -10,10 +10,10 @@ from typing import TYPE_CHECKING, Any
 from ...models import AwayRuntime, PresenceRuntime, ResolvedChapter, Template
 from ...store import KIND_RUNTIME
 from ...storylines import StorylineStore
-from ..journal import REPEAT_SECONDS, Journal
 from ..sky import SkyReading
 from ..ties import Asks, Tells
 from ..today import Today
+from .journal import REPEAT_SECONDS, Journal
 
 if TYPE_CHECKING:
     from ..timetable.found import Running

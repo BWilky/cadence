@@ -20,7 +20,7 @@ from datetime import timedelta
 
 import pytest
 
-from cadence.engine.publish import SKY_ENTITY
+from cadence.engine.reporting.publish import SKY_ENTITY
 from cadence.models import TemplateRule
 from cadence.seed import load_seed
 

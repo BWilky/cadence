@@ -6,8 +6,8 @@ import math
 from datetime import datetime, timedelta
 from typing import Literal
 
-from ..models import ChapterStart
-from .actions import MIN_LUTRON_FADE_S
+from ...models import ChapterStart
+from ..sending.actions import MIN_LUTRON_FADE_S
 
 MAX_QUIET_MINUTES = 1440  # a day
 

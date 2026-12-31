@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import date
 from typing import TYPE_CHECKING
 
-from ..engine.rules import named_conditions
+from ..engine.day.rules import named_conditions
 from ..engine.schedule import add_days, day_label
 from ..storylines import BY_HAND_KEPT_DAYS
 

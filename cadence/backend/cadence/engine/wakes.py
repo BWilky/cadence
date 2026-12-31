@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import logging
 
+from .by_hand.hands import HandWatch
 from .by_hand.keypad_changes import KeypadChanges
 from .by_hand.lamp_changes import LampChanges
 from .by_hand.look_watch import LookWatch
 from .day.rows import DayRows
-from .hands import HandWatch
 from .overlays.away import AwayMode
 from .overlays.only_occupied import OnlyOccupied
 from .schedule import add_days

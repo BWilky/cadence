@@ -15,7 +15,7 @@ from pydantic import ValidationError
 
 from cadence.api.routes import build_router
 from cadence.engine.engine import KIND_PLAN, KIND_SCENE, KIND_TEMPLATE
-from cadence.engine.publish import STATUS_ENTITY
+from cadence.engine.reporting.publish import STATUS_ENTITY
 from cadence.migrate import migrate_music
 from cadence.models import ChapterMusic, MusicChoice, Template
 from cadence.seed import load_seed

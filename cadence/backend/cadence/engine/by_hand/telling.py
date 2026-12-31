@@ -5,9 +5,9 @@ from __future__ import annotations
 import logging
 
 from ...ha.client import HAClient
-from ..hands import HandChange, look_changed
-from ..lamp_runner import LampRunner
+from ..sending.lamp_runner import LampRunner
 from ..ties import Asks, Tells
+from .hands import HandChange, look_changed
 
 log = logging.getLogger(__name__)
 

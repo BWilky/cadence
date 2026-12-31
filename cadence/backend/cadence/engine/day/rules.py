@@ -12,7 +12,7 @@ from dataclasses import dataclass, field, replace
 from datetime import date, datetime, time, timedelta, tzinfo
 from typing import NamedTuple
 
-from ..models import NamedCondition, RuleCondition, Settings, TemplateRule
+from ...models import NamedCondition, RuleCondition, Settings, TemplateRule
 
 SensorState = Callable[[str], str | None]  # entity or group:<id> -> "on" / "off" / None
 Numeric = Callable[[str], float | None]

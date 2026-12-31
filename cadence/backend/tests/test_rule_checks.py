@@ -15,7 +15,7 @@ import pytest
 
 from cadence.engine.day.calendars import DAYS_AHEAD
 from cadence.engine.day.conditions import ON_THE_DAY
-from cadence.engine.rules import _calendar, matching_events, rule_events
+from cadence.engine.day.rules import _calendar, matching_events, rule_events
 from cadence.models import NamedCondition, RuleCondition, TemplateRule
 from cadence.seed import load_seed
 from cadence.services import conditions

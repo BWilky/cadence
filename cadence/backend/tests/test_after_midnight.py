@@ -12,7 +12,7 @@ import pytest
 
 from cadence.chapters import KIND_CHAPTER
 from cadence.engine.engine import KIND_SCENE, KIND_TEMPLATE
-from cadence.engine.publish import CHAPTER_ENTITY, STATUS_ENTITY
+from cadence.engine.reporting.publish import CHAPTER_ENTITY, STATUS_ENTITY
 from cadence.engine.timetable.timetable import Timetable
 from cadence.models import CadenceScene, ChapterDef, ChapterHold, ChapterStart, SceneLink
 from cadence.services import day_views

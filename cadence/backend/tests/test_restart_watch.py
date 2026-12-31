@@ -9,8 +9,7 @@ from datetime import datetime, timedelta
 
 import pytest
 
-from cadence.engine import hands
-from cadence.engine.by_hand import put_back
+from cadence.engine.by_hand import hands, put_back
 from cadence.engine.engine import KIND_SCENE
 from cadence.models import CadenceScene, SceneLink
 from cadence.store import KIND_RUNTIME

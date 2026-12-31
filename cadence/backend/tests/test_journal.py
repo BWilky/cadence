@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from cadence.engine.journal import MAX_EVENTS, Journal
+from cadence.engine.reporting.journal import MAX_EVENTS, Journal
 
 T = datetime(2026, 9, 22, 9, 0, 5, 123456, tzinfo=ZoneInfo("America/Vancouver"))
 

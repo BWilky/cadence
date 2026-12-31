@@ -12,7 +12,7 @@ import pytest
 
 from cadence.config import Options
 from cadence.engine.engine import KIND_PLAN, KIND_TEMPLATE, Engine
-from cadence.engine.publish import STATUS_ENTITY
+from cadence.engine.reporting.publish import STATUS_ENTITY
 from cadence.models import Chapter, ChapterStart, DayPlan, Template, Variant, VariantCondition
 from cadence.seed import load_seed
 from cadence.services import commands

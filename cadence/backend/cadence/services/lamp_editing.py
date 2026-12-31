@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 
 from pydantic import ValidationError
 
-from ..engine.lamps import LampCaps, LampTarget, caps_for, diff, grab, read_level, resolve
+from ..engine.sending.lamps import LampCaps, LampTarget, caps_for, diff, grab, read_level, resolve
 from ..models import LampGroup, LampLevel, LampScene, SceneLink
 from ..store import KIND_LAMP_GROUP, KIND_LAMP_SCENE, KIND_SCENE
 from ..storylines import _owner, scoped, storyline_ids, storyline_title

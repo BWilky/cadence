@@ -7,9 +7,9 @@ from datetime import datetime
 from itertools import count
 from zoneinfo import ZoneInfo
 
-from cadence.engine import hands
+from cadence.engine.by_hand import hands
+from cadence.engine.by_hand.hands import AROUND_S, BEFORE_S, BLIND_S, FADE_AFTER_S, KEEP_S, HandChange, HandWatch
 from cadence.engine.engine import KIND_SCENE
-from cadence.engine.hands import AROUND_S, BEFORE_S, BLIND_S, FADE_AFTER_S, KEEP_S, HandChange, HandWatch
 from cadence.models import CadenceScene, SceneLink
 
 TZ = ZoneInfo("America/Vancouver")

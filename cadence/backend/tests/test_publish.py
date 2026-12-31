@@ -7,7 +7,7 @@ import json
 import logging
 from datetime import datetime
 
-from cadence.engine.publish import CHAPTER_ENTITY, STATUS_ENTITY, build_entities
+from cadence.engine.reporting.publish import CHAPTER_ENTITY, STATUS_ENTITY, build_entities
 from cadence.services import commands, planner
 
 from .test_engine import TZ, _configure, _freeze
@@ -263,7 +263,7 @@ async def test_running_row_while_a_template_change_waits_for_the_next_chapter(en
 
 
 def test_music_summary_follows_what_each_kind_does():
-    from cadence.engine.publish import music_summary
+    from cadence.engine.reporting.publish import music_summary
     from cadence.models import MusicAction
 
     def one(**m):
@@ -354,7 +354,7 @@ def _heavy_tomorrow_status(events: int):
 
 
 def test_trimming_order():
-    from cadence.engine.publish import MAX_ATTR_BYTES, build_entities
+    from cadence.engine.reporting.publish import MAX_ATTR_BYTES, build_entities
 
     def attrs_of(st):
         return build_entities(st, version="0")[STATUS_ENTITY][1]
@@ -379,7 +379,7 @@ def test_trimming_order():
 def test_the_rows_ends_and_the_default_go_last():
     """They belong with today's chapters: kept while anything else can go, and dropped only after the last of the events,
     leaving the rows as cards before ends knew them, and the status under the limit."""
-    from cadence.engine.publish import MAX_ATTR_BYTES
+    from cadence.engine.reporting.publish import MAX_ATTR_BYTES
     from cadence.models import ResolvedChapter
 
     def attrs_of(st):
@@ -424,7 +424,7 @@ def test_the_status_entity_names_a_fade_out_only_while_there_is_one():
 
 
 def test_small_status_publishes_everything():
-    from cadence.engine.publish import build_entities
+    from cadence.engine.reporting.publish import build_entities
 
     st = _heavy_tomorrow_status(events=30)
     st.tomorrow["chapters"] = st.tomorrow["chapters"][:3]
@@ -435,7 +435,7 @@ def test_small_status_publishes_everything():
 
 
 def test_a_status_still_over_the_limit_after_every_trim_is_logged_once_per_run(caplog, monkeypatch):
-    from cadence.engine import publish
+    from cadence.engine.reporting import publish
     from cadence.models import ResolvedChapter
 
     monkeypatch.setattr(publish, "_over_limit", set())
@@ -455,7 +455,7 @@ def test_a_status_still_over_the_limit_after_every_trim_is_logged_once_per_run(c
             ]
         }
     )
-    with caplog.at_level(logging.WARNING, logger="cadence.engine.publish"):
+    with caplog.at_level(logging.WARNING, logger="cadence.engine.reporting.publish"):
         attrs = attrs_of(huge)
         assert len(json.dumps(attrs)) > publish.MAX_ATTR_BYTES and len(attrs["timeline"]) == 200  # today's chapters stay
         attrs_of(huge)
@@ -509,11 +509,11 @@ def test_light_sensor_dropouts_stay_out_of_the_published_events():
 
 
 def test_the_size_warning_names_its_own_entity(caplog, monkeypatch):
-    from cadence.engine import publish
+    from cadence.engine.reporting import publish
 
     monkeypatch.setattr(publish, "_over_limit", set())
     over = publish.MAX_ATTR_BYTES + 1
-    with caplog.at_level(logging.WARNING, logger="cadence.engine.publish"):
+    with caplog.at_level(logging.WARNING, logger="cadence.engine.reporting.publish"):
         publish._warn_if_over("sensor.cadence_exterior_status", over)
         publish._warn_if_over("sensor.cadence_exterior_status", over)  # a second call says nothing
         said = [r for r in caplog.records if r.levelno == logging.WARNING]
@@ -662,7 +662,7 @@ def test_the_tails_go_last_in_the_trim():
     """Everything else goes first, the rows' ends and the default beneath included; only then are the rows that start after
     midnight dropped. At the limit: one row fewer and they stay (with no ends, no default and no events, under the limit);
     one more and they go, leaving today's rows whole. The status is left alone."""
-    from cadence.engine.publish import _TRIMS, MAX_ATTR_BYTES, _drop_after_midnight, _drop_ends
+    from cadence.engine.reporting.publish import _TRIMS, MAX_ATTR_BYTES, _drop_after_midnight, _drop_ends
 
     def attrs_of(st):
         return build_entities(st, version="0")[STATUS_ENTITY][1]
@@ -690,7 +690,7 @@ def test_light_from_goes_with_the_other_optional_keys_in_the_trim():
     first thing the trim takes: no card in a building reads it. A status that is over the limit only because of it loses it and
     nothing else (tomorrow, the music's cover art, the events, the ends all stay); one that is over by more loses it too, and the rest
     in the usual order; one under the limit keeps it."""
-    from cadence.engine.publish import MAX_ATTR_BYTES, build_entities
+    from cadence.engine.reporting.publish import MAX_ATTR_BYTES, build_entities
     from cadence.models import ResolvedChapter
 
     def attrs_of(st):
@@ -741,7 +741,7 @@ def test_light_from_goes_with_the_other_optional_keys_in_the_trim():
 
 def _untrimmed(st) -> dict:
     """The attributes `build_entities` would post if no trim ran."""
-    from cadence.engine import publish
+    from cadence.engine.reporting import publish
 
     saved = publish._TRIMS
     publish._TRIMS = ()
@@ -766,7 +766,7 @@ def _coming(n: int = 28, holds: list[str] | None = None) -> list[dict]:
 
 
 def test_the_days_entity_posts_holds_as_given_when_it_fits():
-    from cadence.engine.publish import DAYS_ENTITY, build_days
+    from cadence.engine.reporting.publish import DAYS_ENTITY, build_days
 
     days = _coming(3)
     days[1]["holds"] = ["Group in", "Wedding"]
@@ -778,7 +778,7 @@ def test_the_days_entity_posts_holds_as_given_when_it_fits():
 def test_a_long_list_of_names_goes_before_any_day_and_keeps_the_days_entity_under_the_limit():
     """Twenty-eight days, each naming many long conditions: the names go first, from the far end, until the entity is
     under the limit; every day stays, with every key it had before 0.26.0. The days given are not changed."""
-    from cadence.engine.publish import DAYS_ENTITY, MAX_ATTR_BYTES, _size, build_days
+    from cadence.engine.reporting.publish import DAYS_ENTITY, MAX_ATTR_BYTES, _size, build_days
 
     names = [f"A condition with a rather long name, number {i}" for i in range(12)]
     days = _coming(28, names)
@@ -794,7 +794,7 @@ def test_a_long_list_of_names_goes_before_any_day_and_keeps_the_days_entity_unde
 
 def test_once_the_names_are_gone_the_days_are_cut_as_before():
     """Days too big even without the names: the names go, then days from the far end, exactly as without them."""
-    from cadence.engine.publish import DAYS_ENTITY, build_days
+    from cadence.engine.reporting.publish import DAYS_ENTITY, build_days
 
     def heavy(holds):
         days = _coming(28, holds)

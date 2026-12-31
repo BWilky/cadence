@@ -12,7 +12,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from cadence.api.lamps import build_lamp_router
-from cadence.engine.lamps import LampCaps, LampTarget, diff, grab
+from cadence.engine.sending.lamps import LampCaps, LampTarget, diff, grab
 from cadence.models import LampColour, LampGroup, LampLevel, LampScene
 from cadence.services import lamp_editing
 

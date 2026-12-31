@@ -18,8 +18,8 @@ from dataclasses import dataclass, field
 from datetime import date
 from typing import Any
 
-from ..ha.client import context_id
-from ..models import LampColour, LampGroup, LampLevel
+from ...ha.client import context_id
+from ...models import LampColour, LampGroup, LampLevel
 from .actions import MIN_LUTRON_FADE_S, deliberate_now
 from .lamps import (
     BRIGHTNESS_TOLERANCE,

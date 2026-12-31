@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 from ..engine.day.calendars import DAYS_AHEAD, DayRead
 from ..engine.day.conditions import ON_THE_DAY
 from ..engine.day.decision import by_the_rules
-from ..engine.rules import match_rule, named_conditions, pick_word, picked, reads_sensor, rule_events, spelt
+from ..engine.day.rules import match_rule, named_conditions, pick_word, picked, reads_sensor, rule_events, spelt
 from ..engine.schedule import add_days
 from ..models import Settings, TemplateRule
 

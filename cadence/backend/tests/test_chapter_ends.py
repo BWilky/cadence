@@ -9,7 +9,7 @@ import copy
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from cadence.engine import hands
+from cadence.engine.by_hand import hands
 from cadence.engine.engine import KIND_PLAN, KIND_TEMPLATE, Engine
 from cadence.engine.timetable import timetable as timetable_module
 from cadence.engine.timetable.ends import Ends

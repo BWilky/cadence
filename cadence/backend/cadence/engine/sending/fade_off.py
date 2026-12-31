@@ -7,11 +7,11 @@ from collections.abc import Iterable
 
 from ...ha.client import HAClient
 from ...models import CadenceScene, LampLevel, PresenceConfig, Settings
-from ..actions import LUTRON_FADE, MIN_LUTRON_FADE_S, Executor
 from ..by_hand.look_watch import LookWatch
-from ..lamp_runner import LampRunner
-from ..lamps import read_level
 from ..ties import Asks, Tells
+from .actions import LUTRON_FADE, MIN_LUTRON_FADE_S, Executor
+from .lamp_runner import LampRunner
+from .lamps import read_level
 from .look_lamps import LookLamps
 from .look_on import LookOn
 

@@ -6,8 +6,8 @@ from dataclasses import asdict
 import pytest
 
 from cadence.engine.engine import KIND_TEMPLATE
-from cadence.engine.lamp_runner import LampRunner
-from cadence.engine.lamps import SWITCH_CAPS, LampTarget, caps_for, command
+from cadence.engine.sending.lamp_runner import LampRunner
+from cadence.engine.sending.lamps import SWITCH_CAPS, LampTarget, caps_for, command
 from cadence.models import LampColour, LampGroup, LampLevel, LampScene
 from cadence.services import lamp_editing
 

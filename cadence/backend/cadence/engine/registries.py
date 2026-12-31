@@ -8,7 +8,7 @@ from collections.abc import Callable
 from typing import Any
 
 from ..ha.client import HAClient
-from .hands import TARGET_KEYS
+from .by_hand.hands import TARGET_KEYS
 
 log = logging.getLogger(__name__)
 

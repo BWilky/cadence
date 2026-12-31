@@ -11,11 +11,11 @@ from ...models import Variant
 from ..applied import is_record_of
 from ..by_hand.hold import Hold
 from ..day.settled import Settled
-from ..lamp_runner import LampRunner
 from ..place import Place
 from ..timetable.found import Found, Running
 from ..today import Start
 from .after_outage import AfterOutage
+from .lamp_runner import LampRunner
 from .look_on import LookOn
 from .look_wanted import Wanted
 

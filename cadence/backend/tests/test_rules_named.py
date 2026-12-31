@@ -6,7 +6,7 @@ from datetime import date
 
 import pytest
 
-from cadence.engine.rules import (
+from cadence.engine.day.rules import (
     ConditionPick,
     DayFacts,
     Switch,

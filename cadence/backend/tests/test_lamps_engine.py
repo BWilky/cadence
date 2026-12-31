@@ -9,9 +9,9 @@ from datetime import datetime
 import pytest
 
 from cadence.config import Options
-from cadence.engine import lamp_runner
 from cadence.engine.engine import KIND_LAMP_GROUP, KIND_SCENE, KIND_TEMPLATE, Engine
-from cadence.engine.lamps import LampTarget
+from cadence.engine.sending import lamp_runner
+from cadence.engine.sending.lamps import LampTarget
 from cadence.models import CadenceScene, LampColour, LampGroup, LampLevel, LampScene
 from cadence.services import lamp_editing
 from cadence.store import KIND_RUNTIME

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import date
 
-from cadence.engine.rules import DayFacts, describe_condition, in_window, match_rule
+from cadence.engine.day.rules import DayFacts, describe_condition, in_window, match_rule
 from cadence.migrate import migrate_settings
 from cadence.models import RuleCondition, Settings, TemplateRule
 from cadence.store import Store

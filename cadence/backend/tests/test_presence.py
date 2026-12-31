@@ -449,7 +449,7 @@ async def test_status_reports_presence(engine, fake_ha):
 
 
 async def test_status_entity_has_presence(engine, fake_ha):
-    from cadence.engine.publish import STATUS_ENTITY
+    from cadence.engine.reporting.publish import STATUS_ENTITY
 
     _setup(engine, fake_ha)
     await engine.tick()

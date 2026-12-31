@@ -21,7 +21,7 @@ from cadence import migrate as migrate_module
 from cadence.api.routes import build_router
 from cadence.config import Options
 from cadence.engine.engine import KIND_PLAN, KIND_SETTINGS
-from cadence.engine.publish import CHAPTER_ENTITY, STATUS_ENTITY
+from cadence.engine.reporting.publish import CHAPTER_ENTITY, STATUS_ENTITY
 from cadence.engine.site import Site
 from cadence.migrate import CURRENT, migrate_settings
 from cadence.models import DayPlan, Settings, TemplateDecision, TemplateRule

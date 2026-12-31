@@ -5,8 +5,8 @@ import time
 
 import pytest
 
-from cadence.engine.lamp_runner import LampRunner
-from cadence.engine.lamps import LampTarget
+from cadence.engine.sending.lamp_runner import LampRunner
+from cadence.engine.sending.lamps import LampTarget
 from cadence.models import LampColour, LampGroup
 
 from .conftest import quick_lamp_checks

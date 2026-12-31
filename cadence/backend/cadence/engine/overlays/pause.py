@@ -8,8 +8,8 @@ from datetime import date, datetime, time
 from typing import Any, NamedTuple
 from zoneinfo import ZoneInfo
 
-from ..models import ResolvedChapter
-from .schedule import add_days, lets_run, midnight
+from ...models import ResolvedChapter
+from ..schedule import add_days, lets_run, midnight
 
 # What the command `switch` and its route take: how Cadence is then to be. Off lasts until it is switched on, or for the rest of today.
 SWITCH_MODES = ("on", "off", "off_today")

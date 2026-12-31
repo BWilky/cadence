@@ -8,7 +8,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from cadence.engine.engine import KIND_PLAN, KIND_SCENE, KIND_TEMPLATE
-from cadence.engine.publish import CHAPTER_ENTITY, STATUS_ENTITY
+from cadence.engine.reporting.publish import CHAPTER_ENTITY, STATUS_ENTITY
 from cadence.models import CadenceScene, DayPlan, MusicAction, SceneLink
 from cadence.seed import load_seed
 from cadence.services import commands, planner

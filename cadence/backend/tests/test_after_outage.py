@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from cadence.config import Options
-from cadence.engine import hands
+from cadence.engine.by_hand import hands
 from cadence.engine.engine import Engine
 from cadence.engine.site import Site
 from cadence.models import ChapterDef, ChapterMusic, LampColour, LampGroup, LampLevel, LampScene, Variant

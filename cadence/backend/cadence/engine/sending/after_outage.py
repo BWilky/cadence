@@ -10,8 +10,8 @@ from ...ha.client import HAClient
 from ...models import Settings, Variant
 from ...store import KIND_RUNTIME, Store
 from ...storylines import StorylineStore
-from ..lamp_runner import LampRunner
 from ..ties import Asks, Tells
+from .lamp_runner import LampRunner
 from .look_on import LookOn
 
 ALIVE_EVERY = timedelta(minutes=1)  # how often the time Cadence was last there is written, for a storyline that judges outages by it

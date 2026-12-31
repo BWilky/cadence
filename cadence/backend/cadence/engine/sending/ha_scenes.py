@@ -13,8 +13,8 @@ from collections.abc import Callable, Iterable
 from datetime import datetime
 from typing import Any
 
-from ..ha.client import HAError
-from ..models import LampGroup, LampScene
+from ...ha.client import HAError
+from ...models import LampGroup, LampScene
 from .lamps import SWITCH_CAPS, LampCaps, caps_for, command, resolve
 
 CONFIG_PREFIX = "cadence_lamps_"

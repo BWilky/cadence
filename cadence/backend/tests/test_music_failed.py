@@ -7,7 +7,7 @@ from datetime import datetime
 
 from cadence.config import Options
 from cadence.engine.engine import Engine
-from cadence.engine.publish import STATUS_ENTITY, music_summary
+from cadence.engine.reporting.publish import STATUS_ENTITY, music_summary
 from cadence.services import commands
 
 from .test_engine import TZ, _configure, _freeze
@@ -132,7 +132,7 @@ async def test_a_listener_that_breaks_does_not_break_the_music(engine, fake_ha, 
 async def test_errors_are_dropped_before_cover_art_near_the_recorders_limit(engine, fake_ha):
     import json
 
-    from cadence.engine.publish import MAX_ATTR_BYTES
+    from cadence.engine.reporting.publish import MAX_ATTR_BYTES
 
     _configure(engine, fake_ha)
     _freeze(engine, datetime(2026, 9, 22, 9, 0, tzinfo=TZ))

@@ -20,7 +20,7 @@ import pytest
 
 import cadence
 from cadence.engine.engine import KIND_PLAN, Engine
-from cadence.engine.publish import SKY_ENTITY, STATUS_ENTITY
+from cadence.engine.reporting.publish import SKY_ENTITY, STATUS_ENTITY
 from cadence.models import CarryOver, ChapterStart, RuleCondition, TemplateRule, Variant, VariantCondition
 from cadence.seed import load_seed
 from cadence.services import day_views

@@ -10,10 +10,9 @@ from datetime import timedelta
 
 import pytest
 
-from cadence.engine import hands
-from cadence.engine.by_hand import put_back
+from cadence.engine.by_hand import hands, put_back
+from cadence.engine.by_hand.hands import HandChange
 from cadence.engine.engine import KIND_SCENE, KIND_TEMPLATE
-from cadence.engine.hands import HandChange
 from cadence.models import AwayRuntime, CadenceScene, HAAction, PresenceRuntime, SceneLink
 
 from .conftest import make_engine

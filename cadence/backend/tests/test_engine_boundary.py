@@ -13,18 +13,24 @@ from pathlib import Path
 CADENCE = Path(__file__).parents[1] / "cadence"
 ENGINE = CADENCE / "engine" / "engine.py"
 BORROWED = Path(__file__).parent / "data" / "engine_borrowed.json"  # [file, name], each until its own move
+# These never were in `engine.py`: they only stand in the same folders.
+NEVER_THERE = {"hands", "rules", "pause", "quiet", "actions", "lamps", "lamp_runner", "ha_scenes", "journal", "publish"}
 MOVED = [
-    *sorted((CADENCE / "services").glob("*.py")),
-    *sorted((CADENCE / "engine" / "by_hand").glob("*.py")),
-    *sorted((CADENCE / "engine" / "day").glob("*.py")),
-    *sorted((CADENCE / "engine" / "timetable").glob("*.py")),
-    *sorted((CADENCE / "engine" / "reporting").glob("*.py")),
-    *sorted((CADENCE / "engine" / "sending").glob("*.py")),
-    *sorted((CADENCE / "engine" / "overlays").glob("*.py")),
-    *(
-        CADENCE / "engine" / f"{name}.py"
-        for name in ("mirror", "registries", "applied", "ties", "sensors", "place", "daylight", "wakes", "kept", "parts")
-    ),
+    path
+    for path in (
+        *sorted((CADENCE / "services").glob("*.py")),
+        *sorted((CADENCE / "engine" / "by_hand").glob("*.py")),
+        *sorted((CADENCE / "engine" / "day").glob("*.py")),
+        *sorted((CADENCE / "engine" / "timetable").glob("*.py")),
+        *sorted((CADENCE / "engine" / "reporting").glob("*.py")),
+        *sorted((CADENCE / "engine" / "sending").glob("*.py")),
+        *sorted((CADENCE / "engine" / "overlays").glob("*.py")),
+        *(
+            CADENCE / "engine" / f"{name}.py"
+            for name in ("registries", "applied", "ties", "sensors", "place", "daylight", "wakes", "kept", "parts")
+        ),
+    )
+    if path.stem not in NEVER_THERE
 ]
 CLOCKS = {"datetime.now", "datetime.utcnow", "date.today", "time.time", "time.monotonic"}
 # What waits, of all that has moved: what waited as a method of the engine, and nothing else.

@@ -23,8 +23,8 @@ from fastapi.testclient import TestClient
 from cadence.api import routes
 from cadence.config import Options
 from cadence.engine.day import decision
+from cadence.engine.day.rules import named_conditions
 from cadence.engine.engine import KIND_TEMPLATE
-from cadence.engine.rules import named_conditions
 from cadence.engine.site import Site
 from cadence.models import Chapter, ChapterStart, NamedCondition, Template, TemplateRule, Variant
 from cadence.seed import load_seed

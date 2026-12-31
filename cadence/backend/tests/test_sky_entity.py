@@ -8,8 +8,8 @@ from datetime import timedelta
 import pytest
 
 from cadence.engine.engine import Engine
-from cadence.engine.publish import CHAPTER_ENTITY, DAYS_ENTITY, STATUS_ENTITY, build_sky, sky_entity_id
 from cadence.engine.reporting import posting
+from cadence.engine.reporting.publish import CHAPTER_ENTITY, DAYS_ENTITY, STATUS_ENTITY, build_sky, sky_entity_id
 from cadence.seed import load_seed
 
 from .conftest import FakeHA, make_engine

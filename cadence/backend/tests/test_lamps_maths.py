@@ -1,6 +1,6 @@
 """Lamp level maths: capabilities, targets, commands, "is it there" and the fade line."""
 
-from cadence.engine.lamps import (
+from cadence.engine.sending.lamps import (
     SWITCH_CAPS,
     LampCaps,
     LampTarget,

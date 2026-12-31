@@ -22,9 +22,10 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from cadence.config import Options
-from cadence.engine import hands, lamp_runner
+from cadence.engine.by_hand import hands
 from cadence.engine.engine import Engine
-from cadence.engine.ha_scenes import CONFIG_PREFIX
+from cadence.engine.sending import lamp_runner
+from cadence.engine.sending.ha_scenes import CONFIG_PREFIX
 from cadence.engine.site import Site
 from cadence.models import (
     CadenceScene,

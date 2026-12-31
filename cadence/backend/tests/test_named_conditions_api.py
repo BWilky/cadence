@@ -6,7 +6,7 @@ from __future__ import annotations
 import copy
 from datetime import timedelta
 
-from cadence.engine.rules import DayFacts, eval_condition
+from cadence.engine.day.rules import DayFacts, eval_condition
 from cadence.models import RuleCondition
 
 from .test_storylines_api import _site_client

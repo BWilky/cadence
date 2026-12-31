@@ -11,10 +11,9 @@ from datetime import timedelta
 
 import pytest
 
-from cadence.engine import hands
-from cadence.engine.by_hand import put_back
+from cadence.engine.by_hand import hands, put_back
 from cadence.engine.engine import KIND_SCENE, KIND_TEMPLATE
-from cadence.engine.lamps import LampTarget
+from cadence.engine.sending.lamps import LampTarget
 from cadence.models import CadenceScene, LampColour, LampGroup, LampLevel, LampScene
 from cadence.services import lamp_editing
 

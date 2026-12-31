@@ -44,8 +44,8 @@ from typing import Any
 
 import cadence
 from cadence.engine import engine as engine_module
+from cadence.engine.by_hand.hands import HandWatch
 from cadence.engine.engine import KIND_PLAN, KIND_SETTINGS, KIND_TEMPLATE, Engine
-from cadence.engine.hands import HandWatch
 from cadence.models import Chapter, ChapterHold, ChapterStart, PresenceConfig, Settings, Template, Variant, VariantCondition
 from cadence.seed import load_seed
 from cadence.store import KIND_RUNTIME, Store

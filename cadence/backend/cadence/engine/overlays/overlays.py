@@ -13,13 +13,13 @@ from ...models import PresenceConfig, PresenceRuntime
 from ..applied import is_record_of, look_sent
 from ..by_hand.hold import Hold
 from ..day.decision import DayDecision
-from ..pause import SWITCHED_OFF
 from ..schedule import add_days, has_own_end
 from ..sending.look_on import LookOn
 from ..timetable.found import Found
 from ..today import Moment
 from .away import AwayMode
 from .only_occupied import OnlyOccupied
+from .pause import SWITCHED_OFF
 from .switch import Switch
 
 if TYPE_CHECKING:

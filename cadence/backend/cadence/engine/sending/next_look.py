@@ -14,11 +14,11 @@ from ..day.settled import Settled
 from ..day.template_change import Swap
 from ..overlays.away import AwayMode
 from ..overlays.overlays import Stands
-from ..quiet import quiet_for
 from ..reporting.day_journal import minutes
 from ..ties import Tells
 from ..timetable.ends import Ends
 from ..timetable.found import Found
+from ..timetable.quiet import quiet_for
 from ..today import Start
 from .after_outage import AfterOutage
 from .chapter_music import ChapterMusic

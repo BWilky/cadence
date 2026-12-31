@@ -32,15 +32,15 @@ from ..storylines import (
     SwitchedByHand,
     scoped,
 )
-from .actions import LUTRON_FADE_FINISHED, LUTRON_FADE_RELEASED
+from .by_hand.hands import HAND_EVENTS
 from .day.plan_edits import is_empty
 from .day.settled import Settled
-from .ha_scenes import HASceneSync
-from .hands import HAND_EVENTS
 from .overlays.overlays import Counts
 from .parts import Parts, build
-from .publish import COMMAND_EVENT
 from .reporting.day_journal import band
+from .reporting.publish import COMMAND_EVENT
+from .sending.actions import LUTRON_FADE_FINISHED, LUTRON_FADE_RELEASED
+from .sending.ha_scenes import HASceneSync
 from .sending.look_wanted import Wanted
 from .sending.next_look import Chosen
 from .timetable.found import Found
@@ -98,19 +98,13 @@ class Engine:
 
     def _take_parts(self, parts: Parts) -> None:
         """What the engine is made of, by the folder each part is in. `parts.py` makes them."""
-        # Home Assistant, and what reaches into it
-        self.exec = parts.exec  # sends the keypad scenes and the music, or only says so in a dry run
-        self.lamps = parts.lamps  # the lamps of the look: bursts, checks and lamps changed by hand
-        self.hands = parts.hands  # where a change to the lights came from: a wall control, or something done through Home Assistant
-        self.registries = parts.registries  # its entity and device lists: what is the Lutron system's, who a user is
-        self.ha_scenes = parts.ha_scenes  # the lamp scenes as Home Assistant scenes: the writing of them, the site's
-        self.mirror = parts.mirror  # ... and which are to be there
-        self.wakes = parts.wakes  # which changes in Home Assistant the tick must hear of at once
-        # What the day is decided by
+        # The building round it
         self.place = parts.place  # where the building is: its time zone and its sun
         self.daylight = parts.daylight  # how light it is outside
         self.sensors = parts.sensors  # what a sensor, or a group of them, says
+        self.registries = parts.registries  # Home Assistant's entity and device lists: what is the Lutron system's, who a user is
         self.switches = parts.switches  # the named conditions switched by hand, by date: the site's
+        self.wakes = parts.wakes  # which changes in Home Assistant the tick must hear of at once
         # day/: which template the day runs
         self.calendars = parts.calendars  # Home Assistant's calendars, as last read
         self.conditions = parts.conditions  # a day's named conditions, judged
@@ -130,6 +124,7 @@ class Engine:
         self.gaps = parts.gaps  # what runs when no chapter does
         self.timetable = parts.timetable  # what runs at this moment, in one answer
         # by_hand/: a person changing the lights
+        self.hands = parts.hands  # where a change to the lights came from: a wall control, or something done through Home Assistant
         self.look_watch = parts.look_watch  # the keypad lights and the lights of the look that is on
         self.keypad_changes = parts.keypad_changes  # a change to the look's keypad lights or Lutron lights
         self.lamp_changes = parts.lamp_changes  # a lamp changed at its switch, or by somebody's lamp scene
@@ -154,6 +149,10 @@ class Engine:
         self.fade_off = parts.fade_off  # the lights going off as the building empties
         self.lamp_night = parts.lamp_night  # when the night ends for the lamps left alone
         self.outage = parts.outage  # how long Cadence was away
+        self.exec = parts.exec  # sends the keypad scenes and the music, or only says so in a dry run
+        self.lamps = parts.lamps  # the lamps of the look: bursts, checks and lamps changed by hand
+        self.ha_scenes = parts.ha_scenes  # the lamp scenes as Home Assistant scenes: the writing of them, the site's
+        self.mirror = parts.mirror  # ... and which are to be there
         # reporting/: what is told and kept
         self.activity = parts.activity  # a line in Activity
         self.day_journal = parts.day_journal  # the day's events

@@ -13,12 +13,12 @@ from datetime import timedelta
 import pytest
 
 from cadence.chapters import KIND_CHAPTER
-from cadence.engine import hands
+from cadence.engine.by_hand import hands
 from cadence.engine.day.defaults import DayDefaults
 from cadence.engine.engine import KIND_PLAN, KIND_SCENE, KIND_TEMPLATE
-from cadence.engine.lamp_runner import LampRunner
-from cadence.engine.lamps import LampTarget
-from cadence.engine.publish import CHAPTER_ENTITY, STATUS_ENTITY
+from cadence.engine.reporting.publish import CHAPTER_ENTITY, STATUS_ENTITY
+from cadence.engine.sending.lamp_runner import LampRunner
+from cadence.engine.sending.lamps import LampTarget
 from cadence.engine.sending.look_lamps import LookLamps
 from cadence.engine.timetable.gaps import Gaps
 from cadence.models import (

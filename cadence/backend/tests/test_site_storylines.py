@@ -15,11 +15,12 @@ from fastapi.testclient import TestClient
 
 from cadence.api.routes import build_router
 from cadence.config import Options
-from cadence.engine import hands, lamp_runner
 from cadence.engine.applied import look_key
-from cadence.engine.hands import HandChange
-from cadence.engine.journal import Journal
+from cadence.engine.by_hand import hands
+from cadence.engine.by_hand.hands import HandChange
 from cadence.engine.reporting.days_ahead import DaysAhead
+from cadence.engine.reporting.journal import Journal
+from cadence.engine.sending import lamp_runner
 from cadence.engine.site import Site, UnknownStoryline
 from cadence.ha.client import HAError
 from cadence.models import (

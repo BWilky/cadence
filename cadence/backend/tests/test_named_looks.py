@@ -21,7 +21,7 @@ import pytest
 
 from cadence.config import Options
 from cadence.engine.engine import KIND_SCENE, KIND_TEMPLATE
-from cadence.engine.publish import STATUS_ENTITY
+from cadence.engine.reporting.publish import STATUS_ENTITY
 from cadence.engine.site import Site
 from cadence.models import Chapter, ChapterMusic, ChapterStart, NamedCondition, RuleCondition, Template, TemplateRule, Variant, VariantCondition
 from cadence.seed import load_seed

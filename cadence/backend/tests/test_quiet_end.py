@@ -12,15 +12,14 @@ from datetime import date, datetime, timedelta
 import pytest
 
 from cadence.engine import engine as engine_module
-from cadence.engine import hands
-from cadence.engine.by_hand import put_back
+from cadence.engine.by_hand import hands, put_back
 from cadence.engine.day.defaults import DayDefaults
 from cadence.engine.engine import KIND_PLAN, KIND_TEMPLATE, Engine
 from cadence.engine.overlays.only_occupied import LIGHTS_FOUND_ON
-from cadence.engine.quiet import MAX_QUIET_MINUTES, quiet_for, quiet_step
 from cadence.engine.schedule import resolve_day
 from cadence.engine.sensors import Seen
 from cadence.engine.timetable import ends as ends_module
+from cadence.engine.timetable.quiet import MAX_QUIET_MINUTES, quiet_for, quiet_step
 from cadence.engine.today import Moment, Today
 from cadence.models import (
     ChapterHold,

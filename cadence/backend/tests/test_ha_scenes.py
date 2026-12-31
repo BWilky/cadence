@@ -11,8 +11,8 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from cadence.api.lamps import build_lamp_router
-from cadence.engine import mirror as mirror_module
-from cadence.engine.ha_scenes import CONFIG_PREFIX, HASceneSync, scene_config
+from cadence.engine.sending import mirror as mirror_module
+from cadence.engine.sending.ha_scenes import CONFIG_PREFIX, HASceneSync, scene_config
 from cadence.models import LampColour, LampGroup, LampLevel, LampScene
 from cadence.services import lamp_editing
 

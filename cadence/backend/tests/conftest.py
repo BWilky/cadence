@@ -8,8 +8,9 @@ from pathlib import Path
 import pytest
 
 from cadence.config import Options
-from cadence.engine import hands, lamp_runner
+from cadence.engine.by_hand import hands
 from cadence.engine.engine import Engine
+from cadence.engine.sending import lamp_runner
 from cadence.engine.timetable.timetable import Timetable
 from cadence.ha.client import HAError
 from cadence.seed import load_seed

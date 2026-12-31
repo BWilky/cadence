@@ -10,11 +10,11 @@ from ...models import DayPlan, RuleMatch, Settings, Template, TemplateKind
 from ...store import KIND_TEMPLATE, Store
 from ...storylines import StorylineStore
 from ..place import Place
-from ..rules import cannot_tell, match_rule, named_conditions, reads_sensor, waits_on_calendar
 from ..schedule import at
 from ..ties import Asks
 from .calendars import LAST_KNOWN, CalendarReader, DayRead
 from .conditions import DayConditions
+from .rules import cannot_tell, match_rule, named_conditions, reads_sensor, waits_on_calendar
 
 
 class Judging(NamedTuple):

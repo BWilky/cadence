@@ -11,8 +11,7 @@ from datetime import timedelta
 import pytest
 
 from cadence.chapters import PLACE_FIELDS, SHARED_FIELDS
-from cadence.engine import hands
-from cadence.engine.by_hand import put_back
+from cadence.engine.by_hand import hands, put_back
 from cadence.engine.engine import KIND_TEMPLATE
 from cadence.models import Chapter, ChapterDef, LampColour, LampGroup, LampLevel, LampScene, Variant, leaves_on
 from cadence.services import lamp_editing

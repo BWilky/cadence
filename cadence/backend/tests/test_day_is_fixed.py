@@ -13,7 +13,7 @@ from datetime import date, timedelta
 import pytest
 
 from cadence.engine.day.decision import Decision
-from cadence.engine.rules import DayFacts, Switch, waits_on_calendar
+from cadence.engine.day.rules import DayFacts, Switch, waits_on_calendar
 from cadence.models import Chapter, ChapterStart, NamedCondition, TemplateRule
 from cadence.seed import load_seed
 from cadence.services import conditions, day_views, planner

@@ -12,7 +12,6 @@ from ...models import DayPlan, ResolvedChapter, RuleMatch, Settings, TemplateDec
 from ...store import KIND_PLAN, Store
 from ...storylines import StorylineStore
 from ..place import Place
-from ..rules import named_conditions, rules_read_calendar
 from ..schedule import add_days, at, lets_run
 from ..ties import Asks, Tells
 from ..today import Moment
@@ -22,6 +21,7 @@ from .decision import DayDecision, Judging
 from .defaults import DayDefaults
 from .plan_edits import apply_extras, take_back
 from .rows import DayRows
+from .rules import named_conditions, rules_read_calendar
 
 
 class RulesToday:

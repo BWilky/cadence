@@ -18,8 +18,8 @@ from fastapi.testclient import TestClient
 from cadence.api.routes import build_router
 from cadence.engine.day import rows as rows_module
 from cadence.engine.engine import KIND_PLAN, KIND_SCENE, KIND_TEMPLATE, Engine
-from cadence.engine.pause import Paused, ends_at, fixed_changes
-from cadence.engine.publish import STATUS_ENTITY
+from cadence.engine.overlays.pause import Paused, ends_at, fixed_changes
+from cadence.engine.reporting.publish import STATUS_ENTITY
 from cadence.models import (
     CadenceScene,
     ChapterMusic,
@@ -995,6 +995,6 @@ async def test_the_day_is_worked_out_once_for_a_tick(site, monkeypatch):
 
 def test_the_module_is_handed_the_time():
     """It never reads a clock of its own: the engine's is the only one."""
-    from cadence.engine import pause
+    from cadence.engine.overlays import pause
 
     assert "now(" not in open(pause.__file__, encoding="utf-8").read() and pause.datetime is datetime

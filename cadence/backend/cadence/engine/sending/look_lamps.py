@@ -7,10 +7,10 @@ import logging
 from ...models import CadenceScene, Chapter
 from ..day.choices import Choices
 from ..day.defaults import is_default
-from ..lamps import LampTarget, resolve
 from ..ties import Asks, Tells
 from ..timetable.found import Running
 from ..today import Today
+from .lamps import LampTarget, resolve
 
 log = logging.getLogger(__name__)
 

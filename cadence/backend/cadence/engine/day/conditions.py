@@ -8,9 +8,9 @@ from datetime import date
 from ...ha.client import HAClient
 from ...models import DayPick, NamedCondition, RuleCondition, Settings
 from ...storylines import SwitchedByHand
-from ..rules import DayFacts, Switch, condition_picks, eval_condition, named_conditions, picked, reads_sensor, winning_pick, with_named
 from ..sensors import Sensors
 from .calendars import CalendarReader, Calendars, DayRead
+from .rules import DayFacts, Switch, condition_picks, eval_condition, named_conditions, picked, reads_sensor, winning_pick, with_named
 
 # Why a named condition that reads a sensor cannot be told on a day other than today (the Planner's days).
 ON_THE_DAY = "it reads a sensor, so it can only be told on the day"

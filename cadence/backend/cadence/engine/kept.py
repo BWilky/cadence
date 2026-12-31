@@ -9,12 +9,12 @@ from .by_hand.telling import ChangeTelling
 from .day.fixed_day import FixedDay
 from .day.rules_today import RulesToday
 from .daylight import Daylight
-from .lamp_runner import LampRunner
 from .overlays.away import AwayMode
 from .overlays.only_occupied import OnlyOccupied
 from .overlays.switch import Switch
 from .place import Place
 from .sending.chapter_music import ChapterMusic
+from .sending.lamp_runner import LampRunner
 from .sending.look_on import LookOn
 from .timetable.remembered import Remembered
 

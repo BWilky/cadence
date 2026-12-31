@@ -16,7 +16,7 @@ import pytest
 
 from cadence.engine.day.calendars import LAST_KNOWN
 from cadence.engine.day.conditions import ON_THE_DAY
-from cadence.engine.rules import Switch, event_days, picked, with_named
+from cadence.engine.day.rules import Switch, event_days, picked, with_named
 from cadence.models import DayPlan, NamedCondition, RuleCondition, TemplateRule
 from cadence.seed import load_seed
 from cadence.services import conditions, planner, rule_checks

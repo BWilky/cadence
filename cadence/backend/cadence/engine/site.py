@@ -32,7 +32,7 @@ from ..storylines import (
     unused_storyline_documents,
 )
 from .engine import KIND_LAMP_GROUP, KIND_LAMP_SCENE, KIND_PLAN, KIND_SCENE, KIND_TEMPLATE, Engine
-from .ha_scenes import HASceneSync
+from .sending.ha_scenes import HASceneSync
 
 log = logging.getLogger(__name__)
 

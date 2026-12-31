@@ -14,7 +14,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from cadence.api.routes import build_router
-from cadence.engine import hands
+from cadence.engine.by_hand import hands
 from cadence.engine.engine import KIND_SCENE
 from cadence.models import CadenceScene, SceneLink
 from cadence.services import commands

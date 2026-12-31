@@ -6,10 +6,10 @@ from datetime import date
 
 from ...models import Chapter, MusicChoice, ResolvedChapter, RuleCondition, Settings, Variant, VariantCondition
 from ..place import Place
-from ..rules import DayFacts, eval_condition, reads_calendar
 from ..ties import Asks
 from .calendars import CalendarReader
 from .conditions import DayConditions
+from .rules import DayFacts, eval_condition, reads_calendar
 
 
 class Choices:

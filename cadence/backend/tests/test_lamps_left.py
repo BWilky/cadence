@@ -7,11 +7,11 @@ from datetime import datetime, timedelta
 import pytest
 
 from cadence.chapters import KIND_CHAPTER
-from cadence.engine import hands, lamp_runner
-from cadence.engine.by_hand import put_back
+from cadence.engine.by_hand import hands, put_back
 from cadence.engine.engine import KIND_LAMP_GROUP, KIND_SCENE, KIND_TEMPLATE
-from cadence.engine.lamp_runner import LampRunner
-from cadence.engine.lamps import LampTarget
+from cadence.engine.sending import lamp_runner
+from cadence.engine.sending.lamp_runner import LampRunner
+from cadence.engine.sending.lamps import LampTarget
 from cadence.models import CadenceScene, Chapter, ChapterDef, ChapterOverride, ChapterStart, LampColour, LampGroup, LampLevel, LampScene
 from cadence.services import lamp_editing
 from cadence.store import KIND_RUNTIME

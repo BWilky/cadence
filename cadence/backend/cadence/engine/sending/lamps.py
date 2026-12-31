@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from ..models import LampColour, LampGroup, LampLevel, LampScene
+from ...models import LampColour, LampGroup, LampLevel, LampScene
 
 _COLOUR_MODES = {"hs", "rgb", "rgbw", "rgbww", "xy"}
 _DIM_MODES = {"brightness", "white", "color_temp"} | _COLOUR_MODES

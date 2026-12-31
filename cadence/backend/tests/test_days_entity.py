@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 
 from cadence.api.routes import build_router
 from cadence.engine.engine import KIND_TEMPLATE
-from cadence.engine.publish import DAYS_ENTITY, STATUS_ENTITY, build_days
+from cadence.engine.reporting.publish import DAYS_ENTITY, STATUS_ENTITY, build_days
 from cadence.models import RuleCondition, TemplateRule
 from cadence.services import away_periods, commands, planner
 
