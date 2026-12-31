@@ -1952,6 +1952,10 @@ class Engine:
         self.triggered = {k: v for k, v in self.triggered.items() if k.split("|")[0] in keep}
         self.released = {k: v for k, v in self.released.items() if k.split("|")[0] in keep}
         self.ended = {k: v for k, v in self.ended.items() if k.split("|")[0] in keep}
+        self._prune_music(day)
+
+    def _prune_music(self, day: date) -> None:
+        keep = {day.isoformat(), add_days(day, -1).isoformat()}
         self.music_failed = {k: v for k, v in self.music_failed.items() if k.split("|")[0] in keep}
 
     # ------------------------------------------------------------------ chapter holds
