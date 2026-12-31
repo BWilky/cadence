@@ -833,7 +833,7 @@ async def test_a_removal_that_the_store_refuses_leaves_the_storyline_running(sto
     assert _everything(store) == before and site.engine("exterior") is ext and site.main.running == {"main", "exterior"}
     await ext.switch.off()  # it still writes, and still hears
     assert "pause" in store.get("runtime:exterior", "state")
-    assert ext._on_state in fake_ha._listeners and not site._lock.locked()
+    assert ext.wakes.heard in fake_ha._listeners and not site._lock.locked()
 
 
 async def test_an_activity_line_that_cannot_be_written_leaves_no_engine_behind(store, fake_ha, tmp_path):
@@ -925,8 +925,8 @@ async def test_a_removal_stops_everything_under_way(store, fake_ha, tmp_path, mo
     await asyncio.sleep(0)
     await fake_ha.emit_event("cadence_command", {"command": "template", "template_id": "x_day", "storyline": "exterior"})
     await asyncio.sleep(0)
-    dropped = [*ext._command_tasks, ext.keypad_changes.task, ext.put_back.landing, *ext.exec.tasks(), ext.lamps._stepper]
-    assert ext._command_tasks and len(dropped) >= 6
+    dropped = [*ext.command_tasks, ext.keypad_changes.task, ext.put_back.landing, *ext.exec.tasks(), ext.lamps._stepper]
+    assert ext.command_tasks and len(dropped) >= 6
     site._lock.release()
     await asyncio.wait_for(removing, 20)  # it does not wait for what waits for its lock
     assert all(t.cancelled() for t in dropped)
@@ -1103,7 +1103,7 @@ async def test_a_removal_whose_request_is_cancelled_is_carried_through(store, fa
         return await plain(method, path, json)
 
     if lands == "while its tasks end":
-        ext._command_tasks.add(asyncio.create_task(slow_to_end()))
+        ext.command_tasks.add(asyncio.create_task(slow_to_end()))
     elif lands == "while a post ends":
         fake_ha.set_state = lambda *_args: slow_to_end()
         ext.publisher.update({EXTERIOR[0]: ("hold", {})})
@@ -1238,7 +1238,7 @@ async def test_a_command_for_a_removed_storyline_is_answered_by_the_first(store,
     await site.add("Exterior")
     await site.remove("exterior")
     await fake_ha.emit_event("cadence_command", {"command": "switch", "mode": "off", "storyline": "exterior"})
-    await asyncio.gather(*site.main._command_tasks)
+    await asyncio.gather(*site.main.command_tasks)
     assert site.main.last_command["message"] == "Unknown storyline 'exterior'" and site.main.switch.paused is None
 
 

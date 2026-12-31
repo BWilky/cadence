@@ -21,7 +21,7 @@ MOVED = [
     *sorted((CADENCE / "engine" / "reporting").glob("*.py")),
     *sorted((CADENCE / "engine" / "sending").glob("*.py")),
     *sorted((CADENCE / "engine" / "overlays").glob("*.py")),
-    *(CADENCE / "engine" / f"{name}.py" for name in ("mirror", "registries", "applied", "ties", "sensors", "place", "daylight")),
+    *(CADENCE / "engine" / f"{name}.py" for name in ("mirror", "registries", "applied", "ties", "sensors", "place", "daylight", "wakes")),
 ]
 CLOCKS = {"datetime.now", "datetime.utcnow", "date.today", "time.time", "time.monotonic"}
 # What waits, of all that has moved: what waited as a method of the engine, and nothing else.
@@ -59,6 +59,7 @@ ASYNC = {
     "overlays.step",
     "lamp_editing.lamp_overlaps",
     "away_periods.away_go",
+    "wakes.heard",
     "commands.handle",
     "commands._run",
     "commands._away",

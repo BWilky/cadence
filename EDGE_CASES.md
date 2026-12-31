@@ -1293,7 +1293,7 @@ accepted".
   sensor no chapter of today names; or the sensor is the building's presence sensor or the Away sensor as well.
 - **Catch:** a sighting was remembered only for the building's own sensor and today's chapters, and not at all when "run
   only when occupied" or Away took the report first. The visit was lost, and the look by motion never came.
-- **Rule now:** `_on_state` goes through the motion sensors once, the building's, those of today's and yesterday's
+- **Rule now:** `wakes.heard` goes through the motion sensors once, the building's, those of today's and yesterday's
   chapters and of the defaults, before anything returns. A ruled change for every building.
 - **Guarded by:** `tests/test_quiet_end.py::test_someone_seen_between_two_ticks_under_yesterdays_chapter_is_remembered`,
   `::test_a_motion_sensor_that_is_the_buildings_presence_sensor_too_is_remembered`,

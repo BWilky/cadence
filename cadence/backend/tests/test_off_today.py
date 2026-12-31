@@ -927,7 +927,7 @@ async def test_each_storyline_has_its_own(site, store, fake_ha, tmp_path):
     await _tick(ext, at("22:00"))
     ha.calls.clear()
     await ha.emit_event("cadence_command", {"command": "switch", "mode": "off", "storyline": "exterior"})
-    await asyncio.gather(*ext._command_tasks)
+    await asyncio.gather(*ext.command_tasks)
     assert ext.switch.paused is not None and e.switch.paused is None
     assert "pause" in ext.store.get(KIND_RUNTIME, "state") and "pause" not in _stored(e)
     await _all_day(ext, ("00:00", 23))

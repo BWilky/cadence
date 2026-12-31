@@ -40,7 +40,6 @@ from ..storylines import (
     StorylineStore,
     SwitchedByHand,
     scoped,
-    storyline_ids,
 )
 from .actions import LUTRON_FADE_FINISHED, LUTRON_FADE_RELEASED, MIN_LUTRON_FADE_S, Executor
 from .applied import is_record_of, look_sent
@@ -98,6 +97,7 @@ from .timetable.remembered import Remembered
 from .timetable.starts import Starts
 from .timetable.timetable import Timetable
 from .today import Moment, Today
+from .wakes import Wakes
 
 log = logging.getLogger(__name__)
 
@@ -128,11 +128,6 @@ class FirstJudging:
     since: datetime  # when the connection came (the latest, when it was lost again meanwhile)
     at: datetime  # the time of the tick that judged, the first connected to Home Assistant from its beginning
     mono: float  # ... and that moment by the monotonic clock, which nothing puts forward
-
-
-def _named_storyline(data: dict) -> str:
-    """The storyline a `cadence_command` is for: its `storyline` field, `main` when that is missing or empty."""
-    return str(data.get("storyline") or "").strip() or MAIN
 
 
 def _tagged(emit: Callable[[dict], Any], storyline: str) -> Callable[[dict], Any]:
@@ -532,14 +527,27 @@ class Engine:
         self.running: set[str] | None = None  # the storylines the site built an engine for; None: not built by a site
         self.last_command: dict | None = None  # result of the latest cadence_command, mirrored on sensor.cadence_status
         self.show_request: dict | None = None  # last "show the card" request, mirrored on sensor.cadence_status
-        self._command_tasks: set[asyncio.Task] = set()
+        self.command_tasks: set[asyncio.Task] = set()
+        self.wakes = Wakes(
+            ask,
+            tell,
+            hands=self.hands,
+            sensors=self.sensors,
+            rows=self.rows,
+            timetable=self.timetable,
+            look_watch=self.look_watch,
+            keypad_changes=self.keypad_changes,
+            lamp_changes=self.lamp_changes,
+            only_occupied=self.only_occupied,
+            away_mode=self.away_mode,
+        )
         # Last, so that an engine that cannot be built leaves no listener behind.
         self.switches.heard.append(self.days_ahead.stale)
         self._listening += [
             partial(self.switches.heard.remove, self.days_ahead.stale),
-            self.ha.on_state(self._on_state),
+            self.ha.on_state(self.wakes.heard),
             self.ha.on_connection(self.on_connection),
-            self.ha.on_event(COMMAND_EVENT, self._on_command),
+            self.ha.on_event(COMMAND_EVENT, lambda event: commands.heard(self, event)),
             self.ha.on_event(LUTRON_FADE_FINISHED, lambda ev: self.exec.lutron_finished(ev.get("data") or {})),
             self.ha.on_event(LUTRON_FADE_RELEASED, self.keypad_changes.lutron_released),
             self.ha.on_event(HAND_EVENTS[0], self.hands.note_call),  # call_service
@@ -636,7 +644,7 @@ class Engine:
             *self.put_back.tasks,
             *self.lamp_changes.judging,
             *self.registries.tasks,
-            *self._command_tasks,
+            *self.command_tasks,
             *self.mirror.own,
             *self.exec.tasks(),
             *self.lamps.tasks(),
@@ -764,59 +772,6 @@ class Engine:
         elif self.primary:
             self.activity.log("warning", "system", "Lost connection to Home Assistant")
         self.wake()
-
-    async def _on_state(self, entity_id: str, old: dict | None, new: dict | None) -> None:
-        if entity_id.startswith(("light.", "switch.")):  # (the watch keeps only the switches of the look that is on)
-            try:
-                self.hands.note_state(entity_id, old, new)
-            except Exception:  # noqa: BLE001 — the watch must never stop the rest of a state change
-                log.warning("a light's change could not be noted: %s", entity_id, exc_info=True)
-        lamp = self.lamp_changes.reported(entity_id, old, new)
-        if lamp and entity_id in self.only_occupied.off_lamps and ((old or {}).get("state") == "on") != ((new or {}).get("state") == "on"):
-            self.wake()  # on or off: the building may have gone dark, or stopped being dark
-        s = self.settings()
-        watched = {s.sky.lux_entity, s.asleep_entity, "sun.sun"}
-        for rule in s.rules:
-            for c in rule.conditions:
-                if c.live and c.entity_id:
-                    watched |= self.sensors.members(c.entity_id, s)
-        today = self.now().date()
-        yday = add_days(today, -1)
-        running = self.rows.chapters_for(today, s, live=True) + self.rows.chapters_for(yday, s, live=True) if self.away_mode.look() else []
-        chapters = self.rows.chapters_for(today, s) + self.rows.chapters_for(yday, s) + running
-        for ch in chapters:
-            if ch.start.kind == "sensor" and ch.start.entity_id:
-                watched |= self.sensors.members(ch.start.entity_id, s)
-            if ch.hold:
-                watched |= self.sensors.members(ch.hold.entity_id, s)
-            if ch.end is not None and ch.end.kind in ("sensor", "quiet") and ch.end.entity_id:
-                watched |= self.sensors.members(ch.end.entity_id, s)
-        # The motion sensors, each an entity or a Cadence group: the global one, the chapters' (yesterday's, which may still run,
-        # too) and the defaults', as `timetable.what_runs` last found them. Someone seen is remembered here, between two ticks.
-        for ref in {s.motion_entity, *(ch.motion_entity for ch in chapters), *self.timetable.watch}:
-            members = self.sensors.members(ref, s)
-            watched |= members
-            if entity_id in members and new and new.get("state") == "on" and self.sensors.seen(ref, s).on:
-                self.sensors.saw_someone(ref)
-        if self.look_watch.knows(entity_id):
-            self.keypad_changes.led_changed(entity_id, old, new)
-            self.wake()
-            return
-        if entity_id in self.only_occupied.members:
-            p = self.only_occupied.record
-            if p and p.state == "in_use" and "on" in ((old or {}).get("state"), (new or {}).get("state")):
-                p.last_activity = self.now().isoformat()  # someone was there until this moment, or is there now
-            self.wake()
-            return
-        if entity_id in self.away_mode.members:
-            a = self.away_mode.record
-            if a and a.state == "visit" and "on" in ((old or {}).get("state"), (new or {}).get("state")):
-                a.last_activity = self.now().isoformat()
-            self.wake()
-            return
-        if entity_id in watched:
-            self.wake()
-            return
 
     # ------------------------------------------------------------------ the look that is on, and changes by hand (`by_hand/`)
     def _let_go_of_lights(self) -> None:
@@ -1623,35 +1578,6 @@ class Engine:
         if left is None and self.lamps.fade is not None:
             left = self.lamps.fade.ends - self.lamps.clock()
         return left if left is not None and left > 0 else None
-
-    # ------------------------------------------------------------------ commands from Home Assistant
-    def _on_command(self, event: dict) -> None:
-        """`cadence_command` events: fired by the Lovelace card (through script.cadence_command for
-        non-admin accounts) or by any automation. Run off the websocket reader: handlers take the
-        engine lock, and a tick holding it may be waiting on a reply that same reader delivers.
-        Each engine takes the commands for its own storyline; the primary engine also answers one naming a storyline
-        that does not exist, so whoever sent it hears why nothing happened."""
-        data = event.get("data") or {}
-        named = _named_storyline(data)
-        if (
-            self.primary
-            and self.running is not None
-            and named in storyline_ids(self.store.base)
-            and named not in self.running
-        ):
-            message = f"Storyline '{named}' is not running"  # listed, but the site has no engine for it
-            who = (event.get("context") or {}).get("user_id")
-            self.activity.log("warning", "command", message, {"data": data, "user_id": who})
-            cmd = str(data.get("command") or "").strip().lower()
-            now = self.now().isoformat()
-            self.last_command = {"command": cmd, "ok": False, "message": message, "at": now, "user_id": who}
-            self.wake()
-            return
-        if named != self.storyline and not (self.primary and named not in storyline_ids(self.store.base)):
-            return  # another storyline's engine takes it
-        task = asyncio.create_task(commands.handle(self, data, event.get("context") or {}))
-        self._command_tasks.add(task)
-        task.add_done_callback(self._command_tasks.discard)
 
     async def apply(
         self,

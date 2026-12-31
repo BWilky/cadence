@@ -183,17 +183,17 @@ async def test_entities_are_named_for_the_storyline(engine, store, fake_ha, tmp_
 async def test_a_command_goes_to_the_storyline_it_names(engine, store, fake_ha, tmp_path):
     ext = _storyline(store, fake_ha, tmp_path)
     await fake_ha.emit_event("cadence_command", {"command": "switch", "mode": "off", "storyline": "exterior"})
-    await asyncio.gather(*engine._command_tasks, *ext._command_tasks)
+    await asyncio.gather(*engine.command_tasks, *ext.command_tasks)
     assert ext.switch.paused is not None and engine.switch.paused is None
     await fake_ha.emit_event("cadence_command", {"command": "switch", "mode": "off"})
-    await asyncio.gather(*engine._command_tasks, *ext._command_tasks)
+    await asyncio.gather(*engine.command_tasks, *ext.command_tasks)
     assert engine.switch.paused is not None
 
 
 async def test_a_command_for_an_unknown_storyline_is_answered_by_main(engine, store, fake_ha, tmp_path):
     ext = _storyline(store, fake_ha, tmp_path)
     await fake_ha.emit_event("cadence_command", {"command": "switch", "mode": "off", "storyline": "nowhere"})
-    await asyncio.gather(*engine._command_tasks, *ext._command_tasks)
+    await asyncio.gather(*engine.command_tasks, *ext.command_tasks)
     assert engine.last_command["ok"] is False and "nowhere" in engine.last_command["message"]
     assert engine.switch.paused is None and ext.switch.paused is None and ext.last_command is None
 

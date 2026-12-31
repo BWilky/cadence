@@ -9,7 +9,7 @@ from datetime import date
 from typing import TYPE_CHECKING, Any
 
 from ..engine.schedule import add_days
-from ..storylines import storyline_ids
+from ..storylines import MAIN, storyline_ids
 from . import away_periods, conditions
 
 if TYPE_CHECKING:
@@ -18,11 +18,45 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 
+def _named_storyline(data: dict) -> str:
+    """The storyline a `cadence_command` is for: its `storyline` field, `main` when that is missing or empty."""
+    return str(data.get("storyline") or "").strip() or MAIN
+
+
+def heard(engine: Engine, event: dict) -> None:
+    """`cadence_command` events: fired by the Lovelace card (through script.cadence_command for
+    non-admin accounts) or by any automation. Run off the websocket reader: handlers take the
+    engine lock, and a tick holding it may be waiting on a reply that same reader delivers.
+    Each engine takes the commands for its own storyline; the primary engine also answers one naming a storyline
+    that does not exist, so whoever sent it hears why nothing happened."""
+    data = event.get("data") or {}
+    named = _named_storyline(data)
+    if (
+        engine.primary
+        and engine.running is not None
+        and named in storyline_ids(engine.store.base)
+        and named not in engine.running
+    ):
+        message = f"Storyline '{named}' is not running"  # listed, but the site has no engine for it
+        who = (event.get("context") or {}).get("user_id")
+        engine.activity.log("warning", "command", message, {"data": data, "user_id": who})
+        cmd = str(data.get("command") or "").strip().lower()
+        now = engine.now().isoformat()
+        engine.last_command = {"command": cmd, "ok": False, "message": message, "at": now, "user_id": who}
+        engine.wake()
+        return
+    if named != engine.storyline and not (engine.primary and named not in storyline_ids(engine.store.base)):
+        return  # another storyline's engine takes it
+    task = asyncio.create_task(handle(engine, data, event.get("context") or {}))
+    engine.command_tasks.add(task)
+    task.add_done_callback(engine.command_tasks.discard)
+
+
 async def handle(engine: Engine, data: dict, context: dict | None = None) -> bool:
     cmd = str(data.get("command") or "").strip().lower()
     who = (context or {}).get("user_id")
     # Called directly, the caller has already chosen this engine: no storyline named means this one. (The event from
-    # Home Assistant is routed by `_on_command`, where none named means main.)
+    # Home Assistant is routed by `heard`, where none named means main.)
     named = str(data.get("storyline") or "").strip() or engine.storyline
     try:
         if named != engine.storyline:  # never acted on here: only the storyline's own engine acts on it
