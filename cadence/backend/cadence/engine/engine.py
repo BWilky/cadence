@@ -8,7 +8,7 @@ import contextlib
 import logging
 import time
 from collections.abc import Callable, Iterable
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from functools import partial
 from typing import Any, Literal
@@ -64,7 +64,7 @@ from .lamp_runner import LampRunner, _night_of
 from .mirror import LampSceneMirror
 from .overlays.away import AwayMode
 from .overlays.only_occupied import LIGHTS_FOUND_ON, OnlyOccupied
-from .overlays.overlays import Counts, Overlays
+from .overlays.overlays import Counts, Overlays, Stands
 from .overlays.switch import Switch
 from .place import Place
 from .publish import COMMAND_EVENT, Publisher
@@ -105,11 +105,54 @@ from .wakes import Wakes
 log = logging.getLogger(__name__)
 
 
-
-
 def _tagged(emit: Callable[[dict], Any], storyline: str) -> Callable[[dict], Any]:
     """`emit`, with every message saying which storyline it is for."""
     return lambda message: emit({**message, "storyline": storyline})
+
+
+@dataclass(frozen=True)
+class Wanted:
+    """The look the running chapter is to have at this moment, and what it was chosen by."""
+
+    variant: Variant | None
+    ctx: dict  # what the look was chosen by: the light, motion, asleep, occupied
+    held: str | None  # why the look keeps the light level it was chosen with, when that shows
+    seen: bool | None  # whether someone is seen on the chapter's own sensor. None: it cannot tell, or a mode has its own idea of motion
+    motion: bool | None  # what the look took for motion, and from which sensor
+    motion_entity: str | None
+    can_apply: bool  # a chapter runs, Cadence is on and Home Assistant is there
+    in_use: bool  # not an empty building, nor one fading off
+    about_it: bool  # the template change of this tick is about the chapter running
+    swap_applies: bool  # ... and it applies now
+    fading: bool  # the chapter is fading out to the default beneath, by the mark (`closing`) its record had then
+    closing: dict | None
+    quiet_act: str | None  # what the chapter's quiet end asks: "close" or "reopen", and who was seen
+    seen_by: str | None
+
+    @property
+    def key(self) -> str | None:
+        return self.variant.key if self.variant else None
+
+
+@dataclass(frozen=True)
+class Again:
+    """Whether the look that is on is to go out again."""
+
+    chapter_changed: bool  # it is another chapter's: the one running has its own look to come
+    look: Variant | None  # the look to go back to
+    why: str | None  # what Activity says before it. None: it does not go out again
+    resumed: bool  # for a person's Resume: at once
+    after_outage: bool
+    at_once: bool  # a chapter that comes on goes at once
+
+
+@dataclass(frozen=True)
+class Chosen:
+    """What goes out on a tick, and what held as it was chosen."""
+
+    send: Send | None  # None: nothing does
+    here: bool  # Home Assistant has been there since the tick began
+    judging: bool  # a change by hand is being judged: to put back, or hold
 
 
 class Engine:
@@ -875,419 +918,29 @@ class Engine:
 
     async def tick(self) -> None:
         """One look at the building: where it should be now, and what to send for that. Under the site's lock."""
-        start = self._begins()
-        await self.calendars.refresh(start.moment)
+        start = self._begins()  # the time and the settings, the same until the tick is over
+        await self.calendars.refresh(start.moment)  # waits: Home Assistant's calendars, when it is time
 
-        day = self._settle(start)
-        self.daylight.read(start.moment)
-        found = self.timetable.what_runs(start.moment, day.tmpl, day.plan, day.chapters)
-        counts = self.overlays.counting(day, found)
-        day = self._first_decision(day, found, counts)
-        self._note(day, found)
+        # Where the building should be
+        day = self._settle(start)  # its template: the rules, the switch, Away
+        self.daylight.read(start.moment)  # how light it is
+        found = self.timetable.what_runs(start.moment, day.tmpl, day.plan, day.chapters)  # the chapter that runs, and the next
+        counts = self.overlays.counting(day, found)  # whose day says "only when occupied"
+        day = self._first_decision(day, found, counts)  # a day a rule has just taken may need its look sent
+        self._note(day, found)  # the journal, and which template ran
 
-        stands = await self.overlays.step(day, found, counts)
+        # What it should look like
+        stands = await self.overlays.step(day, found, counts)  # waits: empty, in use, or fading off (which it sends)
+        wanted = self._find_wanted(day, found, counts, stands)  # the look for the light and for whoever is there
+        waits = self._count_unsent(day, found, counts, stands, wanted)  # what counts as on though nothing is sent
 
-        s, now, tmpl, plan, swap = day.moment.s, day.moment.now, day.tmpl, day.plan, day.swap
-        t, chapters, nxt, beneath, run = found.today, found.chapters, found.nxt, found.beneath, found.run
-        current, chapter_obj = (run.row, run.chapter) if run is not None else (None, None)
-        src_day, carried = (run.day, run.carried) if run is not None else (t.day, False)
-        presence, mono, was_connected = stands.presence, start.mono, start.connected
-        # Whether this tick's template change is about the chapter running. A change of today's template is not about one still
-        # running from yesterday; a change Away makes is, whatever the hour: the building is moving to another template altogether.
-        about_it = bool(swap and (not carried or swap.get("away")))
-        swap_applies = bool(about_it and swap["when"] == "now" and current and self.switch.paused is None and self.ha.connected.is_set())
+        # What is sent
+        chosen = self._choose(start, day, found, stands, wanted, waits)  # what goes out, and why; or nothing
+        if chosen.send is not None:
+            await self.sender.send(chosen.send)  # waits: the keypad scenes, the lamps, the music
 
-        # What the looks take for motion: the building in use, or a visit, in the two modes; else whether someone is seen on the
-        # chapter's own sensor, which nobody asks in the modes (`seen` is None then, as when the sensor cannot tell).
-        seen: bool | None = None
-        if presence:
-            motion, motion_entity = presence.state == "in_use", self.sensors.label(counts.pcfg.sensor, s)
-        elif self.away_mode.record:
-            motion, motion_entity = self.away_mode.record.state == "visit", self.sensors.label(s.away.sensor, s)
-        else:
-            seen, motion_entity = self.sensors.motion(s, chapter_obj)
-            motion = seen
-        ctx = {**self.daylight.context(self.daylight.sky.state), "motion": motion, "asleep": t.asleep, "occupied": counts.occupied}
-        src_iso = src_day.isoformat()
-        # The sky is held back: during a deliberate fade, or near the chapter's end, the running chapter's look keeps
-        # the light level it was chosen with. Only the level: motion, asleep and occupied still change the look at once.
-        # A look that is not on yet is not held: a new chapter, a template change, someone walking into an empty
-        # building get the look for the sky as it is now, and so do a fade-out and a look that comes back from one.
-        held: str | None = None
-        live_ctx = ctx
-        applied = self.look_on.record or {}
-        its_record = chapter_obj is not None and is_record_of(self.look_on.record, src_day, chapter_obj.id)
-        can_apply = bool(self.switch.paused is None and current and chapter_obj and self.ha.connected.is_set())
-        in_use = presence is None or presence.state == "in_use"
-        fading = self.timetable.fading_out()
-        # What this tick sends for the running chapter's end "when the building is quiet" (`ends.arm`): the fade-out to the default
-        # beneath ("close"), or the look back ("reopen", with who was seen). Nothing beside another look that goes out (a
-        # template change, someone who just walked in), nor for a chapter that waits for the next one, whose look was never sent,
-        # unless it is fading out.
-        quiet_act: str | None = None
-        seen_by: str | None = None
-        if can_apply and in_use and swap is None and not stands.pickup and not (its_record and applied.get("deferred") and not fading):
-            quiet_act, seen_by = self.ends.quiet_act or (None, None)
-            if fading and quiet_act is None and not self.hold.active and (chapter_obj.end is None or chapter_obj.end.kind != "quiet"):
-                quiet_act = "reopen"  # a fade-out belongs to a quiet end: this chapter's was taken away or changed meanwhile
-        # When the running chapter stops being current, if that is known and may come before the next start: its fixed end,
-        # or another default taking over at midnight. None for a chapter with no end (the next start alone counts).
-        ends_at = current.end if current is not None and current.end is not None else None
-        if beneath is not None and beneath.running is not None and beneath.next is not None:
-            ends_at = beneath.next["at"]
-        if (
-            chapter_obj
-            and chapter_obj.reevaluate
-            and not swap_applies
-            and not stands.pickup
-            and quiet_act is None
-            and "sky" in applied  # (a look applied before light levels were remembered: not held)
-            and isinstance(applied["sky"], str)
-            and self.daylight.sky.cfg.index(applied["sky"]) is not None  # (a level since taken out of Settings: not held)
-            and its_record
-            and look_sent(self.look_on.record)
-        ):
-            held = self._sky_quiet(now, chapter_obj, nxt, s, ends_at)
-            if held:
-                ctx = {**ctx, **self.daylight.context(applied["sky"])}
-        forced = current.forced_variant if current else None
-        variant = self.choices.look(chapter_obj, forced, ctx, src_day, s) if chapter_obj else None  # judged for its own day
-        if held and chapter_obj:
-            # Now says "holding" only when it changes something people would see: the live level would choose another
-            # look, and the building's lights are on (run only when occupied keeps them off while it is empty).
-            live = self.choices.look(chapter_obj, forced, live_ctx, src_day, s)
-            if (live.key if live else None) == (variant.key if variant else None) or (presence is not None and presence.state != "in_use"):
-                held = None
-
-        # A template change into a day that runs only when occupied lets the sensors decide. It comes up only when the
-        # building is in use: not into an empty building (whoever walks in gets it at once), not over a fade-off (it
-        # carries on), and not over lights found on with nobody on the sensors (they get the usual quiet time, under a
-        # hold, as when run only when occupied starts on a lit building). Why it waits is the swap's outcome.
-        swap_waits: str | None = None
-        if presence and swap_applies:
-            if presence.state in ("empty", "fading_off"):
-                swap_waits = presence.state
-            elif self.only_occupied.hold_wanted:
-                swap_waits = "quiet"
-        if swap and self.only_occupied.record and self.only_occupied.record.awaits_arrival:
-            self.only_occupied.record.awaits_arrival = False  # a later switch settles what an earlier one left waiting
-            self._persist_runtime()
-        # (a night with a start marked after midnight: the row marked so that comes next, if one does)
-        self.lamp_night.at_change(current, src_iso, found.night, t.day)
-        if presence and run is not None and (presence.state != "in_use" or self.only_occupied.hold_wanted):
-            # Nothing is sent to an empty building, and lights someone set by hand are theirs: the chapter
-            # counts as current without being applied, so it is neither applied late nor releases their hold.
-            if swap_waits and swap and swap["changed"]:
-                # The new template's chapter, even with the old one's id (Duplicate keeps them): its look is the one
-                # counted as current, and its music is left for whoever comes in, unless the switch keeps what plays.
-                music = {**self.look_on.music_on(), "key": f"{src_iso}|{current.chapter_id}" if swap["music"] == "keep" else None}
-                self.look_on.note_current(run, variant, now, ctx["sky"], music=music)
-            else:
-                self.look_on.note_current(run, variant, now, ctx["sky"])
-        if self.only_occupied.hold_wanted:
-            reason, self.only_occupied.hold_wanted = self.only_occupied.hold_wanted, None
-            if presence:
-                self.hold.begin(reason, by_hand=reason != LIGHTS_FOUND_ON)
-
-        judging = self.keypad_changes.judging_to_put_back  # a change to put back, or hold
-        vkey = variant.key if variant else None
-        # A template change that does not apply now never rewrites or forgets the record of a chapter it is not about and whose look
-        # is on (`Overlays.look_is_on`, as the tick began): that chapter goes on as it was. A chapter of yesterday's is one, and so is a
-        # default beneath that is still the day's default after the change.
-        keeps_record = bool(swap and counts.look_was_on and (not about_it or (t.dflt is not None and chapter_obj.id == t.dflt.id)))
-        if swap and not can_apply:
-            swap["outcome"] = "off" if self.switch.paused is not None else "disconnected" if not self.ha.connected.is_set() else "nothing"
-            if swap["changed"] and swap["outcome"] != "nothing" and not keeps_record:
-                # Not applied now. Forget what was applied, so the new template's look comes up as soon as
-                # Cadence can act again, even when its chapter has the same id as the old one.
-                self.look_on.record = None
-                self._persist_runtime()
-        elif swap and not swap_applies:
-            # From the next chapter, or the new template has not started yet today: the chapter counts as current without being
-            # applied, and stays that way through variant changes until a chapter starts. Nothing is sent, so a fade-out of it that
-            # is under way goes on, and the record still says so.
-            if not keeps_record:
-                self.look_on.record = {
-                    "date": src_iso,
-                    "chapter_id": current.chapter_id,
-                    "variant_key": vkey,
-                    "at": now.isoformat(),
-                    "scenes": [],
-                    "music": self.look_on.music_on(),
-                    "deferred": True,
-                    **({"closing": applied["closing"]} if fading else {}),
-                }
-                self._persist_runtime()
-            swap["outcome"] = "not_started" if carried else "next_chapter"
-            if (
-                carried
-                and next_after(chapters, now) is None
-                and (has_own_end(current) or self.defaults.picks_default(self.defaults.pick_of_no_template(), s))
-            ):
-                # Nothing of today's is still to start: what is on from yesterday runs on, to its own end when it has one, and only
-                # then what is beneath today, if anything. (A storyline with neither an end nor a default is told what it was.)
-                swap.update(outcome="runs_on", runs_on={"name": current.name, "ends": has_own_end(current)})
-            if swap["outcome"] == "next_chapter":
-                # Where the new template takes over: its own next chapter today (the answer names it).
-                upcoming = next_after(chapters, now)
-                if upcoming is not None and upcoming.tail:
-                    # A row marked after midnight starts tomorrow, and runs only if tomorrow lets it: the new template does not
-                    # take over at it otherwise, and the answer says "from the next chapter".
-                    after = self.rows.resolve(add_days(t.day, 1), s, live=True)[2]
-                    later = (r for r in chapters if r.tail and r.enabled and datetime.fromisoformat(r.start or r.nominal) > now)
-                    upcoming = next((r for r in later if lets_run(r, after)), None)
-                if upcoming:
-                    start = datetime.fromisoformat(upcoming.start).strftime("%H:%M") if upcoming.start else None
-                    swap["next"] = {"name": upcoming.name, "start": start}
-
-        # Chapter boundary => release a hold
-        chapter_changed = current is not None and not is_record_of(self.look_on.record, src_day, current.chapter_id)
-        # (Not on a first start, before Home Assistant has ever said where the building is: the clock is UTC then,
-        # and the chapter it names is not the building's.)
-        hold_over = chapter_changed and self.place.known()
-        # A timed hold (a chapter that holds for a set time) also ends when its minutes are up. The lights then fade back
-        # to the chapter's look, below, by the same path and on the same conditions as any look. While Home Assistant is
-        # not connected (the first tick after a start runs before it is) the hold waits, so the fade back is not lost.
-        timed_out = bool(
-            self.hold.timed and self.hold.until and now >= datetime.fromisoformat(self.hold.until) and self.ha.connected.is_set()
-        )
-        fade_back: str | None = None
-        resumed = False  # the fade back is a person's Resume: the look at once (below)
-        if self.hold.active and (hold_over or timed_out):
-            if hold_over:
-                self.hold.release("released at chapter change", "chapter")
-            else:
-                since, until = self.hold.since, self.hold.until
-                self.hold.release("timeout elapsed", "timeout")
-                lasted = (datetime.fromisoformat(until) - datetime.fromisoformat(since)).total_seconds() / 60 if since and until else 0
-                fade_back = f"Hold over after {round(lasted, 1):g} minutes: fading back to "
-        at_once = False  # a chapter that comes on goes at once
-        if self._resumed and self.ha.connected.is_set():
-            # A person's Resume since the last tick (`resume_hold`), or Cadence is on again (`Switch.on`): the look goes back by the
-            # fade back's path, below, on the same conditions (a hold begun again since is one of them), but at once, as a look
-            # applied by hand is. When the chapter changed meanwhile its own look comes up, as at any chapter change, and at once
-            # only for a person who switched Cadence on. Taken once; while Home Assistant is not connected it waits, as a timed
-            # hold's end does.
-            at_once, self._resumed = self._resumed == "chapter", None
-            if not chapter_changed:
-                fade_back, resumed = "Resumed: back to ", True
-        # After an outage the look goes out again by the fade back's path, below, on the same conditions, once its keypads are
-        # there. What sends a look of its own on this tick, or is to, ends that: a hold's end, a Resume, a template change, or a
-        # chapter that changed meanwhile, whose own look comes up as at any chapter change. So does a fade-out: the default's
-        # look goes out when it is over, as after a restart.
-        look = self._look_to_go_back_to(run, variant) if run is not None else None
-        ended = chapter_changed or swap is not None or fade_back is not None or fading
-        here = was_connected and self.ha.connected.is_set()
-        after_outage = self.outage.look_again(s, now, look, mono=mono, here=here, ended=ended, judging=judging)
-        fade_back = after_outage or fade_back
-
-        fades_to, default_day = self.ends.default_beneath(t, found.night) if quiet_act == "close" else (None, t.day)
-
-        if can_apply and swap and swap_applies and swap_waits:
-            # Nothing is sent and a manual hold stays: "empty", "fading_off" or "quiet".
-            swap["outcome"] = swap_waits
-            if presence and swap_waits == "quiet" and swap["changed"] and stands.started:
-                # Lights found on as the switch started run only when occupied: the hold just begun is the switch's,
-                # and the first person seen gets the new look (`OnlyOccupied.step`).
-                presence.awaits_arrival = True
-                self._persist_runtime()
-                swap["arrival"] = True
-            elif swap_waits == "quiet" and not stands.started:
-                swap["by_hand"] = True  # someone switched or touched a light: the hold is theirs, and is left alone
-        elif can_apply and swap and swap_applies:
-            # (Someone who walked in on this tick gets the new template's look here, with the fade that was asked for.)
-            if self.hold.active:
-                if swap.get("away"):
-                    self.hold.release("released by away mode", "away")
-                else:
-                    self.hold.release("released by template change", "template")
-            # music auto: when the new chapter's music is what already plays, it is left playing
-            wanted = chapter_obj.music.actions(self.choices.music(chapter_obj, src_day, s, live=True)) if chapter_obj.music else []
-            same_music = self.chapter_music.signature(wanted) == self.look_on.music_on().get("sig")
-            keep_music = swap["music"] == "keep" or (swap["music"] == "auto" and same_music)
-            swap.update(outcome="applied", chapter=current.chapter_id, variant=vkey)
-            await self.sender.send(
-                Send(
-                    t,
-                    run,
-                    variant,
-                    entering_chapter=True,
-                    ctx=ctx,
-                    fade_seconds_override=swap["fade_seconds"],
-                    music="keep" if keep_music else "run",
-                    prefix=swap.get("prefix") or "Template change → ",
-                    transition=swap.get("transition", True),
-                )
-            )
-        elif can_apply and stands.pickup:
-            if self.hold.active:
-                self.hold.release("released: the building is in use again", "in_use")
-            self.day_journal.event("lights_on", cause=stands.pickup)
-            await self.sender.send(
-                Send(
-                    t,
-                    run,
-                    variant,
-                    entering_chapter=True,
-                    ctx=ctx,
-                    quick=True,
-                    prefix=f"In use ({stands.pickup}) → ",
-                )
-            )
-        elif fades_to is not None:
-            # The building has been quiet for the end's minutes: the lights fade to the default beneath, over its own fade. The
-            # chapter is still the one on until that is over, and the record says so (`closing`).
-            if self.hold.active:
-                self.hold.release("released: the building is quiet", "quiet")
-            quiet = quiet_for(chapter_obj.end) / timedelta(minutes=1)
-            fade = self.ends.fade_out_to(fades_to, s)
-            was_on = vkey if chapter_changed else self.look_on.record.get("variant_key")  # (the chapter's look, which the record keeps)
-            await self.sender.send(
-                Send(
-                    t,
-                    replace(run, chapter=fades_to, day=default_day),  # (the default's look, under the row of the chapter that fades out)
-                    self.choices.look(fades_to, None, ctx, default_day, s),
-                    entering_chapter=True,
-                    ctx=ctx,
-                    music="keep",
-                    prefix=f"'{current.name}' has been quiet for {quiet:g} min: fading to ",
-                    closing={"chapter_id": current.chapter_id, "variant_key": was_on, "until": (now + fade).isoformat()},
-                )
-            )
-            self.day_journal.event("fading_off", quiet=minutes(quiet), fade=minutes(fade / timedelta(minutes=1)))
-        elif quiet_act == "reopen" and (seen_by or not self.hold.active):
-            # Someone seen ends a manual hold, as someone who walks in does. When nobody was, and it is the chapter's end that is
-            # gone, the look waits for the hold, also for one that began on this very tick.
-            if self.hold.active:
-                self.hold.release("released: the building is in use again", "in_use")
-            why = f"Someone is here ({seen_by})" if seen_by else f"'{current.name}' no longer ends when the building is quiet"
-            await self.sender.send(
-                Send(
-                    t,
-                    run,
-                    look,
-                    entering_chapter=True,
-                    ctx=ctx,
-                    music="keep",
-                    quick=True,
-                    prefix=f"{why}: back to ",
-                )
-            )
-            if seen_by:
-                self.day_journal.event("lights_on", cause=seen_by)
-        elif can_apply and in_use and not self.hold.active and not fading:
-            # (While the chapter fades out none of its looks is sent but the one brought back above: not a new look of it, nor
-            # the one a hold's end or a Resume puts back, for a keypad pressed in the moment the fade-out was being sent.)
-            want = {"date": src_iso, "chapter_id": current.chapter_id, "variant_key": vkey}
-            have = {k: (self.look_on.record or {}).get(k) for k in want}
-            waiting = bool((self.look_on.record or {}).get("deferred")) and not chapter_changed  # a swap "from the next chapter"
-            if fade_back and not waiting:
-                # The hold's minutes are up, a person resumed, or Cadence is back after an outage: the chapter's look again, its
-                # music left as it is; at the chapter's own fade, but at once for a person's Resume (`quick`: only the fade and
-                # what follows from it, the slow fade's `transition`, change; it is not a look applied by hand), and after an
-                # outage over what is left of the look's own fade when it would still be under way.
-                # A look only noted was never on (an empty building, a template change that waited): there is nothing to go
-                # back to.
-                if not (self.look_on.record or {}).get("noted"):
-                    # (a chapter with no look of its own fades the lamps of the default beneath: None is that look)
-                    same = (look.key if look else None) == have["variant_key"]
-                    left = self._look_fade_left(now) if after_outage and same else None
-                    returning = self.away_mode.record is not None and self.away_mode.record.state == "returning"
-                    await self.sender.send(
-                        Send(
-                            t,
-                            run,
-                            look,
-                            entering_chapter=True,
-                            ctx=ctx,
-                            music="keep",
-                            quick=resumed,
-                            prefix=fade_back,
-                            fade_left=left,
-                            transition=not (left and returning),  # (the fade back to the away lights has its own state)
-                        )
-                    )
-            elif have != want and not waiting and self.outage.resend is None and not (judging and not chapter_changed):
-                # (While a change on a chapter that puts its lights back is judged, no new look of the chapter is sent,
-                # as none would be under the hold a chapter that holds begins at once. While the look to send again after an
-                # outage waits, neither: the look that goes out then is the one wanted then.)
-                if chapter_changed or chapter_obj.reevaluate or self.look_on.record is None:
-                    # A change of look inside the running chapter goes at once, as for whoever walks in, when someone is seen now,
-                    # nobody was at the last tick, and the look would be another with nobody seen. Any other change, and a chapter
-                    # that comes on, takes the chapter's fade. It compares with the last tick, not with when the look was chosen:
-                    # people come and go without the look changing. The last tick must have found nobody. One that could not tell
-                    # (none yet after a start, Home Assistant away, a sensor not answering, a mode that had its own idea of motion)
-                    # does not say that anyone has just come: someone found by the first tick that can tell gets the look at the
-                    # chapter's pace, and once a tick has found nobody, whoever comes next gets it at once.
-                    just_seen = False
-                    if seen is True and self._last_sighting is False and not chapter_changed:
-                        unseen = self.choices.look(chapter_obj, forced, {**ctx, "motion": False}, src_day, s)
-                        just_seen = (unseen.key if unseen else None) != vkey
-                    await self.sender.send(Send(t, run, variant, entering_chapter=chapter_changed, ctx=ctx, quick=just_seen or at_once))
-        self._last_sighting = seen  # (not before: whoever came on a tick that broke while sending has still just come on the next)
-        self.outage.dealt_with(here)
-        if self.look_watch.unwatched:
-            look_on = (src_day, current.chapter_id, vkey, chapter_obj.reevaluate) if current and chapter_obj else None
-            self.look_watch.take_up(was_connected, look_on)
-        # Cadence is running the look: a lamp that comes back is sent its level.
-        self.lamps.running = can_apply and not self.hold.active and not judging and in_use
-        try:
-            self.lamps.ensure_stepping()  # a fade resumed at start-up, before the event loop ran, steps from the first tick
-            self.lamps.catch_up()
-            self.lamps.say_kept_back()
-        except Exception:  # noqa: BLE001 — the lamps must never stop the tick
-            log.warning("the lamp fade could not be carried on", exc_info=True)
-
-        if current and chapter_obj and not carried:
-            # The running chapter's row shows the music that was started for it: a condition on a sensor may no
-            # longer hold, and the music does not change while the chapter runs. While the chapter's music has not
-            # run (Cadence switched off, an empty building, a template change that kept what was playing), the row keeps
-            # the music Cadence would run now.
-            on = self.look_on.music_on()
-            if on.get("ran") and on.get("key") == f"{src_iso}|{current.chapter_id}" and chapter_obj.music:
-                ran = next((c for c in chapter_obj.music.choices if c.id == on.get("choice")), None)
-                if ran or on.get("choice") is None:
-                    current.music = self.choices.music_rows(chapter_obj, ran)
-                    current.music_name = self.choices.music_name(ran)
-        self.chapter_music.mark_failed(t.day, chapters)
-
-        if self.look_on.transition and now >= datetime.fromisoformat(self.look_on.transition["until"]):
-            self.look_on.transition = None
-            self._persist_runtime()
-        left_in = band(
-            current,
-            away=self.away_mode.record,
-            paused=self.switch.paused is not None,
-            presence=self.only_occupied.record,
-            fading_out=self.timetable.fading_out(),
-            held=self.hold.active,
-        )
-        self.last_status = self.status.make(
-            found,
-            run,
-            variant,
-            tmpl=tmpl,
-            motion=motion,
-            motion_entity=motion_entity,
-            occupied=counts.occupied,
-            occupied_reason=counts.occupied_reason,
-            held=held,
-            transition=self.look_on.transition,
-            left_in=left_in,
-        )
-        # The running chapter's own minimum stay, for the tracker's next reading (the tracker runs before the tick
-        # knows which chapter is current, so a new chapter's stay counts from the tick after it came on).
-        self.daylight.stay = chapter_obj.pace.stay_minutes if chapter_obj and chapter_obj.pace else None
-        self.days_ahead.step(t.day, s, now)
-        self.emit({"type": "status", "status": self.last_status.model_dump()})
-        self.posting.post(self.last_status, s, plan, show=self.show_request, last_command=self.last_command)
-        if was_connected and self.ha.connected.is_set() and self.place.known():
-            self.outage.note_alive(s)
-        if not self.ha.connected.is_set() or self.outage.resend is not None:
-            self.outage.note_up(s)
-        if self.place.known():  # (else the date may not be the building's yet)
-            self.calendars.tidy(t.day)
-            self.rules_today.keep_judged_on(s)
+        self._carry_on(start, found, wanted, chosen)  # the lamps, and the lights to watch
+        self._report(start, day, found, counts, wanted)  # the status, the pages, Home Assistant
 
     def _begins(self) -> Start:
         """The time, the settings and the change asked for, taken once; what the last tick left for one tick only is forgotten."""
@@ -1355,6 +1008,472 @@ class Engine:
         # The swap as away left it: a change "from the next chapter" has its template chosen, not yet running.
         waits = bool(day.swap and day.swap.get("when") == "next_chapter")
         self.template_runs.note(found.today, found.run, day.tmpl, day.plan, paused=paused, waits=waits)
+
+    def _find_wanted(self, day: Settled, found: Found, counts: Counts, stands: Stands) -> Wanted:
+        """The look for the light and for whoever is there. Only a question: nothing is said, saved or sent."""
+        run, swap, s = found.run, day.swap, day.moment.s
+        # Whether this tick's template change is about the chapter running. A change of today's template is not about one still
+        # running from yesterday; a change Away makes is, whatever the hour: the building is moving to another template altogether.
+        about_it = bool(swap and (not found.carried or swap.get("away")))
+        can_apply = run is not None and self.switch.paused is None and self.ha.connected.is_set()
+        swap_applies = about_it and can_apply and swap["when"] == "now"
+        seen, motion, motion_entity = self._who_is_there(found, counts, stands, s)
+        in_use = stands.presence is None or stands.presence.state == "in_use"
+        fading = self.timetable.fading_out()
+        closing = self.look_on.record["closing"] if fading else None
+        # What this tick sends for the running chapter's end "when the building is quiet" (`ends.arm`): the fade-out to the default
+        # beneath ("close"), or the look back ("reopen", with who was seen). Nothing beside another look that goes out: a
+        # template change, someone who just walked in.
+        quiet_act: str | None = None
+        seen_by: str | None = None
+        if can_apply and in_use and swap is None and not stands.pickup:
+            quiet_act, seen_by = self._quiet_end_asks(run, fading)
+        # The sky is held back: during a deliberate fade, or near the chapter's end, the running chapter's look keeps
+        # the light level it was chosen with. Only the level: motion, asleep and occupied still change the look at once.
+        # A look that is not on yet is not held: a new chapter, a template change, someone walking into an empty
+        # building get the look for the sky as it is now, and so do a fade-out and a look that comes back from one.
+        held: str | None = None
+        if run is not None and not swap_applies and not stands.pickup and quiet_act is None:
+            held = self._sky_held(found, day.moment)
+        ctx = {**self.daylight.context(self.daylight.sky.state), "motion": motion, "asleep": found.today.asleep, "occupied": counts.occupied}
+        live_ctx = ctx
+        if held:
+            ctx = {**ctx, **self.daylight.context(self.look_on.record["sky"])}
+        variant = self.choices.look(run.chapter, run.row.forced_variant, ctx, run.day, s) if run is not None else None  # judged for its own day
+        if held:
+            # Now says "holding" only when it changes something people would see: the live level would choose another
+            # look, and the building's lights are on (run only when occupied keeps them off while it is empty).
+            live = self.choices.look(run.chapter, run.row.forced_variant, live_ctx, run.day, s)
+            if (live.key if live else None) == (variant.key if variant else None) or not in_use:
+                held = None
+        return Wanted(
+            variant=variant,
+            ctx=ctx,
+            held=held,
+            seen=seen,
+            motion=motion,
+            motion_entity=motion_entity,
+            can_apply=can_apply,
+            in_use=in_use,
+            about_it=about_it,
+            swap_applies=swap_applies,
+            fading=fading,
+            closing=closing,
+            quiet_act=quiet_act,
+            seen_by=seen_by,
+        )
+
+    def _who_is_there(self, found: Found, counts: Counts, stands: Stands, s: Settings) -> tuple[bool | None, bool | None, str | None]:
+        """What the looks take for motion: the building in use, or a visit, in the two modes; else whether someone is seen on the
+        chapter's own sensor, which nobody asks in the modes (`seen`, the first, is None then, as when the sensor cannot tell). The
+        last: the sensor asked."""
+        if stands.presence:
+            return None, stands.presence.state == "in_use", self.sensors.label(counts.pcfg.sensor, s)
+        if self.away_mode.record:
+            return None, self.away_mode.record.state == "visit", self.sensors.label(s.away.sensor, s)
+        seen, motion_entity = self.sensors.motion(s, found.run.chapter if found.run is not None else None)
+        return seen, seen, motion_entity
+
+    def _quiet_end_asks(self, run: Running, fading: bool) -> tuple[str | None, str | None]:
+        """What the running chapter's quiet end asks of this tick, and who was seen. Nothing for a chapter that waits for the next one,
+        whose look was never sent, unless it is fading out."""
+        record = self.look_on.record
+        if is_record_of(record, run.day, run.chapter.id) and record.get("deferred") and not fading:
+            return None, None
+        quiet_act, seen_by = self.ends.quiet_act or (None, None)
+        if fading and quiet_act is None and not self.hold.active and (run.chapter.end is None or run.chapter.end.kind != "quiet"):
+            quiet_act = "reopen"  # a fade-out belongs to a quiet end: this chapter's was taken away or changed meanwhile
+        return quiet_act, seen_by
+
+    def _sky_held(self, found: Found, moment: Moment) -> str | None:
+        """Why the look that is on keeps the light level it was chosen with (`_sky_quiet`), else None."""
+        run, record, beneath = found.run, self.look_on.record or {}, found.beneath
+        if not (
+            run.chapter.reevaluate
+            and isinstance(record.get("sky"), str)  # (a look applied before light levels were remembered: not held)
+            and self.daylight.sky.cfg.index(record["sky"]) is not None  # (a level since taken out of Settings: not held)
+            and is_record_of(record, run.day, run.chapter.id)
+            and look_sent(record)
+        ):
+            return None
+        # When the running chapter stops being current, if that is known and may come before the next start: its fixed end,
+        # or another default taking over at midnight. None for a chapter with no end (the next start alone counts).
+        ends_at = run.row.end
+        if beneath is not None and beneath.running is not None and beneath.next is not None:
+            ends_at = beneath.next["at"]
+        return self._sky_quiet(moment.now, run.chapter, found.nxt, moment.s, ends_at)
+
+    def _count_unsent(self, day: Settled, found: Found, counts: Counts, stands: Stands, wanted: Wanted) -> str | None:
+        """What counts as on though nothing is sent: the chapter of an empty building, and a template change that does not apply now.
+        Returns why a change that would apply waits for the sensors: "empty", "fading_off", "quiet", or None."""
+        run, swap, presence = found.run, day.swap, stands.presence
+        # A template change into a day that runs only when occupied lets the sensors decide. It comes up only when the
+        # building is in use: not into an empty building (whoever walks in gets it at once), not over a fade-off (it
+        # carries on), and not over lights found on with nobody on the sensors (they get the usual quiet time, under a
+        # hold, as when run only when occupied starts on a lit building). Why it waits is the swap's outcome.
+        waits: str | None = None
+        if presence and wanted.swap_applies:
+            if presence.state in ("empty", "fading_off"):
+                waits = presence.state
+            elif self.only_occupied.hold_wanted:
+                waits = "quiet"
+        if swap and self.only_occupied.record and self.only_occupied.record.awaits_arrival:
+            self.only_occupied.record.awaits_arrival = False  # a later switch settles what an earlier one left waiting
+            self._persist_runtime()
+        if run is not None:
+            # (a night with a start marked after midnight: the row marked so that comes next, if one does)
+            self.lamp_night.at_change(run.row, run.day.isoformat(), found.night, day.moment.day)
+        if presence and run is not None and (presence.state != "in_use" or self.only_occupied.hold_wanted):
+            # Nothing is sent to an empty building, and lights someone set by hand are theirs: the chapter
+            # counts as current without being applied, so it is neither applied late nor releases their hold.
+            music: dict | None = None
+            if waits and swap and swap["changed"]:
+                # The new template's chapter, even with the old one's id (Duplicate keeps them): its look is the one
+                # counted as current, and its music is left for whoever comes in, unless the switch keeps what plays.
+                music = {**self.look_on.music_on(), "key": f"{run.day.isoformat()}|{run.row.chapter_id}" if swap["music"] == "keep" else None}
+            self.look_on.note_current(run, wanted.variant, day.moment.now, wanted.ctx["sky"], music=music)
+        if self.only_occupied.hold_wanted:  # (after the chapter is noted: a hold on one not noted yet would end at once, as at a new chapter)
+            reason, self.only_occupied.hold_wanted = self.only_occupied.hold_wanted, None
+            if presence:
+                self.hold.begin(reason, by_hand=reason != LIGHTS_FOUND_ON)
+        if swap and not wanted.swap_applies:
+            self._not_applied_now(day, found, counts, wanted)
+        return waits
+
+    def _not_applied_now(self, day: Settled, found: Found, counts: Counts, wanted: Wanted) -> None:
+        """A template change that does not apply now: what counts as on from here, and what came of the change."""
+        run, swap, now = found.run, day.swap, day.moment.now
+        # It never rewrites or forgets the record of a chapter it is not about and whose look is on (`Overlays.look_is_on`, as
+        # the tick began): that chapter goes on as it was. A chapter of yesterday's is one, and so is a default beneath that is
+        # still the day's default after the change.
+        dflt = found.today.dflt
+        keeps_record = counts.look_was_on and (not wanted.about_it or (dflt is not None and run.chapter.id == dflt.id))
+        if not wanted.can_apply:
+            swap["outcome"] = "off" if self.switch.paused is not None else "disconnected" if not self.ha.connected.is_set() else "nothing"
+            if swap["changed"] and swap["outcome"] != "nothing" and not keeps_record:
+                # Not applied now. Forget what was applied, so the new template's look comes up as soon as
+                # Cadence can act again, even when its chapter has the same id as the old one.
+                self.look_on.record = None
+                self._persist_runtime()
+            return
+        # From the next chapter, or the new template has not started yet today: the chapter counts as current without being
+        # applied, and stays that way through variant changes until a chapter starts. Nothing is sent, so a fade-out of it that
+        # is under way goes on, and the record still says so.
+        if not keeps_record:
+            self.look_on.record = {
+                "date": run.day.isoformat(),
+                "chapter_id": run.row.chapter_id,
+                "variant_key": wanted.key,
+                "at": now.isoformat(),
+                "scenes": [],
+                "music": self.look_on.music_on(),
+                "deferred": True,
+                **({"closing": wanted.closing} if wanted.fading else {}),
+            }
+            self._persist_runtime()
+        if not run.carried:
+            swap["outcome"] = "next_chapter"
+            if upcoming := self._takes_over_at(day, found):
+                start = datetime.fromisoformat(upcoming.start).strftime("%H:%M") if upcoming.start else None
+                swap["next"] = {"name": upcoming.name, "start": start}
+            return
+        swap["outcome"] = "not_started"
+        if next_after(found.chapters, now) is None and (
+            has_own_end(run.row) or self.defaults.picks_default(self.defaults.pick_of_no_template(), day.moment.s)
+        ):
+            # Nothing of today's is still to start: what is on from yesterday runs on, to its own end when it has one, and only
+            # then what is beneath today, if anything. (A storyline with neither an end nor a default is told what it was.)
+            swap.update(outcome="runs_on", runs_on={"name": run.row.name, "ends": has_own_end(run.row)})
+
+    def _takes_over_at(self, day: Settled, found: Found) -> ResolvedChapter | None:
+        """Where a new template takes over: its own next chapter today (the answer names it)."""
+        now = day.moment.now
+        upcoming = next_after(found.chapters, now)
+        if upcoming is None or not upcoming.tail:
+            return upcoming
+        # A row marked after midnight starts tomorrow, and runs only if tomorrow lets it: the new template does not
+        # take over at it otherwise, and the answer says "from the next chapter".
+        after = self.rows.resolve(add_days(day.moment.day, 1), day.moment.s, live=True)[2]
+        later = (r for r in found.chapters if r.tail and r.enabled and datetime.fromisoformat(r.start or r.nominal) > now)
+        return next((r for r in later if lets_run(r, after)), None)
+
+    def _look_again(self, start: Start, day: Settled, found: Found, wanted: Wanted, *, here: bool, judging: bool) -> Again:
+        """Whether the chapter changed, and whether its look is to go out again. A hold that is over is released here."""
+        run, now = found.run, start.moment.now
+        # Chapter boundary => release a hold
+        chapter_changed = run is not None and not is_record_of(self.look_on.record, run.day, run.row.chapter_id)
+        # (Not on a first start, before Home Assistant has ever said where the building is: the clock is UTC then,
+        # and the chapter it names is not the building's.)
+        hold_over = chapter_changed and self.place.known()
+        # A timed hold (a chapter that holds for a set time) also ends when its minutes are up. The lights then fade back
+        # to the chapter's look, by the same path and on the same conditions as any look. While Home Assistant is
+        # not connected (the first tick after a start runs before it is) the hold waits, so the fade back is not lost.
+        timed_out = bool(
+            self.hold.timed and self.hold.until and now >= datetime.fromisoformat(self.hold.until) and self.ha.connected.is_set()
+        )
+        why: str | None = None
+        resumed = at_once = False
+        if self.hold.active and hold_over:
+            self.hold.release("released at chapter change", "chapter")
+        elif self.hold.active and timed_out:
+            since, until = self.hold.since, self.hold.until
+            self.hold.release("timeout elapsed", "timeout")
+            lasted = (datetime.fromisoformat(until) - datetime.fromisoformat(since)).total_seconds() / 60 if since and until else 0
+            why = f"Hold over after {round(lasted, 1):g} minutes: fading back to "
+        if self._resumed and self.ha.connected.is_set():
+            # A person's Resume since the last tick (`resume_hold`), or Cadence is on again (`Switch.on`): the look goes back by the
+            # fade back's path, on the same conditions (a hold begun again since is one of them), but at once, as a look
+            # applied by hand is. When the chapter changed meanwhile its own look comes up, as at any chapter change, and at once
+            # only for a person who switched Cadence on. Taken once; while Home Assistant is not connected it waits, as a timed
+            # hold's end does.
+            at_once, self._resumed = self._resumed == "chapter", None
+            if not chapter_changed:
+                why, resumed = "Resumed: back to ", True
+        # After an outage the look goes out again by the fade back's path, on the same conditions, once its keypads are
+        # there. What sends a look of its own on this tick, or is to, ends that: a hold's end, a Resume, a template change, or a
+        # chapter that changed meanwhile, whose own look comes up as at any chapter change. So does a fade-out: the default's
+        # look goes out when it is over, as after a restart.
+        look = self._look_to_go_back_to(run, wanted.variant) if run is not None else None
+        ended = chapter_changed or day.swap is not None or why is not None or wanted.fading
+        after_outage = self.outage.look_again(start.moment.s, now, look, mono=start.mono, here=here, ended=ended, judging=judging)
+        return Again(chapter_changed, look, after_outage or why, resumed=resumed, after_outage=after_outage is not None, at_once=at_once)
+
+    def _choose(self, start: Start, day: Settled, found: Found, stands: Stands, wanted: Wanted, waits: str | None) -> Chosen:
+        """What goes out on this tick, if anything. A hold that it ends is released here, just before it is sent."""
+        judging = self.keypad_changes.judging_to_put_back
+        here = start.connected and self.ha.connected.is_set()
+        again = self._look_again(start, day, found, wanted, here=here, judging=judging)
+        return Chosen(self._goes_out(day, found, stands, wanted, waits, again, judging), here=here, judging=judging)
+
+    def _goes_out(
+        self, day: Settled, found: Found, stands: Stands, wanted: Wanted, waits: str | None, again: Again, judging: bool
+    ) -> Send | None:
+        """The first of the six that fits."""
+        fades_to, of = self.ends.default_beneath(found.today, found.night) if wanted.quiet_act == "close" else (None, None)
+        if wanted.swap_applies and waits:
+            self._change_waits(day.swap, stands, waits)
+            return None
+        if wanted.swap_applies:
+            return self._for_a_change(day, found, wanted)
+        if wanted.can_apply and stands.pickup:
+            return self._for_an_arrival(found, stands.pickup, wanted)
+        if fades_to is not None:
+            return self._fade_out(day, found, wanted, again, fades_to, of)
+        if wanted.quiet_act == "reopen" and (wanted.seen_by or not self.hold.active):
+            return self._back_from_a_fade_out(found, wanted, again)
+        if not wanted.can_apply or not wanted.in_use or self.hold.active or wanted.fading:
+            # (While the chapter fades out none of its looks is sent but the one brought back above: not a new look of it, nor
+            # the one a hold's end or a Resume puts back, for a keypad pressed in the moment the fade-out was being sent.)
+            return None
+        if (self.look_on.record or {}).get("deferred") and not again.chapter_changed:
+            return None  # a swap "from the next chapter"
+        return self._the_look_again(day, found, wanted, again) if again.why else self._a_new_look(day, found, wanted, again, judging)
+
+    def _change_waits(self, swap: Swap, stands: Stands, waits: str) -> None:
+        """A template change that waits for the sensors: nothing is sent and a manual hold stays ("empty", "fading_off" or "quiet")."""
+        swap["outcome"] = waits
+        if stands.presence and waits == "quiet" and swap["changed"] and stands.started:
+            # Lights found on as the switch started run only when occupied: the hold just begun is the switch's,
+            # and the first person seen gets the new look (`OnlyOccupied.step`).
+            stands.presence.awaits_arrival = True
+            self._persist_runtime()
+            swap["arrival"] = True
+        elif waits == "quiet" and not stands.started:
+            swap["by_hand"] = True  # someone switched or touched a light: the hold is theirs, and is left alone
+
+    def _for_a_change(self, day: Settled, found: Found, wanted: Wanted) -> Send:
+        """The look for a template change. (Someone who walked in on this tick gets it here too, with the fade that was asked for.)"""
+        run, swap = found.run, day.swap
+        if self.hold.active:
+            if swap.get("away"):
+                self.hold.release("released by away mode", "away")
+            else:
+                self.hold.release("released by template change", "template")
+        # music auto: when the new chapter's music is what already plays, it is left playing
+        music = run.chapter.music
+        actions = music.actions(self.choices.music(run.chapter, run.day, day.moment.s, live=True)) if music else []
+        same_music = self.chapter_music.signature(actions) == self.look_on.music_on().get("sig")
+        keep_music = swap["music"] == "keep" or (swap["music"] == "auto" and same_music)
+        swap.update(outcome="applied", chapter=run.row.chapter_id, variant=wanted.key)
+        return Send(
+            found.today,
+            run,
+            wanted.variant,
+            entering_chapter=True,
+            ctx=wanted.ctx,
+            fade_seconds_override=swap["fade_seconds"],
+            music="keep" if keep_music else "run",
+            prefix=swap.get("prefix") or "Template change → ",
+            transition=swap.get("transition", True),
+        )
+
+    def _for_an_arrival(self, found: Found, pickup: str, wanted: Wanted) -> Send:
+        """The look for a building that has just come into use."""
+        if self.hold.active:
+            self.hold.release("released: the building is in use again", "in_use")
+        self.day_journal.event("lights_on", cause=pickup)  # (before the look, as the journal has it)
+        return Send(found.today, found.run, wanted.variant, entering_chapter=True, ctx=wanted.ctx, quick=True, prefix=f"In use ({pickup}) → ")
+
+    def _fade_out(self, day: Settled, found: Found, wanted: Wanted, again: Again, fades_to: Chapter, of: date) -> Send:
+        """The building has been quiet for the end's minutes: the lights fade to the default beneath, over its own fade. The
+        chapter is still the one on until that is over, and the record says so (`closing`)."""
+        run, s, now = found.run, day.moment.s, day.moment.now
+        if self.hold.active:
+            self.hold.release("released: the building is quiet", "quiet")
+        quiet = quiet_for(run.chapter.end) / timedelta(minutes=1)
+        fade = self.ends.fade_out_to(fades_to, s)
+        was_on = wanted.key if again.chapter_changed else self.look_on.record.get("variant_key")  # (the chapter's look, which the record keeps)
+        return Send(
+            found.today,
+            replace(run, chapter=fades_to, day=of),  # (the default's look, under the row of the chapter that fades out)
+            self.choices.look(fades_to, None, wanted.ctx, of, s),
+            entering_chapter=True,
+            ctx=wanted.ctx,
+            music="keep",
+            prefix=f"'{run.row.name}' has been quiet for {quiet:g} min: fading to ",
+            closing={"chapter_id": run.row.chapter_id, "variant_key": was_on, "until": (now + fade).isoformat()},
+            then=("fading_off", {"quiet": minutes(quiet), "fade": minutes(fade / timedelta(minutes=1))}),
+        )
+
+    def _back_from_a_fade_out(self, found: Found, wanted: Wanted, again: Again) -> Send:
+        """The look back from the fade-out to the default beneath. Someone seen ends a manual hold, as someone who walks in does. When
+        nobody was, and it is the chapter's end that is gone, the look waits for the hold, also for one that began on this very tick."""
+        run, seen_by = found.run, wanted.seen_by
+        if self.hold.active:
+            self.hold.release("released: the building is in use again", "in_use")
+        why = f"Someone is here ({seen_by})" if seen_by else f"'{run.row.name}' no longer ends when the building is quiet"
+        return Send(
+            found.today,
+            run,
+            again.look,
+            entering_chapter=True,
+            ctx=wanted.ctx,
+            music="keep",
+            quick=True,
+            prefix=f"{why}: back to ",
+            then=("lights_on", {"cause": seen_by}) if seen_by else None,
+        )
+
+    def _the_look_again(self, day: Settled, found: Found, wanted: Wanted, again: Again) -> Send | None:
+        """The hold's minutes are up, a person resumed, or Cadence is back after an outage: the chapter's look again, its
+        music left as it is; at the chapter's own fade, but at once for a person's Resume (`quick`: only the fade and
+        what follows from it, the slow fade's `transition`, change; it is not a look applied by hand), and after an
+        outage over what is left of the look's own fade when it would still be under way."""
+        record = self.look_on.record or {}
+        if record.get("noted"):
+            return None  # never on (an empty building, a template change that waited): there is nothing to go back to
+        # (a chapter with no look of its own fades the lamps of the default beneath: None is that look)
+        same = (again.look.key if again.look else None) == record.get("variant_key")
+        left = self._look_fade_left(day.moment.now) if again.after_outage and same else None
+        returning = self.away_mode.record is not None and self.away_mode.record.state == "returning"
+        return Send(
+            found.today,
+            found.run,
+            again.look,
+            entering_chapter=True,
+            ctx=wanted.ctx,
+            music="keep",
+            quick=again.resumed,
+            prefix=again.why,
+            fade_left=left,
+            transition=not (left and returning),  # (the fade back to the away lights has its own state)
+        )
+
+    def _a_new_look(self, day: Settled, found: Found, wanted: Wanted, again: Again, judging: bool) -> Send | None:
+        """The look of a chapter that comes on, or another look of the one running."""
+        run = found.run
+        if not again.chapter_changed:
+            # (While a change on a chapter that puts its lights back is judged, no new look of the chapter is sent,
+            # as none would be under the hold a chapter that holds begins at once.)
+            if self.look_on.record.get("variant_key") == wanted.key or judging or not run.chapter.reevaluate:
+                return None
+        if self.outage.resend is not None:
+            return None  # (while the look to send again after an outage waits, neither: the look that goes out then is the one wanted then)
+        # A change of look inside the running chapter goes at once, as for whoever walks in, when someone is seen now,
+        # nobody was at the last tick, and the look would be another with nobody seen. Any other change, and a chapter
+        # that comes on, takes the chapter's fade. It compares with the last tick, not with when the look was chosen:
+        # people come and go without the look changing. The last tick must have found nobody. One that could not tell
+        # (none yet after a start, Home Assistant away, a sensor not answering, a mode that had its own idea of motion)
+        # does not say that anyone has just come: someone found by the first tick that can tell gets the look at the
+        # chapter's pace, and once a tick has found nobody, whoever comes next gets it at once.
+        just_seen = False
+        if wanted.seen is True and self._last_sighting is False and not again.chapter_changed:
+            unseen = self.choices.look(run.chapter, run.row.forced_variant, {**wanted.ctx, "motion": False}, run.day, day.moment.s)
+            just_seen = (unseen.key if unseen else None) != wanted.key
+        quick = just_seen or again.at_once
+        return Send(found.today, run, wanted.variant, entering_chapter=again.chapter_changed, ctx=wanted.ctx, quick=quick)
+
+    def _carry_on(self, start: Start, found: Found, wanted: Wanted, chosen: Chosen) -> None:
+        """After what was sent: who was seen, the outage, the lights to watch, the lamps, and the music the running row shows."""
+        run = found.run
+        self._last_sighting = wanted.seen  # (not before: whoever came on a tick that broke while sending has still just come on the next)
+        self.outage.dealt_with(chosen.here)
+        if self.look_watch.unwatched:
+            look_on = (run.day, run.row.chapter_id, wanted.key, run.chapter.reevaluate) if run is not None else None
+            self.look_watch.take_up(start.connected, look_on)
+        # Cadence is running the look: a lamp that comes back is sent its level. (The hold as it is now: one can begin while the
+        # look is being sent.)
+        self.lamps.running = wanted.can_apply and not self.hold.active and not chosen.judging and wanted.in_use
+        try:
+            self.lamps.ensure_stepping()  # a fade resumed at start-up, before the event loop ran, steps from the first tick
+            self.lamps.catch_up()
+            self.lamps.say_kept_back()
+        except Exception:  # noqa: BLE001 — the lamps must never stop the tick
+            log.warning("the lamp fade could not be carried on", exc_info=True)
+
+        if run is not None and not run.carried:
+            # The running chapter's row shows the music that was started for it: a condition on a sensor may no
+            # longer hold, and the music does not change while the chapter runs. While the chapter's music has not
+            # run (Cadence switched off, an empty building, a template change that kept what was playing), the row keeps
+            # the music Cadence would run now.
+            on, music = self.look_on.music_on(), run.chapter.music
+            if on.get("ran") and on.get("key") == f"{run.day.isoformat()}|{run.row.chapter_id}" and music:
+                ran = next((c for c in music.choices if c.id == on.get("choice")), None)
+                if ran or on.get("choice") is None:
+                    run.row.music = self.choices.music_rows(run.chapter, ran)
+                    run.row.music_name = self.choices.music_name(ran)
+        self.chapter_music.mark_failed(start.moment.day, found.chapters)
+
+    def _report(self, start: Start, day: Settled, found: Found, counts: Counts, wanted: Wanted) -> None:
+        """The status as this tick leaves the building, told to the pages and to Home Assistant; and what is kept at a tick's end."""
+        run, s, today, now = found.run, start.moment.s, start.moment.day, start.moment.now
+        if self.look_on.transition and now >= datetime.fromisoformat(self.look_on.transition["until"]):
+            self.look_on.transition = None
+            self._persist_runtime()
+        left_in = band(
+            run.row if run is not None else None,
+            away=self.away_mode.record,
+            paused=self.switch.paused is not None,
+            presence=self.only_occupied.record,
+            fading_out=self.timetable.fading_out(),
+            held=self.hold.active,
+        )
+        self.last_status = self.status.make(
+            found,
+            run,
+            wanted.variant,
+            tmpl=day.tmpl,
+            motion=wanted.motion,
+            motion_entity=wanted.motion_entity,
+            occupied=counts.occupied,
+            occupied_reason=counts.occupied_reason,
+            held=wanted.held,
+            transition=self.look_on.transition,
+            left_in=left_in,
+        )
+        # The running chapter's own minimum stay, for the tracker's next reading (the tracker runs before the tick
+        # knows which chapter is current, so a new chapter's stay counts from the tick after it came on).
+        self.daylight.stay = run.chapter.pace.stay_minutes if run is not None and run.chapter.pace else None
+        self.days_ahead.step(today, s, now)
+        self.emit({"type": "status", "status": self.last_status.model_dump()})
+        self.posting.post(self.last_status, s, day.plan, show=self.show_request, last_command=self.last_command)
+        if start.connected and self.ha.connected.is_set() and self.place.known():
+            self.outage.note_alive(s)
+        if not self.ha.connected.is_set() or self.outage.resend is not None:
+            self.outage.note_up(s)
+        if self.place.known():  # (else the date may not be the building's yet)
+            self.calendars.tidy(today)
+            self.rules_today.keep_judged_on(s)
 
     async def first_status(self) -> EngineStatus | None:
         """The latest status. When nothing has looked at the building yet (a start, or a storyline just added) it is worked out

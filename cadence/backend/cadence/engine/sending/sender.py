@@ -47,6 +47,7 @@ class Send:
     # is still that chapter's, with its look and its music, and says since and until when it fades out: that mark is all there is to
     # know of a fade-out, so a restart keeps it, and any other look that goes out ends it.
     closing: dict | None = None
+    then: tuple[str, dict] | None = None  # the day journal's event that follows the look: its type and its fields
 
 
 class Sender:
@@ -115,6 +116,9 @@ class Sender:
             self.look_on.record["fade_ends"] = fade_ends.isoformat()  # for sending it again after an outage (`Engine._look_fade_left`)
         self.outage.look_went_out()
         self.tell.save()
+        if send.then is not None:
+            event, fields = send.then
+            self.tell.event(event, **fields)
 
     def _say(self, send: Send, chosen: list[CadenceScene]) -> None:
         """The look that goes out, said in Activity, and in the day journal when it was applied by hand or is another look of the
