@@ -10,14 +10,14 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from cadence.engine import hands
-from cadence.engine.engine import KIND_PLAN, KIND_RUNTIME, KIND_TEMPLATE, Engine
+from cadence.engine.engine import KIND_PLAN, KIND_TEMPLATE, Engine
 from cadence.engine.timetable import timetable as timetable_module
 from cadence.engine.timetable.ends import Ends
 from cadence.engine.timetable.timetable import Timetable
 from cadence.models import Chapter, ChapterHold, ChapterMusic, ChapterStart, DayPlan, MusicAction, Template, Variant, VariantCondition
 from cadence.seed import load_seed
 from cadence.services import commands, day_views
-from cadence.store import Store
+from cadence.store import KIND_RUNTIME, Store
 
 from .conftest import FakeHA, make_engine
 from .test_engine import TZ, _configure, _freeze

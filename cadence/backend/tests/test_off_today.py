@@ -17,7 +17,7 @@ from fastapi.testclient import TestClient
 
 from cadence.api.routes import build_router
 from cadence.engine.day import rows as rows_module
-from cadence.engine.engine import KIND_PLAN, KIND_RUNTIME, KIND_SCENE, KIND_TEMPLATE, Engine
+from cadence.engine.engine import KIND_PLAN, KIND_SCENE, KIND_TEMPLATE, Engine
 from cadence.engine.pause import Paused, ends_at, fixed_changes
 from cadence.engine.publish import STATUS_ENTITY
 from cadence.models import (
@@ -33,6 +33,7 @@ from cadence.models import (
 )
 from cadence.seed import load_seed
 from cadence.services import commands, lamp_editing
+from cadence.store import KIND_RUNTIME
 
 from .conftest import FakeHA, make_engine, quick_lamp_checks
 from .test_after_midnight import _scene, marked

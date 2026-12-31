@@ -30,7 +30,7 @@ from ..models import (
     Variant,
 )
 from ..services import commands
-from ..store import KIND_LAMP_GROUP, KIND_LAMP_SCENE, KIND_PLAN, KIND_RUNTIME, KIND_SCENE, KIND_SETTINGS, KIND_TEMPLATE, Store
+from ..store import KIND_LAMP_GROUP, KIND_LAMP_SCENE, KIND_PLAN, KIND_SCENE, KIND_SETTINGS, KIND_TEMPLATE, Store
 from ..storylines import (
     KIND_STORYLINE,
     MAIN,
@@ -59,6 +59,7 @@ from .day.template_change import TemplateChange
 from .daylight import Daylight
 from .ha_scenes import HASceneSync
 from .hands import HAND_EVENTS, HandWatch
+from .kept import Kept
 from .lamp_runner import LampRunner, _night_of
 from .mirror import LampSceneMirror
 from .overlays.away import AwayMode
@@ -157,7 +158,7 @@ class Engine:
             lambda level, message, detail=None: self.activity.log(level, "action", message, detail),
             self.is_dry_run,
             self.lamp_groups,
-            self._persist_runtime,
+            lambda: self.kept.save(),
         )
         self.lamps.on_call = self.hands.note_own  # its sends are Cadence's own, as the executor's are
         self.lamps.keeps_whose = lambda: self.outage.sees_to_left_alone(self.settings())
@@ -186,7 +187,7 @@ class Engine:
         self._lock = lock if lock is not None else asyncio.Lock()
 
         # Runtime state (persisted lightly so a restart doesn't re-fire the current chapter)
-        rt = store.get(KIND_RUNTIME, "state") or {}
+        rt = Kept.read(store)
         # The parts, and what they may ask the engine and tell it (`ties.py`). Asked of the engine each time, so that what stands in for
         # one of its functions counts there too. First what decides the day (`day/`), then what notices a person changing the lights.
         ask = Asks(
@@ -208,7 +209,7 @@ class Engine:
         tell = Tells(
             log=lambda *said: self.activity.log(*said),
             event=lambda type, **fields: self.day_journal.event(type, **fields),
-            save=lambda: self._persist_runtime(),
+            save=lambda: self.kept.save(),
             wake=lambda: self.wake(),
         )
         self.place = place = Place(rt.get("place"), tell)
@@ -453,6 +454,22 @@ class Engine:
             only_occupied=self.only_occupied,
             day_journal=self.day_journal,
         )
+        self.kept = Kept(
+            store,
+            look_on=self.look_on,
+            hold=self.hold,
+            telling=self.telling,
+            remembered=self.remembered,
+            rules_today=self.rules_today,
+            fixed_day=self.fixed_day,
+            switch=self.switch,
+            chapter_music=self.chapter_music,
+            only_occupied=self.only_occupied,
+            away_mode=self.away_mode,
+            lamps=self.lamps,
+            daylight=self.daylight,
+            place=place,
+        )
         self.overlays = Overlays(
             ha,
             decision=self.decision,
@@ -645,38 +662,6 @@ class Engine:
     def wake(self) -> None:
         self._wake.set()
 
-    def _persist_runtime(self) -> None:
-        ended = {"ended": self.remembered.ended} if self.remembered.ended else {}  # (none: the record is as 0.22.0 wrote it)
-        dry = {"dry_hold": self.hold.dry} if self.hold.in_dry_run() else {}
-        off = {"pause": self.switch.stored()} if self.switch.paused is not None else {}  # (none: Cadence is on, as before)
-        self.store.put(
-            KIND_RUNTIME,
-            "state",
-            {
-                "applied": self.look_on.record,
-                "hold": self.hold.stored(),
-                "hand": self.telling.hand_change,
-                "triggered": self.remembered.triggered,
-                "released": self.remembered.released,
-                **ended,
-                **self.rules_today.kept_switches(),
-                **self.fixed_day.kept_words(),
-                **self.rules_today.kept_judged_on(),
-                **dry,
-                **off,
-                "music_failed": self.chapter_music.failed,
-                "presence": self.only_occupied.stored(),
-                "away": self.away_mode.stored(),
-                "transition": self.look_on.transition,
-                "lamps": self.lamps.dump(),
-                "sky": self.daylight.sky.dump(),
-                "place": self.place.where,
-            },
-        )
-        self.daylight.saved = self.daylight.sky.dump()
-        self.only_occupied.saved = self.only_occupied.record.last_activity if self.only_occupied.record else None
-        self.away_mode.saved = self.away_mode.record.last_activity if self.away_mode.record else None
-
     # ------------------------------------------------------------------ config access
     def settings(self) -> Settings:
         raw = self.store.get(KIND_SETTINGS, "main")
@@ -748,7 +733,7 @@ class Engine:
         # carries on, and the transition with it.
         if self.look_on.transition and not self.lamps.fading:
             self.look_on.transition = None
-            self._persist_runtime()
+            self.kept.save()
         if up:
             cfg = self.ha.config or {}
             self.day_journal.live = True  # the clock reads local time from here on: the journal can record
@@ -1014,7 +999,7 @@ class Engine:
                 swap_waits = "quiet"
         if swap and self.only_occupied.record and self.only_occupied.record.awaits_arrival:
             self.only_occupied.record.awaits_arrival = False  # a later switch settles what an earlier one left waiting
-            self._persist_runtime()
+            self.kept.save()
         # (a night with a start marked after midnight: the row marked so that comes next, if one does)
         self.lamp_night.at_change(current, src_iso, found.night, day)
         if presence and run is not None and (presence.state != "in_use" or self.only_occupied.hold_wanted):
@@ -1044,7 +1029,7 @@ class Engine:
                 # Not applied now. Forget what was applied, so the new template's look comes up as soon as
                 # Cadence can act again, even when its chapter has the same id as the old one.
                 self.look_on.record = None
-                self._persist_runtime()
+                self.kept.save()
         elif swap and not swap_applies:
             # From the next chapter, or the new template has not started yet today: the chapter counts as current without being
             # applied, and stays that way through variant changes until a chapter starts. Nothing is sent, so a fade-out of it that
@@ -1060,7 +1045,7 @@ class Engine:
                     "deferred": True,
                     **({"closing": applied["closing"]} if fading else {}),
                 }
-                self._persist_runtime()
+                self.kept.save()
             swap["outcome"] = "not_started" if carried else "next_chapter"
             if (
                 carried
@@ -1133,7 +1118,7 @@ class Engine:
                 # Lights found on as the switch started run only when occupied: the hold just begun is the switch's,
                 # and the first person seen gets the new look (`OnlyOccupied.step`).
                 presence.awaits_arrival = True
-                self._persist_runtime()
+                self.kept.save()
                 swap["arrival"] = True
             elif swap_waits == "quiet" and not stands.started:
                 swap["by_hand"] = True  # someone switched or touched a light: the hold is theirs, and is left alone
@@ -1296,7 +1281,7 @@ class Engine:
 
         if self.look_on.transition and now >= datetime.fromisoformat(self.look_on.transition["until"]):
             self.look_on.transition = None
-            self._persist_runtime()
+            self.kept.save()
         left_in = band(
             current,
             away=self.away_mode.record,

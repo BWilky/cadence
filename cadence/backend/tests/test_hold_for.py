@@ -9,11 +9,12 @@ from datetime import datetime, timedelta
 
 import pytest
 
-from cadence.engine.engine import KIND_RUNTIME, KIND_TEMPLATE
+from cadence.engine.engine import KIND_TEMPLATE
 from cadence.engine.site import Site
 from cadence.migrate import migrate_hold_length
 from cadence.models import ChapterDef, ChapterMusic, ManualHold, MusicAction, Settings, Storyline, Variant
 from cadence.services import commands
+from cadence.store import KIND_RUNTIME
 from cadence.storylines import scoped
 
 from .conftest import make_engine, quick_lamp_checks
@@ -113,7 +114,7 @@ async def test_when_the_minutes_are_up_the_look_fades_back(engine, fake_ha, sett
         # The chapter's music not settled (as after a template change that kept what played): a look applied as a look
         # change would start it ("once"); the fade back must not.
         engine.look_on.record["music"] = {**engine.look_on.record["music"], "key": None}
-        engine._persist_runtime()
+        engine.kept.save()
     _freeze(engine, NINE + timedelta(minutes=29))
     await engine.tick()
     assert engine.hold.active and fake_ha.calls == []
@@ -317,7 +318,7 @@ async def test_a_hold_from_before_the_upgrade_ends_at_the_next_chapter(engine, f
     await engine.tick()
     # A hold the building's "hold for a fixed time" began: its record has an end and no `timed`.
     engine.hold.record = ManualHold(active=True, since=NINE.isoformat(), until=(NINE + timedelta(minutes=30)).isoformat(), reason="x")
-    engine._persist_runtime()
+    engine.kept.save()
     rt = store.get(KIND_RUNTIME, "state")
     rt["hold"].pop("timed")
     store.put(KIND_RUNTIME, "state", rt)

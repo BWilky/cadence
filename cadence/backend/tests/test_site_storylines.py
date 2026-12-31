@@ -845,7 +845,7 @@ async def test_an_activity_line_that_cannot_be_written_leaves_no_engine_behind(s
     store._conn.execute("CREATE TRIGGER full BEFORE INSERT ON log BEGIN SELECT RAISE(ABORT, 'disk full'); END")
     with pytest.raises(Exception, match="disk full"):
         await site.remove("exterior")
-    ext._persist_runtime()
+    ext.kept.save()
     assert list(site.engines) == ["main"] and _held(store, "exterior") == set() and _listening(fake_ha) == listening
     assert not site._lock.locked()
 
@@ -936,7 +936,7 @@ async def test_a_removal_stops_everything_under_way(store, fake_ha, tmp_path, mo
         return asyncio.all_tasks() - {asyncio.current_task()} - set(site.main.mirror.tasks) - {site.main.publisher._task}
 
     assert left_running() == set()  # so nothing can come of any of it later, however long one waits
-    ext._persist_runtime()  # a straggler: it writes nothing, says nothing and sends nothing
+    ext.kept.save()  # a straggler: it writes nothing, says nothing and sends nothing
     ext.activity.log("info", "system", "still here")
     for _ in range(10):
         await site.tick_all()
@@ -1212,7 +1212,7 @@ async def test_a_removed_name_can_be_added_again_and_starts_empty(store, fake_ha
     assert made.id == "exterior" and made.dry_run is True and again is not first
     assert set(site.contents("exterior").values()) == {0} and again.switch.paused is None and again.look_on.record is None
     _at(site, NINE)
-    first._persist_runtime()  # what is left of the old one cannot write into the new one's record
+    first.kept.save()  # what is left of the old one cannot write into the new one's record
     await _pass(site, 2)
     assert "pause" not in store.get("runtime:exterior", "state")
     assert set(EXTERIOR) <= set(fake_ha.made)

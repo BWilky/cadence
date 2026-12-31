@@ -20,13 +20,13 @@ import cadence
 from cadence import migrate as migrate_module
 from cadence.api.routes import build_router
 from cadence.config import Options
-from cadence.engine.engine import KIND_PLAN, KIND_RUNTIME, KIND_SETTINGS
+from cadence.engine.engine import KIND_PLAN, KIND_SETTINGS
 from cadence.engine.publish import CHAPTER_ENTITY, STATUS_ENTITY
 from cadence.engine.site import Site
 from cadence.migrate import CURRENT, migrate_settings
 from cadence.models import DayPlan, Settings, TemplateDecision, TemplateRule
 from cadence.services import commands
-from cadence.store import Store
+from cadence.store import KIND_RUNTIME, Store
 from cadence.storylines import scoped
 
 from .test_engine import _configure, _freeze

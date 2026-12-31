@@ -11,11 +11,12 @@ from datetime import date
 import pytest
 
 from cadence.chapters import KIND_CHAPTER
-from cadence.engine.engine import KIND_RUNTIME, KIND_SCENE, KIND_TEMPLATE
+from cadence.engine.engine import KIND_SCENE, KIND_TEMPLATE
 from cadence.engine.publish import CHAPTER_ENTITY, STATUS_ENTITY
 from cadence.engine.timetable.timetable import Timetable
 from cadence.models import CadenceScene, ChapterDef, ChapterHold, ChapterStart, SceneLink
 from cadence.services import day_views
+from cadence.store import KIND_RUNTIME
 
 from . import test_chapter_ends as ends
 from . import test_engine

@@ -11,8 +11,9 @@ import pytest
 
 from cadence.engine import hands
 from cadence.engine.by_hand import put_back
-from cadence.engine.engine import KIND_RUNTIME, KIND_SCENE
+from cadence.engine.engine import KIND_SCENE
 from cadence.models import CadenceScene, SceneLink
+from cadence.store import KIND_RUNTIME
 
 from .conftest import make_engine
 from .test_engine import TZ, _freeze

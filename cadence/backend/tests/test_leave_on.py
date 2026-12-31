@@ -13,9 +13,10 @@ import pytest
 from cadence.chapters import PLACE_FIELDS, SHARED_FIELDS
 from cadence.engine import hands
 from cadence.engine.by_hand import put_back
-from cadence.engine.engine import KIND_RUNTIME, KIND_TEMPLATE
+from cadence.engine.engine import KIND_TEMPLATE
 from cadence.models import Chapter, ChapterDef, LampColour, LampGroup, LampLevel, LampScene, Variant, leaves_on
 from cadence.services import lamp_editing
+from cadence.store import KIND_RUNTIME
 
 from .conftest import make_engine, quick_lamp_checks
 from .test_chapter_ends import _ch, clock

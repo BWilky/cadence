@@ -10,11 +10,12 @@ import pytest
 
 from cadence.config import Options
 from cadence.engine import lamp_runner
-from cadence.engine.engine import KIND_RUNTIME, Engine
+from cadence.engine.engine import Engine
 from cadence.engine.lamp_runner import LampRunner
 from cadence.engine.lamps import LampTarget, read_level
 from cadence.models import LampColour
 from cadence.seed import load_seed
+from cadence.store import KIND_RUNTIME
 
 from .conftest import quick_lamp_checks
 from .test_engine import _freeze
