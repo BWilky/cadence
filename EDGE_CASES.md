@@ -5206,7 +5206,7 @@ A template change "from the next chapter" that is taken back before the new temp
 switched on and off again the same afternoon, say) can leave that template recorded as having run that day, though none of
 its own chapters came on. It needs a default beneath that is running with its look on, or since an earlier day, and is the
 default of both templates, and a tick between the two changes: a default that is on counts as its template running, so
-`_note_run` notes the new template on the tick after the change. With a default that took over that same day 0.29.0 recorded
+`template_runs.note` notes the new template on the tick after the change. With a default that took over that same day 0.29.0 recorded
 nothing; with one from an earlier day it did the same. A person who takes the change back by choosing the old template for
 the day has that one recorded once more, at that time. Only the stored runs and "Last ran" on the Templates page show it: no
 light, no line in Activity and nothing posted differs. Tried by hand on both versions; no test.

@@ -521,6 +521,8 @@ class Engine:
             look_watch=self.look_watch,
             hold=self.hold,
             telling=self.telling,
+            day_journal=self.day_journal,
+            days_ahead=self.days_ahead,
             sky=lambda: self.sky_reading,
             paused=lambda: self.paused,
             fading_out=lambda: self._fading_out(),
@@ -2629,7 +2631,18 @@ class Engine:
                     current.music_name = self.choices.music_name(ran)
         self._mark_failed_music(day, chapters)
 
-        self.last_status = self.status.now(
+        if self.transition and now >= datetime.fromisoformat(self.transition["until"]):
+            self.transition = None
+            self._persist_runtime()
+        left_in = band(
+            current,
+            away=self.away,
+            paused=self.paused is not None,
+            presence=self.presence,
+            fading_out=self._fading_out(),
+            held=self.hold.active,
+        )
+        self.last_status = self.status.make(
             found,
             run,
             variant,
@@ -2640,14 +2653,15 @@ class Engine:
             occupied_reason=occupied_reason,
             held=held,
             pcfg=pcfg if presence else None,
+            transition=self.transition,
+            left_in=left_in,
         )
         # The running chapter's own minimum stay, for the tracker's next reading (the tracker runs before the tick
         # knows which chapter is current, so a new chapter's stay counts from the tick after it came on).
         self._chapter_stay = chapter_obj.pace.stay_minutes if chapter_obj and chapter_obj.pace else None
-        if self.transition and now >= datetime.fromisoformat(self.transition["until"]):
-            self.transition = None
-            self._persist_runtime()
-        self._tell(t, plan, current)
+        self.days_ahead.step(day, s, now)
+        self.emit({"type": "status", "status": self.last_status.model_dump()})
+        self.posting.post(self.last_status, s, plan, show=self.show_request, last_command=self.last_command)
         if was_connected and self.ha.connected.is_set() and self._place is not None:
             self._note_alive(s)
         if not self.ha.connected.is_set() or self._resend is not None:
@@ -2655,25 +2669,6 @@ class Engine:
         if self._place is not None:  # (else the date may not be the building's yet)
             self.calendars.tidy(day)
             self.rules_today.keep_judged_on(s)
-
-    def _tell(self, t: Today, plan: DayPlan | None, current: ResolvedChapter | None) -> None:
-        """The end of a tick, told: the journal's events and tomorrow on the status, the coming days when they are due, then the
-        status to the pages and the entities to Home Assistant."""
-        st = self.last_status
-        st.transition = self.transition
-        left_in = band(
-            current,
-            away=self.away,
-            paused=self.paused is not None,
-            presence=self.presence,
-            fading_out=self._fading_out(),
-            held=self.hold.active,
-        )
-        st.events, st.events_dropped = self.day_journal.close(t.now, left_in)
-        st.tomorrow = self.days_ahead.tomorrow_or_none(t.day, t.s)
-        self.days_ahead.step(t.day, t.s, t.now)
-        self.emit({"type": "status", "status": st.model_dump()})
-        self.posting.post(st, t.s, plan, show=self.show_request, last_command=self.last_command)
 
     async def first_status(self) -> EngineStatus | None:
         """The latest status. When nothing has looked at the building yet (a start, or a storyline just added) it is worked out

@@ -1008,15 +1008,15 @@ async def test_a_stop_just_after_the_connection_is_back_hides_nothing(engine, fa
 
 async def test_a_tick_that_loses_the_connection_keeps_no_time(engine, fake_ha):
     await _lit(engine, fake_ha)
-    build = engine.status._build
+    build = engine.status.make
 
     def losing(*args, **kwargs):
         _lose(engine, fake_ha)
         return build(*args, **kwargs)
 
-    engine.status._build = losing  # type: ignore[method-assign]
+    engine.status.make = losing  # type: ignore[method-assign]
     await _tick(engine, NINE + timedelta(minutes=5))
-    engine.status._build = build  # type: ignore[method-assign]
+    engine.status.make = build  # type: ignore[method-assign]
     assert _stamped(engine) == NINE
     _connect(engine, fake_ha)
     await _tick(engine, NINE + timedelta(minutes=11))
