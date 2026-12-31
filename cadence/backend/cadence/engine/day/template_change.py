@@ -65,7 +65,6 @@ class TemplateChange:
         save_plan: Callable[[DayPlan], None],
         say_template: Callable[[Template | None, str], None],
         off_words: Callable[[], str | None],
-        waiting: Callable[[Swap | None], None],
         tick: Callable[[], Awaitable[None]],
     ) -> None:
         self.asks = asks  # (`ask` is the change itself)
@@ -78,7 +77,7 @@ class TemplateChange:
         self.save_plan = save_plan
         self.say_template = say_template  # in the day journal: (the template, how it comes in)
         self.off_words = off_words  # until when Cadence is switched off; None: it is on
-        self.waiting = waiting  # what the next tick is to carry out, which it answers in; None once it has
+        self.waiting: Swap | None = None  # what the next tick is to carry out, which it answers in; None once it has
         self.tick = tick
 
     async def ask(self, data: dict, who: str | None = None, source: str = "Home Assistant") -> tuple[bool, str]:
@@ -120,15 +119,20 @@ class TemplateChange:
                 self.say_template(after, change.when)
             fade_seconds = change.fade_minutes * 60 if change.fade_minutes is not None else None
             request: Swap = {**asked, "fade_seconds": fade_seconds, "changed": not unchanged}
-            self.waiting(request)
+            self.waiting = request
             try:
                 await self.tick()
             finally:
-                self.waiting(None)
+                self.waiting = None
             detail.update({k: request[k] for k in ("outcome", "chapter", "variant", "fade_seconds") if k in request})
             note = " (unchanged template, re-applied)" if unchanged and request.get("outcome") == "applied" else ""
             self.tell.log("info", "plan", f"{day.isoformat()} switched to {into} from {source}{note}", detail)
             return True, (f"Today already runs {name}" if unchanged else f"Today switched to {name}") + self._what_it_did(request, after)
+
+    def take(self) -> Swap | None:
+        """The change that waits, for the tick that carries it out."""
+        swap, self.waiting = self.waiting, None
+        return swap
 
     @staticmethod
     def _read_change(data: dict, templates: dict[str, Template], today: date) -> Change | str:

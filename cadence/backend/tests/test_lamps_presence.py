@@ -282,7 +282,7 @@ async def test_lamps_go_back_when_a_template_change_waits_for_the_next_chapter(e
     plan = planner.detach_day(engine, NINE.date())
     plan.presence.enabled = False  # the day stops running only when occupied ...
     engine.store.put(KIND_PLAN, plan.date, plan.model_dump())
-    engine._swap = {"when": "next_chapter", "music": "auto", "changed": True, "fade_seconds": 0}  # ... from the next chapter
+    engine.template_change.waiting = {"when": "next_chapter", "music": "auto", "changed": True, "fade_seconds": 0}  # ... from the next chapter
     await engine.tick()
     await engine.lamps.settle()
     assert engine.only_occupied.record is None and engine.only_occupied.off_lamps == set()
@@ -301,7 +301,7 @@ async def test_lamps_alone_go_back_when_a_template_change_waits(engine, fake_ha,
     plan = planner.detach_day(engine, NINE.date())
     plan.presence.enabled = False
     engine.store.put(KIND_PLAN, plan.date, plan.model_dump())
-    engine._swap = {"when": "next_chapter", "music": "auto", "changed": True, "fade_seconds": 0}
+    engine.template_change.waiting = {"when": "next_chapter", "music": "auto", "changed": True, "fade_seconds": 0}
     await engine.tick()
     await engine.lamps.settle()
     assert fake_ha.attr("light.a", "brightness") == 102

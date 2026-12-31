@@ -866,14 +866,14 @@ async def _beside_a_template_change(engine, fake_ha) -> str:
     """Asked for just before the first tick back: that tick is the change's own."""
     await _lit(engine, fake_ha)
     await _cut_off(engine, fake_ha, NINE, NINE + HOUR)
-    engine._swap = {"when": "now", "music": "auto", "fade_seconds": None, "changed": True}
+    engine.template_change.waiting = {"when": "now", "music": "auto", "fade_seconds": None, "changed": True}
     return "Template change → "
 
 
 async def _beside_a_change_for_the_next_chapter(engine, fake_ha) -> None:
     await _lit(engine, fake_ha)
     await _cut_off(engine, fake_ha, NINE, NINE + HOUR)
-    engine._swap = {"when": "next_chapter", "music": "auto", "fade_seconds": None, "changed": True}
+    engine.template_change.waiting = {"when": "next_chapter", "music": "auto", "fade_seconds": None, "changed": True}
 
 
 async def _beside_a_change_that_waits(engine, fake_ha) -> None:

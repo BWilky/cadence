@@ -284,7 +284,7 @@ async def test_a_chapter_with_the_id_that_has_not_started_changes_nothing(eng, f
     if empty:
         _vacant_mode(eng, fake_ha)
     if not step:
-        monkeypatch.setattr(eng, "_passes_for_the_one_on", lambda *a, **kw: False)
+        monkeypatch.setattr(eng.settling, "_passes_for_the_one_on", lambda *a, **kw: False)
     await _tick(eng, DAY - timedelta(days=1), 18, 30)
     await _tick(eng, DAY, 0, 5)
     await _tick(eng, DAY, 8, 0)
