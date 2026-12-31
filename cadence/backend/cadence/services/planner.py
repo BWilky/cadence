@@ -50,7 +50,7 @@ def detach_day(engine: Engine, day: date, *, force_occupied: bool = True) -> Day
         plan.chapter_overrides = keep
         plan.extra_chapters = []
         engine.store.put(KIND_PLAN, plan.date, plan.model_dump())
-        engine._log("info", "plan", f"{plan.date} now runs its own chapters", {"date": plan.date, "chapters": len(chapters)})
+        engine.activity.log("info", "plan", f"{plan.date} now runs its own chapters", {"date": plan.date, "chapters": len(chapters)})
         engine.days_stale()
         engine.wake()
     return plan
@@ -77,7 +77,7 @@ def reset_day(engine: Engine, day: date) -> DayPlan | None:
         plan = None
     else:
         engine.store.put(KIND_PLAN, plan.date, plan.model_dump())
-    engine._log("info", "plan", f"{day.isoformat()} back on its template", {"date": day.isoformat()})
+    engine.activity.log("info", "plan", f"{day.isoformat()} back on its template", {"date": day.isoformat()})
     engine.days_stale()
     engine.wake()
     return plan
@@ -92,7 +92,7 @@ def set_occupied(engine: Engine, day: date, value: bool | None) -> DayPlan | Non
     else:
         engine.store.put(KIND_PLAN, plan.date, plan.model_dump())
     how = "forced on" if value else "forced off" if value is False else "automatic"
-    engine._log("info", "plan", f"{day.isoformat()} occupancy: {how}", {"date": day.isoformat()})
+    engine.activity.log("info", "plan", f"{day.isoformat()} occupancy: {how}", {"date": day.isoformat()})
     engine.days_stale()
     engine.wake()
     return plan
@@ -122,7 +122,7 @@ def copy_day(engine: Engine, source: date, targets: list[date]) -> list[DayPlan]
         engine.store.put(KIND_PLAN, plan.date, plan.model_dump())
         out.append(plan)
     detail = {"source": source.isoformat(), "targets": [p.date for p in out]}
-    engine._log("info", "plan", f"Copied {source.isoformat()} onto {len(out)} day(s)", detail)
+    engine.activity.log("info", "plan", f"Copied {source.isoformat()} onto {len(out)} day(s)", detail)
     engine.days_stale()
     engine.wake()
     return out

@@ -100,7 +100,7 @@ async def _empty_by_hand_light(engine, fake_ha, now) -> int:
 
 
 def _lights_on(engine) -> int:
-    return [e["type"] for e in engine.journal.events].count("lights_on")
+    return [e["type"] for e in engine.day_journal.record.events].count("lights_on")
 
 
 # ----------------------------------------------------------------------------- fade-off and coming back

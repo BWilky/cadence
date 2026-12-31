@@ -161,8 +161,8 @@ async def test_a_booking_added_before_decide_by_replaces_the_decision_from_the_n
     st = eng.last_status
     assert st.template_id == "standard_day" and st.template_kind == "rule"
     assert eng.applied["deferred"] and eng.applied["chapter_id"] == "daytime_am"
-    assert eng.journal.marks["template"] == "standard_day"
-    assert [e for e in eng.journal.events if e["type"] == "template"][-1]["when"] == "next_chapter"
+    assert eng.day_journal.record.marks["template"] == "standard_day"
+    assert [e for e in eng.day_journal.record.events if e["type"] == "template"][-1]["when"] == "next_chapter"
     assert _template_posted(fake_ha) == ["Standard day", "rule", "Booked · calendar: Group visit"]
     assert _posts(fake_ha, "sensor.cadence_days")[-1] == days  # tomorrow onwards: unchanged
     await _tick(eng, DAY, 10, 1)
@@ -1080,7 +1080,7 @@ async def test_a_replacement_with_nothing_left_to_start_today_comes_in_at_once(e
     assert eng.applied["chapter_id"] == "security" and not eng.applied.get("deferred")
     assert _sent(fake_ha, n) != []  # Vacant's look, sent now
     assert not eng.hold.active  # released by the template change, as "now" always does
-    assert [e for e in eng.journal.events if e["type"] == "template"][-1]["when"] == "now"
+    assert [e for e in eng.day_journal.record.events if e["type"] == "template"][-1]["when"] == "now"
     assert eng.last_status.template_id == "vacant"
 
 

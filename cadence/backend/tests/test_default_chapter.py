@@ -258,7 +258,7 @@ async def test_one_run_across_midnight(engine, fake_ha):
     assert engine.applied == applied  # its date is still the date it took over on
     assert engine.put_back.chapter_restores == 2  # the same chapter run: the put-back count goes on
     assert set(engine.lamps.left) == {"light.a"}  # still left alone: the night did not end at midnight
-    assert not [e for e in engine.journal.events if e["type"] in ("chapter", "hold_released", "applied", "variant")]
+    assert not [e for e in engine.day_journal.record.events if e["type"] in ("chapter", "hold_released", "applied", "variant")]
     assert not [e for e in engine.events[said:] if e.get("type") == "log" and e["entry"]["kind"] == "chapter"]
     # A look change of the default after midnight: the same run, under the date it took over on.
     engine.hold.release()

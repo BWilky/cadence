@@ -18,6 +18,7 @@ from cadence.config import Options
 from cadence.engine import hands, lamp_runner
 from cadence.engine.applied import look_key
 from cadence.engine.hands import HandChange
+from cadence.engine.journal import Journal
 from cadence.engine.site import Site, UnknownStoryline
 from cadence.ha.client import HAError
 from cadence.models import (
@@ -288,12 +289,12 @@ async def test_a_storyline_added_while_home_assistant_is_away(store, fake_ha, tm
     ext = site.engine("exterior")
     assert str(ext.tz) == ZONE and ext.sun is not None and ext._place == site.main._place
     assert store.get("runtime:exterior", "state")["place"] == site.main._place  # for a restart before Home Assistant is back
-    assert not ext._journal_live
+    assert not ext.day_journal.live
     _at(site, NINE)
     await _pass(site)
     assert not _posts(fake_ha, EXTERIOR)
     _connect(fake_ha)
-    assert ext._journal_live
+    assert ext.day_journal.live
     await _pass(site)
     assert {json.loads(p)[0] for p in _posts(fake_ha, EXTERIOR)} == set(EXTERIOR)
 
@@ -427,7 +428,7 @@ async def test_a_storyline_that_cannot_be_built_is_taken_out_again(store, fake_h
 
     with monkeypatch.context() as m:
         if fails == "building":
-            m.setattr(engine_mod.Journal, "load", broken)
+            m.setattr(Journal, "load", broken)
         else:
             m.setattr(engine_mod.Engine, "days_stale", broken)  # (the last thing a connection does)
         with pytest.raises(RuntimeError, match="no"):
@@ -939,11 +940,11 @@ async def test_a_removal_stops_everything_under_way(store, fake_ha, tmp_path, mo
 
     assert left_running() == set()  # so nothing can come of any of it later, however long one waits
     ext._persist_runtime()  # a straggler: it writes nothing, says nothing and sends nothing
-    ext._log("info", "system", "still here")
+    ext.activity.log("info", "system", "still here")
     for _ in range(10):
         await site.tick_all()
         await ext.tick()
-    ext._save_journal()
+    ext.day_journal.save()
     ext._save_runs()
     ext.save_settings(ext.settings())
     await ext.manual_apply(None, None)

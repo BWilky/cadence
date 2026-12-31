@@ -59,7 +59,7 @@ async def _restart(engine, fake_ha, store, tmp_path, when: datetime = NINE + tim
 
 
 def _holds(engine) -> list[dict]:
-    return [e for e in engine.journal.events if e["type"] == "hold"]
+    return [e for e in engine.day_journal.record.events if e["type"] == "hold"]
 
 
 # ----------------------------------------------------------------------------- the look's own LED going off
@@ -179,7 +179,7 @@ async def test_a_look_no_longer_wanted_is_not_taken(engine, fake_ha, store, tmp_
 # ----------------------------------------------------------------------------- what taking does and does not do
 async def test_nothing_is_sent_or_said_by_taking_the_leds(engine, fake_ha, store, tmp_path):
     await _look_up(engine, fake_ha, "put_back")
-    journal = len(engine.journal.events)
+    journal = len(engine.day_journal.record.events)
     fake_ha.calls.clear()
     again = await _restart(engine, fake_ha, store, tmp_path)
     logged = len(again.store.recent_log())
@@ -188,7 +188,7 @@ async def test_nothing_is_sent_or_said_by_taking_the_leds(engine, fake_ha, store
     await asyncio.sleep(STILL)
     assert again.look_watch.active_leds == {SUNNY_LED}
     assert fake_ha.calls == [] and len(again.store.recent_log()) == logged and _said(again) == []
-    assert not again.hold.active and not _holds(again) and len(again.journal.events) <= journal + 1  # (the start's own `state`)
+    assert not again.hold.active and not _holds(again) and len(again.day_journal.record.events) <= journal + 1  # (the start's own `state`)
     assert again.put_back.wait is None and again.keypad_changes.pending is None
 
 

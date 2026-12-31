@@ -29,14 +29,14 @@ async def handle(engine: Engine, data: dict, context: dict | None = None) -> boo
             ok = False
             known = named in storyline_ids(engine.store.base)
             message = f"Storyline '{named}' has an engine of its own" if known else f"Unknown storyline '{named}'"
-            engine._log("warning", "command", message, {"command": cmd, "data": data, "user_id": who})
+            engine.activity.log("warning", "command", message, {"command": cmd, "data": data, "user_id": who})
         else:
             ok, message = await _run(engine, cmd, data, who)
     except asyncio.CancelledError:
         raise
     except Exception as exc:  # noqa: BLE001 — whoever asked still gets an answer
         log.exception("command %r failed", cmd)
-        engine._log("error", "command", f"Command {cmd!r} failed: {exc}", {"command": cmd, "data": data, "user_id": who})
+        engine.activity.log("error", "command", f"Command {cmd!r} failed: {exc}", {"command": cmd, "data": data, "user_id": who})
         ok, message = False, f"Cadence hit an error: {exc}"
     # The event returns nothing to whoever fired it: the outcome is published for a card to show.
     engine.last_command = {"command": cmd, "ok": ok, "message": message, "at": engine.now().isoformat(), "user_id": who}
@@ -54,7 +54,7 @@ async def _run(engine: Engine, cmd: str, data: dict, who: str | None) -> tuple[b
     if cmd == "apply":
         ok = await engine.manual_apply(data.get("chapter_id") or None, data.get("variant_key") or data.get("variant") or None)
         if not ok:
-            engine._log("warning", "command", "Apply from Home Assistant: nothing to apply", detail)
+            engine.activity.log("warning", "command", "Apply from Home Assistant: nothing to apply", detail)
         return ok, "Applied" if ok else "Nothing to apply"
     if cmd == "template":
         return await engine.template_change.ask(data, who)
@@ -74,7 +74,7 @@ async def _run(engine: Engine, cmd: str, data: dict, who: str | None) -> tuple[b
         }
         engine.wake()
         return True, "Card shown"
-    engine._log("warning", "command", f"Unknown Cadence command {cmd!r}", detail)
+    engine.activity.log("warning", "command", f"Unknown Cadence command {cmd!r}", detail)
     return False, f"Unknown command {cmd!r}"
 
 
@@ -89,7 +89,7 @@ async def _away(engine: Engine, data: dict, who: str | None) -> tuple[bool, str]
     detail = {"command": "away", "data": data, "user_id": who}
 
     def refuse(message: str) -> tuple[bool, str]:
-        engine._log("warning", "command", f"Away command refused: {message}", detail)
+        engine.activity.log("warning", "command", f"Away command refused: {message}", detail)
         return False, message
 
     action = str(given("action") or "add").strip().lower()
@@ -145,7 +145,7 @@ def _condition(engine: Engine, data: dict, who: str | None) -> tuple[bool, str]:
     detail = {"command": "condition", "data": data, "user_id": who}
 
     def refuse(message: str) -> tuple[bool, str]:
-        engine._log("warning", "command", f"Condition command refused: {message}", detail)
+        engine.activity.log("warning", "command", f"Condition command refused: {message}", detail)
         return False, message
 
     if given("id") is not None:

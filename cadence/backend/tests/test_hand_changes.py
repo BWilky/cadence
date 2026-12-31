@@ -92,7 +92,7 @@ async def test_hold_begins_at_once_as_before(engine, fake_ha):
     assert done == ["cancel_all_fades", "stop_lutron_fades_soon", "stop"]
     assert engine.lamps.running is False and engine.transition is None
     assert engine.store.get(KIND_RUNTIME, "state")["hold"]["active"] is True
-    assert [e["type"] for e in engine.journal.events if e["type"] == "hold"] == ["hold"]  # the journal's at once, too
+    assert [e["type"] for e in engine.day_journal.record.events if e["type"] == "hold"] == ["hold"]  # the journal's at once, too
     assert _said(engine) == []  # the Activity line waits for the judging
     await _judged()
     assert engine.hold.reason == "Hall Pots switched off at a wall control"
@@ -113,7 +113,7 @@ async def test_the_reason_names_the_lights_and_a_wall_control(engine, fake_ha):
         (HALL, "Hall Pots", "off"),
         (PORCH, "Porch Pendant", "off"),
     ]
-    hold = [e for e in engine.journal.events if e["type"] == "hold"]
+    hold = [e for e in engine.day_journal.record.events if e["type"] == "hold"]
     assert [e["reason"] for e in hold] == [text]  # the day journal carries the final reason
     assert engine.store.get(KIND_RUNTIME, "state")["hold"]["reason"] == text
     await engine.tick()

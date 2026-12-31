@@ -1,6 +1,4 @@
 [
-  ["api/routes.py", "_log"],
-  ["engine/site.py", "_log"],
   ["engine/site.py", "_on_connection"],
   ["services/away_periods.py", "_away_event"],
   ["services/away_periods.py", "_away_period"],
@@ -9,11 +7,8 @@
   ["services/away_periods.py", "_day_label"],
   ["services/away_periods.py", "_every_days_stale"],
   ["services/commands.py", "_lock"],
-  ["services/commands.py", "_log"],
   ["services/commands.py", "_place"],
   ["services/commands.py", "_removed"],
   ["services/conditions.py", "_day_label"],
-  ["services/lamp_editing.py", "_lamps_broke"],
-  ["services/lamp_editing.py", "_log"],
-  ["services/planner.py", "_log"]
+  ["services/lamp_editing.py", "_lamps_broke"]
 ]

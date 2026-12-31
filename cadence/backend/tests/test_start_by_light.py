@@ -275,7 +275,7 @@ async def _afternoon(tmp_path, name: str, light_lux: float | None, lux_at) -> li
                 "applied": copy.deepcopy(eng.applied),
                 "chapter": st.chapter,
                 "next": st.next_chapter,
-                "journal": eng.journal.dump(),
+                "journal": eng.day_journal.record.dump(),
                 "saved": store.get(KIND_RUNTIME, "state"),
             }
         )

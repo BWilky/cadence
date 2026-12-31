@@ -65,7 +65,7 @@ def _logged(engine, text: str) -> list[str]:
 
 
 def _journal(engine, type_: str) -> list[dict]:
-    return [e for e in engine.journal.events if e["type"] == type_]
+    return [e for e in engine.day_journal.record.events if e["type"] == type_]
 
 
 def _asleep(engine) -> None:
@@ -161,7 +161,7 @@ async def _whole_day(tmp_path, name: str, *, late: bool) -> list[dict]:
                 "hold": st.hold.model_dump(),
                 "chapter_hold": st.chapter_hold,
                 "timeline": [r.model_dump() for r in st.timeline],
-                "journal": eng.journal.dump(),
+                "journal": eng.day_journal.record.dump(),
                 "saved": store.get(KIND_RUNTIME, "state"),
             }
         )

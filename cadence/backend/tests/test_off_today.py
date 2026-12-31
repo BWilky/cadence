@@ -587,7 +587,7 @@ async def test_off_can_be_changed_to_off_for_today_and_back_without_anything_sen
     assert _lines(e)[said:] == [OFF] and e.paused == Paused(at("22:06"), today=False)
     await _all_day(e, ("22:07", 22), ("06:46", 23), ("12:00", 23))
     assert _events(e) == []  # (the day before's: it has been off all this day)
-    assert [x["type"] for x in e.journal.events if x["type"] == "pause"] == []
+    assert [x["type"] for x in e.day_journal.record.events if x["type"] == "pause"] == []
 
 
 async def test_the_rest_of_today_counts_from_when_it_was_asked_for(site):
@@ -953,12 +953,12 @@ async def test_paused_is_posted_only_while_it_is(site):
         state, attrs = posted()
         assert state == "off" and attrs["paused"] == {"since": e.paused.since.isoformat(), "until": until}
         assert e.last_status.model_dump()["paused"] == attrs["paused"]
-        assert e.journal.marks["paused"] is True
+        assert e.day_journal.record.marks["paused"] is True
     await e.switch_on()
     await _tick(e, at("22:02"))
     await _settle()
     state, attrs = posted()
-    assert state == "running" and set(attrs) == set(on) and "paused" not in e.journal.marks
+    assert state == "running" and set(attrs) == set(on) and "paused" not in e.day_journal.record.marks
     assert _events(e) == [("pause", True, "off"), ("pause", False, "lit")]
 
 

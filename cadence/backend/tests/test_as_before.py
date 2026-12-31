@@ -267,7 +267,7 @@ def _standing(eng: Engine) -> dict:
     return {
         "applied": eng.applied,
         "hold": eng.hold.record.model_dump(),
-        "journal": eng.journal.dump(),
+        "journal": eng.day_journal.record.dump(),
         "saved": eng.store.get(KIND_RUNTIME, "state"),
         **own,
         "plans": eng.store.list(KIND_PLAN),

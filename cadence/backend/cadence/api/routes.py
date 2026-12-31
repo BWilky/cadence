@@ -311,7 +311,7 @@ def _share(engine: Engine, doc: dict, source: str) -> None:
     """Make the chapters written out in full on a template or day document shared ones (`chapters.promote`), and say
     in Activity what was renamed or could not be read."""
     for note in promote(engine.store, doc, source):
-        engine._log("info", "system", note)
+        engine.activity.log("info", "system", note)
 
 
 def _keep_unsent(chapters, stored: list[dict] | None) -> None:
@@ -1261,7 +1261,7 @@ def build_router(host: Engine | Site) -> APIRouter:
         except FileNotFoundError as exc:
             raise HTTPException(404, str(exc)) from exc
         for note in migrate_chapters(engine.store, engine.now().date()):  # the seed's chapters are written out in full
-            engine._log("info", "system", note)
+            engine.activity.log("info", "system", note)
         engine.save_settings(engine.settings())
         return summary
 

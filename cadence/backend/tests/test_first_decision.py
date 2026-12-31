@@ -69,13 +69,13 @@ async def _read(eng, hh: int, mm: int = 0, day: date = DAY) -> None:
 def _changes(eng, monkeypatch) -> list[tuple]:
     """The template changes said from here on: (template, when)."""
     said: list[tuple] = []
-    say = eng._say_template
+    say = eng.day_journal.say_template
 
     def spy(after, when):
         said.append((after.id if after else None, when))
         say(after, when)
 
-    monkeypatch.setattr(eng, "_say_template", spy)
+    monkeypatch.setattr(eng.day_journal, "say_template", spy)
     return said
 
 
@@ -95,7 +95,7 @@ async def test_a_booking_read_in_an_empty_building_lights_the_new_day(eng, fake_
     assert _sent(fake_ha, n) == [QUIET]
     assert not eng.applied.get("noted") and eng.applied["chapter_id"] == "coffee"
     assert _said(eng) == ["'Booked' takes 2026-09-22: Group day (calendar: Group visit)"]
-    assert [(e["name"], e["when"]) for e in eng.journal.events if e["type"] == "template"] == [("Group day", "now")]
+    assert [(e["name"], e["when"]) for e in eng.day_journal.record.events if e["type"] == "template"] == [("Group day", "now")]
     await _tick(eng, DAY, 8, 16)
     assert _sent(fake_ha, n) == [QUIET]  # once
 
