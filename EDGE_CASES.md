@@ -1246,7 +1246,7 @@ accepted".
 - **Catch:** 0.29.0 went by what it had. Becoming unavailable is a change of the sensor, so with nothing remembered it
   read as motion for the chapter's minutes; and while Home Assistant was away a chapter could start on a stale "on", or
   end on a stale "off".
-- **Rule now:** one reader (`Engine._seen`) answers seen, not seen, or no opinion. Unavailable, unknown, an empty or
+- **Rule now:** one reader (`sensors.seen`) answers seen, not seen, or no opinion. Unavailable, unknown, an empty or
   missing group, a group with no member that can be read, and any sensor while Home Assistant is not connected: no
   opinion. Motion remembered from before still counts for the chapter's minutes. Beyond them a look by motion, a start on
   motion and an end on motion wait for the connection, or for their latest time. What a sensor says while Home Assistant
@@ -1883,7 +1883,7 @@ default beneath is Nightlight, which fades over 10 minutes. The scenarios below 
   stop running on that date, and the lamps beneath would be left, as soon as the day was customised.
 - **Rule now:** a day given its own chapters takes the template's `default_chapter` and `unnamed_lamps` as it takes the
   occupancy settings; resetting the day, or a template picked over it, clears them. The day's own settings decide for
-  its chapters (`_day_pick`), and its chapters can end. A save from a page that does not send them keeps them.
+  its chapters (`defaults.day_pick`), and its chapters can end. A save from a page that does not send them keeps them.
 - **Guarded by:** `tests/test_shared_chapters.py::test_a_day_given_its_own_chapters_takes_the_templates_default`,
   `tests/test_chapter_ends.py::test_a_day_with_its_own_chapters_can_end_them`,
   `tests/test_default_chapter.py::test_a_day_with_its_own_chapters_says_for_itself`,
@@ -2062,7 +2062,7 @@ default beneath is Nightlight, which fades over 10 minutes. The scenarios below 
 - **Catch:** the same default had to be picked on every template, and a day with no template had none: the building stood
   at the evening's look all day. And a second place that says which default a day has would soon have said something else.
 - **Rule now:** what a template, or a day with its own chapters, picks is its default; where it picks none the storyline's
-  is. One function says so (`_picked`), so all that reads a default follows it: the run across midnight, a gap in the
+  is. One function says so (`defaults.picked`), so all that reads a default follows it: the run across midnight, a gap in the
   night, a quiet end's fade-out, the Planner and a template's page. On a day with no template, or with none of its
   chapters switched on, the storyline's runs all day, or from the end of an evening that is carried into it. Nothing can
   choose to have none while the storyline has one, the Away template included.
@@ -2103,7 +2103,7 @@ default beneath is Nightlight, which fades over 10 minutes. The scenarios below 
   day no template, loses such a day to another rule, or would now give one to a day that is fixed.
 - **Catch:** the answer and every one of those Activity lines said "nothing", while the storyline's default came on. The first
   fix put the words right in the answer alone, by building the whole default, which could also warn in the middle of a change.
-- **Rule now:** one place words it, `_day_called`: "no template, with Night beneath", never in quotation marks. It reads the
+- **Rule now:** one place words it, `defaults.day_called`: "no template, with Night beneath", never in quotation marks. It reads the
   default quietly. A storyline with no default, or one that is gone, runs nothing, and every line is word for word as before.
   What a fixed day says is worked out again when the storyline's default becomes another, since the words name it.
 - **Guarded by:** `tests/test_storyline_default.py::test_a_change_to_no_template_says_that_the_storylines_default_runs`,
@@ -2166,7 +2166,7 @@ default beneath is Nightlight, which fades over 10 minutes. The scenarios below 
   count what a tick reads made it tempting to hand the settings to some and not to others.
 - **Rule now:** what picks today's default and that default are worked out once and handed on, with all else that is known of
   today (`Today`); so are yesterday's, where the default itself is read only when something asks for it. What picks it is
-  stated in one function (`_pick_from`), for the tick and for every other day. A storyline with no default reads none.
+  stated in one function (`defaults.pick_from`), for the tick and for every other day. A storyline with no default reads none.
 - **Guarded by:** `tests/test_quiet_end.py::test_the_tick_works_out_todays_default_once`,
   `tests/test_storyline_default.py::test_with_none_set_nothing_is_read_or_sent_that_was_not_before`.
 
@@ -2423,7 +2423,7 @@ default beneath is Nightlight, which fades over 10 minutes. The scenarios below 
 - **Rule now:** a day's carry-over is the row of the day before that covers 00:00 (`of_the_night`), until the first of its end,
   the night's next row after midnight and the day's first chapter of its own; a day with no chapter of its own carries only such
   a row that has an end (since 0.30.0 by the tick's own rule, `runs_on_into`). A day and a day before that mark nothing are read
-  in `day_views`'s own branch, by the same rule.
+  in `day_views._carried_into`, by the same rule.
 - **Guarded by:** `tests/test_after_midnight.py::test_the_planners_carry_over_follows_the_night`,
   `::test_the_planners_carry_over_is_cut_where_the_night_has_its_rows_end`, and for days that mark nothing
   `::test_the_planners_carry_over_for_days_that_mark_nothing_is_what_it_was` and
@@ -2594,7 +2594,7 @@ Nightlight has two looks: Lit while it is dark and somebody is in the hall, else
 - **Scenario:** every building today: no start carries a light level.
 - **Catch:** the new step runs on every tick, and from the night's step; any line of it past its first test could change what
   such a building sends, saves or says.
-- **Rule now:** `Engine._arm_light` returns at once unless a row it is given has `light_from`; the replay in `_resolve` reads
+- **Rule now:** `Engine._arm_light` returns at once unless a row it is given has `light_from`; the replay in `rows.resolve` reads
   only rows with `light_from`. The recorded day replays unchanged.
 - **Guarded by:** `tests/test_start_by_light.py::test_a_template_with_no_light_start_never_arms_one` (the seed template through a
   day with a restart, a day carried into the morning, and the night template with a restart: no line past the first test runs),
@@ -2654,7 +2654,7 @@ Nightlight has two looks: Lit while it is dark and somebody is in the hall, else
 - **Catch:** without a record the row would read as not started (its start is the sun time) and the restart would send the
   previous chapter's look; a record of a waiting start after the sun time would move a sun start later.
 - **Rule now:** the start is kept in `triggered` under the row's own day's key, saved, and pruned as a waiting start's is.
-  `_resolve` replays it onto a row with `light_from` only when it is before the sun time; one at or after it is ignored and the
+  `rows.resolve` replays it onto a row with `light_from` only when it is before the sun time; one at or after it is ignored and the
   sun time stands.
 - **Guarded by:** `tests/test_start_by_light.py::test_a_restart_after_it_fired_keeps_it_started`,
   `::test_a_record_at_or_after_the_sun_time_is_not_a_start_by_light`.
@@ -2800,7 +2800,7 @@ Nightlight has two looks: Lit while it is dark and somebody is in the hall, else
 - **Catch:** the motion read behind the ask remembered each time it saw the sensor on (last at about 19:42 on the review's
   clock). At 20:00 the hold let Dusk start by light and its end came on the same tick, from that remembered time: `ended` at
   20:00 and nothing current, where the twin with no light level kept Dusk on.
-- **Rule now:** an ask writes nothing, the motion cache included: `_motion(..., ask=True)` answers without remembering, and
+- **Rule now:** an ask writes nothing, the motion cache included: `sensors.motion(..., ask=True)` answers without remembering, and
   only `_arm_end(..., ask=True)` passes it. Every other call reads and remembers as before. The asks' other reads (the hold's
   hard end, the chapter key, the hold and end sensors and groups, the settings) were checked and write nothing.
 - **Guarded by:** `tests/test_start_by_light.py::test_asking_a_motion_end_does_not_change_a_later_end` (the light twin and
@@ -2936,9 +2936,9 @@ Nightlight has two looks: Lit while it is dark and somebody is in the hall, else
 - **Scenario:** a group is in tonight and tomorrow night. The calendar stops answering at 23:00 and is back at 00:45.
 - **Catch:** at 00:00 nothing could be told, so the booked day began on the default (vacant), and the lights of a building that
   runs only when occupied then went off at 00:15. With an early "decide by" the day stayed so.
-- **Rule now:** what each calendar said of each day is kept when it is read (`Engine._last_read`), and counts in its place while
+- **Rule now:** what each calendar said of each day is kept when it is read (`calendars.last_read`), and counts in its place while
   it cannot be read, for 48 hours (`LAST_KNOWN_HOURS`, each calendar and each day for itself), then it cannot be told, as before.
-  One reader gives it to everything that judges or shows (`Engine._day_read`): the rules, looks, music, the coming days, the
+  One reader gives it to everything that judges or shows (`calendars.day_read`): the rules, looks, music, the coming days, the
   Planner's conditions. The day is taken at 00:00 and says "as last known: the calendar could not be read"; the first good read
   while it is open clears the words, saying nothing, or replaces the decision. What is kept is what the calendars said, never
   what the rules made of it, so a switch in the app, a rule edited and what another calendar says count as they stand. One
@@ -2980,8 +2980,8 @@ Nightlight has two looks: Lit while it is dark and somebody is in the hall, else
 ### The clock put back, or put right, after a read
 - **Scenario:** the calendars were read while the host's clock was some hours, or days, ahead; the clock is then put right.
 - **Catch:** a read from a time still to come would have counted as fresh, or as within the 48 hours, until that time came.
-- **Rule now:** a read stamped later than the clock now says is neither fresh (`_cached_events`) nor within the 48 hours
-  (`_still_counts`): how long ago it was cannot be told. The calendars are read again at once. **Known:** a clock put back by some
+- **Rule now:** a read stamped later than the clock now says is neither fresh (`calendars.cached`) nor within the 48 hours
+  (`calendars._still_counts`): how long ago it was cannot be told. The calendars are read again at once. **Known:** a clock put back by some
   hours drops what the calendars said in those hours, so one that is out at that moment cannot be told until it answers. A clock
   that was ahead makes no day one that nobody could judge (below).
 - **Guarded by:** `tests/test_calendar_last_known.py::test_what_was_read_under_a_clock_far_ahead_does_not_count_for_ever`,
@@ -3048,7 +3048,7 @@ Nightlight has two looks: Lit while it is dark and somebody is in the hall, else
   meanwhile (reading every chapter's music afresh would read the store on every tick of an outage); such a storyline then
   says the new lines, once per outage, instead of the old one each time. Since 0.29.0 the same storylines name a calendar that a
   call which answered left out, or whose state is unavailable or unknown: `The calendar "calendar.north_hall" could not be read`,
-  once an outage, and `… is being read again` (`_say_calendars_out`). After an outage of all of them with only some back, one
+  once an outage, and `… is being read again` (`calendars._say_out`). After an outage of all of them with only some back, one
   line is said, `The calendars are being read again`, and the calendar still out is said only when it is back too. One taken out
   of Settings meanwhile is not "back". **Known:** that one line is said as well when no call failed and each calendar had been
   named as out on a line of its own (one back, the other still out). A restart of Home Assistant may write such a pair of lines
@@ -3134,8 +3134,8 @@ Nightlight has two looks: Lit while it is dark and somebody is in the hall, else
   decision there was nothing to take back: the day became "Every day" (Vacant) and stayed forced occupied with the note
   "Group in". Without the Reset, occupancy went back to automatic and the note went.
 - **Rule now:** a Reset of today keeps occupancy and notes on the day, as before, but remembers what the dropped
-  decision set (`_reset_set`, in memory). When the scan takes the day again, it first takes that back where the day still
-  holds it (`_take_back`: a field a person changed since is theirs and stays), then applies its own rule's and records
+  decision set (`rules_today.reset_set`, in memory). When the scan takes the day again, it first takes that back where the day still
+  holds it (`take_back`: a field a person changed since is theirs and stays), then applies its own rule's and records
   them, so a later replacement takes them back. No rule taking the day again (a Reset after "decide by", a day with a
   template chosen and left so, no rule left) leaves them as before; a day with a template chosen that is put back to
   automatic is taken again by the scan, which takes them back then. Only today's Reset is remembered, and only for today:
@@ -3217,7 +3217,7 @@ Nightlight has two looks: Lit while it is dark and somebody is in the hall, else
   stopped. The earlier the owner sets that time, the likelier this is.
 - **Catch:** once "decide by" had passed no rule was judged at all, so a booked day ran the default to its end though everything
   was back at 00:45.
-- **Rule now:** the day is judged once more, on the first tick connected to Home Assistant after "decide by" (`_rules_for_today`),
+- **Rule now:** the day is judged once more, on the first tick connected to Home Assistant after "decide by" (`rules_today._rules_for_today`),
   by calendars and dates alone: a sensor can no longer take today. With the calendar down the day has been taken as last known
   already, at 00:00. While Home Assistant is away an open day waits, since nothing can be sent and the first connected tick reads
   the calendars. What tells such a day is one stored date (`judged_on`). A day that was judged while it was open is never judged
@@ -3250,7 +3250,7 @@ Nightlight has two looks: Lit while it is dark and somebody is in the hall, else
   cancelled at 14:00; or `Cadence: Vacant` is put on the calendar.
 - **Catch:** nothing changed, rightly, and nothing said so: the page showed a booking on a day that ran as empty, with no word on
   what a person could do.
-- **Rule now:** the day is held against what the calendar and the rules would now give it (`_compare_fixed`). When that is another
+- **Rule now:** the day is held against what the calendar and the rules would now give it (`fixed_day.compare`). When that is another
   template, today in the Planner says "The calendar and the rules now give 'Standard day' (Booked); today stays as decided. To
   change today, choose a template here.", the week shows a ⚠, and Activity says it once for each change of that text. Nothing is
   decided, changed or sent. The same template by another rule says nothing. A rule edited after "decide by" shows too, in a
@@ -3280,7 +3280,7 @@ Nightlight has two looks: Lit while it is dark and somebody is in the hall, else
   on the calendar as it was by then, so at 00:00 the running night changed to the other template and its lights with it.
   0.28.0 did the same, but promised nothing. Found by the simulation of 0.29.0.
 - **Rule now:** a past day with no decision, no template chosen and no chapters of its own is the default, and no rule is judged
-  for it (`Engine._decide`): the night runs on as it was, and the Planner shows the day as "default". A day a rule took keeps its
+  for it (`decision.decide`): the night runs on as it was, and the Planner shows the day as "default". A day a rule took keeps its
   decision, as before.
 - **Guarded by:** `tests/test_day_is_fixed.py::test_the_night_of_a_day_that_stays_as_decided_runs_on_as_it_was`,
   `::test_a_past_day_no_rule_took_is_judged_by_nothing`.
@@ -3416,7 +3416,7 @@ Nightlight has two looks: Lit while it is dark and somebody is in the hall, else
   counted on one site and not on another.
 - **Rule now:** one rule for every site: a decision with `ahead` is judged again until "decide by" when the calendars are
   read afresh, and when this storyline's rules, the site's named conditions or its calendars differ from what it was last
-  judged with (`Engine._judged_by`, compared on the Settings the tick reads anyway: no store read of its own), also while no
+  judged with (`decision.judged_by`, compared on the Settings the tick reads anyway: no store read of its own), also while no
   calendar can be read (0.29.0: see "A day a rule has, while one calendar is out"). So a save
   that changes them judges the day once on the next tick, through the same path; a save that changes nothing else, or an
   edit that leaves the same rule winning as it decided, saves and says nothing (the winning rule's own edits: the next
@@ -3432,7 +3432,7 @@ Nightlight has two looks: Lit while it is dark and somebody is in the hall, else
   is set to run Standard day, or only its note or its occupancy is changed.
 - **Catch:** the judging compared only which rule won: the same rule still won, so the day kept the old template and the
   old extras, with no line, though "a rule edited before decide by applies today".
-- **Rule now:** the rule that wins is compared with the decision as made (`Engine._as_decided`): the rule, its template,
+- **Rule now:** the rule that wins is compared with the decision as made (`rules_today._as_decided`): the rule, its template,
   and what it sets beside it as it now stands against what the decision recorded (`set`). Any difference replaces the
   decision as another rule would: what the old version set is taken back, the new one applied, one line (`now 'Standard
   day' (Weekdays), was 'Vacant' (Weekdays): Tuesday, from the next chapter`; for extras only, the same template both sides
@@ -3464,7 +3464,7 @@ Nightlight has two looks: Lit while it is dark and somebody is in the hall, else
   with no calendar.
 - **Rule now:** what is switched is the site's (`SwitchedByHand`, one document, read once and kept in memory). On its next
   tick every storyline whose enabled rules use a condition whose switch for today changed judges the switch by its own
-  effect (`_switch_step`, then `_judge_switch`), whatever the time: when it changes the winner, the new
+  effect (`rules_today.switch_step`, then `rules_today._judge_switch`), whatever the time: when it changes the winner, the new
   template comes in as a replaced decision's does (from its next chapter, at once when it has none left today), with the
   rule line saying `switched on by hand`. The switch itself
   sends nothing and says one line in the site's main log: `<name>: switched on by hand for <date>`, `switched off`, `back
@@ -3559,7 +3559,7 @@ Nightlight has two looks: Lit while it is dark and somebody is in the hall, else
   stored decision's template, and a moment later another came in at once.
 - **Rule now:** a day with a template chosen or chapters of its own is never touched by a switch, and nothing is tried on
   later ticks. Putting it back to automatic judges the switches made meanwhile there and then, by their own effect, as the
-  tick would (`swap_template` calls `_switch_step` before the scan): the answer and its lines name the template that then
+  tick would (`template_change.ask` calls `rules_today.switch_step` before the scan): the answer and its lines name the template that then
   runs, and the tick after changes nothing. A day given back another way (put back on its template, or saved from the
   Planner without its choice) is judged the same way on its next tick.
 - **Guarded by:** `tests/test_condition_by_hand.py::test_a_day_planned_by_hand_is_never_touched`,
@@ -3657,8 +3657,8 @@ Nightlight has two looks: Lit while it is dark and somebody is in the hall, else
   bookings stay out).
 
 ### A site with no named condition
-- **Rule now:** nothing can be switched, the switches are never read (`_switched_by_hand` answers nothing before reading,
-  `_switch_step` returns first) and no document is written at start: the store reads over a hundred ticks are those of the
+- **Rule now:** nothing can be switched, the switches are never read (`conditions.by_hand` answers nothing before reading,
+  `rules_today.switch_step` returns first) and no document is written at start: the store reads over a hundred ticks are those of the
   commit before. The runtime record carries nothing of the switches until something is switched, on any site: the records
   written over a day, two restarts and the next midnight are the same with named conditions (in rules or not) as without.
 - **Guarded by:** `tests/test_condition_by_hand.py::test_a_site_with_no_named_condition_reads_and_writes_nothing_more`,
@@ -3691,7 +3691,7 @@ what the calendar says: read, kept and fixed with the day as any event, never a 
   another condition in the app, or "Group in" itself off.
 - **Catch:** taken for a switch, a pick would have changed a fixed day, or come in by the back door with the next switch.
 - **Rule now:** a pick counts for today as an event does: until "decide by". After it the day stays, and says what the
-  calendar would give. What a person switched is read apart from the picks (`_switched_by_hand`), and a switch is judged with
+  calendar would give. What a person switched is read apart from the picks (`conditions.by_hand`), and a switch is judged with
   the same picks before and after it. "Group in" switched off is then what the pick says already: no winner changes, so the
   day stays, as after a booking cancelled too late; choosing a template is what changes it. The record of the switches seen
   holds no pick, also over a restart.
@@ -3793,7 +3793,7 @@ what the calendar says: read, kept and fixed with the day as any event, never a 
   that reads a sensor, while a condition is switched in the app.
 - **Catch:** a second way of judging would sooner or later say something else than the day does; and judging the rules sets
   the wish to ask a calendar again, which the tick would have acted on.
-- **Rule now:** both judge with the engine's own judging and matcher (`_judge_rules`, `rules.rule_events`), read no sensor,
+- **Rule now:** both judge with the engine's own judging and matcher (`decision.judge_rules`, `rules.rule_events`), read no sensor,
   ask the calendars nothing, and put the wish back as it was. A trial is a day with that event alone: no switch in the app,
   nothing that is really on the calendar. The list goes by what the calendars last said, marked "as last known", and names a
   calendar of which nothing counts. A paused rule is judged as if it were on, so that it can be checked first; it never wins,
@@ -3824,8 +3824,8 @@ what the calendar says: read, kept and fixed with the day as any event, never a 
   Assistant's answer when the chapter comes on; or a sensor inside the named condition is unavailable.
 - **Catch:** until 0.26.0 a look's `conditions` were stored and not judged: a look with only them always matched. Judged as
   "no event", the look would be decided on a guess.
-- **Rule now:** a look's `conditions` must all hold, beside the rest of its `when` (`Engine._look_holds`, called by
-  `choose_variant`). A calendar not read counts as it last said, for 48 hours (0.29.0); only where nothing it said counts can the
+- **Rule now:** a look's `conditions` must all hold, beside the rest of its `when` (`choices._holds`, called by
+  `choices.look`). A calendar not read counts as it last said, for 48 hours (0.29.0); only where nothing it said counts can the
   condition not be told. "Cannot tell" does not hold: the look is passed over, the next is tried, the chapter's default is the
   fallback. Judged as a rule's calendars are, a look whose condition reads a calendar that was not read asks for the
   calendars again once a minute. A chapter that changes look while it runs takes the look on the tick the calendar answers,
@@ -3876,7 +3876,7 @@ what the calendar says: read, kept and fixed with the day as any event, never a 
   own condition cannot tell or does not hold. Ruled to stay (it is the only behaviour such a chapter has, and the editor
   says "No default look: when no look matches, the first one is used."); the manual says so. Give the chapter a look with no
   condition to fall back to something else.
-- **Guarded by:** no test of this case with a named condition; the fallback itself is the last line of `choose_variant`.
+- **Guarded by:** no test of this case with a named condition; the fallback itself is the last line of `choices.look`.
 
 ### A condition removed while a look names it
 - **Scenario:** an import, or a save past the guard, leaves a look naming a condition the site no longer has.
@@ -3960,10 +3960,10 @@ what the calendar says: read, kept and fixed with the day as any event, never a 
 ### Today's conditions while Home Assistant is away
 - **Scenario:** the calendars were read at 09:00 with a booking for "Group in"; Home Assistant goes away and the Planner is
   opened.
-- **Catch:** today's chip said "holds" from the cached read while the tick's own judging (`_take`) said the day cannot be
+- **Catch:** today's chip said "holds" from the cached read while the tick's own judging (`rules_today.take`) said the day cannot be
   told: the page and the building disagreed.
 - **Rule now:** today, while Home Assistant is not connected and calendars are set up, the conditions are judged with no
-  calendar answer, as `_take` judges the rules: one that reads a calendar cannot tell (`calendar not loaded`, or `the calendar
+  calendar answer, as `rules_today.take` judges the rules: one that reads a calendar cannot tell (`calendar not loaded`, or `the calendar
   could not be read` where a calendar pick is what cannot be told); a switch, a
   date and a sensor still answer. Days ahead stay on the calendars as read, in step with the day predictions.
 - **Guarded by:** `tests/test_named_wave.py::test_today_s_calendar_conditions_cannot_tell_while_home_assistant_is_away`,
@@ -4923,7 +4923,7 @@ late booking or calendar pick included. As in 0.28.0 (see "A switch that changes
 
 ### A switch that says what the calendar already says
 After "decide by", switching a condition in the app to what the calendar already says changes nothing: a booking cancelled at
-13:00, then "Group in" switched off. The switch has no effect of its own (`_judge_switch`). As in 0.28.0; choosing the
+13:00, then "Group in" switched off. The switch has no effect of its own (`rules_today._judge_switch`). As in 0.28.0; choosing the
 template does it, and the page says so. Guarded, for a late pick, by
 `tests/test_calendar_picks.py::test_an_app_switch_to_what_a_late_pick_already_says_changes_nothing`.
 
@@ -4938,7 +4938,7 @@ answering (tried by hand). An event's was lost so in 0.28.0. As it was in 0.30.0
 
 ### "Decide by" at 00:00
 With "decide by" at 00:00 no rule takes a day by itself, by a calendar, a date or a sensor. A switch in the app still does
-what it does after any "decide by" (`_judge_switch`), made for today or days ahead: when it changes which rule wins, the day
+what it does after any "decide by" (`rules_today._judge_switch`), made for today or days ahead: when it changes which rule wins, the day
 goes to the rule that then wins, as the day begins or on the next tick. "Group in" switched on with nothing booked gives the
 day to "Group"; with a group booked already it changes no winner, and the day stays on the default. As in 0.28.0 (tried by
 hand on both). The coming days still show what the rules would give; and with a rule that reads a calendar, today says on
@@ -5156,7 +5156,7 @@ half of each, until the next. Read, not tried.
 
 ### The Away template chosen while a tick waits
 The Away template is the exception to "Settings saved while a tick waits": it is read from the settings wherever it is asked
-for (`_away_look`). One chosen or cleared while a tick on the away lights waits for the calendars counts on that tick for
+for (`away_look`). One chosen or cleared while a tick on the away lights waits for the calendars counts on that tick for
 what the building runs, while Away's own step went by the settings before it. The next tick has both. Read, not tried.
 
 ### The look the lights fade out to goes by the evening's sensor
@@ -5369,8 +5369,8 @@ Cadence off. Tried by hand; no test. (A chapter that waits and never comes was t
 that never comes, and "the rest of today"".) And a change to the rule that misses one of the two would do it elsewhere.
 
 ### What a rule sets is named in five places
-What a rule sets beside the template, whether the day is occupied and a note, is named one by one in five places: `_winner`,
-`_as_decided`, `_apply_rule_extras` and `_take_back` in the engine, and `_keep_decision` in the routes. A new one that is
+What a rule sets beside the template, whether the day is occupied and a note, is named one by one in five places: `rules_today._winner`,
+`rules_today._as_decided`, `apply_extras` and `take_back` (`engine/day/`), and `_keep_decision` in the routes. A new one that is
 missed in one of them would stay on a day that has lost the rule, or be lost by a save in the Planner. A debt of structure:
 no fault is known.
 

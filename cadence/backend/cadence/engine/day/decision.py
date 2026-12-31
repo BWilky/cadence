@@ -87,22 +87,7 @@ class DayDecision:
         if day < today:
             return out
         if day > today:
-            judged = self.judge_day(day, s, live=False)
-            as_known = f" · {LAST_KNOWN}" if judged.last_known else ""
-            m = judged.first
-            if m is None:
-                return {**out, "reason": f"default{as_known}", "pending": judged.pending, "predicted": True}
-            order = [r.id for r in s.rules]
-            return {
-                "kind": "rule",
-                "template_id": m.template_id,
-                "reason": f"{m.rule_name} · {m.why}{as_known}",
-                "rule_id": m.rule_id,
-                "rule_name": m.rule_name,
-                "predicted": True,
-                "conflicts": judged.matches[1:],
-                "pending": [p for p in judged.pending if order.index(p.rule_id) < order.index(m.rule_id)],  # only a higher rule can still win
-            }
+            return self._predicted(day, s, out)
         # Today: the default is provisional while rules may still take the day.
         pending: list[RuleMatch] = []
         reason = "default"
@@ -204,6 +189,25 @@ class DayDecision:
             if rule.enabled and reads_sensor(rule, named):
                 return False
         return True
+
+    def _predicted(self, day: date, s: Settings, out: dict) -> dict:
+        """How a day ahead is chosen, as far as its calendars and its date tell it; `out` is what it is with no rule."""
+        judged = self.judge_day(day, s, live=False)
+        as_known = f" · {LAST_KNOWN}" if judged.last_known else ""
+        m = judged.first
+        if m is None:
+            return {**out, "reason": f"default{as_known}", "pending": judged.pending, "predicted": True}
+        order = [r.id for r in s.rules]
+        return {
+            "kind": "rule",
+            "template_id": m.template_id,
+            "reason": f"{m.rule_name} · {m.why}{as_known}",
+            "rule_id": m.rule_id,
+            "rule_name": m.rule_name,
+            "predicted": True,
+            "conflicts": judged.matches[1:],
+            "pending": [p for p in judged.pending if order.index(p.rule_id) < order.index(m.rule_id)],  # only a higher rule can still win
+        }
 
     def scan_open(self, s: Settings, now: datetime | None = None) -> bool:
         now = now or self.ask.now()

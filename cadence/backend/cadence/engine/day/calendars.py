@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+import contextlib
+from collections.abc import Callable, Iterator, Mapping
 from datetime import UTC, date, datetime, timedelta
 from typing import NamedTuple
 
@@ -55,6 +56,14 @@ class CalendarReader:
         self.asked = False  # a condition that reads a calendar was judged on a day that calendar was not read for
         self.tried_at: datetime | None = None  # when the tick last asked for the calendars (`Asks.now`)
         self.out: set[str] = set()  # the calendars said to be out (a storyline with a calendar condition): say when they are back
+
+    @contextlib.contextmanager
+    def without_asking(self) -> Iterator[None]:
+        """What is judged inside only reports: it leaves no wish to ask for a calendar again. (Where something fails inside, a wish it
+        left stays.)"""
+        asked = self.asked
+        yield
+        self.asked = asked
 
     async def refresh(self, moment: Moment) -> None:
         """Keep calendar events fresh from yesterday to the last of the coming days, so occupancy works without the
@@ -116,8 +125,27 @@ class CalendarReader:
                 self.out = set(s.calendars)
                 self.tell.log("warning", "calendar", f"The calendars could not be read: {exc}")
             return unread
-        got: dict[str, dict[str, list[dict]]] = {k: {} for k in days}
         resp = (res or {}).get("response") or {}
+        got = self._by_day(resp, days)
+        # Not read: a calendar Home Assistant left out of its answer (it leaves out one that is unavailable or missing),
+        # and one whose state is unavailable or unknown, whatever it answered.
+        silent = {cal for cal in s.calendars if cal not in resp or self.ha.state(cal) in ("unavailable", "unknown")}
+        self._say_out(s, silent)
+        out: dict[str, dict[str, list[dict] | None]] = {}
+        when = self.ask.now().astimezone(UTC)
+        for k, read in got.items():
+            per: dict[str, list[dict] | None] = {cal: (None if cal in silent else evs) for cal, evs in read.items()}
+            for cal in s.calendars:
+                per.setdefault(cal, None)
+            out[k] = per
+            self.calendar_cache[k] = (self.ask.clock(), per)
+            if self.place.known():  # (else the dates may not be the building's yet)
+                self.last_read.setdefault(k, {}).update({cal: LastRead(when, evs) for cal, evs in per.items() if evs is not None})
+        return out
+
+    def _by_day(self, resp: dict, days: list[str]) -> dict[str, dict[str, list[dict]]]:
+        """Home Assistant's answer by day: each calendar in it with its events of that day, on every local date an event covers."""
+        got: dict[str, dict[str, list[dict]]] = {k: {} for k in days}
         for cal_id, body in resp.items():
             for read in got.values():
                 read[cal_id] = []
@@ -143,21 +171,7 @@ class CalendarReader:
                             }
                         )
                     d = add_days(d, 1)
-        # Not read: a calendar Home Assistant left out of its answer (it leaves out one that is unavailable or missing),
-        # and one whose state is unavailable or unknown, whatever it answered.
-        silent = {cal for cal in s.calendars if cal not in resp or self.ha.state(cal) in ("unavailable", "unknown")}
-        self._say_out(s, silent)
-        out: dict[str, dict[str, list[dict] | None]] = {}
-        when = self.ask.now().astimezone(UTC)
-        for k, read in got.items():
-            per: dict[str, list[dict] | None] = {cal: (None if cal in silent else evs) for cal, evs in read.items()}
-            for cal in s.calendars:
-                per.setdefault(cal, None)
-            out[k] = per
-            self.calendar_cache[k] = (self.ask.clock(), per)
-            if self.place.known():  # (else the dates may not be the building's yet)
-                self.last_read.setdefault(k, {}).update({cal: LastRead(when, evs) for cal, evs in per.items() if evs is not None})
-        return out
+        return got
 
     def _say_out(self, s: Settings, silent: set[str]) -> None:
         """Once an outage each, in Activity: the calendars that a call which answered left out (`silent`), by a storyline that

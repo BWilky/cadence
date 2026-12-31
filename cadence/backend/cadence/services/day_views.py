@@ -29,21 +29,10 @@ async def day_views(engine: Engine, start: date, end: date) -> list[DayView]:
         chapters = [*(r for r in chapters if not r.tail), *(r for r in chapters if r.tail)]  # a day's tails come after its own rows
         sr = engine.sun.event(d, "sunrise") if engine.sun else None
         ss = engine.sun.event(d, "sunset") if engine.sun else None
-        carry = None
         _, _, ych = engine.rows.resolve(add_days(d, -1), s)
         pick = engine.defaults.pick_from(None, plan, lambda tmpl=tmpl: tmpl)
         beneath = engine.defaults.beneath_of(pick, s)  # the day's own template's default, the day's own, or the storyline's
-        marked = has_tails(ych) or has_tails(chapters)
-        if marked:  # a night with a row marked after midnight: its own reading (nothing else reads it)
-            carry = _night_carry_over(engine, d, chapters, ych, runs_default=beneath is not None)
-        else:
-            ystarted = [r for r in ych if r.enabled and (r.start or r.nominal)]
-            yl = ystarted[-1] if ystarted else None
-            if yl is not None and runs_on_into(chapters, yl, runs_default=beneath is not None):
-                first = min((datetime.fromisoformat(r.start or r.nominal) for r in chapters if r.enabled), default=None)
-                until = carried_until(yl, first)
-                if until is None or until > midnight(d, engine.tz):  # (else it ended last night, or a chapter starts at 00:00)
-                    carry = CarryOver(chapter_id=yl.chapter_id, name=yl.name, color=yl.color, until=until.isoformat() if until else None)
+        carry = _carried_into(engine, d, chapters, ych, runs_default=beneath is not None)
         occ, why = engine.decision.occupancy(d, s, plan)
         dec = engine.decision.decide(d, s, plan)
         read = engine.calendars.day_read(d, s, connected_only=d == today)
@@ -105,6 +94,22 @@ def preview_template(engine: Engine, t: Template, day: date) -> dict:
         # the default the draft names (else the storyline's), read from the stored chapters
         "beneath": engine.defaults.beneath_of(engine.defaults.pick_from(None, None, lambda: t), s),
     }
+
+
+def _carried_into(engine: Engine, day: date, rows: list[ResolvedChapter], ych: list[ResolvedChapter], *, runs_default: bool) -> CarryOver | None:
+    """What the Planner draws carried into `day` of the day before (`ych`): its last chapter, until the first of its end and the day's
+    own first chapter. `runs_default`: the day has a default."""
+    if has_tails(ych) or has_tails(rows):  # a night with a row marked after midnight: its own reading (nothing else reads it)
+        return _night_carry_over(engine, day, rows, ych, runs_default=runs_default)
+    ystarted = [r for r in ych if r.enabled and (r.start or r.nominal)]
+    yl = ystarted[-1] if ystarted else None
+    if yl is None or not runs_on_into(rows, yl, runs_default=runs_default):
+        return None
+    first = min((datetime.fromisoformat(r.start or r.nominal) for r in rows if r.enabled), default=None)
+    until = carried_until(yl, first)
+    if until is not None and until <= midnight(day, engine.tz):
+        return None  # it ended last night, or a chapter starts at 00:00
+    return CarryOver(chapter_id=yl.chapter_id, name=yl.name, color=yl.color, until=until.isoformat() if until else None)
 
 
 def _night_carry_over(engine: Engine, day: date, rows: list[ResolvedChapter], ych: list[ResolvedChapter], *, runs_default: bool) -> CarryOver | None:

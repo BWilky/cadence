@@ -84,6 +84,10 @@ class Sensors:
             return set(g.entities) if g else set()
         return {ref}
 
+    def saw_someone(self, ref: str) -> None:
+        """Someone is seen now: `motion` counts its hold from here."""
+        self.motion_last_on[ref] = self.clock()
+
     def motion(self, s: Settings, chapter: Chapter | None, *, ask: bool = False) -> tuple[bool | None, str | None]:
         """Whether there is motion for the chapter: its sensor (an entity or a Cadence group) is on, or was within its hold.
         `ask`: only answer (a start by light asking whether an end on motion would come): the time motion was last seen is
@@ -94,7 +98,7 @@ class Sensors:
         seen = self.seen(ref, s)
         if seen.on:
             if not ask:
-                self.motion_last_on[ref] = self.clock()
+                self.saw_someone(ref)
             return True, ref
         hold = (chapter.motion_hold_minutes if chapter else 5) * 60
         last = self.motion_last_on.get(ref)

@@ -62,9 +62,8 @@ def try_event(
     named, names = named_conditions(s), {tid: t.name for tid, t in engine.templates().items()}
     event = {"summary": title, "all_day": all_day, "location": location, "description": description}
     said = {cal: [{**event, "calendar": cal}] if calendar in (None, cal) else [] for cal in s.calendars}
-    asked = engine.calendars.asked
-    judged = engine.decision.judge_rules(day, _none_paused(s), live=False, hand={}, names=False, read=DayRead(said, said))
-    engine.calendars.asked = asked
+    with engine.calendars.without_asking():
+        judged = engine.decision.judge_rules(day, _none_paused(s), live=False, hand={}, names=False, read=DayRead(said, said))
     word, switched = pick_word(title), picked(named, engine.conditions.pick_titles(said, s))
     answers = {**{m.rule_id: True for m in judged.matches}, **{m.rule_id: None for m in judged.pending}}
     rules = []
@@ -100,27 +99,26 @@ def coming_matches(engine: Engine) -> dict:
     by_pick: dict[str, list[str]] = {r.id: [] for r in s.rules}
     picks: list[dict] = []
     unread: set[str] = set()
-    asked = engine.calendars.asked
-    for d in days:
-        iso, read = d.isoformat(), engine.calendars.day_read(d, s)
-        unread |= engine.calendars.unread(read.known or {}, s)
-        kept = {cal: {"as_last_known": True} for cal in engine.calendars.unread(read.now or {}, s)}
-        known = DayRead(read.known, read.known)
-        judged = engine.decision.judge_rules(d, tried, live=False, names=False, read=known)
-        stands = {m.rule_id for m in (*judged.matches, *judged.pending)}
-        has_day = engine.decision.decide(d, s, engine.plan(d), details=False).get("rule_id")
-        on_day = engine.calendars.events(known, s, [])
-        day_picks = _picks_on(engine, d, engine.conditions.pick_titles(read.known, s), s)
-        goes_by = {x["id"] for p in day_picks for x in p["switches"] if x["used"]}  # the conditions that go by a pick
-        for r in (r for r in s.rules if r.id in stands):
-            found = rule_events(r, on_day, named)
-            if r.id == has_day and not found and any(c.kind == "named" and c.condition_id in goes_by for c in r.conditions):
-                by_pick[r.id].append(iso)
-            for ev in found:
-                entry = {"date": iso, "calendar": ev["calendar"], "title": ev["summary"], "all_day": ev["all_day"], "takes": r.id == has_day}
-                events[r.id].append({**entry, **kept.get(ev["calendar"], {})})
-        picks += [{"date": iso, **p, **kept.get(p["calendar"], {})} for p in day_picks]
-    engine.calendars.asked = asked
+    with engine.calendars.without_asking():
+        for d in days:
+            iso, read = d.isoformat(), engine.calendars.day_read(d, s)
+            unread |= engine.calendars.unread(read.known or {}, s)
+            kept = {cal: {"as_last_known": True} for cal in engine.calendars.unread(read.now or {}, s)}
+            known = DayRead(read.known, read.known)
+            judged = engine.decision.judge_rules(d, tried, live=False, names=False, read=known)
+            stands = {m.rule_id for m in (*judged.matches, *judged.pending)}
+            has_day = engine.decision.decide(d, s, engine.plan(d), details=False).get("rule_id")
+            on_day = engine.calendars.events(known, s, [])
+            day_picks = _picks_on(engine, d, engine.conditions.pick_titles(read.known, s), s)
+            goes_by = {x["id"] for p in day_picks for x in p["switches"] if x["used"]}  # the conditions that go by a pick
+            for r in (r for r in s.rules if r.id in stands):
+                found = rule_events(r, on_day, named)
+                if r.id == has_day and not found and any(c.kind == "named" and c.condition_id in goes_by for c in r.conditions):
+                    by_pick[r.id].append(iso)
+                for ev in found:
+                    entry = {"date": iso, "calendar": ev["calendar"], "title": ev["summary"], "all_day": ev["all_day"], "takes": r.id == has_day}
+                    events[r.id].append({**entry, **kept.get(ev["calendar"], {})})
+            picks += [{"date": iso, **p, **kept.get(p["calendar"], {})} for p in day_picks]
     return {
         "from": days[0].isoformat(),
         "to": days[-1].isoformat(),

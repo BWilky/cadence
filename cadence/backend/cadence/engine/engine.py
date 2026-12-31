@@ -350,8 +350,8 @@ class Engine:
         self._place: dict | None = None
         self._restore_place(rt.get("place"))
         self.applied: dict | None = rt.get("applied")  # {date, chapter_id, variant_key, at}
-        # What notices a person changing the lights, and what it may ask the engine and tell it (`ties.py`). Asked of the engine each
-        # time, so that what stands in for one of its functions counts here too.
+        # The parts, and what they may ask the engine and tell it (`ties.py`). Asked of the engine each time, so that what stands in for
+        # one of its functions counts there too. First what decides the day (`day/`), then what notices a person changing the lights.
         ask = Asks(
             now=lambda: self.now(),
             clock=lambda: time.time(),
@@ -1037,7 +1037,7 @@ class Engine:
             members = self.sensors.members(ref, s)
             watched |= members
             if entity_id in members and new and new.get("state") == "on" and self.sensors.seen(ref, s).on:
-                self.sensors.motion_last_on[ref] = time.time()
+                self.sensors.saw_someone(ref)
         if self.look_watch.knows(entity_id):
             self.keypad_changes.led_changed(entity_id, old, new)
             self.wake()

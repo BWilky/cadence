@@ -46,7 +46,7 @@ class DayConditions:
         the app's switches (a plain bool): `app`, or the day's own. On what was read now, what a calendar not read last said is
         looked at too (`read.last`): where it would switch a condition otherwise than what was read does (on, off or not at all),
         the condition cannot be told, whatever its own conditions say (`picked`). A pick is part of what the calendar says, as an
-        event is, never a person's switch: `_switch_step` and what it keeps as seen read `by_hand`."""
+        event is, never a person's switch: `RulesToday.switch_step` and what it keeps as seen read `by_hand`."""
         if app is None:
             app = self.by_hand(day, named)
         picks = picked(named, self.pick_titles(read.known if known else read.now, s), self.pick_titles(read.last, s))
@@ -63,9 +63,8 @@ class DayConditions:
         named = named_conditions(s)
         if not named:
             return []
-        asked = self.calendars.asked
-        events = self.calendars.events(read, s, [c for n in s.named_conditions for c in n.conditions], known=True)
-        self.calendars.asked = asked
+        with self.calendars.without_asking():
+            events = self.calendars.events(read, s, [c for n in s.named_conditions for c in n.conditions], known=True)
         hand = self.by_hand(day, named)
         switches = self.switches(day, s, named, read, hand, known=True)
         sensor = (lambda ref: self.sensors.state(ref, s)) if live else None
