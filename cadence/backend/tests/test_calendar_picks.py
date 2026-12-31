@@ -1,6 +1,6 @@
 """Calendar picks in the engine: an event titled `Cadence: <word>` switches a named condition for the dates it covers.
 
-A pick is read with the calendars and merged with the app's switches in one place (`Engine._switches`), which every judging
+A pick is read with the calendars and merged with the app's switches in one place (`DayConditions.switches`), which every judging
 call takes: the rules, their preview, a look's conditions, a music choice's, and what the Planner reports. The app's switch
 wins over a pick; of two picks "on" wins. A pick reaches today as any other event does: while the day is open, never after
 "decide by", and never as a person's switch does. While a calendar cannot be read, what it last said counts for picks as it does
@@ -15,7 +15,7 @@ from datetime import UTC, date, datetime, timedelta
 import pytest
 
 from cadence.engine.day.calendars import LAST_KNOWN
-from cadence.engine.engine import ON_THE_DAY
+from cadence.engine.day.conditions import ON_THE_DAY
 from cadence.engine.rules import Switch, event_days, picked, with_named
 from cadence.models import DayPlan, NamedCondition, RuleCondition, TemplateRule
 from cadence.seed import load_seed

@@ -15,7 +15,8 @@ from datetime import timedelta
 
 import pytest
 
-from cadence.engine.engine import KIND_PLAN, ON_THE_DAY
+from cadence.engine.day.conditions import ON_THE_DAY
+from cadence.engine.engine import KIND_PLAN
 from cadence.models import DayPlan, NamedCondition, TemplateDecision, TemplateRule
 from cadence.seed import load_seed
 

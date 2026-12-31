@@ -85,7 +85,7 @@ def _rule_lines(store, storyline: str | None = None) -> list[str]:
 
 def _by_hand(eng, d: date = DAY) -> dict[str, bool]:
     """The answers the judging takes for `d`."""
-    return eng._switched_by_hand(d, named_conditions(eng.settings()))
+    return eng.conditions.by_hand(d, named_conditions(eng.settings()))
 
 
 def _put(c, cid: str, day: str, value) -> object:

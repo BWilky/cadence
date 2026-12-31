@@ -699,8 +699,8 @@ async def test_a_look_that_changes_while_it_waits_is_sent_once_as_wanted_then(en
     """The sky changes meanwhile: the new look is not pressed on keypads that are not there, it goes out with the wait."""
     fake_ha.set("switch.led_day_cloudy", "unavailable")
     await _loading(engine, fake_ha)
-    wanted = engine.choose_variant
-    engine.choose_variant = lambda ch, forced, ctx, *a: wanted(ch, "cloudy", ctx, *a)  # type: ignore[method-assign]
+    wanted = engine.choices.look
+    engine.choices.look = lambda ch, forced, ctx, *a: wanted(ch, "cloudy", ctx, *a)  # type: ignore[method-assign]
     await _tick(engine, NINE + HOUR + timedelta(seconds=15))
     assert _looks(fake_ha) == []
     fake_ha.set("switch.led_day_cloudy", "off")  # the look to be sent is the one whose keypads count

@@ -333,9 +333,9 @@ def test_a_default_look_is_the_last_resort_wherever_it_sits(engine):
 
     looks = [Variant(key="default", label="Default"), Variant(key="dark", label="Dark", when={"light": "dark"})]
     ch = Chapter(id="c", name="C", variants=looks)
-    assert engine.choose_variant(ch, None, {"light": False}).key == "dark"  # the default listed first does not shadow it
-    assert engine.choose_variant(ch, None, {"light": True}).key == "default"
-    assert engine.choose_variant(ch, "default", {"light": False}).key == "default"  # a look forced for the day still wins
+    assert engine.choices.look(ch, None, {"light": False}).key == "dark"  # the default listed first does not shadow it
+    assert engine.choices.look(ch, None, {"light": True}).key == "default"
+    assert engine.choices.look(ch, "default", {"light": False}).key == "default"  # a look forced for the day still wins
 
 
 async def test_the_move_happens_once_and_leaves_later_edits_alone(engine, store, fake_ha, tmp_path):

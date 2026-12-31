@@ -159,7 +159,7 @@ async def test_calendars_that_always_answer_are_read_as_before(eng, fake_ha):
     step("previews")
     s = eng.settings()
     trace.append(
-        [(d.isoformat(), (c.id if (c := eng._music_choice(music, d, s, live=False)) else None)) for d in (DAY + timedelta(days=n) for n in range(13))]
+        [(d.isoformat(), (c.id if (c := eng.choices.music(music, d, s, live=False)) else None)) for d in (DAY + timedelta(days=n) for n in range(13))]
     )
     for n in range(-1, 14):
         m, p = eng._match_rules(DAY + timedelta(days=n), s, live=False)
@@ -592,12 +592,12 @@ async def test_a_music_choice_that_cannot_be_told_is_passed_over(eng, fake_ha):
     )
     _freeze(eng, _at(DAY, 0, 5))
     await eng.tick()
-    assert eng._music_choice(ch, DAY, eng.settings(), live=False) is None  # neither can be told: the chapter's own music
+    assert eng.choices.music(ch, DAY, eng.settings(), live=False) is None  # neither can be told: the chapter's own music
     fake_ha.unanswered_calendars.clear()
     _freeze(eng, _at(DAY, 0, 6))
     await eng.tick()  # the music choice asked: read again on this tick
     assert len(_fetches(fake_ha)) == 2
-    assert eng._music_choice(ch, DAY, eng.settings(), live=False).id == "choir"
+    assert eng.choices.music(ch, DAY, eng.settings(), live=False).id == "choir"
 
 
 async def test_a_calendar_no_longer_set_up_reads_as_before_and_one_newly_set_up_is_not_read_yet(eng, fake_ha):

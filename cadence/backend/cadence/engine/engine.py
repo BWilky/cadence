@@ -35,7 +35,6 @@ from ..models import (
     ChapterDef,
     ChapterStart,
     DayCondition,
-    DayPick,
     DayPlan,
     DayView,
     EngineStatus,
@@ -43,12 +42,9 @@ from ..models import (
     LampLevel,
     LampScene,
     MusicAction,
-    MusicChoice,
-    NamedCondition,
     PresenceConfig,
     PresenceRuntime,
     ResolvedChapter,
-    RuleCondition,
     RuleMatch,
     Settings,
     Template,
@@ -56,7 +52,6 @@ from ..models import (
     TemplateRule,
     TemplateRun,
     Variant,
-    VariantCondition,
 )
 from ..services import commands
 from ..store import KIND_AWAY, KIND_LAMP_GROUP, KIND_LAMP_SCENE, KIND_PLAN, KIND_RUNTIME, KIND_SCENE, KIND_SETTINGS, KIND_TEMPLATE, Store
@@ -76,7 +71,9 @@ from .by_hand.lamp_changes import LampChanges
 from .by_hand.look_watch import LookWatch
 from .by_hand.put_back import PutBack
 from .by_hand.telling import ChangeTelling
-from .day.calendars import DAYS_AHEAD, LAST_KNOWN, CalendarReader, Calendars, DayRead
+from .day.calendars import DAYS_AHEAD, LAST_KNOWN, CalendarReader, DayRead
+from .day.choices import Choices
+from .day.conditions import ON_THE_DAY, DayConditions
 from .ha_scenes import HASceneSync
 from .hands import HAND_EVENTS, HandWatch
 from .journal import REPEAT_SECONDS, Journal
@@ -89,10 +86,7 @@ from .publish import COMMAND_EVENT, Publisher, build_days, build_entities, build
 from .quiet import quiet_for, quiet_step
 from .registries import Registries
 from .rules import (
-    Switch,
     cannot_tell,
-    condition_picks,
-    eval_condition,
     match_rule,
     named_conditions,
     pick_word,
@@ -102,7 +96,6 @@ from .rules import (
     rules_read_calendar,
     spelt,
     waits_on_calendar,
-    winning_pick,
     with_named,
 )
 from .schedule import (
@@ -142,8 +135,6 @@ RESEND_WAIT = timedelta(minutes=5)  # after a connection: how long the look to s
 # After a power cut a host with no clock battery starts with the time it was switched off at, until it has reached the network.
 CLOCK_WITHIN = timedelta(minutes=10)  # after a start: how long a clock put forward has the outage judged once more
 CLOCK_JUMP = timedelta(minutes=1)  # how much further than the time that passed the clock must have moved to count as put forward
-# Why a named condition that reads a sensor cannot be told on a day other than today (the Planner's days).
-ON_THE_DAY = "it reads a sensor, so it can only be told on the day"
 ANSWERS = {True: "holds", False: "does not hold", None: "cannot tell"}  # a judging's answer, in the Planner's words
 
 
@@ -213,7 +204,7 @@ class Change:
     target: Template | None  # None: the choice is cleared, the day goes back to its rules
     day: date
     when: str  # "now" or "next_chapter"
-    music: str  # "auto", "keep" or "restart"
+    music: str  # what the change does with the music that plays (`Engine._start_music`)
     fade_minutes: float | None
     replace_own: bool  # also for a day with chapters of its own, which are dropped
 
@@ -473,8 +464,10 @@ class Engine:
         place = Place(tz=lambda: self.tz, sun=lambda: self.sun, known=lambda: self._place is not None)
         self.sensors = Sensors(ha, ask.clock)
         self.calendars = CalendarReader(
-            ha, ask, tell, place, choices_read=lambda: self._music_reads_calendar or self._look_reads_calendar
+            ha, ask, tell, place, choices_read=lambda: self.choices.reads_calendar
         )
+        self.conditions = DayConditions(ha, self.switches, self.sensors, self.calendars)
+        self.choices = Choices(ha, ask, place, self.sensors, self.calendars, self.conditions)
         self.hold = Hold(
             rt.get("hold"),
             rt.get("dry_hold"),
@@ -594,8 +587,6 @@ class Engine:
         self._days_failed: str | None = None  # why the coming days could not be worked out, logged once
         self.active_hold: dict | None = None
         self.last_status: EngineStatus | None = None
-        self._music_reads_calendar = False  # a music choice with a calendar condition was judged by this engine
-        self._look_reads_calendar = False  # a look whose conditions read a calendar was judged by this engine
         # What today's decision was last judged on (`_judged_by`): judged again only when some of it is new (`_judge_again`).
         # In memory: after a restart the first tick judges it once more.
         self._judged: tuple[str, float | None, tuple] | None = None
@@ -1143,50 +1134,6 @@ class Engine:
         t = self._template_for(day, s)
         return list(t.chapters if t else []) + list(p.extra_chapters if p else [])
 
-    def _music_choice(self, ch: Chapter | None, day: date, s: Settings, *, live: bool) -> MusicChoice | None:
-        """Which of a chapter's music choices `day` gets: the first whose conditions all hold, top to bottom.
-        None is the chapter's own music. `live` reads sensors as they are now; without it (another date) a
-        condition on a sensor cannot be judged, and a choice that needs one is passed over."""
-        if not ch or not ch.music or not ch.music.choices:
-            return None
-        named, read = named_conditions(s), self.calendars.day_read(day, s)
-        conds = with_named((c for choice in ch.music.choices for c in choice.when), named)
-        if any(c.kind == "calendar" for c in conds):
-            self._music_reads_calendar = True
-        events = self.calendars.events(read, s, conds, known=True)  # a choice whose calendar has no read that counts is passed over
-        switches = self._switches(day, s, named, read, known=True)
-        sensor = (lambda ref: self.sensors.state(ref, s)) if live else None
-        numeric = self.ha.numeric if live else None
-        for choice in ch.music.choices:
-            if all(eval_condition(c, day, events, sensor, numeric, named, switches)[0] is True for c in choice.when):
-                return choice
-        return None
-
-    @staticmethod
-    def _music_rows(ch: Chapter | None, choice: MusicChoice | None) -> list[dict]:
-        """A chapter's music actions in the order they run with `choice`, each with where it sits (`ref`)."""
-        out: list[dict] = []
-        for ref, m in ch.music.actions(choice) if ch and ch.music else []:
-            d = m.model_dump(exclude_none=True)
-            d["ref"] = ref  # as Executor.run_music_actions reports it
-            out.append(d)
-        return out
-
-    @staticmethod
-    def _choice_name(choice: MusicChoice | None) -> str | None:
-        return (choice.name.strip() or "Other music") if choice else None
-
-    def _enrich_music(self, chapters: list[ResolvedChapter], by_id: dict[str, Chapter], day: date, s: Settings) -> None:
-        """Attach each chapter's music as it would run on `day`, for the planner's music strip and the timeline
-        on sensor.cadence_status. Sensors are read for today only."""
-        live = day == self.now().date()
-        for r in chapters:
-            ch = by_id.get(r.chapter_id)
-            if ch:
-                choice = self._music_choice(ch, day, s, live=live)
-                r.music = self._music_rows(ch, choice)
-                r.music_name = self._choice_name(choice)
-
     # ------------------------------------------------------------------ the look that is on, and changes by hand (`by_hand/`)
     @property
     def _hold_chapter(self) -> Chapter | None:
@@ -1376,68 +1323,6 @@ class Engine:
         self._log("info", "switch", "Cadence is back on")
 
     # ------------------------------------------------------------------ helpers
-    def _switched_by_hand(self, day: date, named: dict[str, NamedCondition]) -> dict[str, bool]:
-        """The site's named conditions switched on or off by hand, in the app, for `day`, by id: a person's switches alone. What
-        judges a condition takes `_switches`. One that no longer exists (not in `named`) is left out. A site with no named
-        condition never reads the switches."""
-        if not named:
-            return {}
-        return {cid: v for cid, v in self.switches.on(day.isoformat()).items() if cid in named}
-
-    @staticmethod
-    def _pick_titles(read: Calendars, s: Settings) -> dict[str, list[str] | None]:
-        """The titles of a day's events by calendar set up, for the calendar picks among them; None for one that was not read.
-        For `_switches`, and for showing the picks (`day_views`, `try_event`, `coming_matches`): nothing else judges by them."""
-        said = {cal: (read or {}).get(cal) for cal in s.calendars}
-        return {cal: None if evs is None else [ev["summary"] for ev in evs] for cal, evs in said.items()}
-
-    def _switches(
-        self, day: date, s: Settings, named: dict[str, NamedCondition], read: DayRead, app: Mapping[str, bool] | None = None, *, known: bool = False
-    ) -> dict[str, bool | Switch]:
-        """What switches the site's named conditions for `day`, by id: what every call that judges one takes. The calendar
-        picks on what was read now, or with `known` on that and what the calendars not read last said (as `calendars.events`), and over them
-        the app's switches (a plain bool): `app`, or the day's own. On what was read now, what a calendar not read last said is
-        looked at too (`read.last`): where it would switch a condition otherwise than what was read does (on, off or not at all),
-        the condition cannot be told, whatever its own conditions say (`picked`). A pick is part of what the calendar says, as an
-        event is, never a person's switch: `_switch_step` and what it keeps as seen read `_switched_by_hand`."""
-        if app is None:
-            app = self._switched_by_hand(day, named)
-        picks = picked(named, self._pick_titles(read.known if known else read.now, s), self._pick_titles(read.last, s))
-        return {**picks, **{cid: on for cid, on in app.items() if cid in named}}
-
-    def _judge_named(self, day: date, s: Settings, read: DayRead, *, live: bool) -> list[tuple[NamedCondition, bool | None, str, bool | None]]:
-        """Each of the site's named conditions judged for `day` with what is known now, in the site's order: (condition,
-        answer, why, switched by hand for the date or None). The calendars, events and picks alike, as `read` has them
-        (`calendars.day_read`), one that cannot be read as it last said (no call, and no wish left to ask again: what is reported asks for
-        nothing); today (`live`) in the one read the tick judges with (`connected_only`), so that none can tell while Home
-        Assistant is away. The switches for the date, and the sensors only when `live`. Not live, one that reads a sensor cannot be
-        told: the why says it is told on the day, or names a calendar it reads (for a pick too) that could not be read, which is
-        what can be put right. A site with no named condition reads nothing."""
-        named = named_conditions(s)
-        if not named:
-            return []
-        asked = self.calendars.asked
-        events = self.calendars.events(read, s, [c for n in s.named_conditions for c in n.conditions], known=True)
-        self.calendars.asked = asked
-        hand = self._switched_by_hand(day, named)
-        switches = self._switches(day, s, named, read, hand, known=True)
-        sensor = (lambda ref: self.sensors.state(ref, s)) if live else None
-        numeric = self.ha.numeric if live else None
-        out: list[tuple[NamedCondition, bool | None, str, bool | None]] = []
-        for n in s.named_conditions:
-            ref = RuleCondition(kind="named", condition_id=n.id)
-            ok, why = eval_condition(ref, day, events, sensor, numeric, named, switches)
-            if ok is None and not live and n.id not in hand:
-                calendars = (eval_condition(c, day, events, None, None) for c in n.conditions if c.kind == "calendar")
-                switch = switches.get(n.id)  # a `Switch` here names the calendar that could hold a pick: one with no read that counts
-                unread = next((w for o, w in calendars if o is None), switch.by if isinstance(switch, Switch) else None)
-                if unread is not None:
-                    why = unread
-                elif reads_sensor(ref, named) and not any(c.kind == "named" for c in n.conditions):
-                    why = ON_THE_DAY
-            out.append((n, ok, why, hand.get(n.id)))
-        return out
-
     def _open_until(self, day: date, today: date, s: Settings, plan: DayPlan | None, dec: dict) -> str | None:
         """The storyline's "decide by" time while the day's decision may still change (rule 11): today's decision as stored,
         or the one predicted for a day ahead, was made from calendars and dates alone (or today's as last known), and "decide
@@ -1493,13 +1378,13 @@ class Engine:
     ) -> Judging:
         """The rules judged once for `day`, on what was read now (`read.now`; the day's own read, when none is given). What the
         calendars not read last said decides nothing here; it is looked at (`read.last`) only for the picks that would switch a
-        condition otherwise than what was read does, which then cannot be told (`_switches`). When not live, no sensor is read,
+        condition otherwise than what was read does, which then cannot be told (`conditions.switches`). When not live, no sensor is read,
         and only a calendar not read holds the day (`waits`). `names`: false leaves the matches without their template's name, and
         the templates unread. For `_judge_day`; by itself only where what was last said must not count, or to check the rules on a
         read given as the day's (`try_event`, `coming_matches`)."""
         read = read or self.calendars.day_read(day, s)
         named = named_conditions(s)
-        switches = self._switches(day, s, named, read, hand)
+        switches = self.conditions.switches(day, s, named, read, hand)
         events = self.calendars.events(read, s, with_named((c for r in s.rules if r.enabled for c in r.conditions), named))
         templates = self.templates() if names else {}
         sensor = (lambda ref: self.sensors.state(ref, s)) if live else None
@@ -1812,7 +1697,7 @@ class Engine:
         named = named_conditions(s)
         if not named:
             return None  # nothing can be switched: the switches are never read
-        iso, hand = day.isoformat(), self._switched_by_hand(day, named)
+        iso, hand = day.isoformat(), self.conditions.by_hand(day, named)
         seen = self._hand_seen
         if seen is not None and seen[0] != iso and not hand:
             self._see_hand(iso, hand)
@@ -2027,7 +1912,7 @@ class Engine:
             self._compared = None  # given back to its rules, it is compared again
             self._say_of_fixed(iso, "")
             return
-        hand = self._switched_by_hand(day, named_conditions(s))
+        hand = self.conditions.by_hand(day, named_conditions(s))
         new = (*self._judged_by(day, s), s.default_template_id, s.default_chapter, dec, hand)
         if self._compared == new:
             return
@@ -2100,7 +1985,9 @@ class Engine:
         d = start
         while d <= end:
             read = self.calendars.day_read(d, s, per_day[d.isoformat()])
-            ok, why = match_rule(rule, d, self.calendars.events(read, s, conds), named=named, by_hand=self._switches(d, s, named, read, known=True))
+            ok, why = match_rule(
+                rule, d, self.calendars.events(read, s, conds), named=named, by_hand=self.conditions.switches(d, s, named, read, known=True)
+            )
             if ok is not False:
                 out.append({"date": d.isoformat(), "why": why, "day_of": ok is None})
             d = add_days(d, 1)
@@ -2126,7 +2013,7 @@ class Engine:
         asked = self.calendars.asked
         judged = self._judge_rules(day, self._none_paused(s), live=False, hand={}, names=False, read=DayRead(said, said))
         self.calendars.asked = asked
-        word, switched = pick_word(title), picked(named, self._pick_titles(said, s))
+        word, switched = pick_word(title), picked(named, self.conditions.pick_titles(said, s))
         answers = {**{m.rule_id: True for m in judged.matches}, **{m.rule_id: None for m in judged.pending}}
         rules = []
         for r in s.rules:
@@ -2170,7 +2057,7 @@ class Engine:
             stands = {m.rule_id for m in (*judged.matches, *judged.pending)}
             has_day = self._decide(d, s, self.plan(d), details=False).get("rule_id")
             on_day = self.calendars.events(known, s, [])
-            day_picks = self._picks_on(d, self._pick_titles(read.known, s), s)
+            day_picks = self._picks_on(d, self.conditions.pick_titles(read.known, s), s)
             goes_by = {x["id"] for p in day_picks for x in p["switches"] if x["used"]}  # the conditions that go by a pick
             for r in (r for r in s.rules if r.id in stands):
                 found = rule_events(r, on_day, named)
@@ -2190,10 +2077,10 @@ class Engine:
         }
 
     def _picks_on(self, day: date, titles: Mapping[str, list[str] | None], s: Settings) -> list[dict]:
-        """Every calendar pick among a day's titles (`_pick_titles`), one twice on a calendar said once, with each condition it
-        switches and whether that goes by it (`_day_picks`). One whose word no condition has switches nothing, and is there."""
-        hand = self._switched_by_hand(day, named_conditions(s))
-        of = [(n, self._day_picks(n, titles, hand.get(n.id))) for n in s.named_conditions]
+        """Every calendar pick among a day's titles (`conditions.pick_titles`), one twice on a calendar said once, with each condition it
+        switches and whether that goes by it (`conditions.day_picks`). One whose word no condition has switches nothing, and is there."""
+        hand = self.conditions.by_hand(day, named_conditions(s))
+        of = [(n, self.conditions.day_picks(n, titles, hand.get(n.id))) for n in s.named_conditions]
         out: list[dict] = []
         for calendar, listed in titles.items():
             for title in dict.fromkeys(listed or []):
@@ -2292,64 +2179,6 @@ class Engine:
             return True, "template"
         return False, "none"
 
-    # ------------------------------------------------------------------ variant selection
-    def choose_variant(
-        self, chapter: Chapter, forced: str | None, ctx: dict, day: date | None = None, s: Settings | None = None
-    ) -> Variant | None:
-        """The look `chapter` gets in `ctx`. `day` is the chapter's own day (a chapter carried past midnight, or one
-        marked after it, is its night's), for a look's own conditions (`_look_holds`); `s` the settings the caller
-        goes by, for the same: whoever may have a look with conditions gives both."""
-        if not chapter.variants:
-            return None
-        if forced:
-            for v in chapter.variants:
-                if v.key == forced:
-                    return v
-        # The looks with conditions, top to bottom: the first that matches. Then the default, the look with no
-        # condition (the last such, as the editor lists it), wherever it sits in the list. Then the first look.
-        for v in chapter.variants:
-            if not v.when.is_empty() and self._cond_matches(v.when, ctx) and self._look_holds(v.when.conditions, day, s):
-                return v
-        for v in reversed(chapter.variants):
-            if v.when.is_empty():
-                return v
-        return chapter.variants[0]
-
-    @staticmethod
-    def _cond_matches(c: VariantCondition, ctx: dict) -> bool:
-        if c.sky is not None and ctx.get("sky") not in c.sky:
-            return False
-        if c.light is not None:
-            light = ctx.get("light")
-            if light is None or (c.light == "light") != light:
-                return False
-        if c.motion is not None and bool(ctx.get("motion")) != c.motion:
-            return False
-        if c.asleep is not None and bool(ctx.get("asleep")) != c.asleep:
-            return False
-        if c.occupied is not None and bool(ctx.get("occupied")) != c.occupied:
-            return False
-        return True
-
-    def _look_holds(self, conds: list[RuleCondition], day: date | None, s: Settings) -> bool:
-        """Whether a look's own conditions (`VariantCondition.conditions`: named conditions above all) all hold. Judged as a
-        music choice's are: for `day`, the chapter's own day, with the site's named conditions, what is switched by hand or
-        by a calendar pick for that day, the calendars as read for that day (one not read is asked for again, as for a
-        rule, and counts as it last said meanwhile), and sensors as they are now. One that cannot be told (a calendar with no
-        read that counts, a condition since removed, no day, the building not placed yet) does not hold: the look is passed
-        over. With none, True, and nothing is read."""
-        if not conds:
-            return True
-        if day is None or self._place is None:
-            return False
-        named, read = named_conditions(s), self.calendars.day_read(day, s)
-        every = with_named(conds, named)
-        if any(c.kind == "calendar" for c in every):
-            self._look_reads_calendar = True
-        events = self.calendars.events(read, s, every, known=True)
-        switches = self._switches(day, s, named, read, known=True)
-        return all(eval_condition(c, day, events, lambda ref: self.sensors.state(ref, s), self.ha.numeric, named, switches)[0] is True for c in conds)
-
     # ------------------------------------------------------------------ main loop
     async def run(self) -> None:
         self._log("info", "system", f"Cadence engine starting (dry run: {self.is_dry_run()})")
@@ -2382,7 +2211,7 @@ class Engine:
         chapters = self._rows_of(day, t, p, s, on_away=look is not None)
         if with_music:
             # _chapters_for: a day with its own chapters (detached) has music too
-            self._enrich_music(chapters, {c.id: c for c in self._chapters_for(day, s, live=live)}, day, s)
+            self.choices.enrich_music(chapters, {c.id: c for c in self._chapters_for(day, s, live=live)}, day, s)
         return t, p, chapters
 
     def _rows_of(self, day: date, t: Template | None, p: DayPlan | None, s: Settings, *, on_away: bool = False) -> list[ResolvedChapter]:
@@ -3534,7 +3363,7 @@ class Engine:
             swap = None
         if on_away:
             tmpl, plan, chapters = self._resolve(day, s, live=True)
-        self._enrich_music(chapters, {c.id: c for c in self._chapters_for(day, s, live=True)}, day, s)
+        self.choices.enrich_music(chapters, {c.id: c for c in self._chapters_for(day, s, live=True)}, day, s)
         self._compare_fixed(moment, plan)  # (what the day runs is settled: what the calendar would now give is only said)
 
         # Senses
@@ -3664,11 +3493,11 @@ class Engine:
             if held:
                 ctx = {**ctx, **self._sky_ctx(applied["sky"])}
         forced = current.forced_variant if current else None
-        variant = self.choose_variant(chapter_obj, forced, ctx, src_day, s) if chapter_obj else None  # judged for its own day
+        variant = self.choices.look(chapter_obj, forced, ctx, src_day, s) if chapter_obj else None  # judged for its own day
         if held and chapter_obj:
             # Now says "holding" only when it changes something people would see: the live level would choose another
             # look, and the building's lights are on (run only when occupied keeps them off while it is empty).
-            live = self.choose_variant(chapter_obj, forced, live_ctx, src_day, s)
+            live = self.choices.look(chapter_obj, forced, live_ctx, src_day, s)
             if (live.key if live else None) == (variant.key if variant else None) or (presence is not None and presence.state != "in_use"):
                 held = None
 
@@ -3811,7 +3640,7 @@ class Engine:
                 else:
                     self.hold.release("released by template change", "template")
             # music auto: when the new chapter's music is what already plays, it is left playing
-            wanted = chapter_obj.music.actions(self._music_choice(chapter_obj, src_day, s, live=True)) if chapter_obj.music else []
+            wanted = chapter_obj.music.actions(self.choices.music(chapter_obj, src_day, s, live=True)) if chapter_obj.music else []
             same_music = self._music_signature(wanted) == self._music_on().get("sig")
             keep_music = swap["music"] == "keep" or (swap["music"] == "auto" and same_music)
             swap.update(outcome="applied", chapter=current.chapter_id, variant=vkey)
@@ -3850,7 +3679,7 @@ class Engine:
             await self.apply(
                 t,
                 replace(run, chapter=fades_to, day=default_day),  # (the default's look, under the row of the chapter that fades out)
-                self.choose_variant(fades_to, None, ctx, default_day, s),
+                self.choices.look(fades_to, None, ctx, default_day, s),
                 entering_chapter=True,
                 ctx=ctx,
                 music="keep",
@@ -3920,7 +3749,7 @@ class Engine:
                     # chapter's pace, and once a tick has found nobody, whoever comes next gets it at once.
                     just_seen = False
                     if seen is True and self._last_sighting is False and not chapter_changed:
-                        unseen = self.choose_variant(chapter_obj, forced, {**ctx, "motion": False}, src_day, s)
+                        unseen = self.choices.look(chapter_obj, forced, {**ctx, "motion": False}, src_day, s)
                         just_seen = (unseen.key if unseen else None) != vkey
                     await self.apply(t, run, variant, entering_chapter=chapter_changed, ctx=ctx, quick=just_seen or at_once)
         self._last_sighting = seen  # (not before: whoever came on a tick that broke while sending has still just come on the next)
@@ -3949,8 +3778,8 @@ class Engine:
             if on.get("ran") and on.get("key") == f"{src_iso}|{current.chapter_id}" and chapter_obj.music:
                 ran = next((c for c in chapter_obj.music.choices if c.id == on.get("choice")), None)
                 if ran or on.get("choice") is None:
-                    current.music = self._music_rows(chapter_obj, ran)
-                    current.music_name = self._choice_name(ran)
+                    current.music = self.choices.music_rows(chapter_obj, ran)
+                    current.music_name = self.choices.music_name(ran)
         self._mark_failed_music(day, chapters)
 
         self.last_status = self._build_status(
@@ -4309,7 +4138,7 @@ class Engine:
             # Only when some named condition holds on the day (switched on counts; one that cannot be told does not): their
             # names, in the site's order. A site with none posts what it always did. Nothing is judged on a tick before
             # Home Assistant has said where the building is (its first answer works the days out again).
-            named = self._judge_named(d, s, self.calendars.day_read(d, s), live=False) if self._place is not None else []
+            named = self.conditions.judge_all(d, s, self.calendars.day_read(d, s), live=False) if self._place is not None else []
             holds = [n.name for n, ok, _, _ in named if ok is True]
             if holds:
                 entry["holds"] = holds
@@ -4588,13 +4417,13 @@ class Engine:
             day_of = date.fromisoformat(key.split("|")[0])
         except ValueError:
             day_of = self.now().date()
-        choice = self._music_choice(chapter, day_of, s, live=True)
+        choice = self.choices.music(chapter, day_of, s, live=True)
         actions = chapter.music.actions(choice) if chapter.music else []
         if not actions:
             # A chapter with no music of its own: whatever was playing carries on, and is still what is on.
             return {**on, "key": key, "ran": False, "choice": None}
         self._music_tries += 1
-        name = self._choice_name(choice)
+        name = self.choices.music_name(choice)
         self._log(
             "info",
             "music",
@@ -4878,7 +4707,7 @@ class Engine:
             dflt = self._lamps_beneath(t, yesterdays=run.carried)
             if dflt is None:
                 return self._lamp_targets(chosen)
-            look = self.choose_variant(dflt, None, ctx, run.day, t.s)
+            look = self.choices.look(dflt, None, ctx, run.day, t.s)
             scenes = self.scenes()
             beneath = [scenes[sid] for sid in (look.scene_ids if look else []) if sid in scenes]
         off = {e: LampTarget(0, None) for g in self.lamp_groups() for e in g.entities}
@@ -5553,7 +5382,7 @@ class Engine:
                 # A look applied by hand counts as someone being there: the timeout starts from now.
                 self._presence_in_use(now, "a look was applied by hand")
             ctx = {**self._sky_ctx(self.sky.state), "motion": True if self.presence else None, "asleep": None, "occupied": None}
-            variant = self.choose_variant(run.chapter, variant_key or run.row.forced_variant, ctx, run.day, s)
+            variant = self.choices.look(run.chapter, variant_key or run.row.forced_variant, ctx, run.day, s)
             # Starting a chapter by hand starts its music too (and tries again music that was refused). Picking one of
             # its looks is a change of look: the music is left alone if it is this chapter's that is on.
             music = "once" if variant_key else "run"
@@ -5768,7 +5597,7 @@ class Engine:
         s = self.settings()
         template = Template(**join(t.model_dump(), self.store.chapter_defs()))
         chapters = self._laid_out(day, template, None, s)
-        self._enrich_music(chapters, {c.id: c for c in template.chapters}, day, s)
+        self.choices.enrich_music(chapters, {c.id: c for c in template.chapters}, day, s)
         sr = self.sun.event(day, "sunrise") if self.sun else None
         ss = self.sun.event(day, "sunset") if self.sun else None
         return {
@@ -5805,14 +5634,6 @@ class Engine:
             return None  # it ended last night: nothing runs on into this day
         return CarryOver(chapter_id=yl.chapter_id, name=yl.name, color=yl.color, until=until.isoformat() if until else None)
 
-    @staticmethod
-    def _day_picks(cond: NamedCondition, titles: Mapping[str, list[str] | None], by_hand: bool | None) -> list[DayPick]:
-        """The calendar picks for a condition on one day (`titles`: `_pick_titles`), each with whether the condition goes by it:
-        none while it is switched in the app (`by_hand`)."""
-        picks = condition_picks(cond, titles)
-        goes_by = winning_pick(picks) if by_hand is None else None
-        return [DayPick(on=p.on, title=p.title, calendar=p.calendar, used=p is goes_by) for p in picks]
-
     async def day_views(self, start: date, end: date) -> list[DayView]:
         s = self.settings()
         per_day = await self.calendars.fetch(start, end)  # each calendar's events by day; a calendar not read shows none
@@ -5846,10 +5667,10 @@ class Engine:
             occ, why = self._occupancy(d, s, plan)
             dec = self._decide(d, s, plan)
             read = self.calendars.day_read(d, s, connected_only=d == today)
-            titles = self._pick_titles(read.known, s)
+            titles = self.conditions.pick_titles(read.known, s)
             conditions = [
-                DayCondition(id=n.id, name=n.name, answer=ANSWERS[ok], why=w, by_hand=hand, picks=self._day_picks(n, titles, hand))  # type: ignore[arg-type]
-                for n, ok, w, hand in self._judge_named(d, s, read, live=d == today)
+                DayCondition(id=n.id, name=n.name, answer=ANSWERS[ok], why=w, by_hand=hand, picks=self.conditions.day_picks(n, titles, hand))  # type: ignore[arg-type]
+                for n, ok, w, hand in self.conditions.judge_all(d, s, read, live=d == today)
             ]
             says = self._calendar_says if d == today and dec["kind"] not in ("own", "custom") else None
             out.append(

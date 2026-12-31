@@ -655,8 +655,8 @@ async def test_a_look_that_changed_under_that_hold_is_not_sent_as_it_ends(store,
     ext = await _exterior(site, fake_ha, live=False, variants=LOOKS, reevaluate=True)
     ext.store.put("scene", "x_late", {"id": "x_late", "name": "Late", "ha_scenes": [{"entity_id": "scene.x_late"}]})
     await _held_by_another(site, fake_ha, ext)
-    wanted = ext.choose_variant
-    ext.choose_variant = lambda ch, forced, ctx, *a: wanted(ch, "late", ctx, *a)  # type: ignore[method-assign]
+    wanted = ext.choices.look
+    ext.choices.look = lambda ch, forced, ctx, *a: wanted(ch, "late", ctx, *a)  # type: ignore[method-assign]
     await _pass(site)
     assert ext.applied["variant_key"] == "on"  # the hold keeps it out
     await site.change("exterior", dry_run=False)
