@@ -140,6 +140,17 @@ class FirstJudging:
     mono: float  # ... and that moment by the monotonic clock, which nothing puts forward
 
 
+@dataclass(frozen=True)
+class AsFound:
+    """The building as a tick finds it, on a day that runs only when occupied."""
+
+    scene: CadenceScene  # the off scene
+    off_led: str | None  # its keypad light: lit when every Lutron light is off
+    on: bool | None  # someone is on the presence sensor. None: it does not say
+    awake: bool  # someone is on the keep-awake sensor, which counts only while the building is in use or fading off
+    dark: bool | None  # nothing the off scene turns off is on. None: not known
+
+
 def _named_storyline(data: dict) -> str:
     """The storyline a `cadence_command` is for: its `storyline` field, `main` when that is missing or empty."""
     return str(data.get("storyline") or "").strip() or MAIN
@@ -2253,30 +2264,41 @@ class Engine:
         dark = self._is_dark(off_led)
         st = self.sensors.state(cfg.sensor, s)
         on = True if st == "on" else False if st == "off" else None
-        awake = self._kept_awake(cfg, s)  # counts only while the building is in use or fading off
-        iso = now.isoformat()
+        found = AsFound(scene, off_led, on, self._kept_awake(cfg, s), dark)
         p = self.presence
-
         if p is None:
-            if on:
-                p = PresenceRuntime(state="in_use", since=iso, last_activity=iso, cause=self.sensors.seen_by(cfg.sensor, s))
-                self.activity.log("info", "presence", f"Run only when occupied: in use ({p.cause})")
-                if dark:
-                    # Someone is there and the building is dark: they get the look now, like any arrival.
-                    self.presence = p
-                    self._persist_runtime()
-                    return p.cause
-            elif dark:
-                p = PresenceRuntime(state="empty", since=iso, last_activity=iso, led_confirmed=True)
-                self.activity.log("info", "presence", "Run only when occupied: empty, lights off")
-            else:
-                p = PresenceRuntime(state="in_use", since=iso, last_activity=iso, cause="lights already on", lit=dark is False)
-                self.activity.log("info", "presence", "Run only when occupied: lights are on with nobody on the sensors; they get the usual timeout")
-                self._presence_hold_pending = LIGHTS_FOUND_ON
-            self.presence = p
-            self._persist_runtime()
-            return None
+            return self._presence_begins(cfg, s, now, on, dark)
+        self._presence_sensor(p, on, now)
+        if p.state == "empty":
+            return self._while_empty(p, cfg, s, now, found)
+        if p.state == "in_use":
+            return await self._while_in_use(p, cfg, s, now, found)
+        return await self._while_fading_off(p, cfg, s, now, found)
 
+    def _presence_begins(self, cfg: PresenceConfig, s: Settings, now: datetime, on: bool | None, dark: bool | None) -> str | None:
+        """The mode starts: in use when someone is seen or the lights are on, else empty."""
+        iso = now.isoformat()
+        if on:
+            p = PresenceRuntime(state="in_use", since=iso, last_activity=iso, cause=self.sensors.seen_by(cfg.sensor, s))
+            self.activity.log("info", "presence", f"Run only when occupied: in use ({p.cause})")
+            if dark:
+                # Someone is there and the building is dark: they get the look now, like any arrival.
+                self.presence = p
+                self._persist_runtime()
+                return p.cause
+        elif dark:
+            p = PresenceRuntime(state="empty", since=iso, last_activity=iso, led_confirmed=True)
+            self.activity.log("info", "presence", "Run only when occupied: empty, lights off")
+        else:
+            p = PresenceRuntime(state="in_use", since=iso, last_activity=iso, cause="lights already on", lit=dark is False)
+            self.activity.log("info", "presence", "Run only when occupied: lights are on with nobody on the sensors; they get the usual timeout")
+            self._presence_hold_pending = LIGHTS_FOUND_ON
+        self.presence = p
+        self._persist_runtime()
+        return None
+
+    def _presence_sensor(self, p: PresenceRuntime, on: bool | None, now: datetime) -> None:
+        """The presence sensor is lost, or back: said once."""
         if on is None and not p.sensor_down:
             p.sensor_down = True
             self.activity.log("warning", "presence", "The presence sensor is unavailable; lights will not fade off until it is back")
@@ -2284,86 +2306,102 @@ class Engine:
         elif on is not None and p.sensor_down:
             p.sensor_down = False
             if p.state == "in_use":
-                p.last_activity = iso
+                p.last_activity = now.isoformat()
             self.activity.log("info", "presence", "The presence sensor is back")
             self._persist_runtime()
         self.day_journal.sensor_trouble("presence", on is None, now)
 
-        if p.state == "empty":
-            if on:
-                cause = self.sensors.seen_by(cfg.sensor, s)
-                self._presence_in_use(now, cause)
-                self._persist_runtime()
-                return cause
-            if dark and not p.led_confirmed:
-                p.led_confirmed = True
-                self._persist_runtime()
-            elif dark is False and p.led_confirmed:
-                # The building stopped being dark with nobody on the sensors: someone switched a light (or a lamp) on.
-                self._presence_in_use(now, "a light was switched on")
-                p.lit = True
-                if off_led:
-                    self.look_watch.forget(off_led)
-                self._presence_hold_pending = "lights switched on in the empty building"
-                self.activity.log("info", "presence", "In use (a light was switched on by hand)")
-                self.day_journal.event("lights_on", by_hand=True)
+    def _while_empty(self, p: PresenceRuntime, cfg: PresenceConfig, s: Settings, now: datetime, found: AsFound) -> str | None:
+        """The building is empty: until someone is seen, or switches a light on."""
+        if found.on:
+            cause = self.sensors.seen_by(cfg.sensor, s)
+            self._presence_in_use(now, cause)
+            self._persist_runtime()
+            return cause
+        if found.dark and not p.led_confirmed:
+            p.led_confirmed = True
+            self._persist_runtime()
+        elif found.dark is False and p.led_confirmed:
+            # The building stopped being dark with nobody on the sensors: someone switched a light (or a lamp) on.
+            self._presence_in_use(now, "a light was switched on")
+            p.lit = True
+            if found.off_led:
+                self.look_watch.forget(found.off_led)
+            self._presence_hold_pending = "lights switched on in the empty building"
+            self.activity.log("info", "presence", "In use (a light was switched on by hand)")
+            self.day_journal.event("lights_on", by_hand=True)
+            self._persist_runtime()
+        return None
+
+    async def _while_in_use(self, p: PresenceRuntime, cfg: PresenceConfig, s: Settings, now: datetime, found: AsFound) -> str | None:
+        """The building is in use: until it has been quiet for the timeout, or everything was switched off by hand."""
+        if found.dark is False and not p.lit:
+            p.lit = True
+            self._persist_runtime()
+        if found.on and p.awaits_arrival:
+            # The first person seen since a template change found the lights on with nobody there: they get the
+            # new template's look now, as anyone walking into an empty building does (the tick ends the hold).
+            cause = self.sensors.seen_by(cfg.sensor, s)
+            self._presence_in_use(now, cause)
+            self._persist_runtime()
+            return cause
+        # A lamp that cannot be reached was not switched off: lamps dropping off the network together (a Wi-Fi drop,
+        # Home Assistant restarting) must not read as everyone leaving. The timeout takes the building off as usual.
+        unreachable = any(self.ha.is_on(e) is None for e in self._off_lamps)
+        if p.lit and found.dark and not found.on and not unreachable:
+            # Everything on the off button (and its lamps) is off again and nobody is on the sensors: whoever switched
+            # lights on has switched them off and gone. Back to empty, so the next arrival gets the look.
+            self.activity.log("info", "presence", "Everything was switched off by hand")
+            self._presence_empty(now, found.off_led, by_hand=True)
+            return None
+        if found.on or found.awake:
+            p.last_activity = now.isoformat()
+            if self._presence_saved is None or (now - datetime.fromisoformat(self._presence_saved)).total_seconds() >= 60:
                 self._persist_runtime()
             return None
-
-        if p.state == "in_use":
-            if dark is False and not p.lit:
-                p.lit = True
-                self._persist_runtime()
-            if on and p.awaits_arrival:
-                # The first person seen since a template change found the lights on with nobody there: they get the
-                # new template's look now, as anyone walking into an empty building does (the tick ends the hold).
-                cause = self.sensors.seen_by(cfg.sensor, s)
-                self._presence_in_use(now, cause)
-                self._persist_runtime()
-                return cause
-            # A lamp that cannot be reached was not switched off: lamps dropping off the network together (a Wi-Fi drop,
-            # Home Assistant restarting) must not read as everyone leaving. The timeout takes the building off as usual.
-            unreachable = any(self.ha.is_on(e) is None for e in self._off_lamps)
-            if p.lit and dark and not on and not unreachable:
-                # Everything on the off button (and its lamps) is off again and nobody is on the sensors: whoever switched
-                # lights on has switched them off and gone. Back to empty, so the next arrival gets the look.
-                self.activity.log("info", "presence", "Everything was switched off by hand")
-                self._presence_empty(now, off_led, by_hand=True)
-                return None
-            if on or awake:
-                p.last_activity = iso
-                if self._presence_saved is None or (now - datetime.fromisoformat(self._presence_saved)).total_seconds() >= 60:
-                    self._persist_runtime()
-                return None
-            if on is None:
-                return None
-            limit = timeout_minutes(cfg.timeouts, now.time())
-            if now >= datetime.fromisoformat(p.last_activity) + timedelta(minutes=limit):
-                await self._start_fade_off(cfg, s, scene, off_led, now, limit)
+        if found.on is None:
             return None
+        limit = timeout_minutes(cfg.timeouts, now.time())
+        if now >= datetime.fromisoformat(p.last_activity) + timedelta(minutes=limit):
+            await self._start_fade_off(cfg, s, found.scene, found.off_led, now, limit)
+        return None
 
-        # fading_off
-        if on or awake:
-            return await self._presence_return(cfg, s, now, cfg.sensor if on else cfg.keep_awake)
+    async def _while_fading_off(self, p: PresenceRuntime, cfg: PresenceConfig, s: Settings, now: datetime, found: AsFound) -> str | None:
+        """The lights are fading off: until they are off, someone turns up, or a light is changed by hand."""
+        if found.on or found.awake:
+            return await self._presence_return(cfg, s, now, cfg.sensor if found.on else cfg.keep_awake)
         if p.touched and p.touched_at and now >= datetime.fromisoformat(p.touched_at) + timedelta(seconds=2):
             await self._presence_hand_return(now)
             return None
         if p.fade_ends is None or now >= datetime.fromisoformat(p.fade_ends):
-            self.exec.forget_lutron_fades()
-            try:
-                # The off scene is pressed again as a backstop; so are its lamps, if their fade was lost (a broken
-                # step, a dry run). Not while it is still fading or its landing is being checked: that would stop it.
-                if not self.lamps.look_under_way and (lamps := self._lamp_targets([scene])):
-                    self.lamps.apply(lamps, 0)
-            except Exception as exc:  # noqa: BLE001 — the lamps must never stop the off scene
-                self._lamps_broke(exc)
-            await self.exec.apply_scene(scene)
-            self._presence_empty(now, off_led)
+            await self._land_fade_off(found.scene)
+            self._presence_empty(now, found.off_led)
         return None
 
     async def _start_fade_off(self, cfg: PresenceConfig, s: Settings, scene: CadenceScene, off_led: str | None, now: datetime, limit: float) -> None:
+        """The building has been quiet for `limit` minutes: its lights go off."""
         p = self.presence
         assert p
+        were = await self._send_fade_off(cfg, s, scene, off_led)
+        if were is None:
+            self.activity.log("info", "presence", f"Quiet for {limit:g} min → lights off")
+            self._presence_empty(now, off_led, quiet=limit)
+            return
+        snapshot, lamp_snapshot = were
+        p.state, p.since, p.awaits_arrival = "fading_off", now.isoformat(), False
+        p.fade_ends = (now + timedelta(seconds=cfg.fade_off_minutes * 60 + LAND_MARGIN_S)).isoformat()
+        p.by_hand, p.snapshot, p.touched, p.touched_at = self.hold.active, snapshot, [], None
+        p.lamp_snapshot = lamp_snapshot
+        detail = {"lights": len(snapshot), "lamps": len(lamp_snapshot)}
+        self.activity.log("info", "presence", f"Quiet for {limit:g} min → fading off over {cfg.fade_off_minutes:g} min", detail)
+        self.day_journal.event("fading_off", quiet=minutes(limit), fade=minutes(cfg.fade_off_minutes))
+        self._persist_runtime()
+
+    async def _send_fade_off(
+        self, cfg: PresenceConfig, s: Settings, scene: CadenceScene, off_led: str | None
+    ) -> tuple[dict[str, int | str], dict[str, dict]] | None:
+        """Send the lights off, over the day's minutes: what the lights and the lamps were at, to put them back if someone turns up.
+        None: they went off at once."""
         await self.exec.stop_lutron_fades()
         self.transition = None  # the look's own fade stops here, and the fade-off is not a transition
         seconds = cfg.fade_off_minutes * 60
@@ -2395,20 +2433,23 @@ class Engine:
                 except Exception as exc:  # noqa: BLE001 — the lamps must never stop the off scene
                     self._lamps_broke(exc)
             await self.exec.apply_scene(scene)
-            self.activity.log("info", "presence", f"Quiet for {limit:g} min → lights off")
-            self._presence_empty(now, off_led, quiet=limit)
-            return
+            return None
         for link in pressed:
             data = {"transition": link.transition} if link.transition is not None else None
             await self.exec.call("scene", "turn_on", target={"entity_id": link.entity_id}, data=data)
-        p.state, p.since, p.awaits_arrival = "fading_off", now.isoformat(), False
-        p.fade_ends = (now + timedelta(seconds=seconds + LAND_MARGIN_S)).isoformat()
-        p.by_hand, p.snapshot, p.touched, p.touched_at = self.hold.active, snapshot, [], None
-        p.lamp_snapshot = lamp_snapshot
-        detail = {"lights": len(snapshot), "lamps": len(lamp_snapshot)}
-        self.activity.log("info", "presence", f"Quiet for {limit:g} min → fading off over {cfg.fade_off_minutes:g} min", detail)
-        self.day_journal.event("fading_off", quiet=minutes(limit), fade=minutes(cfg.fade_off_minutes))
-        self._persist_runtime()
+        return snapshot, lamp_snapshot
+
+    async def _land_fade_off(self, scene: CadenceScene) -> None:
+        """The fade-off's time is up: the lights are sent off, whatever became of the fade."""
+        self.exec.forget_lutron_fades()
+        try:
+            # The off scene is pressed again as a backstop; so are its lamps, if their fade was lost (a broken
+            # step, a dry run). Not while it is still fading or its landing is being checked: that would stop it.
+            if not self.lamps.look_under_way and (lamps := self._lamp_targets([scene])):
+                self.lamps.apply(lamps, 0)
+        except Exception as exc:  # noqa: BLE001 — the lamps must never stop the off scene
+            self._lamps_broke(exc)
+        await self.exec.apply_scene(scene)
 
     def _lamp_levels(self, lamps: Iterable[str]) -> dict[str, dict]:
         """What the lamps are at right now, with their tone or colour, to put them back if someone turns up during the
@@ -2481,7 +2522,7 @@ class Engine:
         """Someone turned up while the lights were fading off (on the sensor `ref`; the main one by default)."""
         p = self.presence
         assert p
-        await self._stop_off_fade()
+        await self._stop_off_fade(p.snapshot)
         cause = self.sensors.seen_by(ref or cfg.sensor, s)
         by_hand, snapshot, lamp_snapshot = p.by_hand and self.hold.active, p.snapshot, p.lamp_snapshot
         self._presence_in_use(now, cause)
@@ -2499,7 +2540,7 @@ class Engine:
         p = self.presence
         assert p
         touched, snapshot, lamp_snapshot = set(p.touched), p.snapshot, p.lamp_snapshot
-        await self._stop_off_fade()
+        await self._stop_off_fade(p.snapshot)
         self._presence_in_use(now, "a light was changed by hand")
         self._restore_lamps(lamp_snapshot, touched)  # returns at once: the lamps leave with the Lutron lights
         await self._restore(snapshot, touched)
@@ -2535,10 +2576,9 @@ class Engine:
             "cause": p.cause,
         }
 
-    async def _stop_off_fade(self) -> None:
+    async def _stop_off_fade(self, snapshot: dict[str, int | str]) -> None:
         """Stop the fade-off. After a restart or a reconnect Cadence no longer tracks the fade, but Home
-        Assistant is still running it: stop it by the lights it was started on. The lamps stop where they are."""
-        p = self.presence
+        Assistant is still running it: stop it by the lights it was started on (`snapshot`). The lamps stop where they are."""
         try:
             self.lamps.stop()
         except Exception as exc:  # noqa: BLE001 — the lamps must never stop the Lutron fade from being stopped
@@ -2546,13 +2586,13 @@ class Engine:
             self.activity.log("warning", "action", f"The lamp fade could not be stopped: {type(exc).__name__}: {exc}")
         if self.exec.lutron_fades:
             await self.exec.stop_lutron_fades()
-        elif p and p.snapshot:
-            await self.exec.call(LUTRON_FADE, "stop", None, {"entity_id": sorted(p.snapshot)})
+        elif snapshot:
+            await self.exec.call(LUTRON_FADE, "stop", None, {"entity_id": sorted(snapshot)})
 
     async def _presence_end(self, why: str) -> None:
         p = self.presence
         if p and p.state == "fading_off":
-            await self._stop_off_fade()
+            await self._stop_off_fade(p.snapshot)
         self.presence = None
         self._presence_hold_pending = None
         self._off_lamps = set()
@@ -2666,23 +2706,32 @@ class Engine:
 
         st = self.sensors.state(cfg.sensor, s)
         on = True if st == "on" else False if st == "off" else None
-        iso = now.isoformat()
-        fade = cfg.fade_back_minutes * 60
-        until = self._day_label(date.fromisoformat(period.end))
         if a is None:
-            if on:
-                cause = self.sensors.seen_by(cfg.sensor, s)
-                self.away = AwayRuntime(state="visit", since=iso, last_activity=iso, cause=cause)
-                self.activity.log("info", "away", f"Away until {until}: someone is here ({cause}); the away lights come up once it has been quiet")
-                self._persist_runtime()
-                self._away_event("visit", cause)  # the away lights wait for them to leave
-                return None
-            self.away = AwayRuntime(state="away", since=iso, last_activity=iso)
-            self.activity.log("info", "away", f"Away until {until} → away lights")
-            self._persist_runtime()
-            self._away_event("started")
-            return {"fade_seconds": fade, "prefix": "Away → "}
+            return self._away_begins(cfg, s, now, on, period)
+        self._away_sensor(a, on, now)
+        if a.state == "visit":
+            return self._away_visit(a, cfg, now, on, go)
+        return self._on_away_lights(a, cfg, s, now, on)
 
+    def _away_begins(self, cfg: AwayConfig, s: Settings, now: datetime, on: bool | None, period: AwayPeriod) -> dict | None:
+        """The period begins: the away lights come up, or wait for whoever is here to leave."""
+        iso = now.isoformat()
+        until = self._day_label(date.fromisoformat(period.end))
+        if on:
+            cause = self.sensors.seen_by(cfg.sensor, s)
+            self.away = AwayRuntime(state="visit", since=iso, last_activity=iso, cause=cause)
+            self.activity.log("info", "away", f"Away until {until}: someone is here ({cause}); the away lights come up once it has been quiet")
+            self._persist_runtime()
+            self._away_event("visit", cause)  # the away lights wait for them to leave
+            return None
+        self.away = AwayRuntime(state="away", since=iso, last_activity=iso)
+        self.activity.log("info", "away", f"Away until {until} → away lights")
+        self._persist_runtime()
+        self._away_event("started")
+        return {"fade_seconds": cfg.fade_back_minutes * 60, "prefix": "Away → "}
+
+    def _away_sensor(self, a: AwayRuntime, on: bool | None, now: datetime) -> None:
+        """The Away sensor is lost, or back: said once."""
         if on is None and not a.sensor_down:
             a.sensor_down = True
             self.activity.log("warning", "away", "The Away sensor is unavailable; the building stays as it is until it is back")
@@ -2690,30 +2739,34 @@ class Engine:
         elif on is not None and a.sensor_down:
             a.sensor_down = False
             if a.state == "visit":
-                a.last_activity = iso
+                a.last_activity = now.isoformat()
             self.activity.log("info", "away", "The Away sensor is back")
             self._persist_runtime()
         self.day_journal.sensor_trouble("away", on is None, now)
 
-        if a.state == "visit":
-            if go:
-                self.activity.log("info", "away", "Going to the away lights now, as asked")
-                return self._away_return(a, now, fade, leaving=True)
-            if on:
-                a.last_activity = iso
-                if self._away_saved is None or (now - datetime.fromisoformat(self._away_saved)).total_seconds() >= 60:
-                    self._persist_runtime()
-                return None
-            if on is None:
-                return None
-            limit = timeout_minutes(cfg.timeouts, now.time())
-            if now >= datetime.fromisoformat(a.last_activity) + timedelta(minutes=limit):
-                over = f" over {cfg.fade_back_minutes:g} min" if fade >= MIN_LUTRON_FADE_S else ""
-                self.activity.log("info", "away", f"Quiet for {limit:g} min → back to the away lights{over}")
-                return self._away_return(a, now, fade, leaving=False)
+    def _away_visit(self, a: AwayRuntime, cfg: AwayConfig, now: datetime, on: bool | None, go: bool) -> dict | None:
+        """Someone is here: until it has been quiet for the timeout, or the away lights are asked for (`go`)."""
+        fade = cfg.fade_back_minutes * 60
+        if go:
+            self.activity.log("info", "away", "Going to the away lights now, as asked")
+            return self._away_return(a, now, fade, leaving=True)
+        if on:
+            a.last_activity = now.isoformat()
+            if self._away_saved is None or (now - datetime.fromisoformat(self._away_saved)).total_seconds() >= 60:
+                self._persist_runtime()
             return None
+        if on is None:
+            return None
+        limit = timeout_minutes(cfg.timeouts, now.time())
+        if now >= datetime.fromisoformat(a.last_activity) + timedelta(minutes=limit):
+            over = f" over {cfg.fade_back_minutes:g} min" if fade >= MIN_LUTRON_FADE_S else ""
+            self.activity.log("info", "away", f"Quiet for {limit:g} min → back to the away lights{over}")
+            return self._away_return(a, now, fade, leaving=False)
+        return None
 
-        # on away lights, or on the way back to them
+    def _on_away_lights(self, a: AwayRuntime, cfg: AwayConfig, s: Settings, now: datetime, on: bool | None) -> dict | None:
+        """On the away lights, or on the way back to them: until someone is seen."""
+        iso = now.isoformat()
         leaving = bool(a.exit_until and now < datetime.fromisoformat(a.exit_until))
         if on and not leaving:
             cause = self.sensors.seen_by(cfg.sensor, s)
