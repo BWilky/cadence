@@ -915,17 +915,17 @@ async def test_a_removal_stops_everything_under_way(store, fake_ha, tmp_path, mo
     change = HandChange(lights=[("light.x_wall", "off")], scene=None, source="wall", by=None, known=True)
     w = {"change": change, "names": {}, "look": look_key(ext.applied), "holds": ext.hold.begun, "lamps": set()}
     until = time.time() + 600
-    ext._check_landing(w, {"switch.led_x_night"}, until)
+    ext.put_back._check_landing(w, {"switch.led_x_night"}, until)
     ext.look_watch.expected_leds["switch.led_x_night"] = ("on", until)
     ext.exec.start_fade("media_player.porch", 0.0, 1.0, 600)
     ext.exec.schedule_music(MusicAction(kind="play", entity_id="media_player.porch", delay_seconds=600))
-    await _until(lambda: ext.lamps.fading and ext._hand_task and ext._landing and ext.exec._delayed and ext.exec.active_fades, "all at once")
+    await _until(lambda: ext.lamps.fading and ext._hand_task and ext.put_back.landing and ext.exec._delayed and ext.exec.active_fades, "all at once")
     await site._lock.acquire()  # a tick holds the lock, the removal waits for it, and a command waits behind the removal
     removing = asyncio.create_task(site.remove("exterior"))
     await asyncio.sleep(0)
     await fake_ha.emit_event("cadence_command", {"command": "template", "template_id": "x_day", "storyline": "exterior"})
     await asyncio.sleep(0)
-    dropped = [*ext._command_tasks, ext._hand_task, ext._landing, *ext.exec.tasks(), ext.lamps._stepper]
+    dropped = [*ext._command_tasks, ext._hand_task, ext.put_back.landing, *ext.exec.tasks(), ext.lamps._stepper]
     assert ext._command_tasks and len(dropped) >= 6
     site._lock.release()
     await asyncio.wait_for(removing, 20)  # it does not wait for what waits for its lock

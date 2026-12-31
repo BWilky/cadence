@@ -11,8 +11,8 @@ from datetime import timedelta
 import pytest
 
 from cadence.chapters import PLACE_FIELDS, SHARED_FIELDS
-from cadence.engine import engine as engine_module
 from cadence.engine import hands
+from cadence.engine.by_hand import put_back
 from cadence.engine.engine import KIND_RUNTIME, KIND_TEMPLATE
 from cadence.models import Chapter, ChapterDef, LampColour, LampGroup, LampLevel, LampScene, Variant, leaves_on
 from cadence.services import lamp_editing
@@ -40,14 +40,14 @@ def _quick(monkeypatch):
     """Judged, and put back, in hundredths of a second. Every wait below is for what happens, not for a time."""
     monkeypatch.setattr(hands, "SETTLE_S", 0.03)
     monkeypatch.setattr(hands, "BLIND_S", 0)
-    monkeypatch.setattr(engine_module, "STILL_S", 0.1)
+    monkeypatch.setattr(put_back, "STILL_S", 0.1)
     quick_lamp_checks(monkeypatch)
 
 
 @pytest.fixture(autouse=True)
 async def _nothing_left(engine):
     yield
-    tasks = [t for t in (*engine._put_back_tasks, *engine._lamp_judging) if not t.done()]
+    tasks = [t for t in (*engine.put_back.tasks, *engine._lamp_judging) if not t.done()]
     for task in tasks:
         task.cancel()
     await asyncio.gather(*tasks, return_exceptions=True)
@@ -106,7 +106,7 @@ async def _judged(engine) -> None:
 async def _over(engine) -> None:
     """Every change judged, and the wait to put lights back over, with what it sent."""
     await _judged(engine)
-    await _wait_for(lambda: engine._put_back is None and engine._put_back_task is None, "the wait over")
+    await _wait_for(lambda: engine.put_back.wait is None and engine.put_back.wait_task is None, "the wait over")
     await engine.lamps.settle()
 
 
@@ -125,8 +125,8 @@ async def test_a_light_the_look_has_off_is_left_on(engine, fake_ha):
     await _over(engine)
     assert _said(engine) == [LEFT_ON] and fake_ha.calls == [] and _percent(fake_ha, CHANDELIER) == 100
     assert engine.lamps.by_hand == {CHANDELIER} and engine.lamps.left == {}
-    assert not engine.hold.active and engine.hand_change is None
-    assert not engine._restores and engine._chapter_restores == 0  # toward neither limit
+    assert not engine.hold.active and engine.telling.hand_change is None
+    assert not engine.put_back.restores and engine.put_back.chapter_restores == 0  # toward neither limit
     assert not [e for e in engine.store.recent_log() if "until the next look" in e["message"]]  # said once
     line = next(e for e in engine.store.recent_log() if e["kind"] == "override")
     assert (line["level"], line["detail"]["source"], line["detail"]["outcome"]) == ("info", "wall", None)
@@ -186,7 +186,7 @@ async def test_switched_on_as_often_as_people_like(engine, fake_ha):
         await _set(fake_ha, CHANDELIER, 0)
         await _over(engine)
         assert engine.lamps.by_hand == engine.lamps.left_on == set()
-    assert fake_ha.calls == [] and _said(engine) == [LEFT_ON] * 5 and not engine._restores
+    assert fake_ha.calls == [] and _said(engine) == [LEFT_ON] * 5 and not engine.put_back.restores
 
 
 async def test_on_and_off_again_at_once_is_nothing(engine, fake_ha):
@@ -266,16 +266,16 @@ async def test_another_lamps_put_back_does_not_touch_it(engine, fake_ha, when):
     assert _sent(fake_ha, DESK) == [("turn_on", AT_40)] and _sent(fake_ha, CHANDELIER) == []
     assert (_percent(fake_ha, DESK), _percent(fake_ha, CHANDELIER)) == (40, 100)
     assert sorted(_said(engine)) == sorted([LEFT_ON, DESK_BACK])
-    assert engine.lamps.by_hand == {CHANDELIER} and len(engine._restores) == 1
+    assert engine.lamps.by_hand == {CHANDELIER} and len(engine.put_back.restores) == 1
 
 
 async def test_it_is_left_on_past_the_limits_too(engine, fake_ha):
     await _up(engine, fake_ha)
-    engine._restores.extend([engine.hands.clock()] * 3)
-    engine._chapter_restores = 10
+    engine.put_back.restores.extend([engine.hands.clock()] * 3)
+    engine.put_back.chapter_restores = 10
     await _set(fake_ha, CHANDELIER, 100)
     await _over(engine)
-    assert _said(engine) == [LEFT_ON] and len(engine._restores) == 3 and engine._chapter_restores == 10
+    assert _said(engine) == [LEFT_ON] and len(engine.put_back.restores) == 3 and engine.put_back.chapter_restores == 10
 
 
 async def test_a_keypad_scene_is_put_back_as_before(engine, fake_ha):
@@ -309,7 +309,7 @@ async def test_a_lamp_the_look_has_on_is_put_back(engine, fake_ha, percent, said
     await _set(fake_ha, DESK, percent)
     await _over(engine)
     assert _said(engine) == [f"Desk Lamp {said} by hand: put back"] and _sent(fake_ha, DESK) == [("turn_on", AT_40)]
-    assert not engine.lamps.by_hand and len(engine._restores) == 1 and engine.hand_change["outcome"] == "put_back"
+    assert not engine.lamps.by_hand and len(engine.put_back.restores) == 1 and engine.telling.hand_change["outcome"] == "put_back"
 
 
 async def test_a_lamp_the_look_has_on_that_stayed_off_is_put_back(engine, fake_ha):
@@ -440,7 +440,7 @@ async def test_a_lamp_on_its_way_to_off_is_put_back_on_its_way(engine, fake_ha):
     await _set(fake_ha, CHANDELIER, 0)
     await _over(engine)
     fake_ha.deaf.clear()
-    engine._restores.clear()
+    engine.put_back.restores.clear()
     await _set(fake_ha, CHANDELIER, 100)
     await _over(engine)
     assert not [m for m in _said(engine) if "left on" in m] and _percent(fake_ha, CHANDELIER) == 30

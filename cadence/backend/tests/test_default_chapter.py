@@ -248,14 +248,14 @@ async def test_one_run_across_midnight(engine, fake_ha):
         if when == at(23, 55):
             _freeze(engine, when)
             engine.hold.begin("The lights were changed by hand")
-            engine._chapter_restores = 2
+            engine.put_back.chapter_restores = 2
         assert await _tick(engine, when) == [], when
         assert _chapter(engine) == "default:night" and engine.last_status.chapter["start"] == at(23, 0).isoformat()
         assert engine.hold.active == (when >= at(23, 55)), when
         when += timedelta(minutes=5)
     await engine.lamps.settle()
     assert engine.applied == applied  # its date is still the date it took over on
-    assert engine._chapter_restores == 2  # the same chapter run: the put-back count goes on
+    assert engine.put_back.chapter_restores == 2  # the same chapter run: the put-back count goes on
     assert set(engine.lamps.left) == {"light.a"}  # still left alone: the night did not end at midnight
     assert not [e for e in engine.journal.events if e["type"] in ("chapter", "hold_released", "applied", "variant")]
     assert not [e for e in engine.events[said:] if e.get("type") == "log" and e["entry"]["kind"] == "chapter"]
@@ -460,7 +460,7 @@ async def test_a_change_by_hand_under_the_default_follows_its_choice(engine, fak
     await fake_ha.fire("switch.led_day_cloudy", "off")  # someone changed the lights
     assert not engine.hold.active  # "carry on": no hold (a chapter that holds would hold here, at once)
     await asyncio.sleep(0.2)
-    assert engine.hand_change["outcome"] == "carry_on" and not engine.hold.active
+    assert engine.telling.hand_change["outcome"] == "carry_on" and not engine.hold.active
 
 
 async def test_a_pickup_and_the_fade_off_under_the_default_are_a_chapters(engine, fake_ha):

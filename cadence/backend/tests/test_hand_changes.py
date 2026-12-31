@@ -219,7 +219,7 @@ async def test_nothing_is_judged_in_an_empty_building(engine, fake_ha):
     await fake_ha.fire(SUNNY_LED, "off")  # the LED follows the lights going off: nobody pressed anything
     await _judged()
     assert not engine.hold.active and engine._hand_task is None
-    assert _said(engine) == [] and engine.hand_change is None
+    assert _said(engine) == [] and engine.telling.hand_change is None
 
 
 async def test_a_change_during_a_hold_is_not_judged(engine, fake_ha):
@@ -230,7 +230,7 @@ async def test_a_change_during_a_hold_is_not_judged(engine, fake_ha):
     await fake_ha.fire(SUNNY_LED, "off")
     assert engine._hand_task is None
     await _judged()
-    assert engine.hold.reason == "Someone was here" and _said(engine) == before and engine.hand_change is None
+    assert engine.hold.reason == "Someone was here" and _said(engine) == before and engine.telling.hand_change is None
 
 
 async def test_the_reason_has_no_holding_tail(engine, fake_ha):
@@ -250,7 +250,7 @@ async def test_hand_change_survives_a_restart(engine, fake_ha, store, tmp_path):
     await _switch(fake_ha, HALL, "off")
     await fake_ha.fire(SUNNY_LED, "off")
     await _judged()
-    assert store.get(KIND_RUNTIME, "state")["hand"] == engine.hand_change
+    assert store.get(KIND_RUNTIME, "state")["hand"] == engine.telling.hand_change
     again = make_engine(store, fake_ha, tmp_path)
     _freeze(again, NINE + timedelta(minutes=1))
     await again.tick()
@@ -350,7 +350,7 @@ async def test_a_second_change_after_the_hold_ended_holds_again(engine, fake_ha)
     assert engine.hold.active and engine.hold.reason == text
     held = [m for m in _said(engine) if ": holding until" in m]
     assert held == [f"{text}: holding until {_until(engine)}"]
-    assert engine.hand_change["outcome"] == "hold" and engine.hand_change["text"] == text
+    assert engine.telling.hand_change["outcome"] == "hold" and engine.telling.hand_change["text"] == text
 
 
 async def test_carried_on_then_a_holding_chapter_then_a_second_change(engine, fake_ha):
@@ -364,20 +364,20 @@ async def test_carried_on_then_a_holding_chapter_then_a_second_change(engine, fa
     text = "The scene Evening — Dark was pressed at a wall keypad"
     assert engine.hold.reason == text
     assert _said(engine) == [f"{text}: holding until {_until(engine)}"]
-    assert engine.hand_change["outcome"] == "hold"
+    assert engine.telling.hand_change["outcome"] == "hold"
 
 
 async def test_a_hold_that_ended_inside_the_wait_is_said_so(engine, fake_ha):
     await _look_up(engine, fake_ha)
     before = {"at": "2026-09-22T08:40:00-07:00", "text": "Porch Pendant switched on at a wall control", "outcome": "carry_on"}
-    engine.hand_change = dict(before)
+    engine.telling.hand_change = dict(before)
     await _switch(fake_ha, HALL, "off")
     await fake_ha.fire(SUNNY_LED, "off")
     engine.hold.release("resumed", why="resume")
     await _judged()
     assert not engine.hold.active
     assert _said(engine)[-1] == "Hall Pots switched off at a wall control: the hold had already ended"
-    assert engine.hand_change == before  # nothing holds: the latest change kept for the Now page stays as it was
+    assert engine.telling.hand_change == before  # nothing holds: the latest change kept for the Now page stays as it was
 
 
 async def test_a_stop_inside_the_wait_still_says_the_hold(engine, fake_ha):

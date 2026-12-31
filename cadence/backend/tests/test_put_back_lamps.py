@@ -11,8 +11,8 @@ from datetime import timedelta
 
 import pytest
 
-from cadence.engine import engine as engine_module
 from cadence.engine import hands
+from cadence.engine.by_hand import put_back
 from cadence.engine.engine import KIND_SCENE, KIND_TEMPLATE
 from cadence.engine.lamps import LampTarget
 from cadence.models import CadenceScene, LampColour, LampGroup, LampLevel, LampScene
@@ -25,7 +25,7 @@ from .test_hands import Clock, _hear, call, ctx
 from .test_lamps_engine import _give
 from .test_put_back import GAVE_UP, TEXT, _grace, _landed, _restores, _until_restored, _wall
 
-REAL_STILL_MAX_S = engine_module.STILL_MAX_S  # (as the engine has it, before the fixtures shorten it)
+REAL_STILL_MAX_S = put_back.STILL_MAX_S  # (as the engine has it, before the fixtures shorten it)
 
 SETTLE = 0.03  # the judging's wait, in these tests
 STILL = 0.25  # the still time, in these tests
@@ -42,8 +42,8 @@ def quick(monkeypatch):
     check a lamp burst quickly."""
     monkeypatch.setattr(hands, "SETTLE_S", SETTLE)
     monkeypatch.setattr(hands, "BLIND_S", 0)
-    monkeypatch.setattr(engine_module, "STILL_S", STILL)
-    monkeypatch.setattr(engine_module, "STILL_MAX_S", 3.0)
+    monkeypatch.setattr(put_back, "STILL_S", STILL)
+    monkeypatch.setattr(put_back, "STILL_MAX_S", 3.0)
     quick_lamp_checks(monkeypatch)
 
 
@@ -51,7 +51,7 @@ def quick(monkeypatch):
 async def _nothing_left(engine):
     """A wait, a judging or a lamp check still pending when a test ends is cancelled, as the engine's stop does."""
     yield
-    tasks = [t for t in (*engine._put_back_tasks, *getattr(engine, "_lamp_judging", ())) if not t.done()]
+    tasks = [t for t in (*engine.put_back.tasks, *getattr(engine, "_lamp_judging", ())) if not t.done()]
     for task in tasks:
         task.cancel()
     await asyncio.gather(*tasks, return_exceptions=True)
@@ -135,7 +135,7 @@ async def _still() -> None:
 
 # ----------------------------------------------------------------------------- a lamp at its own switch: put back
 async def test_a_lamp_switched_at_its_own_switch_is_re_sent(engine, fake_ha, monkeypatch):
-    monkeypatch.setattr(engine_module, "STILL_S", LONG_STILL)  # "still waiting" below holds with half a second to spare
+    monkeypatch.setattr(put_back, "STILL_S", LONG_STILL)  # "still waiting" below holds with half a second to spare
     await _lamps_up(engine, fake_ha)
     await _at_its_switch(fake_ha)
     assert engine.lamps.by_hand == {LAMP}  # marked while it waits, so nothing else sends to it
@@ -147,14 +147,14 @@ async def test_a_lamp_switched_at_its_own_switch_is_re_sent(engine, fake_ha, mon
     assert LAMP not in engine.lamps.by_hand and fake_ha.attr(LAMP, "brightness") == 102
     assert _said(engine) == [f"{SWITCHED}: put back"]
     assert _by_hand_lines(engine) == []  # never said as "left as it is until the next look"
-    assert not engine.hold.active and engine.hand_change["outcome"] == "put_back"
-    assert len(engine._restores) == 1 and engine._chapter_restores == 1
+    assert not engine.hold.active and engine.telling.hand_change["outcome"] == "put_back"
+    assert len(engine.put_back.restores) == 1 and engine.put_back.chapter_restores == 1
     await engine.lamps.settle()
     assert not engine.lamps.by_hand  # the burst's check took its own change
 
 
 async def test_a_switch_lamp_switched_at_its_button_is_put_back(engine, fake_ha, monkeypatch):
-    monkeypatch.setattr(engine_module, "STILL_S", LONG_STILL)
+    monkeypatch.setattr(put_back, "STILL_S", LONG_STILL)
     await _lamps_up(engine, fake_ha, switch="switch.desk_plug")
     await fake_ha.fire("switch.desk_plug", "off")  # at its own button: no call behind it
     assert "switch.desk_plug" in engine.lamps.by_hand
@@ -169,7 +169,7 @@ async def test_a_switch_lamp_switched_at_its_button_is_put_back(engine, fake_ha,
 async def test_a_lamp_changed_again_at_its_switch_keeps_the_wait_going(engine, fake_ha, monkeypatch):
     # A long still time (0.8 s): the second change comes about 0.55 s before the first change's still time is up, and
     # the check that nothing was sent comes just past it, about 0.2 s before the second change's.
-    monkeypatch.setattr(engine_module, "STILL_S", 0.8)
+    monkeypatch.setattr(put_back, "STILL_S", 0.8)
     await _lamps_up(engine, fake_ha)
     await _at_its_switch(fake_ha)
     await _judged()
@@ -236,8 +236,8 @@ async def test_a_lamp_changed_from_a_dashboard_is_left_by_hand(engine, fake_ha):
     assert not engine.hold.active  # lamps never begin a hold
     assert engine.lamps.by_hand == {LAMP} and _by_hand_lines(engine) == []
     await _still()
-    assert fake_ha.calls == [] and engine.lamps.by_hand == {LAMP} and engine._put_back is None
-    assert len(engine._restores) == 0 and engine.hand_change is None
+    assert fake_ha.calls == [] and engine.lamps.by_hand == {LAMP} and engine.put_back.wait is None
+    assert len(engine.put_back.restores) == 0 and engine.telling.hand_change is None
 
 
 async def test_a_lamp_changed_from_a_dashboard_during_the_wait_is_left_as_set(engine, fake_ha):
@@ -248,7 +248,7 @@ async def test_a_lamp_changed_from_a_dashboard_during_the_wait_is_left_as_set(en
     await _still()
     assert _sent_to(fake_ha, LAMP) == [] and engine.lamps.by_hand == {LAMP}
     assert _said(engine) == ["Desk Lamp switched on by Sam from Home Assistant: left as set"]
-    assert not engine.hold.active and len(engine._restores) == 0
+    assert not engine.hold.active and len(engine.put_back.restores) == 0
 
 
 async def test_a_lamp_coming_back_is_not_a_change_to_put_back(engine, fake_ha):
@@ -274,7 +274,7 @@ async def test_a_lamp_changed_during_a_keypad_wait_is_put_back_with_it(engine, f
     await _still()
     assert len(_restores(fake_ha)) == 1 and _sent_to(fake_ha, LAMP) == [AT_40]
     assert _said(engine) == ["Hall Pots switched off at a wall control and Desk Lamp switched off by hand: put back"]
-    assert len(engine._restores) == 1 and LAMP not in engine.lamps.by_hand
+    assert len(engine.put_back.restores) == 1 and LAMP not in engine.lamps.by_hand
 
 
 async def test_a_keypad_change_during_a_lamp_wait_presses_the_scenes(engine, fake_ha):
@@ -348,9 +348,9 @@ async def test_lamps_share_the_limit(engine, fake_ha):
     await _at_its_switch(fake_ha)
     await _judged()
     await _still()
-    assert len(engine._restores) == 1  # a lamp put back counts
+    assert len(engine.put_back.restores) == 1  # a lamp put back counts
     await engine.lamps.settle()
-    engine._restores.extend([engine.hands.clock()] * 2)  # and two keypad restores in the last minutes
+    engine.put_back.restores.extend([engine.hands.clock()] * 2)  # and two keypad restores in the last minutes
     fake_ha.calls.clear()
     await _at_its_switch(fake_ha)  # the third in ten minutes is past the limit
     await _judged()
@@ -358,7 +358,7 @@ async def test_lamps_share_the_limit(engine, fake_ha):
     gave_up = f"{SWITCHED}: keeps being changed, so Cadence has stopped putting it back"
     assert _said(engine)[-1] == gave_up  # no hold: a lamp never begins one
     assert not engine.hold.active and engine.lamps.by_hand == {LAMP} and fake_ha.calls == []
-    assert engine.hand_change["outcome"] == "gave_up"
+    assert engine.telling.hand_change["outcome"] == "gave_up"
     # The keypad looks share it: their next change gives up too, and holds, as always.
     await _wall(fake_ha)
     await _judged()
@@ -440,7 +440,7 @@ async def test_a_dry_run_leaves_the_lamp_as_set(engine, fake_ha):
     assert _sent_to(fake_ha, LAMP) == []
     assert _said(engine) == [f"{SWITCHED}: would be put back (dry run)"]
     assert engine.lamps.by_hand == {LAMP}
-    assert not engine._restores and engine._chapter_restores == 0
+    assert not engine.put_back.restores and engine.put_back.chapter_restores == 0
     assert any(e["message"].startswith("DRY RUN — would send") for e in engine.store.recent_log())
 
 
@@ -461,7 +461,7 @@ async def test_a_lamp_being_judged_when_cadence_stops_is_dropped(engine, fake_ha
     await _at_its_switch(fake_ha)
     await engine.stop()
     await asyncio.sleep(SETTLE + STILL + 0.1)
-    assert engine._put_back is None and not _sent_to(fake_ha, LAMP)
+    assert engine.put_back.wait is None and not _sent_to(fake_ha, LAMP)
     assert _said(engine) == ["Desk Lamp was changed by hand: not put back, Cadence stopped"]  # said once, and nothing more
     assert engine.lamps.by_hand == {LAMP}
 
@@ -506,7 +506,7 @@ async def test_a_refused_keypad_part_is_said_apart_from_the_lamps(engine, fake_h
     await _still()
     assert _sent_to(fake_ha, LAMP) == [AT_40]
     assert _said(engine) == [f"{SWITCHED}: put back; {TEXT}: could not be put back"]
-    assert len(engine._restores) == 1 and engine.hand_change["text"] == SWITCHED
+    assert len(engine.put_back.restores) == 1 and engine.telling.hand_change["text"] == SWITCHED
 
 
 async def test_a_lamp_that_cannot_be_reached_is_owed_not_put_back(engine, fake_ha):
@@ -515,7 +515,7 @@ async def test_a_lamp_that_cannot_be_reached_is_owed_not_put_back(engine, fake_h
     await _judged()
     await fake_ha.fire(LAMP, "unavailable", friendly_name="Desk Lamp")  # its wall switch cut its power while Cadence waited
     await _still()
-    assert _sent_to(fake_ha, LAMP) == [] and len(engine._restores) == 0
+    assert _sent_to(fake_ha, LAMP) == [] and len(engine.put_back.restores) == 0
     assert _said(engine) == [f"{SWITCHED}: could not be put back"]
     assert LAMP in engine.lamps.owed and LAMP not in engine.lamps.by_hand  # as a lamp unreachable when a look is sent
     await fake_ha.fire(LAMP, "on", **fake_ha.lamps[LAMP], **CT, brightness=255)  # back: sent its level, as owed lamps are
@@ -529,7 +529,7 @@ async def test_a_lamp_whose_send_is_refused_is_not_put_back(engine, fake_ha):
     await _at_its_switch(fake_ha)
     await _judged()
     await _still()
-    assert _said(engine) == [f"{SWITCHED}: could not be put back"] and len(engine._restores) == 0
+    assert _said(engine) == [f"{SWITCHED}: could not be put back"] and len(engine.put_back.restores) == 0
 
 
 # ----------------------------------------------------------------------------- Cadence's own late report
@@ -542,7 +542,7 @@ async def test_a_late_report_of_cadences_own_send_is_not_put_back(engine, fake_h
     assert engine.lamps.by_hand == {LAMP}  # as the runner leaves it on any chapter
     await _judged()
     await _still()
-    assert fake_ha.calls == [] and len(engine._restores) == 0 and engine._put_back is None
+    assert fake_ha.calls == [] and len(engine.put_back.restores) == 0 and engine.put_back.wait is None
     assert _said(engine) == [] and len(_by_hand_lines(engine)) == 1
 
 
@@ -558,7 +558,7 @@ async def _forty_seconds_on(engine, fake_ha, clock) -> None:
 
 
 async def test_a_dashboard_change_to_a_waiting_lamp_long_before_the_restore_is_seen(engine, fake_ha, monkeypatch):
-    monkeypatch.setattr(engine_module, "STILL_MAX_S", REAL_STILL_MAX_S)
+    monkeypatch.setattr(put_back, "STILL_MAX_S", REAL_STILL_MAX_S)
     await _lamps_up(engine, fake_ha)
     clock = Clock(time.time())
     engine.hands.clock = clock
@@ -573,7 +573,7 @@ async def test_a_dashboard_change_to_a_waiting_lamp_long_before_the_restore_is_s
 
 
 async def test_a_dashboard_change_to_a_look_light_long_before_the_restore_is_seen(engine, fake_ha, monkeypatch):
-    monkeypatch.setattr(engine_module, "STILL_MAX_S", REAL_STILL_MAX_S)
+    monkeypatch.setattr(put_back, "STILL_MAX_S", REAL_STILL_MAX_S)
     await _lamps_up(engine, fake_ha)
     clock = Clock(time.time())
     engine.hands.clock = clock
@@ -603,8 +603,8 @@ async def _pressed_and_never_lit(engine, fake_ha, grace: float, **chapter) -> as
     await _wall(fake_ha)
     await _until_restored(fake_ha, 1)
     await _settle()
-    assert engine._landing is not None and not engine._landing.done()
-    return engine._landing
+    assert engine.put_back.landing is not None and not engine.put_back.landing.done()
+    return engine.put_back.landing
 
 
 async def test_a_restore_that_landed_is_not_tried_again(engine, fake_ha):
@@ -617,14 +617,14 @@ async def test_a_restore_that_landed_is_not_tried_again(engine, fake_ha):
     await _at_its_switch(fake_ha)  # a lamp's wait beside the check
     await asyncio.sleep(0.7)
     await _still()
-    assert len(_restores(fake_ha)) == 1 and engine._landing is None
+    assert len(_restores(fake_ha)) == 1 and engine.put_back.landing is None
     assert _said(engine) == [f"{TEXT}: put back", f"{SWITCHED}: put back"]
 
 
 async def test_a_second_lamp_change_after_the_lamp_wait_keeps_the_landing_check(engine, fake_ha, monkeypatch):
     # Room under the limits: with RESTORES at 3, the retry would be the fourth put-back in ten minutes and hold instead
     # (`test_a_lamp_change_past_the_limits_keeps_the_landing_check`).
-    monkeypatch.setattr(engine_module, "RESTORES", 5)
+    monkeypatch.setattr(put_back, "RESTORES", 5)
     await _pressed_and_never_lit(engine, fake_ha, 1.5)
     await asyncio.sleep(0.05)
     await _at_its_switch(fake_ha)  # a lamp's own wait, which puts it back
@@ -653,7 +653,7 @@ async def test_a_lamp_change_while_the_keypad_restore_is_sent_keeps_its_landing_
     await _wall(fake_ha)
     await _judged()
     await asyncio.sleep(STILL)  # the restore is under way
-    assert engine._put_back is not None and engine._put_back["phase"] == "sending"
+    assert engine.put_back.wait is not None and engine.put_back.wait["phase"] == "sending"
     await _at_its_switch(fake_ha)
     await _until_restored(fake_ha, 2)
     assert len(_restores(fake_ha)) == 2
@@ -664,7 +664,7 @@ async def test_a_lamp_change_while_the_keypad_restore_is_sent_keeps_its_landing_
 
 async def test_a_lamp_change_past_the_limits_keeps_the_landing_check(engine, fake_ha):
     await _pressed_and_never_lit(engine, fake_ha, 0.8)
-    engine._restores.extend([engine.hands.clock()] * 2)  # with the one just sent: the limit is reached
+    engine.put_back.restores.extend([engine.hands.clock()] * 2)  # with the one just sent: the limit is reached
     await _at_its_switch(fake_ha)
     await _judged()
     gave_up = f"{SWITCHED}: keeps being changed, so Cadence has stopped putting it back"
@@ -683,7 +683,7 @@ async def test_a_keypad_change_ends_the_landing_check(engine, fake_ha):
     await _settle()
     assert check.cancelled()
     await _until_restored(fake_ha, 2)
-    assert engine._landing is not check  # the newer restore checks its own
+    assert engine.put_back.landing is not check  # the newer restore checks its own
 
 
 async def test_a_new_look_ends_the_landing_check(engine, fake_ha):

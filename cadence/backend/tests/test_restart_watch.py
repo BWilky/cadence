@@ -9,8 +9,8 @@ from datetime import datetime, timedelta
 
 import pytest
 
-from cadence.engine import engine as engine_module
 from cadence.engine import hands
+from cadence.engine.by_hand import put_back
 from cadence.engine.engine import KIND_RUNTIME, KIND_SCENE
 from cadence.models import CadenceScene, SceneLink
 
@@ -31,8 +31,8 @@ def quick(monkeypatch):
     """Judge after three hundredths of a second, see from the moment the engine connected, and wait a short still time."""
     monkeypatch.setattr(hands, "SETTLE_S", SETTLE)
     monkeypatch.setattr(hands, "BLIND_S", 0)
-    monkeypatch.setattr(engine_module, "STILL_S", STILL)
-    monkeypatch.setattr(engine_module, "STILL_MAX_S", 3.0)
+    monkeypatch.setattr(put_back, "STILL_S", STILL)
+    monkeypatch.setattr(put_back, "STILL_MAX_S", 3.0)
 
 
 async def _judged() -> None:
@@ -189,7 +189,7 @@ async def test_nothing_is_sent_or_said_by_taking_the_leds(engine, fake_ha, store
     assert again.look_watch.active_leds == {SUNNY_LED}
     assert fake_ha.calls == [] and len(again.store.recent_log()) == logged and _said(again) == []
     assert not again.hold.active and not _holds(again) and len(again.journal.events) <= journal + 1  # (the start's own `state`)
-    assert again._put_back is None and again._hand_pending is None
+    assert again.put_back.wait is None and again._hand_pending is None
 
 
 async def test_it_happens_once(engine, fake_ha, store, tmp_path):

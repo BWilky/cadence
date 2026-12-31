@@ -7,8 +7,8 @@ from datetime import datetime, timedelta
 import pytest
 
 from cadence.chapters import KIND_CHAPTER
-from cadence.engine import engine as engine_module
 from cadence.engine import hands, lamp_runner
+from cadence.engine.by_hand import put_back
 from cadence.engine.engine import KIND_LAMP_GROUP, KIND_RUNTIME, KIND_SCENE, KIND_TEMPLATE
 from cadence.engine.lamp_runner import LampRunner
 from cadence.engine.lamps import LampTarget
@@ -1063,8 +1063,8 @@ async def test_the_next_look_sends_the_path_light_not_the_door_light(engine, fak
 async def test_a_put_back_chapter_does_not_put_a_door_light_back(engine, fake_ha, monkeypatch):
     monkeypatch.setattr(hands, "SETTLE_S", 0.03)
     monkeypatch.setattr(hands, "BLIND_S", 0)
-    monkeypatch.setattr(engine_module, "STILL_S", 0.25)
-    monkeypatch.setattr(engine_module, "STILL_MAX_S", 3.0)
+    monkeypatch.setattr(put_back, "STILL_S", 0.25)
+    monkeypatch.setattr(put_back, "STILL_MAX_S", 3.0)
     _door(engine, fake_ha)
     t = engine.store.get(KIND_TEMPLATE, "standard_day")
     for ch in t["chapters"]:
@@ -1082,7 +1082,7 @@ async def test_a_put_back_chapter_does_not_put_a_door_light_back(engine, fake_ha
     assert _lamp_calls(fake_ha, "light.b") and fake_ha.state("light.b") == "on"  # the path light is put back
     said = [e["message"] for e in engine.store.recent_log()]
     assert any("light.a" in m and "left alone until the night ends" in m for m in said)
-    for task in [t for t in engine._put_back_tasks if not t.done()]:
+    for task in [t for t in engine.put_back.tasks if not t.done()]:
         task.cancel()
 
 
@@ -1920,7 +1920,7 @@ async def test_a_door_light_changed_during_the_fade_off_stops_it_as_any_lamp_doe
 async def test_a_door_light_changed_on_a_put_back_chapter_is_never_judged(engine, fake_ha, monkeypatch):
     monkeypatch.setattr(hands, "SETTLE_S", 0.03)
     monkeypatch.setattr(hands, "BLIND_S", 0)
-    monkeypatch.setattr(engine_module, "STILL_S", 0.25)
+    monkeypatch.setattr(put_back, "STILL_S", 0.25)
     _door(engine, fake_ha)
     t = engine.store.get(KIND_TEMPLATE, "standard_day")
     for ch in t["chapters"]:
@@ -1933,7 +1933,7 @@ async def test_a_door_light_changed_on_a_put_back_chapter_is_never_judged(engine
     assert set(engine.lamps.left) == {"light.a"}
     assert not engine._lamp_judging  # no judging task
     await asyncio.sleep(0.03 + 0.1)  # past the time a judging would have taken
-    assert engine._put_back is None and engine._put_back_task is None  # and no wait
+    assert engine.put_back.wait is None and engine.put_back.wait_task is None  # and no wait
     assert not engine.hold.active
     engine.lamps.stop_all()
     await engine.lamps.settle()

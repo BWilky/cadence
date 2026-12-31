@@ -13,6 +13,7 @@ import pytest
 
 from cadence.engine import engine as engine_module
 from cadence.engine import hands
+from cadence.engine.by_hand import put_back
 from cadence.engine.engine import KIND_PLAN, KIND_TEMPLATE, LIGHTS_FOUND_ON, Engine, Seen
 from cadence.engine.quiet import MAX_QUIET_MINUTES, quiet_for, quiet_step
 from cadence.engine.schedule import resolve_day
@@ -771,7 +772,7 @@ async def test_a_keypad_change_during_the_fade_out_is_not_judged(site):
     assert "switch.led_night_quiet" in e.look_watch.active_leds
     for led, state in (("switch.led_night_quiet", "off"), ("switch.led_day_sunny", "on")):
         await ha.fire(led, state)
-        assert not e.hold.active and e.hand_change is None and e._hand_pending is None
+        assert not e.hold.active and e.telling.hand_change is None and e._hand_pending is None
     assert await _tick(e, at("21:57")) == [] and e.last_status.closing is not None  # left as set, and it fades on
     await _tick(e, at("22:05"))
     assert _chapter(e) == "default:nightlight"
@@ -784,7 +785,7 @@ async def test_a_change_that_waits_to_be_put_back_is_left_as_set_once_the_fade_o
     """Also when the default's look is of the very scene of the chapter's, and the record names the same look before and after."""
     for name, value in (("SETTLE_S", 0.02), ("BLIND_S", 0)):
         monkeypatch.setattr(hands, name, value)
-    monkeypatch.setattr(engine_module, "STILL_S", 0.4)
+    monkeypatch.setattr(put_back, "STILL_S", 0.4)
     looks = [Variant(key="on", label="On", scene_ids=[beneath])]
     e, ha = await _site(store, fake_ha, tmp_path, on_hand_change="put_back", night={"variants": looks})
     _quiet_since(ha, "21:40")
@@ -793,11 +794,11 @@ async def test_a_change_that_waits_to_be_put_back_is_left_as_set_once_the_fade_o
     await ha.fire("light.bar", "off", friendly_name="Bar")
     await ha.fire("switch.led_evening", "off")
     await asyncio.sleep(0.1)  # (judged: it waits for the lights to have been still)
-    assert e._put_back["phase"] == "waiting" and not e.hold.active
+    assert e.put_back.wait["phase"] == "waiting" and not e.hold.active
     await _tick(e, at("21:55"))
-    assert e.last_status.closing is not None and e._put_back["phase"] == "waiting"
+    assert e.last_status.closing is not None and e.put_back.wait["phase"] == "waiting"
     ha.calls.clear()
-    await asyncio.wait_for(e._put_back_task, 5)
+    await asyncio.wait_for(e.put_back.wait_task, 5)
     assert ha.calls == [] and _logged(e, "put back") == ["Bar switched off at a wall control: not put back, the chapter is fading out"]
 
 
@@ -1350,7 +1351,7 @@ async def test_a_light_let_go_of_during_the_fade_is_taken_by_the_defaults_look_a
     _freeze(e, at("21:58"))
     await ha.emit_event("lutron_scene_fade_released", {"job_id": job, "entity_id": "light.lounge", "reason": "override"})
     assert e.exec.lutron_fades[job].overridden == {"light.lounge"}
-    assert e._hand_pending is None and not e.hold.active and e.hand_change is None
+    assert e._hand_pending is None and not e.hold.active and e.telling.hand_change is None
     assert await _tick(e, at("22:04")) == [] and e.last_status.closing is not None
     assert _faded(await _tick(e, at("22:05"))) == [("scene.night_quiet", 600)]
     (job,) = e.exec.lutron_fades.values()
