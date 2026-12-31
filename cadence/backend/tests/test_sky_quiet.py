@@ -206,9 +206,9 @@ async def test_a_chapter_held_past_the_next_one_s_start_follows_the_sky(engine, 
 async def test_the_fade_back_to_the_away_lights_is_a_transition(engine):
     now = datetime(2026, 9, 22, 9, 0, tzinfo=TZ)
     ch = next(c for c in engine.templates()["standard_day"].chapters if c.id == "daytime_am")
-    assert engine._sky_quiet(now, ch, None, engine.settings()) is None
+    assert engine.look_wanted._sky_quiet(now, ch, None, engine.settings()) is None
     engine.away_mode.record = AwayRuntime(state="returning", since=now.isoformat(), last_activity=now.isoformat())
-    assert engine._sky_quiet(now, ch, None, engine.settings()) == "transition"
+    assert engine.look_wanted._sky_quiet(now, ch, None, engine.settings()) == "transition"
 
 
 def _meal_waits_on_the_door(engine, fake_ha, latest: str | None) -> None:
