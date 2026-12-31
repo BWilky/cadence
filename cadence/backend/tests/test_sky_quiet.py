@@ -144,7 +144,7 @@ async def test_motion_is_never_held_back(engine, fake_ha):
     fake_ha.set("sensor.lux", "100")
     await _at(engine, 6, 30)  # sixteen minutes before Coffee Bar: the sky is quiet
     # Nightlight's looks do not depend on the light level, so nothing is said to be held.
-    assert engine.sky.state == "cloudy" and engine.last_status.sky["held"] is None
+    assert engine.daylight.sky.state == "cloudy" and engine.last_status.sky["held"] is None
     n = len(fake_ha.calls)
     fake_ha.set("binary_sensor.motion", "on")
     await _at(engine, 6, 36)
@@ -162,7 +162,7 @@ async def test_someone_walking_in_near_the_end_gets_the_look_for_the_sky_now(eng
     assert engine.only_occupied.record.state == "empty"
     fake_ha.set("sensor.lux", "100")
     await _at(engine, 11, 20)  # the level changes while the building is empty
-    assert engine.sky.state == "cloudy"
+    assert engine.daylight.sky.state == "cloudy"
     n = len(fake_ha.calls)
     await fake_ha.fire(SENSOR, "on")
     await _at(engine, 11, 35)  # ten minutes before Daytime Meal
@@ -272,7 +272,7 @@ async def test_a_level_taken_out_of_settings_is_not_held(engine, fake_ha):
     s.sky.no_sensor_level = "overcast"
     engine.save_settings(s)
     await _at(engine, 11, 20)
-    assert engine.sky.state == "overcast" and fake_ha.calls[n:] == []
+    assert engine.daylight.sky.state == "overcast" and fake_ha.calls[n:] == []
     assert engine.last_status.variant["key"] == "bright" and engine.last_status.sky["held"] is None
 
 
@@ -299,4 +299,4 @@ async def test_holding_is_not_said_while_the_building_is_empty(engine, fake_ha):
     assert engine.only_occupied.record.state == "empty"
     fake_ha.set("sensor.lux", "100")
     await _at(engine, 11, 20)
-    assert engine.sky.state == "cloudy" and engine.last_status.sky["held"] is None
+    assert engine.daylight.sky.state == "cloudy" and engine.last_status.sky["held"] is None

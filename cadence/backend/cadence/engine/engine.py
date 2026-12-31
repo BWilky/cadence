@@ -8,14 +8,12 @@ import contextlib
 import hashlib
 import json
 import logging
-import math
 import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from functools import partial
 from typing import Any, Literal
-from zoneinfo import ZoneInfo
 
 from ..config import Options
 from ..ha.client import HAClient
@@ -62,6 +60,7 @@ from .day.plan_edits import is_empty
 from .day.rows import DayRows
 from .day.rules_today import RulesToday
 from .day.template_change import TemplateChange
+from .daylight import Daylight
 from .ha_scenes import HASceneSync
 from .hands import HAND_EVENTS, HandWatch
 from .lamp_runner import LampRunner, _night_of
@@ -90,7 +89,6 @@ from .sending.fade_off import FadeOff
 from .sending.look_lamps import LookLamps
 from .sending.look_on import LookOn
 from .sensors import Sensors
-from .sky import SkyReading, SkyTracker
 from .ties import Asks, Tells
 from .timetable.chapter_holds import ChapterHolds
 from .timetable.ends import Ends
@@ -211,14 +209,10 @@ class Engine:
         self.switches = switches if switches is not None else SwitchedByHand(self.store.base, self.activity.log)
         # The site's other engines, asked for when Away, which is the site's, is added or sent to (a lone engine: none).
         self.others: Callable[[], Iterable[Engine]] = others or (lambda: ())
-        # The light level, on the saved level list: the level restored below is saved by its key and read against it.
-        self.sky = SkyTracker(self.settings().sky)
-        self._chapter_stay: float | None = None  # the running chapter's own minimum stay for a light level, if it has one
         # Whether the last tick to get through what it sends saw someone on the running chapter's motion sensor, for the look that
         # comes on at once for someone just seen. None: it could not tell, or there has been none since the start. Not saved.
         self._last_sighting: bool | None = None
         self._night_seen: tuple[str, str] | None = None  # (date, chapter id) the tick last found current, for the lamps' night
-        self.sky_reading: SkyReading | None = None
         self._wake = wake if wake is not None else asyncio.Event()  # shared, when given, by the engines of one site
         self._task: asyncio.Task | None = None
         self._stop = False
@@ -251,6 +245,9 @@ class Engine:
             wake=lambda: self.wake(),
         )
         self.place = place = Place(rt.get("place"), tell)
+        self.daylight = Daylight(
+            rt.get("sky"), ha, ask, tell, place, sensor_said=lambda reading, now: self.day_journal.sky_sensor(reading, now)
+        )
         self.look_on = LookOn(rt.get("applied"), rt.get("transition"), tell)
         self.sensors = Sensors(ha, ask.clock)
         self.calendars = CalendarReader(
@@ -406,7 +403,7 @@ class Engine:
             gaps=self.gaps,
             hold=self.hold,
             put_back=self.put_back,
-            reading=lambda: self.sky_reading,
+            reading=lambda: self.daylight.reading,
         )
         # Music actions Home Assistant refused: "date|chapter_id" -> {_music_ref(action): error}
         self.music_failed: dict[str, dict[str, str]] = rt.get("music_failed") or {}
@@ -415,9 +412,7 @@ class Engine:
         self.lamps.load(rt.get("lamps"))
         if self.lamps.night is None:
             self.lamps.night = _night_of((self.look_on.record or {}).get("date"))  # a real date only
-        self.sky.load(rt.get("sky"))
-        self._sky_saved = self.sky.dump()
-        self.day_journal = DayJournal(store, ask, tell, primary=self.primary, sky_down=self.sky.sun_leads)
+        self.day_journal = DayJournal(store, ask, tell, primary=self.primary, sky_down=self.daylight.sky.sun_leads)
         self.only_occupied = OnlyOccupied(
             rt.get("presence"),
             ha,
@@ -485,7 +480,7 @@ class Engine:
             telling=self.telling,
             day_journal=self.day_journal,
             days_ahead=self.days_ahead,
-            sky=lambda: self.sky_reading,
+            sky=lambda: self.daylight.reading,
             fading_out=lambda: self.timetable.fading_out(),
             chapter_hold=lambda: self.chapter_holds.active,
             away_period=self.away_mode.period_of,
@@ -494,10 +489,10 @@ class Engine:
             ha,
             ask,
             self.publisher,
-            self.sky,
+            self.daylight.sky,
             self.days_ahead,
-            reading=lambda: self.sky_reading,
-            light=lambda: self._sky_ctx(self.sky.state)["light"],
+            reading=lambda: self.daylight.reading,
+            light=lambda: self.daylight.context(self.daylight.sky.state)["light"],
             outlook=lambda s: self.template_outlook(s),
             storyline=storyline,
             storyline_name=lambda: self.storyline_name(),
@@ -675,11 +670,11 @@ class Engine:
                 "away": self.away_mode.stored(),
                 "transition": self.look_on.transition,
                 "lamps": self.lamps.dump(),
-                "sky": self.sky.dump(),
+                "sky": self.daylight.sky.dump(),
                 "place": self.place.where,
             },
         )
-        self._sky_saved = self.sky.dump()
+        self.daylight.saved = self.daylight.sky.dump()
         self.only_occupied.saved = self.only_occupied.record.last_activity if self.only_occupied.record else None
         self.away_mode.saved = self.away_mode.record.last_activity if self.away_mode.record else None
 
@@ -693,7 +688,7 @@ class Engine:
         # open from before an upgrade) would otherwise have the migration run over it again at the next start.
         s.schema_version = SETTINGS_SCHEMA
         self.store.put(KIND_SETTINGS, "main", s.model_dump())
-        self.sky.cfg = s.sky
+        self.daylight.sky.cfg = s.sky
         self.days_ahead.every_stale()  # (what is the whole site's in them counts in every storyline)
         self.wake()
 
@@ -891,48 +886,6 @@ class Engine:
         before = next((c for c in Template(**raw).chapters if c.id == chapter.id), None) if raw else None
         return before is not None and before.ref != chapter.ref
 
-    def _lux(self, s: Settings) -> tuple[float | None, float | None]:
-        """The light sensor's reading and its age in seconds. None when it is unavailable, unknown or not a number."""
-        eid = s.sky.lux_entity
-        if not eid:
-            return None, None
-        val = self.ha.numeric(eid)
-        if val is not None and not math.isfinite(val):
-            val = None
-        st = self.ha.states.get(eid) or {}
-        age = None
-        lu = st.get("last_updated") or st.get("last_changed")
-        if lu:
-            try:
-                age = max(0.0, (datetime.now(ZoneInfo("UTC")) - datetime.fromisoformat(lu)).total_seconds())
-            except ValueError:
-                age = None
-        return val, age
-
-    def _elevation(self) -> float | None:
-        el = self.ha.attr("sun.sun", "elevation")
-        if el is not None:
-            try:
-                return float(el)
-            except (TypeError, ValueError):
-                pass
-        if self.place.sun():
-            return self.place.sun().elevation_now(self.now())
-        return None
-
-    def _rising(self, now: datetime) -> bool | None:
-        """Whether the sun is climbing: Home Assistant's word for it, else the sun's own geometry."""
-        r = self.ha.attr("sun.sun", "rising")
-        if isinstance(r, bool):
-            return r
-        return self.place.sun().rising(now) if self.place.sun() else None
-
-    def _sky_ctx(self, key: str | None) -> dict:
-        """The sky's part of a variant's context: the level's key, and whether it is light (any level but the first).
-        Before a level is known, or for a key the level list no longer has, it is neither light nor dark."""
-        i = self.sky.cfg.index(key) if key is not None else None
-        return {"sky": key, "light": None if i is None else i > 0}
-
     def _sky_quiet(self, now: datetime, chapter: Chapter, nxt: ResolvedChapter | None, s: Settings, ends_at: str | None = None) -> str | None:
         """Why a change of light level must not move the lights right now, else None.
         "transition": a fade Cadence started on purpose is under way (a chapter's, a variant's, a template change's, the
@@ -994,7 +947,7 @@ class Engine:
     async def tick(self) -> None:
         moment, mono = Moment(self.settings(), self.now()), self.monotonic()
         day, s, now = moment.day, moment.s, moment.now
-        self.sky.cfg = s.sky
+        self.daylight.sky.cfg = s.sky
         was_connected = self.ha.connected.is_set()  # for `look_watch.take_up`, and to judge an outage
         swap, self._swap = self._swap, None
         self.ends.quiet_act = None
@@ -1033,21 +986,7 @@ class Engine:
         self.choices.enrich_music(chapters, {c.id: c for c in self.rows.chapters_for(day, s, live=True)}, day, s)
         self.fixed_day.compare(moment, plan)  # (what the day runs is settled: what the calendar would now give is only said)
 
-        # Senses
-        if self.ha.connected.is_set():
-            lux, lux_age = self._lux(s)
-            el = self._elevation()
-            self.sky_reading = self.sky.update(
-                now, lux, lux_age, el, self._rising(now), configured=bool(s.sky.lux_entity), min_stay=self._chapter_stay
-            )
-            if self.sky.dump() != self._sky_saved:  # a new level (the first pick too), armed bands, the sensor offline or back, the sun's mode
-                self._persist_runtime()
-            self.day_journal.sky_sensor(self.sky_reading, now)
-        else:
-            # Home Assistant is not answering (at start-up, the first tick runs before it does): no states, or stale
-            # ones, are not the light sensor going offline. The level holds as it is until there is a reading, and the
-            # readings from before start afresh after it.
-            self.sky_reading = self.sky.held("waiting for Home Assistant")
+        self.daylight.read(moment)
         found = self.timetable.what_runs(moment, tmpl, plan, chapters)
         t, chapters, nxt, beneath = found.today, found.chapters, found.nxt, found.beneath
         run = self.timetable.running
@@ -1083,7 +1022,7 @@ class Engine:
         else:
             seen, motion_entity = self.sensors.motion(s, chapter_obj)
             motion = seen
-        ctx = {**self._sky_ctx(self.sky.state), "motion": motion, "asleep": t.asleep, "occupied": counts.occupied}
+        ctx = {**self.daylight.context(self.daylight.sky.state), "motion": motion, "asleep": t.asleep, "occupied": counts.occupied}
         src_iso = src_day.isoformat()
         # The sky is held back: during a deliberate fade, or near the chapter's end, the running chapter's look keeps
         # the light level it was chosen with. Only the level: motion, asleep and occupied still change the look at once.
@@ -1119,13 +1058,13 @@ class Engine:
             and quiet_act is None
             and "sky" in applied  # (a look applied before light levels were remembered: not held)
             and isinstance(applied["sky"], str)
-            and self.sky.cfg.index(applied["sky"]) is not None  # (a level since taken out of Settings: not held)
+            and self.daylight.sky.cfg.index(applied["sky"]) is not None  # (a level since taken out of Settings: not held)
             and its_record
             and look_sent(self.look_on.record)
         ):
             held = self._sky_quiet(now, chapter_obj, nxt, s, ends_at)
             if held:
-                ctx = {**ctx, **self._sky_ctx(applied["sky"])}
+                ctx = {**ctx, **self.daylight.context(applied["sky"])}
         forced = current.forced_variant if current else None
         variant = self.choices.look(chapter_obj, forced, ctx, src_day, s) if chapter_obj else None  # judged for its own day
         if held and chapter_obj:
@@ -1446,7 +1385,7 @@ class Engine:
         )
         # The running chapter's own minimum stay, for the tracker's next reading (the tracker runs before the tick
         # knows which chapter is current, so a new chapter's stay counts from the tick after it came on).
-        self._chapter_stay = chapter_obj.pace.stay_minutes if chapter_obj and chapter_obj.pace else None
+        self.daylight.stay = chapter_obj.pace.stay_minutes if chapter_obj and chapter_obj.pace else None
         self.days_ahead.step(day, s, now)
         self.emit({"type": "status", "status": self.last_status.model_dump()})
         self.posting.post(self.last_status, s, plan, show=self.show_request, last_command=self.last_command)
@@ -1981,7 +1920,8 @@ class Engine:
             if self.only_occupied.record:
                 # A look applied by hand counts as someone being there: the timeout starts from now.
                 self.only_occupied.in_use(now, "a look was applied by hand")
-            ctx = {**self._sky_ctx(self.sky.state), "motion": True if self.only_occupied.record else None, "asleep": None, "occupied": None}
+            light = self.daylight.context(self.daylight.sky.state)
+            ctx = {**light, "motion": True if self.only_occupied.record else None, "asleep": None, "occupied": None}
             variant = self.choices.look(run.chapter, variant_key or run.row.forced_variant, ctx, run.day, s)
             # Starting a chapter by hand starts its music too (and tries again music that was refused). Picking one of
             # its looks is a change of look: the music is left alone if it is this chapter's that is on.
