@@ -96,7 +96,7 @@ async def _visits(site, fake_ha, *sids: str) -> None:
         await fake_ha.fire(SENSOR[sid], "on")
     await _pass(site)
     for sid in sids:
-        assert site.engine(sid).away.state == "visit"
+        assert site.engine(sid).away_mode.record.state == "visit"
         await fake_ha.fire(SENSOR[sid], "off")
     fake_ha.calls.clear()
 
@@ -112,7 +112,7 @@ async def test_a_period_leaves_a_storyline_with_no_away_template_as_it_was(store
     for minutes in (1, 20, 600):
         _at(site, NINE + timedelta(minutes=minutes))
         assert await _pass(site, fake_ha) == []
-    assert site.main.away.state == "away" and ext.away is None and ext.look_on.record == before
+    assert site.main.away_mode.record.state == "away" and ext.away_mode.record is None and ext.look_on.record == before
     assert ext.last_status.template_name == "exterior day" and ext.last_status.away["active"] is False
     assert _said(store, "exterior") == []
 
@@ -125,7 +125,7 @@ async def test_a_period_covers_every_storyline_set_up_for_it(store, fake_ha, tmp
     ext = site.engine("exterior")
     await fake_ha.fire(SENSOR["exterior"], "on")  # someone at the drive: only the exterior has a visit
     assert await _pass(site, fake_ha) == ["scene.exterior_day"]
-    assert (site.main.away.state, ext.away.state) == ("away", "visit")
+    assert (site.main.away_mode.record.state, ext.away_mode.record.state) == ("away", "visit")
     assert _said(store, "exterior")[0] == "Away until Sep 30 → away lights"
 
 
@@ -137,7 +137,7 @@ async def test_a_period_can_cover_only_the_second(store, fake_ha, tmp_path):
     assert away_periods.away_add(site.engine("exterior"), *DAYS)[0]
     assert await _pass(site, fake_ha) == ["scene.exterior_away"]
     await _pass(site)
-    assert site.main.away is None
+    assert site.main.away_mode.record is None
     assert _said(store) == ["Away is on until Sep 30", "Away is scheduled but no Away template is chosen; it is not running"]
 
 
@@ -168,7 +168,7 @@ async def test_a_period_is_added_from_a_storyline_that_is_not_set_up(store, fake
     assert await commands.handle(ext, {"command": "away", "action": "add", "start": DAYS[0], "end": DAYS[1]})
     assert ext.last_command["message"] == "Away is on until Sep 30"
     assert await _pass(site, fake_ha) == ["scene.main_away"]
-    assert ext.away is None and site.main.away.state == "away"
+    assert ext.away_mode.record is None and site.main.away_mode.record.state == "away"
 
 
 @pytest.mark.parametrize("sid", ["main", "exterior"])
@@ -267,7 +267,7 @@ async def test_now_from_either_reaches_both_visits(store, fake_ha, tmp_path, sid
     await _pass(site)
     assert _looks(fake_ha.calls) == ["scene.exterior_away", "scene.main_away"]
     for eng in site.engines.values():
-        assert eng.away.state in ("returning", "away") and eng.away.exit_until  # its sensor is ignored while they walk out
+        assert eng.away_mode.record.state in ("returning", "away") and eng.away_mode.record.exit_until  # its sensor is ignored while they walk out
 
 
 @pytest.mark.parametrize("covered", [("main",), ("main", "exterior")])
@@ -281,9 +281,9 @@ async def test_now_reaches_the_one_visit_there_is(store, fake_ha, tmp_path, cove
     assert await away_periods.away_go(ext) == (True, "Already on the away lights")
     await _visits(site, fake_ha, "main")
     assert await away_periods.away_go(ext) == (True, "Going to the away lights over 10 min")  # the minutes of the one that acts
-    assert site.main._away_go and not ext._away_go
+    assert site.main.away_mode._go and not ext.away_mode._go
     await _pass(site)
-    assert site.main.away.state == "returning"
+    assert site.main.away_mode.record.state == "returning"
 
 
 async def test_now_with_no_period_is_refused_as_before(store, fake_ha, tmp_path):
@@ -302,7 +302,7 @@ async def test_the_end_from_either_ends_both(store, fake_ha, tmp_path, sid):
     assert await commands.handle(site.engine(sid), {"command": "away", "action": "end"})
     await _pass(site)
     assert _looks(fake_ha.calls) == ["scene.exterior_day", "scene.main_day"]
-    assert all(eng.away is None for eng in site.engines.values()) and store.list("away") == []
+    assert all(eng.away_mode.record is None for eng in site.engines.values()) and store.list("away") == []
 
 
 async def test_the_end_from_a_storyline_that_is_not_covered(store, fake_ha, tmp_path):
@@ -310,7 +310,7 @@ async def test_the_end_from_a_storyline_that_is_not_covered(store, fake_ha, tmp_
     away_periods.away_add(site.main, *DAYS)
     await _pass(site)
     assert await commands.handle(site.engine("exterior"), {"command": "away", "action": "end"})
-    assert await _pass(site, fake_ha) == ["scene.main_day"] and site.main.away is None
+    assert await _pass(site, fake_ha) == ["scene.main_day"] and site.main.away_mode.record is None
 
 
 # ----------------------------------------------------------------------------- the first storyline alone

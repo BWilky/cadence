@@ -125,7 +125,7 @@ async def test_no_period_runs_the_normal_day(engine, fake_ha):
     _setup(engine, fake_ha, period=None)
     await engine.tick()
     assert _sent(fake_ha) == [DAY]
-    assert engine.away is None
+    assert engine.away_mode.record is None
     assert engine.last_status.away["active"] is False
 
 
@@ -134,7 +134,7 @@ async def test_empty_building_gets_the_away_look(engine, fake_ha):
     await engine.tick()
     assert _sent(fake_ha) == [AWAY_DAY]
     st = engine.last_status
-    assert engine.away.state == "away"
+    assert engine.away_mode.record.state == "away"
     assert st.template_name == "Away" and st.chapter["id"] == "away_day"
     assert st.away["active"] and st.away["state"] == "away"
     await engine.tick()
@@ -153,7 +153,7 @@ async def test_someone_arriving_gets_the_days_own_look_at_once(engine, fake_ha):
     await engine.tick()
     assert _sent(fake_ha) == [DAY]  # fired directly: never the chapter's 20 minute fade
     st = engine.last_status
-    assert engine.away.state == "visit"
+    assert engine.away_mode.record.state == "visit"
     assert st.template_name == "Standard day" and st.chapter["id"] == "daytime_am"
     assert st.away["state"] == "visit" and st.away["sensor_active"] is True
     assert _logged(engine, "Away: someone is here")
@@ -163,7 +163,7 @@ async def test_a_visit_stays_on_the_days_template_while_it_is_not_quiet_long_eno
     await _left(engine, fake_ha)
     _freeze(engine, NINE + timedelta(minutes=59))
     await engine.tick()
-    assert _sent(fake_ha) == [] and engine.away.state == "visit"
+    assert _sent(fake_ha) == [] and engine.away_mode.record.state == "visit"
     assert engine.last_status.away["back_at"] == (NINE + timedelta(minutes=60)).isoformat()
 
 
@@ -172,12 +172,12 @@ async def test_quiet_for_the_band_fades_back_to_the_away_look(engine, fake_ha):
     _freeze(engine, NINE + timedelta(minutes=61))
     await engine.tick()
     assert _sent(fake_ha) == [_fade("scene.away_day", 600)]
-    assert engine.away.state == "returning"
+    assert engine.away_mode.record.state == "returning"
     assert engine.last_status.template_name == "Away"
     assert _logged(engine, "Quiet for 60 min")
     _freeze(engine, NINE + timedelta(minutes=72))
     await engine.tick()
-    assert engine.away.state == "away"
+    assert engine.away_mode.record.state == "away"
 
 
 async def test_the_band_for_the_current_time_counts(engine, fake_ha):
@@ -185,7 +185,7 @@ async def test_the_band_for_the_current_time_counts(engine, fake_ha):
     await fake_ha.fire(SENSOR, "off")
     _freeze(engine, datetime(2026, 9, 22, 7, 56, tzinfo=TZ))
     await engine.tick()
-    assert engine.away.state != "visit"
+    assert engine.away_mode.record.state != "visit"
 
 
 async def test_without_slow_fades_the_away_look_is_simply_fired(engine, fake_ha):
@@ -204,7 +204,7 @@ async def test_arriving_during_the_fade_back_brings_the_look_straight_back(engin
     _freeze(engine, NINE + timedelta(minutes=64))
     await engine.tick()
     assert _sent(fake_ha) == [STOP, DAY]
-    assert engine.away.state == "visit"
+    assert engine.away_mode.record.state == "visit"
 
 
 async def test_the_away_template_moves_through_its_chapters_while_empty(engine, fake_ha):
@@ -243,7 +243,7 @@ async def test_away_starting_with_someone_there_waits_for_them_to_leave(engine, 
     fake_ha.calls.clear()
     assert away_periods.away_add(engine, "2026-09-22", "2026-09-30")[0]
     await engine.tick()
-    assert engine.away.state == "visit" and _sent(fake_ha) == []
+    assert engine.away_mode.record.state == "visit" and _sent(fake_ha) == []
     assert engine.last_status.template_name == "Standard day"
 
 
@@ -252,21 +252,21 @@ async def test_the_period_ending_hands_the_building_back(engine, fake_ha):
     _freeze(engine, datetime(2026, 9, 23, 9, 0, tzinfo=TZ))
     await engine.tick()
     assert _sent(fake_ha) == [DAY]
-    assert engine.away is None and engine.last_status.away["active"] is False
+    assert engine.away_mode.record is None and engine.last_status.away["active"] is False
     assert engine.last_status.template_name == "Standard day"
     assert _logged(engine, "Away ended")
 
 
 async def test_the_last_day_runs_to_midnight(engine, fake_ha):
     await _away(engine, fake_ha, datetime(2026, 9, 22, 23, 58, tzinfo=TZ), period=("2026-09-20", "2026-09-22"))
-    assert engine.away.state == "away"
+    assert engine.away_mode.record.state == "away"
     assert engine.last_status.away["until"] == "2026-09-23T00:00:00-07:00"
 
 
 async def test_a_period_in_the_future_changes_nothing_yet(engine, fake_ha):
     _setup(engine, fake_ha, period=("2026-09-25", "2026-09-30"))
     await engine.tick()
-    assert _sent(fake_ha) == [DAY] and engine.away is None
+    assert _sent(fake_ha) == [DAY] and engine.away_mode.record is None
     st = engine.last_status.away
     assert st["active"] is False and [p["start"] for p in st["periods"]] == ["2026-09-25"]
 
@@ -293,7 +293,7 @@ async def test_run_only_when_occupied_is_set_aside_while_away(engine, fake_ha):
     fake_ha.calls.clear()
     _freeze(engine, NINE + timedelta(minutes=30))  # past the template's own 5 minutes, inside Away's 60
     await engine.tick()
-    assert engine.only_occupied.record is None and engine.away.state == "visit" and _sent(fake_ha) == []
+    assert engine.only_occupied.record is None and engine.away_mode.record.state == "visit" and _sent(fake_ha) == []
     _freeze(engine, NINE + timedelta(minutes=61))
     await engine.tick()
     assert _sent(fake_ha) == [AWAY_DAY]  # the away look, never the off scene
@@ -317,7 +317,7 @@ async def test_ending_on_a_run_only_when_occupied_day_leaves_the_lights_to_its_t
     fake_ha.calls.clear()
     _freeze(engine, datetime(2026, 9, 23, 9, 0, tzinfo=TZ))
     await engine.tick()
-    assert engine.away is None and engine.only_occupied.record is not None
+    assert engine.away_mode.record is None and engine.only_occupied.record is not None
     assert _sent(fake_ha) == []  # nobody is there: the day's look is not brought up for an empty building
     _freeze(engine, datetime(2026, 9, 23, 9, 6, tzinfo=TZ))
     await engine.tick()
@@ -332,7 +332,7 @@ async def test_a_restart_keeps_the_state(engine, fake_ha, store, tmp_path):
     again._on_connection(True)
     _freeze(again, NINE + timedelta(minutes=1))
     await again.tick()
-    assert again.away.state == "visit" and _sent(fake_ha) == []
+    assert again.away_mode.record.state == "visit" and _sent(fake_ha) == []
 
 
 # ----------------------------------------------------------------------------- things that get in the way
@@ -341,7 +341,7 @@ async def test_switched_off_for_today_away_does_not_act(engine, fake_ha):
     await engine.switch.off(today=True)
     await engine.tick()
     assert _sent(fake_ha) == []
-    assert engine.last_status.paused is not None and engine.away is None  # (the period waits where it is: it has not begun)
+    assert engine.last_status.paused is not None and engine.away_mode.record is None  # (the period waits where it is: it has not begun)
 
 
 async def test_a_dead_sensor_never_sends_the_building_back_to_away(engine, fake_ha):
@@ -349,7 +349,7 @@ async def test_a_dead_sensor_never_sends_the_building_back_to_away(engine, fake_
     await fake_ha.fire(SENSOR, "unavailable")
     _freeze(engine, NINE + timedelta(hours=3))
     await engine.tick()
-    assert engine.away.state == "visit" and _sent(fake_ha) == []
+    assert engine.away_mode.record.state == "visit" and _sent(fake_ha) == []
     assert len(_logged(engine, "sensor is unavailable")) == 1
 
 
@@ -360,7 +360,7 @@ async def test_a_keypad_press_on_away_lights_is_an_ordinary_hold(engine, fake_ha
     engine.look_watch.expected_leds.clear()
     await fake_ha.fire("switch.led_evening", "on")
     await engine.tick()
-    assert engine.hold.active and engine.away.state == "away"
+    assert engine.hold.active and engine.away_mode.record.state == "away"
 
 
 async def test_leds_moving_during_the_fade_back_are_not_a_hold(engine, fake_ha):
@@ -398,7 +398,7 @@ async def test_same_chapter_ids_do_not_share_a_sensor_start(engine, fake_ha):
     await fake_ha.fire(SENSOR, "off")
     _freeze(engine, datetime(2026, 9, 22, 22, 35, tzinfo=TZ))  # quiet for over an hour
     await engine.tick()
-    assert engine.away.state != "visit"
+    assert engine.away_mode.record.state != "visit"
     assert engine.last_status.chapter["id"] == "away_day"  # Away's own Nightlight still waits for its sensor
 
 
@@ -407,12 +407,12 @@ def test_periods_are_whole_days_and_merge(engine, fake_ha):
     _setup(engine, fake_ha, period=None)
     assert away_periods.away_add(engine, "2026-09-25", "2026-09-27")[0]
     assert away_periods.away_add(engine, "2026-10-10", "2026-10-12")[0]
-    assert [(p.start, p.end) for p in engine.away_periods()] == [("2026-09-25", "2026-09-27"), ("2026-10-10", "2026-10-12")]
+    assert [(p.start, p.end) for p in engine.away_mode.periods()] == [("2026-09-25", "2026-09-27"), ("2026-10-10", "2026-10-12")]
     ok, message = away_periods.away_add(engine, "2026-09-27", "2026-09-29")  # overlaps the first
     assert ok and "Sep 25" in message and "Sep 29" in message
-    assert [(p.start, p.end) for p in engine.away_periods()] == [("2026-09-25", "2026-09-29"), ("2026-10-10", "2026-10-12")]
+    assert [(p.start, p.end) for p in engine.away_mode.periods()] == [("2026-09-25", "2026-09-29"), ("2026-10-10", "2026-10-12")]
     assert away_periods.away_add(engine, "2026-09-30", "2026-10-02")[0]  # the day after: one stretch
-    assert [(p.start, p.end) for p in engine.away_periods()][0] == ("2026-09-25", "2026-10-02")
+    assert [(p.start, p.end) for p in engine.away_mode.periods()][0] == ("2026-09-25", "2026-10-02")
 
 
 def test_bad_periods_are_refused(engine, fake_ha):
@@ -420,7 +420,7 @@ def test_bad_periods_are_refused(engine, fake_ha):
     for start, end, why in [("2026-09-25", "2026-09-24", "before"), ("2026-09-01", "2026-09-10", "past"), ("2026-09-25", "2028-01-01", "long")]:
         ok, message = away_periods.away_add(engine, start, end)
         assert not ok and why in message, message
-    assert engine.away_periods() == []
+    assert engine.away_mode.periods() == []
 
 
 def test_away_needs_setting_up_first(engine, fake_ha):
@@ -432,7 +432,7 @@ def test_away_needs_setting_up_first(engine, fake_ha):
 def test_old_periods_are_dropped(engine, fake_ha):
     _setup(engine, fake_ha, period=("2026-09-22", "2026-09-23"))
     _freeze(engine, datetime(2026, 9, 26, 9, 0, tzinfo=TZ))
-    assert engine.away_periods() == []
+    assert engine.away_mode.periods() == []
 
 
 async def test_adding_over_a_hand_picked_day_says_so(engine, fake_ha):
@@ -450,7 +450,7 @@ def _cmd(**kw) -> dict:
 async def test_command_adds_a_period_by_days(engine, fake_ha):
     _setup(engine, fake_ha, period=None)
     assert await commands.handle(engine, _cmd(days=3))
-    assert [(p.start, p.end) for p in engine.away_periods()] == [("2026-09-22", "2026-09-24")]
+    assert [(p.start, p.end) for p in engine.away_mode.periods()] == [("2026-09-22", "2026-09-24")]
     assert engine.last_command["ok"] and "Sep 24" in engine.last_command["message"]
 
 
@@ -458,7 +458,7 @@ async def test_command_adds_a_period_by_dates(engine, fake_ha):
     _setup(engine, fake_ha, period=None)
     assert await commands.handle(engine, _cmd(start="2026-10-01", end="2026-10-05", fade_minutes="", action=""))  # the script sends '' for blanks
     assert await commands.handle(engine, _cmd(until="2026-09-23T15:00:00"))  # "until" takes the date part
-    assert [(p.start, p.end) for p in engine.away_periods()] == [("2026-09-22", "2026-09-23"), ("2026-10-01", "2026-10-05")]
+    assert [(p.start, p.end) for p in engine.away_mode.periods()] == [("2026-09-22", "2026-09-23"), ("2026-10-01", "2026-10-05")]
 
 
 async def test_command_refusals_are_reported(engine, fake_ha):
@@ -467,21 +467,21 @@ async def test_command_refusals_are_reported(engine, fake_ha):
     assert "end date" in engine.last_command["message"]
     assert not await commands.handle(engine, _cmd(end="soon"))
     assert not await commands.handle(engine, _cmd(action="dance"))
-    assert engine.away_periods() == []
+    assert engine.away_mode.periods() == []
 
 
 async def test_command_removes_a_period(engine, fake_ha):
     _setup(engine, fake_ha, period=("2026-10-01", "2026-10-05"))
-    pid = engine.away_periods()[0].id
+    pid = engine.away_mode.periods()[0].id
     assert await commands.handle(engine, _cmd(action="remove", period_id=pid))
-    assert engine.away_periods() == []
+    assert engine.away_mode.periods() == []
     assert not await commands.handle(engine, _cmd(action="remove", period_id=pid))
 
 
 async def test_command_ends_away_now(engine, fake_ha):
     await _away(engine, fake_ha)
     assert await commands.handle(engine, _cmd(action="end"))
-    assert engine.away_periods() == [] and engine.away is None
+    assert engine.away_mode.periods() == [] and engine.away_mode.record is None
     assert _sent(fake_ha) == [DAY]
     assert "ended" in engine.last_command["message"]
     assert not await commands.handle(engine, _cmd(action="end"))  # nothing to end
@@ -491,21 +491,21 @@ async def test_ending_keeps_the_days_still_to_come(engine, fake_ha):
     await _away(engine, fake_ha)
     assert away_periods.away_add(engine, "2026-10-10", "2026-10-12")[0]
     assert await commands.handle(engine, _cmd(action="end"))
-    assert [(p.start, p.end) for p in engine.away_periods()] == [("2026-10-10", "2026-10-12")]
+    assert [(p.start, p.end) for p in engine.away_mode.periods()] == [("2026-10-10", "2026-10-12")]
 
 
 async def test_go_to_away_lights_now(engine, fake_ha):
     await _visit(engine, fake_ha, lutron=True)
     assert await commands.handle(engine, _cmd(action="now"))
     assert _sent(fake_ha) == [_fade("scene.away_day", 600)]
-    assert engine.away.state == "returning"
+    assert engine.away_mode.record.state == "returning"
     fake_ha.calls.clear()
     _freeze(engine, NINE + timedelta(minutes=3))  # still walking out past the sensors
     await engine.tick()
-    assert engine.away.state == "returning" and _sent(fake_ha) == []
+    assert engine.away_mode.record.state == "returning" and _sent(fake_ha) == []
     _freeze(engine, NINE + timedelta(minutes=12))  # ten minutes on and someone is still there: they stay lit
     await engine.tick()
-    assert engine.away.state == "visit"
+    assert engine.away_mode.record.state == "visit"
 
 
 async def test_go_now_needs_away_to_be_on(engine, fake_ha):
@@ -568,7 +568,7 @@ async def test_periods_without_a_working_setup_say_why(engine, fake_ha):
     _setup(engine, fake_ha)
     engine.store.delete(KIND_TEMPLATE, "away")
     await engine.tick()
-    assert _sent(fake_ha) == [DAY] and engine.away is None
+    assert _sent(fake_ha) == [DAY] and engine.away_mode.record is None
     assert engine.last_status.away["problem"]
     await engine.tick()
     assert len(_logged(engine, "Away is scheduled but")) == 1

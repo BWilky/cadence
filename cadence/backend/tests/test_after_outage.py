@@ -950,13 +950,13 @@ async def test_the_away_look_is_sent_again_as_any_look(engine, fake_ha):
     await fake_ha.fire("binary_sensor.station", "off")
     began = NINE + timedelta(minutes=3)
     await _tick(engine, began)
-    assert engine.away.state == "returning"
+    assert engine.away_mode.record.state == "returning"
     back = began + timedelta(minutes=20)
     await _cut_off(engine, fake_ha, began, back)
     fake_ha.calls.clear()
     await _tick(engine, back)
     assert _looks(fake_ha) == [("lutron_scene_fade", "fade_to_scene", None, {"scene": "scene.away_day", "duration": 600})]
-    assert engine.away.state == "returning" and engine.look_on.transition is None and len(_logged(engine, "Back after 20 minutes: ")) == 1
+    assert engine.away_mode.record.state == "returning" and engine.look_on.transition is None and len(_logged(engine, "Back after 20 minutes: ")) == 1
 
 
 # ----------------------------------------------------------------------------- what is kept, and when

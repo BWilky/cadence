@@ -344,3 +344,8 @@ def midnight(day: date, tz: ZoneInfo) -> datetime:
 
 def add_days(day: date, n: int) -> date:
     return day + timedelta(days=n)
+
+
+def day_label(d: date, now: datetime) -> str:
+    """ "Sep 30", with the year when it is not this one."""
+    return f"{d:%b} {d.day}" + ("" if d.year == now.year else f", {d.year}")

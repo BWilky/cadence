@@ -21,10 +21,10 @@ async def day_views(engine: Engine, start: date, end: date) -> list[DayView]:
     out: list[DayView] = []
     d = start
     today = engine.now().date()
-    periods = engine.away_days(s)
+    periods = engine.away_mode.days(s)
     while d <= end:
         tmpl, plan, chapters = engine.rows.resolve(d, s, with_music=True)
-        if d == today and engine.last_status is not None and not engine.away_look():
+        if d == today and engine.last_status is not None and not engine.away_mode.look():
             # today reflects live holds/triggers: its own rows, then the rows marked after midnight that start tomorrow
             chapters = [*engine.last_status.timeline, *engine.last_status.after_midnight]
         chapters = [*(r for r in chapters if not r.tail), *(r for r in chapters if r.tail)]  # a day's tails come after its own rows

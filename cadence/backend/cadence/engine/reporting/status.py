@@ -13,7 +13,7 @@ from ..by_hand.look_watch import LookWatch
 from ..by_hand.telling import ChangeTelling
 from ..day.decision import DayDecision
 from ..pause import Paused
-from ..schedule import has_own_end
+from ..schedule import day_label, has_own_end
 from ..sensors import Sensors
 from ..sky import SkyReading
 from ..ties import Asks, Place
@@ -45,7 +45,6 @@ class Status:
         presence_status: Callable[[PresenceConfig, Settings, datetime], dict],
         away_status: Callable[[Settings, datetime, date], dict],
         away_period: Callable[[date], AwayPeriod | None],
-        day_label: Callable[[date], str],
     ) -> None:
         self.ha = ha
         self.ask = ask
@@ -64,7 +63,6 @@ class Status:
         self.presence_status = presence_status
         self.away_status = away_status
         self.away_period = away_period
-        self.day_label = day_label
 
     def make(
         self,
@@ -166,7 +164,7 @@ class Status:
         decision = self.decision.decide(day, s, self.ask.plan(day))
         if self.ask.away_look():
             period = self.away_period(day)
-            return "away", "Away mode" + (f" until {self.day_label(date.fromisoformat(period.end))}" if period else "")
+            return "away", "Away mode" + (f" until {day_label(date.fromisoformat(period.end), self.ask.now())}" if period else "")
         return decision.kind, decision.reason
 
     def _light(self, s: Settings) -> dict:

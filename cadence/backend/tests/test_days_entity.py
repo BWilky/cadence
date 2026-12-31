@@ -292,7 +292,7 @@ async def test_an_away_period_added_or_removed_shows_on_the_next_tick(engine, fa
     assert ok
     by = await _posted_days(engine, fake_ha)  # the same minute
     assert by["2026-09-25"]["away"] and not by["2026-09-27"]["away"]
-    period = engine.away_periods()[0]
+    period = engine.away_mode.periods()[0]
     assert away_periods.away_remove(engine, period.id)[0]
     assert not (await _posted_days(engine, fake_ha))["2026-09-25"]["away"]
 

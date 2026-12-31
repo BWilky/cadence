@@ -252,7 +252,7 @@ async def test_a_motion_sensor_that_is_the_away_sensor_too_is_remembered(engine,
     s.motion_entity = s.away.sensor
     engine.save_settings(s)
     await engine.tick()
-    assert s.away.sensor in engine._away_members and s.away.sensor not in engine.sensors.motion_last_on
+    assert s.away.sensor in engine.away_mode.members and s.away.sensor not in engine.sensors.motion_last_on
     await fake_ha.fire(s.away.sensor, "on")
     assert s.away.sensor in engine.sensors.motion_last_on
 

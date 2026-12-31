@@ -811,7 +811,7 @@ async def test_no_restore_when_cadence_no_longer_runs_the_look(engine, fake_ha, 
         await engine.switch.off()
         await engine.tick()
     else:
-        engine.away = AwayRuntime(state="returning", since=NINE.isoformat(), last_activity=NINE.isoformat())
+        engine.away_mode.record = AwayRuntime(state="returning", since=NINE.isoformat(), last_activity=NINE.isoformat())
     fake_ha.calls.clear()
     await _still()
     assert _restores(fake_ha) == []

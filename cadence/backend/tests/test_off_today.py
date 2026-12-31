@@ -395,7 +395,7 @@ async def test_its_end_goes_by_the_days_own_chapters_on_away_lights_too(engine, 
     await engine.switch.off(today=True)
     assert engine.switch.paused.until == at("06:46", 23)
     await _all_day(engine, ("22:00", 22), ("06:45", 23))  # (Away's own night came at 22:00, and is remembered)
-    assert engine.away.state == "away" and _chapter(engine) == "away_night"
+    assert engine.away_mode.record.state == "away" and _chapter(engine) == "away_night"
     assert _pressed(await _tick(engine, at("06:46", 23))) == ["scene.away_night"]
 
 

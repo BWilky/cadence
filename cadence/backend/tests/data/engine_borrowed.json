@@ -1,12 +1,6 @@
 [
   ["engine/site.py", "_on_connection"],
-  ["services/away_periods.py", "_away_event"],
-  ["services/away_periods.py", "_away_period"],
-  ["services/away_periods.py", "_away_setup"],
-  ["services/away_periods.py", "_away_status"],
-  ["services/away_periods.py", "_day_label"],
   ["services/commands.py", "_lock"],
   ["services/commands.py", "_place"],
-  ["services/commands.py", "_removed"],
-  ["services/conditions.py", "_day_label"]
+  ["services/commands.py", "_removed"]
 ]

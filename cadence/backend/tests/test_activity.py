@@ -152,7 +152,7 @@ async def test_flapping_sensor_is_one_down_then_one_back_when_steady(engine, fak
 async def test_flapping_away_sensor_is_one_down_then_one_back_when_steady(engine, fake_ha):
     away_setup(engine, fake_ha)
     await engine.tick()
-    assert engine.away is not None
+    assert engine.away_mode.record is not None
     await _flap_then_steady(engine, fake_ha, AWAY_SENSOR, "away", "off")
 
 
@@ -801,12 +801,12 @@ async def test_the_fade_back_to_the_away_lights_is_not_a_transition(engine, fake
     fake_ha.calls.clear()
     _freeze(engine, AWAY_NINE + timedelta(minutes=61))
     await engine.tick()
-    assert engine.away.state == "returning" and _sent(fake_ha) == [_fade("scene.away_day", 600)]  # the lights fade as before
+    assert engine.away_mode.record.state == "returning" and _sent(fake_ha) == [_fade("scene.away_day", 600)]  # the lights fade as before
     assert engine.last_status.transition is None and engine.look_on.transition is None  # the band says `fading`
     assert _of(engine, "away")[-1]["band"] == "fading"
     engine.exec.forget_lutron_fades()
     _freeze(engine, AWAY_NINE + timedelta(minutes=72))
     await engine.tick()
-    assert engine.away.state == "away"
+    assert engine.away_mode.record.state == "away"
     assert await commands.handle(engine, {"command": "away", "action": "end"})
     assert engine.last_status.transition["what"] == "template"  # Away ending fades the building back: a transition

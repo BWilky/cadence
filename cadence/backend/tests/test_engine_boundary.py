@@ -56,6 +56,7 @@ ASYNC = {
     "only_occupied._someone_back",
     "only_occupied._changed_by_hand",
     "only_occupied.end",
+    "away.step",
     "lamp_editing.lamp_overlaps",
     "away_periods.away_go",
     "commands.handle",

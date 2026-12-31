@@ -6,7 +6,7 @@ from datetime import date
 from typing import TYPE_CHECKING
 
 from ..engine.rules import named_conditions
-from ..engine.schedule import add_days
+from ..engine.schedule import add_days, day_label
 from ..storylines import BY_HAND_KEPT_DAYS
 
 if TYPE_CHECKING:
@@ -32,7 +32,7 @@ def switch_condition(engine: Engine, condition_id: str, day: date, value: bool |
     if day < oldest:
         return False, f"{day.isoformat()} is more than {BY_HAND_KEPT_DAYS} days ago"
     how = "switched on by hand" if value else "switched off by hand" if value is False else "back to its own rules"
-    message = f"{cond.name}: {how} for {engine._day_label(day)}"
+    message = f"{cond.name}: {how} for {day_label(day, engine.now())}"
     if engine.switches.switch(day.isoformat(), condition_id, value, oldest=oldest.isoformat(), known=set(named)):
         say_for_site(engine, "info", "condition", message, {"condition": condition_id, "date": day.isoformat(), "value": value, "user_id": who})
         engine.wake()

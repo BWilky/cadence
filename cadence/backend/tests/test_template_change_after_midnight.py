@@ -292,7 +292,7 @@ async def test_a_move_of_aways_is_about_yesterdays_chapter_too(store, fake_ha, t
     assert _faded(await _tick(e, at("20:10"))) == [("scene.evening_dim", 600)]
     e.exec.forget_lutron_fades()
     await _stop_sending(e, GONE)
-    assert await _sent(e, "00:05") == [] and e.away is None
+    assert await _sent(e, "00:05") == [] and e.away_mode.record is None
     await _send_again(e, GONE)
     assert _faded(await _sent(e, "00:10")) == [("scene.evening", 300)]
     assert (e.look_on.record["date"], e.look_on.record["chapter_id"], e.look_on.record["scenes"]) == (DAY, "evening", ["evening_dark"])
@@ -430,10 +430,10 @@ async def test_a_move_of_aways_is_not_about_the_storylines_default(store, fake_h
     e.save_settings(s)
     assert away_periods.away_add(e, DAY, DAY)[0]
     await _tick(e, at("20:10"))
-    assert _faded(await _tick(e, at("23:00"))) == [("scene.night_quiet", 300)] and e.away is not None
+    assert _faded(await _tick(e, at("23:00"))) == [("scene.night_quiet", 300)] and e.away_mode.record is not None
     on = copy.deepcopy(e.look_on.record)
     await _stop_sending(e, GONE)
-    assert await _sent(e, "00:05") == [] and e.away is None
+    assert await _sent(e, "00:05") == [] and e.away_mode.record is None
     await _send_again(e, GONE)
     assert await _sent(e, "00:10") == [] and _chapter(e) == "default:nightlight" and e.look_on.record == on
 

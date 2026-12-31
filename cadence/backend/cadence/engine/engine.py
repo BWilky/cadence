@@ -22,9 +22,6 @@ from ..ha.client import HAClient
 from ..migrate import CURRENT as SETTINGS_SCHEMA
 from ..migrate import migrate_music, migrate_settings
 from ..models import (
-    AwayConfig,
-    AwayPeriod,
-    AwayRuntime,
     CadenceScene,
     Chapter,
     DayPlan,
@@ -38,7 +35,7 @@ from ..models import (
     Variant,
 )
 from ..services import commands
-from ..store import KIND_AWAY, KIND_LAMP_GROUP, KIND_LAMP_SCENE, KIND_PLAN, KIND_RUNTIME, KIND_SCENE, KIND_SETTINGS, KIND_TEMPLATE, Store
+from ..store import KIND_LAMP_GROUP, KIND_LAMP_SCENE, KIND_PLAN, KIND_RUNTIME, KIND_SCENE, KIND_SETTINGS, KIND_TEMPLATE, Store
 from ..storylines import (
     KIND_STORYLINE,
     MAIN,
@@ -47,7 +44,7 @@ from ..storylines import (
     scoped,
     storyline_ids,
 )
-from .actions import LAND_MARGIN_S, LUTRON_FADE_FINISHED, LUTRON_FADE_RELEASED, MIN_LUTRON_FADE_S, Executor
+from .actions import LUTRON_FADE_FINISHED, LUTRON_FADE_RELEASED, MIN_LUTRON_FADE_S, Executor
 from .applied import is_record_of, look_sent
 from .by_hand.hold import Hold
 from .by_hand.keypad_changes import KeypadChanges
@@ -69,7 +66,8 @@ from .ha_scenes import HASceneSync
 from .hands import HAND_EVENTS, HandWatch
 from .lamp_runner import LampRunner, _night_of
 from .mirror import LampSceneMirror
-from .overlays.only_occupied import LIGHTS_FOUND_ON, OnlyOccupied, timeout_minutes
+from .overlays.away import AwayMode
+from .overlays.only_occupied import LIGHTS_FOUND_ON, OnlyOccupied
 from .overlays.switch import Switch
 from .pause import SWITCHED_OFF
 from .publish import COMMAND_EVENT, Publisher
@@ -85,7 +83,6 @@ from .schedule import (
     add_days,
     has_own_end,
     lets_run,
-    midnight,
     next_after,
 )
 from .sending.fade_off import FadeOff
@@ -107,7 +104,6 @@ from .today import Moment, Today
 log = logging.getLogger(__name__)
 
 
-AWAY_EXIT_GRACE_S = 300.0  # "go to away lights now": the least time the sensors are ignored while people walk out
 MAX_MUSIC_ERROR = 200  # characters of a refused music action's error kept for the status entity
 ALIVE_EVERY = timedelta(minutes=1)  # how often the time Cadence was last there is written, for a storyline that judges outages by it
 RESEND_WAIT = timedelta(minutes=5)  # after a connection: how long the look to send again after an outage waits for the keypads at most
@@ -252,7 +248,7 @@ class Engine:
             why_not=lambda: self._not_running_the_look(),
             plan=lambda day: self.plan(day),
             templates=lambda: self.templates(),
-            away_look=lambda: self.away_look(),
+            away_look=lambda: self.away_mode.look(),
             lamp_groups=lambda: self.lamp_groups(),
             lamp_scenes=lambda: self.lamp_scenes(),
             monotonic=lambda: self.monotonic(),
@@ -430,13 +426,6 @@ class Engine:
             self.lamps.night = _night_of((self.look_on.record or {}).get("date"))  # a real date only
         self.sky.load(rt.get("sky"))
         self._sky_saved = self.sky.dump()
-        # Away mode: where the current away period stands (away lights / a visit / fading back). None outside one.
-        self.away: AwayRuntime | None = AwayRuntime(**rt["away"]) if rt.get("away") else None
-        self._away_on = False  # an away period covers this moment and Away is set up
-        self._away_members: set[str] = set()
-        self._away_warned: str | None = None
-        self._away_saved: str | None = None
-        self._away_go = False  # "go to away lights now" was asked for
         self.day_journal = DayJournal(store, ask, tell, primary=self.primary, sky_down=self.sky.sun_leads)
         self.only_occupied = OnlyOccupied(
             rt.get("presence"),
@@ -452,6 +441,20 @@ class Engine:
             fade_off=self.fade_off,
             day_journal=self.day_journal,
         )
+        self.away_mode = AwayMode(
+            rt.get("away"),
+            ha,
+            store,
+            ask,
+            tell,
+            place,
+            primary=self.primary,
+            sensors=self.sensors,
+            decision=self.decision,
+            switch=self.switch,
+            only_occupied=self.only_occupied,
+            day_journal=self.day_journal,
+        )
         self.template_runs = TemplateRuns(store, ask, tell, self.decision, self.day_journal)
         self.days_ahead = DaysAhead(
             ask,
@@ -461,8 +464,8 @@ class Engine:
             decision=self.decision,
             defaults=self.defaults,
             rows=self.rows,
-            away_on=lambda day, s: self.away_on(day, s),
-            away_days=lambda s: self.away_days(s),
+            away_on=self.away_mode.runs_on,
+            away_days=self.away_mode.days,
             others=lambda: (eng.days_ahead for eng in self.others()),
             storyline=storyline,
             storyline_name=lambda: self.storyline_name(),
@@ -485,9 +488,8 @@ class Engine:
             fading_out=lambda: self.timetable.fading_out(),
             chapter_hold=lambda: self.chapter_holds.active,
             presence_status=self.only_occupied.shown,
-            away_status=lambda s, now, day: self._away_status(s, now, day),
-            away_period=lambda day: self._away_period(day),
-            day_label=lambda day: self._day_label(day),
+            away_status=self.away_mode.shown,
+            away_period=self.away_mode.period_of,
         )
         self.posting = Posting(
             ha,
@@ -692,7 +694,7 @@ class Engine:
                 **off,
                 "music_failed": self.music_failed,
                 "presence": self.only_occupied.record.model_dump() if self.only_occupied.record else None,
-                "away": self.away.model_dump() if self.away else None,
+                "away": self.away_mode.record.model_dump() if self.away_mode.record else None,
                 "transition": self.look_on.transition,
                 "lamps": self.lamps.dump(),
                 "sky": self.sky.dump(),
@@ -701,7 +703,7 @@ class Engine:
         )
         self._sky_saved = self.sky.dump()
         self.only_occupied.saved = self.only_occupied.record.last_activity if self.only_occupied.record else None
-        self._away_saved = self.away.last_activity if self.away else None
+        self.away_mode.saved = self.away_mode.record.last_activity if self.away_mode.record else None
 
     # ------------------------------------------------------------------ config access
     def settings(self) -> Settings:
@@ -817,7 +819,7 @@ class Engine:
                     watched |= self.sensors.members(c.entity_id, s)
         today = self.now().date()
         yday = add_days(today, -1)
-        running = self.rows.chapters_for(today, s, live=True) + self.rows.chapters_for(yday, s, live=True) if self.away_look() else []
+        running = self.rows.chapters_for(today, s, live=True) + self.rows.chapters_for(yday, s, live=True) if self.away_mode.look() else []
         chapters = self.rows.chapters_for(today, s) + self.rows.chapters_for(yday, s) + running
         for ch in chapters:
             if ch.start.kind == "sensor" and ch.start.entity_id:
@@ -843,8 +845,8 @@ class Engine:
                 p.last_activity = self.now().isoformat()  # someone was there until this moment, or is there now
             self.wake()
             return
-        if entity_id in self._away_members:
-            a = self.away
+        if entity_id in self.away_mode.members:
+            a = self.away_mode.record
             if a and a.state == "visit" and "on" in ((old or {}).get("state"), (new or {}).get("state")):
                 a.last_activity = self.now().isoformat()
             self.wake()
@@ -865,7 +867,7 @@ class Engine:
         presence = self.only_occupied.record
         if presence and presence.state != "in_use":  # keypad LEDs follow the lights going off: nobody pressed anything
             return "the building is empty" if presence.state == "empty" else "the lights are fading off"
-        if self.away and self.away.state == "returning":  # and here they follow the away look
+        if self.away_mode.record and self.away_mode.record.state == "returning":  # and here they follow the away look
             return "the away lights are coming back"
         if self.timetable.fading_out():  # a light changed now stays as set until the chapter has ended, and then goes with the rest
             return "the chapter is fading out"
@@ -1005,7 +1007,7 @@ class Engine:
         the end is unknown and the rule does not apply."""
         if self.look_on.transition and now < datetime.fromisoformat(self.look_on.transition["until"]):
             return "transition"
-        if self.away and self.away.state == "returning":
+        if self.away_mode.record and self.away_mode.record.state == "returning":
             return "transition"
         if ends_at is not None:  # (only for a chapter with a fixed end, or the default with another after it at midnight)
             quiet = chapter.pace.quiet_end_minutes if chapter.pace else s.sky.quiet_end_minutes
@@ -1077,8 +1079,8 @@ class Engine:
         tmpl, plan, chapters = self.rows.resolve(day, s)
         self.switch.judge(moment, chapters)
         # Away mode: step the period first. It decides which template the building runs on right now.
-        move = await self._away_step(moment)
-        on_away = self.away_look() is not None
+        move = await self.away_mode.step(moment)
+        on_away = self.away_mode.look() is not None
         if move:
             if swap:
                 swap["outcome"] = "away"
@@ -1127,7 +1129,7 @@ class Engine:
 
         # Run only when occupied: step the building's state before anything is chosen or applied.
         # Set aside during an away period: Away decides what an empty building looks like, and when.
-        pcfg = None if self.away else self.only_occupied.config(occupancy_tmpl, occupancy_plan, s)
+        pcfg = None if self.away_mode.record else self.only_occupied.config(occupancy_tmpl, occupancy_plan, s)
         self.only_occupied.members = self.sensors.members(pcfg.sensor, s) | self.sensors.members(pcfg.keep_awake, s) if pcfg else set()
         self.only_occupied.off_scene = pcfg.off_scene_id if pcfg and self.switch.paused is None else None  # its press is never put back
         if taken and swap is None and not on_away and current and not carried:
@@ -1135,7 +1137,8 @@ class Engine:
             # tick could not tell from that comes in at once, by the change a replaced decision with nothing left to start makes.
             if self._passes_for_the_one_on(t, tmpl, current, lit_when_empty=pcfg is None):
                 swap = self._rules_change(tmpl, "now")
-        self.day_journal.detect(t, run, tmpl, away=self.away is not None, paused=self.switch.paused is not None, started_by=self.starts.started_by)
+        away, paused = self.away_mode.record is not None, self.switch.paused is not None
+        self.day_journal.detect(t, run, tmpl, away=away, paused=paused, started_by=self.starts.started_by)
         self.starts.started_by = {}
         # The swap as away left it: a change "from the next chapter" has its template chosen, not yet running.
         self.template_runs.note(t, run, tmpl, plan, paused=self.switch.paused is not None, waits=bool(swap and swap.get("when") == "next_chapter"))
@@ -1148,7 +1151,8 @@ class Engine:
             half_way = self.only_occupied.record.state == "fading_off"
             half_faded = self.only_occupied.record.snapshot if half_way else {}
             half_lamps = self.only_occupied.record.lamp_snapshot if half_way else {}
-            await self.only_occupied.end(SWITCHED_OFF if pcfg else "away mode is on" if self.away else "the day no longer runs only when occupied")
+            why = SWITCHED_OFF if pcfg else "away mode is on" if away else "the day no longer runs only when occupied"
+            await self.only_occupied.end(why)
             if (half_faded or half_lamps) and self.switch.paused is None and swap and (carried or swap["when"] == "next_chapter"):
                 # "Nothing changes until the next chapter" must not leave the lights stopped part-way down, nor the lamps.
                 self.fade_off.put_back_lamps(half_lamps, set())  # returns at once: the lamps leave with the Lutron lights
@@ -1164,8 +1168,8 @@ class Engine:
         seen: bool | None = None
         if presence:
             motion, motion_entity = presence.state == "in_use", self.sensors.label(pcfg.sensor, s)
-        elif self.away:
-            motion, motion_entity = self.away.state == "visit", self.sensors.label(s.away.sensor, s)
+        elif self.away_mode.record:
+            motion, motion_entity = self.away_mode.record.state == "visit", self.sensors.label(s.away.sensor, s)
         else:
             seen, motion_entity = self.sensors.motion(s, chapter_obj)
             motion = seen
@@ -1446,7 +1450,7 @@ class Engine:
                     # (a chapter with no look of its own fades the lamps of the default beneath: None is that look)
                     same = (look.key if look else None) == have["variant_key"]
                     left = self._look_fade_left(now) if after_outage and same else None
-                    returning = self.away is not None and self.away.state == "returning"
+                    returning = self.away_mode.record is not None and self.away_mode.record.state == "returning"
                     await self.apply(
                         t,
                         run,
@@ -1511,7 +1515,7 @@ class Engine:
             self._persist_runtime()
         left_in = band(
             current,
-            away=self.away,
+            away=self.away_mode.record,
             paused=self.switch.paused is not None,
             presence=self.only_occupied.record,
             fading_out=self.timetable.fading_out(),
@@ -2038,245 +2042,6 @@ class Engine:
         return hashlib.sha1("\n".join(each).encode()).hexdigest()[:16]  # noqa: S324 — a fingerprint, not a secret
 
     # ------------------------------------------------------------------ run only when occupied
-    # ------------------------------------------------------------------ away mode
-    def _away_setup(self, s: Settings) -> tuple[AwayConfig | None, Template | None, str | None]:
-        """(settings, the Away template, None) when Away can run, else (None, None, what is missing)."""
-        cfg = s.away
-        if not cfg.template_id:
-            return None, None, "no Away template is chosen"
-        raw = self.store.get(KIND_TEMPLATE, cfg.template_id)
-        if not raw:
-            return None, None, "the Away template no longer exists"
-        tmpl = Template(**raw)
-        if not any(c.enabled for c in tmpl.chapters):
-            return None, None, "the Away template has no chapters"
-        if not cfg.sensor:
-            return None, None, "no sensor is chosen"
-        if cfg.sensor.startswith("group:") and not self.sensors.members(cfg.sensor, s):
-            return None, None, "its sensor group is empty or gone"
-        if not cfg.timeouts:
-            return None, None, "no quiet time is set"
-        return cfg, tmpl, None
-
-    def away_look(self) -> Template | None:
-        """The Away template while the building is on away lights (or fading back to them), else None."""
-        if not self.away or self.away.state == "visit":
-            return None
-        tid = self.settings().away.template_id
-        raw = self.store.get(KIND_TEMPLATE, tid) if tid else None
-        return Template(**raw) if raw else None
-
-    def away_periods(self) -> list[AwayPeriod]:
-        """The current and the coming away periods, soonest first. Ones that are over are dropped."""
-        today = self.now().date().isoformat()
-        out = []
-        for raw in self.store.list(KIND_AWAY):
-            p = AwayPeriod(**raw)
-            if p.end < today:
-                self.store.delete(KIND_AWAY, p.id)
-            else:
-                out.append(p)
-        return sorted(out, key=lambda p: (p.start, p.end))
-
-    def away_days(self, s: Settings) -> list[AwayPeriod]:
-        """The away periods whose days Away will really run on: none while it is not set up."""
-        return self.away_periods() if self._away_setup(s)[0] else []
-
-    def away_on(self, day: date, s: Settings) -> Template | None:
-        """The Away template on a day Away will run, else None."""
-        cfg, tmpl, _ = self._away_setup(s)
-        return tmpl if cfg and self._away_period(day) else None
-
-    def _away_period(self, day: date) -> AwayPeriod | None:
-        iso = day.isoformat()
-        return next((p for p in self.away_periods() if p.start <= iso <= p.end), None)
-
-    def _day_label(self, d: date) -> str:
-        """ "Sep 30", with the year when it is not this one."""
-        return f"{d:%b} {d.day}" + ("" if d.year == self.now().year else f", {d.year}")
-
-    def ask_away_go(self) -> None:
-        """ "Go to the away lights now" was asked for: taken on the next tick (`_away_go`)."""
-        self._away_go = True
-
-    async def _away_step(self, moment: Moment) -> dict | None:
-        """Advance away lights / a visit / fading back. Returns how the building should change template right
-        now ({fade_seconds, prefix}), which the tick carries out like any other template change, else None."""
-        day, s, now = moment.day, moment.s, moment.now
-        cfg, _, problem = self._away_setup(s)
-        period = self._away_period(day)
-        self._away_on = bool(cfg and period)
-        self._away_members = self.sensors.members(cfg.sensor, s) if cfg and period else set()
-        if period and not cfg and (self.primary or s.away.template_id):  # (another storyline with no Away template: not covered)
-            if self._away_warned != problem:
-                self._away_warned = problem
-                self.activity.log("warning", "away", f"Away is scheduled but {problem}; it is not running")
-        else:
-            self._away_warned = None
-        go, self._away_go = self._away_go, False
-        a = self.away
-        if not self._away_on:
-            return self._away_finish(s, day, "the period is over" if not period else str(problem)) if a else None
-        if not self.ha.connected.is_set() or self.switch.paused is not None:
-            return None  # Cadence is not driving the building: the period keeps its place until it is
-
-        st = self.sensors.state(cfg.sensor, s)
-        on = True if st == "on" else False if st == "off" else None
-        if a is None:
-            return self._away_begins(cfg, s, now, on, period)
-        self._away_sensor(a, on, now)
-        if a.state == "visit":
-            return self._away_visit(a, cfg, now, on, go)
-        return self._on_away_lights(a, cfg, s, now, on)
-
-    def _away_begins(self, cfg: AwayConfig, s: Settings, now: datetime, on: bool | None, period: AwayPeriod) -> dict | None:
-        """The period begins: the away lights come up, or wait for whoever is here to leave."""
-        iso = now.isoformat()
-        until = self._day_label(date.fromisoformat(period.end))
-        if on:
-            cause = self.sensors.seen_by(cfg.sensor, s)
-            self.away = AwayRuntime(state="visit", since=iso, last_activity=iso, cause=cause)
-            self.activity.log("info", "away", f"Away until {until}: someone is here ({cause}); the away lights come up once it has been quiet")
-            self._persist_runtime()
-            self._away_event("visit", cause)  # the away lights wait for them to leave
-            return None
-        self.away = AwayRuntime(state="away", since=iso, last_activity=iso)
-        self.activity.log("info", "away", f"Away until {until} → away lights")
-        self._persist_runtime()
-        self._away_event("started")
-        return {"fade_seconds": cfg.fade_back_minutes * 60, "prefix": "Away → "}
-
-    def _away_sensor(self, a: AwayRuntime, on: bool | None, now: datetime) -> None:
-        """The Away sensor is lost, or back: said once."""
-        if on is None and not a.sensor_down:
-            a.sensor_down = True
-            self.activity.log("warning", "away", "The Away sensor is unavailable; the building stays as it is until it is back")
-            self._persist_runtime()
-        elif on is not None and a.sensor_down:
-            a.sensor_down = False
-            if a.state == "visit":
-                a.last_activity = now.isoformat()
-            self.activity.log("info", "away", "The Away sensor is back")
-            self._persist_runtime()
-        self.day_journal.sensor_trouble("away", on is None, now)
-
-    def _away_visit(self, a: AwayRuntime, cfg: AwayConfig, now: datetime, on: bool | None, go: bool) -> dict | None:
-        """Someone is here: until it has been quiet for the timeout, or the away lights are asked for (`go`)."""
-        fade = cfg.fade_back_minutes * 60
-        if go:
-            self.activity.log("info", "away", "Going to the away lights now, as asked")
-            return self._away_return(a, now, fade, leaving=True)
-        if on:
-            a.last_activity = now.isoformat()
-            if self._away_saved is None or (now - datetime.fromisoformat(self._away_saved)).total_seconds() >= 60:
-                self._persist_runtime()
-            return None
-        if on is None:
-            return None
-        limit = timeout_minutes(cfg.timeouts, now.time())
-        if now >= datetime.fromisoformat(a.last_activity) + timedelta(minutes=limit):
-            over = f" over {cfg.fade_back_minutes:g} min" if fade >= MIN_LUTRON_FADE_S else ""
-            self.activity.log("info", "away", f"Quiet for {limit:g} min → back to the away lights{over}")
-            return self._away_return(a, now, fade, leaving=False)
-        return None
-
-    def _on_away_lights(self, a: AwayRuntime, cfg: AwayConfig, s: Settings, now: datetime, on: bool | None) -> dict | None:
-        """On the away lights, or on the way back to them: until someone is seen."""
-        iso = now.isoformat()
-        leaving = bool(a.exit_until and now < datetime.fromisoformat(a.exit_until))
-        if on and not leaving:
-            cause = self.sensors.seen_by(cfg.sensor, s)
-            a.state, a.since, a.last_activity, a.cause, a.fade_ends, a.exit_until = "visit", iso, iso, cause, None, None
-            self.activity.log("info", "away", f"Away: someone is here ({cause})")
-            self._persist_runtime()
-            self._away_event("visit", cause)
-            return {"fade_seconds": 0.0, "prefix": f"Someone is here ({cause}) → "}
-        if a.state == "returning" and (a.fade_ends is None or now >= datetime.fromisoformat(a.fade_ends)):
-            a.state, a.since, a.fade_ends = "away", iso, None
-            self._persist_runtime()
-        return None
-
-    def _away_return(self, a: AwayRuntime, now: datetime, fade: float, *, leaving: bool) -> dict:
-        a.state, a.since, a.cause = "returning", now.isoformat(), ""
-        a.fade_ends = (now + timedelta(seconds=fade + LAND_MARGIN_S)).isoformat()
-        a.exit_until = (now + timedelta(seconds=max(fade, AWAY_EXIT_GRACE_S))).isoformat() if leaving else None
-        self._persist_runtime()
-        self._away_event("returning")
-        # Not a `transition`: the fade back has its own state (`returning`, the `fading` band), as the fade-off has.
-        return {"fade_seconds": fade, "prefix": "Back to away lights → ", "transition": False}
-
-    def _away_event(self, what: str, cause: str | None = None) -> None:
-        """Journal a step of the away period. `marks["away_step"]` is the last step recorded, so a period
-        ended early is one `ended`, not a second one when the next tick hands the building back."""
-        if not self.day_journal.live:
-            return
-        marks = self.day_journal.record.marks
-        if what == "ended" and marks.get("away_step") == "ended":
-            return
-        marks["away_step"] = what
-        self.day_journal.event("away", what=what, cause=cause)
-
-    def _away_finish(self, s: Settings, day: date, why: str) -> dict | None:
-        """The away period is over (or can no longer run): hand the building back to the day's own template."""
-        a, self.away = self.away, None
-        self.activity.log("info", "away", f"Away ended: {why}")
-        self._persist_runtime()
-        if a is not None:
-            self._away_event("ended", why)
-        if a is None or a.state == "visit":
-            return None  # someone is there, on the day's own template already
-        if self.only_occupied.config(self.decision.template_for(day, s), self.plan(day), s):
-            return None  # the day runs only when occupied: its own timeout takes the lights off an empty building
-        return {"fade_seconds": s.away.fade_back_minutes * 60, "prefix": "Away ended → "}
-
-    def _away_status(self, s: Settings, now: datetime, day: date) -> dict:
-        """Away mode for the status entity, the cards and the app: whether it is set up, the queue of
-        periods, and where the running period stands."""
-        cfg, tmpl, problem = self._away_setup(s)
-        today = day.isoformat()
-        periods = self.away_periods()
-        a = self.away
-        out: dict = {
-            "configured": cfg is not None,
-            "active": a is not None,
-            "state": a.state if a else None,
-            "periods": [{"id": p.id, "start": p.start, "end": p.end, "note": p.note, "current": p.start <= today <= p.end} for p in periods],
-            "problem": problem,
-        }
-        if not cfg or not tmpl:
-            return out
-        limit = timeout_minutes(cfg.timeouts, now.time())
-        out.update(
-            template=tmpl.name,
-            template_id=tmpl.id,
-            sensor=self.sensors.label(cfg.sensor, s),
-            timeout_minutes=limit,
-            fade_back_minutes=cfg.fade_back_minutes,
-        )
-        period = next((p for p in periods if p.start <= today <= p.end), None)
-        if not a or not period:
-            return out
-        normal = self.decision.template_for(day, s)
-        active = self.sensors.state(cfg.sensor, s) == "on"
-        back_at = None
-        if a.state == "visit" and not active and not a.sensor_down:
-            back_at = (datetime.fromisoformat(a.last_activity) + timedelta(minutes=limit)).isoformat()
-        out.update(
-            since=a.since,
-            period={"id": period.id, "start": period.start, "end": period.end, "note": period.note},
-            until=midnight(add_days(date.fromisoformat(period.end), 1), self.tz).isoformat(),
-            # what someone walking in gets today: the day's own template (None on a day with its own chapters)
-            normal_template=normal.name if normal else None,
-            normal_template_id=normal.id if normal else None,
-            normal_template_kind=self.decision.decide(day, s, self.plan(day)).kind,  # custom, rule, default, own or none
-            sensor_active=active,
-            sensor_down=a.sensor_down,
-            back_at=back_at,  # when the away lights return if it stays quiet
-            fade_ends_at=a.fade_ends if a.state == "returning" else None,
-            cause=a.cause,
-        )
-        return out
-
     # ------------------------------------------------------------------ manual controls
     async def manual_apply(self, chapter_id: str | None, variant_key: str | None) -> bool:
         """Apply a look by hand. With no chapter named, or the id of the one running, it goes to the chapter running at this

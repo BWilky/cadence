@@ -7,7 +7,7 @@ import uuid
 from datetime import date
 from typing import TYPE_CHECKING
 
-from ..engine.schedule import add_days
+from ..engine.schedule import add_days, day_label
 from ..models import AwayPeriod
 from ..store import KIND_AWAY, KIND_PLAN
 from .conditions import say_for_site
@@ -22,7 +22,7 @@ def _away_elsewhere(engine: Engine) -> bool:
     """Whether another storyline of the site is set up for Away. One that cannot be read is not: its trouble is its own."""
     for eng in engine.others():
         with contextlib.suppress(Exception):
-            if eng._away_setup(eng.settings())[0]:
+            if eng.away_mode.setup(eng.settings())[0]:
                 return True
     return False
 
@@ -36,7 +36,7 @@ def away_add(engine: Engine, start: date | str, end: date | str, note: str = "",
     except ValueError:
         return False, "Dates must be YYYY-MM-DD"
     s = engine.settings()
-    cfg, _, problem = engine._away_setup(s)
+    cfg, _, problem = engine.away_mode.setup(s)
     if not cfg and not _away_elsewhere(engine):
         return False, f"Away mode is not set up yet ({problem}). Set it up in Cadence under Settings → Away mode."
     today = engine.now().date()
@@ -47,7 +47,7 @@ def away_add(engine: Engine, start: date | str, end: date | str, note: str = "",
     if (end - start).days >= MAX_AWAY_DAYS:
         return False, f"That is too long: a period can be at most {MAX_AWAY_DAYS} days"
     notes = [note.strip()] if note.strip() else []
-    for p in engine.away_periods():
+    for p in engine.away_mode.periods():
         ps, pe = date.fromisoformat(p.start), date.fromisoformat(p.end)
         if ps <= add_days(end, 1) and pe >= add_days(start, -1):
             start, end = min(start, ps), max(end, pe)
@@ -64,9 +64,9 @@ def away_add(engine: Engine, start: date | str, end: date | str, note: str = "",
     )
     engine.store.put(KIND_AWAY, period.id, period.model_dump())
     if start <= today:
-        message = f"Away is on until {engine._day_label(end)}"
+        message = f"Away is on until {day_label(end, engine.now())}"
     else:
-        message = f"Away from {engine._day_label(start)} to {engine._day_label(end)}"
+        message = f"Away from {day_label(start, engine.now())} to {day_label(end, engine.now())}"
     own = sum(
         1
         for raw in engine.store.list_range(KIND_PLAN, start.isoformat(), end.isoformat())
@@ -87,7 +87,7 @@ def away_remove(engine: Engine, period_id: str) -> tuple[bool, str]:
         return False, "No such away period"
     p = AwayPeriod(**raw)
     engine.store.delete(KIND_AWAY, period_id)
-    message = f"Away period {engine._day_label(date.fromisoformat(p.start))} to {engine._day_label(date.fromisoformat(p.end))} removed"
+    message = f"Away period {day_label(date.fromisoformat(p.start), engine.now())} to {day_label(date.fromisoformat(p.end), engine.now())} removed"
     say_for_site(engine, "info", "away", message, {"period": raw})
     engine.days_ahead.every_stale()
     engine.wake()
@@ -97,13 +97,13 @@ def away_remove(engine: Engine, period_id: str) -> tuple[bool, str]:
 def away_end(engine: Engine) -> tuple[bool, str]:
     """End the period that is running now, for the whole site: each storyline it covers hands its lights back on its next
     tick. Periods still to come are kept."""
-    period = engine._away_period(engine.now().date())
+    period = engine.away_mode.period_of(engine.now().date())
     if not period:
         return False, "Away mode is not on"
     engine.store.delete(KIND_AWAY, period.id)
     say_for_site(engine, "info", "away", "Away ended early", {"period": period.model_dump()})
-    if engine.away:
-        engine._away_event("ended", "ended early")
+    if engine.away_mode.record:
+        engine.away_mode.event("ended", "ended early")
     engine.days_ahead.every_stale()
     engine.wake()
     return True, "Away ended"
@@ -113,11 +113,11 @@ async def away_go(engine: Engine) -> tuple[bool, str]:
     """Go to the away lights now, for someone on their way out: the sensors are ignored for a while. In every storyline
     that has a visit; the answer is the first one's, this storyline's own when it has one."""
     engines = (engine, *engine.others())
-    visited = [eng for eng in engines if eng.away and eng.away.state == "visit"]
+    visited = [eng for eng in engines if eng.away_mode.record and eng.away_mode.record.state == "visit"]
     if not visited:
-        return (True, "Already on the away lights") if any(eng.away for eng in engines) else (False, "Away mode is not on")
+        return (True, "Already on the away lights") if any(eng.away_mode.record for eng in engines) else (False, "Away mode is not on")
     for eng in visited:
-        eng.ask_away_go()  # taken on its next tick
+        eng.away_mode.ask_to_go()  # taken on its next tick
     minutes = visited[0].settings().away.fade_back_minutes
     return True, f"Going to the away lights over {minutes:g} min" if minutes >= 1 else "Going to the away lights"
 
@@ -125,4 +125,4 @@ async def away_go(engine: Engine) -> tuple[bool, str]:
 def away_view(engine: Engine) -> dict:
     """Away mode as the app's Settings page shows it."""
     now = engine.now()
-    return engine._away_status(engine.settings(), now, now.date())
+    return engine.away_mode.shown(engine.settings(), now, now.date())

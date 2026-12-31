@@ -338,13 +338,13 @@ async def test_during_a_visit_the_light_outside_changes_the_look_at_the_chapters
     _away_setup(engine, fake_ha)
     _by_the_light(engine, fake_ha)
     await _tick(engine, at("09:00"))
-    assert engine.away.state == "away"
+    assert engine.away_mode.record.state == "away"
     fake_ha.set(VISITORS, "on")
     assert _pressed(await _tick(engine, at("09:10"))) == ["scene.day_sunny"]
-    assert engine.away.state == "visit"
+    assert engine.away_mode.record.state == "visit"
     _outside(fake_ha, dark=True)
     calls = await _tick(engine, at("09:30"))
-    assert _faded(calls) == [("scene.day_cloudy", 600)] and _pressed(calls) == [] and engine.away.state == "visit"
+    assert _faded(calls) == [("scene.day_cloudy", 600)] and _pressed(calls) == [] and engine.away_mode.record.state == "visit"
 
 
 async def test_a_look_only_counted_as_on_changes_at_the_chapters_pace_after_a_resume(engine, fake_ha):
@@ -420,11 +420,11 @@ async def test_an_away_period_ending_with_someone_there_changes_the_look_at_the_
     _plan(site, "2026-09-22", template_id="late_day")
     assert away_periods.away_add(site, "2026-09-22", "2026-09-22")[0]
     await _tick(site, at("23:00"))
-    assert site.away.state == "away" and (site.look_on.record["chapter_id"], site.look_on.record["variant_key"]) == ("late", "quiet")
+    assert site.away_mode.record.state == "away" and (site.look_on.record["chapter_id"], site.look_on.record["variant_key"]) == ("late", "quiet")
     site.ha.set(SENSOR, "on")
     assert await _tick(site, at("23:59")) == []
     calls = await _tick(site, at("00:01", 23))
-    assert site.away is None and site.only_occupied.record is None and _chapter(site) == "late"
+    assert site.away_mode.record is None and site.only_occupied.record is None and _chapter(site) == "late"
     assert _faded(calls) == [("scene.night_lit", 300)] and _pressed(calls) == []
 
 
@@ -435,4 +435,4 @@ async def test_an_away_period_starting_with_someone_there_is_as_before(engine, f
     fake_ha.set(VISITORS, "on")
     assert away_periods.away_add(engine, "2026-09-22", "2026-09-24")[0]
     calls = await _tick(engine, at("09:10"))
-    assert _faded(calls) == [("scene.day_sunny", 600)] and _pressed(calls) == [] and engine.away.state == "visit"
+    assert _faded(calls) == [("scene.day_sunny", 600)] and _pressed(calls) == [] and engine.away_mode.record.state == "visit"

@@ -207,7 +207,7 @@ async def test_the_fade_back_to_the_away_lights_is_a_transition(engine):
     now = datetime(2026, 9, 22, 9, 0, tzinfo=TZ)
     ch = next(c for c in engine.templates()["standard_day"].chapters if c.id == "daytime_am")
     assert engine._sky_quiet(now, ch, None, engine.settings()) is None
-    engine.away = AwayRuntime(state="returning", since=now.isoformat(), last_activity=now.isoformat())
+    engine.away_mode.record = AwayRuntime(state="returning", since=now.isoformat(), last_activity=now.isoformat())
     assert engine._sky_quiet(now, ch, None, engine.settings()) == "transition"
 
 
