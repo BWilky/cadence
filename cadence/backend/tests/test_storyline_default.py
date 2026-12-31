@@ -1,6 +1,6 @@
 """A storyline can have a default beneath every day (`Settings.default_chapter`, one of its shared chapters): it is the default
 of a template, or of a day with chapters of its own, that picks none, and it runs all day on a day with no chapters. Which
-default a day has is still said in one place (`Engine._picked`), so whatever reads a default follows it. A storyline that has
+default a day has is still said in one place (`DayDefaults.picked`), so whatever reads a default follows it. A storyline that has
 none runs as before."""
 
 from __future__ import annotations
@@ -9,6 +9,7 @@ from datetime import date, datetime
 
 import pytest
 
+from cadence.engine.day.defaults import DayDefaults
 from cadence.engine.engine import KIND_SETTINGS, Engine
 from cadence.models import ChapterDef, ChapterOverride, Settings, Template
 from cadence.seed import load_seed
@@ -457,7 +458,7 @@ async def test_with_none_set_nothing_is_read_or_sent_that_was_not_before(site, m
     site.store.put(KIND_SETTINGS, "main", stored)
     assert site.settings().default_chapter is None
     read: list[str] = []
-    monkeypatch.setattr(Engine, "_read_default", lambda self, ref: read.append(ref))
+    monkeypatch.setattr(DayDefaults, "read_default", lambda self, ref: read.append(ref))
     _evening(site, clock("23:00"))
     sent = []
     for when in (at("17:00"), at("18:00"), at("23:00"), at("00:00", 23), at("12:00", 23), at("12:00", 24)):

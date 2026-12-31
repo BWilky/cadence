@@ -144,7 +144,7 @@ def _started_at(walked: list[tuple[datetime, str | None, list]], cid: str) -> da
 
 async def test_the_day_is_as_the_tests_say(engine, fake_ha):
     _dusk_day(engine, fake_ha)
-    rows = {r.chapter_id: r for r in engine._resolve(date(2026, 9, 22), engine.settings())[2]}
+    rows = {r.chapter_id: r for r in engine.rows.resolve(date(2026, 9, 22), engine.settings())[2]}
     sun = datetime.fromisoformat(rows["dusk"].start)
     assert engine.tz.key == ZONE and sun.isoformat().startswith(SUN_TIME) and sun.utcoffset() == timedelta(hours=-7)
     assert datetime.fromisoformat(rows["dusk"].light_from) == sun - timedelta(hours=3)
@@ -1032,7 +1032,7 @@ async def _dusk_holds(engine, fake_ha, latest: str, dark: bool, until: datetime)
 def _hard_end(engine, now: datetime) -> datetime | None:
     """Dusk's hold's hard end, as the hold reads it now (asked: nothing recorded)."""
     row = next(r for r in engine.last_status.timeline if r.chapter_id == "dusk")
-    ch = next(c for c in engine._chapters_for(date(2026, 9, 22), engine.settings(), live=True) if c.id == "dusk")
+    ch = next(c for c in engine.rows.chapters_for(date(2026, 9, 22), engine.settings(), live=True) if c.id == "dusk")
     return engine._hold_release(Moment(engine.settings(), now), date(2026, 9, 22), row, ch, now, ask=True)[2]
 
 
@@ -1552,7 +1552,7 @@ async def test_asking_whether_a_hold_would_let_go_records_nothing(engine, fake_h
     fake_ha.set("binary_sensor.meeting", meeting)
     _freeze(engine, at(17, 45))
     row = next(r for r in engine.last_status.timeline if r.chapter_id == "daytime")
-    ch = next(c for c in engine._chapters_for(date(2026, 9, 22), engine.settings(), live=True) if c.id == "daytime")
+    ch = next(c for c in engine.rows.chapters_for(date(2026, 9, 22), engine.settings(), live=True) if c.id == "daytime")
     released, saved, said = dict(engine.released), copy.deepcopy(engine.store.get(KIND_RUNTIME, "state")), len(engine.events)
     asked = engine._hold_release(Moment(engine.settings(), at(17, 45)), date(2026, 9, 22), row, ch, at(17, 45), ask=True)
     assert asked[0] is False and asked[1] == at(17, 45)
@@ -1628,8 +1628,8 @@ async def test_an_end_with_its_earliest_still_to_come_does_not_keep_a_start_by_l
 
 def _told(engine, now, asleep) -> Today:
     """What the end step is told of the day by a tick at `now`: no default, today's or yesterday's."""
-    nothing = engine._pick_from(None, None, lambda: None)
-    return Today(Moment(engine.settings(), now), asleep, nothing, None, nothing, engine._default_for)
+    nothing = engine.defaults.pick_from(None, None, lambda: None)
+    return Today(Moment(engine.settings(), now), asleep, nothing, None, nothing, engine.defaults.default_for)
 
 
 async def test_asking_whether_an_end_would_come_records_nothing(engine, fake_ha):
@@ -1639,7 +1639,7 @@ async def test_asking_whether_an_end_would_come_records_nothing(engine, fake_ha)
     fake_ha.set("binary_sensor.asleep", "on")
     await _tick(engine, at(17, 0))
     row = copy.deepcopy(next(r for r in engine.last_status.timeline if r.chapter_id == "dusk"))
-    ch = next(c for c in engine._chapters_for(date(2026, 9, 22), engine.settings(), live=True) if c.id == "dusk")
+    ch = next(c for c in engine.rows.chapters_for(date(2026, 9, 22), engine.settings(), live=True) if c.id == "dusk")
     before, saved, said = row.model_dump(), copy.deepcopy(engine.store.get(KIND_RUNTIME, "state")), len(engine.events)
     assert engine._arm_end(_told(engine, at(17, 45), True), date(2026, 9, 22), row, ch, None, ask=True) is True
     assert row.model_dump() == before and engine.ended == {} and engine.store.get(KIND_RUNTIME, "state") == saved and len(engine.events) == said
@@ -1704,7 +1704,7 @@ async def test_asking_a_hold_changes_no_state_of_the_engine(engine, fake_ha, mee
     await _tick(engine, at(17, 0))
     _freeze(engine, at(17, 45))
     row = next(r for r in engine.last_status.timeline if r.chapter_id == "daytime")
-    ch = next(c for c in engine._chapters_for(date(2026, 9, 22), engine.settings(), live=True) if c.id == "daytime")
+    ch = next(c for c in engine.rows.chapters_for(date(2026, 9, 22), engine.settings(), live=True) if c.id == "daytime")
     before = _everything(engine)
     asked = engine._hold_release(Moment(engine.settings(), at(17, 45)), date(2026, 9, 22), row, ch, at(*due), ask=True)
     assert asked[0] is expect and _differences(before, _everything(engine)) == {}
@@ -1734,7 +1734,7 @@ async def test_asking_an_end_changes_no_state_of_the_engine(engine, fake_ha, end
     fake_ha.set("binary_sensor.dusk_motion", "off" if expect or end.kind != "motion" else "on", _age_s=3600)
     await _tick(engine, at(17, 0))
     row = next(r for r in engine.last_status.timeline if r.chapter_id == "dusk")
-    ch = next(c for c in engine._chapters_for(date(2026, 9, 22), engine.settings(), live=True) if c.id == "dusk")
+    ch = next(c for c in engine.rows.chapters_for(date(2026, 9, 22), engine.settings(), live=True) if c.id == "dusk")
     before = _everything(engine)
     assert engine._arm_end(_told(engine, at(*now), asleep), date(2026, 9, 22), row, ch, None, ask=True) is expect
     assert _differences(before, _everything(engine)) == {}

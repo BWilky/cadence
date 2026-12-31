@@ -14,13 +14,13 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from functools import partial
-from typing import Any, Literal, NamedTuple
+from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
 from pydantic import ValidationError
 
 from .. import __version__
-from ..chapters import KIND_CHAPTER, join
+from ..chapters import join
 from ..config import Options
 from ..ha.client import HAClient
 from ..migrate import CURRENT as SETTINGS_SCHEMA
@@ -32,8 +32,6 @@ from ..models import (
     CadenceScene,
     CarryOver,
     Chapter,
-    ChapterDef,
-    ChapterStart,
     DayCondition,
     DayPlan,
     DayView,
@@ -74,6 +72,9 @@ from .by_hand.telling import ChangeTelling
 from .day.calendars import DAYS_AHEAD, LAST_KNOWN, CalendarReader, DayRead
 from .day.choices import Choices
 from .day.conditions import ON_THE_DAY, DayConditions
+from .day.decision import DayDecision, Judging
+from .day.defaults import DayDefaults, is_default
+from .day.rows import DayRows
 from .ha_scenes import HASceneSync
 from .hands import HAND_EVENTS, HandWatch
 from .journal import REPEAT_SECONDS, Journal
@@ -86,7 +87,6 @@ from .publish import COMMAND_EVENT, Publisher, build_days, build_entities, build
 from .quiet import quiet_for, quiet_step
 from .registries import Registries
 from .rules import (
-    cannot_tell,
     match_rule,
     named_conditions,
     pick_word,
@@ -95,7 +95,6 @@ from .rules import (
     rule_events,
     rules_read_calendar,
     spelt,
-    waits_on_calendar,
     with_named,
 )
 from .schedule import (
@@ -114,14 +113,13 @@ from .schedule import (
     next_after,
     next_of_the_night,
     of_the_night,
-    resolve_day,
     runs_on_into,
 )
 from .sensors import Sensors
 from .sky import SkyReading, SkyTracker
 from .suntimes import Sun
 from .ties import Asks, Place, Tells
-from .today import Moment, Pick, Today
+from .today import Moment, Today
 
 log = logging.getLogger(__name__)
 
@@ -138,30 +136,6 @@ CLOCK_JUMP = timedelta(minutes=1)  # how much further than the time that passed 
 ANSWERS = {True: "holds", False: "does not hold", None: "cannot tell"}  # a judging's answer, in the Planner's words
 
 
-class Judging(NamedTuple):
-    """A day's rules judged (`Engine._judge_day`). The order of the fields matters: tests read `_take(...)[1]` and `[2]`, `held`
-    and `whys`, by position."""
-
-    matches: list[RuleMatch]  # the rules that hold, in priority order: the first takes the day
-    held: bool  # a rule above that first one (any rule, when none holds) cannot tell: the day waits
-    whys: dict[str, str]  # each rule's reason, the ones that do not hold included
-    pending: list[RuleMatch]  # the rules none of whose conditions is false but one cannot be told
-    waits: set[str]  # those of them that wait on a calendar not read
-    last_known: bool = False  # what a calendar not read last said told a rule: the first that holds, or one above it
-
-    @property
-    def first(self) -> RuleMatch | None:
-        return self.matches[0] if self.matches else None
-
-
-class DayCalled(NamedTuple):
-    """What a day runs, as people are told it (`Engine._day_called`)."""
-
-    bare: str  # in an answer: Vacant
-    quoted: str  # in a line that quotes a template: 'Vacant'
-    midway: str  # the same with the sentence going on after it: a phrase that has a comma of its own closes with another
-
-
 def _minutes(m: float | None) -> float | int | None:
     """Minutes for the day journal: a whole number as an int (15, not 15.0), a fraction as it is."""
     return int(m) if m is not None and float(m).is_integer() else m
@@ -174,17 +148,6 @@ def _same_chapter(seen: Any, running: list | None) -> bool:
     if isinstance(seen, str) and running is not None:
         return seen == f"{running[0]}|{running[1]}"
     return seen == running
-
-
-# The default: the shared chapter a template (or a day with chapters of its own) picks to run whenever the day's template
-# runs and no chapter does. It runs under an id of its own that carries no date, so it never collides with a place that
-# uses the same chapter (an upgrade gave places and their chapters the same ids), and does not change at midnight.
-DEFAULT_PREFIX = "default:"
-
-
-def _is_default(chapter_id: Any) -> bool:
-    """Whether a chapter id is a default's. Places have slugs for ids (letters, digits and underscores): never this."""
-    return isinstance(chapter_id, str) and chapter_id.startswith(DEFAULT_PREFIX)
 
 
 def _tail_to_come(rows: list[ResolvedChapter], now: datetime, bound: datetime | None) -> bool:
@@ -397,7 +360,6 @@ class Engine:
         # nothing does, or it has not been asked yet. Not saved.
         self._running: Running | None = None
         self._beneath_watch: set[str] = set()  # the motion sensors of the defaults the day picks, which wake the tick (not saved)
-        self._default_warned: set[str] = set()  # whose default could not be read (a template, a day, the storyline), said once per start
         self._night_seen: tuple[str, str] | None = None  # (date, chapter id) the tick last found current, for the lamps' night
         # (default id, date, when) the default last took over, for a run across several midnights. Not saved.
         self._beneath_took: tuple[str, date, datetime] | None = None
@@ -468,6 +430,11 @@ class Engine:
         )
         self.conditions = DayConditions(ha, self.switches, self.sensors, self.calendars)
         self.choices = Choices(ha, ask, place, self.sensors, self.calendars, self.conditions)
+        self.decision = DayDecision(ha, store, ask, place, self.sensors, self.calendars, self.conditions)
+        self.defaults = DayDefaults(store, ask, tell, self.decision)
+        self.rows = DayRows(
+            ask, place, self.sensors, self.choices, self.decision, started=lambda: self.triggered, ended=lambda: self.ended
+        )
         self.hold = Hold(
             rt.get("hold"),
             rt.get("dry_hold"),
@@ -587,7 +554,7 @@ class Engine:
         self._days_failed: str | None = None  # why the coming days could not be worked out, logged once
         self.active_hold: dict | None = None
         self.last_status: EngineStatus | None = None
-        # What today's decision was last judged on (`_judged_by`): judged again only when some of it is new (`_judge_again`).
+        # What today's decision was last judged on (`decision.judged_by`): judged again only when some of it is new (`_judge_again`).
         # In memory: after a restart the first tick judges it once more.
         self._judged: tuple[str, float | None, tuple] | None = None
         # What a fixed day was last compared on (`_compare_fixed`), compared again only when some of it is new. In memory too.
@@ -854,7 +821,7 @@ class Engine:
             if self.away_look() is not None:
                 via, why, rule_id = "away", "", None
             else:
-                d = self._decide(t.day, t.s, plan, details=False)
+                d = self.decision.decide(t.day, t.s, plan, details=False)
                 via = {"default": "default", "rule": "rule", "custom": "chosen"}.get(d["kind"])
                 if via is None:
                     return  # the day's own chapters, or nothing runs: no template to record
@@ -1086,8 +1053,8 @@ class Engine:
                     watched |= self.sensors.members(c.entity_id, s)
         today = self.now().date()
         yday = add_days(today, -1)
-        running = self._chapters_for(today, s, live=True) + self._chapters_for(yday, s, live=True) if self.away_look() else []
-        chapters = self._chapters_for(today, s) + self._chapters_for(yday, s) + running
+        running = self.rows.chapters_for(today, s, live=True) + self.rows.chapters_for(yday, s, live=True) if self.away_look() else []
+        chapters = self.rows.chapters_for(today, s) + self.rows.chapters_for(yday, s) + running
         for ch in chapters:
             if ch.start.kind == "sensor" and ch.start.entity_id:
                 watched |= self.sensors.members(ch.start.entity_id, s)
@@ -1121,18 +1088,6 @@ class Engine:
         if entity_id in watched:
             self.wake()
             return
-
-    def _chapters_for(self, day: date, s: Settings, *, live: bool = False) -> list[Chapter]:
-        """A detached day's own chapters, else template chapters plus any added to this date only.
-        `live` asks for what the building runs right now: the Away template's, while it is on away lights."""
-        look = self.away_look() if live else None
-        if look:
-            return list(look.chapters)
-        p = self.plan(day)
-        if p and p.chapters is not None:
-            return list(p.chapters)
-        t = self._template_for(day, s)
-        return list(t.chapters if t else []) + list(p.extra_chapters if p else [])
 
     # ------------------------------------------------------------------ the look that is on, and changes by hand (`by_hand/`)
     @property
@@ -1290,7 +1245,7 @@ class Engine:
 
     def _paused_until(self, off: Paused, s: Settings, known: dict[date, list[ResolvedChapter]] | None = None) -> datetime | None:
         """When Cadence, switched off so, comes back on by itself. None: it does not. By the days' own chapters, never the Away
-        template's; `known` are the rows of a day worked out already (`_resolve`, not `live`)."""
+        template's; `known` are the rows of a day worked out already (`rows.resolve`, not `live`)."""
         if not off.today:
             return None
         day = off.since.astimezone(self.tz).date()
@@ -1303,10 +1258,10 @@ class Engine:
         """A day's own chapters. A day whose template or plan cannot be read has none, as a default that cannot be read is none: nothing
         fixed is known of it. (That it cannot be read is said when that day comes.) Only the reading may fail so."""
         try:
-            template, plan = self._template_for(day, s), self.plan(day)
+            template, plan = self.decision.template_for(day, s), self.plan(day)
         except ValidationError:
             return []
-        return self._rows_of(day, template, plan, s)
+        return self.rows.rows_of(day, template, plan, s)
 
     def _judge_paused(self, moment: Moment, rows: list[ResolvedChapter]) -> None:
         """Judge whether Cadence is still switched off at this moment (`paused`), once a tick, before any step of it asks: "for the
@@ -1333,161 +1288,14 @@ class Engine:
         if dec.get("decided"):
             ahead = bool(plan and plan.decision and plan.decision.may_change)
         else:
-            ahead = self._ahead(s, dec["rule_id"])
-        if not ahead or (day == today and not self._scan_open(s)):
+            ahead = self.decision.ahead(s, dec["rule_id"])
+        if not ahead or (day == today and not self.decision.scan_open(s)):
             return None
         return s.rule_scan_until
 
     def rule_reads_sensor(self, rule: TemplateRule) -> bool:
         """Whether the rule reads a sensor, directly or through a named condition it uses: the rule preview's `live`."""
         return reads_sensor(rule, named_conditions(self.settings()))
-
-    def _match_rules(self, day: date, s: Settings, *, live: bool) -> tuple[list[RuleMatch], list[RuleMatch]]:
-        """(matches, pending): enabled rules whose conditions hold on `day`, in priority order, and rules none of whose
-        conditions is false but one cannot be told: when not judging live, one that reads sensors, so can only be settled
-        on the day itself; or one that a calendar not read for `day` leaves to be told, by an event or a pick, whatever that
-        calendar last said (`_judge_rules`)."""
-        judged = self._judge_rules(day, s, live=live)
-        return judged.matches, judged.pending
-
-    def _judge_day(self, day: date, s: Settings, *, live: bool, hand: dict[str, bool] | None = None) -> Judging:
-        """The one judging of a day's rules, today's and a coming day's: on what the calendars are read to say now; and where a
-        calendar not read keeps a rule above the first that holds (any rule, when none holds) from being told, once more with
-        what it last said, its events and its picks, exactly as if that were the read (`DayRead.known`: while it counts,
-        `LAST_KNOWN_HOURS`). `last_known` says whether that told the first rule, or one above it. A rule that still cannot tell (a
-        calendar with no read that counts, a named condition's sensor with no answer) holds the day: `held`. A rule that waits
-        only on a plain sensor never does, as before.
-        `live`: today as it stands, sensors read now. `hand`: other switches by hand than the day's own (a switch judged by its
-        own effect); the calendar picks are the same either way."""
-        read = self.calendars.day_read(day, s, connected_only=live)
-        now = self._judge_rules(day, s, live=live, hand=hand, read=read)
-        if read.known is read.now or not self._reaches(s, now.matches, now.waits):
-            return now
-        known = self._judge_rules(day, s, live=live, hand=hand, read=DayRead(read.known, read.known))
-        return known._replace(last_known=self._reaches(s, known.matches, now.waits - known.waits))
-
-    def _judge_rules(
-        self,
-        day: date,
-        s: Settings,
-        *,
-        live: bool,
-        hand: dict[str, bool] | None = None,
-        names: bool = True,
-        read: DayRead | None = None,
-    ) -> Judging:
-        """The rules judged once for `day`, on what was read now (`read.now`; the day's own read, when none is given). What the
-        calendars not read last said decides nothing here; it is looked at (`read.last`) only for the picks that would switch a
-        condition otherwise than what was read does, which then cannot be told (`conditions.switches`). When not live, no sensor is read,
-        and only a calendar not read holds the day (`waits`). `names`: false leaves the matches without their template's name, and
-        the templates unread. For `_judge_day`; by itself only where what was last said must not count, or to check the rules on a
-        read given as the day's (`try_event`, `coming_matches`)."""
-        read = read or self.calendars.day_read(day, s)
-        named = named_conditions(s)
-        switches = self.conditions.switches(day, s, named, read, hand)
-        events = self.calendars.events(read, s, with_named((c for r in s.rules if r.enabled for c in r.conditions), named))
-        templates = self.templates() if names else {}
-        sensor = (lambda ref: self.sensors.state(ref, s)) if live else None
-        numeric = self.ha.numeric if live else None
-        matches: list[RuleMatch] = []
-        pending: list[RuleMatch] = []
-        cannot: set[str] = set()
-        waits: set[str] = set()
-        whys: dict[str, str] = {}
-        for rule in s.rules:
-            ok, why = match_rule(rule, day, events, sensor, numeric, named=named, by_hand=switches)
-            whys[rule.id] = why
-            if ok is False:
-                continue
-            t = templates.get(rule.template_id) if rule.template_id else None
-            m = RuleMatch(rule_id=rule.id, rule_name=rule.name, template_id=rule.template_id, template_name=t.name if t else None, why=why)
-            (matches if ok else pending).append(m)
-            if ok is None and cannot_tell(rule, day, events, sensor, numeric, named, switches):
-                cannot.add(rule.id)
-                if waits_on_calendar(rule, day, events, named, switches):
-                    waits.add(rule.id)
-        return Judging(matches, self._reaches(s, matches, cannot if live else waits), whys, pending, waits)
-
-    def _decide(self, day: date, s: Settings, plan: DayPlan | None, *, details: bool = True) -> dict:
-        """How a day's template is chosen. Precedence: the day's own chapters > a manual template choice >
-        the rule that already took the day > (today: nothing more, the default is provisional until a rule
-        takes it; a day ahead: a prediction from calendar and date rules) > the default template.
-
-        A past day no rule took ran on the default, and that is what it is: its rules are not judged again, so that a booking
-        added after the day was fixed does not change the night that runs on from it past midnight.
-
-        A day ahead that a calendar not read leaves to be told is judged on what that calendar last said of it, and the reason
-        says so (`LAST_KNOWN`) when that told a rule, the winner or one above it. So does today's while the day is open and
-        the default stands; once it is fixed nothing judges it, and the reason is "default". Nothing is written here."""
-        if plan and plan.chapters is not None:
-            return {"kind": "own", "template_id": None, "reason": "own chapters"}
-        if plan and plan.template_id:
-            return {"kind": "custom", "template_id": plan.template_id, "reason": "chosen for this day"}
-        if plan and plan.decision:
-            d = plan.decision
-            return {
-                "kind": "rule",
-                "template_id": d.template_id,
-                "reason": " · ".join([d.rule_name, *([d.why] if d.why else []), *([LAST_KNOWN] if d.last_known else [])]),
-                "rule_id": d.rule_id,
-                "rule_name": d.rule_name,
-                "decided": True,
-                "conflicts": [
-                    RuleMatch(rule_id=r, rule_name=next((x.name for x in s.rules if x.id == r), r), template_id=None)
-                    for r in d.matched
-                    if r != d.rule_id
-                ],
-            }
-        today = self.now().date()
-        out = {"kind": "default" if s.default_template_id else "none", "template_id": s.default_template_id, "reason": "default"}
-        if day < today:
-            return out
-        if day > today:
-            judged = self._judge_day(day, s, live=False)
-            as_known = f" · {LAST_KNOWN}" if judged.last_known else ""
-            m = judged.first
-            if m is None:
-                return {**out, "reason": f"default{as_known}", "pending": judged.pending, "predicted": True}
-            order = [r.id for r in s.rules]
-            return {
-                "kind": "rule",
-                "template_id": m.template_id,
-                "reason": f"{m.rule_name} · {m.why}{as_known}",
-                "rule_id": m.rule_id,
-                "rule_name": m.rule_name,
-                "predicted": True,
-                "conflicts": judged.matches[1:],
-                "pending": [p for p in judged.pending if order.index(p.rule_id) < order.index(m.rule_id)],  # only a higher rule can still win
-            }
-        # Today: the default is provisional while rules may still take the day.
-        pending: list[RuleMatch] = []
-        reason = "default"
-        if details and self._scan_open(s):
-            now = self._judge_rules(day, s, live=False)
-            pending = now.pending
-            if now.waits:  # (only a rule that waits on a calendar can have been told by what one last said)
-                judged = self._judge_day(day, s, live=True)
-                if judged.first is None and judged.last_known:
-                    reason = f"default · {LAST_KNOWN}"
-            matches, _ = self._match_rules(day, s, live=True)
-            pending = [p for p in pending if p.rule_id not in {m.rule_id for m in matches}] + matches
-        return {**out, "reason": reason, "pending": pending}
-
-    def _scan_open(self, s: Settings, now: datetime | None = None) -> bool:
-        now = now or self.now()
-        return now < at(now.date(), s.rule_scan_until, self.tz)
-
-    def _template_kind(self, day: date, s: Settings, plan: DayPlan | None = None) -> tuple[str, str | None]:
-        p = plan if plan is not None else self.plan(day)
-        d = self._decide(day, s, p, details=False)
-        return d["kind"], d["template_id"]
-
-    def _template_for(self, day: date, s: Settings) -> Template | None:
-        _, tid = self._template_kind(day, s)
-        if not tid:
-            return None
-        raw = self.store.get(KIND_TEMPLATE, tid)
-        return Template(**raw) if raw else None
 
     def _scan_rules(self, moment: Moment) -> bool:
         """Day-of rule check. When the building's place is known and today's rules give the day, which no rule has yet, to one
@@ -1510,9 +1318,9 @@ class Engine:
             self._take_back(plan, dropped[1])  # what a decision dropped by a Reset set: the new decision sets its own
         self._decide_by(moment, judged, plan)
         self.store.put(KIND_PLAN, plan.date, plan.model_dump())
-        self._judged = self._judged_by(day, s)  # judged again only on newer answers or rules
+        self._judged = self.decision.judged_by(day, s)  # judged again only on newer answers or rules
         detail = {"date": plan.date, "rule": m.rule_id, "template": m.template_id, "why": m.why, "also_matched": others}
-        tname = self._day_called(m.template_name or m.template_id or None, s).bare
+        tname = self.defaults.day_called(m.template_name or m.template_id or None, s).bare
         self._log("info", "rule", f"'{m.rule_name}' takes {plan.date}: {tname} ({m.why})" + (f", {LAST_KNOWN}" if judged.last_known else ""), detail)
         if others:
             self._log("warning", "rule", f"{plan.date}: {len(matches)} rules matched; '{m.rule_name}' wins. Also: {', '.join(others)}", detail)
@@ -1529,7 +1337,7 @@ class Engine:
             why=m.why,
             at=moment.now.isoformat(),
             matched=[x.rule_id for x in judged.matches],
-            ahead=self._ahead(s, m.rule_id),
+            ahead=self.decision.ahead(s, m.rule_id),
             last_known=judged.last_known,
         )
         plan.decision.set = self._apply_rule_extras(plan, next(r for r in s.rules if r.id == m.rule_id))
@@ -1538,7 +1346,7 @@ class Engine:
         """Today's rules judged, for a day that is still to be given to one; None when it is not: a rule has it, a person has it
         in hand (own chapters, a template chosen), or its time has passed.
 
-        While the day is open it is judged on every tick (`_judge_day`). While Home Assistant is not connected it waits where a
+        While the day is open it is judged on every tick (`decision.judge_day`). While Home Assistant is not connected it waits where a
         calendar rule stands above: nothing can be sent, and the first connected tick asks for the calendars.
 
         Once "decide by" has passed it is judged once more, on the first connected tick, when nobody could judge it while it was
@@ -1549,16 +1357,16 @@ class Engine:
         if not s.rules:
             return None
         iso, before, judged = day.isoformat(), self._judged_on, None
-        reads, connected, is_open = rules_read_calendar(s), self.ha.connected.is_set(), self._scan_open(s, now)
+        reads, connected, is_open = rules_read_calendar(s), self.ha.connected.is_set(), self.decision.scan_open(s, now)
         if plan is not None and (plan.decision or plan.chapters is not None or plan.template_id):
             done = is_open or plan.decision is not None
         elif is_open:
-            judged = self._judge_day(day, s, live=True)
-            done = connected and not judged.last_known and not self._reaches(s, judged.matches, judged.waits)  # no calendar is waited for
+            judged = self.decision.judge_day(day, s, live=True)
+            done = connected and not judged.last_known and not self.decision.reaches(s, judged.matches, judged.waits)  # no calendar is waited for
         else:
             done = connected
-            if reads and connected and before is not None and before < iso and self._scan_open(s, at(day, "00:00", self.tz)):
-                judged = self._judge_day(day, s, live=False)
+            if reads and connected and before is not None and before < iso and self.decision.scan_open(s, at(day, "00:00", self.tz)):
+                judged = self.decision.judge_day(day, s, live=False)
         if reads and done:
             self._judged_on = iso
         return judged
@@ -1609,36 +1417,8 @@ class Engine:
         return before is not None and before.ref != chapter.ref
 
     def _take(self, day: date, s: Settings, hand: dict[str, bool] | None = None) -> Judging:
-        """Today's rules judged live (`_judge_day`), for a day that is judged again."""
-        return self._judge_day(day, s, live=True, hand=hand)
-
-    @staticmethod
-    def _reaches(s: Settings, matches: list[RuleMatch], ids: set[str]) -> bool:
-        """Whether one of the rules `ids` is the first that holds or stands above it (is any rule at all, when none holds)."""
-        first = matches[0].rule_id if matches else None
-        for rule in s.rules:
-            if rule.id in ids:
-                return True
-            if rule.id == first:
-                return False
-        return False
-
-    def _ahead(self, s: Settings, rule_id: str) -> bool:
-        """Whether a decision for `rule_id` is made from calendars and dates alone: no sensor read in that rule nor in any
-        enabled rule above it, through their named conditions too."""
-        named = named_conditions(s)
-        for rule in s.rules:
-            if rule.id == rule_id:
-                return not reads_sensor(rule, named)
-            if rule.enabled and reads_sensor(rule, named):
-                return False
-        return True
-
-    def _judged_by(self, day: date, s: Settings) -> tuple[str, float | None, tuple]:
-        """What a judging of today made now rests on: the day, the calendars' read, and as set up this storyline's rules, the
-        site's named conditions and its calendars. Today is judged again only once one of them is new (no store read: the tick
-        reads Settings)."""
-        return (day.isoformat(), self.calendars.read_at(day), (s.rules, s.named_conditions, s.calendars))
+        """Today's rules judged live (`decision.judge_day`), for a day that is judged again."""
+        return self.decision.judge_day(day, s, live=True, hand=hand)
 
     def _still_to_start(self, moment: Moment) -> bool:
         """Whether the day's template, as it resolves now, has a chapter still to start today: one that has not started (a
@@ -1646,12 +1426,12 @@ class Engine:
         tomorrow is resolved only for such a row, on this path where a decision is being replaced)."""
         day, s, now = moment.day, moment.s, moment.now
         after: list[ResolvedChapter] | None = None
-        for r in self._resolve(day, s)[2]:
+        for r in self.rows.resolve(day, s)[2]:
             if not r.enabled or not ((r.start is None and r.pending_condition) or datetime.fromisoformat(r.start or r.nominal) > now):
                 continue
             if r.tail:
                 if after is None:
-                    after = self._resolve(add_days(day, 1), s, live=True)[2]
+                    after = self.rows.resolve(add_days(day, 1), s, live=True)[2]
                 if not lets_run(r, after):
                     continue
             return True
@@ -1743,9 +1523,9 @@ class Engine:
 
     def _judge_again(self, moment: Moment, when: str | None = None) -> str | None:
         """Today's decision, when it may still change (`TemplateDecision.may_change`), judged again until the "decide by" time
-        (`_scan_open`, the meaning `_scan_rules` gives it): each time the calendars have been read since it was last judged,
+        (`decision.scan_open`, the meaning `_scan_rules` gives it): each time the calendars have been read since it was last judged,
         and when this storyline's rules, the site's named conditions or its calendars were saved changed since
-        (`_judged_by`), on any site and also while no calendar can be read. The same rule winning as it decided
+        (`decision.judged_by`), on any site and also while no calendar can be read. The same rule winning as it decided
         (`_as_decided`: its template and what it sets beside it unedited) changes nothing, and nothing is said; judged on what
         is read, it is no longer as last known. Another rule winning, none, or the same rule edited, replaces the decision
         (`_replace_decision`). While a rule above the one that would win cannot tell, the decision stays: also with what the
@@ -1754,13 +1534,13 @@ class Engine:
         chapters of its own, never before the building's place is known nor while Home Assistant is not connected.
         Returns how the day's template changes (`_replace_decision`), None when it stays."""
         day, s, now = moment.day, moment.s, moment.now
-        if self._place is None or not self.ha.connected.is_set() or not self._scan_open(s, now):
+        if self._place is None or not self.ha.connected.is_set() or not self.decision.scan_open(s, now):
             return None
         plan = self.plan(day)
         dec = plan.decision if plan else None
         if dec is None or not dec.may_change or plan.chapters is not None or plan.template_id:
             return None
-        was, self._judged = self._judged, self._judged_by(day, s)
+        was, self._judged = self._judged, self.decision.judged_by(day, s)
         if self._judged == was:
             return None  # the same answers and the same rules are never judged twice
         edited = was is not None and was[2] != self._judged[2]
@@ -1793,7 +1573,7 @@ class Engine:
         day, s, now = moment.day, moment.s, moment.now
         if self._place is None or not self.ha.connected.is_set():
             return None
-        plan, iso, is_open = self.plan(day), day.isoformat(), self._scan_open(s, now)
+        plan, iso, is_open = self.plan(day), day.isoformat(), self.decision.scan_open(s, now)
         dec = plan.decision if plan else None
         if plan is not None and (plan.chapters is not None or plan.template_id):
             return None
@@ -1826,7 +1606,7 @@ class Engine:
         ("now") when it has none still to start today; `when` is how a person asked for it, when one did. None when the
         template stays."""
         day, s = moment.day, moment.s
-        self._judged = self._judged_by(day, s)
+        self._judged = self.decision.judged_by(day, s)
         plan = plan or DayPlan(date=day.isoformat())
         dec, new = plan.decision, judged.first
         was_tid = dec.template_id if dec else s.default_template_id
@@ -1843,7 +1623,7 @@ class Engine:
         changes = now_tid != was_tid
         if changes and when is None:
             when = "next_chapter" if self._still_to_start(moment) else "now"
-        name = partial(self._name_in, self.templates(), s)
+        name = partial(self.defaults.name_in, self.templates(), s)
         detail = {
             "date": plan.date,
             "rule": new.rule_id if new else None,
@@ -1864,22 +1644,6 @@ class Engine:
             plan.decision.last_known = False
             self.save_plan(plan)
 
-    def _day_called(self, name: str | None, s: Settings) -> DayCalled:
-        """What Activity and the answers call what a day runs: the template's `name`, or for none (None) "nothing"; but "no
-        template, with Night beneath", never in quotation marks, while the storyline has a default that can be read, since that
-        one then runs."""
-        beneath = self._beneath_of(self._pick_of_no_template(), s) if name is None else None
-        if beneath is not None:
-            said = f"no template, with {beneath['name']} beneath"
-            return DayCalled(said, said, f"{said},")
-        said = "nothing" if name is None else name
-        return DayCalled(said, f"'{said}'", f"'{said}'")
-
-    def _name_in(self, templates: dict[str, Template], s: Settings, tid: str | None) -> str:
-        """The template `tid` as the rules' lines quote it (`_day_called`): by its id when it is gone."""
-        t = templates.get(tid) if tid else None
-        return self._day_called(t.name if t else tid or None, s).quoted
-
     def _compare_fixed(self, moment: Moment, plan: DayPlan | None) -> None:
         """Today, once "decide by" has passed, held against what the calendar and the rules would now give it: when that is
         another template, the Planner's today says so (`DayView.calendar_says`) and Activity says it once. It decides,
@@ -1892,7 +1656,7 @@ class Engine:
         storyline's default beneath every day, which the text names where no template is given.
         While a rule above the one that holds waits on a calendar not read (all are unread once the last read has run out),
         and while Home Assistant is not connected, the text stays as it is. What a calendar last said, which decides an open day,
-        tells nothing here; a pick it held only keeps a condition it would switch otherwise from being told (`_judge_rules`). A
+        tells nothing here; a pick it held only keeps a condition it would switch otherwise from being told (`decision.judge_rules`). A
         day planned by hand and a decision that read a sensor, which the calendar alone cannot be held against, say nothing; so
         does a day that is open again, and a storyline none of whose rules reads a calendar. The text goes with its date.
 
@@ -1902,7 +1666,7 @@ class Engine:
         if self._place is None:
             return  # the date may not be the building's yet
         iso = day.isoformat()
-        fixed = not self._scan_open(s, now) and rules_read_calendar(s)
+        fixed = not self.decision.scan_open(s, now) and rules_read_calendar(s)
         if not fixed or (self._calendar_says is not None and self._calendar_says[0] != iso):
             self._say_of_fixed(iso, "")
         if not fixed or not self.ha.connected.is_set():
@@ -1913,11 +1677,11 @@ class Engine:
             self._say_of_fixed(iso, "")
             return
         hand = self.conditions.by_hand(day, named_conditions(s))
-        new = (*self._judged_by(day, s), s.default_template_id, s.default_chapter, dec, hand)
+        new = (*self.decision.judged_by(day, s), s.default_template_id, s.default_chapter, dec, hand)
         if self._compared == new:
             return
         self._compared = new
-        judged = self._judge_rules(day, s, live=False, names=False)
+        judged = self.decision.judge_rules(day, s, live=False, names=False)
         if judged.held:
             return  # (also when the last read has run out: a rule that is left to be told by a calendar waits then)
         first = judged.first
@@ -1927,7 +1691,7 @@ class Engine:
             self._say_of_fixed(iso, "")
             return
         by = first.rule_name if first else "the default"
-        text = f"the calendar and the rules now give {self._name_in(self.templates(), s, gives)} ({by}); today stays as decided"
+        text = f"the calendar and the rules now give {self.defaults.name_in(self.templates(), s, gives)} ({by}); today stays as decided"
         self._say_of_fixed(iso, text, {"date": iso, "rule": first.rule_id if first else None, "template": gives, "stands": stands})
 
     def _say_of_fixed(self, iso: str, text: str, detail: dict | None = None) -> None:
@@ -2011,7 +1775,7 @@ class Engine:
         event = {"summary": title, "all_day": all_day, "location": location, "description": description}
         said = {cal: [{**event, "calendar": cal}] if calendar in (None, cal) else [] for cal in s.calendars}
         asked = self.calendars.asked
-        judged = self._judge_rules(day, self._none_paused(s), live=False, hand={}, names=False, read=DayRead(said, said))
+        judged = self.decision.judge_rules(day, self._none_paused(s), live=False, hand={}, names=False, read=DayRead(said, said))
         self.calendars.asked = asked
         word, switched = pick_word(title), picked(named, self.conditions.pick_titles(said, s))
         answers = {**{m.rule_id: True for m in judged.matches}, **{m.rule_id: None for m in judged.pending}}
@@ -2033,7 +1797,7 @@ class Engine:
 
     def coming_matches(self) -> dict:
         """What each rule made of the calendars, from today to the last of the coming days: the events that count for it
-        (`rules.rule_events`) on the days it does not fail, and whether it has the day (`takes`: `_decide`); the days it has
+        (`rules.rule_events`) on the days it does not fail, and whether it has the day (`takes`: `decision.decide`); the days it has
         through a calendar pick, with no event that counts for it (`by_pick`: a condition it uses goes by the pick); and every
         calendar pick with what it switched. A paused rule is judged as if it were on; it takes no day to come, but has today when
         it took it before it was paused. The days are those of `calendars.day_read`, a calendar that cannot be read as it last said
@@ -2053,9 +1817,9 @@ class Engine:
             unread |= self.calendars.unread(read.known or {}, s)
             kept = {cal: {"as_last_known": True} for cal in self.calendars.unread(read.now or {}, s)}
             known = DayRead(read.known, read.known)
-            judged = self._judge_rules(d, tried, live=False, names=False, read=known)
+            judged = self.decision.judge_rules(d, tried, live=False, names=False, read=known)
             stands = {m.rule_id for m in (*judged.matches, *judged.pending)}
-            has_day = self._decide(d, s, self.plan(d), details=False).get("rule_id")
+            has_day = self.decision.decide(d, s, self.plan(d), details=False).get("rule_id")
             on_day = self.calendars.events(known, s, [])
             day_picks = self._picks_on(d, self.conditions.pick_titles(read.known, s), s)
             goes_by = {x["id"] for p in day_picks for x in p["switches"] if x["used"]}  # the conditions that go by a pick
@@ -2166,19 +1930,6 @@ class Engine:
                 return "chapter_end"
         return None
 
-    def _occupancy(self, day: date, s: Settings, plan: DayPlan | None) -> tuple[bool, str]:
-        """Is the day occupied, for variant conditions? Forced in the planner > set by the rule that took the
-        day (recorded on the plan) > occupied whenever it has a template or chapters of its own. A day with neither is vacant,
-        also while the storyline's default runs."""
-        if plan and plan.occupied is not None:
-            return (True, "forced") if plan.occupied else (False, "forced_off")
-        kind, tid = self._template_kind(day, s, plan)
-        if kind == "rule":
-            return bool(tid), "rule"
-        if kind == "own" or tid:
-            return True, "template"
-        return False, "none"
-
     # ------------------------------------------------------------------ main loop
     async def run(self) -> None:
         self._log("info", "system", f"Cadence engine starting (dry run: {self.is_dry_run()})")
@@ -2198,64 +1949,12 @@ class Engine:
             except TimeoutError:
                 pass
 
-    def _resolve(
-        self, day: date, s: Settings, *, with_music: bool = False, live: bool = False, away: Template | None = None
-    ) -> tuple[Template | None, DayPlan | None, list[ResolvedChapter]]:
-        """The day's template, its plan and its chapters with their start times. `live` asks for what the
-        building runs right now: on away lights that is the Away template on every day, and the day's own
-        plan (its chapters, moved starts, forced variants) plays no part in the chapters. `away` asks for the
-        Away template's chapters on `day` the same way, whatever the building runs now."""
-        look = away or (self.away_look() if live else None)
-        t = look or self._template_for(day, s)
-        p = self.plan(day)
-        chapters = self._rows_of(day, t, p, s, on_away=look is not None)
-        if with_music:
-            # _chapters_for: a day with its own chapters (detached) has music too
-            self.choices.enrich_music(chapters, {c.id: c for c in self._chapters_for(day, s, live=live)}, day, s)
-        return t, p, chapters
-
-    def _rows_of(self, day: date, t: Template | None, p: DayPlan | None, s: Settings, *, on_away: bool = False) -> list[ResolvedChapter]:
-        """The rows of a day, worked out from its template and its plan as they were read, and from what is remembered of its starts
-        and ends. `on_away`: the template is the Away template's, and the plan plays no part."""
-        chapters = self._laid_out(day, t, None if on_away else p, s)
-        # Apply previously triggered conditional starts, starts by light, and waiting ends that came.
-        for r in chapters:
-            key = self._ck(day, r.chapter_id, away=on_away)
-            if r.pending_condition and key in self.triggered:
-                r.start = self.triggered[key]
-                r.pending_condition = False
-            if r.light_from and r.start and key in self.triggered and datetime.fromisoformat(self.triggered[key]) < datetime.fromisoformat(r.start):
-                r.start = self.triggered[key]  # a start by light that came before its sun time (one at or after it: the sun's stands)
-                r.by = "light"
-            if r.end_pending and key in self.ended:
-                r.end = self.ended[key]
-                r.end_pending = False
-        return chapters
-
-    def _laid_out(self, day: date, t: Template | None, p: DayPlan | None, s: Settings) -> list[ResolvedChapter]:
-        """The rows of a day by its template and its plan alone, nothing remembered: with their times, and their sensors by the names
-        people are shown."""
-        chapters = resolve_day(day, t, p, s, self.tz, self.sun)
-        for r in chapters:
-            if r.start_entity:
-                r.start_entity = self.sensors.label(r.start_entity, s)
-            if r.hold:
-                r.hold["label"] = self.sensors.label(r.hold.get("entity_id"), s)
-        return chapters
-
-    def _ck(self, day: date, chapter_id: str, *, away: bool | None = None) -> str:
-        """Where a chapter's start or hold release is remembered. The Away template's chapters get keys of
-        their own, so a chapter it shares an id with on the day's template does not start with it."""
-        if away is None:
-            away = self.away_look() is not None
-        return f"{day.isoformat()}|{'away:' if away else ''}{chapter_id}"
-
     def _arm_conditional(self, moment: Moment, src: date, chapters: list[ResolvedChapter], asleep: bool | None) -> bool:
         """Start motion/asleep chapters whose condition has come true. Returns True if any fired. `src` is the rows' own day, whose
         key a start is remembered under: today, or yesterday for last night's starts marked after midnight."""
         s, now = moment.s, moment.now
         fired = False
-        by_id = {c.id: c for c in self._chapters_for(src, s, live=True)}
+        by_id = {c.id: c for c in self.rows.chapters_for(src, s, live=True)}
         for r in chapters:
             if not r.pending_condition or not r.enabled:
                 continue
@@ -2281,7 +1980,7 @@ class Engine:
             elif latest and now >= latest:
                 start_at = latest
             if start_at:
-                key = self._ck(src, r.chapter_id)
+                key = self.rows.key(src, r.chapter_id)
                 self.triggered[key] = start_at.isoformat()
                 r.start = start_at.isoformat()
                 r.pending_condition = False
@@ -2333,7 +2032,7 @@ class Engine:
         (the hold held only this chapter: no other row is to come before it). (A hold the holds found active is
         the running row's, as every row after it waits: today's, the carried row's, or the night's
         running row's.) Two starts by light in a row never start on the same tick, and none jumps over a chapter before it.
-        It is remembered as a waiting start is (`triggered`, under `src`'s key, which `_resolve` replays), said in Activity and
+        It is remembered as a waiting start is (`triggered`, under `src`'s key, which `rows.resolve` replays), said in Activity and
         given `by: "light"` in the journal."""
         if not any(r.light_from for r in rows):
             return False
@@ -2381,25 +2080,25 @@ class Engine:
             if came_now(running):
                 continue  # the chapter running started on this tick: it is entered first
             plan = None if self.away_look() is not None else self.plan(src)
-            pairs = apply_overrides(self._chapters_for(src, t.s, live=True), plan.chapter_overrides if plan else [])
+            pairs = apply_overrides(self.rows.chapters_for(src, t.s, live=True), plan.chapter_overrides if plan else [])
             start = next((ch.start for ch, _ in pairs if ch.id == r.chapter_id), None)
             if start is None or not light_says(start, reading.smoothed):
                 continue
-            own = next((ch for ch in self._chapters_for(src, t.s, live=True) if ch.id == r.chapter_id), None)
+            own = next((ch for ch in self.rows.chapters_for(src, t.s, live=True) if ch.id == r.chapter_id), None)
             # Asked as the ends step would judge it once the row has started: of last night's, the night is still its own day's while
             # another row of it is to come. (The ask may be what says, once per start, that the night's own default cannot be
-            # read, `_default_for`: the ends step, which reads the same one on this tick, then does not say it again.)
+            # read, `defaults.default_for`: the ends step, which reads the same one on this tick, then does not say it again.)
             then = Night(owns=last_night and _tail_to_come([x for x in rows if x is not r], now, bound))
             if own is not None and r.end_pending and self._arm_end(t, src, r, own, then, ask=True):
                 continue  # its own waiting end would come at once: it would start and end on this tick (asked: nothing recorded)
             if running is not None and running.start:
                 rday = date.fromisoformat(running.day) if running.day else src
-                ch = next((c for c in self._chapters_for(rday, t.s, live=True) if c.id == running.chapter_id), None)
-                if ch is not None and ch.hold and self._ck(rday, ch.id) not in self.released:
+                ch = next((c for c in self.rows.chapters_for(rday, t.s, live=True) if c.id == running.chapter_id), None)
+                if ch is not None and ch.hold and self.rows.key(rday, ch.id) not in self.released:
                     if self._hold_release(t.moment, rday, running, ch, now, ask=True)[0]:
                         return False  # (asked only now, when nothing else stands in the way: it holds, nothing is recorded)
                     self._hold_release(t.moment, rday, running, ch, now)  # it lets go: recorded as at any start of the next chapter
-            self.triggered[self._ck(src, r.chapter_id)] = now.isoformat()
+            self.triggered[self.rows.key(src, r.chapter_id)] = now.isoformat()
             r.start = now.isoformat()
             r.by = "light"
             said = f"{round(reading.smoothed or 0)} lx (the sun time was {sun_at.astimezone(self.tz).strftime('%H:%M')})"
@@ -2471,7 +2170,7 @@ class Engine:
         if ask:
             return True
         came = max(came, datetime.fromisoformat(r.start))  # (a hard end passed before the chapter began: it ends as it begins)
-        self.ended[self._ck(src, r.chapter_id)] = came.isoformat()
+        self.ended[self.rows.key(src, r.chapter_id)] = came.isoformat()
         r.end, r.end_pending = came.isoformat(), False
         self._log("info", "chapter", f"'{r.name}' {how}")
         self._prune_runtime(t.day)
@@ -2504,7 +2203,7 @@ class Engine:
         night: Night | None,
     ) -> tuple[list[ResolvedChapter], ResolvedChapter | None, bool, CarryOver | None, ResolvedChapter | None, Beneath | None, Night | None]:
         """The tick's one step for chapters that end before the next one starts, and for the default. Entered only when a
-        row of today's, or yesterday's last chapter, has an end, or when today or yesterday has a default (`_picked`): a
+        row of today's, or yesterday's last chapter, has an end, or when today or yesterday has a default (`defaults.picked`): a
         day whose chapters have no ends, where neither day has a default, never comes here.
 
         The running chapter's waiting end is armed (`_arm_end`); a chapter that started first has taken over, so an end
@@ -2545,7 +2244,7 @@ class Engine:
             src = yday if carried else day
             holder_ended = False
             if known and current is not None and current.end_pending:
-                ch = next((c for c in self._chapters_for(src, t.s, live=True) if c.id == current.chapter_id), None)
+                ch = next((c for c in self.rows.chapters_for(src, t.s, live=True) if c.id == current.chapter_id), None)
                 if ch is not None and self._arm_end(t, src, current, ch, night):
                     holder_ended = bool(self.active_hold and self.active_hold["chapter_id"] == current.chapter_id)
             if not holder_ended:
@@ -2555,8 +2254,8 @@ class Engine:
                 log.warning("the chapters' ends could not be settled in %d passes; the next tick goes on", passes - 1)
                 break
             # (last night's rows too: its holds first, since the end lets the row it kept waiting start, a tail of the night included)
-            _, _, chapters = self._resolve(day, t.s, with_music=True, live=True)
-            _, _, ych = self._resolve(yday, t.s, live=True)
+            _, _, chapters = self.rows.resolve(day, t.s, with_music=True, live=True)
+            _, _, ych = self.rows.resolve(yday, t.s, live=True)
             that_day, nightly = (self._the_night, len(ych)) if night is not None else (self._the_day, 0)
             ylast, current, carried, carry_over, nxt, night = that_day(t, chapters, ych)
         if carry_over is not None and ylast is not None:
@@ -2609,7 +2308,7 @@ class Engine:
         found, for a night with a start marked after midnight (None for a day and a day before that mark nothing: everything
         below is then as it always was).
 
-        A day's default is what `_picked` says: its template's, else the storyline's, which a day that runs no template has too.
+        A day's default is what `defaults.picked` says: its template's, else the storyline's, which a day that runs no template has too.
         When nothing is current, and the day runs a template or has a default, the default is current:
         - after a chapter of today ends, or yesterday's carried over ends after midnight: today's default, from the end;
         - before today's first chapter, with nothing carried: whatever default ran at midnight runs on (one run: its id has
@@ -2705,7 +2404,7 @@ class Engine:
                 # Another default that takes over at 00:00 (tomorrow's template picks it, and no chapter starts first) is next.
                 upto = midnight(add_days(day, 1), self.tz)
                 if not keeps and (nxt is None or datetime.fromisoformat(nxt.start or nxt.nominal) > upto):
-                    ahead = self._default_ahead(add_days(day, 1), s)
+                    ahead = self.defaults.default_ahead(add_days(day, 1), s)
                     if ahead is not None and ahead["id"] != running.id:
                         out.next = {**ahead, "at": upto.isoformat(), "kind": "clock", "beneath": True}
         elif current is not None and has_own_end(current):
@@ -2713,7 +2412,7 @@ class Engine:
             # An end that comes tomorrow, or a waiting one that cannot come before tomorrow: tomorrow's default follows it.
             ends = datetime.fromisoformat(current.end) if current.end is not None else self._end_earliest(t.moment, current, src)
             if ends >= midnight(add_days(day, 1), self.tz) and not keeps:
-                after = self._default_ahead(add_days(day, 1), s)
+                after = self.defaults.default_ahead(add_days(day, 1), s)
             if after is not None and self._end_comes_first(t.moment, current, src, nxt):
                 if current.end is not None:
                     out.next = {**after, "at": current.end, "kind": current.end_kind, "beneath": True}
@@ -2756,7 +2455,7 @@ class Engine:
             return went[1]
         on = self._chapter_on
         yday = add_days(day, -1)
-        if self._night_default == yday and on is not None and on[0] == yday and _is_default(on[1]):
+        if self._night_default == yday and on is not None and on[0] == yday and is_default(on[1]):
             self._night_went = (day, now)
             return now
         return None
@@ -2800,7 +2499,7 @@ class Engine:
         before the chapter's start, the next morning), else the chapter's start."""
         # (now, for a start still to come: a start by light asks about a row, `_arm_end(ask=True)`, as if it started now)
         first = min(datetime.fromisoformat(current.start), moment.now) if current.start else moment.now
-        ch = next((c for c in self._chapters_for(src, moment.s, live=True) if c.id == current.chapter_id), None)
+        ch = next((c for c in self.rows.chapters_for(src, moment.s, live=True) if c.id == current.chapter_id), None)
         if ch is not None and ch.end is not None and ch.end.earliest:
             earliest = at(self._end_base(src, current), ch.end.earliest, self.tz)
             if earliest <= datetime.fromisoformat(current.nominal):
@@ -2814,54 +2513,6 @@ class Engine:
         marked after midnight the date its start falls on (the day after its own); at or before the start, the day after."""
         return datetime.fromisoformat(r.nominal).date() if r.tail else src
 
-    def _day_pick(self, day: date, s: Settings) -> Pick:
-        """What picks `day`'s default as the building runs it now (`_pick_from`), read from the store."""
-        look = self.away_look()
-        return self._pick_from(look, self.plan(day) if look is None else None, lambda: self._template_for(day, s))
-
-    @staticmethod
-    def _pick_from(look: Template | None, plan: DayPlan | None, template: Callable[[], Template | None]) -> Pick:
-        """What picks a day's default: the Away template on away lights (`look`); the day itself, when it has chapters of its
-        own; else the day's template, asked for only then."""
-        if look is not None:
-            return Pick(look)
-        return Pick(plan if plan is not None and plan.detached else template())
-
-    def _pick_of_no_template(self) -> Pick:
-        """What picks the default of a day that runs no template: nothing does, so it has the storyline's alone."""
-        return self._pick_from(None, None, lambda: None)
-
-    @staticmethod
-    def _picked(pick: Pick, s: Settings) -> str | None:
-        """Which default a day has: the shared chapter's id, unread, that what picks it names, else the storyline's. The
-        storyline's alone for a day that runs no template."""
-        return (pick.own.default_chapter if pick.own is not None else None) or s.default_chapter or None
-
-    def _picks_default(self, pick: Pick, s: Settings) -> bool:
-        """Whether a day with this pick has a default, its own or the storyline's. Reads no chapter."""
-        return self._picked(pick, s) is not None
-
-    def _read_default(self, ref: str) -> ChapterDef | None:
-        """The storyline's shared chapter `ref`, as a default reads it: None when it is gone or does not read. Says nothing."""
-        raw = self.store.get(KIND_CHAPTER, ref)
-        with contextlib.suppress(ValidationError, TypeError):
-            return ChapterDef(**raw) if isinstance(raw, dict) else None
-        return None
-
-    def _default_ahead(self, day: date, s: Settings) -> dict | None:
-        """{id (`default:<chapter id>`), name} of the default `day` picks, as the building runs it now, for a status that
-        looks ahead to it. Read quietly: that it cannot be read is said when that day's own tick finds it."""
-        info = self._beneath_of(self._day_pick(day, s), s)
-        return {"id": f"{DEFAULT_PREFIX}{info['id']}", "name": info["name"]} if info is not None else None
-
-    def _beneath_of(self, pick: Pick, s: Settings) -> dict | None:
-        """{id, name, color} of the default of a day with this pick, read as the tick reads it, for the pages and tomorrow on the
-        status: None when there is none, or its chapter is gone or does not read. Says nothing (the tick says, once, on the day
-        it runs)."""
-        ref = self._picked(pick, s)
-        d = self._read_default(ref) if ref is not None else None
-        return {"id": ref, "name": d.name, "color": d.color} if d is not None else None
-
     @staticmethod
     def _default_beneath(t: Today, night: Night | None) -> tuple[Chapter | None, date]:
         """The default that takes over if the running chapter ends now (None: nothing is beneath), and the day it is of: the
@@ -2874,47 +2525,6 @@ class Engine:
     def _fade_out_to(beneath: Chapter | None, s: Settings) -> timedelta:
         """How long a fade-out to the default beneath takes: that default's own fade. Zero with none, or with slow fades off."""
         return timedelta(minutes=beneath.fade_minutes if beneath is not None and s.lutron_fade else 0)
-
-    def _default_for(self, pick: Pick, s: Settings) -> Chapter | None:
-        """The default of a day with this pick, read from the storyline's shared chapters and made a chapter: id
-        `default:<chapter id>`, an empty start, switched on, with its looks, fade, motion sensor and what a change by hand does,
-        and no music. A pick whose chapter is gone or does not read is no default at all (never "every lamp off", nor the
-        storyline's in place of a template's), and Activity says so once per start for whoever picked it."""
-        ref = self._picked(pick, s)
-        if ref is None:
-            return None
-        d = self._read_default(ref)
-        if d is None:
-            own = pick.own
-            if own is None or not own.default_chapter:
-                key, whose = "storyline", "The storyline's default chapter"
-            elif isinstance(own, DayPlan):
-                key, whose = f"plan:{own.date}", f"The default chapter of '{own.date}'"
-            else:
-                key, whose = f"template:{own.id}", f"The default chapter of '{own.name}'"
-            if key not in self._default_warned:
-                self._default_warned.add(key)
-                self._log("warning", "chapter", f"{whose} cannot be read: running without one")
-            return None
-        return Chapter(
-            id=f"{DEFAULT_PREFIX}{ref}",
-            ref=ref,
-            name=d.name,
-            note=d.note,
-            color=d.color,
-            enabled=True,
-            start=ChapterStart(),
-            fade_minutes=d.fade_minutes,
-            variants=d.variants,
-            motion_entity=d.motion_entity,
-            motion_hold_minutes=d.motion_hold_minutes,
-            reevaluate=d.reevaluate,
-            music=None,
-            pace=d.pace,
-            on_hand_change=d.on_hand_change,
-            hold_minutes=d.hold_minutes,
-            leave_on=d.leave_on,
-        )
 
     def _start_cause(self, ch: Chapter, s: Settings) -> str:
         """What started a conditional chapter, for the day journal: the start sensor by name, or motion / asleep."""
@@ -2948,7 +2558,7 @@ class Engine:
         # means the same on a dark day as on a clear one. Every other row counts from its start, as always.
         base = datetime.fromisoformat(r.nominal) if r.by == "light" else start
         end = hold_end(src, base, ch.hold.latest, self.tz, tail=r.tail)  # (a row marked after midnight: from its start's date)
-        key = self._ck(src, ch.id)
+        key = self.rows.key(src, ch.id)
         rel = self.released.get(key)
         if rel:
             return False, datetime.fromisoformat(rel), end
@@ -3094,11 +2704,11 @@ class Engine:
         None: there is no `Night`."""
         day, s, now = t.day, t.s, t.now
         yday = add_days(day, -1)
-        self._apply_holds(t.moment, yday, ych, {c.id: c for c in self._chapters_for(yday, s, live=True)}, None)
+        self._apply_holds(t.moment, yday, ych, {c.id: c for c in self.rows.chapters_for(yday, s, live=True)}, None)
         ystarted = [r for r in ych if r.enabled and r.start]
         ylast = ystarted[-1] if ystarted else None
-        ych_obj = next((c for c in self._chapters_for(yday, s, live=True) if ylast and c.id == ylast.chapter_id), None)
-        by_id = {c.id: c for c in self._chapters_for(day, s, live=True)}
+        ych_obj = next((c for c in self.rows.chapters_for(yday, s, live=True) if ylast and c.id == ylast.chapter_id), None)
+        by_id = {c.id: c for c in self.rows.chapters_for(day, s, live=True)}
         self.active_hold = self._apply_holds(t.moment, day, chapters, by_id, (ylast, ych_obj, yday) if ylast and ych_obj else None)
         # A start by the sun may come sooner by light, from the rows as the holds left them (nothing below the step's first
         # test for a day with no such start)
@@ -3122,7 +2732,7 @@ class Engine:
                 )
         nxt = next_after(chapters, now)
         if nxt is None:
-            nxt = next((r for r in self._resolve(add_days(day, 1), s, live=True)[2] if r.enabled), None)
+            nxt = next((r for r in self.rows.resolve(add_days(day, 1), s, live=True)[2] if r.enabled), None)
         return ylast, current, carried, carry_over, nxt, None
 
     def _the_night(
@@ -3176,7 +2786,7 @@ class Engine:
         # its hold keeps waiting starts when the hold lets go, however long after midnight, as long as that is before the
         # bound; and the hold is the status's while it holds.
         tails = has_tails(yrows)
-        yby_id = {c.id: c for c in self._chapters_for(yday, s, live=True)}
+        yby_id = {c.id: c for c in self.rows.chapters_for(yday, s, live=True)}
         yhold = self._apply_holds(t.moment, yday, yrows, yby_id, None, past_midnight=tails, bound=bound)
         if runs:  # and those by light, as the night's holds left them
             self._arm_light(t, yday, yrows, self.sky_reading, bound=bound)
@@ -3185,8 +2795,8 @@ class Engine:
             came = [r for r in yrows if r.tail and r.enabled and r.start and datetime.fromisoformat(r.start) <= upto]
             came = [r for r in came if bound is None or datetime.fromisoformat(r.start) < bound]
             ylast = came[-1] if came else None
-        ych_obj = next((c for c in self._chapters_for(yday, s, live=True) if ylast and c.id == ylast.chapter_id), None)
-        by_id = {c.id: c for c in self._chapters_for(day, s, live=True)}
+        ych_obj = next((c for c in self.rows.chapters_for(yday, s, live=True) if ylast and c.id == ylast.chapter_id), None)
+        by_id = {c.id: c for c in self.rows.chapters_for(day, s, live=True)}
         self.active_hold = self._apply_holds(t.moment, day, chapters, by_id, (ylast, ych_obj, yday) if ylast and ych_obj else None)
         if self.active_hold is None and tails:
             self.active_hold = yhold  # (the row it holds back is last night's; the holder is the night's running row)
@@ -3222,12 +2832,12 @@ class Engine:
         nxt = next_after(chapters, now)
         tch: list[ResolvedChapter] | None = None
         if nxt is not None and nxt.tail:
-            tch = self._resolve(add_days(day, 1), s, live=True)[2]
+            tch = self.rows.resolve(add_days(day, 1), s, live=True)[2]
             later = [r for r in chapters if r.tail and r.enabled and datetime.fromisoformat(r.start or r.nominal) > now]
             nxt = next((r for r in later if lets_run(r, tch)), None)
         if nxt is None:
             if tch is None:
-                tch = self._resolve(add_days(day, 1), s, live=True)[2]
+                tch = self.rows.resolve(add_days(day, 1), s, live=True)[2]
             nxt = next((r for r in tch if r.enabled), None)
         coming: ResolvedChapter | None = None  # the night's next row, while the night runs
         if runs:
@@ -3253,14 +2863,14 @@ class Engine:
         found.owns = runs and _tail_to_come(yrows, now, bound)
         if any(r.tail and r.enabled for r in chapters):
             if tch is None:
-                tch = self._resolve(add_days(day, 1), s, live=True)[2]
+                tch = self.rows.resolve(add_days(day, 1), s, live=True)[2]
             found.keeps = any(r.tail and r.enabled and lets_run(r, tch) for r in chapters)
         return ylast, current, carried, carry_over, nxt, found
 
     def _what_runs(self, moment: Moment, tmpl: Template | None, plan: DayPlan | None, chapters: list[ResolvedChapter]) -> Found:
         """What runs at this moment: the one answer there is to that, for the tick and for a look applied by hand. Sets `_running`
         and, with it, how long a hold begun now lasts; returns what else it found, for the rest of the tick. `tmpl`, `plan` and
-        `chapters` are today's (`_resolve`, `live`).
+        `chapters` are today's (`rows.resolve`, `live`).
 
         It is not only a question: a start or an end that has come is remembered, said in Activity, and lets go of what it lets
         go of (a chapter's hold, a manual hold), as it does on any tick. A tick can come at any moment, so this can be asked at any
@@ -3275,19 +2885,19 @@ class Engine:
 
         # Yesterday's last chapter (it may still be running, or holding this morning back)
         yday = add_days(day, -1)
-        ytmpl, yplan, ych = self._resolve(yday, s, live=True)
-        # What picks today's default and yesterday's (as `_day_pick` has it, from what is read already), and today's, read: worked
+        ytmpl, yplan, ych = self.rows.resolve(yday, s, live=True)
+        # What picks today's default and yesterday's (as `defaults.day_pick` has it, from what is read already), and today's, read: worked
         # out here once, with what else is known of today, and handed to whatever asks.
         away = self.away_look() is not None
-        pick = self._pick_from(tmpl if away else None, plan, lambda: tmpl)
-        ypick = self._pick_from(ytmpl if away else None, yplan, lambda: ytmpl)
-        t = Today(moment, asleep, pick, self._default_for(pick, s), ypick, self._default_for)
+        pick = self.defaults.pick_from(tmpl if away else None, plan, lambda: tmpl)
+        ypick = self.defaults.pick_from(ytmpl if away else None, yplan, lambda: ytmpl)
+        t = Today(moment, asleep, pick, self.defaults.default_for(pick, s), ypick, self.defaults.default_for)
         # A start marked after midnight, last night's or tonight's: the night has a step of its own. Never for a day and a day before
         # that mark nothing.
         that_day = self._the_night if has_tails(ych) or has_tails(chapters) else self._the_day
         ylast, current, carried, carry_over, nxt, night = that_day(t, chapters, ych)
         beneath: Beneath | None = None  # the default, as the step below finds it (never entered: none)
-        if has_ends(chapters) or (ylast is not None and has_ends([ylast])) or t.dflt is not None or self._picks_default(ypick, s):
+        if has_ends(chapters) or (ylast is not None and has_ends([ylast])) or t.dflt is not None or self.defaults.picks_default(ypick, s):
             chapters, current, carried, carry_over, nxt, beneath, night = self._chapter_ends(
                 t, chapters, current, carried, ylast, carry_over, nxt, night=night
             )
@@ -3301,7 +2911,7 @@ class Engine:
         if beneath is not None and beneath.running is not None and beneath.src is not None:
             chapter_obj, src_day = beneath.running, beneath.src
         elif current:
-            chapter_obj = next((c for c in self._chapters_for(src_day, s, live=True) if c.id == current.chapter_id), None)
+            chapter_obj = next((c for c in self.rows.chapters_for(src_day, s, live=True) if c.id == current.chapter_id), None)
         last_on = self._chapter_on
         self._running = None
         if current is not None and chapter_obj is not None:
@@ -3346,10 +2956,10 @@ class Engine:
             # Today's decision was replaced: the new template comes in as a template changed by hand does (`swap_template`),
             # from its next chapter today, or at once when it has none still to start today; a person's own change on this
             # tick keeps what they asked for.
-            swap = self._rules_change(self._template_for(day, s), comes)
+            swap = self._rules_change(self.decision.template_for(day, s), comes)
         # Today's own chapters, now that the rules have had their say: what the building runs, unless it is on away lights (below).
         # From them it is judged whether Cadence is switched off, before anything asks.
-        tmpl, plan, chapters = self._resolve(day, s)
+        tmpl, plan, chapters = self.rows.resolve(day, s)
         self._judge_paused(moment, chapters)
         # Away mode: step the period first. It decides which template the building runs on right now.
         move = await self._away_step(moment)
@@ -3362,8 +2972,8 @@ class Engine:
             swap["outcome"] = "away"  # the choice is saved; the away lights stay until someone is there
             swap = None
         if on_away:
-            tmpl, plan, chapters = self._resolve(day, s, live=True)
-        self.choices.enrich_music(chapters, {c.id: c for c in self._chapters_for(day, s, live=True)}, day, s)
+            tmpl, plan, chapters = self.rows.resolve(day, s, live=True)
+        self.choices.enrich_music(chapters, {c.id: c for c in self.rows.chapters_for(day, s, live=True)}, day, s)
         self._compare_fixed(moment, plan)  # (what the day runs is settled: what the calendar would now give is only said)
 
         # Senses
@@ -3394,7 +3004,7 @@ class Engine:
         occupancy_day, occupancy_tmpl, occupancy_plan = day, tmpl, plan
         if carried and has_own_end(current):
             occupancy_day, occupancy_tmpl, occupancy_plan = add_days(day, -1), found.ytmpl, found.yplan
-        occupied, occupied_reason = (False, "none") if on_away else self._occupancy(occupancy_day, s, occupancy_plan)
+        occupied, occupied_reason = (False, "none") if on_away else self.decision.occupancy(occupancy_day, s, occupancy_plan)
 
         # Whether the running chapter's look was on as this tick began: asked before run only when occupied is stepped, or ended by
         # the very template change that asks.
@@ -3561,7 +3171,11 @@ class Engine:
                 }
                 self._persist_runtime()
             swap["outcome"] = "not_started" if carried else "next_chapter"
-            if carried and next_after(chapters, now) is None and (has_own_end(current) or self._picks_default(self._pick_of_no_template(), s)):
+            if (
+                carried
+                and next_after(chapters, now) is None
+                and (has_own_end(current) or self.defaults.picks_default(self.defaults.pick_of_no_template(), s))
+            ):
                 # Nothing of today's is still to start: what is on from yesterday runs on, to its own end when it has one, and only
                 # then what is beneath today, if anything. (A storyline with neither an end nor a default is told what it was.)
                 swap.update(outcome="runs_on", runs_on={"name": current.name, "ends": has_own_end(current)})
@@ -3571,7 +3185,7 @@ class Engine:
                 if upcoming is not None and upcoming.tail:
                     # A row marked after midnight starts tomorrow, and runs only if tomorrow lets it: the new template does not
                     # take over at it otherwise, and the answer says "from the next chapter".
-                    after = self._resolve(add_days(day, 1), s, live=True)[2]
+                    after = self.rows.resolve(add_days(day, 1), s, live=True)[2]
                     later = (r for r in chapters if r.tail and r.enabled and datetime.fromisoformat(r.start or r.nominal) > now)
                     upcoming = next((r for r in later if lets_run(r, after)), None)
                 if upcoming:
@@ -4080,11 +3694,11 @@ class Engine:
         nxt = add_days(day, 1)
         cfg, away_tmpl, _ = self._away_setup(s)
         away = away_tmpl if cfg and self._away_period(nxt) else None
-        tmpl, plan, chapters = self._resolve(nxt, s, away=away)
+        tmpl, plan, chapters = self.rows.resolve(nxt, s, away=away)
         if tmpl is None and not chapters:
             return None
-        dec = {"kind": "away"} if away else self._decide(nxt, s, plan)
-        beneath = self._beneath_of(self._pick_from(away, plan, lambda: tmpl), s)
+        dec = {"kind": "away"} if away else self.decision.decide(nxt, s, plan)
+        beneath = self.defaults.beneath_of(self.defaults.pick_from(away, plan, lambda: tmpl), s)
         return {
             "date": nxt.isoformat(),
             "template": tmpl.name if tmpl else None,
@@ -4115,7 +3729,7 @@ class Engine:
 
     def _coming_days(self, day: date, s: Settings) -> list[dict]:
         """The DAYS_AHEAD days after `day` for sensor.cadence_days, in date order: the template each runs as the planner
-        predicts it now, how that was decided (`_decide`'s kind), whether a rule judged only on the day may still take
+        predicts it now, how that was decided (`decision.decide`'s kind), whether a rule judged only on the day may still take
         it, and whether it is inside an away period Away will run on. Inside one the day still names its own template,
         what someone walking in gets (unlike `_tomorrow`, which names the Away template). A day on which named conditions
         hold also names them (`holds`)."""
@@ -4125,7 +3739,7 @@ class Engine:
         for n in range(1, DAYS_AHEAD + 1):
             d = add_days(day, n)
             iso = d.isoformat()
-            dec = self._decide(d, s, self.plan(d))
+            dec = self.decision.decide(d, s, self.plan(d))
             t = templates.get(dec["template_id"]) if dec["template_id"] else None
             entry = {
                 "date": iso,
@@ -4337,7 +3951,7 @@ class Engine:
         self.look_watch.expect({ln.led_entity for sc in chosen for ln in sc.ha_scenes if ln.led_entity}, time.time() + grace)
         await self.exec.stop_lutron_fades()
         applied_on = resolved.start[:10] if resolved.start else self.now().date().isoformat()
-        default = _is_default(chapter.id)
+        default = is_default(chapter.id)
         if (resolved.tail or default or run.of_the_night) and resolved.day:
             # A row marked after midnight starts on the day after its own, and is of its own day: its look, its music and
             # the lamps' night are dated by that day, as the tick reads the row it carries (`src_iso`); so is the default
@@ -4532,10 +4146,10 @@ class Engine:
             plan = self.plan(day) or DayPlan(date=day.isoformat())
             if plan.chapters is not None and not change.replace_own:
                 return refuse(f"{day.isoformat()} runs its own chapters; send replace_own to drop them")
-            before = self._template_for(day, self.settings())
+            before = self.decision.template_for(day, self.settings())
             after = self._put_on_day(change, plan, now)
 
-            called = self._day_called(after.name if after else None, self.settings())
+            called = self.defaults.day_called(after.name if after else None, self.settings())
             name, into = called.bare, called.midway  # "to 'Vacant' from the app", "to no template, with Night beneath, from the app"
             unchanged = (before.id if before else None) == (after.id if after else None)
             asked = {"when": change.when, "music": change.music}
@@ -4617,7 +4231,7 @@ class Engine:
                 else:
                     self._judge_again(moment, change.when)
         plan = self.plan(day) or DayPlan(date=day.isoformat())
-        after = self._template_for(day, self.settings())
+        after = self.decision.template_for(day, self.settings())
         # Tweaks made for the old template's chapters: keep the ones the day can still use.
         chapters = {c.id: c for c in [*(after.chapters if after else []), *plan.extra_chapters]}
         kept = []
@@ -4701,7 +4315,7 @@ class Engine:
           chapter's context at this apply, then the chapter's look, later winning. Only the lamps: the default's keypad
           scenes, extra calls and music are not run.
         - Otherwise, as before: the look's own lamps, and a lamp it does not name is not touched."""
-        if _is_default(run.chapter.id):
+        if is_default(run.chapter.id):
             beneath: list[CadenceScene] = []
         else:
             dflt = self._lamps_beneath(t, yesterdays=run.carried)
@@ -5298,7 +4912,7 @@ class Engine:
             self._away_event("ended", why)
         if a is None or a.state == "visit":
             return None  # someone is there, on the day's own template already
-        if self._presence_config(self._template_for(day, s), self.plan(day), s):
+        if self._presence_config(self.decision.template_for(day, s), self.plan(day), s):
             return None  # the day runs only when occupied: its own timeout takes the lights off an empty building
         return {"fade_seconds": s.away.fade_back_minutes * 60, "prefix": "Away ended → "}
 
@@ -5329,7 +4943,7 @@ class Engine:
         period = next((p for p in periods if p.start <= today <= p.end), None)
         if not a or not period:
             return out
-        normal = self._template_for(day, s)
+        normal = self.decision.template_for(day, s)
         active = self.sensors.state(cfg.sensor, s) == "on"
         back_at = None
         if a.state == "visit" and not active and not a.sensor_down:
@@ -5341,7 +4955,7 @@ class Engine:
             # what someone walking in gets today: the day's own template (None on a day with its own chapters)
             normal_template=normal.name if normal else None,
             normal_template_id=normal.id if normal else None,
-            normal_template_kind=self._decide(day, s, self.plan(day))["kind"],  # custom, rule, default, own or none
+            normal_template_kind=self.decision.decide(day, s, self.plan(day))["kind"],  # custom, rule, default, own or none
             sensor_active=active,
             sensor_down=a.sensor_down,
             back_at=back_at,  # when the away lights return if it stays quiet
@@ -5358,21 +4972,21 @@ class Engine:
         async with self._lock:
             moment = Moment(self.settings(), self.now())
             day, s, now = moment.day, moment.s, moment.now
-            found = self._what_runs(moment, *self._resolve(day, s, live=True))
+            found = self._what_runs(moment, *self.rows.resolve(day, s, live=True))
             run = self._running
             if chapter_id and (run is None or chapter_id != run.chapter.id):
                 # (The default is not started by hand while a chapter runs: its id is not among the day's chapters.)
-                tmpl, _, chapters = self._resolve(day, s, live=True)
+                tmpl, _, chapters = self.rows.resolve(day, s, live=True)
                 row = next((r for r in chapters if r.chapter_id == chapter_id), None)
-                ch = next((c for c in self._chapters_for(day, s, live=True) if c.id == chapter_id), None)
+                ch = next((c for c in self.rows.chapters_for(day, s, live=True) if c.id == chapter_id), None)
                 run = Running(ch, row, day, carried=False, of_the_night=False) if row is not None and ch is not None else None
                 if run is not None and run.row.pending_condition:
                     # Manually starting a waiting chapter counts as its trigger and releases any hold on it.
                     if run.row.held_by and self.active_hold:
                         hday = day if self.active_hold["chapter_id"] in {c.id for c in tmpl.chapters} else add_days(day, -1)
-                        self.released[self._ck(hday, self.active_hold["chapter_id"])] = now.isoformat()
+                        self.released[self.rows.key(hday, self.active_hold["chapter_id"])] = now.isoformat()
                     else:
-                        self.triggered[self._ck(day, chapter_id)] = now.isoformat()
+                        self.triggered[self.rows.key(day, chapter_id)] = now.isoformat()
                     run.row.start = now.isoformat()
             if run is None:
                 return False
@@ -5426,7 +5040,7 @@ class Engine:
         current = run.row if run is not None else None
         scenes = self.scenes()
         chosen = [scenes[sid] for sid in (variant.scene_ids if variant else []) if sid in scenes]
-        decision = self._decide(day, s, self.plan(day))
+        decision = self.decision.decide(day, s, self.plan(day))
         if self.away_look():
             period = self._away_period(day)
             until = f" until {self._day_label(date.fromisoformat(period.end))}" if period else ""
@@ -5540,7 +5154,7 @@ class Engine:
             return  # (nothing current is no change: the next chapter is judged against the last one current)
         now_on, before = (src_iso, current.chapter_id), self._night_seen
         self._night_seen = now_on  # (in memory only: the first tick after a start ends no night)
-        if before is None or before == now_on or not (_is_default(current.chapter_id) or _is_default(before[1])):
+        if before is None or before == now_on or not (is_default(current.chapter_id) or is_default(before[1])):
             return
         if night is not None and day is not None:
             if current.tail:
@@ -5550,7 +5164,7 @@ class Engine:
             began = {day.isoformat(): night.first, add_days(day, -1).isoformat(): night.yfirst}.get(before[0])
             to_come = (night.owns and before[0] == add_days(day, -1).isoformat()) or (night.keeps and before[0] == day.isoformat())
             if began is not None and to_come:
-                if _is_default(current.chapter_id):
+                if is_default(current.chapter_id):
                     return  # (a gap inside the night)
                 if current.day == before[0] and current.start is not None and datetime.fromisoformat(current.start) > began:
                     return  # (a later chapter of the same day)
@@ -5596,7 +5210,7 @@ class Engine:
         says nothing."""
         s = self.settings()
         template = Template(**join(t.model_dump(), self.store.chapter_defs()))
-        chapters = self._laid_out(day, template, None, s)
+        chapters = self.rows.laid_out(day, template, None, s)
         self.choices.enrich_music(chapters, {c.id: c for c in template.chapters}, day, s)
         sr = self.sun.event(day, "sunrise") if self.sun else None
         ss = self.sun.event(day, "sunset") if self.sun else None
@@ -5606,7 +5220,7 @@ class Engine:
             "sunrise": sr.isoformat() if sr else None,
             "sunset": ss.isoformat() if ss else None,
             # the default the draft names (else the storyline's), read from the stored chapters
-            "beneath": self._beneath_of(self._pick_from(None, None, lambda: t), s),
+            "beneath": self.defaults.beneath_of(self.defaults.pick_from(None, None, lambda: t), s),
         }
 
     def _night_carry_over(self, day: date, rows: list[ResolvedChapter], ych: list[ResolvedChapter], *, runs_default: bool) -> CarryOver | None:
@@ -5642,7 +5256,7 @@ class Engine:
         today = self.now().date()
         periods = self.away_days(s)
         while d <= end:
-            tmpl, plan, chapters = self._resolve(d, s, with_music=True)
+            tmpl, plan, chapters = self.rows.resolve(d, s, with_music=True)
             if d == today and self.last_status is not None and not self.away_look():
                 # today reflects live holds/triggers: its own rows, then the rows marked after midnight that start tomorrow
                 chapters = [*self.last_status.timeline, *self.last_status.after_midnight]
@@ -5650,9 +5264,9 @@ class Engine:
             sr = self.sun.event(d, "sunrise") if self.sun else None
             ss = self.sun.event(d, "sunset") if self.sun else None
             carry = None
-            _, _, ych = self._resolve(add_days(d, -1), s)
-            pick = self._pick_from(None, plan, lambda tmpl=tmpl: tmpl)
-            beneath = self._beneath_of(pick, s)  # the day's own template's default, the day's own, or the storyline's
+            _, _, ych = self.rows.resolve(add_days(d, -1), s)
+            pick = self.defaults.pick_from(None, plan, lambda tmpl=tmpl: tmpl)
+            beneath = self.defaults.beneath_of(pick, s)  # the day's own template's default, the day's own, or the storyline's
             marked = has_tails(ych) or has_tails(chapters)
             if marked:  # a night with a row marked after midnight: its own reading (nothing else reads it)
                 carry = self._night_carry_over(d, chapters, ych, runs_default=beneath is not None)
@@ -5664,8 +5278,8 @@ class Engine:
                     until = carried_until(yl, first)
                     if until is None or until > midnight(d, self.tz):  # (else it ended last night, or a chapter starts at 00:00)
                         carry = CarryOver(chapter_id=yl.chapter_id, name=yl.name, color=yl.color, until=until.isoformat() if until else None)
-            occ, why = self._occupancy(d, s, plan)
-            dec = self._decide(d, s, plan)
+            occ, why = self.decision.occupancy(d, s, plan)
+            dec = self.decision.decide(d, s, plan)
             read = self.calendars.day_read(d, s, connected_only=d == today)
             titles = self.conditions.pick_titles(read.known, s)
             conditions = [

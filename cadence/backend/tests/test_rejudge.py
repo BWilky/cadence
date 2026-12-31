@@ -469,8 +469,8 @@ async def test_the_same_answers_read_again_change_nothing(eng, fake_ha, monkeypa
     put = eng.store.put
     monkeypatch.setattr(eng.store, "put", lambda kind, key, body: (puts.append(kind), put(kind, key, body))[1])
     judged: list = []
-    judge = eng._judge_rules
-    monkeypatch.setattr(eng, "_judge_rules", lambda d, s, *, live, **kw: (judged.append((d, live)), judge(d, s, live=live, **kw))[1])
+    judge = eng.decision.judge_rules
+    monkeypatch.setattr(eng.decision, "judge_rules", lambda d, s, *, live, **kw: (judged.append((d, live)), judge(d, s, live=live, **kw))[1])
     n = len(fake_ha.calls)
     await _tick(eng, DAY, 0, 7)  # the cache is fresh: nothing read, nothing judged again
     assert (DAY, True) not in judged

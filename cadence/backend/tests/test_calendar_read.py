@@ -13,6 +13,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from cadence.engine import engine as engine_module
+from cadence.engine.day import decision
 from cadence.models import Chapter, ChapterMusic, ChapterStart, MusicChoice, RuleCondition, TemplateRule
 from cadence.seed import load_seed
 
@@ -162,7 +163,7 @@ async def test_calendars_that_always_answer_are_read_as_before(eng, fake_ha):
         [(d.isoformat(), (c.id if (c := eng.choices.music(music, d, s, live=False)) else None)) for d in (DAY + timedelta(days=n) for n in range(13))]
     )
     for n in range(-1, 14):
-        m, p = eng._match_rules(DAY + timedelta(days=n), s, live=False)
+        m, p = eng.decision.match_rules(DAY + timedelta(days=n), s, live=False)
         trace.append([n, [(x.rule_id, x.why) for x in m], [(x.rule_id, x.why) for x in p]])
     _all_day(fake_ha, BETA, DAY + timedelta(days=2), "Choir extra")
     _freeze(eng, _at(DAY + timedelta(days=1), 0, 5))
@@ -298,13 +299,14 @@ AS_BEFORE = [
 def _rules_seen(monkeypatch) -> list[tuple[str, date, object]]:
     """What the engine gives the rules: (rule id, day, the events argument), for every rule it judges."""
     seen: list[tuple[str, date, object]] = []
-    real = engine_module.match_rule
+    real = decision.match_rule
 
     def spy(rule, day, events, *args, **kwargs):
         seen.append((rule.id, day, events))
         return real(rule, day, events, *args, **kwargs)
 
-    monkeypatch.setattr(engine_module, "match_rule", spy)
+    for module in (decision, engine_module):  # (the day's judging, and the rule preview's)
+        monkeypatch.setattr(module, "match_rule", spy)
     return seen
 
 
@@ -326,10 +328,10 @@ async def test_a_calendar_left_out_of_the_answer_is_not_read(eng, fake_ha, monke
     when, per = eng.calendars.calendar_cache[DAY.isoformat()]
     assert per == {ALPHA: [{**per[ALPHA][0], "summary": "Spring retreat"}], BETA: None}
     seen = _rules_seen(monkeypatch)
-    matches, pending = eng._match_rules(DAY + timedelta(days=1), eng.settings(), live=False)
+    matches, pending = eng.decision.match_rules(DAY + timedelta(days=1), eng.settings(), live=False)
     assert matches == [] and [(p.rule_id, p.why) for p in pending] == [("choir", BETA_UNREAD)]  # cannot tell, not "does not hold"
     assert seen == [("retreat", DAY + timedelta(days=1), {ALPHA: [], BETA: None}), ("choir", DAY + timedelta(days=1), {ALPHA: [], BETA: None})]
-    matches, pending = eng._match_rules(DAY, eng.settings(), live=False)
+    matches, pending = eng.decision.match_rules(DAY, eng.settings(), live=False)
     assert _ids(matches) == ["retreat"] and _ids(pending) == ["choir"]  # the calendar that answered is read as ever
 
 
@@ -343,7 +345,7 @@ async def test_a_calendar_unavailable_or_unknown_is_not_read(eng, fake_ha, state
     _freeze(eng, _at(DAY, 0, 5))
     await eng.tick()
     assert eng.calendars.calendar_cache[DAY.isoformat()][1] == {ALPHA: [], BETA: None}
-    _, pending = eng._match_rules(DAY + timedelta(days=1), eng.settings(), live=False)
+    _, pending = eng.decision.match_rules(DAY + timedelta(days=1), eng.settings(), live=False)
     assert [(p.rule_id, p.why) for p in pending] == [("choir", BETA_UNREAD)]
     assert eng.plan(DAY) is None  # the choir rule did not take the day
 
@@ -459,7 +461,7 @@ async def test_while_not_connected_nothing_is_asked_nor_kept_as_empty(eng, fake_
     assert _fetches(fake_ha) == [] and eng.calendars.calendar_cache == {}
     assert [v.events for v in views] == [[], [], []] and _ids(views[1].pending_rules) == ["choir"]
     seen = _rules_seen(monkeypatch)
-    _, pending = eng._match_rules(DAY + timedelta(days=1), eng.settings(), live=False)
+    _, pending = eng.decision.match_rules(DAY + timedelta(days=1), eng.settings(), live=False)
     assert seen == [("choir", DAY + timedelta(days=1), None)] and pending[0].why == "calendar not loaded"  # not read yet
     preview = await eng.preview_rule(CHOIR, DAY, DAY + timedelta(days=1))
     assert preview == [{"date": d, "why": BETA_UNREAD, "day_of": True} for d in ("2026-09-22", "2026-09-23")]
@@ -474,7 +476,7 @@ async def test_a_day_read_before_home_assistant_went_away_is_kept(eng, fake_ha):
     views = await eng.day_views(DAY, DAY + timedelta(days=1))
     assert views[1].events == []  # the Planner is told nothing was read
     assert eng.calendars.calendar_cache[(DAY + timedelta(days=1)).isoformat()][1][BETA][0]["summary"] == "Choir"  # nor is it forgotten
-    matches, _ = eng._match_rules(DAY + timedelta(days=1), eng.settings(), live=False)
+    matches, _ = eng.decision.match_rules(DAY + timedelta(days=1), eng.settings(), live=False)
     assert _ids(matches) == ["choir"]
 
 
@@ -487,7 +489,7 @@ async def test_a_failing_call_is_tried_each_tick_and_said_once_per_outage(eng, f
         await eng.tick()
     assert len(tried) == 3  # tried again on each tick, as before
     assert _activity(eng, "calendar") == [("warning", "calendar", "The calendars could not be read: boom")]
-    _, pending = eng._match_rules(DAY, eng.settings(), live=False)
+    _, pending = eng.decision.match_rules(DAY, eng.settings(), live=False)
     assert [(p.rule_id, p.why) for p in pending] == [("choir", "calendar not loaded")]
     views = await eng.day_views(DAY, DAY)
     assert views[0].events == [] and len(tried) == 4 and len(_activity(eng, "calendar")) == 1
@@ -497,7 +499,7 @@ async def test_a_failing_call_is_tried_each_tick_and_said_once_per_outage(eng, f
         await eng.tick()
     assert len(_fetches(fake_ha)) == 1
     assert _activity(eng, "calendar")[1:] == [("info", "calendar", "The calendars are being read again")]
-    _, pending = eng._match_rules(DAY, eng.settings(), live=False)
+    _, pending = eng.decision.match_rules(DAY, eng.settings(), live=False)
     assert pending == []  # read: no event, so the rule does not hold
     fake_ha.failing[("calendar", "get_events")] = "down again"
     _age(eng, 901)
@@ -606,7 +608,7 @@ async def test_a_calendar_no_longer_set_up_reads_as_before_and_one_newly_set_up_
     fake_ha.unanswered_calendars.add(BETA)
     _freeze(eng, _at(DAY, 0, 5))
     await eng.tick()
-    matches, pending = eng._match_rules(DAY + timedelta(days=1), eng.settings(), live=False)
+    matches, pending = eng.decision.match_rules(DAY + timedelta(days=1), eng.settings(), live=False)
     assert _ids(matches) == ["gone"] and _ids(pending) == ["choir"]  # no event on a calendar no longer set up, as before
     fake_ha.unanswered_calendars.clear()
     for minute in (6, 7):
@@ -617,11 +619,11 @@ async def test_a_calendar_no_longer_set_up_reads_as_before_and_one_newly_set_up_
     s.calendars = [ALPHA, BETA, "calendar.delta_new"]
     s.rules = [TemplateRule(id="delta", name="Delta", template_id="vacant", conditions=[_cal(calendars=("calendar.delta_new",))])]
     eng.save_settings(s)
-    _, pending = eng._match_rules(DAY + timedelta(days=1), eng.settings(), live=False)
+    _, pending = eng.decision.match_rules(DAY + timedelta(days=1), eng.settings(), live=False)
     assert [(p.rule_id, p.why) for p in pending] == [("delta", 'the calendar "calendar.delta_new" could not be read')]
     _freeze(eng, _at(DAY, 0, 8))
     await eng.tick()  # the days read before it was set up are asked for again
-    _, pending = eng._match_rules(DAY + timedelta(days=1), eng.settings(), live=False)
+    _, pending = eng.decision.match_rules(DAY + timedelta(days=1), eng.settings(), live=False)
     assert pending == [] and len(_fetches(fake_ha)) == 3
 
 
@@ -660,12 +662,12 @@ async def test_nothing_is_asked_early_before_the_building_is_placed(store, fake_
     _freeze(eng, _at(DAY, 0, 5))
     await eng.tick()
     assert len(_fetches(fake_ha)) == 1 and eng._place is None
-    eng._match_rules(DAY, eng.settings(), live=False)  # a calendar condition judged on a day BETA was not read for
+    eng.decision.match_rules(DAY, eng.settings(), live=False)  # a calendar condition judged on a day BETA was not read for
     _freeze(eng, _at(DAY, 0, 6))
     await eng.tick()
     assert len(_fetches(fake_ha)) == 1
     eng._on_connection(True)
-    eng._match_rules(DAY, eng.settings(), live=False)
+    eng.decision.match_rules(DAY, eng.settings(), live=False)
     _freeze(eng, _at(DAY, 0, 7))
     await eng.tick()
     assert len(_fetches(fake_ha)) == 2
@@ -701,7 +703,7 @@ async def test_a_day_beyond_the_coming_days_is_not_a_reason_to_ask(eng, fake_ha)
     await _tick_every(eng, fake_ha, _at(DAY, 0, 5), 5)
     far = DAY + timedelta(days=40)
     eng.calendars.calendar_cache[far.isoformat()] = (time.time(), {ALPHA: [], BETA: None})
-    _, pending = eng._match_rules(far, eng.settings(), live=False)
+    _, pending = eng.decision.match_rules(far, eng.settings(), live=False)
     assert _ids(pending) == ["choir"]
     assert await _tick_every(eng, fake_ha, _at(DAY, 0, 7), 60) == []
 

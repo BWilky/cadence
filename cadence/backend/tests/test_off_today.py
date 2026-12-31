@@ -16,7 +16,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from cadence.api.routes import build_router
-from cadence.engine import engine as engine_module
+from cadence.engine.day import rows as rows_module
 from cadence.engine.engine import KIND_PLAN, KIND_RUNTIME, KIND_SCENE, KIND_TEMPLATE, Engine
 from cadence.engine.pause import Paused, ends_at, fixed_changes
 from cadence.engine.publish import STATUS_ENTITY
@@ -527,9 +527,9 @@ async def test_a_fault_of_the_code_is_not_taken_for_a_day_that_cannot_be_read(si
         raise TypeError("can't compare offset-naive and offset-aware datetimes")
 
     if fault_in == "the choice of the day's template":
-        monkeypatch.setattr(e, "_decide", fault)
+        monkeypatch.setattr(e.decision, "decide", fault)
     else:
-        monkeypatch.setattr(engine_module, "resolve_day", fault)
+        monkeypatch.setattr(rows_module, "resolve_day", fault)
     with pytest.raises(TypeError):
         await e.switch_off(today=True)
     assert e.paused is None and "pause" not in _stored(e)
@@ -977,13 +977,13 @@ async def test_the_day_is_worked_out_once_for_a_tick(site, monkeypatch):
     """What the day runs is asked before Away's step, for the switch, and handed on: today's rows are not worked out twice."""
     e, _ = site
     days: list = []
-    resolve = engine_module.resolve_day
+    resolve = rows_module.resolve_day
 
     def counted(day: date, *args):
         days.append(day)
         return resolve(day, *args)
 
-    monkeypatch.setattr(engine_module, "resolve_day", counted)
+    monkeypatch.setattr(rows_module, "resolve_day", counted)
     await _tick(e, at("22:01"))
     on = days.count(date(2026, 9, 22))
     await e.switch_off(today=True)

@@ -15,9 +15,6 @@
   ["services/conditions.py", "_day_label"],
   ["services/lamp_editing.py", "_lamps_broke"],
   ["services/lamp_editing.py", "_log"],
-  ["services/planner.py", "_chapters_for"],
   ["services/planner.py", "_log"],
-  ["services/planner.py", "_occupancy"],
-  ["services/planner.py", "_plan_is_empty"],
-  ["services/planner.py", "_template_for"]
+  ["services/planner.py", "_plan_is_empty"]
 ]

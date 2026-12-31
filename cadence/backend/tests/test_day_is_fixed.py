@@ -180,12 +180,12 @@ async def test_a_past_day_no_rule_took_is_judged_by_nothing(eng, fake_ha, monkey
     await _tick(eng, NEXT, 9)
     s, untaken = eng.settings(), {"kind": "default" if default else "none", "template_id": default, "reason": "default"}
     judged: list = []
-    monkeypatch.setattr(eng, "_judge_rules", lambda *a, **kw: judged.append(a))
-    assert eng._decide(DAY, s, None) == untaken and eng._decide(DAY - timedelta(days=40), s, None) == untaken
+    monkeypatch.setattr(eng.decision, "judge_rules", lambda *a, **kw: judged.append(a))
+    assert eng.decision.decide(DAY, s, None) == untaken and eng.decision.decide(DAY - timedelta(days=40), s, None) == untaken
     plan = eng.plan(DAY)
-    assert (eng._decide(DAY, s, plan)["kind"], eng._decide(DAY, s, plan)["template_id"]) == ("rule", "standard_day")
+    assert (eng.decision.decide(DAY, s, plan)["kind"], eng.decision.decide(DAY, s, plan)["template_id"]) == ("rule", "standard_day")
     plan.template_id = "vacant"
-    assert eng._decide(DAY, s, plan)["kind"] == "custom" and judged == []
+    assert eng.decision.decide(DAY, s, plan)["kind"] == "custom" and judged == []
 
 
 async def test_with_no_default_it_is_nothing(eng, fake_ha):
@@ -244,8 +244,8 @@ async def test_one_line_for_each_change_of_what_it_would_give(eng, fake_ha, stor
 async def test_it_is_judged_once_for_each_read(eng, fake_ha, monkeypatch):
     await _fixed(eng, BOOKED, WEEKDAYS)
     judged: list = []
-    judge = eng._judge_rules
-    monkeypatch.setattr(eng, "_judge_rules", lambda d, s, *, live, **kw: (judged.append((d, live)), judge(d, s, live=live, **kw))[1])
+    judge = eng.decision.judge_rules
+    monkeypatch.setattr(eng.decision, "judge_rules", lambda d, s, *, live, **kw: (judged.append((d, live)), judge(d, s, live=live, **kw))[1])
     _booking(fake_ha, DAY, "Group visit")
     _stale(eng)
     for mm in range(10):
@@ -463,8 +463,8 @@ async def test_a_storyline_whose_rules_read_no_calendar_is_never_compared(eng, f
     hand = GROUP_IN.model_copy(update={"on_words": [], "off_words": []})
     await _fixed(eng, GROUP, BOOKED.model_copy(update={"enabled": False}), WEEKDAYS, named=(hand,))
     judged: list = []
-    judge = eng._judge_rules
-    monkeypatch.setattr(eng, "_judge_rules", lambda d, s, *, live, **kw: (judged.append((d, live)), judge(d, s, live=live, **kw))[1])
+    judge = eng.decision.judge_rules
+    monkeypatch.setattr(eng.decision, "judge_rules", lambda d, s, *, live, **kw: (judged.append((d, live)), judge(d, s, live=live, **kw))[1])
     _booking(fake_ha, DAY, "Group visit")
     _pick(fake_ha, DAY, "Occupied")
     _edit(eng, rules=[GROUP, WEEKDAYS.model_copy(update={"template_id": "standard_day"})])

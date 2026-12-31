@@ -23,6 +23,7 @@ from fastapi.testclient import TestClient
 from cadence.api import routes
 from cadence.config import Options
 from cadence.engine import engine as engine_module
+from cadence.engine.day import decision
 from cadence.engine.engine import KIND_TEMPLATE
 from cadence.engine.rules import named_conditions
 from cadence.engine.site import Site
@@ -220,7 +221,7 @@ async def test_a_switch_for_a_date_ahead_changes_nothing_stored_until_that_day(e
     await _tick(eng, DAY, 10, 0)
     assert eng.plan(nxt) is None and eng.plan(DAY).model_dump() == before and len(_said(eng)) == 1
     assert _by_hand(eng, nxt) == {"group_in": True} and _by_hand(eng) == {}
-    ahead = eng._decide(nxt, eng.settings(), None)
+    ahead = eng.decision.decide(nxt, eng.settings(), None)
     assert [ahead["rule_id"], ahead["template_id"], ahead["predicted"]] == ["group", "standard_day", True]
     await _tick(eng, nxt, 0, 5)
     assert _decision(eng, nxt) == ["group", "standard_day", True, {"occupied": True, "note": "Group in"}]
@@ -283,7 +284,7 @@ async def test_a_by_hand_only_condition_holds_only_when_switched_on(eng, fake_ha
     await _tick(eng, DAY, 10, 0)
     assert _decision(eng) == ["quiet", "vacant", True, {}]
     assert _said(eng)[1:] == ["2026-09-22: now 'Vacant' (Quiet), was 'Standard day' (Standard): switched on by hand, at once"]
-    nxt = eng._decide(DAY + timedelta(days=1), eng.settings(), None)
+    nxt = eng.decision.decide(DAY + timedelta(days=1), eng.settings(), None)
     assert nxt["rule_id"] == "standard"  # only the date it is switched on for
 
 
@@ -408,13 +409,14 @@ async def test_a_switch_for_a_condition_that_was_removed_is_ignored_and_dropped(
     _site(eng, GROUP, WEEKDAYS, named=(GROUP_IN,))
     store.put("by_hand", "main", {ISO: {"gone": True, "group_in": False}})
     seen: list = []
-    real = engine_module.match_rule
+    real = decision.match_rule
 
     def spy(*a, **k):
         seen.append((a[1], k.get("by_hand")))
         return real(*a, **k)
 
-    monkeypatch.setattr(engine_module, "match_rule", spy)
+    for module in (decision, engine_module):  # (the day's judging, and the rule preview's)
+        monkeypatch.setattr(module, "match_rule", spy)
     await _tick(eng, DAY, 0, 5)
     today = [h for d, h in seen if d == DAY]
     assert today and all(h == {"group_in": False} for h in today)

@@ -15,7 +15,7 @@ if TYPE_CHECKING:
 def _snapshot_chapters(engine: Engine, day: date, s: Settings, plan: DayPlan | None) -> tuple[list[Chapter], list]:
     """The chapters a day effectively runs, as standalone copies, with start/enabled overrides folded in.
     Variant overrides are returned separately (a Chapter has no forced-variant field)."""
-    chapters = [c.model_copy(deep=True) for c in engine._chapters_for(day, s)]
+    chapters = [c.model_copy(deep=True) for c in engine.rows.chapters_for(day, s)]
     overrides = list(plan.chapter_overrides) if plan else []
     by_id = {o.chapter_id: o for o in overrides}
     for c in chapters:
@@ -37,11 +37,11 @@ def detach_day(engine: Engine, day: date, *, force_occupied: bool = True) -> Day
     plan = engine.plan(day) or DayPlan(date=day.isoformat())
     if plan.chapters is None:
         s = engine.settings()
-        if force_occupied and not engine._occupancy(day, s, plan)[0]:
+        if force_occupied and not engine.decision.occupancy(day, s, plan)[0]:
             plan.occupied = True  # refining a day that runs nothing: it now counts as occupied
             engine.store.put(KIND_PLAN, plan.date, plan.model_dump())
         chapters, keep = _snapshot_chapters(engine, day, s, plan)
-        tmpl = engine._template_for(day, s)
+        tmpl = engine.decision.template_for(day, s)
         plan.presence = tmpl.presence.model_copy(deep=True) if tmpl and tmpl.presence else None
         plan.default_chapter = tmpl.default_chapter if tmpl else None
         plan.unnamed_lamps = tmpl.unnamed_lamps if tmpl else None
@@ -102,7 +102,7 @@ def copy_day(engine: Engine, source: date, targets: list[date]) -> list[DayPlan]
     explicit template choice are left alone."""
     s, src_plan = engine.settings(), engine.plan(source)
     chapters, keep = _snapshot_chapters(engine, source, s, src_plan)
-    src_tmpl = engine._template_for(source, s)
+    src_tmpl = engine.decision.template_for(source, s)
     src_presence = src_plan.presence if src_plan and src_plan.chapters is not None else (src_tmpl.presence if src_tmpl else None)
     src_own = src_plan is not None and src_plan.chapters is not None
     src_default = src_plan.default_chapter if src_own else (src_tmpl.default_chapter if src_tmpl else None)

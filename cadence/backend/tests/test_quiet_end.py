@@ -14,6 +14,7 @@ import pytest
 from cadence.engine import engine as engine_module
 from cadence.engine import hands
 from cadence.engine.by_hand import put_back
+from cadence.engine.day.defaults import DayDefaults
 from cadence.engine.engine import KIND_PLAN, KIND_TEMPLATE, LIGHTS_FOUND_ON, Engine
 from cadence.engine.quiet import MAX_QUIET_MINUTES, quiet_for, quiet_step
 from cadence.engine.schedule import resolve_day
@@ -882,13 +883,13 @@ async def test_a_chapter_of_the_night_that_would_fade_out_starts_by_light(store,
 async def test_a_start_by_light_asks_a_quiet_end_and_writes_nothing(site):
     e, ha = site
     row = copy.deepcopy(next(r for r in e.last_status.timeline if r.chapter_id == "evening"))
-    ch = next(c for c in e._chapters_for(date(2026, 9, 22), e.settings(), live=True) if c.id == "evening")
-    pick = e._day_pick(date(2026, 9, 22), e.settings())
-    dflt = e._default_for(pick, e.settings())
+    ch = next(c for c in e.rows.chapters_for(date(2026, 9, 22), e.settings(), live=True) if c.id == "evening")
+    pick = e.defaults.day_pick(date(2026, 9, 22), e.settings())
+    dflt = e.defaults.default_for(pick, e.settings())
 
     def asked(when: str) -> bool:
         was, before = row.model_dump(), _everything(e)
-        t = Today(Moment(e.settings(), at(when)), None, pick, dflt, pick, e._default_for)
+        t = Today(Moment(e.settings(), at(when)), None, pick, dflt, pick, e.defaults.default_for)
         comes = e._arm_end(t, date(2026, 9, 22), row, ch, None, ask=True)
         assert row.model_dump() == was and _differences(before, _everything(e)) == {}
         return comes
@@ -1528,8 +1529,8 @@ async def test_the_tick_works_out_todays_default_once(site, monkeypatch):
     _tmpl(e, _ch("late", clock("22:30")), default="owl", tid="other", name="Other")
     for day in ("2026-09-21", "2026-09-23"):
         _plan(e, day, template_id="other")
-    read, real = [], Engine._read_default
-    monkeypatch.setattr(Engine, "_read_default", lambda self, ref: (read.append(ref), real(self, ref))[1])
+    read, real = [], DayDefaults.read_default
+    monkeypatch.setattr(DayDefaults, "read_default", lambda self, ref: (read.append(ref), real(self, ref))[1])
 
     async def times(when: str) -> int:
         read.clear()

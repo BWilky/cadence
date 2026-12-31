@@ -14,6 +14,7 @@ import pytest
 
 from cadence.chapters import KIND_CHAPTER
 from cadence.engine import hands
+from cadence.engine.day.defaults import DayDefaults
 from cadence.engine.engine import KIND_PLAN, KIND_SCENE, KIND_TEMPLATE, Engine
 from cadence.engine.lamp_runner import LampRunner
 from cadence.engine.lamps import LampTarget
@@ -114,7 +115,7 @@ async def test_with_no_default_the_default_takes_over_nowhere_and_ends_no_night(
     changes nothing the day sends, says, records or saves. It does not compare with 0.22.0 (this template has ends, which
     0.22.0 did not know); `tests/test_as_before.py` compares a template with neither against a day recorded from it."""
     monkeypatch.setattr(ends, "_late_day", _ends_day)
-    read = Engine._default_for
+    read = DayDefaults.default_for
     step = Engine._beneath_step
     found: list = []
     entered: list = []
@@ -128,10 +129,10 @@ async def test_with_no_default_the_default_takes_over_nowhere_and_ends_no_night(
         return entered[-1]
 
     with monkeypatch.context() as off:
-        off.setattr(Engine, "_default_for", lambda self, pick, s: None)  # the default's part forced off
-        off.setattr(Engine, "_picks_default", lambda self, day, s: False)
+        off.setattr(DayDefaults, "default_for", lambda self, pick, s: None)  # the default's part forced off
+        off.setattr(DayDefaults, "picks_default", lambda self, day, s: False)
         before = await ends._whole_day(tmp_path, "off", late=True)
-    monkeypatch.setattr(Engine, "_default_for", reading)
+    monkeypatch.setattr(DayDefaults, "default_for", reading)
     monkeypatch.setattr(Engine, "_beneath_step", stepping)
     nights: list[int] = []
     end_night = LampRunner.end_night

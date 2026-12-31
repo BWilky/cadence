@@ -111,7 +111,7 @@ def _switch(eng, value: bool | None, cid: str = "group", day: date = NEXT) -> No
 
 
 def _ahead(eng, day: date) -> dict:
-    return eng._decide(day, eng.settings(), eng.plan(day))
+    return eng.decision.decide(day, eng.settings(), eng.plan(day))
 
 
 # ---------------------------------------------------------------------------------------------------- a day that begins during an outage
@@ -654,13 +654,13 @@ async def test_today_is_judged_once_more_for_its_words_only_where_a_rule_waits_o
     del fake_ha.states["input_boolean.guests"]
     await _tick(eng, DAY, 0, 5)
     judged: list = []
-    judge = eng._judge_day
-    monkeypatch.setattr(eng, "_judge_day", lambda *a, **kw: (judged.append(a[0]), judge(*a, **kw))[1])
-    today = eng._decide(DAY, eng.settings(), None)
+    judge = eng.decision.judge_day
+    monkeypatch.setattr(eng.decision, "judge_day", lambda *a, **kw: (judged.append(a[0]), judge(*a, **kw))[1])
+    today = eng.decision.decide(DAY, eng.settings(), None)
     assert [p.rule_id for p in today["pending"]] == ["guests"] and today["reason"] == "default" and judged == []
     await _out(eng, fake_ha, 1)
     judged.clear()
-    assert eng._decide(DAY, eng.settings(), None)["reason"] == f"default · {WORDS}" and judged == [DAY]
+    assert eng.decision.decide(DAY, eng.settings(), None)["reason"] == f"default · {WORDS}" and judged == [DAY]
 
 
 async def test_a_coming_day_goes_with_a_booking_read_on_the_calendar_that_answers(eng, fake_ha):

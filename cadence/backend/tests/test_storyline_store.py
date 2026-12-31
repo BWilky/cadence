@@ -1,3 +1,5 @@
+import importlib
+import pkgutil
 import re
 from pathlib import Path
 
@@ -165,10 +167,11 @@ SHARED = {"settings", "away", "storyline"}
 
 
 def test_every_kind_the_engine_stores_is_placed():
-    from cadence import storylines
-    from cadence.engine import engine as engine_module
+    from cadence import engine, storylines
 
-    used = {value for name, value in vars(engine_module).items() if name.startswith("KIND_") and isinstance(value, str)}
+    modules = [importlib.import_module(m.name) for m in pkgutil.walk_packages(engine.__path__, "cadence.engine.")]
+    assert {"cadence.engine.engine", "cadence.engine.day.defaults"} <= {m.__name__ for m in modules}
+    used = {value for m in modules for name, value in vars(m).items() if name.startswith("KIND_") and isinstance(value, str)}
     assert used, "the engine names no stored kinds: this test no longer reads them"
     placed = storylines._TAGGED | storylines._KEYED | SHARED
     assert used <= placed, f"stored kinds that no storyline set or SHARED list places: {sorted(used - placed)}"

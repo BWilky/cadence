@@ -25,7 +25,7 @@ class Moment:
 
 @dataclass(frozen=True)
 class Pick:
-    """What picks a day's default beneath. `Engine._pick_from` alone makes one, so whoever is handed it need not ask again whose
+    """What picks a day's default beneath. `DayDefaults.pick_from` alone makes one, so whoever is handed it need not ask again whose
     choice it is."""
 
     own: Template | DayPlan | None  # the day's template, or the day itself when it has chapters of its own. None: it runs no template
@@ -46,7 +46,7 @@ class Today:
     pick: Pick
     dflt: Chapter | None  # today's default beneath, read. None: there is none, or one that cannot be read
     ypick: Pick  # what picks yesterday's
-    read_default: Callable[[Pick, Settings], Chapter | None]  # `Engine._default_for`
+    read_default: Callable[[Pick, Settings], Chapter | None]  # `DayDefaults.default_for`
 
     @property
     def day(self) -> date:
