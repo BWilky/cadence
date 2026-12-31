@@ -19,7 +19,7 @@ from .sending.look_on import LookOn
 from .timetable.remembered import Remembered
 
 # Not written while there is nothing to say, so that a site that does not use them has the record it always had.
-WHILE_THERE_IS_ONE = {"ended", "hand_seen", "calendar_says", "judged_on", "dry_hold", "pause"}
+WHILE_THERE_IS_ONE = {"ended", "early", "hand_seen", "calendar_says", "judged_on", "dry_hold", "pause"}
 
 
 class Kept:
@@ -64,7 +64,7 @@ class Kept:
     def save(self) -> None:
         """Each part's own, under its key and in this order. A key of `WHILE_THERE_IS_ONE` is left out while its part has nothing (None)."""
         applied, transition = self.look_on.stored()
-        triggered, released, ended = self.remembered.stored()
+        triggered, released, ended, early = self.remembered.stored()
         hand_seen, judged_on = self.rules_today.stored()
         record = {
             "applied": applied,
@@ -73,6 +73,7 @@ class Kept:
             "triggered": triggered,
             "released": released,
             "ended": ended,
+            "early": early,
             "hand_seen": hand_seen,
             "calendar_says": self.fixed_day.stored(),
             "judged_on": judged_on,

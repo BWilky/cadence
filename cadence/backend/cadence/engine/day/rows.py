@@ -49,7 +49,7 @@ class DayRows:
 
     def rows_of(self, day: date, t: Template | None, p: DayPlan | None, s: Settings, *, on_away: bool = False) -> list[ResolvedChapter]:
         """The rows of a day, worked out from its template and its plan as they were read, and from what is remembered of its starts
-        and ends. `on_away`: the template is the Away template's, and the plan plays no part."""
+        and ends, a person's early starts among them. `on_away`: the template is the Away template's, and the plan plays no part."""
         chapters = self.laid_out(day, t, None if on_away else p, s)
         # Apply previously triggered conditional starts, starts by light, and waiting ends that came.
         for r in chapters:
@@ -68,7 +68,20 @@ class DayRows:
             if r.end_pending and key in self.remembered.ended:
                 r.end = self.remembered.ended[key]
                 r.end_pending = False
+        self._start_early(day, chapters, on_away)
         return chapters
+
+    def _start_early(self, day: date, chapters: list[ResolvedChapter], on_away: bool) -> None:
+        """The chapters a person started before their time (`remembered.early`): each starts then, whatever it waits for, and the
+        chapters before it that had not started by then do not run that day. Its row keeps its own time as `nominal`."""
+        for i, r in enumerate(chapters):
+            early = self.remembered.early.get(self.key(day, r.chapter_id, away=on_away))
+            if early is None:
+                continue
+            r.start, r.pending_condition, r.by = early, False, "hand"
+            for jumped in chapters[:i]:
+                if jumped.start is None or datetime.fromisoformat(jumped.start) > datetime.fromisoformat(early):
+                    jumped.enabled = False
 
     def laid_out(self, day: date, t: Template | None, p: DayPlan | None, s: Settings) -> list[ResolvedChapter]:
         """The rows of a day by its template and its plan alone, nothing remembered: with their times, and their sensors by the names

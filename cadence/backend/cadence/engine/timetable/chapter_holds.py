@@ -34,9 +34,9 @@ class ChapterHolds:
             return False, None, None
         now = moment.now
         start = datetime.fromisoformat(r.start)
-        # A chapter that started by light reads its hard end against its sun time (`nominal`), as its end is read: a template
-        # means the same on a dark day as on a clear one. Every other row counts from its start, as always.
-        base = datetime.fromisoformat(r.nominal) if r.by == "light" else start
+        # A chapter that started before its time, by light or by hand, reads its hard end against that time (`nominal`), as its
+        # end is read: a template means the same on a dark day as on a clear one. Every other row counts from its start, as always.
+        base = datetime.fromisoformat(r.nominal) if r.by else start
         end = hold_end(src, base, ch.hold.latest, self.place.tz(), tail=r.tail)  # (a row marked after midnight: from its start's date)
         key = self.rows.key(src, ch.id)
         rel = self.remembered.released.get(key)
@@ -127,6 +127,8 @@ class ChapterHolds:
             if not r.enabled or not r.start:
                 continue
             start = datetime.fromisoformat(r.start)
+            if r.by == "hand":
+                active = release = None  # started by a person: no hold before it counts any more
             if active and start <= now:
                 r.start = None
                 r.pending_condition = True

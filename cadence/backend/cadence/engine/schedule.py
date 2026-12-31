@@ -241,6 +241,14 @@ def next_after(chapters: list[ResolvedChapter], now: datetime) -> ResolvedChapte
     return None
 
 
+def still_to_come(chapters: list[ResolvedChapter], now: datetime) -> list[ResolvedChapter]:
+    """The chapters a person can start early: those switched on that come after the last one started (all, when none has). Not one
+    marked after midnight."""
+    last = latest_before(chapters, now)
+    after = chapters[chapters.index(last) + 1 :] if last is not None else chapters
+    return [r for r in after if r.enabled and not r.tail]
+
+
 def covering(chapters: list[ResolvedChapter], now: datetime) -> ResolvedChapter | None:
     """The chapter running at `now`: the latest one started, unless it has ended (an ended row never hands back to an earlier one)."""
     cur = latest_before(chapters, now)
