@@ -835,7 +835,7 @@ async def test_the_first_tick_with_no_place_known_ends_releases_and_triggers_not
     assert (eng.remembered.ended, eng.remembered.released, eng.remembered.triggered) == ({}, {}, {})
     saved = store.get(KIND_RUNTIME, "state") or {}
     assert not saved.get("ended") and not saved.get("released") and not saved.get("triggered")
-    assert eng._night_default is None and eng._night_went is None
+    assert eng.gaps.night_default is None and eng.gaps.night_went is None
     await eng.stop()
 
 

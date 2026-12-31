@@ -19,6 +19,7 @@ from cadence.engine.engine import KIND_PLAN, KIND_SCENE, KIND_TEMPLATE, Engine
 from cadence.engine.lamp_runner import LampRunner
 from cadence.engine.lamps import LampTarget
 from cadence.engine.publish import CHAPTER_ENTITY, STATUS_ENTITY
+from cadence.engine.timetable.gaps import Gaps
 from cadence.models import (
     CadenceScene,
     ChapterDef,
@@ -116,7 +117,7 @@ async def test_with_no_default_the_default_takes_over_nowhere_and_ends_no_night(
     0.22.0 did not know); `tests/test_as_before.py` compares a template with neither against a day recorded from it."""
     monkeypatch.setattr(ends, "_late_day", _ends_day)
     read = DayDefaults.default_for
-    step = Engine._beneath_step
+    step = Gaps.fill
     found: list = []
     entered: list = []
 
@@ -133,7 +134,7 @@ async def test_with_no_default_the_default_takes_over_nowhere_and_ends_no_night(
         off.setattr(DayDefaults, "picks_default", lambda self, day, s: False)
         before = await ends._whole_day(tmp_path, "off", late=True)
     monkeypatch.setattr(DayDefaults, "default_for", reading)
-    monkeypatch.setattr(Engine, "_beneath_step", stepping)
+    monkeypatch.setattr(Gaps, "fill", stepping)
     nights: list[int] = []
     end_night = LampRunner.end_night
     monkeypatch.setattr(LampRunner, "end_night", lambda self: (nights.append(1), end_night(self))[1])
@@ -501,7 +502,7 @@ async def test_the_default_does_not_take_over_before_home_assistant_has_said_whe
     eng.lamps.end_night = lambda: (nights.append(1), real())[1]
     _freeze(eng, ends.utc(at(18, 0)))
     await eng.tick()
-    assert _chapter(eng) is None and eng._night_seen is None and eng._beneath_took is None
+    assert _chapter(eng) is None and eng._night_seen is None and eng.gaps.took is None
     assert eng.applied is None and eng.remembered.ended == {}
     fake_ha.connected.set()
     eng._on_connection(True)

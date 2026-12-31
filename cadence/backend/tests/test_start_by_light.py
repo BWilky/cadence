@@ -20,6 +20,7 @@ import pytest
 
 from cadence.engine import engine as engine_module
 from cadence.engine.engine import KIND_RUNTIME, Engine
+from cadence.engine.timetable.starts import Starts
 from cadence.engine.today import Moment, Today
 from cadence.models import ChapterOverride, ChapterStart, Variant
 
@@ -209,8 +210,8 @@ async def test_a_template_with_no_light_start_never_arms_one(engine, fake_ha, tm
     midnight), on a template carried over from yesterday, and on the night template of the previous release (a row marked after
     midnight, the night's step, a restart), the new step is called on every tick and from the night's step, and no line of it
     past its first test ever runs. A positive control shows the spy sees the lines past it when a row is a light start."""
-    gate = _gate(Engine._arm_light)
-    with _lines_run(Engine._arm_light) as seen:
+    gate = _gate(Starts._arm_light)
+    with _lines_run(Starts._arm_light) as seen:
         for late in (False, True):
             await ends._whole_day(tmp_path, f"seed{late}", late=late)
         await _a_night_with_a_restart(tmp_path)
@@ -218,7 +219,7 @@ async def test_a_template_with_no_light_start_never_arms_one(engine, fake_ha, tm
     assert seen["lines"] and set(seen["lines"]) <= gate
     _dusk_day(engine, fake_ha)
     _lux(fake_ha, 30)
-    with _lines_run(Engine._arm_light) as control:
+    with _lines_run(Starts._arm_light) as control:
         await _walk(engine, at(17, 30), at(17, 45))
     assert set(control["lines"]) - gate  # (the spy sees what runs past the gate)
     assert _chapter(engine) == "dusk"
