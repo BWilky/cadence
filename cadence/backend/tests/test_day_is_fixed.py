@@ -12,7 +12,7 @@ from datetime import date, timedelta
 
 import pytest
 
-from cadence.engine.rules import Switch, waits_on_calendar
+from cadence.engine.rules import DayFacts, Switch, waits_on_calendar
 from cadence.models import Chapter, ChapterStart, NamedCondition, TemplateRule
 from cadence.seed import load_seed
 from cadence.services import conditions, day_views, planner
@@ -508,7 +508,7 @@ def test_what_waits_on_a_calendar():
     unsure = {"group_in": Switch(None, "could not be read")}
 
     def waits(*conditions, events=unread, by_hand=None) -> bool:
-        return waits_on_calendar(_rule(*conditions), DAY, events, named, by_hand)
+        return waits_on_calendar(_rule(*conditions), DayFacts(DAY, events, named=named, switches=by_hand or {}))
 
     # A calendar condition of its own, whatever else waits; the day not read at all
     assert waits(_cal()) and waits(_cal(negate=True)) and waits(_cal(), _sensor()) and waits(_cal(), events=None)
@@ -522,4 +522,4 @@ def test_what_waits_on_a_calendar():
     assert not waits(_cal(), _weekdays(6)) and not waits(_named("both"), events=[]) and not waits(_cal(calendars=(SOUTH,)))
     assert not waits(_cal(), events=visit) and not waits(_weekdays())
     assert not waits(_named("booked"), by_hand={"booked": True}) and not waits(_named("booked"), by_hand={"booked": Switch(False, "Cadence: Vacant")})
-    assert not waits_on_calendar(_rule(_cal()).model_copy(update={"enabled": False}), DAY, unread)
+    assert not waits_on_calendar(_rule(_cal()).model_copy(update={"enabled": False}), DayFacts(DAY, unread))

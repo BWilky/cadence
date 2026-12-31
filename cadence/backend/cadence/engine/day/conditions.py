@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from datetime import date
 
 from ...ha.client import HAClient
 from ...models import DayPick, NamedCondition, RuleCondition, Settings
 from ...storylines import SwitchedByHand
-from ..rules import Switch, condition_picks, eval_condition, named_conditions, picked, reads_sensor, winning_pick
+from ..rules import DayFacts, Switch, condition_picks, eval_condition, named_conditions, picked, reads_sensor, winning_pick, with_named
 from ..sensors import Sensors
 from .calendars import CalendarReader, Calendars, DayRead
 
@@ -52,6 +52,30 @@ class DayConditions:
         picks = picked(named, self.pick_titles(read.known if known else read.now, s), self.pick_titles(read.last, s))
         return {**picks, **{cid: on for cid, on in app.items() if cid in named}}
 
+    def facts(
+        self,
+        day: date,
+        s: Settings,
+        conds: Iterable[RuleCondition],
+        read: DayRead,
+        *,
+        live: bool,
+        hand: Mapping[str, bool] | None = None,
+        known: bool = False,
+    ) -> DayFacts:
+        """What `conds` are judged on for `day`: the one place it is put together, for the rules, the looks, the music and what is
+        reported. The calendars, events and picks alike, as `read` has them now, or with `known` as they last said too. `live`: the
+        sensors as they are. `hand`: other switches in the app than the day's own."""
+        named = named_conditions(s)
+        return DayFacts(
+            day=day,
+            events=self.calendars.events(read, s, with_named(conds, named), known=known),
+            sensor=(lambda ref: self.sensors.state(ref, s)) if live else None,
+            numeric=self.ha.numeric if live else None,
+            named=named,
+            switches=self.switches(day, s, named, read, hand, known=known),
+        )
+
     def judge_all(self, day: date, s: Settings, read: DayRead, *, live: bool) -> list[tuple[NamedCondition, bool | None, str, bool | None]]:
         """Each of the site's named conditions judged for `day` with what is known now, in the site's order: (condition,
         answer, why, switched by hand for the date or None). The calendars, events and picks alike, as `read` has them
@@ -60,26 +84,22 @@ class DayConditions:
         Assistant is away. The switches for the date, and the sensors only when `live`. Not live, one that reads a sensor cannot be
         told: the why says it is told on the day, or names a calendar it reads (for a pick too) that could not be read, which is
         what can be put right. A site with no named condition reads nothing."""
-        named = named_conditions(s)
-        if not named:
+        if not s.named_conditions:
             return []
+        hand = self.by_hand(day, named_conditions(s))
+        refs = [RuleCondition(kind="named", condition_id=n.id) for n in s.named_conditions]
         with self.calendars.without_asking():
-            events = self.calendars.events(read, s, [c for n in s.named_conditions for c in n.conditions], known=True)
-        hand = self.by_hand(day, named)
-        switches = self.switches(day, s, named, read, hand, known=True)
-        sensor = (lambda ref: self.sensors.state(ref, s)) if live else None
-        numeric = self.ha.numeric if live else None
+            facts = self.facts(day, s, refs, read, live=live, hand=hand, known=True)
         out: list[tuple[NamedCondition, bool | None, str, bool | None]] = []
-        for n in s.named_conditions:
-            ref = RuleCondition(kind="named", condition_id=n.id)
-            ok, why = eval_condition(ref, day, events, sensor, numeric, named, switches)
+        for n, ref in zip(s.named_conditions, refs, strict=True):
+            ok, why = eval_condition(ref, facts)
             if ok is None and not live and n.id not in hand:
-                calendars = (eval_condition(c, day, events, None, None) for c in n.conditions if c.kind == "calendar")
-                switch = switches.get(n.id)  # a `Switch` here names the calendar that could hold a pick: one with no read that counts
+                calendars = (eval_condition(c, facts) for c in n.conditions if c.kind == "calendar")
+                switch = facts.switches.get(n.id)  # a `Switch` here names the calendar that could hold a pick: one with no read that counts
                 unread = next((w for o, w in calendars if o is None), switch.by if isinstance(switch, Switch) else None)
                 if unread is not None:
                     why = unread
-                elif reads_sensor(ref, named) and not any(c.kind == "named" for c in n.conditions):
+                elif reads_sensor(ref, facts.named) and not any(c.kind == "named" for c in n.conditions):
                     why = ON_THE_DAY
             out.append((n, ok, why, hand.get(n.id)))
         return out

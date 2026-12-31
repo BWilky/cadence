@@ -6,7 +6,7 @@ from __future__ import annotations
 import copy
 from datetime import timedelta
 
-from cadence.engine.rules import eval_condition
+from cadence.engine.rules import DayFacts, eval_condition
 from cadence.models import RuleCondition
 
 from .test_storylines_api import _site_client
@@ -422,5 +422,5 @@ def test_a_named_condition_cannot_be_judged_yet():
 
     for negate in (False, True):
         cond = RuleCondition(kind="named", condition_id="group_in", negate=negate)
-        assert eval_condition(cond, date(2026, 6, 1), [], lambda ref: "on", lambda ref: 1.0)[0] is None
-        assert eval_condition(cond, date(2026, 6, 1), None, None, None)[0] is None
+        assert eval_condition(cond, DayFacts(date(2026, 6, 1), [], lambda ref: "on", lambda ref: 1.0))[0] is None
+        assert eval_condition(cond, DayFacts(date(2026, 6, 1), None))[0] is None

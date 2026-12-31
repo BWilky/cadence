@@ -5,13 +5,11 @@ from __future__ import annotations
 from datetime import date, datetime
 from typing import NamedTuple
 
-from ...ha.client import HAClient
 from ...models import DayPlan, RuleMatch, Settings, Template
 from ...store import KIND_TEMPLATE, Store
 from ...storylines import StorylineStore
-from ..rules import cannot_tell, match_rule, named_conditions, reads_sensor, waits_on_calendar, with_named
+from ..rules import cannot_tell, match_rule, named_conditions, reads_sensor, waits_on_calendar
 from ..schedule import at
-from ..sensors import Sensors
 from ..ties import Asks, Place
 from .calendars import LAST_KNOWN, CalendarReader, DayRead
 from .conditions import DayConditions
@@ -36,19 +34,15 @@ class Judging(NamedTuple):
 class DayDecision:
     def __init__(
         self,
-        ha: HAClient,
         store: Store | StorylineStore,
         ask: Asks,
         place: Place,
-        sensors: Sensors,
         calendars: CalendarReader,
         conditions: DayConditions,
     ) -> None:
-        self.ha = ha
         self.store = store
         self.ask = ask
         self.place = place
-        self.sensors = sensors
         self.calendars = calendars
         self.conditions = conditions
 
@@ -135,28 +129,24 @@ class DayDecision:
         the templates unread. For `judge_day`; by itself only where what was last said must not count, or to check the rules on a
         read given as the day's (`try_event`, `coming_matches`)."""
         read = read or self.calendars.day_read(day, s)
-        named = named_conditions(s)
-        switches = self.conditions.switches(day, s, named, read, hand)
-        events = self.calendars.events(read, s, with_named((c for r in s.rules if r.enabled for c in r.conditions), named))
+        facts = self.conditions.facts(day, s, (c for r in s.rules if r.enabled for c in r.conditions), read, live=live, hand=hand)
         templates = self.ask.templates() if names else {}
-        sensor = (lambda ref: self.sensors.state(ref, s)) if live else None
-        numeric = self.ha.numeric if live else None
         matches: list[RuleMatch] = []
         pending: list[RuleMatch] = []
         cannot: set[str] = set()
         waits: set[str] = set()
         whys: dict[str, str] = {}
         for rule in s.rules:
-            ok, why = match_rule(rule, day, events, sensor, numeric, named=named, by_hand=switches)
+            ok, why = match_rule(rule, facts)
             whys[rule.id] = why
             if ok is False:
                 continue
             t = templates.get(rule.template_id) if rule.template_id else None
             m = RuleMatch(rule_id=rule.id, rule_name=rule.name, template_id=rule.template_id, template_name=t.name if t else None, why=why)
             (matches if ok else pending).append(m)
-            if ok is None and cannot_tell(rule, day, events, sensor, numeric, named, switches):
+            if ok is None and cannot_tell(rule, facts):
                 cannot.add(rule.id)
-                if waits_on_calendar(rule, day, events, named, switches):
+                if waits_on_calendar(rule, facts):
                     waits.add(rule.id)
         return Judging(matches, self.reaches(s, matches, cannot if live else waits), whys, pending, waits)
 

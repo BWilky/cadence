@@ -884,7 +884,7 @@ async def test_a_rule_changed_before_decide_by_counts_at_the_next_read(eng, fake
 
 
 def test_cannot_tell_is_a_calendar_not_read_or_a_named_condition_not_told_never_a_plain_sensor():
-    from cadence.engine.rules import cannot_tell, match_rule
+    from cadence.engine.rules import DayFacts, cannot_tell, match_rule
 
     group = NamedCondition(id="group_in", name="Group in", conditions=[_cal()])
     named = {"group_in": group}
@@ -909,9 +909,10 @@ def test_cannot_tell_is_a_calendar_not_read_or_a_named_condition_not_told_never_
         (TemplateRule(id="i", name="i", conditions=[_cal()]), {NORTH: [{"summary": "x"}], SOUTH: None}, False),  # holds
     ]
     for rule, events, want in cases:
-        assert cannot_tell(rule, DAY, events, sensor, numeric, named, {}) is want, rule.id
+        facts = DayFacts(DAY, events, sensor, numeric, named)
+        assert cannot_tell(rule, facts) is want, rule.id
         if want:
-            assert match_rule(rule, DAY, events, sensor, numeric, named, {})[0] is None
+            assert match_rule(rule, facts)[0] is None
 
 
 async def test_a_day_put_back_on_the_default_is_taken_again_as_a_first_decision(eng, fake_ha):

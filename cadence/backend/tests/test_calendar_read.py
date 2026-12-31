@@ -297,13 +297,13 @@ AS_BEFORE = [
 
 
 def _rules_seen(monkeypatch) -> list[tuple[str, date, object]]:
-    """What the engine gives the rules: (rule id, day, the events argument), for every rule it judges."""
+    """What the engine gives the rules: (rule id, day, the events), for every rule it judges."""
     seen: list[tuple[str, date, object]] = []
     real = decision.match_rule
 
-    def spy(rule, day, events, *args, **kwargs):
-        seen.append((rule.id, day, events))
-        return real(rule, day, events, *args, **kwargs)
+    def spy(rule, facts):
+        seen.append((rule.id, facts.day, facts.events))
+        return real(rule, facts)
 
     for module in (decision, rule_checks):  # (the day's judging, and the rule preview's)
         monkeypatch.setattr(module, "match_rule", spy)

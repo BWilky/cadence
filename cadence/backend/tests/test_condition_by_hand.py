@@ -410,9 +410,9 @@ async def test_a_switch_for_a_condition_that_was_removed_is_ignored_and_dropped(
     seen: list = []
     real = decision.match_rule
 
-    def spy(*a, **k):
-        seen.append((a[1], k.get("by_hand")))
-        return real(*a, **k)
+    def spy(rule, facts):
+        seen.append((facts.day, facts.switches))
+        return real(rule, facts)
 
     for module in (decision, rule_checks):  # (the day's judging, and the rule preview's)
         monkeypatch.setattr(module, "match_rule", spy)

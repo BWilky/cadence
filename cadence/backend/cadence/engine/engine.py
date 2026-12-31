@@ -377,8 +377,8 @@ class Engine:
             ha, ask, tell, place, choices_read=lambda: self.choices.reads_calendar
         )
         self.conditions = DayConditions(ha, self.switches, self.sensors, self.calendars)
-        self.choices = Choices(ha, ask, place, self.sensors, self.calendars, self.conditions)
-        self.decision = DayDecision(ha, store, ask, place, self.sensors, self.calendars, self.conditions)
+        self.choices = Choices(ask, place, self.calendars, self.conditions)
+        self.decision = DayDecision(store, ask, place, self.calendars, self.conditions)
         self.defaults = DayDefaults(store, ask, tell, self.decision)
         self.rows = DayRows(
             ask, place, self.sensors, self.choices, self.decision, started=lambda: self.triggered, ended=lambda: self.ended

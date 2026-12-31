@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import replace
 from datetime import date
 from typing import TYPE_CHECKING
 
 from ..engine.day.calendars import DAYS_AHEAD, DayRead
 from ..engine.day.conditions import ON_THE_DAY
-from ..engine.rules import match_rule, named_conditions, pick_word, picked, reads_sensor, rule_events, spelt, with_named
+from ..engine.rules import match_rule, named_conditions, pick_word, picked, reads_sensor, rule_events, spelt
 from ..engine.schedule import add_days
 from ..models import Settings, TemplateRule
 
@@ -24,16 +25,14 @@ async def preview_rule(engine: Engine, rule: TemplateRule, start: date, end: dat
     could not be read; a named condition switched for the date, by hand or by a calendar pick, is judged). Other rules
     are ignored: this previews the rule by itself."""
     s = engine.settings()
-    named = named_conditions(s)
-    conds = with_named(rule.conditions, named)
     per_day = await engine.calendars.fetch(start, end)
     out: list[dict] = []
     d = start
     while d <= end:
         read = engine.calendars.day_read(d, s, per_day[d.isoformat()])
-        ok, why = match_rule(
-            rule, d, engine.calendars.events(read, s, conds), named=named, by_hand=engine.conditions.switches(d, s, named, read, known=True)
-        )
+        facts = engine.conditions.facts(d, s, rule.conditions, read, live=False)
+        # The events as read now (`day_read` says why), the picks as last known too.
+        ok, why = match_rule(rule, replace(facts, switches=engine.conditions.switches(d, s, facts.named, read, known=True)))
         if ok is not False:
             out.append({"date": d.isoformat(), "why": why, "day_of": ok is None})
         d = add_days(d, 1)

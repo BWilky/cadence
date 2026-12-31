@@ -8,6 +8,7 @@ import pytest
 
 from cadence.engine.rules import (
     ConditionPick,
+    DayFacts,
     Switch,
     cannot_tell,
     condition_picks,
@@ -64,10 +65,13 @@ NAMED = {
 }
 
 
+def facts(day, events, sensor=None, numeric=None, named=None, by_hand=None):
+    return DayFacts(day, events, sensor, numeric, named or {}, by_hand or {})
+
+
 def judge(cond, events=(), by_hand=None, sensors=True, day=DAY):
-    return eval_condition(
-        cond, day, None if events is None else list(events), STATES.get if sensors else None, NUMBERS.get if sensors else None, NAMED, by_hand
-    )
+    read = (STATES.get, NUMBERS.get) if sensors else (None, None)
+    return eval_condition(cond, facts(day, None if events is None else list(events), *read, NAMED, by_hand))
 
 
 # (id, events, expected plain answer): each written out by hand
@@ -144,8 +148,8 @@ def test_by_hand_on_off_and_unset():
 
 def test_without_named_given_a_named_condition_cannot_be_told():
     c = _ref("holds")
-    assert eval_condition(c, DAY, [], None, None) == (None, "the condition was removed")
-    assert eval_condition(_ref("holds", negate=True), DAY, [], None, None)[0] is None
+    assert eval_condition(c, facts(DAY, [], None, None)) == (None, "the condition was removed")
+    assert eval_condition(_ref("holds", negate=True), facts(DAY, [], None, None))[0] is None
 
 
 def test_sensor_inside_a_named_condition_that_is_not_answering_cannot_be_told():
@@ -160,15 +164,15 @@ def test_sensor_inside_a_named_condition_that_is_not_answering_cannot_be_told():
 
 def test_the_same_sensor_directly_in_a_rule_reads_as_today():
     gone = RuleCondition(kind="entity", entity_id="input_boolean.gone")
-    assert eval_condition(gone, DAY, [], STATES.get, NUMBERS.get) == (False, "input_boolean.gone is unavailable")
+    assert eval_condition(gone, facts(DAY, [], STATES.get, NUMBERS.get)) == (False, "input_boolean.gone is unavailable")
     negated = RuleCondition(kind="entity", entity_id="input_boolean.gone", negate=True)
-    assert eval_condition(negated, DAY, [], STATES.get, NUMBERS.get) == (True, "not input_boolean.gone is unavailable")
-    assert eval_condition(gone, DAY, [], STATES.get, NUMBERS.get, NAMED, {}) == (False, "input_boolean.gone is unavailable")
+    assert eval_condition(negated, facts(DAY, [], STATES.get, NUMBERS.get)) == (True, "not input_boolean.gone is unavailable")
+    assert eval_condition(gone, facts(DAY, [], STATES.get, NUMBERS.get, NAMED, {})) == (False, "input_boolean.gone is unavailable")
     odd = RuleCondition(kind="entity", entity_id="input_boolean.odd", negate=True)
-    assert eval_condition(odd, DAY, [], STATES.get, NUMBERS.get)[0] is True
+    assert eval_condition(odd, facts(DAY, [], STATES.get, NUMBERS.get))[0] is True
     # a sensor the callback has no answer for, directly: None with today's words
-    assert eval_condition(RuleCondition(kind="entity", entity_id="x.y"), DAY, [], {}.get, None) == (None, "x.y unavailable")
-    assert eval_condition(RuleCondition(kind="numeric", entity_id="x.y", above=1), DAY, [], None, {}.get) == (None, "x.y has no number")
+    assert eval_condition(RuleCondition(kind="entity", entity_id="x.y"), facts(DAY, [], {}.get, None)) == (None, "x.y unavailable")
+    assert eval_condition(RuleCondition(kind="numeric", entity_id="x.y", above=1), facts(DAY, [], None, {}.get)) == (None, "x.y has no number")
 
 
 def test_rule_with_named_conditions_three_valued_and():
@@ -176,7 +180,7 @@ def test_rule_with_named_conditions_three_valued_and():
         return TemplateRule(id="r", name="r", conditions=list(conds))
 
     def m(r, events=()):
-        return match_rule(r, DAY, None if events is None else list(events), STATES.get, NUMBERS.get, NAMED, {})
+        return match_rule(r, facts(DAY, None if events is None else list(events), STATES.get, NUMBERS.get, NAMED, {}))
 
     assert m(rule(_ref("holds"), _ref("tells")), [_ev("camp")]) == (True, "Sunday; calendar: camp")
     assert m(rule(_ref("tells"), _ref("fails")), None) == (False, "Sunday")  # False wins over cannot tell
@@ -193,7 +197,7 @@ def _cal(*, calendars=(), negate=False, terms=("camp",)):
 
 
 def _mapped(cond, mapping):
-    return eval_condition(cond, DAY, mapping, None, None)
+    return eval_condition(cond, facts(DAY, mapping, None, None))
 
 
 def test_calendar_mapping_truth_table():
@@ -240,16 +244,16 @@ def test_calendar_mapping_other_fields_still_apply():
 def test_calendar_mapping_inside_a_named_condition():
     r = _ref("tells")
     mapping = {"calendar.a": [], "calendar.b": None}
-    assert eval_condition(r, DAY, mapping, None, None, NAMED, {}) == (None, 'the calendar "calendar.b" could not be read')
+    assert eval_condition(r, facts(DAY, mapping, None, None, NAMED, {})) == (None, 'the calendar "calendar.b" could not be read')
     mapping = {"calendar.a": [_ev("Camp")], "calendar.b": None}
-    assert eval_condition(r, DAY, mapping, None, None, NAMED, {}) == (True, "calendar: Camp")
+    assert eval_condition(r, facts(DAY, mapping, None, None, NAMED, {})) == (True, "calendar: Camp")
 
 
 def test_existing_calendar_forms_unchanged():
     assert _mapped(_cal(), None) == (None, "calendar not loaded")
     assert _mapped(_cal(), []) == (False, "no matching event")  # type: ignore[arg-type]
-    assert eval_condition(_cal(), DAY, [_ev("camp")], None, None) == (True, "calendar: camp")
-    assert eval_condition(_cal(calendars=["calendar.b"]), DAY, [_ev("camp")], None, None) == (False, "no matching event")
+    assert eval_condition(_cal(), facts(DAY, [_ev("camp")], None, None)) == (True, "calendar: camp")
+    assert eval_condition(_cal(calendars=["calendar.b"]), facts(DAY, [_ev("camp")], None, None)) == (False, "no matching event")
 
 
 # ------------------------------------------------------------------------- reads_sensor, describe
@@ -362,7 +366,7 @@ def test_which_pick_is_named_and_which_conditions_it_switches():
 
 def _switched(value, *conditions, events=(), by_hand=True, negate=False):
     named = {"g": _nc("g", "Group in", conditions, by_hand=by_hand)}
-    return eval_condition(_ref("g", negate=negate), DAY, list(events), None, None, named, {"g": value})
+    return eval_condition(_ref("g", negate=negate), facts(DAY, list(events), None, None, named, {"g": value}))
 
 
 def test_a_picked_condition_says_the_calendar_s_event():
@@ -397,7 +401,7 @@ def test_a_rule_on_a_picked_condition():
 
     def judged(value):
         by_hand = {"g": value}
-        return match_rule(rule, DAY, [], None, None, named, by_hand), cannot_tell(rule, DAY, [], None, None, named, by_hand)
+        return match_rule(rule, facts(DAY, [], None, None, named, by_hand)), cannot_tell(rule, facts(DAY, [], None, None, named, by_hand))
 
     assert judged(Switch(True, "Cadence: Occupied")) == ((True, "Sunday; switched on by the calendar: Cadence: Occupied"), False)
     assert judged(Switch(False, "Cadence: Vacant")) == ((False, "switched off by the calendar: Cadence: Vacant"), False)
@@ -453,9 +457,9 @@ def _shapes():
 def test_existing_rule_shapes_judge_the_same_with_or_without_the_new_arguments(events, sensors, day):
     s, n = (STATES.get, NUMBERS.get) if sensors else (None, None)
     for rule in _shapes():
-        plain = match_rule(rule, day, events, s, n)
-        assert match_rule(rule, day, events, s, n, named={}, by_hand={}) == plain
-        assert match_rule(rule, day, events, s, n, NAMED, {"holds": False}) == plain
-        assert match_rule(rule, day, events, s, n, None, None) == plain
+        plain = match_rule(rule, facts(day, events, s, n))
+        assert match_rule(rule, facts(day, events, s, n, named={}, by_hand={})) == plain
+        assert match_rule(rule, facts(day, events, s, n, NAMED, {"holds": False})) == plain
+        assert match_rule(rule, facts(day, events, s, n, None, None)) == plain
         for c in rule.conditions:
-            assert eval_condition(c, day, events, s, n, named={}, by_hand={}) == eval_condition(c, day, events, s, n)
+            assert eval_condition(c, facts(day, events, s, n, named={}, by_hand={})) == eval_condition(c, facts(day, events, s, n))

@@ -4,21 +4,17 @@ from __future__ import annotations
 
 from datetime import date
 
-from ...ha.client import HAClient
 from ...models import Chapter, MusicChoice, ResolvedChapter, RuleCondition, Settings, Variant, VariantCondition
-from ..rules import eval_condition, named_conditions, with_named
-from ..sensors import Sensors
+from ..rules import DayFacts, eval_condition, reads_calendar
 from ..ties import Asks, Place
 from .calendars import CalendarReader
 from .conditions import DayConditions
 
 
 class Choices:
-    def __init__(self, ha: HAClient, ask: Asks, place: Place, sensors: Sensors, calendars: CalendarReader, conditions: DayConditions) -> None:
-        self.ha = ha
+    def __init__(self, ask: Asks, place: Place, calendars: CalendarReader, conditions: DayConditions) -> None:
         self.ask = ask
         self.place = place
-        self.sensors = sensors
         self.calendars = calendars
         self.conditions = conditions
         self.reads_calendar = False  # a look or a music choice whose conditions read a calendar was judged by this storyline
@@ -70,13 +66,16 @@ class Choices:
             return True
         if day is None or not self.place.known():
             return False
-        named, read = named_conditions(s), self.calendars.day_read(day, s)
-        every = with_named(conds, named)
-        if any(c.kind == "calendar" for c in every):
+        facts = self._facts(day, s, conds, live=True)
+        return all(eval_condition(c, facts)[0] is True for c in conds)
+
+    def _facts(self, day: date, s: Settings, conds: list[RuleCondition], *, live: bool) -> DayFacts:
+        """What a look's or a music choice's conditions are judged on: a calendar not read as it last said, and none with no read
+        that counts."""
+        facts = self.conditions.facts(day, s, conds, self.calendars.day_read(day, s), live=live, known=True)
+        if any(reads_calendar(c, facts.named) for c in conds):
             self.reads_calendar = True
-        events = self.calendars.events(read, s, every, known=True)
-        switches = self.conditions.switches(day, s, named, read, known=True)
-        return all(eval_condition(c, day, events, lambda ref: self.sensors.state(ref, s), self.ha.numeric, named, switches)[0] is True for c in conds)
+        return facts
 
     def music(self, ch: Chapter | None, day: date, s: Settings, *, live: bool) -> MusicChoice | None:
         """Which of a chapter's music choices `day` gets: the first whose conditions all hold, top to bottom.
@@ -84,16 +83,9 @@ class Choices:
         condition on a sensor cannot be judged, and a choice that needs one is passed over."""
         if not ch or not ch.music or not ch.music.choices:
             return None
-        named, read = named_conditions(s), self.calendars.day_read(day, s)
-        conds = with_named((c for choice in ch.music.choices for c in choice.when), named)
-        if any(c.kind == "calendar" for c in conds):
-            self.reads_calendar = True
-        events = self.calendars.events(read, s, conds, known=True)  # a choice whose calendar has no read that counts is passed over
-        switches = self.conditions.switches(day, s, named, read, known=True)
-        sensor = (lambda ref: self.sensors.state(ref, s)) if live else None
-        numeric = self.ha.numeric if live else None
+        facts = self._facts(day, s, [c for choice in ch.music.choices for c in choice.when], live=live)
         for choice in ch.music.choices:
-            if all(eval_condition(c, day, events, sensor, numeric, named, switches)[0] is True for c in choice.when):
+            if all(eval_condition(c, facts)[0] is True for c in choice.when):
                 return choice
         return None
 
