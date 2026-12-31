@@ -25,7 +25,7 @@ class Change:
     target: Template | None  # None: the choice is cleared, the day goes back to its rules
     day: date
     when: str  # "now" or "next_chapter"
-    music: str  # what the change does with the music that plays (`Engine._start_music`)
+    music: str  # what the change does with the music that plays (`ChapterMusic.start`)
     fade_minutes: float | None
     replace_own: bool  # also for a day with chapters of its own, which are dropped
 

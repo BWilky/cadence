@@ -196,7 +196,7 @@ async def test_yesterdays_marks_are_not_shown_today(engine, fake_ha):
     assert "failed" not in rows["daytime_am"]["music"][0]
     _freeze(engine, datetime(2026, 9, 25, 9, 0, tzinfo=TZ))
     await _rows(engine, fake_ha)
-    assert not any(k.startswith("2026-09-22") for k in engine.music_failed)  # and they are not kept for ever
+    assert not any(k.startswith("2026-09-22") for k in engine.chapter_music.failed)  # and they are not kept for ever
 
 
 async def test_a_long_error_is_cut_short(engine, fake_ha):

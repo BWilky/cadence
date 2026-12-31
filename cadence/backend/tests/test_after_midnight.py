@@ -339,11 +339,11 @@ async def test_last_nights_waiting_tail_keeps_todays_records(engine, fake_ha):
     await _tick(engine, at(23, 35))
     await _tick(engine, at(0, 40, day=23))
     engine.remembered.released[f"{TOMORROW}|morning"] = at(0, 40, day=23).isoformat()
-    engine.music_failed[f"{TOMORROW}|morning"] = "refused"
+    engine.chapter_music.failed[f"{TOMORROW}|morning"] = "refused"
     fake_ha.set("binary_sensor.asleep", "on")
     assert LATE in await _tick(engine, at(2, 0, day=23))
     assert engine.remembered.triggered == {f"{D}|late": at(2, 0, day=23).isoformat()}
-    assert f"{TOMORROW}|morning" in engine.remembered.released and f"{TOMORROW}|morning" in engine.music_failed
+    assert f"{TOMORROW}|morning" in engine.remembered.released and f"{TOMORROW}|morning" in engine.chapter_music.failed
     assert f"{TOMORROW}|morning" in engine.store.get(KIND_RUNTIME, "state")["released"]
 
 

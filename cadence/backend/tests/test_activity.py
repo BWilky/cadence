@@ -455,12 +455,12 @@ async def test_refused_music_is_one_event(engine, fake_ha):
     [e] = _of(engine, "music_failed")
     assert (e["entity_id"], e["label"], e["error"]) == ("media_player.lobby", "Morning Mix", "no such device")
     # Tried again two minutes on (past the journal's own one-minute repeat rule), refused the same way: still one.
-    tries = engine._music_tries
+    tries = engine.chapter_music.tries
     _freeze(engine, datetime(2026, 9, 22, 9, 2, tzinfo=TZ))
     assert await commands.handle(engine, {"command": "apply", "chapter_id": "daytime_am"})
     await _let_music_run()
     await engine.tick()
-    assert engine._music_tries > tries
+    assert engine.chapter_music.tries > tries
     assert len(_of(engine, "music_failed")) == 1
 
 

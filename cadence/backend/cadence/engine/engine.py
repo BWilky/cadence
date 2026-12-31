@@ -5,8 +5,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import hashlib
-import json
 import logging
 import math
 import time
@@ -28,7 +26,6 @@ from ..models import (
     EngineStatus,
     LampGroup,
     LampScene,
-    MusicAction,
     ResolvedChapter,
     Settings,
     Template,
@@ -85,6 +82,7 @@ from .schedule import (
     lets_run,
     next_after,
 )
+from .sending.chapter_music import ChapterMusic
 from .sending.fade_off import FadeOff
 from .sending.look_lamps import LookLamps
 from .sending.look_on import LookOn
@@ -104,7 +102,6 @@ from .today import Moment, Today
 log = logging.getLogger(__name__)
 
 
-MAX_MUSIC_ERROR = 200  # characters of a refused music action's error kept for the status entity
 ALIVE_EVERY = timedelta(minutes=1)  # how often the time Cadence was last there is written, for a storyline that judges outages by it
 RESEND_WAIT = timedelta(minutes=5)  # after a connection: how long the look to send again after an outage waits for the keypads at most
 # After a power cut a host with no clock battery starts with the time it was switched off at, until it has reached the network.
@@ -267,7 +264,7 @@ class Engine:
         self.choices = Choices(ask, place, self.calendars, self.conditions)
         self.decision = DayDecision(store, ask, place, self.calendars, self.conditions)
         self.defaults = DayDefaults(store, ask, tell, self.decision)
-        self.remembered = Remembered(rt, lambda day: self._prune_music(day))
+        self.remembered = Remembered(rt, lambda day: self.chapter_music.prune(day))
         self.rows = DayRows(ask, place, self.sensors, self.choices, self.decision, self.remembered)
         self.rules_today = RulesToday(
             rt,
@@ -311,6 +308,15 @@ class Engine:
         )
         self.look_watch = LookWatch(ask, ha, self.exec, self.lamps, self.hands)
         self.look_lamps = LookLamps(ask, tell, self.choices)
+        self.chapter_music = ChapterMusic(
+            rt.get("music_failed"),
+            ask,
+            tell,
+            exec=self.exec,
+            choices=self.choices,
+            remembered=self.remembered,
+            look_on=self.look_on,
+        )
         self.fade_off = FadeOff(
             ha,
             ask,
@@ -415,10 +421,6 @@ class Engine:
             put_back=self.put_back,
             reading=lambda: self.sky_reading,
         )
-        # Music actions Home Assistant refused: "date|chapter_id" -> {_music_ref(action): error}
-        self.music_failed: dict[str, dict[str, str]] = rt.get("music_failed") or {}
-        self._music_tries = 0  # counts chapter applies, to tell an old try's late answer from a newer one's
-        self._music_heard: dict[tuple[str, str], int] = {}  # (chapter key, action) -> the try last heard from
         self.lamps.load(rt.get("lamps"))
         if self.lamps.night is None:
             self.lamps.night = _night_of((self.look_on.record or {}).get("date"))  # a real date only
@@ -698,7 +700,7 @@ class Engine:
                 **self.rules_today.kept_judged_on(),
                 **dry,
                 **off,
-                "music_failed": self.music_failed,
+                "music_failed": self.chapter_music.failed,
                 "presence": self.only_occupied.stored(),
                 "away": self.away_mode.stored(),
                 "transition": self.look_on.transition,
@@ -1019,10 +1021,6 @@ class Engine:
             except TimeoutError:
                 pass
 
-    def _prune_music(self, day: date) -> None:
-        keep = {day.isoformat(), add_days(day, -1).isoformat()}
-        self.music_failed = {k: v for k, v in self.music_failed.items() if k.split("|")[0] in keep}
-
     def template_outlook(self, s: Settings) -> dict[str, dict]:
         """What changing today to each template would mean, for whoever is about to: whether it runs only when occupied, so that
         nothing comes on until somebody is there."""
@@ -1317,7 +1315,7 @@ class Engine:
                     self.hold.release("released by template change", "template")
             # music auto: when the new chapter's music is what already plays, it is left playing
             wanted = chapter_obj.music.actions(self.choices.music(chapter_obj, src_day, s, live=True)) if chapter_obj.music else []
-            same_music = self._music_signature(wanted) == self.look_on.music_on().get("sig")
+            same_music = self.chapter_music.signature(wanted) == self.look_on.music_on().get("sig")
             keep_music = swap["music"] == "keep" or (swap["music"] == "auto" and same_music)
             swap.update(outcome="applied", chapter=current.chapter_id, variant=vkey)
             await self.apply(
@@ -1453,7 +1451,7 @@ class Engine:
                 if ran or on.get("choice") is None:
                     current.music = self.choices.music_rows(chapter_obj, ran)
                     current.music_name = self.choices.music_name(ran)
-        self._mark_failed_music(day, chapters)
+        self.chapter_music.mark_failed(day, chapters)
 
         if self.look_on.transition and now >= datetime.fromisoformat(self.look_on.transition["until"]):
             self.look_on.transition = None
@@ -1823,7 +1821,7 @@ class Engine:
         self._note_fade(fade_seconds, what, chapter, variant, slow=transition and (bool(self.exec.lutron_fades) or lamp_fading))
         # The chapter and look the record is of: the ones fading out, while this look is only what follows them.
         of, look = (closing["chapter_id"], closing["variant_key"]) if closing else (chapter.id, variant.key if variant else None)
-        music_on = self._start_music(chapter, f"{applied_on}|{of}", s, music)
+        music_on = self.chapter_music.start(chapter, f"{applied_on}|{of}", s, music)
         if self.only_occupied.record:
             self.only_occupied.record.awaits_arrival = False  # the look is up: nothing waits for someone to be seen any more
         self.look_on.record = {
@@ -1936,79 +1934,6 @@ class Engine:
                 "label": variant.label if what == "variant" and variant else chapter.name,
             }
 
-    def _start_music(self, chapter: Chapter, key: str, s: Settings, mode: str) -> dict:
-        """Start the chapter's music if it is due (see `apply`), and return what is on for the applied record, which is
-        `key`'s ("<date>|<chapter id>"): `key` is the chapter whose music has been settled, `ran` whether that chapter's own
-        music was started, `choice` the music choice it ran with, `sig` what plays (see `_music_signature`).
-
-        The music choice is judged here, once: on the chapter's own date, with sensors as they are now."""
-        on = self.look_on.music_on()
-        if mode == "keep" or (mode != "run" and on.get("key") == key):
-            return {**on, "key": key}
-        try:
-            day_of = date.fromisoformat(key.split("|")[0])
-        except ValueError:
-            day_of = self.now().date()
-        choice = self.choices.music(chapter, day_of, s, live=True)
-        actions = chapter.music.actions(choice) if chapter.music else []
-        if not actions:
-            # A chapter with no music of its own: whatever was playing carries on, and is still what is on.
-            return {**on, "key": key, "ran": False, "choice": None}
-        self._music_tries += 1
-        name = self.choices.music_name(choice)
-        self.activity.log(
-            "info",
-            "music",
-            f"Music for '{chapter.name}'" + (f" · {name}" if name else ""),
-            {"chapter_id": chapter.id, "choice": choice.id if choice else None, "actions": len(actions), "dry_run": self.is_dry_run()},
-        )
-        self.exec.run_music_actions(actions, partial(self._music_result, key, self._music_tries))
-        return {"key": key, "ran": True, "choice": choice.id if choice else None, "sig": self._music_signature(actions)}
-
-    @staticmethod
-    def _music_ref(where: str, kind: str, entity_id: str) -> str:
-        """One music action of a scene: its place in the scene, plus what it is, so that a mark does not move
-        to another action when the scene is edited during the day."""
-        return f"{where}|{kind}|{entity_id}"
-
-    def _music_result(self, key: str, attempt: int, where: str, m: MusicAction, error: str | None) -> None:
-        """A chapter's music action has run. Remember a refusal for the timeline; forget it once the action works."""
-        mk = self._music_ref(where, m.kind, m.entity_id)
-        if attempt < self._music_heard.get((key, mk), 0):
-            return  # an older try answering late (a call can hang for a minute): the newer answer stands
-        self._music_heard[(key, mk)] = attempt
-        failed = self.music_failed.get(key, {})
-        if error:
-            error = error if len(error) <= MAX_MUSIC_ERROR else error[: MAX_MUSIC_ERROR - 1] + "…"
-            if failed.get(mk) == error:
-                return
-            failed[mk] = error
-            self.music_failed[key] = failed
-            self.day_journal.event("music_failed", entity_id=m.entity_id, label=m.label, error=error)
-        elif mk in failed:
-            del failed[mk]
-            if not failed:
-                self.music_failed.pop(key, None)
-        else:
-            return
-        self._persist_runtime()
-        self.wake()  # the status entity should say so now, not at the next tick
-
-    def _mark_failed_music(self, day: date, chapters: list[ResolvedChapter]) -> None:
-        """Put `failed` and `error` on the music actions of today's rows that Home Assistant refused."""
-        keep = {day.isoformat(), add_days(day, -1).isoformat()}
-        if any(k.split("|")[0] not in keep for k in self.music_failed):
-            self.remembered.prune(day)
-            self._music_heard = {k: v for k, v in self._music_heard.items() if k[0].split("|")[0] in keep}
-            self._persist_runtime()
-        for r in chapters:
-            failed = self.music_failed.get(f"{day.isoformat()}|{r.chapter_id}")
-            for m in r.music if failed else []:
-                error = failed.get(self._music_ref(m.get("ref", ""), m.get("kind", ""), m.get("entity_id", "")))
-                if error:
-                    m["failed"] = True
-                    m["error"] = error
-
     # ------------------------------------------------------------------ swapping today's template
     def _wait_for_tick(self, change: dict | None) -> None:
         """A template change waits for the tick that carries it out (None: it has been)."""
@@ -2025,14 +1950,6 @@ class Engine:
         else:
             self.store.put(KIND_PLAN, plan.date, plan.model_dump())
         self.days_ahead.stale()
-
-    @staticmethod
-    def _music_signature(actions: list[tuple[str, MusicAction]]) -> str:
-        """Everything a chapter's music does, to tell whether a swap would change what plays. Empty for no music."""
-        if not actions:
-            return ""
-        each = sorted(json.dumps(m.model_dump(exclude={"label", "image"}), sort_keys=True, default=str) for _, m in actions)
-        return hashlib.sha1("\n".join(each).encode()).hexdigest()[:16]  # noqa: S324 — a fingerprint, not a secret
 
     # ------------------------------------------------------------------ manual controls
     async def manual_apply(self, chapter_id: str | None, variant_key: str | None) -> bool:

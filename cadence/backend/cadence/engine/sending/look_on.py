@@ -42,7 +42,7 @@ class LookOn:
         self.tell.save()
 
     def music_on(self) -> dict:
-        """The music that is on, as far as Cadence knows (see `Engine._start_music` for the keys). It is carried from one
+        """The music that is on, as far as Cadence knows (see `ChapterMusic.start` for the keys). It is carried from one
         applied record to the next, so a chapter that is only noted (an empty building) or waiting (a template
         change from the next chapter) still knows what plays and has not had its own music yet."""
         have = self.record or {}
