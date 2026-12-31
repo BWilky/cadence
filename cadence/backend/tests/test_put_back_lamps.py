@@ -51,7 +51,7 @@ def quick(monkeypatch):
 async def _nothing_left(engine):
     """A wait, a judging or a lamp check still pending when a test ends is cancelled, as the engine's stop does."""
     yield
-    tasks = [t for t in (*engine.put_back.tasks, *getattr(engine, "_lamp_judging", ())) if not t.done()]
+    tasks = [t for t in (*engine.put_back.tasks, *engine.lamp_changes.judging) if not t.done()]
     for task in tasks:
         task.cancel()
     await asyncio.gather(*tasks, return_exceptions=True)
@@ -221,7 +221,7 @@ async def test_the_lamps_pages_sends_are_someones_press(engine, fake_ha):
     # A lamp scene's Home Assistant scene activated by something else: the check's re-send finishes someone's doing.
     fake_ha.set(FLOOR, "on", **fake_ha.lamps[FLOOR], **CT, brightness=25)  # (it never gets there)
     fake_ha.deaf.add(FLOOR)
-    engine._lamp_scene_activated("scene.cadence_lamps_reading", None)
+    engine.lamp_changes._lamp_scene_activated("scene.cadence_lamps_reading", None)
     await engine.lamps.settle()
     assert noted(60) == (True, False)
 

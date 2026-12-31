@@ -667,7 +667,7 @@ async def test_a_change_by_hand_is_not_judged_from_the_press_on(site):
     await e.switch_off()
     assert e._not_running_the_look() == "Cadence is off"
     await ha.fire("switch.led_evening", "off")
-    assert not e.hold.active and e._hand_pending is None
+    assert not e.hold.active and e.keypad_changes.pending is None
 
 
 async def test_run_only_when_occupied_stops_where_it_is(engine, fake_ha):

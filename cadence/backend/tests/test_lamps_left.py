@@ -1928,10 +1928,10 @@ async def test_a_door_light_changed_on_a_put_back_chapter_is_never_judged(engine
             ch["on_hand_change"] = "put_back"
     engine.store.put(KIND_TEMPLATE, "standard_day", t)
     await _tick_at(engine, SUNNY_AM)
-    assert engine._puts_lamps_back()
+    assert engine.lamp_changes.puts_back()
     await fake_ha.fire("light.a", "off", **fake_ha.lamps["light.a"])  # at its own switch
     assert set(engine.lamps.left) == {"light.a"}
-    assert not engine._lamp_judging  # no judging task
+    assert not engine.lamp_changes.judging  # no judging task
     await asyncio.sleep(0.03 + 0.1)  # past the time a judging would have taken
     assert engine.put_back.wait is None and engine.put_back.wait_task is None  # and no wait
     assert not engine.hold.active

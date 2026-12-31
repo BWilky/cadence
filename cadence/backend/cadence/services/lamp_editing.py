@@ -163,7 +163,7 @@ def lamp_preview(engine: Engine, levels: dict[str, LampLevel]) -> None:
     except Exception as exc:  # noqa: BLE001 — a broken preview is said, never raised to the editor
         engine._lamps_broke(exc)
         return
-    engine._lamps_handed_over({e: t for e, t in targets.items() if e in sent})
+    engine.lamp_changes.handed_over({e: t for e, t in targets.items() if e in sent})
 
 
 def lamp_try(engine: Engine, scene: LampScene) -> None:
@@ -181,7 +181,7 @@ def lamp_try(engine: Engine, scene: LampScene) -> None:
         engine._lamps_broke(exc)
         return
     if not engine.is_dry_run():
-        engine._lamps_handed_over(targets)
+        engine.lamp_changes.handed_over(targets)
 
 
 def lamp_grab(engine: Engine, scene: LampScene) -> dict:

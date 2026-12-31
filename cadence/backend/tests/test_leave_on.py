@@ -47,7 +47,7 @@ def _quick(monkeypatch):
 @pytest.fixture(autouse=True)
 async def _nothing_left(engine):
     yield
-    tasks = [t for t in (*engine.put_back.tasks, *engine._lamp_judging) if not t.done()]
+    tasks = [t for t in (*engine.put_back.tasks, *engine.lamp_changes.judging) if not t.done()]
     for task in tasks:
         task.cancel()
     await asyncio.gather(*tasks, return_exceptions=True)
@@ -100,7 +100,7 @@ async def _set(fake_ha, eid: str, percent: int, context: dict | None = None) -> 
 
 
 async def _judged(engine) -> None:
-    await _wait_for(lambda: not engine._lamp_judging, "the change judged")
+    await _wait_for(lambda: not engine.lamp_changes.judging, "the change judged")
 
 
 async def _over(engine) -> None:

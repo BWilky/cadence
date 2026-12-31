@@ -772,7 +772,7 @@ async def test_a_keypad_change_during_the_fade_out_is_not_judged(site):
     assert "switch.led_night_quiet" in e.look_watch.active_leds
     for led, state in (("switch.led_night_quiet", "off"), ("switch.led_day_sunny", "on")):
         await ha.fire(led, state)
-        assert not e.hold.active and e.telling.hand_change is None and e._hand_pending is None
+        assert not e.hold.active and e.telling.hand_change is None and e.keypad_changes.pending is None
     assert await _tick(e, at("21:57")) == [] and e.last_status.closing is not None  # left as set, and it fades on
     await _tick(e, at("22:05"))
     assert _chapter(e) == "default:nightlight"
@@ -1210,7 +1210,7 @@ async def test_the_looks_own_keypad_light_going_off_while_the_fade_out_is_sent_i
 
     ha.failing[("lutron_scene_fade", "fade_to_scene")] = its_light_goes_off
     assert _faded(await _tick(e, at("21:55"))) == [("scene.night_quiet", 600)]
-    assert not e.hold.active and e._hand_pending is None and e.last_status.closing is not None
+    assert not e.hold.active and e.keypad_changes.pending is None and e.last_status.closing is not None
 
 
 async def test_a_fade_out_over_two_keypad_scenes_goes_on_when_the_looks_light_goes_off_between_them(store, fake_ha, tmp_path):
@@ -1331,7 +1331,7 @@ async def test_a_lamp_changed_by_hand_during_the_fade_out_goes_off_when_the_chap
     assert 0 < ha.attr("light.a", "brightness") < 102  # on its way off
     for lamp in ("light.a", "light.c"):
         await ha.fire(lamp, "on", **ha.lamps[lamp], brightness=200, **CT)
-    assert e.lamps.by_hand == {"light.a", "light.c"} and not e.hold.active and e._lamp_judging == {}
+    assert e.lamps.by_hand == {"light.a", "light.c"} and not e.hold.active and e.lamp_changes.judging == {}
     for when in ("22:00", "22:04"):
         await _lamps_at(e, at(when))
         assert [ha.attr(x, "brightness") for x in ("light.a", "light.c")] == [200, 200], when
@@ -1351,7 +1351,7 @@ async def test_a_light_let_go_of_during_the_fade_is_taken_by_the_defaults_look_a
     _freeze(e, at("21:58"))
     await ha.emit_event("lutron_scene_fade_released", {"job_id": job, "entity_id": "light.lounge", "reason": "override"})
     assert e.exec.lutron_fades[job].overridden == {"light.lounge"}
-    assert e._hand_pending is None and not e.hold.active and e.telling.hand_change is None
+    assert e.keypad_changes.pending is None and not e.hold.active and e.telling.hand_change is None
     assert await _tick(e, at("22:04")) == [] and e.last_status.closing is not None
     assert _faded(await _tick(e, at("22:05"))) == [("scene.night_quiet", 600)]
     (job,) = e.exec.lutron_fades.values()

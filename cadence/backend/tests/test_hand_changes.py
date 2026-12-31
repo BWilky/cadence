@@ -218,7 +218,7 @@ async def test_nothing_is_judged_in_an_empty_building(engine, fake_ha):
     engine.presence = PresenceRuntime(state="empty", since=now, last_activity=now)
     await fake_ha.fire(SUNNY_LED, "off")  # the LED follows the lights going off: nobody pressed anything
     await _judged()
-    assert not engine.hold.active and engine._hand_task is None
+    assert not engine.hold.active and engine.keypad_changes.task is None
     assert _said(engine) == [] and engine.telling.hand_change is None
 
 
@@ -228,7 +228,7 @@ async def test_a_change_during_a_hold_is_not_judged(engine, fake_ha):
     before = _said(engine)
     await _switch(fake_ha, HALL, "off")
     await fake_ha.fire(SUNNY_LED, "off")
-    assert engine._hand_task is None
+    assert engine.keypad_changes.task is None
     await _judged()
     assert engine.hold.reason == "Someone was here" and _said(engine) == before and engine.telling.hand_change is None
 
@@ -395,7 +395,7 @@ async def test_a_failure_while_acting_still_says_the_hold(engine, fake_ha):
     def broken(*args, **kwargs) -> None:
         raise RuntimeError("broken")
 
-    engine._act_on_hand_change = broken  # type: ignore[method-assign]
+    engine.keypad_changes._act_on_hand_change = broken  # type: ignore[method-assign]
     await _switch(fake_ha, HALL, "off")
     await fake_ha.fire(SUNNY_LED, "off")
     await _judged()
@@ -424,6 +424,6 @@ async def test_the_keypads_answering_while_the_next_look_is_sent_begin_no_hold(e
     calls = await _tick(engine, at(12))
     fake_ha.failing.clear()
     assert [c[2]["entity_id"] for c in calls if c[:2] == ("scene", "turn_on")] == ["scene.day_cloudy"]
-    assert engine.hold.active is held and (engine._hand_pending is not None) is held
+    assert engine.hold.active is held and (engine.keypad_changes.pending is not None) is held
     await _judged()
     assert await _tick(engine, at(12, 1)) == [] and engine.hold.active is held

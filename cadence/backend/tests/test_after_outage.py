@@ -848,12 +848,12 @@ async def test_the_look_waits_while_a_change_by_hand_is_judged(engine, fake_ha, 
     await _cut_off(engine, fake_ha, NINE, NINE + HOUR)
     await fake_ha.fire("light.bar", "off")  # someone at a wall control, just after the connection
     await fake_ha.fire(LED, "off")
-    assert engine._hand_pending["mode"] == "put_back"
+    assert engine.keypad_changes.pending["mode"] == "put_back"
     await _tick(engine, NINE + HOUR)
     assert _looks(fake_ha) == [] and not _logged(engine, "Back after")
     if judged:
         await asyncio.sleep(0.1)
-        assert engine._hand_pending is None
+        assert engine.keypad_changes.pending is None
         await _tick(engine, NINE + HOUR + timedelta(seconds=15))
     else:
         await _tick(engine, NINE + HOUR + timedelta(minutes=5))

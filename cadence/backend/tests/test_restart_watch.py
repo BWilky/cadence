@@ -111,7 +111,7 @@ async def test_a_change_before_the_first_tick_after_a_start_is_nobodys(engine, f
     again = await _restart(engine, fake_ha, store, tmp_path)
     await fake_ha.fire(EVENING_LED, "on")
     await _judged()
-    assert not again.hold.active and again._hand_pending is None and _said(again) == []
+    assert not again.hold.active and again.keypad_changes.pending is None and _said(again) == []
     assert again._not_running_the_look() == "Cadence has only just started"
     await fake_ha.fire(EVENING_LED, "off")
     await again.tick()
@@ -189,7 +189,7 @@ async def test_nothing_is_sent_or_said_by_taking_the_leds(engine, fake_ha, store
     assert again.look_watch.active_leds == {SUNNY_LED}
     assert fake_ha.calls == [] and len(again.store.recent_log()) == logged and _said(again) == []
     assert not again.hold.active and not _holds(again) and len(again.journal.events) <= journal + 1  # (the start's own `state`)
-    assert again.put_back.wait is None and again._hand_pending is None
+    assert again.put_back.wait is None and again.keypad_changes.pending is None
 
 
 async def test_it_happens_once(engine, fake_ha, store, tmp_path):

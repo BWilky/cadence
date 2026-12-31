@@ -241,7 +241,7 @@ async def test_a_restore_during_the_entry_fade_fades_on(engine, fake_ha):
     await fake_ha.fire(EVENING_LED, "off")  # the fade's end: the scene is pressed, its LED lights
     await fake_ha.fire(SUNNY_LED, "on")
     assert SUNNY_LED in engine.look_watch.active_leds and SUNNY_LED not in engine.look_watch.expected_leds  # the look landed
-    assert engine._hand_task is None
+    assert engine.keypad_changes.task is None
     await _judged()
     assert not engine.hold.active and len(_said(engine)) == 1
 
@@ -308,7 +308,7 @@ async def test_a_light_let_go_of_on_a_chapter_that_holds_changes_nothing(engine,
     await _judged()
     await _still()
     # As before: the integration leaves that light alone, and the fade goes on; nothing is judged, held or sent.
-    assert not engine.hold.active and engine._hand_pending is None and _said(engine) == []
+    assert not engine.hold.active and engine.keypad_changes.pending is None and _said(engine) == []
     assert fake_ha.calls == [] and engine.exec.lutron_fades
     assert HALL in next(iter(engine.exec.lutron_fades.values())).overridden
 
@@ -628,7 +628,7 @@ async def test_restore_is_not_a_hand_change(engine, fake_ha):
     assert len(_restores(fake_ha)) == 1
     await fake_ha.fire(EVENING_LED, "off")  # the restore's press: the other scene's LED goes out, the look's lights
     await _landed(fake_ha)
-    assert engine._hand_task is None  # the look's LED coming on was expected: not another scene pressed
+    assert engine.keypad_changes.task is None  # the look's LED coming on was expected: not another scene pressed
     assert SUNNY_LED in engine.look_watch.active_leds
     await _judged()
     await _still()
