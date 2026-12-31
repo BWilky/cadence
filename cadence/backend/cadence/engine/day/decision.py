@@ -40,7 +40,7 @@ class DayContext:
     now: datetime
     settings: Settings
     plan: DayPlan | None  # what a person chose for the day, or the rule that took it
-    rules: DayDecision  # judges its rules, when asked: the calendars, the conditions and the sensors are read only then
+    judge: DayDecision  # judges its rules, when asked: the calendars, the conditions and the sensors are read only then
     details: bool = True  # today, while the default stands: also which rules may still take it, which has them judged
 
 
@@ -111,25 +111,25 @@ def today_so_far(ctx: DayContext) -> Decision | None:
     """Today, which a rule takes in the tick alone (`RulesToday.scan`). While the day is open the default is provisional: `pending`
     has the rules that may still take it, and the reason says so when what a calendar last said left it to the default
     (`LAST_KNOWN`). Once it is fixed nothing judges it."""
-    day, s, rules = ctx.day, ctx.settings, ctx.rules
+    day, s, judge = ctx.day, ctx.settings, ctx.judge
     if day != ctx.now.date():
         return None
     runs = the_default(s)
-    if not ctx.details or not rules.scan_open(s, ctx.now):
+    if not ctx.details or not judge.scan_open(s, ctx.now):
         return runs
-    dated = rules.judge_rules(day, s, live=False)
+    dated = judge.judge_rules(day, s, live=False)
     if dated.waits:  # (only a rule that waits on a calendar can have been told by what one last said)
-        judged = rules.judge_day(day, s, live=True)
+        judged = judge.judge_day(day, s, live=True)
         if judged.first is None and judged.last_known:
             runs = replace(runs, reason=f"default · {LAST_KNOWN}")
-    matches, _ = rules.match_rules(day, s, live=True)
+    matches, _ = judge.match_rules(day, s, live=True)
     holding = {m.rule_id for m in matches}
     return replace(runs, pending=[p for p in dated.pending if p.rule_id not in holding] + matches)
 
 
 def day_ahead(ctx: DayContext) -> Decision:
     """A day to come, as far as its calendars and its date tell it: no sensor is read."""
-    return by_the_rules(ctx.settings, ctx.rules.judge_day(ctx.day, ctx.settings, live=False))
+    return by_the_rules(ctx.settings, ctx.judge.judge_day(ctx.day, ctx.settings, live=False))
 
 
 def by_the_rules(s: Settings, judged: Judging) -> Decision:
@@ -174,7 +174,7 @@ class DayDecision:
 
     def decide(self, day: date, s: Settings, plan: DayPlan | None, *, details: bool = True) -> Decision:
         """What `day` runs, and why: `decide_day`, asked with what is known of the day now."""
-        return decide_day(DayContext(day=day, now=self.ask.now(), settings=s, plan=plan, rules=self, details=details))
+        return decide_day(DayContext(day=day, now=self.ask.now(), settings=s, plan=plan, judge=self, details=details))
 
     def judge_day(self, day: date, s: Settings, *, live: bool, hand: dict[str, bool] | None = None) -> Judging:
         """The one judging of a day's rules, today's and a coming day's: on what the calendars are read to say now; and where a

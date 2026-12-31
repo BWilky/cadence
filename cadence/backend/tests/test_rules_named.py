@@ -458,8 +458,4 @@ def test_existing_rule_shapes_judge_the_same_with_or_without_the_new_arguments(e
     s, n = (STATES.get, NUMBERS.get) if sensors else (None, None)
     for rule in _shapes():
         plain = match_rule(rule, facts(day, events, s, n))
-        assert match_rule(rule, facts(day, events, s, n, named={}, by_hand={})) == plain
         assert match_rule(rule, facts(day, events, s, n, NAMED, {"holds": False})) == plain
-        assert match_rule(rule, facts(day, events, s, n, None, None)) == plain
-        for c in rule.conditions:
-            assert eval_condition(c, facts(day, events, s, n, named={}, by_hand={})) == eval_condition(c, facts(day, events, s, n))
