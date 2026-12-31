@@ -709,13 +709,7 @@ class Engine:
         await asyncio.gather(*mirroring, return_exceptions=True)
         # A change by hand still being judged keeps the hold it began, with its first reason, and the hold is said.
         # A change waiting to be put back is dropped, and said: nothing is sent for it, now or after the restart.
-        waiting, self._put_back = self._put_back, None
-        if waiting is not None and waiting["phase"] == "waiting":
-            try:
-                text = self._change_words(waiting["change"], waiting["names"])
-                self._log("info", "override", f"{text}: not put back, Cadence stopped", {**self._change_detail(waiting["change"]), "outcome": None})
-            except Exception:  # noqa: BLE001 — the store may be what failed, or already closed on the way out
-                log.warning("a change waiting to be put back could not be said", exc_info=True)
+        self._say_wait_dropped()
         judging = [
             t
             for t in (self._hand_task, *self._look_tasks, *self._put_back_tasks, *self._lamp_judging)
@@ -725,12 +719,7 @@ class Engine:
         for task in judging:
             task.cancel()
         await asyncio.gather(*judging, return_exceptions=True)
-        for lamp in unjudged:
-            try:
-                said = f"{self._ha_name(lamp)} was changed by hand: not put back, Cadence stopped"
-                self._log("info", "override", said, {"entity_id": lamp, "outcome": None})
-            except Exception:  # noqa: BLE001 — as above
-                log.warning("a lamp's change could not be said", exc_info=True)
+        self._say_lamps_unjudged(unjudged)
         pending, self._hand_pending = self._hand_pending, None
         if pending is not None:  # (a task cancelled before its first step never reaches its own `finally`)
             self._say_unsaid_hold(pending)
@@ -1207,24 +1196,9 @@ class Engine:
                 self.hands.note_state(entity_id, old, new)
             except Exception:  # noqa: BLE001 — the watch must never stop the rest of a state change
                 log.warning("a light's change could not be noted: %s", entity_id, exc_info=True)
-        try:
-            if entity_id.startswith(("light.", "switch.")) and entity_id in self._lamps_heard():  # the prefix first: this runs on every change
-                heard = self.lamps.on_state(entity_id, old, new)
-                if heard == "by_hand":
-                    was, live = read_level(old), read_level(new)
-                    on = was is not None and live is not None and was.brightness == 0 < live.brightness
-                    self._lamp_by_hand(entity_id, reported=was is not None, switched_on=on)  # (`reported`: not one coming back)
-                elif heard == "left":
-                    self._lamp_by_hand(entity_id, reported=False)  # the fade-off hears of it; it is never judged for a put-back
-                if entity_id in self._off_lamps and ((old or {}).get("state") == "on") != ((new or {}).get("state") == "on"):
-                    self.wake()  # on or off: the building may have gone dark, or stopped being dark
-        except Exception:  # noqa: BLE001 — the lamps must never stop the rest of a state change
-            log.warning("a lamp's state change could not be handled: %s", entity_id, exc_info=True)
-        try:
-            if entity_id.startswith("scene.") and was_activated(old, new):
-                self._lamp_scene_activated(entity_id, new)
-        except Exception:  # noqa: BLE001 — as above
-            log.warning("a lamp scene's activation could not be handled: %s", entity_id, exc_info=True)
+        lamp = self._lamp_reported(entity_id, old, new)
+        if lamp and entity_id in self._off_lamps and ((old or {}).get("state") == "on") != ((new or {}).get("state") == "on"):
+            self.wake()  # on or off: the building may have gone dark, or stopped being dark
         s = self.settings()
         watched = {s.sky.lux_entity, s.asleep_entity, "sun.sun"}
         for rule in s.rules:
@@ -1268,6 +1242,29 @@ class Engine:
         if entity_id in watched:
             self.wake()
             return
+
+    def _lamp_reported(self, entity_id: str, old: dict | None, new: dict | None) -> bool:
+        """A state change, for the lamps: a lamp in a group that reports something, or a lamp scene activated in Home Assistant.
+        Whether it was such a lamp, handled without an error. It never raises."""
+        lamp = False
+        try:
+            if entity_id.startswith(("light.", "switch.")) and entity_id in self._lamps_heard():  # the prefix first: this runs on every change
+                heard = self.lamps.on_state(entity_id, old, new)
+                if heard == "by_hand":
+                    was, live = read_level(old), read_level(new)
+                    on = was is not None and live is not None and was.brightness == 0 < live.brightness
+                    self._lamp_by_hand(entity_id, reported=was is not None, switched_on=on)  # (`reported`: not one coming back)
+                elif heard == "left":
+                    self._lamp_by_hand(entity_id, reported=False)  # the fade-off hears of it; it is never judged for a put-back
+                lamp = True
+        except Exception:  # noqa: BLE001 — the lamps must never stop the rest of a state change
+            log.warning("a lamp's state change could not be handled: %s", entity_id, exc_info=True)
+        try:
+            if entity_id.startswith("scene.") and was_activated(old, new):
+                self._lamp_scene_activated(entity_id, new)
+        except Exception:  # noqa: BLE001 — as above
+            log.warning("a lamp scene's activation could not be handled: %s", entity_id, exc_info=True)
+        return lamp
 
     def _lamps_heard(self) -> set[str]:
         """Every lamp in a group, for a light's or a switch's change. It never raises: with lamp groups that cannot be
@@ -1759,6 +1756,16 @@ class Engine:
         if task is not None and task is not asyncio.current_task() and not (w and w["phase"] == "sending"):
             task.cancel()
 
+    def _say_wait_dropped(self) -> None:
+        """Cadence is stopping: a change waiting to be put back is dropped, and said."""
+        waiting, self._put_back = self._put_back, None
+        if waiting is not None and waiting["phase"] == "waiting":
+            try:
+                text = self._change_words(waiting["change"], waiting["names"])
+                self._log("info", "override", f"{text}: not put back, Cadence stopped", {**self._change_detail(waiting["change"]), "outcome": None})
+            except Exception:  # noqa: BLE001 — the store may be what failed, or already closed on the way out
+                log.warning("a change waiting to be put back could not be said", exc_info=True)
+
     def _drop_landing(self) -> None:
         """End the landing check: a keypad change by hand came (its own wait presses the scenes again), or a newer
         restore checks its own."""
@@ -2062,7 +2069,6 @@ class Engine:
         if self.hold.active:
             return
         self._holds_begun += 1
-        self._resend = self._first_judging = None  # a look to be sent again after an outage: the lights are someone's now
         now = self.now()
         ch = self._hold_chapter
         timed = by_hand and hand_mode(ch) == "hold_for"
@@ -2084,12 +2090,17 @@ class Engine:
         self.hold = ManualHold(active=True, since=now.isoformat(), until=until, reason=reason, timed=timed)
         self._held_to_end = self.hold.since if to_end else None
         self._dry_hold = self.hold.since if self._own_dry_run() else None
-        self._stop_fades()
+        self._let_go_of_lights()
         self._persist_runtime()
         if said:
             self._log("warning", "override", f"{reason[:1].upper()}{reason[1:]}: {self._holding_words()}")
         self._event("hold", reason=reason, until=datetime.fromisoformat(until).isoformat(timespec="seconds") if until else None)
         self._emit_status_soon()
+
+    def _let_go_of_lights(self) -> None:
+        """A manual hold begins: the lights are someone's now. No look is sent again after an outage, and what is under way stops."""
+        self._resend = self._first_judging = None
+        self._stop_fades()
 
     def _stop_fades(self) -> None:
         """Cadence lets go of the lights: what it still has under way, of the keypad scenes, the lamps and the music's volume, stops
@@ -2107,6 +2118,11 @@ class Engine:
             return
         before, self.hold.reason = self.hold.reason, reason
         self._persist_runtime()
+        self._rename_hold_event(before, reason)
+        self._emit_status_soon()
+
+    def _rename_hold_event(self, before: str | None, reason: str) -> None:
+        """The day journal's `hold` event of the hold in force, begun with the reason `before`, says `reason` from now on."""
         try:
             event = next((e for e in reversed(self.journal.events) if e.get("type") == "hold"), None)
             if event is not None and event.get("reason") == before:
@@ -2114,7 +2130,6 @@ class Engine:
                 self._save_journal()
         except Exception as exc:  # noqa: BLE001 — the journal is a record; it must never stop the lights
             self._journal_broke(exc)
-        self._emit_status_soon()
 
     def release_hold(self, reason: str = "released", why: str = "other") -> None:
         """End a manual hold. `why` is the day journal's code for what ended it (see the hold_released event)."""
@@ -6523,15 +6538,15 @@ class Engine:
         job_id = str(data.get("job_id"))
         job = self.exec.lutron_fades.get(job_id)
         self.exec.lutron_released(data)
-        p, eid = self.presence, data.get("entity_id")
+        eid = data.get("entity_id")
         if job is not None and isinstance(eid, str) and eid in job.entities:
             self._let_go.add((job_id, eid))  # the integration no longer steps it: no longer under Cadence's fade
             self.hands.let_go(eid)  # at once, before `fading` is told: a job's end leaves a tail, a release none
             self._fades_changed()
+        if data.get("reason") != "override":
+            return
         # Not tied to a job Cadence tracks: after a restart it tracks none, and the fade-off is the only fade there is.
-        if p and p.state == "fading_off" and data.get("reason") == "override" and eid in p.snapshot:
-            self._touched(eid)
-        elif data.get("reason") == "override" and isinstance(eid, str) and hand_mode(self._hold_chapter) == "put_back":
+        if not self._touched_in_fade_off(eid, lamp=False) and isinstance(eid, str) and hand_mode(self._hold_chapter) == "put_back":
             # On a chapter that puts its lights back, a light of the look changed during its slow fade: the look's LED is
             # not lit yet, so this is how the change is seen. Judged as any change by hand (with no scene pressed).
             if self._running_the_look() and not self.hold.active and (eid in (self._look_lights or ()) or (job and eid in job.entities)):
@@ -6575,9 +6590,7 @@ class Engine:
         lamp's own report made it so (not a Try, a preview or an activated scene handing it over, nor a lamp coming back
         from unreachable): on a chapter that puts its lights back (`_puts_lamps_back`), where the change came from is
         judged (`_lamp_changed`). `switched_on`: that report was of a lamp going from off to on."""
-        p = self.presence
-        if p and p.state == "fading_off" and entity_id in p.lamp_snapshot:
-            self._touched(entity_id)
+        self._touched_in_fade_off(entity_id, lamp=True)
         if reported and self._puts_lamps_back():
             self._lamp_changed(entity_id, switched_on)
 
@@ -6633,6 +6646,15 @@ class Engine:
         except Exception:  # noqa: BLE001 — a task's failure must not go unseen
             log.exception("a lamp's change could not be judged")
 
+    def _say_lamps_unjudged(self, lamps: list[str]) -> None:
+        """Cadence is stopping: these lamps' changes were still being judged, and are said."""
+        for lamp in lamps:
+            try:
+                said = f"{self._ha_name(lamp)} was changed by hand: not put back, Cadence stopped"
+                self._log("info", "override", said, {"entity_id": lamp, "outcome": None})
+            except Exception:  # noqa: BLE001 — the store may be what failed, or already closed on the way out
+                log.warning("a lamp's change could not be said", exc_info=True)
+
     def _lamp_left_on(self, entity_id: str, change: HandChange, look: tuple | None, holds: int) -> bool:
         """A lamp somebody switched on at its own switch, on a chapter that leaves such a lamp on (`leaves_on`): when the look
         has it off it is not put back and counts toward no limit. It stays marked by hand, as a lamp changed on a chapter that
@@ -6646,6 +6668,15 @@ class Engine:
             on = replace(change, lights=[(entity_id, "on")])  # (not "changed", for one Cadence switched off a moment before)
             self._log("info", "override", f"{self._change_words(on, {})}: left on", {**self._change_detail(on), "outcome": None})
         return kept is not None
+
+    def _touched_in_fade_off(self, entity_id: Any, lamp: bool) -> bool:
+        """Whether `entity_id`, just changed by hand, is one of the lights fading off as the building empties (`lamp`: one of the
+        lamps). It then counts as changed by hand there (`_touched`)."""
+        p = self.presence
+        if not (p and p.state == "fading_off" and entity_id in (p.lamp_snapshot if lamp else p.snapshot)):
+            return False
+        self._touched(entity_id)
+        return True
 
     def _touched(self, entity_id: str) -> None:
         """A light or lamp was changed by hand during the fade-off. Others changed with it are gathered for two seconds;
