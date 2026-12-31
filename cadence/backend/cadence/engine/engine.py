@@ -5873,9 +5873,6 @@ class Engine:
         self.wake()
 
     # ------------------------------------------------------------------ status
-    def _emit_status_soon(self) -> None:
-        self.wake()
-
     def _build_status(
         self,
         t: Today,

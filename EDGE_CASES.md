@@ -441,7 +441,7 @@ Most entries are one of a few mistakes. Check a new feature against each.
   chapter's fade. The first build of 0.24.0 sent Resume's look over the chapter's fade (20 minutes on most chapters of the
   building it was made for): a light switched off and then resumed crept back, and staff would have taken it for nothing
   having happened. Activity says "Resumed: back to '`<chapter>`' · `<look>`" after the
-  "Manual hold released from …" line; the journal's `hold_released` with `why: "resume"` is as before. `release_hold`
+  "Manual hold released from …" line; the journal's `hold_released` with `why: "resume"` is as before. `hold.release`
   itself is unchanged: every other way a hold ends (the next chapter, a timed hold's own minutes, Away, a template
   change, the building coming into use or emptying, a look applied by hand) does what it did. A release with no hold in
   force asks for nothing. The look is the one the tick finds running: a chapter carried from yesterday or marked after
@@ -563,7 +563,7 @@ Most entries are one of a few mistakes. Check a new feature against each.
   look into a building nobody was in.
 - **Rule now:** only a hold begun by a change by hand follows the chapter's "hold for X minutes".
 - **Guarded by:** `tests/test_template_waits.py::test_the_hold_a_waiting_switch_began_does_not_time_out`, whose
-  chapters hold for 30 minutes after a change by hand: it fails when the rule (`by_hand and` in `_begin_hold`) is
+  chapters hold for 30 minutes after a change by hand: it fails when the rule (`by_hand and` in `hold.begin`) is
   removed, and when the presence path passes `by_hand=True`. (Until the fix wave after the whole-branch review it ran
   on chapters left at the default, and guarded nothing.)
 
@@ -5193,7 +5193,7 @@ than this release, and left to where that mode is rebuilt. Tried by hand; no tes
 
 ### A keypad light that is lit already when its look is sent
 A keypad light of the coming look that is already lit when the look is sent counts as the look's own from before the first
-call (`_expect_leds`), so its going off during the sends is judged as a change by hand and can begin a manual hold. In the
+call (`look_watch.expect`), so its going off during the sends is judged as a change by hand and can begin a manual hold. In the
 sends of a fade-out that hold stops the fades just begun. With two keypad scenes that share lights, the first scene's call
 puts out the second scene's light, or the second's call the one the first has just lit. So it was in 0.29.0. With one keypad
 scene it needs something else in the look that moves that scene's lights: an extra call, or an ordinary scene. That is new in
@@ -5248,7 +5248,7 @@ Resume does too while the chapter is the one that was on when Cadence was switch
 stays; once the lights have faded off, whoever walks in gets the look. When Cadence comes back by itself, that meets the
 morning's first chapter: it is only noted, the lights of the evening before stay on, and whoever walks in before they have
 faded off has them until the next chapter. The hold then names the start of the chapter that has just begun as its end
-("holding until 06:46", at 06:46), though it lasts until the next one: `_begin_hold` reads the next chapter of the tick
+("holding until 06:46", at 06:46), though it lasts until the next one: `hold.begin` reads the next chapter of the tick
 before. (0.30.0 was on again at midnight, so by the morning those lights had faded off.) Left to where that mode is rebuilt.
 Tried by hand, and seen in the simulation of 0.31.0; no test.
 

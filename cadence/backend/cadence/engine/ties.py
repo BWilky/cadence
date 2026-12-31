@@ -1,4 +1,5 @@
-"""What the parts round the engine may ask of it, and what they may tell it: they see nothing else of it."""
+"""What the parts round the engine may ask of it, and what they may tell it. What one part alone needs besides is handed to it as it is made
+(`Engine.__init__`); none of them sees the engine."""
 
 from __future__ import annotations
 
