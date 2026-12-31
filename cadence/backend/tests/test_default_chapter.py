@@ -502,7 +502,7 @@ async def test_the_default_does_not_take_over_before_home_assistant_has_said_whe
     _freeze(eng, ends.utc(at(18, 0)))
     await eng.tick()
     assert _chapter(eng) is None and eng._night_seen is None and eng._beneath_took is None
-    assert eng.applied is None and eng.ended == {}
+    assert eng.applied is None and eng.remembered.ended == {}
     fake_ha.connected.set()
     eng._on_connection(True)
     assert EVENING in await _tick(eng, at(18, 35))
@@ -590,7 +590,7 @@ async def test_the_default_is_current_on_the_tick_a_holders_end_settles_with_not
     fake_ha.set("binary_sensor.door", "off")
     assert _scene_calls(await _tick(engine, at(22, 40))) == [SUNNY]
     assert _chapter(engine) == "default:night" and engine.last_status.chapter["start"] == at(22, 40).isoformat()
-    assert engine.ended == {f"{D}|late": at(22, 40).isoformat(), f"{D}|wind": at(22, 40).isoformat()}
+    assert engine.remembered.ended == {f"{D}|late": at(22, 40).isoformat(), f"{D}|wind": at(22, 40).isoformat()}
     assert await _tick(engine, at(22, 45)) == []
 
 

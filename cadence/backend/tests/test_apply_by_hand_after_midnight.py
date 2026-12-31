@@ -299,7 +299,16 @@ async def test_a_press_and_a_tick_at_one_moment_give_one_answer(tmp_path, moment
             await engine.tick()
         run = engine._running
         answers.append(
-            (run.chapter.id, run.row.start, run.day, run.of_the_night, engine.hold.chapter_end, engine.ended, engine.triggered, _of(engine))
+            (
+                run.chapter.id,
+                run.row.start,
+                run.day,
+                run.of_the_night,
+                engine.hold.chapter_end,
+                engine.remembered.ended,
+                engine.remembered.triggered,
+                _of(engine),
+            )
         )
         await engine.stop()
         store.close()

@@ -520,7 +520,7 @@ async def test_each_storyline_keeps_its_own_night(engine, store, fake_ha, tmp_pa
     fake_ha.set("binary_sensor.asleep", "on")
     sent = await both(at(2, 0, day=23))
     assert sent == [x_late]
-    assert ext.triggered == {f"{D}|late": at(2, 0, day=23).isoformat()} and engine.triggered == {}
+    assert ext.remembered.triggered == {f"{D}|late": at(2, 0, day=23).isoformat()} and engine.remembered.triggered == {}
     assert ext.last_status.chapter["id"] == "late" and engine.last_status.chapter["id"] == "late"
     assert (store.get("runtime", "state")["applied"]["date"], store.get("runtime:exterior", "state")["applied"]["date"]) == (D, D)
     assert await both(at(3, 0, day=23)) == []
@@ -557,7 +557,7 @@ async def test_each_storyline_starts_by_light_on_its_own(engine, store, fake_ha,
     for minute in range(0, 30):
         _freeze(engine, at(17, minute))
         await engine.tick()
-    assert engine.triggered == {f"{D}|dusk": at(17, 15).isoformat()} and DUSK_FADE in fake_ha.calls
+    assert engine.remembered.triggered == {f"{D}|dusk": at(17, 15).isoformat()} and DUSK_FADE in fake_ha.calls
     _lux(fake_ha, 5)
     seen = []
     for minute in range(30, 50):
@@ -566,8 +566,8 @@ async def test_each_storyline_starts_by_light_on_its_own(engine, store, fake_ha,
             await eng.tick()
         seen.append((minute, ext.last_status.chapter["id"]))
     assert [m for m, cid in seen if cid == "dusk"][0] == 45 and x_late in fake_ha.calls
-    assert ext.triggered == {f"{D}|dusk": at(17, 45).isoformat()} and engine.triggered == {f"{D}|dusk": at(17, 15).isoformat()}
-    assert store.get("runtime:exterior", "state")["triggered"] == ext.triggered
-    assert store.get("runtime", "state")["triggered"] == engine.triggered
+    assert ext.remembered.triggered == {f"{D}|dusk": at(17, 45).isoformat()} and engine.remembered.triggered == {f"{D}|dusk": at(17, 15).isoformat()}
+    assert store.get("runtime:exterior", "state")["triggered"] == ext.remembered.triggered
+    assert store.get("runtime", "state")["triggered"] == engine.remembered.triggered
     assert _by_light(engine) == ["'Dusk' started by light: 30 lx (the sun time was 19:43)"]
     assert _by_light(ext) == ["'Porch dusk' started by light: 5 lx (the sun time was 19:43)"]

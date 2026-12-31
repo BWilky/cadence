@@ -134,7 +134,7 @@ async def test_yesterdays_evening_fades_out_as_if_nothing_had_been_changed(store
     assert e.last_status.closing == e.applied["closing"] == closing and "deferred" not in e.applied
     assert await _sent(e, "00:54") == [] and _chapter(e) == "evening"
     assert _faded(await _sent(e, "00:55")) == [("scene.night_quiet", 600)]
-    assert e.ended == {f"{DAY}|evening": at("00:55", day=23).isoformat()} and _chapter(e) == "default:nightlight"
+    assert e.remembered.ended == {f"{DAY}|evening": at("00:55", day=23).isoformat()} and _chapter(e) == "default:nightlight"
 
 
 @pytest.mark.parametrize("how", [None, *CHANGES])
@@ -263,7 +263,7 @@ async def test_a_quiet_evening_of_yesterdays_still_fades_out_when_cadence_can_ac
     over = "00:45" if goes_on else "00:50"
     assert e.applied["closing"]["until"] == at(over, day=23).isoformat() and await _sent(e, "00:44") == []
     assert _faded(await _sent(e, over)) == [("scene.night_quiet", 600)]
-    assert e.ended == {f"{DAY}|evening": at(over, day=23).isoformat()} and _chapter(e) == "default:nightlight"
+    assert e.remembered.ended == {f"{DAY}|evening": at(over, day=23).isoformat()} and _chapter(e) == "default:nightlight"
 
 
 @pytest.mark.parametrize("why", [OFF, GONE])

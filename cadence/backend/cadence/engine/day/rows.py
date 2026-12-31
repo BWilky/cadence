@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
 from datetime import date, datetime
 
 from ...models import Chapter, DayPlan, ResolvedChapter, Settings, Template
 from ..schedule import resolve_day
 from ..sensors import Sensors
 from ..ties import Asks, Place
+from ..timetable.remembered import Remembered
 from .choices import Choices
 from .decision import DayDecision
 
@@ -21,17 +21,14 @@ class DayRows:
         sensors: Sensors,
         choices: Choices,
         decision: DayDecision,
-        *,
-        started: Callable[[], Mapping[str, str]],
-        ended: Callable[[], Mapping[str, str]],
+        remembered: Remembered,
     ) -> None:
         self.ask = ask
         self.place = place
         self.sensors = sensors
         self.choices = choices
         self.decision = decision
-        self.started = started  # the starts remembered of chapters that waited: `key` -> when
-        self.ended = ended  # the same of the ends that waited
+        self.remembered = remembered
 
     def resolve(
         self, day: date, s: Settings, *, with_music: bool = False, live: bool = False, away: Template | None = None
@@ -56,14 +53,19 @@ class DayRows:
         # Apply previously triggered conditional starts, starts by light, and waiting ends that came.
         for r in chapters:
             key = self.key(day, r.chapter_id, away=on_away)
-            if r.pending_condition and key in self.started():
-                r.start = self.started()[key]
+            if r.pending_condition and key in self.remembered.triggered:
+                r.start = self.remembered.triggered[key]
                 r.pending_condition = False
-            if r.light_from and r.start and key in self.started() and datetime.fromisoformat(self.started()[key]) < datetime.fromisoformat(r.start):
-                r.start = self.started()[key]  # a start by light that came before its sun time (one at or after it: the sun's stands)
+            if (
+                r.light_from
+                and r.start
+                and key in self.remembered.triggered
+                and datetime.fromisoformat(self.remembered.triggered[key]) < datetime.fromisoformat(r.start)
+            ):
+                r.start = self.remembered.triggered[key]  # a start by light that came before its sun time (one at or after it: the sun's stands)
                 r.by = "light"
-            if r.end_pending and key in self.ended():
-                r.end = self.ended()[key]
+            if r.end_pending and key in self.remembered.ended:
+                r.end = self.remembered.ended[key]
                 r.end_pending = False
         return chapters
 

@@ -219,7 +219,7 @@ async def test_a_marked_waiting_start_is_reached_after_midnight(engine, fake_ha,
     await _tick(engine, at(23, 35))
     for when in (at(0, 30, day=23), at(1, 0, day=23), at(1, 45, day=23)):
         assert await _tick(engine, when) == []
-        assert _chapter(engine) == "overnight" and engine.triggered == {}
+        assert _chapter(engine) == "overnight" and engine.remembered.triggered == {}
     assert engine.last_status.next_chapter["id"] == "late" and engine.last_status.next_chapter["pending_condition"]
     if asleep_at:
         fake_ha.set("binary_sensor.asleep", "on")
@@ -228,7 +228,7 @@ async def test_a_marked_waiting_start_is_reached_after_midnight(engine, fake_ha,
         assert await _tick(engine, at(4, 45, day=23)) == []
         when = at(5, 0, day=23)
     assert LATE in await _tick(engine, when)
-    assert engine.triggered == {f"{D}|late": when.isoformat()}
+    assert engine.remembered.triggered == {f"{D}|late": when.isoformat()}
     assert engine.store.get(KIND_RUNTIME, "state")["triggered"] == {f"{D}|late": when.isoformat()}
     assert _logged(engine, "'Late' triggered by asleep" + ("" if asleep_at else " (hard start reached)"))
     assert _chapter(engine) == "late" and engine.applied["date"] == D
@@ -256,7 +256,7 @@ async def test_an_unmarked_waiting_start_is_not(engine, fake_ha, monkeypatch):
             fake_ha.set("binary_sensor.asleep", "on")
         sent += await _tick(engine, when)
         assert _chapter(engine) == "dusk"
-    assert engine.triggered == {} and not _logged(engine, "triggered")
+    assert engine.remembered.triggered == {} and not _logged(engine, "triggered")
     assert LATE not in sent and EVENING in sent
     assert OWL in await _tick(engine, at(3, 0, day=23))
     assert entered
@@ -284,12 +284,12 @@ async def test_no_tail_starts_on_the_utc_tick(store, fake_ha, tmp_path):
     _freeze(eng, utc(at(18, 0)))
     await eng.tick()
     assert _chapter(eng) not in ("late", "owl") and eng.last_status.next_chapter["id"] not in ("late", "owl")
-    assert eng.triggered == {} and not _logged(eng, "triggered")
+    assert eng.remembered.triggered == {} and not _logged(eng, "triggered")
     assert not (store.get(KIND_RUNTIME, "state") or {}).get("triggered")
     fake_ha.connected.set()
     eng._on_connection(True)
     assert EVENING in await _tick(eng, at(18, 5))
-    assert _chapter(eng) == "dusk" and eng.triggered == {}
+    assert _chapter(eng) == "dusk" and eng.remembered.triggered == {}
     await eng.stop()
 
 
@@ -316,7 +316,7 @@ async def test_no_tails_hold_is_judged_on_the_utc_tick(store, fake_ha, tmp_path)
     eng = await first_start(store, fake_ha, tmp_path, build)
     _freeze(eng, utc(at(18, 0)))
     await eng.tick()
-    assert eng.released == {} and not _logged(eng, "hold released")
+    assert eng.remembered.released == {} and not _logged(eng, "hold released")
     assert not (store.get(KIND_RUNTIME, "state") or {}).get("released")
     fake_ha.connected.set()
     eng._on_connection(True)
@@ -325,7 +325,7 @@ async def test_no_tails_hold_is_judged_on_the_utc_tick(store, fake_ha, tmp_path)
     assert LATE in await _tick(eng, at(0, 30, day=23))
     for when in (at(0, 50, day=23), at(1, 30, day=23)):
         assert await _tick(eng, when) == []
-        assert _chapter(eng) == "late" and f"{D}|late" not in eng.released  # Owl held back
+        assert _chapter(eng) == "late" and f"{D}|late" not in eng.remembered.released  # Owl held back
     await eng.stop()
 
 
@@ -337,12 +337,12 @@ async def test_last_nights_waiting_tail_keeps_todays_records(engine, fake_ha):
     _asleep(engine)
     await _tick(engine, at(23, 35))
     await _tick(engine, at(0, 40, day=23))
-    engine.released[f"{TOMORROW}|morning"] = at(0, 40, day=23).isoformat()
+    engine.remembered.released[f"{TOMORROW}|morning"] = at(0, 40, day=23).isoformat()
     engine.music_failed[f"{TOMORROW}|morning"] = "refused"
     fake_ha.set("binary_sensor.asleep", "on")
     assert LATE in await _tick(engine, at(2, 0, day=23))
-    assert engine.triggered == {f"{D}|late": at(2, 0, day=23).isoformat()}
-    assert f"{TOMORROW}|morning" in engine.released and f"{TOMORROW}|morning" in engine.music_failed
+    assert engine.remembered.triggered == {f"{D}|late": at(2, 0, day=23).isoformat()}
+    assert f"{TOMORROW}|morning" in engine.remembered.released and f"{TOMORROW}|morning" in engine.music_failed
     assert f"{TOMORROW}|morning" in engine.store.get(KIND_RUNTIME, "state")["released"]
 
 
@@ -542,7 +542,7 @@ async def test_a_tail_ends_at_sunrise_and_the_default_takes_over(engine, fake_ha
         assert fake_ha.state(eid) == "off"
     assert [c[1] for c in _to(fake_ha, "light.a")][-1:] == ["turn_off"]
     assert _logged(engine, "'Late' ended")  # said for the chapter the tick ran: Late of its own day
-    assert engine.ended == {}  # (a fixed end: nothing to remember)
+    assert engine.remembered.ended == {}  # (a fixed end: nothing to remember)
     assert engine.last_status.chapter["start"] == _sunrise(engine).isoformat()
     assert engine.applied["date"] == TOMORROW and engine._chapter_on == (date(2026, 9, 23), "default:dark")
     assert engine.last_status.next_chapter["id"] == "morning"
@@ -832,7 +832,7 @@ async def test_the_first_tick_with_no_place_known_ends_releases_and_triggers_not
     fake_ha.set("binary_sensor.asleep", "on")
     _freeze(eng, utc(at(*when, day=23)))
     await eng.tick()
-    assert (eng.ended, eng.released, eng.triggered) == ({}, {}, {})
+    assert (eng.remembered.ended, eng.remembered.released, eng.remembered.triggered) == ({}, {}, {})
     saved = store.get(KIND_RUNTIME, "state") or {}
     assert not saved.get("ended") and not saved.get("released") and not saved.get("triggered")
     assert eng._night_default is None and eng._night_went is None
@@ -869,14 +869,14 @@ async def test_a_waiting_end_on_a_tail_is_remembered_across_a_restart(engine, fa
     assert await _tick(engine, at(1, 30, day=23)) == [] and _chapter(engine) == "late"
     assert CLOUDY in await _tick(engine, at(2, 0, day=23))
     came = at(2, 0, day=23).isoformat()
-    assert engine.ended == {f"{D}|late": came} and store.get(KIND_RUNTIME, "state")["ended"] == {f"{D}|late": came}
+    assert engine.remembered.ended == {f"{D}|late": came} and store.get(KIND_RUNTIME, "state")["ended"] == {f"{D}|late": came}
     assert _logged(engine, "'Late' ended by binary_sensor.door → off")
     assert _chapter(engine) == "default:night"
     await engine.stop()
     fake_ha.set("binary_sensor.door", "on")
     again = make_engine(store, fake_ha, tmp_path)
     assert await _tick(again, at(2, 30, day=23)) == []
-    assert _chapter(again) == "default:night" and again.ended == {f"{D}|late": came}
+    assert _chapter(again) == "default:night" and again.remembered.ended == {f"{D}|late": came}
     await again.stop()
 
 
@@ -891,7 +891,7 @@ async def test_a_tails_waiting_end_counts_its_earliest_from_its_own_start(engine
     for when in (at(1, 30, day=23), at(3, 0, day=23)):
         assert await _tick(engine, when) == []
         assert _chapter(engine) == "late"
-    assert engine.ended == {} and not _logged(engine, "'Late' ended")
+    assert engine.remembered.ended == {} and not _logged(engine, "'Late' ended")
 
 
 async def test_a_tail_held_back_starts_when_the_hold_lets_go_after_midnight(engine, fake_ha):
@@ -913,7 +913,7 @@ async def test_a_tail_held_back_starts_when_the_hold_lets_go_after_midnight(engi
     assert LATE in await _tick(engine, at(1, 30, day=23))
     st = engine.last_status
     assert (st.chapter["id"], st.chapter["start"]) == ("late", at(1, 30, day=23).isoformat()) and st.chapter_hold is None
-    assert engine.released[f"{D}|overnight"] == at(1, 30, day=23).isoformat()
+    assert engine.remembered.released[f"{D}|overnight"] == at(1, 30, day=23).isoformat()
     assert [e["why"] for e in _journal(engine, "chapter_hold_released")] == ["sensor_cleared"]
     assert SUNNY in await _tick(engine, at(7, 0, day=23))
 
@@ -1025,7 +1025,7 @@ async def test_a_tail_with_a_hold_and_a_waiting_end(engine, fake_ha):
     assert _sent(await _tick(engine, at(1, 30, day=23))) == [OWL]
     st = engine.last_status
     assert (st.chapter["id"], st.chapter["start"]) == ("owl", at(1, 30, day=23).isoformat()) and st.chapter_hold is None
-    assert engine.ended == {f"{D}|late": at(1, 30, day=23).isoformat()}
+    assert engine.remembered.ended == {f"{D}|late": at(1, 30, day=23).isoformat()}
     assert _logged(engine, "'Late' hold ended with the chapter")
     assert await _tick(engine, at(1, 45, day=23)) == [] and _chapter(engine) == "owl"
 

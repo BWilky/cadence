@@ -11,7 +11,7 @@ import logging
 import math
 import time
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from functools import partial
 from typing import Any, Literal
@@ -106,6 +106,8 @@ from .sensors import Sensors
 from .sky import SkyReading, SkyTracker
 from .suntimes import Sun
 from .ties import Asks, Place, Tells
+from .timetable.found import Beneath, Found, Night, Running, tail_to_come
+from .timetable.remembered import Remembered
 from .today import Moment, Today
 
 log = logging.getLogger(__name__)
@@ -136,30 +138,6 @@ def _same_chapter(seen: Any, running: list | None) -> bool:
     return seen == running
 
 
-def _tail_to_come(rows: list[ResolvedChapter], now: datetime, bound: datetime | None) -> bool:
-    """Whether a row of last night that starts after midnight (a tail) is still to come before the night's `bound` (None:
-    nothing bounds it): it starts later, or it waits, for its condition or for a hold."""
-    for r in rows:
-        ref = datetime.fromisoformat(r.start or r.nominal)
-        if r.tail and r.enabled and (r.start is None and r.pending_condition or ref > now) and (bound is None or ref < bound):
-            return True
-    return False
-
-
-@dataclass
-class Beneath:
-    """What the tick's step for ends and the default found (`Engine._chapter_ends`)."""
-
-    running: Chapter | None = None  # the default, when it is the current chapter
-    row: ResolvedChapter | None = None  # ... and its row: start (and nominal) when it took over, kind "clock"
-    src: date | None = None  # the date its run took over on: its `applied` date, unchanged by midnight (or the night's own day)
-    carried: bool = False  # yesterday's default running on into a day whose template picks none, or a night's own default
-    info: dict | None = None  # the day's default, when it can be read: {id, name, color}, for the status
-    next: dict | None = None  # the status's next chapter while a chapter whose end comes first runs: the default
-    watch: set[str] = field(default_factory=set)  # motion sensors of the defaults, to wake the tick
-    night_of: date | None = None  # the night's own day, when the default running is the one that fills a gap of that night
-
-
 @dataclass(frozen=True)
 class Resend:
     """The running chapter's look, to be sent again after an outage, while it waits for its keypads (`Engine._after_outage`)."""
@@ -178,55 +156,6 @@ class FirstJudging:
     since: datetime  # when the connection came (the latest, when it was lost again meanwhile)
     at: datetime  # the time of the tick that judged, the first connected to Home Assistant from its beginning
     mono: float  # ... and that moment by the monotonic clock, which nothing puts forward
-
-
-@dataclass
-class Night:
-    """What the tick's step for a night with a start marked after midnight found (`Engine._the_night`), for the ends and the
-    default. Never made for a day and a day before that mark nothing."""
-
-    covering: ResolvedChapter | None = None  # last night's row at 00:00: whether last night's default ran at midnight
-    # Last night still runs (before the bound, if today has one) and a row of it marked after midnight that today lets run
-    # is still to come: the night is its own day's, so the default beneath it (in a gap before that row) is that day's,
-    # carried and dated by that day, and its gaps end no night. Once none is to come (its last row has ended, or one to
-    # come no longer is) the night is over: today's default takes over, as in a day with no mark, and the night ends.
-    owns: bool = False
-    # Tonight has a row marked after midnight that tomorrow lets run: today's default runs on past midnight (tomorrow's
-    # `owns`), so no other default is "next at 00:00", an end after midnight is followed by today's, and today's gaps end
-    # no night.
-    keeps: bool = False
-    # When today's and yesterday's first own chapter started (None: none has): a day's night begins at its first own
-    # chapter, so the night's gaps keep it only from then (`_night_at_change`). Read from the lists and the clock.
-    first: datetime | None = None
-    yfirst: datetime | None = None
-    # While the night runs on: when its row now running stops being the one that runs by the schedule alone, the night's next
-    # row (a tail still to come, or one armed that waits) or today's first own start, whichever is first (None: neither).
-    until: datetime | None = None
-
-
-@dataclass(frozen=True)
-class Running:
-    """The chapter running (`Engine._running`): one of today's, yesterday's after midnight, or the default."""
-
-    chapter: Chapter
-    row: ResolvedChapter
-    day: date  # its own day: yesterday for one carried past midnight; for the default, the day its run took over on, or its night's
-    carried: bool  # yesterday's, running on into today (the default too, while it is yesterday's or last night's that runs)
-    of_the_night: bool  # ... and carried by the night's step (`Engine._the_night`): a row of last night
-
-
-@dataclass(frozen=True)
-class Found:
-    """What `Engine._what_runs` found beside the chapter running, for the rest of the tick."""
-
-    today: Today
-    chapters: list[ResolvedChapter]  # today's rows, as the holds and the ends leave them
-    carry_over: CarryOver | None
-    nxt: ResolvedChapter | None
-    beneath: Beneath | None  # the default, as the step for the ends found it (None: that step was not needed, or found none)
-    night: Night | None  # None for a day and a day before that mark no start after midnight
-    ytmpl: Template | None  # yesterday's template and plan
-    yplan: DayPlan | None
 
 
 def _named_storyline(data: dict) -> str:
@@ -380,9 +309,8 @@ class Engine:
         self.choices = Choices(ha, ask, place, self.sensors, self.calendars, self.conditions)
         self.decision = DayDecision(ha, store, ask, place, self.sensors, self.calendars, self.conditions)
         self.defaults = DayDefaults(store, ask, tell, self.decision)
-        self.rows = DayRows(
-            ask, place, self.sensors, self.choices, self.decision, started=lambda: self.triggered, ended=lambda: self.ended
-        )
+        self.remembered = Remembered(rt, lambda day: self._prune_music(day))
+        self.rows = DayRows(ask, place, self.sensors, self.choices, self.decision, self.remembered)
         self.rules_today = RulesToday(
             rt,
             ha,
@@ -475,11 +403,6 @@ class Engine:
         # Whether Cadence is switched off, and until when: the one answer, which everything that asks reads. None: it is on. Judged once a
         # tick, before any step asks (`_judge_paused`), and as the switch is used (`switch_off`, `switch_on`), which waits for a tick under way.
         self.paused: Paused | None = Paused.read(rt.get("pause"))
-        self.triggered: dict[str, str] = rt.get("triggered", {})  # "date|chapter_id" -> ISO start
-        self.released: dict[str, str] = rt.get("released", {})  # "date|chapter_id" -> ISO time a chapter hold let go
-        # "date|chapter_id" -> ISO time a waiting end came (a fixed end needs no memory: it is in the resolved row). Saved
-        # only while it holds something, so a building whose chapters have no ends saves the record it always has.
-        self.ended: dict[str, str] = rt.get("ended") or {}
         # Music actions Home Assistant refused: "date|chapter_id" -> {_music_ref(action): error}
         self.music_failed: dict[str, dict[str, str]] = rt.get("music_failed") or {}
         self._music_tries = 0  # counts chapter applies, to tell an old try's late answer from a newer one's
@@ -703,7 +626,7 @@ class Engine:
             self._persist_runtime()
 
     def _persist_runtime(self) -> None:
-        ended = {"ended": self.ended} if self.ended else {}  # (none: the record is as 0.22.0 wrote it)
+        ended = {"ended": self.remembered.ended} if self.remembered.ended else {}  # (none: the record is as 0.22.0 wrote it)
         dry = {"dry_hold": self.hold.dry} if self.hold.in_dry_run() else {}
         off = {"pause": self.paused.stored()} if self.paused is not None else {}  # (none: Cadence is on, as before)
         self.store.put(
@@ -713,8 +636,8 @@ class Engine:
                 "applied": self.applied,
                 "hold": self.hold.record.model_dump(),
                 "hand": self.telling.hand_change,
-                "triggered": self.triggered,
-                "released": self.released,
+                "triggered": self.remembered.triggered,
+                "released": self.remembered.released,
                 **ended,
                 **self.rules_today.kept_switches(),
                 **self.fixed_day.kept_words(),
@@ -1393,7 +1316,7 @@ class Engine:
                 start_at = latest
             if start_at:
                 key = self.rows.key(src, r.chapter_id)
-                self.triggered[key] = start_at.isoformat()
+                self.remembered.triggered[key] = start_at.isoformat()
                 r.start = start_at.isoformat()
                 r.pending_condition = False
                 fired = True
@@ -1401,7 +1324,7 @@ class Engine:
                 self._log("info", "chapter", f"'{r.name}' triggered by {what}" + ("" if cond else " (hard start reached)"))
                 self._started_by[r.chapter_id] = self._start_cause(ch, s) if cond else "hard start"
         if fired:
-            self._prune_runtime(moment.day)
+            self.remembered.prune(moment.day)
             self._persist_runtime()
         return fired
 
@@ -1500,23 +1423,23 @@ class Engine:
             # Asked as the ends step would judge it once the row has started: of last night's, the night is still its own day's while
             # another row of it is to come. (The ask may be what says, once per start, that the night's own default cannot be
             # read, `defaults.default_for`: the ends step, which reads the same one on this tick, then does not say it again.)
-            then = Night(owns=last_night and _tail_to_come([x for x in rows if x is not r], now, bound))
+            then = Night(owns=last_night and tail_to_come([x for x in rows if x is not r], now, bound))
             if own is not None and r.end_pending and self._arm_end(t, src, r, own, then, ask=True):
                 continue  # its own waiting end would come at once: it would start and end on this tick (asked: nothing recorded)
             if running is not None and running.start:
                 rday = date.fromisoformat(running.day) if running.day else src
                 ch = next((c for c in self.rows.chapters_for(rday, t.s, live=True) if c.id == running.chapter_id), None)
-                if ch is not None and ch.hold and self.rows.key(rday, ch.id) not in self.released:
+                if ch is not None and ch.hold and self.rows.key(rday, ch.id) not in self.remembered.released:
                     if self._hold_release(t.moment, rday, running, ch, now, ask=True)[0]:
                         return False  # (asked only now, when nothing else stands in the way: it holds, nothing is recorded)
                     self._hold_release(t.moment, rday, running, ch, now)  # it lets go: recorded as at any start of the next chapter
-            self.triggered[self.rows.key(src, r.chapter_id)] = now.isoformat()
+            self.remembered.triggered[self.rows.key(src, r.chapter_id)] = now.isoformat()
             r.start = now.isoformat()
             r.by = "light"
             said = f"{round(reading.smoothed or 0)} lx (the sun time was {sun_at.astimezone(self.tz).strftime('%H:%M')})"
             self._log("info", "chapter", f"'{r.name}' started by light: {said}")
             self._started_by[r.chapter_id] = "light"
-            self._prune_runtime(t.day)
+            self.remembered.prune(t.day)
             self._persist_runtime()
             return True  # (one a tick: any other is after it)
         return False
@@ -1582,10 +1505,10 @@ class Engine:
         if ask:
             return True
         came = max(came, datetime.fromisoformat(r.start))  # (a hard end passed before the chapter began: it ends as it begins)
-        self.ended[self.rows.key(src, r.chapter_id)] = came.isoformat()
+        self.remembered.ended[self.rows.key(src, r.chapter_id)] = came.isoformat()
         r.end, r.end_pending = came.isoformat(), False
         self._log("info", "chapter", f"'{r.name}' {how}")
-        self._prune_runtime(t.day)
+        self.remembered.prune(t.day)
         self._persist_runtime()
         return True
 
@@ -1947,13 +1870,6 @@ class Engine:
             return str(self.ha.attr(eid, "friendly_name") or eid)
         return self.sensors.label(eid, s) or "sensor"
 
-    def _prune_runtime(self, day: date) -> None:
-        keep = {day.isoformat(), add_days(day, -1).isoformat()}
-        self.triggered = {k: v for k, v in self.triggered.items() if k.split("|")[0] in keep}
-        self.released = {k: v for k, v in self.released.items() if k.split("|")[0] in keep}
-        self.ended = {k: v for k, v in self.ended.items() if k.split("|")[0] in keep}
-        self._prune_music(day)
-
     def _prune_music(self, day: date) -> None:
         keep = {day.isoformat(), add_days(day, -1).isoformat()}
         self.music_failed = {k: v for k, v in self.music_failed.items() if k.split("|")[0] in keep}
@@ -1975,7 +1891,7 @@ class Engine:
         base = datetime.fromisoformat(r.nominal) if r.by == "light" else start
         end = hold_end(src, base, ch.hold.latest, self.tz, tail=r.tail)  # (a row marked after midnight: from its start's date)
         key = self.rows.key(src, ch.id)
-        rel = self.released.get(key)
+        rel = self.remembered.released.get(key)
         if rel:
             return False, datetime.fromisoformat(rel), end
         if next_start is None or now < next_start:
@@ -1989,7 +1905,7 @@ class Engine:
             release = max(cut, next_start)
             if ask:
                 return False, release, end
-            self.released[key] = release.isoformat()
+            self.remembered.released[key] = release.isoformat()
             self._persist_runtime()
             self._log("info", "chapter", f"'{ch.name}' hold ended with the chapter")
             if self.active_hold and self.active_hold["chapter_id"] == ch.id:
@@ -2004,7 +1920,7 @@ class Engine:
         release = max(release, next_start)
         if ask:
             return False, release, end
-        self.released[key] = release.isoformat()
+        self.remembered.released[key] = release.isoformat()
         self._persist_runtime()
         self._log(
             "info",
@@ -2276,7 +2192,7 @@ class Engine:
         found = Night(covering=latest_before(yrows, midnight(day, self.tz)), first=first_own(chapters), yfirst=first_own(yrows))
         stops = [first, datetime.fromisoformat(coming.start or coming.nominal) if coming is not None else None]
         found.until = min((x for x in stops if x is not None), default=None)
-        found.owns = runs and _tail_to_come(yrows, now, bound)
+        found.owns = runs and tail_to_come(yrows, now, bound)
         if any(r.tail and r.enabled for r in chapters):
             if tch is None:
                 tch = self.rows.resolve(add_days(day, 1), s, live=True)[2]
@@ -3496,7 +3412,7 @@ class Engine:
         """Put `failed` and `error` on the music actions of today's rows that Home Assistant refused."""
         keep = {day.isoformat(), add_days(day, -1).isoformat()}
         if any(k.split("|")[0] not in keep for k in self.music_failed):
-            self._prune_runtime(day)
+            self.remembered.prune(day)
             self._music_heard = {k: v for k, v in self._music_heard.items() if k[0].split("|")[0] in keep}
             self._persist_runtime()
         for r in chapters:
@@ -4251,9 +4167,9 @@ class Engine:
                     # Manually starting a waiting chapter counts as its trigger and releases any hold on it.
                     if run.row.held_by and self.active_hold:
                         hday = day if self.active_hold["chapter_id"] in {c.id for c in tmpl.chapters} else add_days(day, -1)
-                        self.released[self.rows.key(hday, self.active_hold["chapter_id"])] = now.isoformat()
+                        self.remembered.released[self.rows.key(hday, self.active_hold["chapter_id"])] = now.isoformat()
                     else:
-                        self.triggered[self.rows.key(day, chapter_id)] = now.isoformat()
+                        self.remembered.triggered[self.rows.key(day, chapter_id)] = now.isoformat()
                     run.row.start = now.isoformat()
             if run is None:
                 return False
