@@ -268,7 +268,7 @@ async def test_whoever_comes_on_a_tick_that_breaks_while_sending_gets_the_look_a
     await _nightlight(site)
     _hall(site.ha, "on")
     with monkeypatch.context() as broken:
-        broken.setattr(site.sender, "apply", breaks)
+        broken.setattr(site.sender, "send", breaks)
         with pytest.raises(RuntimeError, match="could not be sent"):
             await _tick(site, at("22:00"))
     assert site.look_on.record["variant_key"] == "quiet"

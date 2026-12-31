@@ -45,7 +45,7 @@ ASYNC = {
     "switch.use",
     "switch.off",
     "switch.on",
-    "sender.apply",
+    "sender.send",
     "by_request.look",
     "by_request.try_scene",
     "fade_off.start",

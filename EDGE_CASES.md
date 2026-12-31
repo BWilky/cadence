@@ -434,7 +434,7 @@ Most entries are one of a few mistakes. Check a new feature against each.
 - **Catch:** Resume only cleared the hold. Nothing was sent, and the light stayed off until the next chapter.
 - **Rule now:** a person's Resume (the `resume` / `release` command from Home Assistant and the cards, and **Resume
   automation now** on the Now page, both through `Engine.resume_hold`) ends the hold as before and asks the next tick to
-  put the running chapter's look back at once, as a look applied by hand is (`apply(quick=True)`): by the branch of the
+  put the running chapter's look back at once, as a look applied by hand is (`Send.quick`): by the branch of the
   tick a timed hold's fade back takes when its minutes are up, with all its limits (Cadence switched off, an empty or emptying
   building, a look only noted, a template change waiting, no chapter running: nothing is sent, nor tried again later; a
   dry run logs; the music is left as it is; a lamp left alone stays left). A timed hold's own fade back keeps the
@@ -478,7 +478,7 @@ Most entries are one of a few mistakes. Check a new feature against each.
   changed by hand again, or the next chapter starts.
 - **Catch:** the look asked for would have been sent over the look someone had just picked, over a new hold, or as
   the old chapter's look in place of the new chapter's entry.
-- **Rule now:** a look applied by hand drops the request (`manual_apply`); a hold in force on that tick stops the look
+- **Rule now:** a look applied by hand drops the request (`by_request.look`); a hold in force on that tick stops the look
   as it stops any look, and the request is dropped (that hold then ends as any hold does); when the
   chapter changed, the new chapter comes up as at any chapter change, its look once over its own fade, and nothing says
   "Resumed". Resume a second before the next chapter, its tick in that second: the old chapter's look at once, then the
@@ -1215,8 +1215,8 @@ accepted".
 ### A lamp group that cannot be read
 - **Scenario:** a stored lamp group does not validate (an entity that is neither a light nor a switch, a level out of
   range), written by hand or by a fault.
-- **Catch:** the hand watch reads the lamp groups to watch their switches, and `apply` asks for it after the keypad
-  scenes are pressed and before the look is recorded. The error escaped `apply`, the look was never recorded, and the
+- **Catch:** the hand watch reads the lamp groups to watch their switches, and `sender.send` asks for it after the keypad
+  scenes are pressed and before the look is recorded. The error escaped `sender.send`, the look was never recorded, and the
   tick pressed the keypad scene again at every tick. After a reconnect, the look for left-alone lamps changed meanwhile
   ran before the saved lamp fade was carried on, so the same group stopped the fade's resume.
 - **Rule now:** the lamps never stop the lights. The hand watch watches the look's lights alone when the groups cannot be
@@ -1417,7 +1417,7 @@ accepted".
 - **Catch:** the new step in the tick, or a default's id read where a chapter's was, changing what a building that uses
   neither sees: the sends, the `applied` record, the journal, the status, the entities.
 - **Rule now:** every new branch of `Engine.tick` is behind "a row has an end" or "the template picked a default": for
-  such a day `timetable._chapter_ends` is not entered, `_night_at_change` returns when neither chapter is a default, and nothing
+  such a day `timetable._chapter_ends` is not entered, `lamp_night.at_change` returns when neither chapter is a default, and nothing
   new is posted (`beneath` and a row's `end` are left out of the entities, not nulls).
 - **Also:** until this release's final review the two whole-day tests below compared the day with the new step forced
   off, not with 0.22.0 itself, and were named as if they did. Days recorded from 0.22.0 were then kept and compared; since
@@ -1838,7 +1838,7 @@ default beneath is Nightlight, which fades over 10 minutes. The scenarios below 
 - **Catch:** the night was ended at the look's apply, judged by the record before it, and the noted chapter had already
   replaced the default's record, so the pickup kept the lamp left alone.
 - **Rule now:** the tick ends the night at the chapter change to or from the default, whether its look is sent or only
-  noted, once per change (`_night_at_change`); the apply does not end it.
+  noted, once per change (`lamp_night.at_change`); the apply does not end it.
 - **Guarded by:** `tests/test_default_chapter.py::test_the_night_ends_when_a_chapter_starts_on_an_empty_building_under_the_default`,
   `::test_the_night_ends_once_for_a_change_that_waits_to_be_sent`.
 
@@ -1915,7 +1915,7 @@ default beneath is Nightlight, which fades over 10 minutes. The scenarios below 
   or a fade-off would do nothing, or the wrong thing.
 - **Rule now:** the default is the current chapter with its own choice for a change by hand, its motion sensor and its
   looks; a pickup and the fade-off treat it as a chapter; a look applied by hand goes to it when it is current
-  (`manual_apply` with no chapter id), laid over every lamp off, and ends no night.
+  (`by_request.look` with no chapter id), laid over every lamp off, and ends no night.
 - **Guarded by:** `tests/test_default_chapter.py::test_a_change_by_hand_under_the_default_follows_its_choice`,
   `::test_a_pickup_and_the_fade_off_under_the_default_are_a_chapters`,
   `::test_a_hand_applied_look_goes_to_the_default_when_it_runs`, `::test_the_default_applied_by_hand_sends_the_rest_off`,
@@ -1966,7 +1966,7 @@ default beneath is Nightlight, which fades over 10 minutes. The scenarios below 
 - **Catch:** the lamp runner sends only the lamps it is given targets for, so a lamp no look names would stay on, and a
   door light left alone is sent nothing until its night ends.
 - **Rule now:** the default's look is laid over 0 for every lamp of the storyline's own lamp groups (`look_lamps.for_look`), and
-  the takeover ends the night (`_night_at_change`) before the look goes out, so the door light is sent too. Another
+  the takeover ends the night (`lamp_night.at_change`) before the look goes out, so the door light is sent too. Another
   storyline's lamps are never among them.
 - **Guarded by:** `tests/test_default_chapter.py::test_an_empty_default_switches_every_lamp_off`,
   `::test_the_default_sends_off_to_a_lamp_its_look_does_not_name`, `::test_the_default_takes_over_over_its_own_fade`,
@@ -2434,7 +2434,7 @@ default beneath is Nightlight, which fades over 10 minutes. The scenarios below 
   while a meeting sensor is on, keeping Overnight (23:30, not marked) waiting past midnight; the meeting ends at 05:30.
 - **Catch:** wrong in the previous release. Overnight was entered again on every tick from 05:30 (a new "Entering
   'Overnight'" line and its scene sent each tick), a manual hold begun under it was released on the next tick as at a chapter
-  change, and after a restart it was entered again. `Engine.apply` dated a marked row by its own day and every other row by
+  change, and after a restart it was entered again. `sender.send` dated a marked row by its own day and every other row by
   its start's date, so this row was dated 05:30's date while the tick read it as last night's: every tick saw a new chapter.
   No building ran into it: it needs both a mark after midnight and a chapter hold.
 - **Rule now:** a row of last night that the night's step carries is of its own night, like the marked rows it runs beside:
@@ -3848,7 +3848,7 @@ what the calendar says: read, kept and fixed with the day as any event, never a 
 - **Catch:** judged by the wall clock's date, a booking for tomorrow would change last night's look at midnight, and one
   for tonight would be lost at midnight.
 - **Rule now:** a look is judged for the chapter's own day: the tick passes `src_day` (yesterday for a carried row, the
-  night's day for a row of last night, the default's own day for the default); `manual_apply` the same; the
+  night's day for a row of last night, the default's own day for the default); `by_request.look` the same; the
   default laid beneath a chapter's lamps the chapter's `src_day`. A music choice is judged on the day the chapter's music
   is keyed by, as before.
 - **Guarded by:** `tests/test_named_looks.py::test_a_chapter_carried_past_midnight_judges_its_own_day`,
@@ -5144,7 +5144,7 @@ What picks the default, read when the tick settled what runs, stands for its loo
 does not name counts from the next look sent, as after any save while a look is on. What is read as it is used counts at
 once, in the middle of an apply too: a single option, the dry run first of all; and whether the lights left alone are set
 right too after a power cut, which the lamp runner asks as it saves and says what it marks (`keeps_whose`,
-`_may_be_set_right`, which read the minutes of **Send the look again after an outage** and the switch below them), while the
+`outage.may_be_set_right`, which read the minutes of **Send the look again after an outage** and the switch below them), while the
 look under way goes by the answer the tick began with. It needs a save within the moment a tick waits. Guarded, for the
 default template, by `tests/test_engine.py::test_settings_saved_while_a_tick_waits_count_from_the_next_tick`; the lamp
 runner's question was read, not tried.
@@ -5341,7 +5341,7 @@ morning's first fixed change. Seen in the simulation of 0.31.0, and tried by han
 ### A chapter started by hand does not stay
 A chapter started by hand that is not the one running by the clock: its look goes out, and the next tick, within seconds,
 finds another chapter running and sends that one's look again, over its fade. So does one that a chapter hold keeps waiting:
-the press does not let go of the hold, since `manual_apply` asks `held_by` of a row that `chapter_holds.apply` has not seen. A
+the press does not let go of the hold, since `by_request.look` asks `held_by` of a row that `chapter_holds.apply` has not seen. A
 chapter that waits for its condition, with nothing holding it back, starts and stays. What Now says beside the button, that
 the schedule takes over again at the next chapter, is not so. Older than 0.31.0. Tried by hand, for a later chapter and for
 one held back; no test.
@@ -5385,7 +5385,7 @@ away.
 
 ### A look applied by hand is chosen without what the tick knows
 "Re-apply current chapter", and a chapter started by hand with no look chosen, pick the look as if nobody were seen, nobody were
-asleep and the day were not occupied (under "run only when occupied": as if somebody were seen). `manual_apply` makes up what a look
+asleep and the day were not occupied (under "run only when occupied": as if somebody were seen). `by_request.look` makes up what a look
 is chosen by for itself, where the tick works it out. On an occupied day, with one look for that and one for a vacant day, Activity
 says "Manual apply 'Evening' · Vacant". The next tick puts it right, over the chapter's fade, but not on a chapter that picks its look
 once: that one keeps the wrong look until the next chapter. What to do about it: press the look itself. Older than 0.31.0; tried by

@@ -22,7 +22,7 @@ from ..timetable.timetable import Timetable
 from ..today import Moment
 from .look_lamps import LookLamps
 from .look_on import LookOn
-from .sender import Sender
+from .sender import Send, Sender
 
 
 class ByRequest:
@@ -90,7 +90,7 @@ class ByRequest:
             # Starting a chapter by hand starts its music too (and tries again music that was refused). Picking one of
             # its looks is a change of look: the music is left alone if it is this chapter's that is on.
             music = "once" if variant_key else "run"
-            await self.sender.apply(found.today, run, variant, entering_chapter=True, ctx=ctx, manual=True, music=music)
+            await self.sender.send(Send(found.today, run, variant, entering_chapter=True, ctx=ctx, manual=True, music=music))
             self.tell.wake()
             return True
 

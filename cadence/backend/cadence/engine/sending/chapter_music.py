@@ -42,7 +42,7 @@ class ChapterMusic:
         self._heard: dict[tuple[str, str], int] = {}  # (chapter key, action) -> the try last heard from
 
     def start(self, chapter: Chapter, key: str, s: Settings, mode: str) -> dict:
-        """Start the chapter's music if it is due (`mode`: see `Sender.apply`), and return what is on for the applied record, which is
+        """Start the chapter's music if it is due (`mode`: `Send.music`), and return what is on for the applied record, which is
         `key`'s ("<date>|<chapter id>"): `key` is the chapter whose music has been settled, `ran` whether that chapter's own
         music was started, `choice` the music choice it ran with, `sig` what plays (see `signature`).
 

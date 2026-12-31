@@ -28,7 +28,7 @@ class LookLamps:
         return resolve(chosen, self.ask.lamp_groups())
 
     def for_look(self, run: Running, chosen: list[CadenceScene], ctx: dict, t: Today) -> dict[str, LampTarget]:
-        """The lamps' targets for a look applied for the current chapter (`Sender.apply` only: a Test, the off scene, the
+        """The lamps' targets for a look applied for the current chapter (`Sender.send` only: a Test, the off scene, the
         fade-off and the mirrored scenes ask `targets`, as before).
         - The default's own look: every lamp of this storyline's groups off, the look laid over that.
         - A chapter's look on a template that gives the lamps a look does not name the default (`unnamed_lamps`

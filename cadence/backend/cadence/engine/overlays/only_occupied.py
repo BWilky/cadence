@@ -25,6 +25,7 @@ from ..today import Moment
 
 log = logging.getLogger(__name__)
 
+# Why the hold begun when "run only when occupied" starts on lights that are on: not a change by hand, so it is never timed.
 LIGHTS_FOUND_ON = "lights were on when run only when occupied started"
 
 

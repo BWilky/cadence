@@ -89,7 +89,7 @@ from .sending.fade_off import FadeOff
 from .sending.lamp_night import LampNight
 from .sending.look_lamps import LookLamps
 from .sending.look_on import LookOn
-from .sending.sender import Sender
+from .sending.sender import Send, Sender
 from .sensors import Sensors
 from .sky import SkyReading, SkyTracker
 from .suntimes import Sun
@@ -106,8 +106,6 @@ from .today import Moment, Today
 log = logging.getLogger(__name__)
 
 
-
-
 def _named_storyline(data: dict) -> str:
     """The storyline a `cadence_command` is for: its `storyline` field, `main` when that is missing or empty."""
     return str(data.get("storyline") or "").strip() or MAIN
@@ -116,9 +114,6 @@ def _named_storyline(data: dict) -> str:
 def _tagged(emit: Callable[[dict], Any], storyline: str) -> Callable[[dict], Any]:
     """`emit`, with every message saying which storyline it is for."""
     return lambda message: emit({**message, "storyline": storyline})
-
-
-# Why the hold begun when "run only when occupied" starts on lights that are on is not a change by hand: it is never timed.
 
 
 class Engine:
@@ -1296,29 +1291,33 @@ class Engine:
             same_music = self.chapter_music.signature(wanted) == self.look_on.music_on().get("sig")
             keep_music = swap["music"] == "keep" or (swap["music"] == "auto" and same_music)
             swap.update(outcome="applied", chapter=current.chapter_id, variant=vkey)
-            await self.sender.apply(
-                t,
-                run,
-                variant,
-                entering_chapter=True,
-                ctx=ctx,
-                fade_seconds_override=swap["fade_seconds"],
-                music="keep" if keep_music else "run",
-                prefix=swap.get("prefix") or "Template change → ",
-                transition=swap.get("transition", True),
+            await self.sender.send(
+                Send(
+                    t,
+                    run,
+                    variant,
+                    entering_chapter=True,
+                    ctx=ctx,
+                    fade_seconds_override=swap["fade_seconds"],
+                    music="keep" if keep_music else "run",
+                    prefix=swap.get("prefix") or "Template change → ",
+                    transition=swap.get("transition", True),
+                )
             )
         elif can_apply and stands.pickup:
             if self.hold.active:
                 self.hold.release("released: the building is in use again", "in_use")
             self.day_journal.event("lights_on", cause=stands.pickup)
-            await self.sender.apply(
-                t,
-                run,
-                variant,
-                entering_chapter=True,
-                ctx=ctx,
-                quick=True,
-                prefix=f"In use ({stands.pickup}) → ",
+            await self.sender.send(
+                Send(
+                    t,
+                    run,
+                    variant,
+                    entering_chapter=True,
+                    ctx=ctx,
+                    quick=True,
+                    prefix=f"In use ({stands.pickup}) → ",
+                )
             )
         elif fades_to is not None:
             # The building has been quiet for the end's minutes: the lights fade to the default beneath, over its own fade. The
@@ -1328,15 +1327,17 @@ class Engine:
             quiet = quiet_for(chapter_obj.end) / timedelta(minutes=1)
             fade = self.ends.fade_out_to(fades_to, s)
             was_on = vkey if chapter_changed else self.look_on.record.get("variant_key")  # (the chapter's look, which the record keeps)
-            await self.sender.apply(
-                t,
-                replace(run, chapter=fades_to, day=default_day),  # (the default's look, under the row of the chapter that fades out)
-                self.choices.look(fades_to, None, ctx, default_day, s),
-                entering_chapter=True,
-                ctx=ctx,
-                music="keep",
-                prefix=f"'{current.name}' has been quiet for {quiet:g} min: fading to ",
-                closing={"chapter_id": current.chapter_id, "variant_key": was_on, "until": (now + fade).isoformat()},
+            await self.sender.send(
+                Send(
+                    t,
+                    replace(run, chapter=fades_to, day=default_day),  # (the default's look, under the row of the chapter that fades out)
+                    self.choices.look(fades_to, None, ctx, default_day, s),
+                    entering_chapter=True,
+                    ctx=ctx,
+                    music="keep",
+                    prefix=f"'{current.name}' has been quiet for {quiet:g} min: fading to ",
+                    closing={"chapter_id": current.chapter_id, "variant_key": was_on, "until": (now + fade).isoformat()},
+                )
             )
             self.day_journal.event("fading_off", quiet=minutes(quiet), fade=minutes(fade / timedelta(minutes=1)))
         elif quiet_act == "reopen" and (seen_by or not self.hold.active):
@@ -1345,15 +1346,17 @@ class Engine:
             if self.hold.active:
                 self.hold.release("released: the building is in use again", "in_use")
             why = f"Someone is here ({seen_by})" if seen_by else f"'{current.name}' no longer ends when the building is quiet"
-            await self.sender.apply(
-                t,
-                run,
-                look,
-                entering_chapter=True,
-                ctx=ctx,
-                music="keep",
-                quick=True,
-                prefix=f"{why}: back to ",
+            await self.sender.send(
+                Send(
+                    t,
+                    run,
+                    look,
+                    entering_chapter=True,
+                    ctx=ctx,
+                    music="keep",
+                    quick=True,
+                    prefix=f"{why}: back to ",
+                )
             )
             if seen_by:
                 self.day_journal.event("lights_on", cause=seen_by)
@@ -1375,17 +1378,19 @@ class Engine:
                     same = (look.key if look else None) == have["variant_key"]
                     left = self._look_fade_left(now) if after_outage and same else None
                     returning = self.away_mode.record is not None and self.away_mode.record.state == "returning"
-                    await self.sender.apply(
-                        t,
-                        run,
-                        look,
-                        entering_chapter=True,
-                        ctx=ctx,
-                        music="keep",
-                        quick=resumed,
-                        prefix=fade_back,
-                        fade_left=left,
-                        transition=not (left and returning),  # (the fade back to the away lights has its own state)
+                    await self.sender.send(
+                        Send(
+                            t,
+                            run,
+                            look,
+                            entering_chapter=True,
+                            ctx=ctx,
+                            music="keep",
+                            quick=resumed,
+                            prefix=fade_back,
+                            fade_left=left,
+                            transition=not (left and returning),  # (the fade back to the away lights has its own state)
+                        )
                     )
             elif have != want and not waiting and self.outage.resend is None and not (judging and not chapter_changed):
                 # (While a change on a chapter that puts its lights back is judged, no new look of the chapter is sent,
@@ -1403,7 +1408,7 @@ class Engine:
                     if seen is True and self._last_sighting is False and not chapter_changed:
                         unseen = self.choices.look(chapter_obj, forced, {**ctx, "motion": False}, src_day, s)
                         just_seen = (unseen.key if unseen else None) != vkey
-                    await self.sender.apply(t, run, variant, entering_chapter=chapter_changed, ctx=ctx, quick=just_seen or at_once)
+                    await self.sender.send(Send(t, run, variant, entering_chapter=chapter_changed, ctx=ctx, quick=just_seen or at_once))
         self._last_sighting = seen  # (not before: whoever came on a tick that broke while sending has still just come on the next)
         self.outage.dealt_with(here)
         if self.look_watch.unwatched:

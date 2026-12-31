@@ -28,7 +28,7 @@ class Ends:
         # What the running chapter's end "when the building is quiet" asks of this tick, beside ending it (`arm`): "close"
         # (begin the fade-out) or "reopen" (someone is here: bring the look back), and its sensor in words. The tick's apply
         # chain takes it, when something can be sent. Nothing is remembered by the asking: the fade-out's own memory is the
-        # `closing` mark of the `applied` record (`Engine.apply`).
+        # `closing` mark of the `applied` record (`Send.closing`).
         self.quiet_act: tuple[str, str] | None = None
 
     def arm(
