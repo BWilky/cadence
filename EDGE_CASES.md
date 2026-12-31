@@ -1334,7 +1334,7 @@ accepted".
 - **The same, just after the end, before the next tick** (up to `tick_seconds`, 15, later): a press that went by what the last
   tick had found sent the ended chapter's look and its music once more, and the next tick, which finds nothing current,
   undid neither. The cause was two answers to "what runs now", the tick's and the press's. There is one now,
-  `Engine._what_runs`: the tick asks it, and so does the press, afresh, under the lock. It holds for a start, an end that
+  `timetable.what_runs`: the tick asks it, and so does the press, afresh, under the lock. It holds for a start, an end that
   waits, midnight and the time before the first tick as well.
 - **Guarded by:** the `just_after` tests, `::test_a_quiet_end_is_judged_as_the_tick_judges_it` and
   `::test_a_press_and_a_tick_at_one_moment_give_one_answer` in `tests/test_apply_by_hand_after_midnight.py`;
@@ -1417,7 +1417,7 @@ accepted".
 - **Catch:** the new step in the tick, or a default's id read where a chapter's was, changing what a building that uses
   neither sees: the sends, the `applied` record, the journal, the status, the entities.
 - **Rule now:** every new branch of `Engine.tick` is behind "a row has an end" or "the template picked a default": for
-  such a day `_chapter_ends` is not entered, `_night_at_change` returns when neither chapter is a default, and nothing
+  such a day `timetable._chapter_ends` is not entered, `_night_at_change` returns when neither chapter is a default, and nothing
   new is posted (`beneath` and a row's `end` are left out of the entities, not nulls).
 - **Also:** until this release's final review the two whole-day tests below compared the day with the new step forced
   off, not with 0.22.0 itself, and were named as if they did. Days recorded from 0.22.0 were then kept and compared; since
@@ -1858,7 +1858,7 @@ default beneath is Nightlight, which fades over 10 minutes. The scenarios below 
   went to a door light a guest had set. And a default first found on the day after a day on which no chapter started was
   dated yesterday 00:00, in `applied` and in its start.
 - **Rule now, too:** the run is judged by what the tick itself last found: when the last tick found this default running,
-  its start then (`_beneath_took`) is kept whatever has been applied since; only after a restart is it read from
+  its start then (`gaps.took`) is kept whatever has been applied since; only after a restart is it read from
   `applied` (00:00 of its date). A run first found with no chapter ended yesterday to say when it took over is dated 00:00
   of the day it is found.
 - **Guarded by:** `tests/test_default_chapter.py::test_a_look_applied_by_hand_under_the_default_neither_ends_nor_begins_a_night`,
@@ -2482,7 +2482,7 @@ default beneath is Nightlight, which fades over 10 minutes. The scenarios below 
   today's Evening and dated today: its music started again with the press, and the next tick found yesterday's Evening not
   on and entered it again, with its own look, over its fade, and its music once more.
 - **Rule now:** with no chapter named, or the id of the one running, the look goes to the chapter running at that moment
-  (`Engine._what_runs`), with its row and its own day: the record, the music and the lamps beneath the look are that day's, and
+  (`timetable.what_runs`), with its row and its own day: the record, the music and the lamps beneath the look are that day's, and
   the tick finds it on. One id on two rows is the one running, so today's Evening cannot be started before its time while
   yesterday's runs. Any other id is looked up among today's rows, as before. With no look picked its music starts again,
   once, as by day.
@@ -2594,7 +2594,7 @@ Nightlight has two looks: Lit while it is dark and somebody is in the hall, else
 - **Scenario:** every building today: no start carries a light level.
 - **Catch:** the new step runs on every tick, and from the night's step; any line of it past its first test could change what
   such a building sends, saves or says.
-- **Rule now:** `Engine._arm_light` returns at once unless a row it is given has `light_from`; the replay in `rows.resolve` reads
+- **Rule now:** `starts._arm_light` returns at once unless a row it is given has `light_from`; the replay in `rows.resolve` reads
   only rows with `light_from`. The recorded day replays unchanged.
 - **Guarded by:** `tests/test_start_by_light.py::test_a_template_with_no_light_start_never_arms_one` (the seed template through a
   day with a restart, a day carried into the morning, and the night template with a restart: no line past the first test runs),
@@ -2723,8 +2723,8 @@ Nightlight has two looks: Lit while it is dark and somebody is in the hall, else
   started on this tick (since the last tick's time), so a row a hold let go is entered, sent and seen first and the start by
   light comes on a later trusted tick. Last of all, only when nothing else stands in the way (trusted, past the number, in
   the window, nothing to come, nothing started this tick), the chapter running's own hold, if it has not let go, is asked of
-  `_hold_release` itself with `ask=True`: the same rules, read only (nothing recorded in `released`, saved, logged or sent).
-  While it holds nothing happens. When it would let go, its release is recorded through `_hold_release` as at any start of the
+  `chapter_holds.release` itself with `ask=True`: the same rules, read only (nothing recorded in `released`, saved, logged or sent).
+  While it holds nothing happens. When it would let go, its release is recorded through `chapter_holds.release` as at any start of the
   next chapter and the chapter starts by light on that same tick: the hold kept only this chapter, nothing between. So a hold
   is never changed by a later chapter's light level on a tick nothing starts. A hold the holds found active is always the
   running row's, as every row after it waits. Nothing is recorded, said or marked `by: "light"` unless the chapter is the
@@ -2765,7 +2765,7 @@ Nightlight has two looks: Lit while it is dark and somebody is in the hall, else
 ### A chapter hold's hard end on a chapter that started by light
 - **Scenario:** Dusk (sun time 19:43) holds Night (22:00) back while a meeting is on, from 17:30, "until 19:00" (or "until
   21:00"); it starts by light at 16:44 one day and at its sun time another; Cadence restarts at 20:00 on the dark day.
-- **Catch:** `_hold_release` counted the hard end from the chapter's start: "until 19:00" was 19:00 the same day on the dark day
+- **Catch:** `chapter_holds.release` counted the hard end from the chapter's start: "until 19:00" was 19:00 the same day on the dark day
   (started 16:44), so Night was let through at 22:00, and 19:00 the next day on the clear day (started 19:44), so Night was
   held back: the same template meaning two things.
 - **Rule now (the controller's ruling, the twin of the one for ends):** for a row that started by light (`by == "light"`, its
@@ -2780,7 +2780,7 @@ Nightlight has two looks: Lit while it is dark and somebody is in the hall, else
 - **Catch:** Dusk started by light and ended on the same tick: Activity said "started by light" then "ended by asleep", both
   were recorded, nothing was sent and no chapter was current at the end of the tick.
 - **Rule now (the controller's ruling):** a chapter does not start by light on a tick where its own end would come at once.
-  Its waiting end is asked of `_arm_end` itself with `ask=True` (the same rules, and nothing written: nothing in `ended`, on
+  Its waiting end is asked of `ends.arm` itself with `ask=True` (the same rules, and nothing written: nothing in `ended`, on
   the row, saved or said, and for an end on motion not the time motion was last seen, which the motion read passes over when
   asked), before its hold is asked. Nothing is recorded or said; it may start by light on a later trusted tick when
   that is no longer so, or it starts at its sun time by the usual rules, exactly as with no light level. An end whose earliest
@@ -2801,7 +2801,7 @@ Nightlight has two looks: Lit while it is dark and somebody is in the hall, else
   clock). At 20:00 the hold let Dusk start by light and its end came on the same tick, from that remembered time: `ended` at
   20:00 and nothing current, where the twin with no light level kept Dusk on.
 - **Rule now:** an ask writes nothing, the motion cache included: `sensors.motion(..., ask=True)` answers without remembering, and
-  only `_arm_end(..., ask=True)` passes it. Every other call reads and remembers as before. The asks' other reads (the hold's
+  only `ends.arm(..., ask=True)` passes it. Every other call reads and remembers as before. The asks' other reads (the hold's
   hard end, the chapter key, the hold and end sensors and groups, the settings) were checked and write nothing.
 - **Guarded by:** `tests/test_start_by_light.py::test_asking_a_motion_end_does_not_change_a_later_end` (the light twin and
   the twin with no light level, tick by tick from the release), `::test_asking_an_end_changes_no_state_of_the_engine[motion
@@ -4904,7 +4904,7 @@ The "not before" warning on the start's panel is judged on the one day drawn (to
 and says so with that day's sun time: a time that closes the stretch in winter may leave one in summer.
 
 ### A branch that no test reaches
-The first-tick branch of "the chapter running started on this tick" in `_arm_light` (no previous tick) is covered by no test:
+The first-tick branch of "the chapter running started on this tick" in `starts._arm_light` (no previous tick) is covered by no test:
 a first tick never has a steady reading, so it never decides anything.
 
 ### A booking added just before "decide by"
@@ -5118,7 +5118,7 @@ once, whoever is there.) Guarded, for a manual hold, by
 ### A default taken away in a gap of the night
 While the night's own default fills a gap, that default is taken away and today's cannot be read: nothing is current. When
 today's can be read again it takes over with a start of 00:00 on the status, not of the moment the night was found over; or,
-where the night had been found over once before, of that earlier moment (`_night_went` is let go of only where the ends step
+where the night had been found over once before, of that earlier moment (`gaps.night_went` is let go of only where the ends step
 runs). The status only. Found by reading; no test.
 
 ### "Re-apply" in the seconds after an end
@@ -5341,7 +5341,7 @@ morning's first fixed change. Seen in the simulation of 0.31.0, and tried by han
 ### A chapter started by hand does not stay
 A chapter started by hand that is not the one running by the clock: its look goes out, and the next tick, within seconds,
 finds another chapter running and sends that one's look again, over its fade. So does one that a chapter hold keeps waiting:
-the press does not let go of the hold, since `manual_apply` asks `held_by` of a row that `_apply_holds` has not seen. A
+the press does not let go of the hold, since `manual_apply` asks `held_by` of a row that `chapter_holds.apply` has not seen. A
 chapter that waits for its condition, with nothing holding it back, starts and stays. What Now says beside the button, that
 the schedule takes over again at the next chapter, is not so. Older than 0.31.0. Tried by hand, for a later chapter and for
 one held back; no test.
@@ -5361,7 +5361,7 @@ nothing counts as quiet, and the evening goes on to its latest time. Read, not t
 
 ### The end of a night is stated twice
 `pause.fixed_changes` forecasts which set end of the night really comes, for the time at which "the rest of today" is over.
-That is a second statement of the rule the tick goes by (`Engine._chapter_ends`, `schedule.carried_until`), and it reads the rows as
+That is a second statement of the rule the tick goes by (`timetable._chapter_ends`, `schedule.carried_until`), and it reads the rows as
 they are planned, before the chapter holds have been at them. So the two differ where a hold is still in force at midnight: Evening
 at 18:30, with a set end at 02:00, holds Late (21:00) back while the lounge is on. "For the rest of today" pressed at 22:00 says
 "off until 06:46", since Late should have taken over; the evening ends at 02:00, and its lights stay on until the morning, with

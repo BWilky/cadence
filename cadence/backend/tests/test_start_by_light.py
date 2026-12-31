@@ -1552,7 +1552,7 @@ async def test_a_hold_that_holds_then_lets_go_lets_dusk_start_by_light(engine, f
     [("its sensor is clear", "off", {}), ("its hard end has passed", "on", {"latest": "17:30"}), ("it has ended", "on", {"end": clock("17:00")})],
 )
 async def test_asking_whether_a_hold_would_let_go_records_nothing(engine, fake_ha, what, meeting, fields):
-    """`_hold_release(…, ask=True)` gives the answer the hold pass would give (`what`: it lets go, at 17:45) and records,
+    """`chapter_holds.release(…, ask=True)` gives the answer the hold pass would give (`what`: it lets go, at 17:45) and records,
     saves, logs and sends nothing; asked the usual way, the same answer is recorded."""
     _dusk_day(engine, fake_ha)
     await _meeting_holds_daytime(engine, fake_ha, **fields)
@@ -1640,7 +1640,7 @@ def _told(engine, now, asleep) -> Today:
 
 
 async def test_asking_whether_an_end_would_come_records_nothing(engine, fake_ha):
-    """`_arm_end(…, ask=True)` answers as the end step would (the building is asleep: Dusk's end would come) and changes
+    """`ends.arm(…, ask=True)` answers as the end step would (the building is asleep: Dusk's end would come) and changes
     nothing: `ended`, the row, the saved runtime and Activity are as they were."""
     _asleep_ends_dusk(engine, fake_ha)
     fake_ha.set("binary_sensor.asleep", "on")
@@ -1709,7 +1709,7 @@ def _differences(before: dict, after: dict) -> dict:
     ids=["holds", "sensor clear", "hard end passed", "chapter ended", "next not due"],
 )
 async def test_asking_a_hold_changes_no_state_of_the_engine(engine, fake_ha, meeting, fields, due, expect):
-    """Each answer `_hold_release(…, ask=True)` can give leaves every attribute of the engine and its store as they were."""
+    """Each answer `chapter_holds.release(…, ask=True)` can give leaves every attribute of the engine and its store as they were."""
     _dusk_day(engine, fake_ha)
     await _meeting_holds_daytime(engine, fake_ha, **fields)
     fake_ha.set("binary_sensor.meeting", meeting)
@@ -1736,7 +1736,7 @@ async def test_asking_a_hold_changes_no_state_of_the_engine(engine, fake_ha, mee
     ids=["asleep", "awake", "earliest ahead", "hard end passed", "sensor", "motion quiet", "motion on"],
 )
 async def test_asking_an_end_changes_no_state_of_the_engine(engine, fake_ha, end, asleep, now, expect):
-    """Each answer `_arm_end(…, ask=True)` can give, a motion end with its sensor on included (the time motion was last seen
+    """Each answer `ends.arm(…, ask=True)` can give, a motion end with its sensor on included (the time motion was last seen
     is not remembered), leaves every attribute of the engine and its store as they were."""
     _dusk_day(engine, fake_ha, end=end, motion_entity="binary_sensor.dusk_motion")
     s = engine.settings()

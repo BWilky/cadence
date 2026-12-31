@@ -135,7 +135,6 @@ class Starts:
             return False
         if reading is None or not (reading.steady and reading.fresh) or not self.place.known() or not self.ha.connected.is_set():
             return False
-        since = datetime.fromisoformat(self.last_tick()) if self.last_tick() is not None else None  # (the last tick's time)
         now, last_night = t.now, src != t.day
 
         if not last_night:
@@ -149,45 +148,9 @@ class Starts:
             others = [x for x in rows if x.tail]  # (last night's own rows still waiting: not armed after midnight, or held by the running row)
             running = of_the_night(rows, now, bound)
 
-        def to_come(x: ResolvedChapter, before: datetime) -> bool:
-            """Whether row `x` is still to come before `before`: it starts now or later (one that starts on this very tick has not
-            run yet), or it waits, for its condition or for a hold, from before then."""
-            if not x.enabled:
-                return False
-            if x.start is None:
-                return x.pending_condition and datetime.fromisoformat(x.nominal) < before
-            return now <= datetime.fromisoformat(x.start) < before
-
-        def came_now(x: ResolvedChapter | None) -> bool:
-            """Whether row `x` started on this tick: after the last tick's time (any start, on a first tick) and by now. (Asked
-            of the running row: any other started since is before it, and one starting at `now` is still to come.)"""
-            if x is None or not x.enabled or x.start is None:
-                return False
-            start = datetime.fromisoformat(x.start)
-            return start <= now and (since is None or start > since)
-
         for r in candidates:
-            if not (r.light_from and r.start and r.enabled):
+            if not self._comes_by_light(t, src, r, rows, others, running, reading, bound):
                 continue
-            sun_at = datetime.fromisoformat(r.start)
-            if not datetime.fromisoformat(r.light_from) <= now < sun_at:
-                continue  # (not open yet, or past: the sun time is the start, or it has started)
-            if any(to_come(x, sun_at) for x in others if x is not r):
-                continue  # not the next chapter: one placed before it has still to start
-            if came_now(running):
-                continue  # the chapter running started on this tick: it is entered first
-            plan = None if self.ask.away_look() is not None else self.ask.plan(src)
-            pairs = apply_overrides(self.rows.chapters_for(src, t.s, live=True), plan.chapter_overrides if plan else [])
-            start = next((ch.start for ch, _ in pairs if ch.id == r.chapter_id), None)
-            if start is None or not light_says(start, reading.smoothed):
-                continue
-            own = next((ch for ch in self.rows.chapters_for(src, t.s, live=True) if ch.id == r.chapter_id), None)
-            # Asked as the ends step would judge it once the row has started: of last night's, the night is still its own day's while
-            # another row of it is to come. (The ask may be what says, once per start, that the night's own default cannot be
-            # read, `defaults.default_for`: the ends step, which reads the same one on this tick, then does not say it again.)
-            then = Night(owns=last_night and tail_to_come([x for x in rows if x is not r], now, bound))
-            if own is not None and r.end_pending and self.ends.arm(t, src, r, own, then, ask=True):
-                continue  # its own waiting end would come at once: it would start and end on this tick (asked: nothing recorded)
             if running is not None and running.start:
                 rday = date.fromisoformat(running.day) if running.day else src
                 ch = next((c for c in self.rows.chapters_for(rday, t.s, live=True) if c.id == running.chapter_id), None)
@@ -196,6 +159,7 @@ class Starts:
                         return False  # (asked only now, when nothing else stands in the way: it holds, nothing is recorded)
                     self.chapter_holds.release(t.moment, rday, running, ch, now)  # it lets go: recorded as at any start of the next chapter
             self.remembered.triggered[self.rows.key(src, r.chapter_id)] = now.isoformat()
+            sun_at = datetime.fromisoformat(r.start)
             r.start = now.isoformat()
             r.by = "light"
             said = f"{round(reading.smoothed or 0)} lx (the sun time was {sun_at.astimezone(self.place.tz()).strftime('%H:%M')})"
@@ -205,6 +169,60 @@ class Starts:
             self.tell.save()
             return True  # (one a tick: any other is after it)
         return False
+
+    def _comes_by_light(
+        self,
+        t: Today,
+        src: date,
+        r: ResolvedChapter,
+        rows: list[ResolvedChapter],
+        others: list[ResolvedChapter],
+        running: ResolvedChapter | None,
+        reading: SkyReading,
+        bound: datetime | None,
+    ) -> bool:
+        """Whether row `r` is to start by light now, but for the hold of the chapter running: `_arm_light`'s questions, in its order.
+        `others` are the rows that may still come before it. Asked: nothing is recorded."""
+        now, last_night = t.now, src != t.day
+        if not (r.light_from and r.start and r.enabled):
+            return False
+        sun_at = datetime.fromisoformat(r.start)
+        if not datetime.fromisoformat(r.light_from) <= now < sun_at:
+            return False  # (not open yet, or past: the sun time is the start, or it has started)
+        if any(self._to_come(x, now, sun_at) for x in others if x is not r):
+            return False  # not the next chapter: one placed before it has still to start
+        if self._came_now(running, now):
+            return False  # the chapter running started on this tick: it is entered first
+        plan = None if self.ask.away_look() is not None else self.ask.plan(src)
+        pairs = apply_overrides(self.rows.chapters_for(src, t.s, live=True), plan.chapter_overrides if plan else [])
+        start = next((ch.start for ch, _ in pairs if ch.id == r.chapter_id), None)
+        if start is None or not light_says(start, reading.smoothed):
+            return False
+        own = next((ch for ch in self.rows.chapters_for(src, t.s, live=True) if ch.id == r.chapter_id), None)
+        # Asked as the ends step would judge it once the row has started: of last night's, the night is still its own day's while
+        # another row of it is to come. (The ask may be what says, once per start, that the night's own default cannot be
+        # read, `defaults.default_for`: the ends step, which reads the same one on this tick, then does not say it again.)
+        then = Night(owns=last_night and tail_to_come([x for x in rows if x is not r], now, bound))
+        # (its own waiting end would come at once: it would start and end on this tick)
+        return not (own is not None and r.end_pending and self.ends.arm(t, src, r, own, then, ask=True))
+
+    @staticmethod
+    def _to_come(x: ResolvedChapter, now: datetime, before: datetime) -> bool:
+        """Whether row `x` is still to come before `before`: it starts now or later (one that starts on this very tick has not
+        run yet), or it waits, for its condition or for a hold, from before then."""
+        if not x.enabled:
+            return False
+        if x.start is None:
+            return x.pending_condition and datetime.fromisoformat(x.nominal) < before
+        return now <= datetime.fromisoformat(x.start) < before
+
+    def _came_now(self, x: ResolvedChapter | None, now: datetime) -> bool:
+        """Whether row `x` started on this tick: after the last tick's time (any start, on a first tick) and by now. (Asked
+        of the running row: any other started since is before it, and one starting at `now` is still to come.)"""
+        if x is None or not x.enabled or x.start is None:
+            return False
+        start, last = datetime.fromisoformat(x.start), self.last_tick()
+        return start <= now and (last is None or start > datetime.fromisoformat(last))
 
     def _cause(self, ch: Chapter, s: Settings) -> str:
         """What started a conditional chapter, for the day journal: the start sensor by name, or motion / asleep."""

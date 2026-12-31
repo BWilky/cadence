@@ -21,6 +21,20 @@ class Running:
 
 
 @dataclass(frozen=True)
+class Runs:
+    """What runs of today's rows and last night's, as one step of `Timetable.what_runs` leaves it for the next."""
+
+    chapters: list[ResolvedChapter]  # today's rows
+    ylast: ResolvedChapter | None  # yesterday's last chapter, or, on a night past midnight, its row now carried or last to run
+    current: ResolvedChapter | None  # the chapter running
+    carried: bool  # ... is yesterday's
+    carry_over: CarryOver | None
+    nxt: ResolvedChapter | None
+    night: Night | None = None  # None for a day and a day before that mark no start after midnight
+    beneath: Beneath | None = None  # the default, as the step for the ends finds it (None: that step was not needed, or found none)
+
+
+@dataclass(frozen=True)
 class Found:
     """What `Timetable.what_runs` found beside the chapter running, for the rest of the tick."""
 

@@ -12,7 +12,7 @@ from ..schedule import add_days, has_own_end, midnight
 from ..ties import Asks, Place
 from ..today import Today
 from .ends import Ends
-from .found import Beneath, Night
+from .found import Beneath, Runs
 
 
 class Gaps:
@@ -29,20 +29,9 @@ class Gaps:
         self.night_default: date | None = None
         self.night_went: tuple[date, datetime] | None = None
 
-    def fill(
-        self,
-        t: Today,
-        chapters: list[ResolvedChapter],
-        current: ResolvedChapter | None,
-        src: date,
-        ended: ResolvedChapter | None,
-        was_carried: bool,
-        ylast: ResolvedChapter | None,
-        nxt: ResolvedChapter | None,
-        night: Night | None,
-    ) -> Beneath | None:
-        """The default, once the ends are settled. `current` is the chapter running (None: nothing is), `src` its day,
-        `ended` the chapter whose end came (`was_carried`: it was yesterday's, carried over). `night` is what the night's step
+    def fill(self, t: Today, runs: Runs, src: date, ended: ResolvedChapter | None) -> Beneath | None:
+        """The default, once the ends are settled. `runs` is what runs of the rows, `src` the day of its current chapter, and `ended`
+        that chapter when its end has come (None: it has not): nothing is current then. `runs.night` is what the night's step
         found, for a night with a start marked after midnight (None for a day and a day before that mark nothing: everything
         below is then as it always was).
 
@@ -68,11 +57,12 @@ class Gaps:
         ran at midnight is read from the row of the night at 00:00. When a row of tonight marked so will run after midnight
         (`night.keeps`), today's default runs on past midnight: no other is next at 00:00, and an end after midnight is
         followed by today's."""
-        day, s, now, dflt = t.day, t.s, t.now, t.dflt
+        day, now, dflt = t.day, t.now, t.dflt
+        night, was_carried = runs.night, runs.carried
+        current = runs.current if ended is None else None
         mid = midnight(day, self.place.tz())
         yday = add_days(day, -1)
         owns = night is not None and night.owns
-        keeps = night is not None and night.keeps
         # The default beneath such a night is its own day's, not the new date's that takes over when it is over.
         beneath = self.ends.default_beneath(t, night)[0]
         out = Beneath(info={"id": beneath.ref, "name": beneath.name, "color": beneath.color} if beneath is not None else None)
@@ -96,7 +86,7 @@ class Gaps:
                 elif dflt is not None:
                     take = (dflt, gone or datetime.fromisoformat(ended.end), False)
             else:
-                ymid = night.covering if night is not None else ylast  # (last night's row at 00:00)
+                ymid = night.covering if night is not None else runs.ylast  # (last night's row at 00:00)
                 yend = datetime.fromisoformat(ymid.end) if ymid is not None and ymid.end is not None else None
                 ydflt = None
                 if ymid is None or (yend is not None and yend < mid):
@@ -113,7 +103,7 @@ class Gaps:
                     took = yend if yend is not None else mid
                     if dflt is not None:
                         take, one_run = (dflt, took, False), True  # the same chapter: one run
-                    elif chapters:
+                    elif runs.chapters:
                         take, one_run = (ydflt, took, True), True  # today's picks none: yesterday's runs on until today's first
                 elif dflt is not None:
                     take = (dflt, mid, False)
@@ -139,27 +129,36 @@ class Gaps:
                     note=running.note,
                     day=dated.isoformat() if dated else None,  # (the night's default: its look is dated by the night's day)
                 )
-                # Another default that takes over at 00:00 (tomorrow's template picks it, and no chapter starts first) is next.
-                upto = midnight(add_days(day, 1), self.place.tz())
-                if not keeps and (nxt is None or datetime.fromisoformat(nxt.start or nxt.nominal) > upto):
-                    ahead = self.defaults.default_ahead(add_days(day, 1), s)
-                    if ahead is not None and ahead["id"] != running.id:
-                        out.next = {**ahead, "at": upto.isoformat(), "kind": "clock", "beneath": True}
-        elif current is not None and has_own_end(current):
-            after = {"id": beneath.id, "name": beneath.name} if beneath is not None else None
-            # An end that comes tomorrow, or a waiting one that cannot come before tomorrow: tomorrow's default follows it.
-            ends = datetime.fromisoformat(current.end) if current.end is not None else self.ends.earliest(t.moment, current, src)
-            if ends >= midnight(add_days(day, 1), self.place.tz()) and not keeps:
-                after = self.defaults.default_ahead(add_days(day, 1), s)
-            if after is not None and self.ends.comes_first(t.moment, current, src, nxt):
-                if current.end is not None:
-                    out.next = {**after, "at": current.end, "kind": current.end_kind, "beneath": True}
-                else:  # a waiting end: shown as a waiting start is, from its earliest, pending
-                    out.next = {**after, "at": ends.isoformat(), "kind": current.end_kind, "beneath": True, "pending_condition": True}
+        out.next = self._next(t, runs, src, current, out, beneath)
         out.watch = {c.motion_entity for c in (dflt, out.running) if c is not None and c.motion_entity}
         if out.running is None and out.info is None and out.next is None and not out.watch:
             return None
         return out
+
+    def _next(self, t: Today, runs: Runs, src: date, current: ResolvedChapter | None, out: Beneath, beneath: Chapter | None) -> dict | None:
+        """The status's next chapter where that is a default: after the one now running (`out`), or after the end of the `current`
+        chapter (`beneath` follows it today). None: it is the next of the rows."""
+        nxt, keeps = runs.nxt, runs.night is not None and runs.night.keeps
+        tomorrow = add_days(t.day, 1)
+        upto = midnight(tomorrow, self.place.tz())
+        if out.running is not None:
+            # Another default that takes over at 00:00 (tomorrow's template picks it, and no chapter starts first) is next.
+            if not keeps and (nxt is None or datetime.fromisoformat(nxt.start or nxt.nominal) > upto):
+                ahead = self.defaults.default_ahead(tomorrow, t.s)
+                if ahead is not None and ahead["id"] != out.running.id:
+                    return {**ahead, "at": upto.isoformat(), "kind": "clock", "beneath": True}
+        elif current is not None and has_own_end(current):
+            after = {"id": beneath.id, "name": beneath.name} if beneath is not None else None
+            # An end that comes tomorrow, or a waiting one that cannot come before tomorrow: tomorrow's default follows it.
+            ends = datetime.fromisoformat(current.end) if current.end is not None else self.ends.earliest(t.moment, current, src)
+            if ends >= upto and not keeps:
+                after = self.defaults.default_ahead(tomorrow, t.s)
+            if after is not None and self.ends.comes_first(t.moment, current, src, nxt):
+                if current.end is not None:
+                    return {**after, "at": current.end, "kind": current.end_kind, "beneath": True}
+                # a waiting end: shown as a waiting start is, from its earliest, pending
+                return {**after, "at": ends.isoformat(), "kind": current.end_kind, "beneath": True, "pending_condition": True}
+        return None
 
     def _run_began(self, running: Chapter, took: datetime, day: date) -> datetime:
         """When the run of the default that ran at midnight (`fill`'s one run) began: it is one run, however many

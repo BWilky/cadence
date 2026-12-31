@@ -118,14 +118,7 @@ class ChapterHolds:
                 nxt = min((datetime.fromisoformat(r.start) for r in started), default=None)
                 act, rel, end = self.release(moment, cday, cr, cch, nxt)
                 if act:
-                    active = {
-                        "chapter": cch.name,
-                        "chapter_id": cch.id,
-                        "entity_id": cch.hold.entity_id,
-                        "label": self.sensors.label(cch.hold.entity_id, moment.s),
-                        "while_state": cch.hold.while_state,
-                        "until": end.isoformat() if end else None,
-                    }
+                    active = self._holding(moment, cch, end)
                     holder_name = cch.name
                 release = rel
 
@@ -151,17 +144,21 @@ class ChapterHolds:
             if ch and ch.hold and start <= now:
                 act, rel, end = self.release(moment, src, r, ch, first_due(start))
                 if act:
-                    active = {
-                        "chapter": ch.name,
-                        "chapter_id": ch.id,
-                        "entity_id": ch.hold.entity_id,
-                        "label": self.sensors.label(ch.hold.entity_id, moment.s),
-                        "while_state": ch.hold.while_state,
-                        "until": end.isoformat() if end else None,
-                    }
+                    active = self._holding(moment, ch, end)
                     holder_name = ch.name
                     release = None
                 else:
                     active = None
                     release = rel
         return active
+
+    def _holding(self, moment: Moment, ch: Chapter, end: datetime | None) -> dict:
+        """The hold of `ch` that is active, as the status tells it."""
+        return {
+            "chapter": ch.name,
+            "chapter_id": ch.id,
+            "entity_id": ch.hold.entity_id,
+            "label": self.sensors.label(ch.hold.entity_id, moment.s),
+            "while_state": ch.hold.while_state,
+            "until": end.isoformat() if end else None,
+        }
