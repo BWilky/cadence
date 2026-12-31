@@ -12,6 +12,7 @@ from zoneinfo import ZoneInfo
 from cadence.engine import engine as engine_module
 from cadence.engine import hands
 from cadence.engine.engine import KIND_PLAN, KIND_RUNTIME, KIND_TEMPLATE, Engine
+from cadence.engine.timetable.ends import Ends
 from cadence.models import Chapter, ChapterHold, ChapterMusic, ChapterStart, DayPlan, MusicAction, Template, Variant, VariantCondition
 from cadence.seed import load_seed
 from cadence.services import commands, day_views
@@ -1054,7 +1055,7 @@ async def test_settling_the_ends_is_bounded(engine, fake_ha, monkeypatch, caplog
     step stops after one pass per row (and one more) and says so once."""
     _holder_then(engine, fake_ha, None)
     await _tick(engine, at(22, 30))
-    monkeypatch.setattr(Engine, "_arm_end", lambda self, *args: True)  # an end that "comes" and is never remembered
+    monkeypatch.setattr(Ends, "arm", lambda self, *args: True)  # an end that "comes" and is never remembered
     await _tick(engine, at(22, 40))
     said = [r for r in caplog.records if "could not be settled" in r.getMessage()]
     assert len(said) == 1 and "in 4 passes" in said[0].getMessage()  # three rows, plus one

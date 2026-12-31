@@ -1035,7 +1035,7 @@ def _hard_end(engine, now: datetime) -> datetime | None:
     """Dusk's hold's hard end, as the hold reads it now (asked: nothing recorded)."""
     row = next(r for r in engine.last_status.timeline if r.chapter_id == "dusk")
     ch = next(c for c in engine.rows.chapters_for(date(2026, 9, 22), engine.settings(), live=True) if c.id == "dusk")
-    return engine._hold_release(Moment(engine.settings(), now), date(2026, 9, 22), row, ch, now, ask=True)[2]
+    return engine.chapter_holds.release(Moment(engine.settings(), now), date(2026, 9, 22), row, ch, now, ask=True)[2]
 
 
 @pytest.mark.parametrize("dark", [True, False], ids=["started by light", "started at the sun time"])
@@ -1560,10 +1560,10 @@ async def test_asking_whether_a_hold_would_let_go_records_nothing(engine, fake_h
     row = next(r for r in engine.last_status.timeline if r.chapter_id == "daytime")
     ch = next(c for c in engine.rows.chapters_for(date(2026, 9, 22), engine.settings(), live=True) if c.id == "daytime")
     released, saved, said = dict(engine.remembered.released), copy.deepcopy(engine.store.get(KIND_RUNTIME, "state")), len(engine.events)
-    asked = engine._hold_release(Moment(engine.settings(), at(17, 45)), date(2026, 9, 22), row, ch, at(17, 45), ask=True)
+    asked = engine.chapter_holds.release(Moment(engine.settings(), at(17, 45)), date(2026, 9, 22), row, ch, at(17, 45), ask=True)
     assert asked[0] is False and asked[1] == at(17, 45)
     assert engine.remembered.released == released and engine.store.get(KIND_RUNTIME, "state") == saved and len(engine.events) == said
-    assert engine._hold_release(Moment(engine.settings(), at(17, 45)), date(2026, 9, 22), row, ch, at(17, 45)) == asked
+    assert engine.chapter_holds.release(Moment(engine.settings(), at(17, 45)), date(2026, 9, 22), row, ch, at(17, 45)) == asked
     assert engine.remembered.released[f"{D}|daytime"] == at(17, 45).isoformat() and len(engine.events) > said
 
 
@@ -1647,14 +1647,14 @@ async def test_asking_whether_an_end_would_come_records_nothing(engine, fake_ha)
     row = copy.deepcopy(next(r for r in engine.last_status.timeline if r.chapter_id == "dusk"))
     ch = next(c for c in engine.rows.chapters_for(date(2026, 9, 22), engine.settings(), live=True) if c.id == "dusk")
     before, saved, said = row.model_dump(), copy.deepcopy(engine.store.get(KIND_RUNTIME, "state")), len(engine.events)
-    assert engine._arm_end(_told(engine, at(17, 45), True), date(2026, 9, 22), row, ch, None, ask=True) is True
+    assert engine.ends.arm(_told(engine, at(17, 45), True), date(2026, 9, 22), row, ch, None, ask=True) is True
     assert (
         row.model_dump() == before
         and engine.remembered.ended == {}
         and engine.store.get(KIND_RUNTIME, "state") == saved
         and len(engine.events) == said
     )
-    assert engine._arm_end(_told(engine, at(17, 45), False), date(2026, 9, 22), row, ch, None, ask=True) is False
+    assert engine.ends.arm(_told(engine, at(17, 45), False), date(2026, 9, 22), row, ch, None, ask=True) is False
 
 
 # ----------------------------------------------------------------------------------------------- an ask writes nothing
@@ -1717,7 +1717,7 @@ async def test_asking_a_hold_changes_no_state_of_the_engine(engine, fake_ha, mee
     row = next(r for r in engine.last_status.timeline if r.chapter_id == "daytime")
     ch = next(c for c in engine.rows.chapters_for(date(2026, 9, 22), engine.settings(), live=True) if c.id == "daytime")
     before = _everything(engine)
-    asked = engine._hold_release(Moment(engine.settings(), at(17, 45)), date(2026, 9, 22), row, ch, at(*due), ask=True)
+    asked = engine.chapter_holds.release(Moment(engine.settings(), at(17, 45)), date(2026, 9, 22), row, ch, at(*due), ask=True)
     assert asked[0] is expect and _differences(before, _everything(engine)) == {}
 
 
@@ -1747,7 +1747,7 @@ async def test_asking_an_end_changes_no_state_of_the_engine(engine, fake_ha, end
     row = next(r for r in engine.last_status.timeline if r.chapter_id == "dusk")
     ch = next(c for c in engine.rows.chapters_for(date(2026, 9, 22), engine.settings(), live=True) if c.id == "dusk")
     before = _everything(engine)
-    assert engine._arm_end(_told(engine, at(*now), asleep), date(2026, 9, 22), row, ch, None, ask=True) is expect
+    assert engine.ends.arm(_told(engine, at(*now), asleep), date(2026, 9, 22), row, ch, None, ask=True) is expect
     assert _differences(before, _everything(engine)) == {}
 
 

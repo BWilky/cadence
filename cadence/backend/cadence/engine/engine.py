@@ -82,7 +82,7 @@ from .mirror import LampSceneMirror
 from .pause import SWITCH_MODES, SWITCHED_OFF, Paused, ends_at, fixed_changes
 from .presence import timeout_minutes
 from .publish import COMMAND_EVENT, Publisher, build_days, build_entities, build_sky
-from .quiet import quiet_for, quiet_step
+from .quiet import quiet_for
 from .registries import Registries
 from .schedule import (
     add_days,
@@ -92,7 +92,6 @@ from .schedule import (
     has_ends,
     has_own_end,
     has_tails,
-    hold_end,
     latest_before,
     lets_run,
     light_says,
@@ -106,6 +105,8 @@ from .sensors import Sensors
 from .sky import SkyReading, SkyTracker
 from .suntimes import Sun
 from .ties import Asks, Place, Tells
+from .timetable.chapter_holds import ChapterHolds
+from .timetable.ends import Ends
 from .timetable.found import Beneath, Found, Night, Running, tail_to_come
 from .timetable.remembered import Remembered
 from .today import Moment, Today
@@ -253,11 +254,6 @@ class Engine:
         self._night_seen: tuple[str, str] | None = None  # (date, chapter id) the tick last found current, for the lamps' night
         # (default id, date, when) the default last took over, for a run across several midnights. Not saved.
         self._beneath_took: tuple[str, date, datetime] | None = None
-        # What the running chapter's end "when the building is quiet" asks of this tick, beside ending it (`_arm_end`): "close"
-        # (begin the fade-out) or "reopen" (someone is here: bring the look back), and its sensor in words. The tick's apply
-        # chain takes it, when something can be sent. Nothing is remembered by the asking: the fade-out's own memory is the
-        # `closing` mark of the `applied` record (`apply`).
-        self._quiet_act: tuple[str, str] | None = None
         # The day whose night's own default `_what_runs` last took (a gap in a night with a row marked after midnight still to
         # come), and (today, when) it found that night over while it ran (`_night_gone`). In memory only.
         self._night_default: date | None = None
@@ -403,6 +399,9 @@ class Engine:
         # Whether Cadence is switched off, and until when: the one answer, which everything that asks reads. None: it is on. Judged once a
         # tick, before any step asks (`_judge_paused`), and as the switch is used (`switch_off`, `switch_on`), which waits for a tick under way.
         self.paused: Paused | None = Paused.read(rt.get("pause"))
+        # What runs at this moment (`timetable/`).
+        self.chapter_holds = ChapterHolds(tell, place, self.sensors, self.rows, self.remembered)
+        self.ends = Ends(ask, tell, place, self.sensors, self.rows, self.remembered)
         # Music actions Home Assistant refused: "date|chapter_id" -> {_music_ref(action): error}
         self.music_failed: dict[str, dict[str, str]] = rt.get("music_failed") or {}
         self._music_tries = 0  # counts chapter applies, to tell an old try's late answer from a newer one's
@@ -452,7 +451,6 @@ class Engine:
         self._days_entities: dict[str, tuple[str, dict]] | None = None
         self._days_made: tuple[date, datetime] | None = None
         self._days_failed: str | None = None  # why the coming days could not be worked out, logged once
-        self.active_hold: dict | None = None
         self.last_status: EngineStatus | None = None
         self.publisher = Publisher(ha)
         self._swap: dict | None = None  # a template change waiting for the tick that carries it out
@@ -1257,7 +1255,7 @@ class Engine:
             quiet = chapter.pace.quiet_end_minutes if chapter.pace else s.sky.quiet_end_minutes
             if datetime.fromisoformat(ends_at) - now < timedelta(minutes=max(quiet, chapter.fade_minutes)):
                 return "chapter_end"
-        if nxt is not None and self.active_hold is None:
+        if nxt is not None and self.chapter_holds.active is None:
             armed = nxt.start is None and now >= datetime.fromisoformat(nxt.nominal)
             ends = nxt.latest if armed else nxt.start or nxt.nominal
             quiet = chapter.pace.quiet_end_minutes if chapter.pace else s.sky.quiet_end_minutes
@@ -1359,11 +1357,11 @@ class Engine:
         waiting for its condition from before then, or kept waiting by a hold; for today's list, last night's tails that the
         night will still run before the bound); the chapter running did not start on this tick (since the last tick's time: a
         row a hold let go, a start that came between ticks; any, on a first tick); its own waiting end would not come at once
-        (asked of `_arm_end` itself, `ask`: read only; a fixed end is read against the sun time, so it is never due inside the
+        (asked of `ends.arm` itself, `ask`: read only; a fixed end is read against the sun time, so it is never due inside the
         window); and, asked last, when nothing else stands in
-        the way, the chapter running has no hold that would keep it waiting. That is asked of `_hold_release` itself (`ask`:
+        the way, the chapter running has no hold that would keep it waiting. That is asked of `chapter_holds.release` itself (`ask`:
         read only), with this start as the next one due: while it holds nothing is recorded; when it would let go, the release
-        is recorded through `_hold_release` as at any start of the next chapter, and the chapter starts by light on that tick
+        is recorded through `chapter_holds.release` as at any start of the next chapter, and the chapter starts by light on that tick
         (the hold held only this chapter: no other row is to come before it). (A hold the holds found active is
         the running row's, as every row after it waits: today's, the carried row's, or the night's
         running row's.) Two starts by light in a row never start on the same tick, and none jumps over a chapter before it.
@@ -1424,15 +1422,15 @@ class Engine:
             # another row of it is to come. (The ask may be what says, once per start, that the night's own default cannot be
             # read, `defaults.default_for`: the ends step, which reads the same one on this tick, then does not say it again.)
             then = Night(owns=last_night and tail_to_come([x for x in rows if x is not r], now, bound))
-            if own is not None and r.end_pending and self._arm_end(t, src, r, own, then, ask=True):
+            if own is not None and r.end_pending and self.ends.arm(t, src, r, own, then, ask=True):
                 continue  # its own waiting end would come at once: it would start and end on this tick (asked: nothing recorded)
             if running is not None and running.start:
                 rday = date.fromisoformat(running.day) if running.day else src
                 ch = next((c for c in self.rows.chapters_for(rday, t.s, live=True) if c.id == running.chapter_id), None)
                 if ch is not None and ch.hold and self.rows.key(rday, ch.id) not in self.remembered.released:
-                    if self._hold_release(t.moment, rday, running, ch, now, ask=True)[0]:
+                    if self.chapter_holds.release(t.moment, rday, running, ch, now, ask=True)[0]:
                         return False  # (asked only now, when nothing else stands in the way: it holds, nothing is recorded)
-                    self._hold_release(t.moment, rday, running, ch, now)  # it lets go: recorded as at any start of the next chapter
+                    self.chapter_holds.release(t.moment, rday, running, ch, now)  # it lets go: recorded as at any start of the next chapter
             self.remembered.triggered[self.rows.key(src, r.chapter_id)] = now.isoformat()
             r.start = now.isoformat()
             r.by = "light"
@@ -1444,86 +1442,9 @@ class Engine:
             return True  # (one a tick: any other is after it)
         return False
 
-    def _arm_end(
-        self,
-        t: Today,
-        src: date,
-        r: ResolvedChapter,
-        ch: Chapter,
-        night: Night | None,
-        *,
-        ask: bool = False,
-    ) -> bool:
-        """The running chapter's waiting end: from its `earliest` (from the chapter's start when it has none) it comes when
-        its condition holds, or at its hard end (`end_latest`). `src` is the chapter's own day (yesterday's, for the
-        chapter carried past midnight), and the end is remembered under that day's key, so a restart does not bring the
-        chapter back. Asleep: the asleep sensor is on; sensor: it reads `to_state` (groups included); motion: the
-        chapter's motion has gone quiet. A sensor that cannot be read ends nothing. Returns True when the end came.
-
-        Quiet: the building has been quiet for the end's minutes, and the lights have then faded to the default beneath
-        (`quiet_step` says what comes now; with no default, or slow fades off, there is nothing to fade to and it ends at once).
-        That the fade-out is to begin, or the look to come back, is only handed to the tick (`_quiet_act`), which sends when it
-        can: until it has, the answer is the same on the next tick. The end is at the fade's own end. `night` is what the night's
-        step found, for which default is beneath.
-
-        `ask`: only answer whether the end would come now, by the same rules: nothing is remembered in `ended` or of the
-        motion seen, changed on the row, handed on, saved or logged (a start by light asks before it starts, so as not to
-        start a chapter that ends at once)."""
-        end, s, now = ch.end, t.s, t.now
-        if end is None or r.start is None:
-            return False
-        earliest = self._end_earliest(t.moment, r, src)
-        latest = datetime.fromisoformat(r.end_latest) if r.end_latest else None
-        late = latest is not None and now >= latest
-        if end.kind == "quiet":
-            seen, closing = self.sensors.seen(end.entity_id, s), self._closing(src, r.chapter_id)
-            fade = self._fade_out_to(self._default_beneath(t, night)[0], s)
-            act = quiet_step(now, earliest=earliest, latest=latest, quiet=quiet_for(end), fade=fade, on=seen.on, since=seen.since, closing=closing)
-            if act in ("close", "reopen") and not ask:
-                self._quiet_act = (act, self.sensors.seen_by(end.entity_id, s))
-            if act != "end":
-                return False
-            came = closing[1] if closing is not None else latest if late else now
-            how = "ended at its latest time" if late and closing is None else "ended: the building stayed quiet"
-        else:
-            if now < earliest:
-                return False
-            if end.kind == "asleep":
-                cond = bool(t.asleep)
-            elif end.kind == "motion":
-                cond = self.sensors.motion(s, ch, ask=ask)[0] is False
-            elif end.kind == "sensor":
-                st = self.sensors.state(end.entity_id, s)
-                cond = st is not None and st == end.to_state
-            else:
-                return False
-            if not cond and not late:
-                return False
-            came = now if cond else latest
-            what = end.kind if end.kind != "sensor" else f"{self.sensors.label(end.entity_id, s)} → {end.to_state}"
-            how = f"ended by {what}" + ("" if cond else " (hard end reached)")
-        if ask:
-            return True
-        came = max(came, datetime.fromisoformat(r.start))  # (a hard end passed before the chapter began: it ends as it begins)
-        self.remembered.ended[self.rows.key(src, r.chapter_id)] = came.isoformat()
-        r.end, r.end_pending = came.isoformat(), False
-        self._log("info", "chapter", f"'{r.name}' {how}")
-        self.remembered.prune(t.day)
-        self._persist_runtime()
-        return True
-
-    def _closing(self, src: date, chapter_id: str) -> tuple[datetime, datetime] | None:
-        """The fade-out under way of `src`'s chapter `chapter_id`, as (since, until): its look is the one `applied` says is on,
-        and the lights are fading to the default beneath. None when it is not fading out."""
-        if is_record_of(self.applied, src, chapter_id):
-            with contextlib.suppress(KeyError, TypeError, ValueError):  # (no mark, or one that cannot be read)
-                mark = self.applied["closing"]
-                return datetime.fromisoformat(mark["since"]), datetime.fromisoformat(mark["until"])
-        return None
-
     def _fading_out(self) -> bool:
         """Whether the running chapter, as `_what_runs` last found it, is fading out to the default beneath."""
-        return self._chapter_on is not None and self._closing(*self._chapter_on) is not None
+        return self._chapter_on is not None and self.ends.closing(*self._chapter_on) is not None
 
     def _chapter_ends(
         self,
@@ -1541,7 +1462,7 @@ class Engine:
         row of today's, or yesterday's last chapter, has an end, or when today or yesterday has a default (`defaults.picked`): a
         day whose chapters have no ends, where neither day has a default, never comes here.
 
-        The running chapter's waiting end is armed (`_arm_end`); a chapter that started first has taken over, so an end
+        The running chapter's waiting end is armed (`ends.arm`); a chapter that started first has taken over, so an end
         is never armed for a chapter no longer running. Once the running chapter's end has come, nothing is current: the
         tick goes on exactly as before a day's first chapter with nothing carried over (nothing is sent, the status is
         idle, the lamp runner is told nothing runs), and a manual hold begun before the end is released as at any chapter
@@ -1573,15 +1494,15 @@ class Engine:
         nightly = 0  # (last night's rows, when the night's step works the day out again: its holders can end in a chain too)
         while True:
             # Arm and judge the running chapter's waiting end. When it comes on the chapter whose own hold keeps the next
-            # one waiting, that hold ends with it (`_hold_release`); the holds were worked out before the end came, so
+            # one waiting, that hold ends with it (`chapter_holds.release`); the holds were worked out before the end came, so
             # the day is worked out again here, as the tick does (`_arm_conditional`'s starts are replayed), and the
             # chapter now current is judged the same way on this same tick. Each pass ends a chapter that had not ended.
             src = yday if carried else day
             holder_ended = False
             if known and current is not None and current.end_pending:
                 ch = next((c for c in self.rows.chapters_for(src, t.s, live=True) if c.id == current.chapter_id), None)
-                if ch is not None and self._arm_end(t, src, current, ch, night):
-                    holder_ended = bool(self.active_hold and self.active_hold["chapter_id"] == current.chapter_id)
+                if ch is not None and self.ends.arm(t, src, current, ch, night):
+                    holder_ended = bool(self.chapter_holds.active and self.chapter_holds.active["chapter_id"] == current.chapter_id)
             if not holder_ended:
                 break
             passes += 1
@@ -1671,7 +1592,7 @@ class Engine:
         owns = night is not None and night.owns
         keeps = night is not None and night.keeps
         # The default beneath such a night is its own day's, not the new date's that takes over when it is over.
-        beneath = self._default_beneath(t, night)[0]
+        beneath = self.ends.default_beneath(t, night)[0]
         out = Beneath(info={"id": beneath.ref, "name": beneath.name, "color": beneath.color} if beneath is not None else None)
         gone: datetime | None = None  # (the night's default ran and none of the night is to come any more: since when)
         if owns:
@@ -1745,10 +1666,10 @@ class Engine:
         elif current is not None and has_own_end(current):
             after = {"id": beneath.id, "name": beneath.name} if beneath is not None else None
             # An end that comes tomorrow, or a waiting one that cannot come before tomorrow: tomorrow's default follows it.
-            ends = datetime.fromisoformat(current.end) if current.end is not None else self._end_earliest(t.moment, current, src)
+            ends = datetime.fromisoformat(current.end) if current.end is not None else self.ends.earliest(t.moment, current, src)
             if ends >= midnight(add_days(day, 1), self.tz) and not keeps:
                 after = self.defaults.default_ahead(add_days(day, 1), s)
-            if after is not None and self._end_comes_first(t.moment, current, src, nxt):
+            if after is not None and self.ends.comes_first(t.moment, current, src, nxt):
                 if current.end is not None:
                     out.next = {**after, "at": current.end, "kind": current.end_kind, "beneath": True}
                 else:  # a waiting end: shown as a waiting start is, from its earliest, pending
@@ -1795,72 +1716,6 @@ class Engine:
             return now
         return None
 
-    def _end_first(self, moment: Moment, current: ResolvedChapter, src: date, nxt: ResolvedChapter | None) -> dict | None:
-        """When a manual hold begun now ends, for a running chapter with an end: {"until": whichever comes first, its fixed
-        end or the next chapter's start}; {"until": None} ("until the chapter ends") for a waiting end that can come first.
-        A next chapter armed and waiting for its condition counts from its hard start (`latest`), as the sky's quiet time
-        does: it has started by then at the latest; unless the running chapter has a chapter hold of its own, which can
-        keep it back past that, so its hard start bounds nothing and the end is named. A next start already past otherwise
-        (a chapter kept waiting by a hold) is not known, so it is never named. `by` is a waiting end's hard latest, when it
-        has one: once that has passed, the end has come. None when the end has passed (the chapter is not running)."""
-        now = moment.now
-        nxt_at: str | None = None
-        if nxt is not None:
-            armed = nxt.start is None and now >= datetime.fromisoformat(nxt.nominal)
-            nxt_at = nxt.latest if armed and current.hold is None else nxt.start or nxt.nominal
-        if nxt_at is not None and datetime.fromisoformat(nxt_at) <= now:
-            nxt_at = None
-        if current.end is not None:
-            end = datetime.fromisoformat(current.end)
-            if end <= now:
-                return None
-            return {"until": nxt_at if nxt_at is not None and datetime.fromisoformat(nxt_at) < end else current.end}
-        if nxt_at is not None and not self._end_comes_first(moment, current, src, nxt):
-            return {"until": nxt_at}
-        return {"until": None, **({"by": current.end_latest} if current.end_latest else {})}
-
-    def _end_comes_first(self, moment: Moment, current: ResolvedChapter, src: date, nxt: ResolvedChapter | None) -> bool:
-        """Whether the running chapter's end can come before the next chapter starts. A fixed end: it is before the next
-        start. A waiting end: its earliest moment (`_end_earliest`) is."""
-        if nxt is None:
-            return True
-        next_at = datetime.fromisoformat(nxt.start or nxt.nominal)
-        if current.end is not None:
-            return datetime.fromisoformat(current.end) < next_at
-        return self._end_earliest(moment, current, src) < next_at
-
-    def _end_earliest(self, moment: Moment, current: ResolvedChapter, src: date) -> datetime:
-        """The first moment the running chapter's waiting end can come: its `earliest`, as the schedule reads it (at or
-        before the chapter's start, the next morning), else the chapter's start."""
-        # (now, for a start still to come: a start by light asks about a row, `_arm_end(ask=True)`, as if it started now)
-        first = min(datetime.fromisoformat(current.start), moment.now) if current.start else moment.now
-        ch = next((c for c in self.rows.chapters_for(src, moment.s, live=True) if c.id == current.chapter_id), None)
-        if ch is not None and ch.end is not None and ch.end.earliest:
-            earliest = at(self._end_base(src, current), ch.end.earliest, self.tz)
-            if earliest <= datetime.fromisoformat(current.nominal):
-                earliest += timedelta(days=1)
-            first = max(first, earliest)
-        return first
-
-    @staticmethod
-    def _end_base(src: date, r: ResolvedChapter) -> date:
-        """The date a waiting end's `earliest` is read on, as the schedule reads it: the chapter's own day, or for a row
-        marked after midnight the date its start falls on (the day after its own); at or before the start, the day after."""
-        return datetime.fromisoformat(r.nominal).date() if r.tail else src
-
-    @staticmethod
-    def _default_beneath(t: Today, night: Night | None) -> tuple[Chapter | None, date]:
-        """The default that takes over if the running chapter ends now (None: nothing is beneath), and the day it is of: the
-        night's own while a row of that night is still to come (`Night.owns`), else today."""
-        if night is None or not night.owns:
-            return t.dflt, t.day
-        return t.ydflt, add_days(t.day, -1)
-
-    @staticmethod
-    def _fade_out_to(beneath: Chapter | None, s: Settings) -> timedelta:
-        """How long a fade-out to the default beneath takes: that default's own fade. Zero with none, or with slow fades off."""
-        return timedelta(minutes=beneath.fade_minutes if beneath is not None and s.lutron_fade else 0)
-
     def _start_cause(self, ch: Chapter, s: Settings) -> str:
         """What started a conditional chapter, for the day journal: the start sensor by name, or motion / asleep."""
         if ch.start.kind != "sensor":
@@ -1875,150 +1730,6 @@ class Engine:
         self.music_failed = {k: v for k, v in self.music_failed.items() if k.split("|")[0] in keep}
 
     # ------------------------------------------------------------------ chapter holds
-    def _hold_release(
-        self, moment: Moment, src: date, r: ResolvedChapter, ch: Chapter, next_start: datetime | None, *, ask: bool = False
-    ) -> tuple[bool, datetime | None, datetime | None]:
-        """Evaluate a chapter's hold. `src` is the chapter's own day. Returns (active_now, release_time, hard_end).
-
-        `ask`: only answer whether the hold would let the next chapter start now: the same rules, but nothing is remembered in
-        `released`, saved, logged or sent (a start by light asks before it starts; the release is recorded when it does)."""
-        if not ch.hold or not r.start:
-            return False, None, None
-        now = moment.now
-        start = datetime.fromisoformat(r.start)
-        # A chapter that started by light reads its hard end against its sun time (`nominal`), as its end is read: a template
-        # means the same on a dark day as on a clear one. Every other row counts from its start, as always.
-        base = datetime.fromisoformat(r.nominal) if r.by == "light" else start
-        end = hold_end(src, base, ch.hold.latest, self.tz, tail=r.tail)  # (a row marked after midnight: from its start's date)
-        key = self.rows.key(src, ch.id)
-        rel = self.remembered.released.get(key)
-        if rel:
-            return False, datetime.fromisoformat(rel), end
-        if next_start is None or now < next_start:
-            # The following chapter isn't due yet — the hold has nothing to hold back.
-            return False, None, end
-        cut = datetime.fromisoformat(r.end) if r.end is not None else None
-        if self._place is not None and cut is not None and cut <= now and (end is None or cut < end):
-            # The chapter's own end ends its hold: what it kept waiting starts at the end (or when it was due, if later).
-            # Not before Home Assistant has said where the building is (a first start): the clock reads UTC then, and an
-            # end passed by it is not the building's. The hold's own sensor and hard end, below, are as they always were.
-            release = max(cut, next_start)
-            if ask:
-                return False, release, end
-            self.remembered.released[key] = release.isoformat()
-            self._persist_runtime()
-            self._log("info", "chapter", f"'{ch.name}' hold ended with the chapter")
-            if self.active_hold and self.active_hold["chapter_id"] == ch.id:
-                self._event("chapter_hold_released", name=ch.name, why="hard_end")
-            return False, release, end
-        st = self.sensors.state(ch.hold.entity_id, moment.s)
-        cond = st is not None and st == ch.hold.while_state
-        if cond and (end is None or now < end):
-            return True, None, end
-        # Released: either the sensor cleared or the hard end passed. Remember when.
-        release = now if (end is None or now < end) else end
-        release = max(release, next_start)
-        if ask:
-            return False, release, end
-        self.remembered.released[key] = release.isoformat()
-        self._persist_runtime()
-        self._log(
-            "info",
-            "chapter",
-            f"'{ch.name}' hold released" + ("" if cond else f" ({ch.hold.entity_id} {st})")
-            if (end is None or now < end)
-            else f"'{ch.name}' hold reached its hard end",
-        )
-        if self.active_hold and self.active_hold["chapter_id"] == ch.id:
-            # Only a hold that was holding is released: one whose sensor was clear when the next chapter came due
-            # never held anything back.
-            self._event("chapter_hold_released", name=ch.name, why="sensor_cleared" if (end is None or now < end) else "hard_end")
-        return False, release, end
-
-    def _apply_holds(
-        self,
-        moment: Moment,
-        src: date,
-        chapters: list[ResolvedChapter],
-        by_id: dict[str, Chapter],
-        carried: tuple[ResolvedChapter, Chapter, date] | None,
-        *,
-        past_midnight: bool = False,
-        bound: datetime | None = None,
-    ) -> dict | None:
-        """Defer chapters that are held back by an earlier chapter's hold. `src` is the rows' own day. Returns the active hold, if any.
-
-        A chapter whose hold lets go only after `src` has ended stays waiting for good: the next day's chapters take over
-        instead. Except for last night's rows when they hold a start marked after midnight (`past_midnight`): the night
-        runs on past midnight, so a row kept waiting starts when the hold lets go, up to `bound` (today's first own start;
-        None: none known); at or after it, today's chapters take over instead."""
-        now = moment.now
-        active: dict | None = None
-        release: datetime | None = None
-        holder_name = ""
-        started = [r for r in chapters if r.enabled and r.start]
-
-        def first_due(after: datetime) -> datetime | None:
-            for r in chapters:
-                if r.enabled and r.start and datetime.fromisoformat(r.start) > after:
-                    return datetime.fromisoformat(r.start)
-            return None
-
-        # Yesterday's last chapter may still be holding into this morning.
-        if carried:
-            cr, cch, cday = carried
-            if cch.hold and cr.start:
-                nxt = min((datetime.fromisoformat(r.start) for r in started), default=None)
-                act, rel, end = self._hold_release(moment, cday, cr, cch, nxt)
-                if act:
-                    active = {
-                        "chapter": cch.name,
-                        "chapter_id": cch.id,
-                        "entity_id": cch.hold.entity_id,
-                        "label": self.sensors.label(cch.hold.entity_id, moment.s),
-                        "while_state": cch.hold.while_state,
-                        "until": end.isoformat() if end else None,
-                    }
-                    holder_name = cch.name
-                release = rel
-
-        for r in chapters:
-            if not r.enabled or not r.start:
-                continue
-            start = datetime.fromisoformat(r.start)
-            if active and start <= now:
-                r.start = None
-                r.pending_condition = True
-                r.held_by = holder_name
-                continue
-            if release and start < release:
-                if (bound is not None and release >= bound) if past_midnight else release.date() != src:
-                    # Released only after this day ended (or its night): the next day's chapters take over instead.
-                    r.start = None
-                    r.pending_condition = True
-                    r.held_by = holder_name or "hold"
-                    continue
-                r.start = release.isoformat()
-                start = release
-            ch = by_id.get(r.chapter_id)
-            if ch and ch.hold and start <= now:
-                act, rel, end = self._hold_release(moment, src, r, ch, first_due(start))
-                if act:
-                    active = {
-                        "chapter": ch.name,
-                        "chapter_id": ch.id,
-                        "entity_id": ch.hold.entity_id,
-                        "label": self.sensors.label(ch.hold.entity_id, moment.s),
-                        "while_state": ch.hold.while_state,
-                        "until": end.isoformat() if end else None,
-                    }
-                    holder_name = ch.name
-                    release = None
-                else:
-                    active = None
-                    release = rel
-        return active
-
     def template_outlook(self, s: Settings) -> dict[str, dict]:
         """What changing today to each template would mean, for whoever is about to: whether it runs only when occupied, so that
         nothing comes on until somebody is there."""
@@ -2031,17 +1742,17 @@ class Engine:
         """What runs of today's rows (`chapters`) and yesterday's (`ych`), on a day and after a day before that mark no start after
         midnight: the one rule for that, for the tick and for the ends step, which has the day worked out again when an end lets go
         of a chapter kept waiting. (With a mark in either, `_the_night` is asked instead, and answers the same and what it finds of
-        the night.) Sets `self.active_hold`. Returns yesterday's last chapter, the current chapter, whether it is yesterday's, the
+        the night.) Sets `self.chapter_holds.active`. Returns yesterday's last chapter, the current chapter, whether it is yesterday's, the
         carry-over (until today's first start, as the holds leave it; the ends step cuts it to its own end), the next chapter, and
         None: there is no `Night`."""
         day, s, now = t.day, t.s, t.now
         yday = add_days(day, -1)
-        self._apply_holds(t.moment, yday, ych, {c.id: c for c in self.rows.chapters_for(yday, s, live=True)}, None)
+        self.chapter_holds.apply(t.moment, yday, ych, {c.id: c for c in self.rows.chapters_for(yday, s, live=True)}, None)
         ystarted = [r for r in ych if r.enabled and r.start]
         ylast = ystarted[-1] if ystarted else None
         ych_obj = next((c for c in self.rows.chapters_for(yday, s, live=True) if ylast and c.id == ylast.chapter_id), None)
         by_id = {c.id: c for c in self.rows.chapters_for(day, s, live=True)}
-        self.active_hold = self._apply_holds(t.moment, day, chapters, by_id, (ylast, ych_obj, yday) if ylast and ych_obj else None)
+        self.chapter_holds.active = self.chapter_holds.apply(t.moment, day, chapters, by_id, (ylast, ych_obj, yday) if ylast and ych_obj else None)
         # A start by the sun may come sooner by light, from the rows as the holds left them (nothing below the step's first
         # test for a day with no such start)
         self._arm_light(t, day, chapters, self.sky_reading, carried=ylast)
@@ -2095,7 +1806,7 @@ class Engine:
         the row before it never comes back. Before Home Assistant has said where the building is (`self._place` is None:
         the clock reads UTC) no tail is armed, carried or named next: the night reads as a list with no mark.
 
-        Sets `self.active_hold`. Returns what the tick's own lines work out: the night's row (the row carried now, or the
+        Sets `self.chapter_holds.active`. Returns what the tick's own lines work out: the night's row (the row carried now, or the
         last to run before the bound: the tick's `ylast`), the current chapter, whether it is carried, the carry-over (that
         row, until the night's next tail or today's first start, whichever comes first; the ends step cuts it to its own end,
         as on any night), the next chapter (the earlier of the night's next tail and today's next) and what the ends and the
@@ -2119,7 +1830,7 @@ class Engine:
         # bound; and the hold is the status's while it holds.
         tails = has_tails(yrows)
         yby_id = {c.id: c for c in self.rows.chapters_for(yday, s, live=True)}
-        yhold = self._apply_holds(t.moment, yday, yrows, yby_id, None, past_midnight=tails, bound=bound)
+        yhold = self.chapter_holds.apply(t.moment, yday, yrows, yby_id, None, past_midnight=tails, bound=bound)
         if runs:  # and those by light, as the night's holds left them
             self._arm_light(t, yday, yrows, self.sky_reading, bound=bound)
         ylast = of_the_night(yrows, upto, bound)
@@ -2129,9 +1840,9 @@ class Engine:
             ylast = came[-1] if came else None
         ych_obj = next((c for c in self.rows.chapters_for(yday, s, live=True) if ylast and c.id == ylast.chapter_id), None)
         by_id = {c.id: c for c in self.rows.chapters_for(day, s, live=True)}
-        self.active_hold = self._apply_holds(t.moment, day, chapters, by_id, (ylast, ych_obj, yday) if ylast and ych_obj else None)
-        if self.active_hold is None and tails:
-            self.active_hold = yhold  # (the row it holds back is last night's; the holder is the night's running row)
+        self.chapter_holds.active = self.chapter_holds.apply(t.moment, day, chapters, by_id, (ylast, ych_obj, yday) if ylast and ych_obj else None)
+        if self.chapter_holds.active is None and tails:
+            self.chapter_holds.active = yhold  # (the row it holds back is last night's; the holder is the night's running row)
         # Today's own start by light, as the holds left today's rows and last night's (the bound as it stood without it)
         self._arm_light(t, day, chapters, self.sky_reading, carried=ylast, night=yrows, bound=bound)
 
@@ -2254,7 +1965,7 @@ class Engine:
         # with what runs, before anything can begin a hold, so that one begun as an end passes never reads the last chapter's.
         self.hold.chapter_end = None
         if current is not None and has_own_end(current):
-            self.hold.chapter_end = self._end_first(moment, current, src_day, nxt)
+            self.hold.chapter_end = self.ends.end_first(moment, current, src_day, nxt)
         return Found(
             today=t,
             chapters=chapters,
@@ -2272,7 +1983,7 @@ class Engine:
         self.sky.cfg = s.sky
         was_connected = self.ha.connected.is_set()  # for `look_watch.take_up`, and to judge an outage
         swap, self._swap = self._swap, None
-        self._quiet_act = None
+        self.ends.quiet_act = None
         self._journal_failed_now = False
         await self.calendars.refresh(moment)
         # A named condition switched by hand for today judges the day first, whatever the time (rule 15).
@@ -2404,14 +2115,14 @@ class Engine:
         can_apply = bool(self.paused is None and current and chapter_obj and self.ha.connected.is_set())
         in_use = presence is None or presence.state == "in_use"
         fading = self._fading_out()
-        # What this tick sends for the running chapter's end "when the building is quiet" (`_arm_end`): the fade-out to the default
+        # What this tick sends for the running chapter's end "when the building is quiet" (`ends.arm`): the fade-out to the default
         # beneath ("close"), or the look back ("reopen", with who was seen). Nothing beside another look that goes out (a
         # template change, someone who just walked in), nor for a chapter that waits for the next one, whose look was never sent,
         # unless it is fading out.
         quiet_act: str | None = None
         seen_by: str | None = None
         if can_apply and in_use and swap is None and not pickup and not (its_record and applied.get("deferred") and not fading):
-            quiet_act, seen_by = self._quiet_act or (None, None)
+            quiet_act, seen_by = self.ends.quiet_act or (None, None)
             if fading and quiet_act is None and not self.hold.active and (chapter_obj.end is None or chapter_obj.end.kind != "quiet"):
                 quiet_act = "reopen"  # a fade-out belongs to a quiet end: this chapter's was taken away or changed meanwhile
         # When the running chapter stops being current, if that is known and may come before the next start: its fixed end,
@@ -2565,7 +2276,7 @@ class Engine:
         after_outage = self._after_outage(s, now, look, mono=mono, here=here, ended=ended, judging=judging)
         fade_back = after_outage or fade_back
 
-        fades_to, default_day = self._default_beneath(t, found.night) if quiet_act == "close" else (None, day)
+        fades_to, default_day = self.ends.default_beneath(t, found.night) if quiet_act == "close" else (None, day)
 
         if can_apply and swap and swap_applies and swap_waits:
             # Nothing is sent and a manual hold stays: "empty", "fading_off" or "quiet".
@@ -2620,7 +2331,7 @@ class Engine:
             if self.hold.active:
                 self.hold.release("released: the building is quiet", "quiet")
             quiet = quiet_for(chapter_obj.end) / timedelta(minutes=1)
-            fade = self._fade_out_to(fades_to, s)
+            fade = self.ends.fade_out_to(fades_to, s)
             was_on = vkey if chapter_changed else self.applied.get("variant_key")  # (the chapter's look, which the record keeps)
             await self.apply(
                 t,
@@ -2750,7 +2461,7 @@ class Engine:
         self._chapter_stay = chapter_obj.pace.stay_minutes if chapter_obj and chapter_obj.pace else None
         self.last_status.carried = carried
         self.last_status.carry_over = found.carry_over
-        self.last_status.chapter_hold = self.active_hold
+        self.last_status.chapter_hold = self.chapter_holds.active
         self.last_status.presence = self._presence_status(pcfg, s, now) if presence else None
         self.last_status.away = self._away_status(s, now, day)
         if self.transition and now >= datetime.fromisoformat(self.transition["until"]):
@@ -4165,9 +3876,9 @@ class Engine:
                 run = Running(ch, row, day, carried=False, of_the_night=False) if row is not None and ch is not None else None
                 if run is not None and run.row.pending_condition:
                     # Manually starting a waiting chapter counts as its trigger and releases any hold on it.
-                    if run.row.held_by and self.active_hold:
-                        hday = day if self.active_hold["chapter_id"] in {c.id for c in tmpl.chapters} else add_days(day, -1)
-                        self.remembered.released[self.rows.key(hday, self.active_hold["chapter_id"])] = now.isoformat()
+                    if run.row.held_by and self.chapter_holds.active:
+                        hday = day if self.chapter_holds.active["chapter_id"] in {c.id for c in tmpl.chapters} else add_days(day, -1)
+                        self.remembered.released[self.rows.key(hday, self.chapter_holds.active["chapter_id"])] = now.isoformat()
                     else:
                         self.remembered.triggered[self.rows.key(day, chapter_id)] = now.isoformat()
                     run.row.start = now.isoformat()

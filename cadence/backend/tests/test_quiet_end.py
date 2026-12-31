@@ -19,6 +19,7 @@ from cadence.engine.engine import KIND_PLAN, KIND_TEMPLATE, LIGHTS_FOUND_ON, Eng
 from cadence.engine.quiet import MAX_QUIET_MINUTES, quiet_for, quiet_step
 from cadence.engine.schedule import resolve_day
 from cadence.engine.sensors import Seen
+from cadence.engine.timetable import ends as ends_module
 from cadence.engine.today import Moment, Today
 from cadence.models import (
     ChapterHold,
@@ -890,7 +891,7 @@ async def test_a_start_by_light_asks_a_quiet_end_and_writes_nothing(site):
     def asked(when: str) -> bool:
         was, before = row.model_dump(), _everything(e)
         t = Today(Moment(e.settings(), at(when)), None, pick, dflt, pick, e.defaults.default_for)
-        comes = e._arm_end(t, date(2026, 9, 22), row, ch, None, ask=True)
+        comes = e.ends.arm(t, date(2026, 9, 22), row, ch, None, ask=True)
         assert row.model_dump() == was and _differences(before, _everything(e)) == {}
         return comes
 
@@ -1034,12 +1035,12 @@ async def test_a_stored_quiet_end_sends_nothing_into_a_building_that_runs_only_w
 )
 async def test_a_template_with_no_quiet_end_never_reads_a_sensor_for_one(store, fake_ha, tmp_path, monkeypatch, end):
     asked: list = []
-    monkeypatch.setattr(engine_module, "quiet_step", lambda *args, **kwargs: asked.append(args))
+    monkeypatch.setattr(ends_module, "quiet_step", lambda *args, **kwargs: asked.append(args))
     e, ha = await _site(store, fake_ha, tmp_path, end=end)
     _quiet_since(ha, "20:30")
     for when in ("20:59", "21:30", "22:00", "23:30"):
         await _tick(e, at(when))
-        assert e._quiet_act is None and "closing" not in e.applied and "closing" not in e.last_status.model_dump()
+        assert e.ends.quiet_act is None and "closing" not in e.applied and "closing" not in e.last_status.model_dump()
     assert _chapter(e) == ("evening" if end is None else "default:nightlight")
     assert asked == []
 
