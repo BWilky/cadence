@@ -76,7 +76,7 @@ def away_add(engine: Engine, start: date | str, end: date | str, note: str = "",
         days = "1 day in it has" if own == 1 else f"{own} days in it have"
         message += f". {days} a hand-picked template or chapters: on those too, the away lights return whenever the building is quiet"
     say_for_site(engine, "info", "away", message, {"period": period.model_dump(), "user_id": who})
-    engine._every_days_stale()
+    engine.days_ahead.every_stale()
     engine.wake()
     return True, message
 
@@ -89,7 +89,7 @@ def away_remove(engine: Engine, period_id: str) -> tuple[bool, str]:
     engine.store.delete(KIND_AWAY, period_id)
     message = f"Away period {engine._day_label(date.fromisoformat(p.start))} to {engine._day_label(date.fromisoformat(p.end))} removed"
     say_for_site(engine, "info", "away", message, {"period": raw})
-    engine._every_days_stale()
+    engine.days_ahead.every_stale()
     engine.wake()
     return True, message
 
@@ -104,7 +104,7 @@ def away_end(engine: Engine) -> tuple[bool, str]:
     say_for_site(engine, "info", "away", "Away ended early", {"period": period.model_dump()})
     if engine.away:
         engine._away_event("ended", "ended early")
-    engine._every_days_stale()
+    engine.days_ahead.every_stale()
     engine.wake()
     return True, "Away ended"
 

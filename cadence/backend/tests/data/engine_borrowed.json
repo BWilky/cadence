@@ -5,7 +5,6 @@
   ["services/away_periods.py", "_away_setup"],
   ["services/away_periods.py", "_away_status"],
   ["services/away_periods.py", "_day_label"],
-  ["services/away_periods.py", "_every_days_stale"],
   ["services/commands.py", "_lock"],
   ["services/commands.py", "_place"],
   ["services/commands.py", "_removed"],

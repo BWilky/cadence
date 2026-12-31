@@ -294,9 +294,9 @@ async def test_yesterdays_default_runs_on_when_today_picks_none(engine, fake_ha)
     assert await _tick(engine, at(1, 0, day=23)) == []
     assert _chapter(engine) == "default:night" and engine.last_status.chapter["start"] == at(23, 0).isoformat()
     assert engine.last_status.beneath is None  # today's template picks none
-    assert "plain" not in engine.template_runs  # yesterday's default: today's template has not run yet
+    assert "plain" not in engine.template_runs.by_template  # yesterday's default: today's template has not run yet
     assert EVENING in await _tick(engine, at(7, 0, day=23))
-    assert _chapter(engine) == "morning" and "plain" in engine.template_runs
+    assert _chapter(engine) == "morning" and "plain" in engine.template_runs.by_template
 
 
 async def test_a_day_that_runs_nothing_has_no_default(engine, fake_ha):

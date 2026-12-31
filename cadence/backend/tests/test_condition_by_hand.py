@@ -359,7 +359,7 @@ async def test_a_switch_through_another_storyline_is_the_site_s(store, fake_ha, 
     site = _two(store, fake_ha, tmp_path)
     for e in site.engines.values():
         await _tick(e, DAY, 9, 0)
-    assert site.main._days_made is not None
+    assert site.main.days_ahead.made is not None
     c = _site_client(site)
     r = c.put("/api/conditions/group_in/by-hand", params={"storyline": "exterior"}, json={"date": ISO, "value": True})
     assert r.status_code == 200
@@ -367,7 +367,7 @@ async def test_a_switch_through_another_storyline_is_the_site_s(store, fake_ha, 
     assert _switch_lines(store) == ["Group in: switched on by hand for Sep 22"]
     assert [e.get("storyline") for e in store.recent_log(1000) if e["kind"] == "condition"] == [None]
     assert _by_hand(site.main) == _by_hand(site.engine("exterior")) == {"group_in": True}
-    assert site.main._days_made is None  # every storyline works out its coming days again on its next tick
+    assert site.main.days_ahead.made is None  # every storyline works out its coming days again on its next tick
 
 
 # ---------------------------------------------------------------------------------------------------- the route

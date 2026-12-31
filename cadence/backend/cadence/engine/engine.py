@@ -42,7 +42,6 @@ from ..models import (
     ResolvedChapter,
     Settings,
     Template,
-    TemplateRun,
     Variant,
 )
 from ..services import commands
@@ -63,7 +62,7 @@ from .by_hand.lamp_changes import LampChanges
 from .by_hand.look_watch import LookWatch
 from .by_hand.put_back import PutBack
 from .by_hand.telling import ChangeTelling
-from .day.calendars import DAYS_AHEAD, CalendarReader
+from .day.calendars import CalendarReader
 from .day.choices import Choices
 from .day.conditions import DayConditions
 from .day.decision import DayDecision
@@ -80,11 +79,13 @@ from .lamps import LampTarget, read_level, resolve
 from .mirror import LampSceneMirror
 from .pause import SWITCH_MODES, SWITCHED_OFF, Paused, ends_at, fixed_changes
 from .presence import timeout_minutes
-from .publish import COMMAND_EVENT, Publisher, build_days, build_entities, build_sky
+from .publish import COMMAND_EVENT, Publisher, build_entities, build_sky
 from .quiet import quiet_for, quiet_step
 from .registries import Registries
 from .reporting.activity import Activity
 from .reporting.day_journal import DayJournal, band, minutes
+from .reporting.days_ahead import DaysAhead
+from .reporting.template_runs import TemplateRuns
 from .schedule import (
     add_days,
     apply_overrides,
@@ -113,9 +114,7 @@ log = logging.getLogger(__name__)
 
 
 AWAY_EXIT_GRACE_S = 300.0  # "go to away lights now": the least time the sensors are ignored while people walk out
-RUNS_KEPT = 20  # runs remembered for each template, newest first
 MAX_MUSIC_ERROR = 200  # characters of a refused music action's error kept for the status entity
-DAYS_EVERY = timedelta(minutes=1)  # how often the coming days are worked out again when nothing has asked for it sooner
 ALIVE_EVERY = timedelta(minutes=1)  # how often the time Cadence was last there is written, for a storyline that judges outages by it
 RESEND_WAIT = timedelta(minutes=5)  # after a connection: how long the look to send again after an outage waits for the keypads at most
 # After a power cut a host with no clock battery starts with the time it was switched off at, until it has reached the network.
@@ -495,17 +494,23 @@ class Engine:
         self._away_saved: str | None = None
         self._away_go = False  # "go to away lights now" was asked for
         self.day_journal = DayJournal(store, ask, tell, primary=self.primary, sky_down=self.sky.sun_leads)
-        # When each template ran and what picked it, for the Templates table. Entries that do not read are dropped.
-        self.template_runs: dict[str, list[dict]] = self._load_runs(store.get(KIND_RUNTIME, "template_runs"))
-        self._runs_failed: str | None = None  # why recording a run last failed, logged once
+        self.template_runs = TemplateRuns(store, ask, tell, self.decision, self.day_journal)
+        self.days_ahead = DaysAhead(
+            ask,
+            place,
+            calendars=self.calendars,
+            conditions=self.conditions,
+            decision=self.decision,
+            defaults=self.defaults,
+            rows=self.rows,
+            away_on=lambda day, s: self.away_on(day, s),
+            away_days=lambda s: self.away_days(s),
+            others=lambda: (eng.days_ahead for eng in self.others()),
+            storyline=storyline,
+            storyline_name=lambda: self.storyline_name(),
+        )
         self._started_by: dict[str, str] = {}  # chapter id -> what started it this tick, for its `chapter` event
-        self._tomorrow_failed: str | None = None  # why tomorrow's chapters could not be worked out, logged once
         self._outlook_failed: str | None = None  # why the template outlook could not be worked out, logged once
-        # sensor.cadence_days: the entity last built, and the date and time its days were worked out (None: do it again
-        # on the next tick). Kept in memory only.
-        self._days_entities: dict[str, tuple[str, dict]] | None = None
-        self._days_made: tuple[date, datetime] | None = None
-        self._days_failed: str | None = None  # why the coming days could not be worked out, logged once
         self.active_hold: dict | None = None
         self.last_status: EngineStatus | None = None
         self.publisher = Publisher(ha)
@@ -546,9 +551,9 @@ class Engine:
         self.show_request: dict | None = None  # last "show the card" request, mirrored on sensor.cadence_status
         self._command_tasks: set[asyncio.Task] = set()
         # Last, so that an engine that cannot be built leaves no listener behind.
-        self.switches.heard.append(self.days_stale)
+        self.switches.heard.append(self.days_ahead.stale)
         self._listening += [
-            partial(self.switches.heard.remove, self.days_stale),
+            partial(self.switches.heard.remove, self.days_ahead.stale),
             self.ha.on_state(self._on_state),
             self.ha.on_connection(self._on_connection),
             self.ha.on_event(COMMAND_EVENT, self._on_command),
@@ -711,69 +716,6 @@ class Engine:
         self._presence_saved = self.presence.last_activity if self.presence else None
         self._away_saved = self.away.last_activity if self.away else None
 
-    # ------------------------------------------------------------------ when each template ran
-    @staticmethod
-    def _load_runs(raw: Any) -> dict[str, list[dict]]:
-        """The stored runs, keeping only what reads as a list of runs: a broken entry is dropped, never raised."""
-        out: dict[str, list[dict]] = {}
-        if not isinstance(raw, dict):
-            return out
-        for tid, items in raw.items():
-            if not isinstance(items, list):
-                continue
-            runs = []
-            for item in items:
-                try:
-                    runs.append(TemplateRun(**item).model_dump())
-                except Exception:  # noqa: BLE001 — a bad entry is skipped
-                    continue
-            out[str(tid)] = runs[:RUNS_KEPT]
-        return out
-
-    def _save_runs(self) -> None:
-        self.store.put(KIND_RUNTIME, "template_runs", self.template_runs)
-
-    def _add_run(self, template_id: str, run: TemplateRun) -> None:
-        """Put `run` first among the template's runs, keep the newest few, and write the document."""
-        self.template_runs[template_id] = [run.model_dump(), *self.template_runs.get(template_id, [])][:RUNS_KEPT]
-        self._save_runs()
-
-    def forget_runs(self, template_id: str) -> None:
-        """Drop a template's runs, as when the template is deleted."""
-        if self.template_runs.pop(template_id, None) is not None:
-            self._save_runs()
-
-    def _note_run(self, t: Today, run: Running | None, tmpl: Template | None, plan: DayPlan | None, *, paused: bool, waits: bool = False) -> None:
-        """Note that `tmpl` is running today, and what picked it: once per day and trigger. It runs when one of
-        the template's own chapters is current while Cadence drives. `waits`: this tick's template change takes
-        effect from the next chapter. It reads nothing from Home Assistant and never raises: the tick that calls
-        it is driving real lights."""
-        if not (self.day_journal.live and not paused and run is not None and not run.carried and tmpl is not None and tmpl.id):
-            return
-        try:
-            if waits or ((self.applied or {}).get("deferred") and is_record_of(self.applied, t.day, run.chapter.id)):
-                return  # a change "from the next chapter": the template is chosen, but its chapters have not come on
-            if self.away_look() is not None:
-                via, why, rule_id = "away", "", None
-            else:
-                d = self.decision.decide(t.day, t.s, plan, details=False)
-                via = {"default": "default", "rule": "rule", "custom": "chosen"}.get(d["kind"])
-                if via is None:
-                    return  # the day's own chapters, or nothing runs: no template to record
-                why = d["reason"] if via == "rule" else ""
-                rule_id = d.get("rule_id")
-            seen, iso = self.template_runs.get(tmpl.id), t.day.isoformat()
-            if not (seen and seen[0]["date"] == iso and seen[0]["via"] == via):
-                self._add_run(tmpl.id, TemplateRun(date=iso, at=t.now.isoformat(), via=via, why=why, rule_id=rule_id))
-            self._runs_failed = None
-        except Exception as exc:  # noqa: BLE001 — the record must never stop the lights
-            if str(exc) != self._runs_failed:
-                self._runs_failed = str(exc)
-                log.warning("could not record the template run", exc_info=True)
-                # The activity log is written to the same store, which may be what failed.
-                with contextlib.suppress(Exception):
-                    self.activity.log("warning", "runs", f"could not record the template run: {exc}")
-
     # ------------------------------------------------------------------ config access
     def settings(self) -> Settings:
         raw = self.store.get(KIND_SETTINGS, "main")
@@ -785,7 +727,7 @@ class Engine:
         s.schema_version = SETTINGS_SCHEMA
         self.store.put(KIND_SETTINGS, "main", s.model_dump())
         self.sky.cfg = s.sky
-        self._every_days_stale()  # (what is the whole site's in them counts in every storyline)
+        self.days_ahead.every_stale()  # (what is the whole site's in them counts in every storyline)
         self.wake()
 
     def storyline_name(self) -> str:
@@ -866,7 +808,7 @@ class Engine:
                 self.activity.log("info", "system", f"Connected to Home Assistant ({tzname}, {lat}, {lon})")
             # The coming days are worked out again with the calendars Home Assistant now answers for: a list made while
             # it was away reads calendar-rule days as the default.
-            self.days_stale()
+            self.days_ahead.stale()
         elif self.primary:
             self.activity.log("warning", "system", "Lost connection to Home Assistant")
         self.wake()
@@ -2291,7 +2233,7 @@ class Engine:
         self.day_journal.detect(t, run, tmpl, away=self.away is not None, paused=self.paused is not None, started_by=self._started_by)
         self._started_by = {}
         # The swap as away left it: a change "from the next chapter" has its template chosen, not yet running.
-        self._note_run(t, run, tmpl, plan, paused=self.paused is not None, waits=bool(swap and swap.get("when") == "next_chapter"))
+        self.template_runs.note(t, run, tmpl, plan, paused=self.paused is not None, waits=bool(swap and swap.get("when") == "next_chapter"))
         pickup: str | None = None
         started = self.presence is None  # run only when occupied starts on this tick, if it runs
         if pcfg and self.paused is None:
@@ -2740,8 +2682,8 @@ class Engine:
             held=self.hold.active,
         )
         st.events, st.events_dropped = self.day_journal.close(t.now, left_in)
-        st.tomorrow = self._tomorrow_or_none(t.day, t.s)
-        self._days_step(t.day, t.s, t.now)
+        st.tomorrow = self.days_ahead.tomorrow_or_none(t.day, t.s)
+        self.days_ahead.step(t.day, t.s, t.now)
         self.emit({"type": "status", "status": st.model_dump()})
         self._publish(st, t.s, plan, show=self.show_request, last_command=self.last_command)
 
@@ -2972,116 +2914,6 @@ class Engine:
             left = self.lamps.fade.ends - self.lamps.clock()
         return left if left is not None and left > 0 else None
 
-    def _tomorrow(self, day: date, s: Settings) -> dict | None:
-        """The day after `day` for the status entity: its template and enabled chapters as the planner
-        predicts them now. Inside an away period, with Away set up, they are the Away template's: what an
-        empty building runs. None for a day with no template and no chapters of its own, also when the storyline's default
-        runs all day: the cards read null as "no template"."""
-        nxt = add_days(day, 1)
-        away = self.away_on(nxt, s)
-        tmpl, plan, chapters = self.rows.resolve(nxt, s, away=away)
-        if tmpl is None and not chapters:
-            return None
-        dec = {"kind": "away"} if away else self.decision.decide(nxt, s, plan)
-        beneath = self.defaults.beneath_of(self.defaults.pick_from(away, plan, lambda: tmpl), s)
-        return {
-            "date": nxt.isoformat(),
-            "template": tmpl.name if tmpl else None,
-            "template_id": tmpl.id if tmpl else None,
-            "template_kind": dec["kind"],
-            "pending": bool(dec.get("pending")),  # a rule may still change the template
-            "away": away is not None,
-            "chapters": [
-                {
-                    "id": r.chapter_id,
-                    "name": r.name,
-                    "color": r.color,
-                    "kind": r.kind,
-                    "nominal": r.nominal,
-                    "latest": r.latest,
-                    "fade": minutes(r.fade_minutes),
-                    # Only for a chapter with an end, as on today's rows.
-                    **({"end": r.end, "end_pending": r.end_pending} if has_own_end(r) else {}),
-                    # Only for a start by light: `nominal` is its sun time, the latest it starts; the window opens at `light_from`.
-                    **({"light_from": r.light_from} if r.light_from else {}),
-                }
-                for r in chapters
-                if r.enabled and not r.tail  # (a row marked after midnight is the day after's, as on today's timeline)
-            ],
-            # Only when the day has a default that can be read: {id, name, color}.
-            **({"beneath": beneath} if beneath is not None else {}),
-        }
-
-    def _tomorrow_or_none(self, day: date, s: Settings) -> dict | None:
-        """`_tomorrow`, and None when it cannot be worked out, logged once."""
-        try:
-            tomorrow = self._tomorrow(day, s)
-            self._tomorrow_failed = None
-            return tomorrow
-        except Exception as exc:  # noqa: BLE001 — a preview of tomorrow must never break a tick
-            if self._tomorrow_failed != str(exc):
-                self._tomorrow_failed = str(exc)
-                log.warning("could not work out tomorrow's chapters", exc_info=True)
-            return None
-
-    def _coming_days(self, day: date, s: Settings) -> list[dict]:
-        """The DAYS_AHEAD days after `day` for sensor.cadence_days, in date order: the template each runs as the planner
-        predicts it now, how that was decided (`decision.decide`'s kind), whether a rule judged only on the day may still take
-        it, and whether it is inside an away period Away will run on. Inside one the day still names its own template,
-        what someone walking in gets (unlike `_tomorrow`, which names the Away template). A day on which named conditions
-        hold also names them (`holds`)."""
-        templates = self.templates()
-        periods = self.away_days(s)
-        out = []
-        for n in range(1, DAYS_AHEAD + 1):
-            d = add_days(day, n)
-            iso = d.isoformat()
-            dec = self.decision.decide(d, s, self.plan(d))
-            t = templates.get(dec["template_id"]) if dec["template_id"] else None
-            entry = {
-                "date": iso,
-                "template": t.name if t else None,
-                "template_id": t.id if t else None,
-                "kind": dec["kind"],
-                "pending": bool(dec.get("pending")),
-                "away": any(p.start <= iso <= p.end for p in periods),
-            }
-            # Only when some named condition holds on the day (switched on counts; one that cannot be told does not): their
-            # names, in the site's order. A site with none posts what it always did. Nothing is judged on a tick before
-            # Home Assistant has said where the building is (its first answer works the days out again).
-            named = self.conditions.judge_all(d, s, self.calendars.day_read(d, s), live=False) if self._place is not None else []
-            holds = [n.name for n, ok, _, _ in named if ok is True]
-            if holds:
-                entry["holds"] = holds
-            out.append(entry)
-        return out
-
-    def days_stale(self) -> None:
-        """A plan, a template or the settings were saved: work out sensor.cadence_days again on the next tick, not up to
-        a minute later. Call it beside every such save, the web routes' included."""
-        self._days_made = None
-
-    def _every_days_stale(self) -> None:
-        """Something of the whole site's was saved: `days_stale` for every storyline."""
-        for eng in (self, *self.others()):
-            eng.days_stale()
-
-    def _days_step(self, day: date, s: Settings, now: datetime) -> None:
-        """Work out the coming days again when the date has changed, a plan was saved or DAYS_EVERY has passed; else
-        keep the last list, so the tick is not slowed. A failure is logged once and leaves the last good list posted."""
-        made = self._days_made
-        if made and made[0] == day and timedelta(0) <= now - made[1] < DAYS_EVERY:
-            return
-        self._days_made = (day, now)
-        try:
-            days = self._coming_days(day, s)
-            self._days_entities = build_days(days, storyline=self.storyline, storyline_name=self.storyline_name())
-            self._days_failed = None
-        except Exception as exc:  # noqa: BLE001 — the coming days must never break a tick
-            if self._days_failed != str(exc):
-                self._days_failed = str(exc)
-                log.warning("could not work out the coming days", exc_info=True)
-
     def _publish(self, status: EngineStatus, s: Settings, plan: DayPlan | None, *, show: dict | None, last_command: dict | None) -> None:
         if not self.ha.connected.is_set():
             return
@@ -3119,7 +2951,7 @@ class Engine:
                 storyline=self.storyline,
                 storyline_name=name,
             )
-            entities.update(self._days_entities or {})
+            entities.update(self.days_ahead.entities or {})
             entities.update(self._sky_entity(s, name))
         except Exception:  # noqa: BLE001 — publishing must never break a tick
             log.exception("could not build Home Assistant entities")
@@ -3435,7 +3267,7 @@ class Engine:
             self.store.delete(KIND_PLAN, plan.date)
         else:
             self.store.put(KIND_PLAN, plan.date, plan.model_dump())
-        self.days_stale()
+        self.days_ahead.stale()
 
     def _lamps_broke(self, exc: Exception) -> None:
         """The lamps could not be sent their levels: say so, and let the keypad scenes carry on. Call from an except."""

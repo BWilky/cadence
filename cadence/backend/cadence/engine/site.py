@@ -240,7 +240,7 @@ class Site:
             if after.dry_run != before.dry_run:
                 said.append(f'Storyline "{after.name}": dry run {"on" if after.dry_run else "off"}')
             self.store.put(KIND_STORYLINE, sid, after.model_dump())
-            eng.days_stale()  # its entities carry its name
+            eng.days_ahead.stale()  # its entities carry its name
             self._changed(*said)
             return after
 

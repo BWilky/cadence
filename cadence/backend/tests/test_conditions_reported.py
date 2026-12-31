@@ -343,7 +343,7 @@ async def test_the_days_entity_names_the_conditions_that_hold_only_when_there_ar
     ]
     assert len(posted) == 28 and sum("holds" in d for d in posted) == 3
     eng._place = None  # before Home Assistant has said where the building is, nothing is judged
-    assert not any("holds" in d for d in eng._coming_days(DAY, eng.settings()))
+    assert not any("holds" in d for d in eng.days_ahead.coming(DAY, eng.settings()))
 
 
 async def test_the_days_entity_of_a_site_with_no_named_condition_has_no_holds(eng, fake_ha):

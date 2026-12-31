@@ -572,8 +572,8 @@ async def test_a_tomorrow_that_cannot_be_worked_out_never_breaks_a_tick(engine, 
     def broken(day, s):
         raise ValueError("no such template")
 
-    monkeypatch.setattr(engine, "_tomorrow", broken)
-    with caplog.at_level(logging.WARNING, logger="cadence.engine.engine"):
+    monkeypatch.setattr(engine.days_ahead, "tomorrow", broken)
+    with caplog.at_level(logging.WARNING, logger="cadence.engine.reporting.days_ahead"):
         await engine.tick()
         await engine.tick()
     await _settle()
