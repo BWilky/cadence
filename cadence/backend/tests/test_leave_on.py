@@ -481,10 +481,10 @@ async def test_switched_off_again_while_cadence_could_not_hear(engine, fake_ha):
     await _set(fake_ha, CHANDELIER, 100)
     await _over(engine)
     fake_ha.connected.clear()
-    engine._on_connection(False)
+    engine.on_connection(False)
     fake_ha.set(CHANDELIER, "off", **fake_ha.lamps[CHANDELIER])
     fake_ha.connected.set()
-    engine._on_connection(True)
+    engine.on_connection(True)
     assert engine.lamps.by_hand == engine.lamps.left_on == set() and fake_ha.calls == []
 
 

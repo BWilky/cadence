@@ -556,12 +556,12 @@ async def test_the_lamp_fade_survives_a_restart(engine, fake_ha, store, tmp_path
     await engine.tick()
     await engine.stop()  # the add-on stops
     await engine.lamps.settle()
-    engine._on_connection(False)  # then its websocket closes
+    engine.on_connection(False)  # then its websocket closes
     await fake_ha.fire("light.a", "on", **fake_ha.lamps["light.a"], brightness=255, **CT)  # and a lamp reports on the way out
     saved = engine.store.get(KIND_RUNTIME, "state")["lamps"]
     assert saved["fade"] is not None and saved["fade"]["seconds"] == 1200 and saved["by_hand"] == []
     second = Engine(fake_ha, store, Options(dry_run=False, data_dir=tmp_path), lambda e: None)  # type: ignore[arg-type]
-    second._on_connection(True)
+    second.on_connection(True)
     assert second.lamps.fading and second.lamps.fade.seconds == 1200
     assert second.lamps.by_hand == set() and second.lamps.fade.dropped == set()
     await _done(second.lamps)
@@ -572,8 +572,8 @@ async def test_a_reconnect_keeps_the_transition_of_a_lamp_fade(engine, fake_ha):
     _freeze(engine, NINE)
     await engine.tick()
     assert engine.look_on.transition["what"] == "chapter"
-    engine._on_connection(False)
-    engine._on_connection(True)
+    engine.on_connection(False)
+    engine.on_connection(True)
     assert engine.lamps.fading and engine.look_on.transition["what"] == "chapter"
     await _done(engine.lamps)
 
@@ -659,7 +659,7 @@ async def test_a_fade_that_ended_while_stopped_lands_once_home_assistant_answers
     _freeze(engine, NINE)
     await _first_tick_before_the_connection(engine, fake_ha)
     assert engine.lamps.fading and engine.store.get(KIND_RUNTIME, "state")["lamps"]["fade"] is not None
-    engine._on_connection(True)
+    engine.on_connection(True)
     await asyncio.sleep(0.01)
     await engine.tick()
     await engine.lamps.settle()
@@ -677,7 +677,7 @@ async def test_a_new_look_at_start_up_supersedes_a_fade_that_ended_while_stopped
     _freeze(engine, NINE)
     if tick_first:
         await _first_tick_before_the_connection(engine, fake_ha)
-    engine._on_connection(True)
+    engine.on_connection(True)
     await asyncio.sleep(0.01)  # the engine wakes for its tick a moment after the connection is up
     await engine.tick()
     await engine.lamps.settle()

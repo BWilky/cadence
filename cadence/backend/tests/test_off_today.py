@@ -349,7 +349,7 @@ async def test_pressed_after_midnight_it_ends_that_same_morning(site):
 
 async def test_outside_it_ends_at_the_sunrise_that_ends_the_night(site_outside):
     e, _ = site_outside
-    sunrise = e.sun.event(date(2026, 9, 23), "sunrise")
+    sunrise = e.place.sun().event(date(2026, 9, 23), "sunrise")
     await e.switch.off(today=True)
     assert e.switch.paused.until == sunrise and _lines(e)[-1] == f"Cadence switched off until {sunrise:%H:%M}"
     await _all_day(e, ("22:01", 22), ("01:00", 23), ("05:30", 23))
@@ -358,7 +358,7 @@ async def test_outside_it_ends_at_the_sunrise_that_ends_the_night(site_outside):
     # Pressed by day it is the next morning's, not this one's nor dusk's.
     await _tick(e, at("10:00", 23))
     await e.switch.off(today=True)
-    assert e.switch.paused.until == e.sun.event(date(2026, 9, 24), "sunrise")
+    assert e.switch.paused.until == e.place.sun().event(date(2026, 9, 24), "sunrise")
 
 
 async def test_outside_pressed_by_day_the_lights_stay_off_that_evening(site_outside):
@@ -388,7 +388,7 @@ async def test_tomorrows_template_changed_during_it_moves_its_end(site):
 async def test_its_end_goes_by_the_days_own_chapters_on_away_lights_too(engine, fake_ha):
     """The Away template starts at 07:00; the day the building would otherwise run starts at 06:46."""
     fake_ha.config["time_zone"] = "Etc/GMT+7"
-    engine._on_connection(True)
+    engine.on_connection(True)
     _away_setup(engine, fake_ha, at("21:00"))
     _tmpl(engine, _ch("breakfast", clock("06:46"), "day_cloudy"), _ch("evening", clock("18:30"), "evening_dark"), default=None)
     assert _pressed(await _tick(engine, at("21:00"))) == ["scene.away_day"]
@@ -455,7 +455,7 @@ async def test_it_survives_a_restart(site, store, fake_ha, tmp_path):
     await _all_day(again, ("22:10", 22))  # (the first tick after a start runs before Home Assistant answers)
     assert again.last_status.paused == {"since": at("22:00").isoformat(), "until": at("06:46", 23).isoformat()}
     ha.connected.set()
-    again._on_connection(True)
+    again.on_connection(True)
     await _all_day(again, ("22:11", 22), ("06:45", 23))
     assert _faded(await _tick(again, at("06:46", 23))) == [("scene.day_cloudy", 600)]
 
@@ -468,7 +468,7 @@ async def test_one_whose_end_came_while_cadence_was_stopped_is_over_on_the_first
     again = make_engine(store, ha, tmp_path, connect=False)
     assert await _tick(again, at("12:00", 24)) == [] and again.switch.paused is None and _lines(again)[0] == BACK and "pause" not in _stored(again)
     ha.connected.set()
-    again._on_connection(True)
+    again.on_connection(True)
     assert _faded(await _tick(again, at("12:01", 24))) == [("scene.day_cloudy", 600)]
 
 
@@ -673,7 +673,7 @@ async def test_a_change_by_hand_is_not_judged_from_the_press_on(site):
 async def test_run_only_when_occupied_stops_where_it_is(engine, fake_ha):
     """Nobody has been seen and the lights are fading off: they stay where they are, and the off scene is not pressed at the end."""
     fake_ha.config["time_zone"] = "Etc/GMT+7"
-    engine._on_connection(True)
+    engine.on_connection(True)
     _presence_setup(engine, fake_ha, at("19:00"), led="off", sensor="on")
     _tmpl(engine, _ch("evening", clock("18:30"), "evening_dark"), default=None, presence=_block())
     fake_ha.lutron_scenes = {f"scene.{s}": LIGHTS for s in ("evening", "all_off")}
@@ -699,7 +699,7 @@ async def test_a_template_changed_before_the_next_tick_puts_no_light_back(engine
     """Lights stopped half-way down are put back for a change "from the next chapter", which is to change nothing until then: not
     when it is the switch that stopped them, for nothing is sent while Cadence is off."""
     fake_ha.config["time_zone"] = "Etc/GMT+7"
-    engine._on_connection(True)
+    engine.on_connection(True)
     _presence_setup(engine, fake_ha, at("19:00"), led="off", sensor="on")
     _tmpl(engine, _ch("evening", clock("18:30"), "evening_dark"), default=None, presence=_block())
     _tmpl(engine, _ch("party", clock("18:00"), "day_sunny"), default=None, tid="other", name="Other")
@@ -840,11 +840,11 @@ async def test_switched_on_while_home_assistant_is_away_the_look_waits_for_it(si
     await e.switch.off()
     await _tick(e, at("22:01"))
     ha.connected.clear()
-    e._on_connection(False)
+    e.on_connection(False)
     await e.switch.on()
     assert await _tick(e, at("22:02")) == []
     ha.connected.set()
-    e._on_connection(True)
+    e.on_connection(True)
     assert _pressed(await _tick(e, at("22:03"))) == ["scene.evening"]
 
 

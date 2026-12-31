@@ -304,7 +304,7 @@ async def test_a_returning_lamp_leaves_the_looks_check_running(engine, fake_ha, 
 async def test_by_hand_survives_a_restart(engine, fake_ha, store, tmp_path):
     await _by_hand(engine, fake_ha)
     second = Engine(fake_ha, store, Options(dry_run=False, data_dir=tmp_path), lambda e: None)  # type: ignore[arg-type]
-    second._on_connection(True)
+    second.on_connection(True)
     assert second.lamps.by_hand == {"light.a"}
     assert second.lamps.targets == engine.lamps.targets
 

@@ -202,9 +202,9 @@ async def test_it_happens_once(engine, fake_ha, store, tmp_path):
     again.look_watch.active_leds.clear()  # (to see whether anything takes it again)
     await again.tick()
     fake_ha.connected.clear()
-    again._on_connection(False)
+    again.on_connection(False)
     fake_ha.connected.set()
-    again._on_connection(True)
+    again.on_connection(True)
     await again.tick()
     await _settle()
     assert again.look_watch.active_leds == set() and again.look_watch.asked == asked
@@ -217,7 +217,7 @@ async def test_it_waits_for_home_assistant(engine, fake_ha, store, tmp_path):
     await again.tick()
     assert again.look_watch.active_leds == set()
     fake_ha.connected.set()
-    again._on_connection(True)
+    again.on_connection(True)
     await again.tick()
     await _settle()
     assert again.look_watch.active_leds == {SUNNY_LED}
@@ -283,7 +283,7 @@ async def test_a_tick_that_began_before_the_connection_takes_nothing(engine, fak
 
     async def connecting(day):
         fake_ha.connected.set()
-        again._on_connection(True)
+        again.on_connection(True)
         await refresh(day)
 
     again.calendars.refresh = connecting  # type: ignore[method-assign]

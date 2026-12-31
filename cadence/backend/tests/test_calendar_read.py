@@ -423,10 +423,10 @@ async def test_once_a_minute_slows_nothing_else(eng, fake_ha):
     del fake_ha.failing[("calendar", "get_events")]
     await _tick_every(eng, fake_ha, start + timedelta(seconds=30), 5)
     fake_ha.connected.clear()
-    eng._on_connection(False)
+    eng.on_connection(False)
     _age(eng, 901)
     fake_ha.connected.set()
-    eng._on_connection(True)
+    eng.on_connection(True)
     assert await _tick_every(eng, fake_ha, start + timedelta(seconds=35), 5) == [0]  # the first tick back
     assert await _tick_every(eng, fake_ha, _at(DAY + timedelta(days=1), 0, 0), 5) == [0]  # 25 s later, a new date: a new day
 
@@ -661,12 +661,12 @@ async def test_nothing_is_asked_early_before_the_building_is_placed(store, fake_
     fake_ha.unanswered_calendars.add(BETA)
     _freeze(eng, _at(DAY, 0, 5))
     await eng.tick()
-    assert len(_fetches(fake_ha)) == 1 and eng._place is None
+    assert len(_fetches(fake_ha)) == 1 and eng.place.where is None
     eng.decision.match_rules(DAY, eng.settings(), live=False)  # a calendar condition judged on a day BETA was not read for
     _freeze(eng, _at(DAY, 0, 6))
     await eng.tick()
     assert len(_fetches(fake_ha)) == 1
-    eng._on_connection(True)
+    eng.on_connection(True)
     eng.decision.match_rules(DAY, eng.settings(), live=False)
     _freeze(eng, _at(DAY, 0, 7))
     await eng.tick()

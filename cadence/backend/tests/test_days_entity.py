@@ -214,7 +214,7 @@ async def test_a_failure_does_not_stop_the_tick(engine, fake_ha, monkeypatch, ca
 
     monkeypatch.setattr(engine.days_ahead, "coming", broken)
     fake_ha.posted.clear()
-    engine._on_connection(True)  # everything is posted again
+    engine.on_connection(True)  # everything is posted again
     with caplog.at_level(logging.WARNING):
         _freeze(engine, datetime(2026, 9, 22, 9, 1, tzinfo=TZ))
         await engine.tick()
@@ -311,6 +311,6 @@ async def test_a_reconnect_works_the_days_out_again(engine, fake_ha, monkeypatch
     real = engine.days_ahead.coming
     monkeypatch.setattr(engine.days_ahead, "coming", lambda day, s: worked.append(day) or real(day, s))
     await engine.tick()
-    engine._on_connection(True)  # Home Assistant came back within the minute
+    engine.on_connection(True)  # Home Assistant came back within the minute
     await engine.tick()
     assert len(worked) == 2

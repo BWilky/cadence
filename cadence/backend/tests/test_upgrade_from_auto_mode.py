@@ -257,7 +257,7 @@ async def test_a_second_storyline_off_today_is_still_off_and_comes_back(store, f
     store.put("runtime:garden", "state", _state("off", TODAY))
     site = _start(store, fake_ha, tmp_path)
     garden = site.engines["garden"]
-    garden._on_connection(True)
+    garden.on_connection(True)
     assert site.main.switch.paused is None and garden.switch.paused is not None
     _freeze(garden, NOW.astimezone(ZoneInfo(ZONE)))
     await garden.tick()

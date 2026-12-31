@@ -6,9 +6,10 @@ from datetime import date, datetime
 
 from ...models import Chapter, ResolvedChapter
 from ..day.rows import DayRows
+from ..place import Place
 from ..schedule import hold_end
 from ..sensors import Sensors
-from ..ties import Place, Tells
+from ..ties import Tells
 from ..today import Moment
 from .remembered import Remembered
 

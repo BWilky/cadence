@@ -288,7 +288,7 @@ async def test_no_tail_starts_on_the_utc_tick(store, fake_ha, tmp_path):
     assert eng.remembered.triggered == {} and not _logged(eng, "triggered")
     assert not (store.get(KIND_RUNTIME, "state") or {}).get("triggered")
     fake_ha.connected.set()
-    eng._on_connection(True)
+    eng.on_connection(True)
     assert EVENING in await _tick(eng, at(18, 5))
     assert _chapter(eng) == "dusk" and eng.remembered.triggered == {}
     await eng.stop()
@@ -320,7 +320,7 @@ async def test_no_tails_hold_is_judged_on_the_utc_tick(store, fake_ha, tmp_path)
     assert eng.remembered.released == {} and not _logged(eng, "hold released")
     assert not (store.get(KIND_RUNTIME, "state") or {}).get("released")
     fake_ha.connected.set()
-    eng._on_connection(True)
+    eng.on_connection(True)
     assert EVENING in await _tick(eng, at(18, 5))
     fake_ha.set("binary_sensor.lounge", "on")
     assert LATE in await _tick(eng, at(0, 30, day=23))
@@ -492,7 +492,7 @@ async def _settled(engine, when) -> list:
 
 def _sunrise(engine):
     """Sunrise on the new date (07:02 on the 23rd), as the schedule resolves it."""
-    return engine.sun.resolve(date(2026, 9, 23), "sunrise", None, "setting", 0)
+    return engine.place.sun().resolve(date(2026, 9, 23), "sunrise", None, "setting", 0)
 
 
 def _gap_night(engine, fake_ha, *rows) -> None:

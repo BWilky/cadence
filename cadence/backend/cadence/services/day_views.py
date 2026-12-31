@@ -28,8 +28,8 @@ async def day_views(engine: Engine, start: date, end: date) -> list[DayView]:
             # today reflects live holds/triggers: its own rows, then the rows marked after midnight that start tomorrow
             chapters = [*engine.last_status.timeline, *engine.last_status.after_midnight]
         chapters = [*(r for r in chapters if not r.tail), *(r for r in chapters if r.tail)]  # a day's tails come after its own rows
-        sr = engine.sun.event(d, "sunrise") if engine.sun else None
-        ss = engine.sun.event(d, "sunset") if engine.sun else None
+        sr = engine.place.sun().event(d, "sunrise") if engine.place.sun() else None
+        ss = engine.place.sun().event(d, "sunset") if engine.place.sun() else None
         _, _, ych = engine.rows.resolve(add_days(d, -1), s)
         pick = engine.defaults.pick_from(None, plan, lambda tmpl=tmpl: tmpl)
         beneath = engine.defaults.beneath_of(pick, s)  # the day's own template's default, the day's own, or the storyline's
@@ -85,8 +85,8 @@ def preview_template(engine: Engine, t: Template, day: date) -> dict:
     template = Template(**join(t.model_dump(), engine.store.chapter_defs()))
     chapters = engine.rows.laid_out(day, template, None, s)
     engine.choices.enrich_music(chapters, {c.id: c for c in template.chapters}, day, s)
-    sr = engine.sun.event(day, "sunrise") if engine.sun else None
-    ss = engine.sun.event(day, "sunset") if engine.sun else None
+    sr = engine.place.sun().event(day, "sunrise") if engine.place.sun() else None
+    ss = engine.place.sun().event(day, "sunset") if engine.place.sun() else None
     return {
         "date": day.isoformat(),
         "chapters": chapters,
@@ -108,7 +108,7 @@ def _carried_into(engine: Engine, day: date, rows: list[ResolvedChapter], ych: l
         return None
     first = min((datetime.fromisoformat(r.start or r.nominal) for r in rows if r.enabled), default=None)
     until = carried_until(yl, first)
-    if until is not None and until <= midnight(day, engine.tz):
+    if until is not None and until <= midnight(day, engine.place.tz()):
         return None  # it ended last night, or a chapter starts at 00:00
     return CarryOver(chapter_id=yl.chapter_id, name=yl.name, color=yl.color, until=until.isoformat() if until else None)
 
@@ -119,7 +119,7 @@ def _night_carry_over(engine: Engine, day: date, rows: list[ResolvedChapter], yc
     its end (a waiting end not come, its hard latest), the night's next row after midnight and the day's first chapter of
     its own. What is carried is the tick's rule (`runs_on_into`); `runs_default`: the day has a default. Where a day and
     the day before mark nothing, the caller reads it, by the same rule."""
-    mid = midnight(day, engine.tz)
+    mid = midnight(day, engine.place.tz())
     own = [r for r in rows if not r.tail]
     runs_own = any(r.enabled for r in own)
     yrows = [r for r in ych if not r.tail or runs_own or has_own_end(r)]

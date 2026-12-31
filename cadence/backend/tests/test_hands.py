@@ -748,7 +748,7 @@ async def test_the_engine_reads_the_registries(engine, fake_ha):
     fake_ha.registry_devices = [{"id": "dev-hall", "area_id": "hall"}, {"id": "dev-porch", "area_id": "hall"}, {"id": "dev-desk", "area_id": None}]
     fake_ha.set("person.sam", "home", user_id="u-sam", friendly_name="Sam")
     fake_ha.set("person.nobody", "away", friendly_name="Nobody")
-    engine._on_connection(True)
+    engine.on_connection(True)
     for _ in range(5):
         await asyncio.sleep(0)
     assert engine.registries.lutron(HALL) and engine.registries.lutron(PORCH) and engine.registries.lutron(ALL_OFF)
@@ -769,7 +769,7 @@ async def test_registries_that_cannot_be_read(engine, fake_ha):
 
     fake_ha.command = refused
     for _ in range(2):
-        engine._on_connection(True)
+        engine.on_connection(True)
         for _ in range(5):
             await asyncio.sleep(0)
     assert not engine.registries.lutron(HALL)
@@ -779,7 +779,7 @@ async def test_registries_that_cannot_be_read(engine, fake_ha):
     # Read again at the next connection, where it works.
     del fake_ha.command
     fake_ha.registry_entities = [{"entity_id": HALL, "platform": "lutron", "area_id": "hall", "device_id": None, "labels": []}]
-    engine._on_connection(True)
+    engine.on_connection(True)
     for _ in range(5):
         await asyncio.sleep(0)
     assert engine.registries.lutron(HALL)
@@ -807,7 +807,7 @@ async def test_unread_registries_lean_through_home_assistant(engine, fake_ha):
         raise RuntimeError("unauthorized")
 
     fake_ha.command = refused
-    engine._on_connection(True)
+    engine.on_connection(True)
     for _ in range(5):
         await asyncio.sleep(0)
     # Any scene, switch or button counts as the Lutron system's; nothing else does.
@@ -826,7 +826,7 @@ async def test_unread_registries_lean_through_home_assistant(engine, fake_ha):
 async def test_not_yet_read_registries_lean_the_same_way(engine, fake_ha):
     # Connected, the lists not read yet (the read has not run): the same leaning.
     engine.registries._entities = {"scene.reading_nook": {"entity_id": "scene.reading_nook", "platform": "homeassistant"}}
-    engine._on_connection(True)  # a reconnect: what was read before no longer counts until read again
+    engine.on_connection(True)  # a reconnect: what was read before no longer counts until read again
     assert engine.registries.lutron("scene.reading_nook")
     for _ in range(5):
         await asyncio.sleep(0)
@@ -838,7 +838,7 @@ async def test_read_registries_a_scene_not_lutrons_is_a_wall_control(engine, fak
         {"entity_id": "scene.reading_nook", "platform": "homeassistant", "area_id": None, "device_id": None, "labels": []},
         {"entity_id": HALL, "platform": "lutron", "area_id": None, "device_id": None, "labels": []},
     ]
-    engine._on_connection(True)
+    engine.on_connection(True)
     for _ in range(5):
         await asyncio.sleep(0)
     assert not engine.registries.lutron("scene.reading_nook") and engine.registries.lutron(HALL)

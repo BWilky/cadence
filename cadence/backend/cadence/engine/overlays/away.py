@@ -10,10 +10,11 @@ from ...store import KIND_AWAY, KIND_TEMPLATE
 from ...storylines import StorylineStore
 from ..actions import LAND_MARGIN_S, MIN_LUTRON_FADE_S
 from ..day.decision import DayDecision
+from ..place import Place
 from ..reporting.day_journal import DayJournal
 from ..schedule import add_days, day_label, midnight
 from ..sensors import Sensors
-from ..ties import Asks, Place, Tells
+from ..ties import Asks, Tells
 from ..today import Moment
 from .only_occupied import OnlyOccupied, timeout_minutes
 from .switch import Switch

@@ -395,7 +395,7 @@ def make_engine(store: Store, fake_ha: FakeHA, tmp_path: Path, *, connect: bool 
     eng = Engine(fake_ha, store, opts, events.append)  # type: ignore[arg-type]
     eng.events = events  # type: ignore[attr-defined]
     if connect:
-        eng._on_connection(True)
+        eng.on_connection(True)
     return eng
 
 

@@ -5,8 +5,9 @@ from __future__ import annotations
 from datetime import date
 
 from ...models import Chapter, MusicChoice, ResolvedChapter, RuleCondition, Settings, Variant, VariantCondition
+from ..place import Place
 from ..rules import DayFacts, eval_condition, reads_calendar
-from ..ties import Asks, Place
+from ..ties import Asks
 from .calendars import CalendarReader
 from .conditions import DayConditions
 

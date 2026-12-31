@@ -172,9 +172,9 @@ class Site:
             try:
                 eng = self._engine_for(made.id)
                 if self.ha.connected.is_set():
-                    eng._on_connection(True)
+                    eng.on_connection(True)
                 else:
-                    eng.take_place(self.main)
+                    eng.place.take(self.main.place)
             except Exception as exc:
                 await self._take_back(made.id, eng, str(exc))
                 raise

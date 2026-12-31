@@ -11,7 +11,7 @@ def _site(store, fake_ha, tmp_path) -> Site:
     load_seed(store, "starter")
     site = Site(fake_ha, store, Options(dry_run=False, data_dir=tmp_path), lambda e: None)  # type: ignore[arg-type]
     for eng in site.engines.values():
-        eng._on_connection(True)
+        eng.on_connection(True)
     return site
 
 

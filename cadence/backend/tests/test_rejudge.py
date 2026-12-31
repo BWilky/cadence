@@ -486,16 +486,16 @@ async def test_nothing_is_decided_or_judged_again_before_the_building_is_placed(
     eng = make_engine(store, fake_ha, tmp_path, connect=False)
     _site(eng, BOOKED, WEEKDAYS)
     await _tick(eng, DAY, 0, 5)
-    assert eng._place is None and eng.plan(DAY) is None and _said(eng) == []
-    eng._on_connection(True)
+    assert eng.place.where is None and eng.plan(DAY) is None and _said(eng) == []
+    eng.on_connection(True)
     await _tick(eng, DAY, 0, 6)
     assert _decision(eng)[:2] == ["weekdays", "vacant"]
-    eng._place = None  # (as before the building was placed)
+    eng.place.where = None  # (as before the building was placed)
     _booking(fake_ha, DAY, "Group visit")
     _stale(eng)
     await _tick(eng, DAY, 10, 0)  # the calendars are read, but nothing is judged
     assert _decision(eng)[:2] == ["weekdays", "vacant"] and len(_said(eng)) == 1
-    eng._on_connection(True)
+    eng.on_connection(True)
     await _tick(eng, DAY, 10, 1)  # placed: the answers read at 10:00 are judged now
     assert _decision(eng)[:2] == ["booked", "standard_day"]
 
@@ -1126,7 +1126,7 @@ async def test_a_date_rule_takes_the_day_while_home_assistant_is_away(eng, fake_
     _no_calendar(eng, WEEKDAYS)
     await _tick(eng, DAY - timedelta(days=1), 22, 0)
     fake_ha.connected.clear()
-    eng._on_connection(False)
+    eng.on_connection(False)
     await _tick(eng, DAY, 0, 0)
     assert _decision(eng) == ["weekdays", "vacant", True, {"occupied": False, "note": "Quiet day"}]
 
@@ -1138,11 +1138,11 @@ async def test_a_calendar_rule_above_holds_the_day_while_home_assistant_is_away(
     await _tick(eng, DAY - timedelta(days=1), 23, 55)  # today read, no booking
     assert eng.calendars.cached(DAY) is not None
     fake_ha.connected.clear()
-    eng._on_connection(False)
+    eng.on_connection(False)
     await _tick(eng, DAY, 0, 0)
     assert eng.plan(DAY) is None and _said(eng) == []
     fake_ha.connected.set()
-    eng._on_connection(True)
+    eng.on_connection(True)
     await _tick(eng, DAY, 0, 1)
     assert _decision(eng)[:2] == ["weekdays", "vacant"]
 
@@ -1156,13 +1156,13 @@ async def test_after_a_restart_the_day_is_decided_once_the_place_is_known(store,
     first = make_engine(store, fake_ha, tmp_path, connect=False)
     _no_calendar(first, WEEKDAYS)
     await _tick(first, DAY, 0, 0)
-    assert first._place is None and first.plan(DAY) is None
+    assert first.place.where is None and first.plan(DAY) is None
     fake_ha.connected.set()
-    first._on_connection(True)  # the place is known and saved
+    first.on_connection(True)  # the place is known and saved
     store.delete(KIND_PLAN, DAY.isoformat())
     fake_ha.connected.clear()
     again = make_engine(store, fake_ha, tmp_path, connect=False)
-    assert again._place is not None
+    assert again.place.where is not None
     await _tick(again, DAY, 0, 1)
     assert _decision(again)[:2] == ["weekdays", "vacant"]
 

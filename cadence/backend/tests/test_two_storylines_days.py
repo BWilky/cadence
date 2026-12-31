@@ -85,7 +85,7 @@ class _InTurns:
 def clock(monkeypatch) -> dict:
     """The one clock of the building: `time.time`, and both of every engine's, one made later as well."""
     clock = {"now": START}
-    monkeypatch.setattr(Engine, "now", lambda self: clock["now"].astimezone(self.tz))
+    monkeypatch.setattr(Engine, "now", lambda self: clock["now"].astimezone(self.place.tz()))
     monkeypatch.setattr(Engine, "monotonic", lambda self: clock["now"].timestamp())
     monkeypatch.setattr(time, "time", lambda: clock["now"].timestamp())
     monkeypatch.setattr(lamp_runner, "asyncio", _InTurns())

@@ -11,9 +11,10 @@ from ...ha.client import HAClient
 from ...models import DayPlan, ResolvedChapter, RuleMatch, Settings, TemplateDecision
 from ...store import KIND_PLAN, Store
 from ...storylines import StorylineStore
+from ..place import Place
 from ..rules import named_conditions, rules_read_calendar
 from ..schedule import add_days, at, lets_run
-from ..ties import Asks, Place, Tells
+from ..ties import Asks, Tells
 from ..today import Moment
 from .calendars import LAST_KNOWN, CalendarReader
 from .conditions import DayConditions

@@ -175,7 +175,7 @@ def _condition(engine: Engine, data: dict, who: str | None) -> tuple[bool, str]:
             day = date.fromisoformat(str(given("date")).strip())
         except ValueError:
             return refuse(f"date must be YYYY-MM-DD, not {data.get('date')!r}")
-    elif engine._place is None:
+    elif not engine.place.known():
         return refuse("The building's place is not known yet, so today cannot be told: send a date")
     else:
         day = engine.now().date()

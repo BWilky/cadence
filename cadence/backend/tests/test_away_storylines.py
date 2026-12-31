@@ -60,7 +60,7 @@ def _two(store, fake_ha, tmp_path, *covered: str) -> Site:
     site = Site(fake_ha, store, Options(dry_run=False, data_dir=tmp_path), lambda e: None)  # type: ignore[arg-type]
     _configure(site.main, fake_ha)
     for sid, eng in site.engines.items():
-        eng._on_connection(True)
+        eng.on_connection(True)
         fake_ha.set(SENSOR[sid], "off", _age_s=7200)
         _day(eng, sid, away=sid in covered)
     _at(site, NINE)

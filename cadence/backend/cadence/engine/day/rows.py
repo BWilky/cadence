@@ -5,9 +5,10 @@ from __future__ import annotations
 from datetime import date, datetime
 
 from ...models import Chapter, DayPlan, ResolvedChapter, Settings, Template
+from ..place import Place
 from ..schedule import resolve_day
 from ..sensors import Sensors
-from ..ties import Asks, Place
+from ..ties import Asks
 from ..timetable.remembered import Remembered
 from .choices import Choices
 from .decision import DayDecision

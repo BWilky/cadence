@@ -52,7 +52,7 @@ def _storyline(store, fake_ha, tmp_path, sid="exterior", *, connect=True) -> Eng
         s.default_template_id = "x_day"
         eng.save_settings(s)
     if connect:
-        eng._on_connection(True)
+        eng.on_connection(True)
     return eng
 
 
@@ -217,10 +217,10 @@ async def test_the_mirror_keeps_every_storylines_lamp_scenes(engine, store, fake
     await engine.mirror.mirrored()
     await ext.mirror.mirrored()
     both = {"/config/scene/config/cadence_lamps_m_glow", "/config/scene/config/cadence_lamps_x_glow"}
-    engine._on_connection(True)
+    engine.on_connection(True)
     await engine.mirror.mirrored()
     assert both <= set(fake_ha.scene_configs)
-    ext._on_connection(True)
+    ext.on_connection(True)
     await ext.mirror.mirrored()
     assert both <= set(fake_ha.scene_configs)
     lamp_editing.save_lamp_group(ext, ext.lamp_groups()[0])  # a group save rewrites the scenes: all of them
@@ -364,7 +364,7 @@ def _site_of_two(store, fake_ha, tmp_path):
     store.put("storyline", "exterior", {"id": "exterior", "name": "Exterior"})
     site = Site(fake_ha, store, Options(dry_run=False, data_dir=tmp_path), lambda e: None)  # type: ignore[arg-type]
     for eng in site.engines.values():
-        eng._on_connection(True)
+        eng.on_connection(True)
     return site
 
 

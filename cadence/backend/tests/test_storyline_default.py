@@ -433,7 +433,7 @@ def two_storylines(store, fake_ha, tmp_path) -> tuple[Engine, Engine]:
 
 async def test_each_storyline_has_its_own(two_storylines, fake_ha, store):
     first, other = two_storylines
-    noon = datetime(2026, 9, 22, 12, 5, tzinfo=first.tz)
+    noon = datetime(2026, 9, 22, 12, 5, tzinfo=first.place.tz())
 
     async def runs(e: Engine) -> tuple[str | None, list]:
         fake_ha.calls.clear()

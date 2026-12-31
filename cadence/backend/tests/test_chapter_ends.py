@@ -868,7 +868,7 @@ async def test_an_end_keeps_a_hold_before_home_assistant_has_said_where_the_buil
     await _tick(engine, at(9, 0))
     _freeze(engine, at(9, 30))
     engine.hold.begin("The lights were changed by hand")
-    engine._place = None
+    engine.place.where = None
     await _tick(engine, at(12, 5))
     assert engine.last_status.chapter is None and engine.hold.active
 
@@ -886,7 +886,7 @@ async def first_start(store, fake_ha, tmp_path, build) -> Engine:
     store.put(KIND_RUNTIME, "state", {})
     eng = make_engine(store, fake_ha, tmp_path, connect=False)
     fake_ha.connected.clear()
-    assert eng._place is None
+    assert eng.place.where is None
     return eng
 
 
@@ -907,7 +907,7 @@ async def test_a_first_tick_on_utc_judges_no_waiting_end(store, fake_ha, tmp_pat
     assert eng.remembered.ended == {} and not _logged(eng, "ended")
     assert "ended" not in (store.get(KIND_RUNTIME, "state") or {})  # nothing saved for the restart to replay
     fake_ha.connected.set()
-    eng._on_connection(True)
+    eng.on_connection(True)
     assert EVENING in await _tick(eng, at(18, 35))
     assert _chapter(eng) == "evening" and eng.remembered.ended == {}
     await eng.stop()
@@ -930,7 +930,7 @@ async def test_a_first_tick_on_utc_does_not_end_a_chapter_hold_at_the_chapters_e
     assert eng.remembered.released == {} and not _logged(eng, "hold ended with the chapter")
     assert not (store.get(KIND_RUNTIME, "state") or {}).get("released")
     fake_ha.connected.set()
-    eng._on_connection(True)
+    eng.on_connection(True)
     await _tick(eng, at(10, 5))
     assert _chapter(eng) == "day"
     assert EVENING not in await _tick(eng, at(16, 5))

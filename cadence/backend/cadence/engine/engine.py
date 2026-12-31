@@ -70,6 +70,7 @@ from .overlays.away import AwayMode
 from .overlays.only_occupied import LIGHTS_FOUND_ON, OnlyOccupied
 from .overlays.overlays import Overlays
 from .overlays.switch import Switch
+from .place import Place
 from .publish import COMMAND_EVENT, Publisher
 from .quiet import quiet_for
 from .registries import Registries
@@ -90,8 +91,7 @@ from .sending.look_lamps import LookLamps
 from .sending.look_on import LookOn
 from .sensors import Sensors
 from .sky import SkyReading, SkyTracker
-from .suntimes import Sun
-from .ties import Asks, Place, Tells
+from .ties import Asks, Tells
 from .timetable.chapter_holds import ChapterHolds
 from .timetable.ends import Ends
 from .timetable.found import Night, Running
@@ -211,8 +211,6 @@ class Engine:
         self.switches = switches if switches is not None else SwitchedByHand(self.store.base, self.activity.log)
         # The site's other engines, asked for when Away, which is the site's, is added or sent to (a lone engine: none).
         self.others: Callable[[], Iterable[Engine]] = others or (lambda: ())
-        self.tz = ZoneInfo("UTC")
-        self.sun: Sun | None = None
         # The light level, on the saved level list: the level restored below is saved by its key and read against it.
         self.sky = SkyTracker(self.settings().sky)
         self._chapter_stay: float | None = None  # the running chapter's own minimum stay for a light level, if it has one
@@ -228,11 +226,6 @@ class Engine:
 
         # Runtime state (persisted lightly so a restart doesn't re-fire the current chapter)
         rt = store.get(KIND_RUNTIME, "state") or {}
-        # The building's time zone and position, as Home Assistant last gave them. The first tick after a start runs
-        # before Home Assistant answers: with these the clock and the sun are the building's from the start. Read in
-        # UTC, that tick saw another chapter or another day, and let go of a manual hold.
-        self._place: dict | None = None
-        self._restore_place(rt.get("place"))
         # The parts, and what they may ask the engine and tell it (`ties.py`). Asked of the engine each time, so that what stands in for
         # one of its functions counts there too. First what decides the day (`day/`), then what notices a person changing the lights.
         ask = Asks(
@@ -257,7 +250,7 @@ class Engine:
             save=lambda: self._persist_runtime(),
             wake=lambda: self.wake(),
         )
-        place = Place(tz=lambda: self.tz, sun=lambda: self.sun, known=lambda: self._place is not None)
+        self.place = place = Place(rt.get("place"), tell)
         self.look_on = LookOn(rt.get("applied"), rt.get("transition"), tell)
         self.sensors = Sensors(ha, ask.clock)
         self.calendars = CalendarReader(
@@ -304,7 +297,7 @@ class Engine:
             ask,
             tell,
             status=lambda: self.last_status,
-            tz=lambda: self.tz,
+            tz=place.tz,
             own_dry_run=self._own_dry_run,
             let_go=self._let_go_of_lights,
             rename_event=lambda before, reason: self.day_journal.rename_hold(before, reason),
@@ -550,7 +543,7 @@ class Engine:
         self._listening += [
             partial(self.switches.heard.remove, self.days_ahead.stale),
             self.ha.on_state(self._on_state),
-            self.ha.on_connection(self._on_connection),
+            self.ha.on_connection(self.on_connection),
             self.ha.on_event(COMMAND_EVENT, self._on_command),
             self.ha.on_event(LUTRON_FADE_FINISHED, lambda ev: self.exec.lutron_finished(ev.get("data") or {})),
             self.ha.on_event(LUTRON_FADE_RELEASED, self.keypad_changes.lutron_released),
@@ -658,27 +651,6 @@ class Engine:
     def wake(self) -> None:
         self._wake.set()
 
-    def _restore_place(self, place: Any) -> None:
-        """The clock and the sun from the saved time zone and position. One that does not read is left out: the
-        clock is UTC until Home Assistant connects, as on a first start."""
-        try:
-            tzname = place["time_zone"]
-            tz = ZoneInfo(tzname)
-            lat, lon = place.get("latitude"), place.get("longitude")
-            sun = None
-            if lat is not None and lon is not None:
-                sun = Sun(float(lat), float(lon), tzname, float(place.get("elevation") or 0))
-        except Exception:  # noqa: BLE001 — nothing saved yet, or not what was saved: Home Assistant will say
-            return
-        self.tz, self.sun, self._place = tz, sun, dict(place)
-
-    def take_place(self, other: Engine) -> None:
-        """The clock and the sun of another storyline's engine (the building is one), for an engine made while Home
-        Assistant is away, and kept for the next start as a connection keeps them. Nothing when that one has none yet."""
-        self._restore_place(other._place)
-        if self._place is not None:
-            self._persist_runtime()
-
     def _persist_runtime(self) -> None:
         ended = {"ended": self.remembered.ended} if self.remembered.ended else {}  # (none: the record is as 0.22.0 wrote it)
         dry = {"dry_hold": self.hold.dry} if self.hold.in_dry_run() else {}
@@ -704,7 +676,7 @@ class Engine:
                 "transition": self.look_on.transition,
                 "lamps": self.lamps.dump(),
                 "sky": self.sky.dump(),
-                "place": self._place,
+                "place": self.place.where,
             },
         )
         self._sky_saved = self.sky.dump()
@@ -758,14 +730,14 @@ class Engine:
         return not self.primary and bool((self.store.base.get(KIND_STORYLINE, self.storyline) or {}).get("dry_run"))
 
     def now(self) -> datetime:
-        return datetime.now(self.tz)
+        return datetime.now(self.place.tz())
 
     def monotonic(self) -> float:
         """Seconds by a clock that nothing puts forward or back, to tell when the host's was (`_clock_put_forward`)."""
         return time.monotonic()
 
     # ------------------------------------------------------------------ HA events
-    def _on_connection(self, up: bool) -> None:
+    def on_connection(self, up: bool) -> None:
         self.publisher.reset()  # state-only entities vanish when Home Assistant restarts: post them again
         self.exec.forget_lutron_fades()
         if up:
@@ -785,21 +757,11 @@ class Engine:
             self._persist_runtime()
         if up:
             cfg = self.ha.config or {}
-            tzname = cfg.get("time_zone") or "UTC"
-            try:
-                self.tz = ZoneInfo(tzname)
-            except Exception:  # noqa: BLE001
-                self.tz = ZoneInfo("UTC")
             self.day_journal.live = True  # the clock reads local time from here on: the journal can record
-            lat, lon = cfg.get("latitude"), cfg.get("longitude")
-            if lat is not None and lon is not None:
-                self.sun = Sun(float(lat), float(lon), tzname, float(cfg.get("elevation") or 0))
-            place = {"time_zone": str(self.tz), "latitude": lat, "longitude": lon, "elevation": cfg.get("elevation")}
-            if place != self._place:  # kept for the next start, whose first tick runs before this
-                self._place = place
-                self._persist_runtime()
+            self.place.learn(cfg)
             self._back_at = self.now().astimezone(UTC)  # (the building's place is known from here on: nothing is judged before it is)
             if self.primary:  # one connection for the whole site: said once
+                tzname, lat, lon = cfg.get("time_zone") or "UTC", cfg.get("latitude"), cfg.get("longitude")
                 self.activity.log("info", "system", f"Connected to Home Assistant ({tzname}, {lat}, {lon})")
             # The coming days are worked out again with the calendars Home Assistant now answers for: a list made while
             # it was away reads calendar-rule days as the default.
@@ -954,8 +916,8 @@ class Engine:
                 return float(el)
             except (TypeError, ValueError):
                 pass
-        if self.sun:
-            return self.sun.elevation_now(self.now())
+        if self.place.sun():
+            return self.place.sun().elevation_now(self.now())
         return None
 
     def _rising(self, now: datetime) -> bool | None:
@@ -963,7 +925,7 @@ class Engine:
         r = self.ha.attr("sun.sun", "rising")
         if isinstance(r, bool):
             return r
-        return self.sun.rising(now) if self.sun else None
+        return self.place.sun().rising(now) if self.place.sun() else None
 
     def _sky_ctx(self, key: str | None) -> dict:
         """The sky's part of a variant's context: the level's key, and whether it is light (any level but the first).
@@ -1258,7 +1220,7 @@ class Engine:
         chapter_changed = current is not None and not is_record_of(self.look_on.record, src_day, current.chapter_id)
         # (Not on a first start, before Home Assistant has ever said where the building is: the clock is UTC then,
         # and the chapter it names is not the building's.)
-        hold_over = chapter_changed and self._place is not None
+        hold_over = chapter_changed and self.place.known()
         # A timed hold (a chapter that holds for a set time) also ends when its minutes are up. The lights then fade back
         # to the chapter's look, below, by the same path and on the same conditions as any look. While Home Assistant is
         # not connected (the first tick after a start runs before it is) the hold waits, so the fade back is not lost.
@@ -1488,11 +1450,11 @@ class Engine:
         self.days_ahead.step(day, s, now)
         self.emit({"type": "status", "status": self.last_status.model_dump()})
         self.posting.post(self.last_status, s, plan, show=self.show_request, last_command=self.last_command)
-        if was_connected and self.ha.connected.is_set() and self._place is not None:
+        if was_connected and self.ha.connected.is_set() and self.place.known():
             self._note_alive(s)
         if not self.ha.connected.is_set() or self._resend is not None:
             self._note_up(s)
-        if self._place is not None:  # (else the date may not be the building's yet)
+        if self.place.known():  # (else the date may not be the building's yet)
             self.calendars.tidy(day)
             self.rules_today.keep_judged_on(s)
 
@@ -2067,7 +2029,7 @@ class Engine:
         chapter of a later day starting under the default ends it. A day with only tails has no first chapter: nothing
         but the default after its last tail ends its night. When a day's first own chapter started is read from the lists
         and the clock (`night.first`, `night.yfirst`), so a restart at any hour reads the same."""
-        if current is None or self._place is None:
+        if current is None or not self.place.known():
             return  # (nothing current is no change: the next chapter is judged against the last one current)
         now_on, before = (src_iso, current.chapter_id), self._night_seen
         self._night_seen = now_on  # (in memory only: the first tick after a start ends no night)

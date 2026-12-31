@@ -55,7 +55,7 @@ def fake_ha(fake_ha):
 def _fixed_clock(engine, ha) -> None:
     """An engine made with another stand-in (`_fresh`): put its building on the fixed UTC-7 clock."""
     ha.config["time_zone"] = ZONE
-    engine._on_connection(True)
+    engine.on_connection(True)
 
 
 def dusk(light_lux: float | None = 40, not_before: str | None = None) -> ChapterStart:
@@ -147,10 +147,10 @@ async def test_the_day_is_as_the_tests_say(engine, fake_ha):
     _dusk_day(engine, fake_ha)
     rows = {r.chapter_id: r for r in engine.rows.resolve(date(2026, 9, 22), engine.settings())[2]}
     sun = datetime.fromisoformat(rows["dusk"].start)
-    assert engine.tz.key == ZONE and sun.isoformat().startswith(SUN_TIME) and sun.utcoffset() == timedelta(hours=-7)
+    assert engine.place.tz().key == ZONE and sun.isoformat().startswith(SUN_TIME) and sun.utcoffset() == timedelta(hours=-7)
     assert datetime.fromisoformat(rows["dusk"].light_from) == sun - timedelta(hours=3)
     assert not rows["dusk"].pending_condition
-    sun = engine.sun
+    sun = engine.place.sun()
     assert sun.resolve(date(2026, 9, 22), "sunrise", None, "rising", 0).strftime("%H:%M") == "07:01"
     assert sun.resolve(date(2026, 9, 23), "dawn", None, "rising", 0).strftime("%H:%M") == "06:30"
 
@@ -384,14 +384,14 @@ async def test_nothing_starts_by_light_on_the_utc_tick(engine, fake_ha, store, t
     for when in _minutes(utc(at(2, 40)), utc(at(3, 0))):
         _freeze(eng, when)
         await eng.tick()
-        assert eng._place is None
+        assert eng.place.where is None
     row = next(r for r in eng.last_status.timeline if r.chapter_id == "dusk")
     now = utc(at(3, 0))
     assert datetime.fromisoformat(row.light_from) <= now < datetime.fromisoformat(row.start)  # (inside its window by that clock)
     assert eng.sky_reading.steady and eng.sky_reading.fresh and eng.sky_reading.smoothed == 30
     assert eng.remembered.triggered == {} and _by_light(eng) == []
     assert not (store.get(KIND_RUNTIME, "state") or {}).get("triggered")
-    eng._on_connection(True)
+    eng.on_connection(True)
     walked = await _chapters(eng, at(17, 30), at(17, 31))
     assert walked[0][1] == "daytime" and _started_at(walked, "dusk") == at(17, 31)
     await eng.stop()

@@ -447,7 +447,7 @@ async def test_a_booking_gone_by_the_first_tick_after_decide_by_stays_gone(eng, 
     await _tick(again, NEXT, 0, 45)
     assert _decision(again, NEXT) is None
     fake_ha.connected.set()
-    again._on_connection(True)
+    again.on_connection(True)
     await _tick(again, NEXT, 0, 46)
     assert _decision(again, NEXT) == ["every_day", "vacant", True, {}] and not _marked(again)
     _booking(fake_ha, NEXT, "Youth group")

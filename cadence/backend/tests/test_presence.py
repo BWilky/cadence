@@ -280,7 +280,7 @@ async def test_lights_already_on_get_the_timeout(engine, fake_ha):
 async def test_restart_keeps_state(engine, fake_ha, store):
     await _in_use_then_quiet(engine, fake_ha)
     again = Engine(fake_ha, store, engine.opts, lambda e: None)  # type: ignore[arg-type]
-    again._on_connection(True)
+    again.on_connection(True)
     _freeze(again, NINE + timedelta(minutes=30))
     await again.tick()
     assert again.only_occupied.record.state == "in_use" and again.only_occupied.record.last_activity == NINE.isoformat()
@@ -367,7 +367,7 @@ async def test_led_changes_during_fade_are_ignored(engine, fake_ha):
 async def test_restart_mid_fade_still_lands(engine, fake_ha, store):
     await _fading(engine, fake_ha)
     again = Engine(fake_ha, store, engine.opts, lambda e: None)  # type: ignore[arg-type]
-    again._on_connection(True)
+    again.on_connection(True)
     _freeze(again, NINE + timedelta(minutes=72))
     await again.tick()
     assert OFF in _sent(fake_ha) and again.only_occupied.record.state == "empty"
@@ -493,7 +493,7 @@ async def test_pickup_is_not_undone_while_the_off_led_is_still_lit(engine, fake_
 
 async def test_reconnect_mid_fade_motion_still_stops_the_fade(engine, fake_ha):
     await _fading(engine, fake_ha)
-    engine._on_connection(True)  # Cadence lost track of the fade; Home Assistant is still running it
+    engine.on_connection(True)  # Cadence lost track of the fade; Home Assistant is still running it
     await fake_ha.fire(SENSOR, "on")
     await engine.tick()
     stop = ("lutron_scene_fade", "stop", None, {"entity_id": sorted(LIGHTS)})
@@ -502,7 +502,7 @@ async def test_reconnect_mid_fade_motion_still_stops_the_fade(engine, fake_ha):
 
 async def test_reconnect_mid_fade_hand_change_still_stops_it(engine, fake_ha):
     await _fading(engine, fake_ha)
-    engine._on_connection(True)
+    engine.on_connection(True)
     t = NINE + timedelta(minutes=65)
     _freeze(engine, t)
     await fake_ha.emit_event("lutron_scene_fade_released", {"job_id": 2, "entity_id": "light.lounge", "reason": "override"})

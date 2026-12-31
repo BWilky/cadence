@@ -508,7 +508,7 @@ async def test_the_default_does_not_take_over_before_home_assistant_has_said_whe
     assert _chapter(eng) is None and eng._night_seen is None and eng.gaps.took is None
     assert eng.look_on.record is None and eng.remembered.ended == {}
     fake_ha.connected.set()
-    eng._on_connection(True)
+    eng.on_connection(True)
     assert EVENING in await _tick(eng, at(18, 35))
     assert _chapter(eng) == "evening" and nights == []
     assert CLOUDY in await _tick(eng, at(23, 5))
@@ -533,7 +533,7 @@ async def test_a_first_tick_on_utc_notes_no_chapter_for_the_night(store, fake_ha
     await eng.tick()
     assert _chapter(eng) == "morning" and eng._night_seen is None
     fake_ha.connected.set()
-    eng._on_connection(True)
+    eng.on_connection(True)
     assert CLOUDY in await _tick(eng, at(3, 5))
     assert _chapter(eng) == "default:night" and nights == []
     await eng.stop()
@@ -787,12 +787,12 @@ async def test_the_defaults_first_look_after_an_outage_leaves_a_lamp_marked_sinc
     await engine.lamps.settle()
     assert _chapter(engine) == "evening" and engine.lamps.night == D and fake_ha.attr("light.a", "brightness") == 102
     fake_ha.connected.clear()
-    engine._on_connection(False)
+    engine.on_connection(False)
     assert _scene_calls(await _tick(engine, at(7, 5, day=23))) == []
     assert _chapter(engine) == "default:night"
     fake_ha.set("light.a", "on", **fake_ha.lamps["light.a"], brightness=200, **CT)  # set by hand while Cadence could not hear
     fake_ha.connected.set()
-    engine._on_connection(True)
+    engine.on_connection(True)
     await engine.lamps.settle()
     assert set(engine.lamps.left) == {"light.a"}
     fake_ha.calls.clear()

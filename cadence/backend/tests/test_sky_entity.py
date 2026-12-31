@@ -137,11 +137,11 @@ async def test_a_reconnect_posts_it_again_as_it_was(site, fake_ha):
     _outside(fake_ha, "600", 30.0)
     await _look(site, at("12:00"))
     fake_ha.connected.clear()
-    site._on_connection(False)
+    site.on_connection(False)
     await _look(site, at("12:05"))
     assert len(_posts(fake_ha)) == 1  # nothing is posted while Home Assistant is away
     fake_ha.connected.set()
-    site._on_connection(True)
+    site.on_connection(True)
     _outside(fake_ha, "700", 31.0)
     await _look(site, at("12:10"))
     first, again = _posts(fake_ha)

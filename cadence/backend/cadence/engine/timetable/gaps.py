@@ -8,8 +8,9 @@ from datetime import date, datetime
 
 from ...models import Chapter, ResolvedChapter
 from ..day.defaults import DayDefaults, is_default
+from ..place import Place
 from ..schedule import add_days, has_own_end, midnight
-from ..ties import Asks, Place
+from ..ties import Asks
 from ..today import Today
 from .ends import Ends
 from .found import Beneath, Runs

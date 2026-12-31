@@ -1,6 +1,4 @@
 [
-  ["engine/site.py", "_on_connection"],
   ["services/commands.py", "_lock"],
-  ["services/commands.py", "_place"],
   ["services/commands.py", "_removed"]
 ]

@@ -89,7 +89,7 @@ def _site_page(store, fake_ha, tmp_path, *others: str) -> tuple[Site, TestClient
     told: list[dict] = []
     site = Site(fake_ha, store, Options(dry_run=True, data_dir=tmp_path), told.append)  # type: ignore[arg-type]
     for eng in site.engines.values():
-        eng._on_connection(True)
+        eng.on_connection(True)
     app = FastAPI()
 
     @app.websocket("/api/ws")

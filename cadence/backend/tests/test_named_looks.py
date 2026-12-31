@@ -410,11 +410,11 @@ async def test_nothing_is_judged_before_the_building_is_placed(store, fake_ha, t
     fake_ha.connected.clear()  # the first tick after a start runs before Home Assistant answers
     _site(eng, _hall(_look(_named("quiet_week"))))
     store.put("by_hand", "main", {DAY.isoformat(): {"quiet_week": True}})  # switched on for the day
-    assert eng._place is None
+    assert eng.place.where is None
     await _tick(eng, DAY, 9)
     assert eng.last_status.variant["key"] == "plain" and _scenes(fake_ha) == []
     fake_ha.connected.set()
-    eng._on_connection(True)
+    eng.on_connection(True)
     await _tick(eng, DAY, 9, 1)
     assert _on(eng, fake_ha) == ("group", "group", "group") and _scenes(fake_ha) == ["scene.day_sunny"]
 
@@ -464,7 +464,7 @@ async def test_two_storylines_share_the_site_s_named_conditions(store, fake_ha, 
     site = Site(fake_ha, store, Options(dry_run=False, data_dir=tmp_path), lambda e: None)  # type: ignore[arg-type]
     main, ext = site.main, site.engine("exterior")
     for e in (main, ext):
-        e._on_connection(True)
+        e.on_connection(True)
     _site(main, _hall(_look(_named("group_in"))), named=(GROUP_IN,))
     for sid in ("x_dim", "x_bright"):
         ext.store.put("scene", sid, {"id": sid, "name": sid, "ha_scenes": [{"entity_id": f"scene.{sid}", "led_entity": f"switch.led_{sid}"}]})

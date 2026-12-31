@@ -153,7 +153,7 @@ async def test_dry_run_logs_the_fade_without_calling(engine, fake_ha):
 async def test_reconnect_forgets_fades(engine, fake_ha):
     _setup(engine, fake_ha)
     await engine.tick()
-    engine._on_connection(True)  # Home Assistant restarted: its fades are gone and job ids start over
+    engine.on_connection(True)  # Home Assistant restarted: its fades are gone and job ids start over
     await fake_ha.emit_event("lutron_scene_fade_finished", {"job_id": 1, "scene": "x", "entity_ids": LIGHTS})
     await _settle(engine)
     assert PRESS not in fake_ha.calls

@@ -205,7 +205,7 @@ async def test_a_storyline_is_added_while_the_site_runs(store, fake_ha, tmp_path
     ext = site.engine("exterior")
     assert ext._lock is site.main._lock and ext._wake is site.main._wake and ext.ha_scenes is site.main.ha_scenes
     assert ext.switches is site.switches
-    assert ext.templates() == {} and str(ext.tz) == ZONE and ext._place["time_zone"] == ZONE
+    assert ext.templates() == {} and str(ext.place.tz()) == ZONE and ext.place.where["time_zone"] == ZONE
     assert ext.settings().resend_after_minutes == 10
     _at(site, NINE)
     await _pass(site)
@@ -285,11 +285,11 @@ async def test_the_switchs_answers_name_the_storyline_when_the_site_has_more_tha
 
 async def test_a_storyline_added_while_home_assistant_is_away(store, fake_ha, tmp_path):
     site = _site(store, fake_ha, tmp_path, connect=False)
-    site.main._restore_place({"time_zone": ZONE, "latitude": 49.0, "longitude": -123.0, "elevation": 20})  # saved before the restart
+    site.main.place._restore({"time_zone": ZONE, "latitude": 49.0, "longitude": -123.0, "elevation": 20})  # saved before the restart
     await site.add("Exterior")
     ext = site.engine("exterior")
-    assert str(ext.tz) == ZONE and ext.sun is not None and ext._place == site.main._place
-    assert store.get("runtime:exterior", "state")["place"] == site.main._place  # for a restart before Home Assistant is back
+    assert str(ext.place.tz()) == ZONE and ext.place.sun() is not None and ext.place.where == site.main.place.where
+    assert store.get("runtime:exterior", "state")["place"] == site.main.place.where  # for a restart before Home Assistant is back
     assert not ext.day_journal.live
     _at(site, NINE)
     await _pass(site)
@@ -302,13 +302,13 @@ async def test_a_storyline_added_while_home_assistant_is_away(store, fake_ha, tm
 
 async def test_a_storyline_added_on_a_first_start_waits_for_the_place(store, fake_ha, tmp_path):
     site = _site(store, fake_ha, tmp_path, connect=False)
-    assert site.main._place is None
+    assert site.main.place.where is None
     await site.add("Exterior")
     ext = site.engine("exterior")
     await _pass(site)
-    assert ext._place is None
+    assert ext.place.where is None
     _connect(fake_ha)
-    assert ext._place["time_zone"] == ZONE
+    assert ext.place.where["time_zone"] == ZONE
 
 
 async def test_names_that_are_refused(store, fake_ha, tmp_path):

@@ -215,7 +215,7 @@ async def test_nobody_seen_after_a_quiet_switch_still_fades_off(engine, fake_ha)
 async def test_a_restart_between_the_switch_and_the_sighting_still_brings_the_look_up(engine, fake_ha, store):
     await _quiet_switch(engine, fake_ha)
     again = Engine(fake_ha, store, engine.opts, lambda e: None)  # type: ignore[arg-type]
-    again._on_connection(True)
+    again.on_connection(True)
     assert again.only_occupied.record.awaits_arrival and again.hold.active
     _freeze(again, NINE + timedelta(minutes=10))
     fake_ha.set(MOTION, "on")

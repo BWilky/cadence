@@ -318,7 +318,7 @@ async def test_the_lamp_snapshot_survives_a_restart(engine, fake_ha, store, now)
     await engine.lamps.settle()
     again = Engine(fake_ha, store, engine.opts, lambda e: None)  # type: ignore[arg-type]
     again.lamps.clock = lambda: now[0]
-    again._on_connection(True)
+    again.on_connection(True)
     _freeze(again, NINE + timedelta(minutes=65))
     try:
         assert again.only_occupied.record.lamp_snapshot["light.a"]["brightness"] == 40 and again.lamps.fading

@@ -351,7 +351,7 @@ async def _upgrade_while_running(store, fake_ha, tmp_path, setup=None, *, hold: 
     site = Site(fake_ha, store, Options(dry_run=False, data_dir=tmp_path), lambda e: None)  # type: ignore[arg-type]
     site.share_chapters()
     after = site.main
-    after._on_connection(True)
+    after.on_connection(True)
     _freeze(after, when)
     await _two_ticks(after)
 

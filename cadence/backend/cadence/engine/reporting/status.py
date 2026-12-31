@@ -12,10 +12,11 @@ from ..by_hand.look_watch import LookWatch
 from ..by_hand.telling import ChangeTelling
 from ..day.decision import DayDecision
 from ..overlays.overlays import Overlays
+from ..place import Place
 from ..schedule import day_label, has_own_end
 from ..sensors import Sensors
 from ..sky import SkyReading
-from ..ties import Asks, Place
+from ..ties import Asks
 from .day_journal import DayJournal
 from .days_ahead import DaysAhead
 

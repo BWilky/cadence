@@ -592,7 +592,7 @@ async def test_quiet_while_nothing_can_be_sent_begins_when_it_can(site, why):
         await e.switch.off()
     else:
         ha.connected.clear()
-        e._on_connection(False)
+        e.on_connection(False)
     await _tick(e, at("21:50"))
     lines = len(_lines(e))
     for minute in range(10):
@@ -603,7 +603,7 @@ async def test_quiet_while_nothing_can_be_sent_begins_when_it_can(site, why):
         await e.switch.on()
     else:
         ha.connected.set()
-        e._on_connection(True)
+        e.on_connection(True)
     assert _faded(await _tick(e, at("22:10"))) == [("scene.night_quiet", 600)]
     assert e.look_on.record["closing"] == {"since": at("22:10").isoformat(), "until": at("22:20").isoformat()}
 
@@ -615,14 +615,14 @@ async def test_a_fade_out_that_ends_while_home_assistant_is_away_ended_when_it_w
     await _tick(e, at("23:25"))
     assert e.look_on.record["closing"]["until"] == at("23:35").isoformat()
     ha.connected.clear()
-    e._on_connection(False)
+    e.on_connection(False)
     assert await _tick(e, at("23:34")) == [] and _chapter(e) == "evening" and e.last_status.closing is not None
     assert await _tick(e, at("23:50")) == []
     assert e.remembered.ended == {f"{DAY}|evening": at("23:35").isoformat()} and _chapter(e) == "default:nightlight"
     assert STAYED_QUIET in _said(e) and AT_ITS_LATEST not in _said(e)
     assert e.last_status.closing is None and e.day_journal.record.events[-1]["band"] == "lit"
     ha.connected.set()
-    e._on_connection(True)
+    e.on_connection(True)
     assert _faded(await _tick(e, at("23:51"))) == [("scene.night_quiet", 600)] and "closing" not in e.look_on.record
 
 
@@ -757,10 +757,10 @@ async def test_an_outage_during_the_fade_out_sends_nothing_and_it_ends_when_it_w
     await _tick(e, at("21:55"))
     await _tick(e, at("21:56"))
     ha.connected.clear()
-    e._on_connection(False)
+    e.on_connection(False)
     await _tick(e, at("21:58"))
     ha.connected.set()
-    e._on_connection(True)
+    e.on_connection(True)
     for when in ("22:00", "22:01", "22:04"):
         assert await _tick(e, at(when)) == [] and e.last_status.closing is not None, when
     assert _logged(e, "Back after") == []
@@ -811,7 +811,7 @@ async def test_the_sky_changing_during_the_fade_out_sends_no_look_of_the_chapter
     e, ha = site_with_two_evening_looks
     _quiet_since(ha, "21:40")
     assert _faded(await _tick(e, at("21:55"))) == [("scene.night_quiet", 600)]
-    e._on_connection(True)  # a reconnect forgets the slow fade, and with it what else holds the look back while one runs
+    e.on_connection(True)  # a reconnect forgets the slow fade, and with it what else holds the look back while one runs
     ha.set("sensor.lux", "100")
     for when in ("21:56", "22:00", "22:04"):
         assert await _tick(e, at(when)) == [], when
@@ -1058,7 +1058,7 @@ async def _again(e: Engine, store, ha: FakeHA, tmp_path, when: str) -> Engine:
     e = make_engine(store, ha, tmp_path, connect=False)
     assert await _tick(e, at(when)) == []
     ha.connected.set()
-    e._on_connection(True)
+    e.on_connection(True)
     assert e.exec.lutron_fades == {} and e.look_on.transition is None
     return e
 

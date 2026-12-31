@@ -95,7 +95,7 @@ async def test_a_tick_before_home_assistant_answers_keeps_the_restored_level(sto
     assert again.sky.state == "dark" and again.last_status.sky["state"] == "dark"  # the status builds, on the held level
     fake_ha.states = states
     fake_ha.connected.set()
-    again._on_connection(True)
+    again.on_connection(True)
     _freeze(again, datetime(2026, 9, 22, 9, 2, tzinfo=TZ))
     await again.tick()
     assert again.sky.state == "dark" and again.last_status.variant["key"] == "dim"
@@ -191,8 +191,8 @@ async def test_status_carries_mode_sensor_and_smoothed(engine, fake_ha):
 
 
 async def test_the_sun_says_whether_it_is_rising(engine):
-    assert engine.sun.rising(datetime(2026, 9, 22, 9, 0, tzinfo=TZ))
-    assert not engine.sun.rising(datetime(2026, 9, 22, 16, 0, tzinfo=TZ))
+    assert engine.place.sun().rising(datetime(2026, 9, 22, 9, 0, tzinfo=TZ))
+    assert not engine.place.sun().rising(datetime(2026, 9, 22, 16, 0, tzinfo=TZ))
 
 
 async def test_the_sun_entity_s_rising_attribute_is_used_first(engine, fake_ha):
