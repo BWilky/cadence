@@ -110,8 +110,8 @@ def _booking(fake_ha, day: date, summary: str, calendar: str = NORTH) -> None:
 
 def _stale(eng) -> None:
     """Every cached day past its 15 minutes: the next tick reads the calendars again."""
-    for k, (t, v) in list(eng.calendar_cache.items()):
-        eng.calendar_cache[k] = (t - 901, v)
+    for k, (t, v) in list(eng.calendars.calendar_cache.items()):
+        eng.calendars.calendar_cache[k] = (t - 901, v)
 
 
 def _scenes(fake_ha, since: int = 0) -> list[str]:

@@ -12,7 +12,7 @@ from collections.abc import Callable, Iterable, Iterator, Mapping
 from datetime import date, datetime, time, timedelta, tzinfo
 from typing import NamedTuple
 
-from ..models import NamedCondition, RuleCondition, TemplateRule
+from ..models import NamedCondition, RuleCondition, Settings, TemplateRule
 
 SensorState = Callable[[str], str | None]  # entity or group:<id> -> "on" / "off" / None
 Numeric = Callable[[str], float | None]
@@ -488,3 +488,28 @@ def _untold_by_calendar(
     if isinstance((by_hand or {}).get(found.id), Switch):
         return True  # (one that is on or off would have answered: a calendar not read could hold a pick)
     return any(_untold_by_calendar(c, day, events, None, None) for c in found.conditions)
+
+
+def named_conditions(s: Settings) -> dict[str, NamedCondition]:
+    """The site's named conditions, by id, as the judging takes them."""
+    return {n.id: n for n in s.named_conditions}
+
+
+def rules_read_calendar(s: Settings) -> bool:
+    """Whether an enabled rule of this storyline reads a calendar, directly or through a named condition it uses."""
+    named = named_conditions(s)
+    return any(r.enabled and reads_calendar(r, named) for r in s.rules)
+
+
+def with_named(conds: Iterable[RuleCondition], named: dict[str, NamedCondition]) -> list[RuleCondition]:
+    """`conds` and, after each named condition, the conditions it is made of: what reads a calendar, for asking. One with
+    words reads every calendar set up, as a plain calendar condition does: a pick could be on any."""
+    out: list[RuleCondition] = []
+    for c in conds:
+        out.append(c)
+        found = named.get(c.condition_id or "") if c.kind == "named" else None
+        if found is not None:
+            out.extend(found.conditions)
+            if found.on_words or found.off_words:
+                out.append(RuleCondition(kind="calendar"))
+    return out

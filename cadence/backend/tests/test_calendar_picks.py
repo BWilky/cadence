@@ -14,8 +14,9 @@ from datetime import UTC, date, datetime, timedelta
 
 import pytest
 
-from cadence.engine.engine import LAST_KNOWN, ON_THE_DAY
-from cadence.engine.rules import Switch, event_days, picked
+from cadence.engine.day.calendars import LAST_KNOWN
+from cadence.engine.engine import ON_THE_DAY
+from cadence.engine.rules import Switch, event_days, picked, with_named
 from cadence.models import DayPlan, NamedCondition, RuleCondition, TemplateRule
 from cadence.seed import load_seed
 from cadence.services import conditions, planner
@@ -295,7 +296,7 @@ async def test_a_pick_stays_while_its_calendar_cannot_be_read(eng, fake_ha):
     fake_ha.unanswered_calendars.add(SOUTH)
     _stale(eng)
     await _tick(eng, DAY, 9, 0)
-    assert eng.calendar_cache[ISO][1][SOUTH] is None  # read, without the south calendar
+    assert eng.calendars.calendar_cache[ISO][1][SOUTH] is None  # read, without the south calendar
     assert _decision(eng)[:2] == ["group", "standard_day"] and len(_said(eng)) == 1
     assert _conditions(eng)[0]["why"] == "switched on by the calendar: Cadence: Occupied"
     nxt = eng._decide(DAY + timedelta(days=1), eng.settings(), None)
@@ -385,7 +386,7 @@ async def test_a_condition_switched_off_stays_off_while_its_calendar_cannot_be_r
     n, said = len(fake_ha.calls), _said(eng)
     _south_out(eng, fake_ha)
     await _tick(eng, DAY, 9, 0)
-    assert eng.calendar_cache[ISO][1][SOUTH] is None  # read, without the south calendar
+    assert eng.calendars.calendar_cache[ISO][1][SOUTH] is None  # read, without the south calendar
     assert _decision(eng) == decided and _said(eng) == said and _sent(fake_ha, n) == []
     c = _conditions(eng)[0]
     assert (c["answer"], c["why"]) == ("does not hold", "switched off by the calendar: Cadence: No school")
@@ -743,7 +744,7 @@ async def test_the_local_dates_an_event_covers(eng, fake_ha, start, end, dates):
     _site(eng)
     fake_ha.calendar_events.append({"calendar": NORTH, "summary": "Choir", "start": start, "end": end})
     _freeze(eng, _at(DAY, 9, 0))
-    per_day = await eng.fetch_events(DAY - timedelta(days=1), DAY + timedelta(days=1))
+    per_day = await eng.calendars.fetch(DAY - timedelta(days=1), DAY + timedelta(days=1))
     assert [k for k, per in per_day.items() if per[NORTH]] == [f"2026-09-{n}" for n in dates]
 
 
@@ -808,7 +809,7 @@ async def test_a_plain_event_is_no_pick(eng, fake_ha):
 
 
 def test_a_condition_with_words_reads_every_calendar(eng):
-    """What asks for an unread calendar and says an outage once (`_with_named`): a plain calendar condition after it."""
+    """What asks for an unread calendar and says an outage once (`with_named`): a plain calendar condition after it."""
     named = {"group_in": GROUP_IN, "quiet_week": QUIET_WEEK}
     ref, other = _named("group_in"), _named("quiet_week")
-    assert eng._with_named([ref, other], named) == [ref, RuleCondition(kind="calendar"), other]
+    assert with_named([ref, other], named) == [ref, RuleCondition(kind="calendar"), other]

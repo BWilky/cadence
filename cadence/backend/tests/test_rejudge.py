@@ -90,8 +90,8 @@ def _cancel(fake_ha, summary: str) -> None:
 
 def _stale(eng) -> None:
     """Every cached day past its 15 minutes: the next tick reads the calendars again."""
-    for k, (t, v) in list(eng.calendar_cache.items()):
-        eng.calendar_cache[k] = (t - 901, v)
+    for k, (t, v) in list(eng.calendars.calendar_cache.items()):
+        eng.calendars.calendar_cache[k] = (t - 901, v)
 
 
 async def _tick(eng, d: date, hh: int, mm: int = 0) -> None:
@@ -243,7 +243,7 @@ async def test_a_calendar_that_cannot_be_read_holds_an_occupied_night(eng, fake_
     n = len(fake_ha.calls)
     await _tick(eng, DAY, 19, 0)
     assert len(fake_ha.calls) > n  # read, without the north calendar
-    assert eng.calendar_cache[DAY.isoformat()][1][NORTH] is None
+    assert eng.calendars.calendar_cache[DAY.isoformat()][1][NORTH] is None
     assert _decision(eng) == ["group_in", "standard_day", True, {"occupied": True}]
     assert _sent(fake_ha, n) == [] and _said(eng) == ["'Group in' takes 2026-09-22: Standard day (calendar: Youth group)"]
     nxt = DAY + timedelta(days=1)
@@ -504,7 +504,7 @@ async def test_while_home_assistant_is_away_a_decision_stays(eng, fake_ha):
     _site(eng, BOOKED, WEEKDAYS)
     await _tick(eng, DAY, 0, 5)
     _booking(fake_ha, DAY, "Group visit")
-    await eng.fetch_events(DAY, DAY)  # the Planner reads the day just before Home Assistant goes away
+    await eng.calendars.fetch(DAY, DAY)  # the Planner reads the day just before Home Assistant goes away
     fake_ha.connected.clear()
     await _tick(eng, DAY, 10, 0)
     assert _decision(eng)[:2] == ["weekdays", "vacant"] and len(_said(eng)) == 1
@@ -1135,7 +1135,7 @@ async def test_a_calendar_rule_above_holds_the_day_while_home_assistant_is_away(
     may no longer be so), so the day waits; once connected, the calendars are read and the day decided."""
     _site(eng, BOOKED, WEEKDAYS)
     await _tick(eng, DAY - timedelta(days=1), 23, 55)  # today read, no booking
-    assert eng._cached_events(DAY) is not None
+    assert eng.calendars.cached(DAY) is not None
     fake_ha.connected.clear()
     eng._on_connection(False)
     await _tick(eng, DAY, 0, 0)

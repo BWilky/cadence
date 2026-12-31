@@ -16,6 +16,7 @@ BORROWED = Path(__file__).parent / "data" / "engine_borrowed.json"  # [file, nam
 MOVED = [
     *sorted((CADENCE / "services").glob("*.py")),
     *sorted((CADENCE / "engine" / "by_hand").glob("*.py")),
+    *sorted((CADENCE / "engine" / "day").glob("*.py")),
     *(CADENCE / "engine" / f"{name}.py" for name in ("mirror", "registries", "applied", "ties", "sensors")),
 ]
 CLOCKS = {"datetime.now", "datetime.utcnow", "date.today", "time.time", "time.monotonic"}
@@ -26,6 +27,8 @@ ASYNC = {
     "mirror.mirrored",
     "registries._read",
     "look_watch.learn",
+    "calendars.refresh",
+    "calendars.fetch",
     "put_back._landing_check",
     "put_back._put_back_when_still",
     "put_back._restore_look",

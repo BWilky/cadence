@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import date
 from typing import TYPE_CHECKING
 
+from ..engine.rules import named_conditions
 from ..engine.schedule import add_days
 from ..storylines import BY_HAND_KEPT_DAYS
 
@@ -23,7 +24,7 @@ def switch_condition(engine: Engine, condition_id: str, day: date, value: bool |
     rules (None). Refused for a condition that does not exist and for a date more than a week before today (in the
     building's zone); none is too far ahead. A change is said once, in the site's main log; every storyline's engine
     judges with it from its next tick, today's day again (`_switch_step`). The same value again changes nothing."""
-    named = engine._named_conditions(engine.settings())
+    named = named_conditions(engine.settings())
     cond = named.get(condition_id)
     if cond is None:
         return False, f"Unknown condition '{condition_id}'"
@@ -40,7 +41,7 @@ def switch_condition(engine: Engine, condition_id: str, day: date, value: bool |
 
 def switched_by_hand(engine: Engine, first: date, last: date) -> dict[str, dict[str, bool]]:
     """What is switched by hand from `first` to `last`, by date, conditions that no longer exist left out."""
-    named = engine._named_conditions(engine.settings())
+    named = named_conditions(engine.settings())
     if not named:
         return {}
     out = {d: {cid: v for cid, v in ids.items() if cid in named} for d, ids in engine.switches.between(first.isoformat(), last.isoformat()).items()}

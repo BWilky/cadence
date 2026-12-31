@@ -229,14 +229,14 @@ async def test_a_tick_that_connects_part_way_does_not_judge_the_next_one_does(en
     await engine.stop()
     fake_ha.connected.clear()
     again = make_engine(store, fake_ha, tmp_path, connect=False)
-    reads = again._refresh_calendar
+    reads = again.calendars.refresh
 
     async def connects(day) -> None:
         if not fake_ha.connected.is_set():
             _connect(again, fake_ha)
         await reads(day)
 
-    again._refresh_calendar = connects  # type: ignore[method-assign]
+    again.calendars.refresh = connects  # type: ignore[method-assign]
     await _tick(again, NINE + HOUR)
     assert fake_ha.connected.is_set() and _looks(fake_ha) == [] and _stamped(again) == NINE
     await _tick(again, NINE + HOUR)
@@ -268,14 +268,14 @@ async def test_a_look_sent_by_the_tick_that_connected_part_way_is_not_sent_twice
     await _lit(engine, fake_ha)
     meal, noon = _meal_linked(engine, fake_ha), NINE.replace(hour=12)
     _lose(engine, fake_ha)
-    reads = engine._refresh_calendar
+    reads = engine.calendars.refresh
 
     async def connects(day) -> None:
         if not fake_ha.connected.is_set():
             _connect(engine, fake_ha)
         await reads(day)
 
-    engine._refresh_calendar = connects  # type: ignore[method-assign]
+    engine.calendars.refresh = connects  # type: ignore[method-assign]
     await _tick(engine, noon)
     assert _looks(fake_ha) == [meal]
     await _tick(engine, noon + timedelta(seconds=15))
@@ -1395,17 +1395,17 @@ async def test_a_look_that_went_out_before_the_first_judging_is_not_judged_again
     again = await _restart(engine, fake_ha, store, tmp_path, lunch - HOUR)
     _lose(again, fake_ha)
     again._began = lunch.timestamp()
-    reads = again._refresh_calendar
+    reads = again.calendars.refresh
 
     async def connects(day) -> None:
         if not fake_ha.connected.is_set():
             _connect(again, fake_ha)
         await reads(day)
 
-    again._refresh_calendar = connects  # type: ignore[method-assign]
+    again.calendars.refresh = connects  # type: ignore[method-assign]
     await _behind(again, lunch)
     assert _looks(fake_ha) == [meal]
-    again._refresh_calendar = reads  # type: ignore[method-assign]
+    again.calendars.refresh = reads  # type: ignore[method-assign]
     await _behind(again, lunch + timedelta(seconds=15))
     _lose(again, fake_ha)
     _connect(again, fake_ha)
@@ -1989,14 +1989,14 @@ async def test_a_look_sent_by_the_tick_that_connected_part_way_sets_them_right(e
     fake_ha.connected.clear()
     again = make_engine(store, fake_ha, tmp_path, connect=False)
     again.lamps.clock = lambda: again.now().timestamp()
-    reads = again._refresh_calendar
+    reads = again.calendars.refresh
 
     async def connects(day) -> None:
         if not fake_ha.connected.is_set():
             _connect(again, fake_ha)
         await reads(day)
 
-    again._refresh_calendar = connects  # type: ignore[method-assign]
+    again.calendars.refresh = connects  # type: ignore[method-assign]
     for minute in (10, 11):
         await _nights_tick(again, _night(1, minute))
     assert len(_logged(again, "Entering 'Small'")) == 1 and _logged(again, "Back after") == [TOO]

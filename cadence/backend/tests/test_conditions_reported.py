@@ -119,7 +119,7 @@ async def test_each_day_says_which_conditions_hold_which_do_not_and_which_cannot
     # Today's sensor is read as it is now; the calendar that answers again is read on the next call.
     eng.ha.set("input_boolean.guests", "off", 0)
     fake_ha.unanswered_calendars.discard(SOUTH)
-    eng.calendar_cache.clear()
+    eng.calendars.calendar_cache.clear()
     today = _days(c, DAY, DAY)[ISO]["conditions"]
     assert today[1] == _entry("south_let", "South let", "does not hold", "no matching event")
     assert today[2] == _entry("guests_in", "Guests in", "does not hold", "input_boolean.guests is off")
@@ -140,7 +140,7 @@ async def test_a_condition_with_a_calendar_not_read_and_a_sensor_says_the_calend
     got = _days(c, TOMORROW, TOMORROW)[TOMORROW.isoformat()]["conditions"]
     assert got == [_entry("both", "Booked and guests", "does not hold", "no matching event")]
     _booking(fake_ha, TOMORROW, "Let", calendar=SOUTH)
-    eng.calendar_cache.clear()
+    eng.calendars.calendar_cache.clear()
     got = _days(c, TOMORROW, TOMORROW)[TOMORROW.isoformat()]["conditions"]
     assert got == [_entry("both", "Booked and guests", "cannot tell", ON_THE_DAY)]
 
@@ -156,8 +156,8 @@ async def test_conditions_are_judged_from_the_calendars_as_read_with_no_call_add
     n = reads()
     _days(c, DAY, WEEK)
     assert reads() == n + 1
-    assert eng._calendar_asked is False
-    eng.calendar_cache.clear()
+    assert eng.calendars.asked is False
+    eng.calendars.calendar_cache.clear()
     await _tick(eng, DAY, 9, 0)  # the stale stretch is read again as before (it was cleared): one call
     m = reads()
     for mm in (2, 4, 6):
@@ -195,7 +195,7 @@ async def test_each_storyline_judges_with_its_own_read_and_the_site_s_switches(s
     on_ext = _days(c, DAY, DAY, storyline="exterior")[ISO]["conditions"]
     assert on_main[1] == _entry("south_let", "South let", "cannot tell", 'the calendar "calendar.south_rooms" could not be read')
     assert on_ext[1] == _entry("south_let", "South let", "holds", "calendar: Hall let")
-    assert main.calendar_cache[ISO][1][SOUTH] is None and ext.calendar_cache[ISO][1][SOUTH] is not None
+    assert main.calendars.calendar_cache[ISO][1][SOUTH] is None and ext.calendars.calendar_cache[ISO][1][SOUTH] is not None
     _switch(c, "quiet_week", DAY, True, storyline="exterior")
     for sl in ({}, {"storyline": "exterior"}):
         assert _days(c, DAY, DAY, **sl)[ISO]["conditions"][2] == _entry("quiet_week", "Quiet week", "holds", "switched on by hand", True)

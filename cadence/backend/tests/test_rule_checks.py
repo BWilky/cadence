@@ -9,10 +9,12 @@ matches come from `rules.matching_events`, which the judging itself takes the fi
 from __future__ import annotations
 
 from datetime import timedelta
+from operator import attrgetter
 
 import pytest
 
-from cadence.engine.engine import DAYS_AHEAD, ON_THE_DAY
+from cadence.engine.day.calendars import DAYS_AHEAD
+from cadence.engine.engine import ON_THE_DAY
 from cadence.engine.rules import _calendar, matching_events, rule_events
 from cadence.models import NamedCondition, RuleCondition, TemplateRule
 from cadence.seed import load_seed
@@ -470,16 +472,25 @@ async def test_nothing_is_asked_written_or_left_to_ask(eng, fake_ha, store, monk
     _booking(fake_ha, DAY, "Group visit", days=3)
     _booking(fake_ha, DAY + timedelta(days=1), "Cadence: Vacant")
     await _tick(eng, DAY, 9, 0)
-    eng._calendar_asked = asked
+    eng.calendars.asked = asked
 
     for name in ("put", "delete"):
         monkeypatch.setattr(store, name, _nothing)
     monkeypatch.setattr(eng.sensors, "state", _nothing)
     monkeypatch.setattr(fake_ha, "numeric", _nothing)
-    stands = ("calendar_cache", "_last_read", "_judged", "_judged_on", "_compared", "_calendar_says", "_calendar_tried_at", "_hand_seen")
+    stands = (
+        "calendars.calendar_cache",
+        "calendars.last_read",
+        "_judged",
+        "_judged_on",
+        "_compared",
+        "_calendar_says",
+        "calendars.tried_at",
+        "_hand_seen",
+    )
 
     def _state() -> tuple:
-        return len(fake_ha.calls), len(fake_ha.posted), len(eng.events), eng._calendar_asked, {k: repr(getattr(eng, k)) for k in stands}
+        return len(fake_ha.calls), len(fake_ha.posted), len(eng.events), eng.calendars.asked, {k: repr(attrgetter(k)(eng)) for k in stands}
 
     before = _state()
     tried, coming = _try(eng, "Cadence: Vacant"), _coming(eng)

@@ -1,6 +1,6 @@
 """A day whose calendar cannot be read stays as it was last known.
 
-What each calendar last said of each day is kept in memory (`Engine._last_read`), and where a calendar was not read the rules
+What each calendar last said of each day is kept in memory (`CalendarReader.last_read`), and where a calendar was not read the rules
 are judged on that, for 48 hours. A restart forgets it: nothing of a calendar's events is stored. The coming days keep their
 template; a day that begins during an outage is taken at once; and one nobody could judge while it was open is judged once
 "decide by" has passed, on the first tick Home Assistant is connected. A decision or prediction that rests on what was kept says
@@ -16,7 +16,7 @@ from datetime import date, timedelta
 
 import pytest
 
-from cadence.engine.engine import LastRead
+from cadence.engine.day.calendars import LastRead
 from cadence.models import NamedCondition, TemplateRule
 from cadence.seed import load_seed
 from cadence.services import conditions, planner
@@ -219,7 +219,7 @@ async def test_what_a_calendar_said_counts_for_48_hours(eng, fake_ha, hours):
         return
     assert _decision(eng, AFTER) is None and eng.last_status.template_kind == "default"  # as before: "Group in" cannot be told
     assert _ahead(eng, nxt)["reason"] == "Every day · every day"
-    assert all(set(read) == {SOUTH} for read in eng._last_read.values())  # let go of
+    assert all(set(read) == {SOUTH} for read in eng.calendars.last_read.values())  # let go of
     await _tick(eng, AFTER, 12, 0)
     assert _decision(eng, AFTER) is None
     await _back(eng, fake_ha, AFTER + timedelta(days=1), 0, 0)  # and read again, it counts again
@@ -290,9 +290,9 @@ async def test_what_was_read_later_than_the_clock_now_says_does_not_count(eng, f
 async def test_a_read_from_later_than_the_clock_now_says_is_not_fresh(eng, fake_ha):
     """The calendars were read under a clock 50 hours ahead: put back, they are read again at once, not in 50 hours."""
     await _evening(eng, fake_ha)
-    for k, (t, v) in list(eng.calendar_cache.items()):
-        eng.calendar_cache[k] = (t + 50 * 3600, v)
-    assert eng._cached_events(NEXT) is None
+    for k, (t, v) in list(eng.calendars.calendar_cache.items()):
+        eng.calendars.calendar_cache[k] = (t + 50 * 3600, v)
+    assert eng.calendars.cached(NEXT) is None
     _cancel(fake_ha, "Youth group")
     await _tick(eng, DAY, 22, 51)
     assert _ahead(eng, NEXT)["reason"] == "Every day · every day"
@@ -414,7 +414,7 @@ async def test_a_calendar_that_first_answers_as_the_day_closes_still_decides_it(
     _site(eng, GROUP_RULE, EVERY_DAY)
     _booking(fake_ha, NEXT, "Youth group")
     await _tick(eng, DAY, 0, 5)
-    eng._last_read.clear()
+    eng.calendars.last_read.clear()
     await _out(eng, fake_ha)
     for hh in (0, 11):
         await _read(eng, NEXT, hh)
@@ -742,7 +742,7 @@ async def test_a_day_never_read_is_as_before(eng, fake_ha):
         await _tick(eng, NEXT, hh, 0)
         assert eng.plan(NEXT) is None and eng.last_status.template_kind == "default"
     assert _said(eng) == []
-    assert all(set(read) == {SOUTH} for read in eng._last_read.values())  # never "no events" for NORTH
+    assert all(set(read) == {SOUTH} for read in eng.calendars.last_read.values())  # never "no events" for NORTH
 
 
 @pytest.mark.parametrize("edit", ["paused", "removed", "over"])
@@ -991,7 +991,7 @@ async def test_no_booking_is_ever_stored(eng, fake_ha, store, tmp_path, monkeypa
     await _out(eng, fake_ha)
     await _tick(eng, NEXT, 0, 0)
     assert _ahead(eng, DAY + timedelta(days=5))["reason"] == f"Group in · calendar: Hillside retreat · {WORDS}"  # known all the same
-    assert eng._last_read
+    assert eng.calendars.last_read
     again = make_engine(store, fake_ha, tmp_path)
     await _tick(again, NEXT, 0, 30)
     await _back(again, fake_ha, NEXT, 0, 45)
@@ -1037,11 +1037,11 @@ async def test_what_is_kept_is_of_yesterday_and_the_days_after(eng, fake_ha):
     """Yesterday's too: its last chapter may still be running, and is judged for its own day."""
     await _evening(eng, fake_ha)
     await eng.day_views(DAY - timedelta(days=30), DAY + timedelta(days=60))  # two months in the Planner
-    assert (DAY - timedelta(days=30)).isoformat() in eng._last_read
+    assert (DAY - timedelta(days=30)).isoformat() in eng.calendars.last_read
     await _tick(eng, DAY, 23, 0)
-    assert min(eng._last_read) == (DAY - timedelta(days=1)).isoformat()
+    assert min(eng.calendars.last_read) == (DAY - timedelta(days=1)).isoformat()
     await _read(eng, NEXT, 0, 0)
-    assert min(eng._last_read) == DAY.isoformat()
+    assert min(eng.calendars.last_read) == DAY.isoformat()
 
 
 async def test_a_calendar_no_longer_set_up_counts_no_more(eng, fake_ha):
@@ -1059,10 +1059,10 @@ async def test_nothing_is_kept_or_dropped_before_the_building_is_placed(store, f
     eng = make_engine(store, fake_ha, tmp_path, connect=False)
     _site(eng, GROUP_RULE, EVERY_DAY)
     await _tick(eng, DAY, 0, 5)
-    assert eng._last_read == {} and eng._judged_on is None
-    eng._last_read = {DAY.isoformat(): {NORTH: LastRead(_at(DAY, 0), [])}}  # (the date may not be the building's yet)
+    assert eng.calendars.last_read == {} and eng._judged_on is None
+    eng.calendars.last_read = {DAY.isoformat(): {NORTH: LastRead(_at(DAY, 0), [])}}  # (the date may not be the building's yet)
     await _tick(eng, NEXT, 1, 0)
-    assert DAY.isoformat() in eng._last_read and _decision(eng, NEXT) is None
+    assert DAY.isoformat() in eng.calendars.last_read and _decision(eng, NEXT) is None
 
 
 async def test_a_page_from_before_this_release_keeps_the_mark(eng, fake_ha):

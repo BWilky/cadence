@@ -24,6 +24,7 @@ from cadence.api import routes
 from cadence.config import Options
 from cadence.engine import engine as engine_module
 from cadence.engine.engine import KIND_TEMPLATE
+from cadence.engine.rules import named_conditions
 from cadence.engine.site import Site
 from cadence.models import Chapter, ChapterStart, NamedCondition, Template, TemplateRule, Variant
 from cadence.seed import load_seed
@@ -84,7 +85,7 @@ def _rule_lines(store, storyline: str | None = None) -> list[str]:
 
 def _by_hand(eng, d: date = DAY) -> dict[str, bool]:
     """The answers the judging takes for `d`."""
-    return eng._switched_by_hand(d, eng._named_conditions(eng.settings()))
+    return eng._switched_by_hand(d, named_conditions(eng.settings()))
 
 
 def _put(c, cid: str, day: str, value) -> object:

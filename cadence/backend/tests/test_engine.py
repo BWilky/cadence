@@ -465,7 +465,7 @@ def _events(engine, day: str, *summaries: str):
     """Put all-day events on the fake HA calendar and drop any cached view of that day."""
     for x in summaries:
         engine.ha.add_event("calendar.bookings", day, x)
-    engine.calendar_cache.pop(day, None)
+    engine.calendars.calendar_cache.pop(day, None)
 
 
 async def test_unmatched_day_runs_nothing_without_default(engine, fake_ha):
@@ -736,7 +736,7 @@ async def test_settings_saved_while_a_tick_waits_count_from_the_next_tick(engine
     _freeze(engine, datetime(2026, 9, 22, 9, 0, tzinfo=TZ))
     await engine.tick()
     with monkeypatch.context() as waiting:
-        waiting.setattr(engine, "_refresh_calendar", saved_meanwhile)
+        waiting.setattr(engine.calendars, "refresh", saved_meanwhile)
         await engine.tick()
     assert (engine.last_status.template_id, engine.last_status.chapter["id"]) == ("old", "old_day")
     await engine.tick()

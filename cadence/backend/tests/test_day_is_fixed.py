@@ -62,9 +62,9 @@ def eng(store, fake_ha, tmp_path):
 def _says(eng, day: date = DAY) -> str | None:
     """What the Planner is told of the day (`GET /api/days`); None when the key is not there. The page's own read of the
     calendars is put back: it is not what makes the next tick compare."""
-    read = dict(eng.calendar_cache)
+    read = dict(eng.calendars.calendar_cache)
     r = _client(eng).get("/api/days", params={"start": day.isoformat(), "end": day.isoformat()})
-    eng.calendar_cache = read
+    eng.calendars.calendar_cache = read
     assert r.status_code == 200
     return r.json()[0].get("calendar_says")
 
@@ -275,7 +275,7 @@ async def test_while_the_calendar_cannot_be_read_the_text_stays_as_it_was(eng, f
     assert _says(eng) == VACANT
     fake_ha.failing.clear()
     fake_ha.unanswered_calendars.clear()
-    await eng.fetch_events(DAY, DAY)  # read by the Planner just before Home Assistant goes away
+    await eng.calendars.fetch(DAY, DAY)  # read by the Planner just before Home Assistant goes away
     fake_ha.connected.clear()
     await _tick(eng, DAY, 14)
     assert _says(eng) == VACANT and len(_warned(eng)) == 1

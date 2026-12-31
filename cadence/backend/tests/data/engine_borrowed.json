@@ -13,7 +13,6 @@
   ["services/commands.py", "_place"],
   ["services/commands.py", "_removed"],
   ["services/conditions.py", "_day_label"],
-  ["services/conditions.py", "_named_conditions"],
   ["services/lamp_editing.py", "_lamps_broke"],
   ["services/lamp_editing.py", "_log"],
   ["services/planner.py", "_chapters_for"],

@@ -279,17 +279,17 @@ async def test_a_tick_that_began_before_the_connection_takes_nothing(engine, fak
     """Home Assistant connects while the first tick is under way: that tick began with no states, and the next takes."""
     await _look_up(engine, fake_ha, "hold")
     again = await _restart(engine, fake_ha, store, tmp_path, connect=False)
-    refresh = again._refresh_calendar
+    refresh = again.calendars.refresh
 
     async def connecting(day):
         fake_ha.connected.set()
         again._on_connection(True)
         await refresh(day)
 
-    again._refresh_calendar = connecting  # type: ignore[method-assign]
+    again.calendars.refresh = connecting  # type: ignore[method-assign]
     await again.tick()
     assert fake_ha.connected.is_set() and again.look_watch.active_leds == set()
-    again._refresh_calendar = refresh  # type: ignore[method-assign]
+    again.calendars.refresh = refresh  # type: ignore[method-assign]
     await again.tick()
     await _settle()
     assert again.look_watch.active_leds == {SUNNY_LED}
