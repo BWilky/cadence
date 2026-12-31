@@ -85,7 +85,7 @@ async def _started(fake_ha, store, tmp_path, when: datetime) -> Engine:
     fake_ha.connected.clear()
     again = make_engine(store, fake_ha, tmp_path, connect=False)
     again.lamps.clock = lambda: again.now().timestamp()
-    again.monotonic, again._began = (lambda: again.now().timestamp()), when.timestamp()  # type: ignore[method-assign]
+    again.monotonic, again.outage._began = (lambda: again.now().timestamp()), when.timestamp()  # type: ignore[method-assign]
     await _tick(again, when)
     return again
 
@@ -1139,7 +1139,7 @@ async def _powered(engine, fake_ha, store, tmp_path, true: datetime = NINE + HOU
     """The power was cut at nine and is back at `true`: Cadence starts and is connected, with the clock `by` behind. Not
     ticked since the connection."""
     again = await _restart(engine, fake_ha, store, tmp_path, true - by)
-    again.monotonic, again._began = (lambda: true.timestamp()), true.timestamp()  # type: ignore[method-assign]
+    again.monotonic, again.outage._began = (lambda: true.timestamp()), true.timestamp()  # type: ignore[method-assign]
     return again
 
 
@@ -1301,7 +1301,7 @@ async def test_an_outage_seen_too_short_at_first_is_named_right_and_sent_once(en
     behind = timedelta(minutes=45)
     again = await _powered(engine, fake_ha, store, tmp_path, by=behind)
     await _behind(again, _later(0), behind)
-    assert again._resend.away == timedelta(minutes=15)
+    assert again.outage.resend.away == timedelta(minutes=15)
     await _behind(again, _later(1), timedelta(0))
     assert _looks(fake_ha) == []  # the clock put forward does not end the wait
     fake_ha.set(LED, "off")
@@ -1394,7 +1394,7 @@ async def test_a_look_that_went_out_before_the_first_judging_is_not_judged_again
     meal, lunch = _meal_linked(engine, fake_ha), NINE.replace(hour=12, minute=46)
     again = await _restart(engine, fake_ha, store, tmp_path, lunch - HOUR)
     _lose(again, fake_ha)
-    again._began = lunch.timestamp()
+    again.outage._began = lunch.timestamp()
     reads = again.calendars.refresh
 
     async def connects(day) -> None:
@@ -1712,7 +1712,7 @@ async def test_a_machine_that_has_just_booted_may_have_the_wrong_time(engine, fa
     fake_ha.connected.clear()
     fresh = make_engine(store, fake_ha, tmp_path, connect=False)
     fresh.lamps.clock = lambda: fresh.now().timestamp()
-    fresh._began = 120.0  # the machine had been up for two minutes
+    fresh.outage._began = 120.0  # the machine had been up for two minutes
 
     async def at(minutes: float, by: timedelta) -> None:
         """A tick so long after the start, at ten past midnight, with the clock `by` behind."""
@@ -2235,7 +2235,7 @@ async def test_the_clock_put_right_sets_them_right_too(engine, fake_ha, store, t
     await _cabins(engine, fake_ha, _night(23, 30))
     back = _night(0, 10)
     again = await _power_cut(engine, fake_ha, store, tmp_path, _night(23, 50), back=back - CUT, levels={**FULL, SWITCH: None})
-    again.monotonic, again._began = (lambda: back.timestamp()), back.timestamp()  # type: ignore[method-assign]
+    again.monotonic, again.outage._began = (lambda: back.timestamp()), back.timestamp()  # type: ignore[method-assign]
     for minutes in (0, 1):
         await _behind(again, back + timedelta(minutes=minutes), CUT)
     await _guest(fake_ha, SWITCH, 100)
@@ -2254,7 +2254,7 @@ async def test_a_guests_change_before_the_clock_is_right_stays(engine, fake_ha, 
         await _guest(fake_ha, DOOR, 60)  # (saved as a guest's)
     back = _night(0, 10)
     again = await _power_cut(engine, fake_ha, store, tmp_path, _night(23, 50), back=back - CUT, levels=FULL)
-    again.monotonic, again._began = (lambda: back.timestamp()), back.timestamp()  # type: ignore[method-assign]
+    again.monotonic, again.outage._began = (lambda: back.timestamp()), back.timestamp()  # type: ignore[method-assign]
     await _behind(again, back, CUT)
     await _guest(fake_ha, DOOR, 25)
     await _behind(again, back + timedelta(minutes=3), timedelta(0))
@@ -2271,7 +2271,7 @@ async def _host_restarted(engine, fake_ha, store, tmp_path) -> tuple[Engine, dat
     await _stop(engine, fake_ha)
     start, behind = _night(20, 5), timedelta(minutes=5)
     again = await _started(fake_ha, store, tmp_path, start - behind)
-    again._began = start.timestamp()
+    again.outage._began = start.timestamp()
     for minutes in (0, 3, 7):
         await _behind(again, start + timedelta(minutes=minutes), behind)
     _connect(again, fake_ha)
