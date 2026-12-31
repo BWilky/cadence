@@ -433,7 +433,7 @@ Most entries are one of a few mistakes. Check a new feature against each.
   Cadence holds; a few minutes later someone presses Resume on a card. Seen on a building on 2026-12-22.
 - **Catch:** Resume only cleared the hold. Nothing was sent, and the light stayed off until the next chapter.
 - **Rule now:** a person's Resume (the `resume` / `release` command from Home Assistant and the cards, and **Resume
-  automation now** on the Now page, both through `Engine.resume_hold`) ends the hold as before and asks the next tick to
+  automation now** on the Now page, both through `look_back.resume`) ends the hold as before and asks the next tick to
   put the running chapter's look back at once, as a look applied by hand is (`Send.quick`): by the branch of the
   tick a timed hold's fade back takes when its minutes are up, with all its limits (Cadence switched off, an empty or emptying
   building, a look only noted, a template change waiting, no chapter running: nothing is sent, nor tried again later; a
@@ -1416,7 +1416,7 @@ accepted".
 - **Scenario:** a template with no default and no chapter that ends, run for a whole day, after yesterday.
 - **Catch:** the new step in the tick, or a default's id read where a chapter's was, changing what a building that uses
   neither sees: the sends, the `applied` record, the journal, the status, the entities.
-- **Rule now:** every new branch of `Engine.tick` is behind "a row has an end" or "the template picked a default": for
+- **Rule now:** every new branch of the tick is behind "a row has an end" or "the template picked a default": for
   such a day `timetable._chapter_ends` is not entered, `lamp_night.at_change` returns when neither chapter is a default, and nothing
   new is posted (`beneath` and a row's `end` are left out of the entities, not nulls).
 - **Also:** until this release's final review the two whole-day tests below compared the day with the new step forced
@@ -2119,7 +2119,7 @@ default beneath is Nightlight, which fades over 10 minutes. The scenarios below 
   whoever walked in at 02:00 stood in the dark until 07:00. When nothing could be sent at the change the record was forgotten
   instead, and Nightlight's look went out once more, over a manual hold. The same fault as with yesterday's evening: its cure
   had asked for the chapter's date, not for what the change is about.
-- **Rule now:** the same rule, with the same condition (`keeps_record` in the tick): a template change that does not apply now
+- **Rule now:** the same rule, with the same condition (`keeps_record` in `unsent.py`): a template change that does not apply now
   is not about a default whose look is on and which is still the day's default after it, whoever picks it. Its record stays
   and it goes on, until the next chapter starts. A default that the change replaces with another waits as before, and so does
   one whose look is not on. A change that applies at once sends the default's look, as before. A move of Away's that cannot
@@ -3302,7 +3302,7 @@ Nightlight has two looks: Lit while it is dark and somebody is in the hall, else
   in the empty building, or sent before everybody left, or was another shared chapter under the same id. Nothing was sent, and the
   booked building stayed dark until the next chapter.
 - **Rule now:** then, and only then, the tick makes the template change a replaced decision makes, at once
-  (`_passes_for_the_one_on`): when the new template's current chapter has the id of the one on for today, the template is
+  (`settling._passes_for_the_one_on`): when the new template's current chapter has the id of the one on for today, the template is
   another than the last tick ran, and its look is not on (`overlays.look_is_on`), that is, that chapter was only noted, or the
   building has emptied (or is fading off) and the new day does not itself run only when occupied; or the two places use
   different shared chapters. The same shared chapter already on is not sent again and a hold on it stays. A chapter not
@@ -4017,7 +4017,7 @@ what the calendar says: read, kept and fixed with the day as any event, never a 
   whose pending rules all read sensors, sees the same page. Otherwise it says "— some rules cannot be told yet (calendar not
   loaded)", the server's own reasons each once, with "; sensor rules are checked on the day" when another pending rule waits
   on a sensor. The page tells them apart by the reason's words (`CANNOT_TELL` in `Planner.tsx`, the strings of
-  `engine/rules.py`): a reason it does not know reads as a sensor's, with the sensor words. 0.25.0 already listed a calendar
+  `engine/day/rules.py`): a reason it does not know reads as a sensor's, with the sensor words. 0.25.0 already listed a calendar
   rule as pending with "calendar not loaded" when the day's events were not cached, and showed the sensor words for it; such
   a site now sees the new wording there.
 - **Guarded by:** looked at in a browser (the front end has no tests); the page before and after compared element for
@@ -5323,7 +5323,7 @@ chapter: which LEDs are expected is kept in memory only. As it was for a buildin
 
 ### "For the rest of today", before a late first chapter
 The day of the press counts as long as none of its own chapters has started. So with a first chapter at 11:00, "for the rest
-of today" pressed at 10:00 is over at 11:00 the same day, an hour later. It is the rule (`ends_at` in `engine/pause.py`), and
+of today" pressed at 10:00 is over at 11:00 the same day, an hour later. It is the rule (`ends_at` in `engine/overlays/pause.py`), and
 the page shows the time: "off until 11:00". Pinned by `tests/test_off_today.py::test_when_a_pause_ends`.
 
 ### A template for tomorrow that cannot be read

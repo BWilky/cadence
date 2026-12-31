@@ -68,7 +68,7 @@ class AfterOutage:
         # The lights left alone set right too after a power cut (`Settings.resend_left_alone`). `_found_up`: when Cadence last
         # ran, connected or not, as the start found it: how long it was stopped counts from there. `_cut`: it was stopped for
         # longer than the minutes, before this start or before an earlier one that did not come to deal with it, and that is
-        # still to be dealt with. `_up`: when that it runs was last written while the time in `alive` stands still (`_note_up`).
+        # still to be dealt with. `_up`: when that it runs was last written while the time in `alive` stands still (`note_up`).
         # `_left_too`: how long the outage was, from its judging until the look that comes up has set them right, or nothing is
         # to come up.
         self._found_up = self._read_alive(kept_alive, "up") or self._alive

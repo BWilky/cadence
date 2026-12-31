@@ -303,7 +303,7 @@ class Site:
     def share_chapters(self) -> None:
         """Turn the chapters written out in each storyline's templates and coming days into shared ones
         (`migrate_chapters`), and say in Activity what was done. Run once at start, before the first tick, and after
-        the starter seed has been loaded, so a fresh install's templates are moved too. Not in `Engine.__init__`: the
+        the starter seed has been loaded, so a fresh install's templates are moved too. Not as an engine is made: the
         engines built by the tests keep their chapters written out, as the tests expect.
 
         Before that, the chapters are given how long the building's hold lasted (`migrate_hold_length`), while those
