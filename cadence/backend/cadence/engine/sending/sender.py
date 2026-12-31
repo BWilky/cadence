@@ -186,7 +186,7 @@ class Sender:
         try:
             targets = self.look_lamps.for_look(run, chosen, ctx, t)
             # (the default's look has no night either, so it never ends the marks of the night it runs in: the tick ends the
-            # night when the chapter changes to or from the default, `_night_at_change`)
+            # night when the chapter changes to or from the default, `LampNight.at_change`)
             night = None if is_default(run.chapter.id) else night
             send = self.lamps.apply_again if again else self.lamps.apply
             away = self.outage.left_alone_too(t.s)

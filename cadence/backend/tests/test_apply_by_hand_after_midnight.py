@@ -89,7 +89,7 @@ def _music(calls: list) -> list:
 
 
 async def test_apply_again_under_yesterdays_evening_sends_its_look(site):
-    assert await site.manual_apply(None, None) is True
+    assert await site.by_request.look(None, None) is True
     assert _sent(site.ha.calls) == [EVENING] and _of(site) == (D, "evening", "on")
     assert await _ten_ticks(site, 0, 32) == []
     await commands.handle(site, {"command": "apply"})  # (the same from a card)
@@ -98,7 +98,7 @@ async def test_apply_again_under_yesterdays_evening_sends_its_look(site):
 
 async def test_a_look_picked_for_it_is_dated_by_its_own_day_and_entered_once(site):
     """Both days have an Evening, and the app and the cards send only its id: it is the one running, not the one at 18:30."""
-    assert await site.manual_apply("evening", "low")
+    assert await site.by_request.look("evening", "low")
     assert _sent(site.ha.calls) == [CLOUDY] and _of(site) == (D, "evening", "low")
     assert await _ten_ticks(site, 0, 32) == [] and _of(site) == (D, "evening", "low")
     assert len(_entering(site, "Evening")) == 1  # (at 19:00)
@@ -109,24 +109,24 @@ async def test_a_look_picked_for_it_is_dated_by_its_own_day_and_entered_once(sit
 async def test_its_music_is_not_started_again(site_with_evening_music):
     """A look picked changes the lights only. With no look picked the chapter's music starts again, once, as by day."""
     site = site_with_evening_music
-    assert await site.manual_apply("evening", "low")
+    assert await site.by_request.look("evening", "low")
     await _settle()
     assert _sent(site.ha.calls) == [CLOUDY] and _music(site.ha.calls) == []
     assert await _ten_ticks(site, 0, 32) == []
     site.ha.calls.clear()
-    assert await site.manual_apply(None, None)
+    assert await site.by_request.look(None, None)
     await _settle()
     assert len(_music(site.ha.calls)) == 1 and site.look_on.record["music"]["key"] == f"{D}|evening"
     assert await _ten_ticks(site, 0, 43) == []
 
 
 async def test_another_chapter_named_is_found_among_todays_as_before(site):
-    assert await site.manual_apply("morning", None)
+    assert await site.by_request.look("morning", None)
     assert _sent(site.ha.calls) == [SUNNY] and _of(site) == (TOMORROW, "morning", "on")
     assert _sent(await _tick(site, at(0, 32, day=23))) == [EVENING] and _of(site) == (D, "evening", "on")  # the schedule's again
     applied = copy.deepcopy(site.look_on.record)
     site.ha.calls.clear()
-    assert await site.manual_apply("none_such", None) is False
+    assert await site.by_request.look("none_such", None) is False
     assert site.ha.calls == [] and site.look_on.record == applied
 
 
@@ -134,7 +134,7 @@ async def test_another_chapter_named_is_found_among_todays_as_before(site):
 async def test_under_a_night_with_a_row_after_midnight_the_running_row_is_applied(site_night, named):
     """Last night's Late runs, and tonight's is still to come: the one running is applied, and the night goes on."""
     night = site_night.lamps.night
-    assert await site_night.manual_apply(named, None)
+    assert await site_night.by_request.look(named, None)
     assert _sent(site_night.ha.calls) == [LATE] and _of(site_night) == (D, "late", "on")
     assert await _ten_ticks(site_night, 1, 32) == [] and _of(site_night) == (D, "late", "on")
     assert site_night.lamps.night == night == D and len(_entering(site_night, "Late")) == 1
@@ -147,7 +147,7 @@ async def test_a_row_its_nights_hold_kept_waiting_is_applied_as_last_nights(engi
     await _tick(engine, at(5, 30, day=23))
     fake_ha.calls.clear()
     _freeze(engine, at(5, 31, day=23))
-    assert await engine.manual_apply(None, None)
+    assert await engine.by_request.look(None, None)
     assert _sent(fake_ha.calls) == [CLOUDY] and _of(engine) == (D, "overnight", "on")
     assert await _ten_ticks(engine, 5, 32) == [] and len(_entering(engine, "Overnight")) == 1
 
@@ -171,7 +171,7 @@ async def test_its_look_is_laid_over_the_default_of_its_own_day(engine, fake_ha,
     _plan(engine, TOMORROW, template_id="other")
     await _past_midnight(engine)
     await engine.lamps.settle()
-    assert await engine.manual_apply(None, None)
+    assert await engine.by_request.look(None, None)
     await engine.lamps.settle()
     assert (fake_ha.attr("light.b", "brightness"), fake_ha.attr("light.c", "brightness")) == (102, 76)
 
@@ -186,7 +186,7 @@ async def test_before_any_tick_a_press_finds_what_runs(store, engine, fake_ha, t
         again = make_engine(store, fake_ha, tmp_path)
         fake_ha.calls.clear()
         _freeze(again, when)
-        assert await again.manual_apply(None, None)
+        assert await again.by_request.look(None, None)
         assert _sent(fake_ha.calls) == [look] and _of(again) == on
         assert await _tick(again, when + timedelta(seconds=10)) == []
         await again.stop()
@@ -202,7 +202,7 @@ async def _press_just_after(engine, moment) -> bool:
     await _settle()
     engine.ha.calls.clear()
     _freeze(engine, moment + timedelta(seconds=5))
-    ok = await engine.manual_apply(None, None)
+    ok = await engine.by_request.look(None, None)
     await _settle()
     return ok
 
@@ -294,7 +294,7 @@ async def test_a_press_and_a_tick_at_one_moment_give_one_answer(tmp_path, moment
             await _tick(engine, when)
         _freeze(engine, moment + timedelta(seconds=5))
         if name == "press":
-            assert await engine.manual_apply(None, None)
+            assert await engine.by_request.look(None, None)
         else:
             await engine.tick()
         run = engine.timetable.running

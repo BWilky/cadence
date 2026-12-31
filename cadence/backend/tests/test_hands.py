@@ -713,7 +713,7 @@ async def test_the_engine_feeds_the_watch(engine, fake_ha):
 
     # The Scenes page's Test: a deliberate call, through Home Assistant from the Cadence app.
     clock.t = 1200.0
-    await engine.test_scene(CadenceScene(**engine.store.get(KIND_SCENE, "day_cloudy")))
+    await engine.by_request.try_scene(CadenceScene(**engine.store.get(KIND_SCENE, "day_cloudy")))
     pressed = ("scene", "turn_on", {"entity_id": "scene.day_cloudy"}, None)
     cid = _context_of(fake_ha, pressed)
     await _hear(fake_ha, call("scene", "turn_on", cid, user="u-cadence", entity_id="scene.day_cloudy"))

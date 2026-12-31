@@ -530,7 +530,7 @@ async def test_the_reports_after_resumes_look_fall_in_the_grace_of_a_look_applie
     assert _fades(fake_ha) == [AT_ONCE]
     # the same look applied by hand has the same grace (its LED taken as dark again, so that it is waited for)
     fake_ha.set("switch.led_day_sunny", "off")
-    assert await engine.manual_apply("daytime_am", "sunny")
+    assert await engine.by_request.look("daytime_am", "sunny")
     _, by_hand = engine.look_watch.expected_leds["switch.led_day_sunny"]
     assert abs(by_hand - until) < 5
 

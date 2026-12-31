@@ -113,7 +113,7 @@ async def test_short_fade_fires_directly(engine, fake_ha):
 
 async def test_manual_apply_is_immediate(engine, fake_ha):
     _setup(engine, fake_ha)
-    assert await engine.manual_apply("daytime_am", "sunny")
+    assert await engine.by_request.look("daytime_am", "sunny")
     assert PRESS in fake_ha.calls
     assert FADE not in fake_ha.calls
 

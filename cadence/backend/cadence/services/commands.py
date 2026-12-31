@@ -52,7 +52,7 @@ async def _run(engine: Engine, cmd: str, data: dict, who: str | None) -> tuple[b
         engine.resume_hold("released from Home Assistant")
         return True, "Hold released"
     if cmd == "apply":
-        ok = await engine.manual_apply(data.get("chapter_id") or None, data.get("variant_key") or data.get("variant") or None)
+        ok = await engine.by_request.look(data.get("chapter_id") or None, data.get("variant_key") or data.get("variant") or None)
         if not ok:
             engine.activity.log("warning", "command", "Apply from Home Assistant: nothing to apply", detail)
         return ok, "Applied" if ok else "Nothing to apply"

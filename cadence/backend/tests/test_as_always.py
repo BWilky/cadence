@@ -136,7 +136,7 @@ async def test_a_storyline_outside_with_a_default_beneath_it_does_what_it_did(mo
             case "24 02:00":  # and that chapter is running
                 await run.restart()
             case "24 23:00":
-                answer["apply_again"] = await run.eng.manual_apply(None, None)
+                answer["apply_again"] = await run.eng.by_request.look(None, None)
             case "25 00:20":
                 answer["swap"] = await run.eng.template_change.ask({"template_id": "shut", "when": "now"})
             case "25 03:00":

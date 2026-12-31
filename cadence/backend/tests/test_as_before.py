@@ -427,7 +427,7 @@ async def _whole_day(monkeypatch, tmp_path: Path, name: str, *, late: bool, occu
         elif hhmm == "22 09:30":
             run.eng.hold.begin("The lights were changed by hand")
         elif hhmm == "22 11:00":
-            answer["apply_again"] = await run.eng.manual_apply(None, None)
+            answer["apply_again"] = await run.eng.by_request.look(None, None)
         elif hhmm == "22 12:00":
             await run.restart()
         elif hhmm == "22 14:00":

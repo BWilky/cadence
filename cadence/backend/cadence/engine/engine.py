@@ -53,7 +53,7 @@ from .day.calendars import CalendarReader
 from .day.choices import Choices
 from .day.conditions import DayConditions
 from .day.decision import DayDecision
-from .day.defaults import DayDefaults, is_default
+from .day.defaults import DayDefaults
 from .day.fixed_day import FixedDay
 from .day.plan_edits import is_empty
 from .day.rows import DayRows
@@ -83,8 +83,10 @@ from .schedule import (
     next_after,
 )
 from .sending.after_outage import AfterOutage
+from .sending.by_request import ByRequest
 from .sending.chapter_music import ChapterMusic
 from .sending.fade_off import FadeOff
+from .sending.lamp_night import LampNight
 from .sending.look_lamps import LookLamps
 from .sending.look_on import LookOn
 from .sending.sender import Sender
@@ -94,7 +96,7 @@ from .suntimes import Sun
 from .ties import Asks, Place, Tells
 from .timetable.chapter_holds import ChapterHolds
 from .timetable.ends import Ends
-from .timetable.found import Night, Running
+from .timetable.found import Running
 from .timetable.gaps import Gaps
 from .timetable.remembered import Remembered
 from .timetable.starts import Starts
@@ -193,7 +195,6 @@ class Engine:
         # Whether the last tick to get through what it sends saw someone on the running chapter's motion sensor, for the look that
         # comes on at once for someone just seen. None: it could not tell, or there has been none since the start. Not saved.
         self._last_sighting: bool | None = None
-        self._night_seen: tuple[str, str] | None = None  # (date, chapter id) the tick last found current, for the lamps' night
         self.sky_reading: SkyReading | None = None
         self._wake = wake if wake is not None else asyncio.Event()  # shared, when given, by the engines of one site
         self._task: asyncio.Task | None = None
@@ -436,6 +437,27 @@ class Engine:
             chapter_music=self.chapter_music,
             outage=self.outage,
             only_occupied=self.only_occupied,
+        )
+        self.lamp_night = LampNight(place, self.lamps, self.look_lamps)
+        self.by_request = ByRequest(
+            ask,
+            tell,
+            lock=self._lock,
+            exec=self.exec,
+            lamps=self.lamps,
+            rows=self.rows,
+            choices=self.choices,
+            timetable=self.timetable,
+            chapter_holds=self.chapter_holds,
+            remembered=self.remembered,
+            hold=self.hold,
+            only_occupied=self.only_occupied,
+            look_watch=self.look_watch,
+            look_on=self.look_on,
+            look_lamps=self.look_lamps,
+            sender=self.sender,
+            sky_ctx=lambda: self._sky_ctx(self.sky.state),
+            put_look_back=self._put_look_back,
         )
         self.away_mode = AwayMode(
             rt.get("away"),
@@ -858,8 +880,8 @@ class Engine:
         if held:
             self._put_look_back("look")
 
-    def _put_look_back(self, how: Literal["look", "chapter"]) -> None:
-        """The next tick connected to Home Assistant puts the look back (see `_resumed`)."""
+    def _put_look_back(self, how: Literal["look", "chapter"] | None) -> None:
+        """The next tick connected to Home Assistant puts the look back (see `_resumed`). None: a look just picked by hand stands."""
         self._resumed = how
 
     # ------------------------------------------------------------------ helpers
@@ -1141,7 +1163,7 @@ class Engine:
             self.only_occupied.record.awaits_arrival = False  # a later switch settles what an earlier one left waiting
             self._persist_runtime()
         # (a night with a start marked after midnight: the row marked so that comes next, if one does)
-        self._night_at_change(current, src_iso, found.night, day)
+        self.lamp_night.at_change(current, src_iso, found.night, day)
         if presence and run is not None and (presence.state != "in_use" or self.only_occupied.hold_wanted):
             # Nothing is sent to an empty building, and lights someone set by hand are theirs: the chapter
             # counts as current without being applied, so it is neither applied late nor releases their hold.
@@ -1521,112 +1543,3 @@ class Engine:
         else:
             self.store.put(KIND_PLAN, plan.date, plan.model_dump())
         self.days_ahead.stale()
-
-    # ------------------------------------------------------------------ manual controls
-    async def manual_apply(self, chapter_id: str | None, variant_key: str | None) -> bool:
-        """Apply a look by hand. With no chapter named, or the id of the one running, it goes to the chapter running at this
-        moment (`timetable.what_runs`), with its row and its day: after midnight that can be yesterday's, though today has one of the
-        same id. Any other id is one of today's. False: there is nothing to apply."""
-        async with self._lock:
-            moment = Moment(self.settings(), self.now())
-            day, s, now = moment.day, moment.s, moment.now
-            found = self.timetable.what_runs(moment, *self.rows.resolve(day, s, live=True))
-            run = self.timetable.running
-            if chapter_id and (run is None or chapter_id != run.chapter.id):
-                run = self._named(chapter_id, moment)
-            if run is None:
-                return False
-            self.hold.release("released by manual apply", "other")
-            self._resumed = None  # the look picked by hand stands: no look put back after a Resume just before it
-            if self.only_occupied.record:
-                # A look applied by hand counts as someone being there: the timeout starts from now.
-                self.only_occupied.in_use(now, "a look was applied by hand")
-            ctx = {**self._sky_ctx(self.sky.state), "motion": True if self.only_occupied.record else None, "asleep": None, "occupied": None}
-            variant = self.choices.look(run.chapter, variant_key or run.row.forced_variant, ctx, run.day, s)
-            # Starting a chapter by hand starts its music too (and tries again music that was refused). Picking one of
-            # its looks is a change of look: the music is left alone if it is this chapter's that is on.
-            music = "once" if variant_key else "run"
-            await self.sender.apply(found.today, run, variant, entering_chapter=True, ctx=ctx, manual=True, music=music)
-            self.wake()
-            return True
-
-    def _named(self, chapter_id: str, moment: Moment) -> Running | None:
-        """The chapter of today a person named, as it runs once started by hand; what that remembers of a waiting one too. None:
-        today has none of that id."""
-        day, s, now = moment.day, moment.s, moment.now
-        # (The default is not started by hand while a chapter runs: its id is not among the day's chapters.)
-        tmpl, _, chapters = self.rows.resolve(day, s, live=True)
-        row = next((r for r in chapters if r.chapter_id == chapter_id), None)
-        ch = next((c for c in self.rows.chapters_for(day, s, live=True) if c.id == chapter_id), None)
-        run = Running(ch, row, day, carried=False, of_the_night=False) if row is not None and ch is not None else None
-        if run is not None and run.row.pending_condition:
-            # Manually starting a waiting chapter counts as its trigger and releases any hold on it.
-            if run.row.held_by and self.chapter_holds.active:
-                hday = day if self.chapter_holds.active["chapter_id"] in {c.id for c in tmpl.chapters} else add_days(day, -1)
-                self.remembered.released[self.rows.key(hday, self.chapter_holds.active["chapter_id"])] = now.isoformat()
-            else:
-                self.remembered.triggered[self.rows.key(day, chapter_id)] = now.isoformat()
-            run.row.start = now.isoformat()
-        return run
-
-    async def test_scene(self, scene: CadenceScene) -> None:
-        """Fire one Cadence Scene right now, outside the schedule (respects dry run)."""
-        self.activity.log("info", "scene", f"Test: firing '{scene.name}'", {"scene_id": scene.id, "dry_run": self.is_dry_run()})
-        await self.exec.stop_lutron_fades()
-        if self.look_on.transition:
-            self.look_on.transition = None
-            self._persist_runtime()
-        try:
-            with self.exec.deliberate():  # as the scene's own press below
-                self.lamps.try_now(self.look_lamps.targets([scene]))
-        except Exception as exc:  # noqa: BLE001 — the lamps must never stop the rest of the test
-            self.look_lamps.broke(exc)
-        with self.exec.deliberate():  # someone's press: a change it makes is theirs, not a look Cadence applied
-            leds = await self.exec.apply_scene(scene)
-        until = time.time() + self.settings().override_grace_seconds
-        self.look_watch.expect_too(leds, until)
-        self.wake()
-
-    # ------------------------------------------------------------------ the lamps' night
-    def _night_at_change(self, current: ResolvedChapter | None, src_iso: str, night: Night | None = None, day: date | None = None) -> None:
-        """A change the schedule makes to or from the default ends the night for the lamps left alone (by day, too, under
-        the default): the default taking over, and a chapter starting while the default is current. It ends whether the
-        new chapter's look is sent now or only noted (an empty building), once, as the tick first finds the new chapter
-        current. A look applied by hand neither ends nor begins a night, nor does the tick's return from it to the chapter
-        the schedule has current: the change is judged against the chapter the tick last found current, never against
-        what was last applied. Sends nothing. Never for a day with no default: neither chapter is a default. Nothing on a
-        tick before Home Assistant has ever said where the building is (a first start): the clock is UTC then, and the
-        chapter it finds is not the building's, so it is neither noted nor judged.
-
-        With a start marked after midnight (a *tail*) in today's list or yesterday's (`night`, what the night's step found;
-        None for a day and a day before that mark nothing, which end it as above), a tail's start never ends a night, and a
-        day's night begins at its first own chapter and runs until its last tail. Before that first chapter all is as
-        above: the first chapter starting under the default ends the night. From it, while a tail of the day of the chapter
-        before is still to come (last night's, `night.owns`; today's, before midnight, one tomorrow lets run,
-        `night.keeps`), neither the default taking over nor a later chapter of that same day (its own, or the night's
-        default after midnight, dated by that day) ends it. With none of that day to come, all is as above again; and a
-        chapter of a later day starting under the default ends it. A day with only tails has no first chapter: nothing
-        but the default after its last tail ends its night. When a day's first own chapter started is read from the lists
-        and the clock (`night.first`, `night.yfirst`), so a restart at any hour reads the same."""
-        if current is None or self._place is None:
-            return  # (nothing current is no change: the next chapter is judged against the last one current)
-        now_on, before = (src_iso, current.chapter_id), self._night_seen
-        self._night_seen = now_on  # (in memory only: the first tick after a start ends no night)
-        if before is None or before == now_on or not (is_default(current.chapter_id) or is_default(before[1])):
-            return
-        if night is not None and day is not None:
-            if current.tail:
-                return  # (a tail's start never ends a night)
-            # When the night of the chapter before began (its day's first own chapter's start), and whether a tail of that
-            # day is still to come: the night's gaps and later chapters keep it only from the one and while the other.
-            began = {day.isoformat(): night.first, add_days(day, -1).isoformat(): night.yfirst}.get(before[0])
-            to_come = (night.owns and before[0] == add_days(day, -1).isoformat()) or (night.keeps and before[0] == day.isoformat())
-            if began is not None and to_come:
-                if is_default(current.chapter_id):
-                    return  # (a gap inside the night)
-                if current.day == before[0] and current.start is not None and datetime.fromisoformat(current.start) > began:
-                    return  # (a later chapter of the same day)
-        try:
-            self.lamps.end_night()
-        except Exception as exc:  # noqa: BLE001 — the lamps must never stop the tick
-            self.look_lamps.broke(exc)

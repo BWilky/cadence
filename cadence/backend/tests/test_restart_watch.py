@@ -267,7 +267,7 @@ async def test_a_look_sent_while_waiting_ends_the_wait(engine, fake_ha, store, t
     again = await _restart(engine, fake_ha, store, tmp_path)
     await again.tick()
     assert again.look_watch.unwatched
-    assert await again.manual_apply("daytime_am", "sunny")  # Re-apply: the look is sent, its LED expected to light
+    assert await again.by_request.look("daytime_am", "sunny")  # Re-apply: the look is sent, its LED expected to light
     assert not again.look_watch.unwatched and again.look_watch.expected_leds[SUNNY_LED][0] == "on"
     await fake_ha.fire(SUNNY_LED, "on")  # (from unavailable: no change to judge, nor a landing)
     await again.tick()

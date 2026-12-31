@@ -1215,7 +1215,7 @@ async def test_apply_again_answers_for_the_night_as_for_a_carried_chapter(engine
     ):
         await _tick(engine, when)
         n = len(fake_ha.calls)
-        assert await engine.manual_apply(None, None)
+        assert await engine.by_request.look(None, None)
         assert _sent(fake_ha.calls[n:]) == [look]
         assert (engine.look_on.record["chapter_id"], engine.look_on.record["date"]) == (chapter, D)
 
@@ -1232,7 +1232,7 @@ async def test_apply_again_in_a_gap_the_default_fills_applies_the_default(engine
     await _tick(engine, at(23, 5))
     await _tick(engine, at(0, 30, day=23))
     n = len(fake_ha.calls)
-    assert await engine.manual_apply(None, None)
+    assert await engine.by_request.look(None, None)
     assert _sent(fake_ha.calls[n:]) == [CLOUDY]
     assert (engine.look_on.record["chapter_id"], engine.look_on.record["date"]) == ("default:night", D)
 

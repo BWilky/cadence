@@ -260,7 +260,7 @@ async def test_apply_again_after_an_end_finds_nothing_to_apply(engine, fake_ha):
         applied = copy.deepcopy(engine.look_on.record)
         n = len(fake_ha.calls)
         _freeze(engine, after + timedelta(minutes=5))
-        assert not await engine.manual_apply(None, None)
+        assert not await engine.by_request.look(None, None)
         assert not await commands.handle(engine, {"command": "apply"})
         assert engine.last_command["message"] == "Nothing to apply"
         await asyncio.sleep(0.05)
@@ -276,11 +276,11 @@ async def test_apply_again_with_no_ends_answers_as_before(engine, fake_ha):
     engine.store.put(KIND_PLAN, "2026-09-21", DayPlan(date="2026-09-21", chapters=[]).model_dump())  # nothing carried
     await _tick(engine, at(5, 0))
     _freeze(engine, at(5, 5))
-    assert not await engine.manual_apply(None, None)
+    assert not await engine.by_request.look(None, None)
     await _tick(engine, at(12, 0))
     n = len(fake_ha.calls)
     _freeze(engine, at(12, 5))
-    assert await engine.manual_apply(None, None)
+    assert await engine.by_request.look(None, None)
     assert SUNNY in fake_ha.calls[n:] and (engine.look_on.record["chapter_id"], engine.look_on.record["date"]) == ("day", D)
     assert _journal(engine, "applied")[-1]["name"] == "Day"
 

@@ -721,10 +721,10 @@ async def test_what_it_does_not_stop(site):
     """A look applied by hand and a Test go out; the clock's starts and ends are remembered, said and written down."""
     e, ha = site
     await e.switch.off()
-    assert await e.manual_apply(None, None)
+    assert await e.by_request.look(None, None)
     assert _pressed(ha.calls) == ["scene.evening"]
     ha.calls.clear()
-    await e.test_scene(CadenceScene(**e.store.get(KIND_SCENE, "day_sunny")))
+    await e.by_request.try_scene(CadenceScene(**e.store.get(KIND_SCENE, "day_sunny")))
     assert _pressed(ha.calls) == ["scene.day_sunny"]
     ha.calls.clear()
     _quiet_since(ha, "22:05")
@@ -859,7 +859,7 @@ async def test_a_look_picked_by_hand_just_after_switching_on_stands(site):
     e, ha = site
     await e.switch.off()
     await e.switch.on()
-    assert await e.manual_apply("breakfast", None)
+    assert await e.by_request.look("breakfast", None)
     ha.calls.clear()
     assert e._resumed is None
 

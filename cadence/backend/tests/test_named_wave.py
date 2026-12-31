@@ -374,7 +374,7 @@ async def test_starting_the_night_s_default_by_hand_after_midnight_judges_the_ni
     await _tick(eng, NEXT, 0, 30)
     assert (eng.look_on.record["chapter_id"], eng.look_on.record["date"], eng.look_on.record["variant_key"]) == ("default:night", ISO, "quiet")
     n = len(fake_ha.calls)
-    assert await eng.manual_apply(None, None)
+    assert await eng.by_request.look(None, None)
     assert [c[2]["entity_id"] for c in fake_ha.calls[n:] if c[:2] == ("scene", "turn_on")] == ["scene.day_sunny"]
     assert (eng.look_on.record["chapter_id"], eng.look_on.record["date"], eng.look_on.record["variant_key"]) == ("default:night", ISO, "quiet")
 

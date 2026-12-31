@@ -64,7 +64,7 @@ class Night:
     # no night.
     keeps: bool = False
     # When today's and yesterday's first own chapter started (None: none has): a day's night begins at its first own
-    # chapter, so the night's gaps keep it only from then (`_night_at_change`). Read from the lists and the clock.
+    # chapter, so the night's gaps keep it only from then (`LampNight.at_change`). Read from the lists and the clock.
     first: datetime | None = None
     yfirst: datetime | None = None
     # While the night runs on: when its row now running stops being the one that runs by the schedule alone, the night's next

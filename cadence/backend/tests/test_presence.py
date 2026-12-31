@@ -384,7 +384,7 @@ async def test_non_lutron_off_scene_fires_at_once(engine, fake_ha):
 async def test_manual_apply_brings_an_empty_building_into_use(engine, fake_ha):
     _setup(engine, fake_ha)
     await engine.tick()
-    assert await engine.manual_apply(None, None)
+    assert await engine.by_request.look(None, None)
     assert engine.only_occupied.record.state == "in_use" and LOOK in _sent(fake_ha)
     await engine.tick()
     assert engine.only_occupied.record.state == "in_use"

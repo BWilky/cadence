@@ -880,7 +880,7 @@ def build_router(host: Engine | Site) -> APIRouter:
         raw = engine.store.get(KIND_SCENE, scene_id)
         if not raw:
             raise HTTPException(404, "unknown scene")
-        await engine.test_scene(CadenceScene(**raw))
+        await engine.by_request.try_scene(CadenceScene(**raw))
         return {"ok": True, "dry_run": engine.is_dry_run()}
 
     # ---------------------------------------------------------------- templates
@@ -1224,7 +1224,7 @@ def build_router(host: Engine | Site) -> APIRouter:
     # ---------------------------------------------------------------- engine controls
     @r.post("/engine/apply")
     async def apply(body: ApplyBody, engine: Engine = Depends(pick)) -> dict:
-        ok = await engine.manual_apply(body.chapter_id, body.variant_key)
+        ok = await engine.by_request.look(body.chapter_id, body.variant_key)
         if not ok:
             raise HTTPException(400, "nothing to apply (no template or chapter)")
         return {"ok": True}

@@ -215,7 +215,7 @@ async def test_the_lamps_pages_sends_are_someones_press(engine, fake_ha):
     assert noted(25) == (True, False)
     sc = CadenceScene(**engine.store.get(KIND_SCENE, "day_sunny"))
     engine.lamps.by_hand.clear()
-    await engine.test_scene(sc)  # the Scenes page's Test sends the scene's lamps too
+    await engine.by_request.try_scene(sc)  # the Scenes page's Test sends the scene's lamps too
     await engine.lamps.settle()
     assert noted(40) == (True, False)
     # A lamp scene's Home Assistant scene activated by something else: the check's re-send finishes someone's doing.

@@ -147,7 +147,7 @@ async def test_whoever_walks_in_in_the_dark_gets_it_at_once_though_others_left_i
 
 async def test_a_look_applied_by_hand_with_someone_there_goes_back_at_the_chapters_pace(site):
     await _seen_in_the_hall(site)
-    assert await site.manual_apply(None, "quiet")
+    assert await site.by_request.look(None, "quiet")
     calls = await _tick(site, at("22:01"))
     assert _faded(calls) == [("scene.night_lit", 600)] and _pressed(calls) == []
 
@@ -373,7 +373,7 @@ async def test_a_look_applied_by_hand_in_an_empty_building_goes_back_at_the_chap
     _presence_setup(engine, fake_ha, led="on", sensor="off")
     _by_motion(engine, fake_ha, presence=engine.templates()["standard_day"].presence)
     await _tick(engine, at("09:00"))
-    assert engine.only_occupied.record.state == "empty" and await engine.manual_apply(None, "quiet")
+    assert engine.only_occupied.record.state == "empty" and await engine.by_request.look(None, "quiet")
     calls = await _tick(engine, at("09:01"))
     assert _faded(calls) == [("scene.day_sunny", 600)] and _pressed(calls) == [] and engine.only_occupied.record.state == "in_use"
 
