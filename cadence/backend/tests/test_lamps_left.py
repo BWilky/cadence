@@ -9,11 +9,12 @@ import pytest
 from cadence.chapters import KIND_CHAPTER
 from cadence.engine import hands, lamp_runner
 from cadence.engine.by_hand import put_back
-from cadence.engine.engine import KIND_LAMP_GROUP, KIND_RUNTIME, KIND_SCENE, KIND_TEMPLATE
+from cadence.engine.engine import KIND_LAMP_GROUP, KIND_SCENE, KIND_TEMPLATE
 from cadence.engine.lamp_runner import LampRunner
 from cadence.engine.lamps import LampTarget
 from cadence.models import CadenceScene, Chapter, ChapterDef, ChapterOverride, ChapterStart, LampColour, LampGroup, LampLevel, LampScene
 from cadence.services import lamp_editing
+from cadence.store import KIND_RUNTIME
 
 from .conftest import make_engine, quick_lamp_checks
 from .test_chapter_ends import _ch, _fresh, at, clock

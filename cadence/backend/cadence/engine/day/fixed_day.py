@@ -99,6 +99,6 @@ class FixedDay:
             return raw[0], raw[1]
         return None
 
-    def kept_words(self) -> dict:
-        """What a fixed day says of the calendar, for the runtime record (nothing to say: no key, as before)."""
-        return {"calendar_says": list(self.says)} if self.says else {}
+    def stored(self) -> list[str] | None:
+        """What a fixed day says of the calendar. None: nothing."""
+        return list(self.says) if self.says else None

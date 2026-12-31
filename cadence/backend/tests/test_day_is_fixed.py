@@ -442,7 +442,7 @@ async def test_it_goes_with_the_day(eng, fake_ha, store, tmp_path):
     await _read(eng, 13)
     assert store.get("runtime", "state")["calendar_says"] == [ISO, STANDARD]
     for e in (make_engine(store, fake_ha, tmp_path), eng):  # after a restart during the night too
-        e._persist_runtime()  # (what each engine holds of it is in the record again)
+        e.kept.save()  # (what each engine holds of it is in the record again)
         assert "calendar_says" in store.get("runtime", "state")
         await _tick(e, NEXT, 0, 5)
         assert _says(e, NEXT) is None and _says(e, DAY) is None

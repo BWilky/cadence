@@ -21,6 +21,9 @@ class ChangeTelling:
         # The latest change by hand Cadence judged: {at, text, outcome}, for the Now page.
         self.hand_change: dict | None = stored if isinstance(stored, dict) else None
 
+    def stored(self) -> dict | None:
+        return self.hand_change
+
     def look_names(self) -> list[str]:
         """The names of the Cadence Scenes of the look that is on."""
         scenes = self.ask.scenes()

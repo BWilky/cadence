@@ -27,9 +27,16 @@ class Daylight:
         # The light level, on the saved level list: the level restored here is saved by its key and read against it.
         self.sky = SkyTracker(ask.settings().sky)
         self.sky.load(stored)
-        self.saved = self.sky.dump()  # what the store has of it
+        self._saved = self.sky.dump()  # what the store has of it
         self.reading: SkyReading | None = None  # the light as last read
         self.stay: float | None = None  # the running chapter's own minimum stay for a light level, if it has one
+
+    def stored(self) -> dict:
+        return self.sky.dump()
+
+    def saved(self) -> None:
+        """The store has taken what `stored` says."""
+        self._saved = self.sky.dump()
 
     def read(self, moment: Moment) -> None:
         """The light now, once a tick."""
@@ -40,7 +47,7 @@ class Daylight:
             self.reading = self.sky.update(
                 now, lux, lux_age, el, self._rising(now), configured=bool(s.sky.lux_entity), min_stay=self.stay
             )
-            if self.sky.dump() != self.saved:  # a new level (the first pick too), armed bands, the sensor offline or back, the sun's mode
+            if self.sky.dump() != self._saved:  # a new level (the first pick too), armed bands, the sensor offline or back, the sun's mode
                 self.tell.save()
             self.sensor_said(self.reading, now)
         else:

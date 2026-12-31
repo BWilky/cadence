@@ -19,10 +19,11 @@ from datetime import date, datetime, timedelta, timezone
 import pytest
 
 from cadence.engine import engine as engine_module
-from cadence.engine.engine import KIND_RUNTIME, Engine
+from cadence.engine.engine import Engine
 from cadence.engine.timetable.starts import Starts
 from cadence.engine.today import Moment, Today
 from cadence.models import ChapterOverride, ChapterStart, Variant
+from cadence.store import KIND_RUNTIME
 
 from . import test_chapter_ends as ends
 from .conftest import make_engine

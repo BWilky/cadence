@@ -348,7 +348,7 @@ async def _emptied(engine, fake_ha) -> None:
     fake_ha.calls.clear()
     fake_ha.set(SENSOR, "off", _age_s=7200)
     engine.only_occupied.record.state = "empty"  # it emptied, and the off scene landed
-    engine._persist_runtime()
+    engine.kept.save()
     fake_ha.set(OFF_LED, "on")
 
 
@@ -379,7 +379,7 @@ async def test_nothing_is_sent_for_a_look_only_noted(engine, fake_ha):
     """The look was never on (the building was empty when the chapter came on); it is in use when Cadence is back."""
     await _lit(engine, fake_ha)
     engine.look_on.record = {**engine.look_on.record, "noted": True}
-    engine._persist_runtime()
+    engine.kept.save()
     await _cut_off(engine, fake_ha, NINE, NINE + HOUR)
     await _nothing_now_or_later(engine, fake_ha, lambda: engine.look_on.record.pop("noted"))
 
@@ -1378,7 +1378,7 @@ async def test_a_limit_that_stopped_the_look_at_first_stops_it_for_good(engine, 
 async def test_a_look_only_noted_is_not_judged_again(engine, fake_ha, store, tmp_path):
     await _lit(engine, fake_ha)
     engine.look_on.record = {**engine.look_on.record, "noted": True}
-    engine._persist_runtime()
+    engine.kept.save()
     again = await _powered(engine, fake_ha, store, tmp_path)
     await _behind(again, _later(0))
     again.look_on.record.pop("noted")
@@ -1903,7 +1903,7 @@ async def _nobody_there(engine) -> None:
     await _nights_tick(engine, engine.now())
     engine.hold.release("released by the test")
     engine.only_occupied.record.state = "empty"
-    engine._persist_runtime()
+    engine.kept.save()
 
 
 @pytest.mark.parametrize("limit", [_holding, _switched_off, _nobody_there])

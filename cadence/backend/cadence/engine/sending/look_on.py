@@ -18,6 +18,10 @@ class LookOn:
         # it is cancelled or its end has passed; nothing in it ticks.
         self.transition = transition
 
+    def stored(self) -> tuple[dict | None, dict | None]:
+        """The record, and the slow fade."""
+        return self.record, self.transition
+
     def note_current(self, run: Running, variant: Variant | None, now: datetime, sky: str | None, *, music: dict | None = None) -> None:
         """Count the chapter as current without applying it. A record for the same chapter is left as it is, unless
         `music` is given (a template change that waits): then the record is written afresh with that music, because

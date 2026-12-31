@@ -127,7 +127,7 @@ async def test_resume_does_not_start_the_music_again(engine, fake_ha):
     # The chapter's music not settled (as after a template change that kept what played): a look applied as a look change
     # would start it; Resume must not.
     engine.look_on.record["music"] = {**engine.look_on.record["music"], "key": None}
-    engine._persist_runtime()
+    engine.kept.save()
     await _resume(engine)
     await engine.tick()
     await _settle()

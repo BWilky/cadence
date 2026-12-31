@@ -18,6 +18,10 @@ class Remembered:
         # only while it holds something, so a building whose chapters have no ends saves the record it always has.
         self.ended: dict[str, str] = stored.get("ended") or {}
 
+    def stored(self) -> tuple[dict[str, str], dict[str, str], dict[str, str] | None]:
+        """Started, let go, ended (none of these: None)."""
+        return self.triggered, self.released, self.ended or None
+
     def prune(self, day: date) -> None:
         keep = {day.isoformat(), add_days(day, -1).isoformat()}
         self.triggered = {k: v for k, v in self.triggered.items() if k.split("|")[0] in keep}

@@ -342,7 +342,7 @@ async def _upgrade_while_running(store, fake_ha, tmp_path, setup=None, *, hold: 
     await _two_ticks(before)
     if hold:
         before.hold.begin("test")
-        before._persist_runtime()
+        before.kept.save()
     assert ("media_player", "media_play", {"entity_id": "media_player.bar"}, None) in fake_ha.calls  # the music is on
     assert not any(ch.get("ref") for ch in store.get("template", "standard_day")["chapters"])
     n, applied, runtime = len(fake_ha.calls), copy.deepcopy(before.look_on.record), copy.deepcopy(store.get("runtime", "state"))

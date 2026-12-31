@@ -966,7 +966,7 @@ async def test_nothing_is_stored_for_rules_that_read_no_calendar(eng, fake_ha, s
         await _read(eng, NEXT, hh)
     assert _decision(eng, NEXT)[:2] == ["weekdays", "vacant"] and not _marked(eng)
     planner.reset_day(eng, NEXT)
-    eng._persist_runtime()  # (as a change by hand writes it, between two ticks)
+    eng.kept.save()  # (as a change by hand writes it, between two ticks)
     await _read(eng, NEXT, 16)
     await eng.template_change.ask({"template_id": "standard_day"}, source="the app")
     await _read(eng, date(2026, 9, 26), 9)  # a Saturday: no rule takes it
@@ -1028,7 +1028,7 @@ async def test_the_date_judged_is_written_once_a_day_and_each_storyline_has_its_
             await _read(e, DAY, hh)
         await _tick(e, NEXT, 0, 5)
         await _tick(e, NEXT, 0, 6)
-        monkeypatch.setattr(e, "_persist_runtime", lambda: pytest.fail("written with nothing new"))
+        monkeypatch.setattr(e.kept, "save", lambda: pytest.fail("written with nothing new"))
         await _tick(e, NEXT, 0, 7)
         assert store.get(kind, "state")["judged_on"] == NEXT.isoformat()
         assert [d for k, d in dates if k == kind and d != DAY.isoformat()] == [NEXT.isoformat()]

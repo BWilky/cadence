@@ -4,9 +4,10 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from cadence.engine.engine import KIND_RUNTIME, KIND_TEMPLATE
+from cadence.engine.engine import KIND_TEMPLATE
 from cadence.models import SkyLevel, Variant, VariantCondition
 from cadence.seed import load_seed
+from cadence.store import KIND_RUNTIME
 from tests.conftest import make_engine
 from tests.test_engine import TZ, _configure, _freeze
 

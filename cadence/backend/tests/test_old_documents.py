@@ -11,9 +11,10 @@ from datetime import datetime
 import pytest
 
 from cadence import migrate as migrate_module
-from cadence.engine.engine import KIND_LAMP_GROUP, KIND_PLAN, KIND_RUNTIME, KIND_SCENE, KIND_SETTINGS
+from cadence.engine.engine import KIND_LAMP_GROUP, KIND_PLAN, KIND_SCENE, KIND_SETTINGS
 from cadence.models import LampGroup
 from cadence.services import planner
+from cadence.store import KIND_RUNTIME
 
 from .conftest import make_engine
 from .test_engine import TZ, _configure, _freeze

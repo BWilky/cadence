@@ -12,9 +12,9 @@ from datetime import datetime, timedelta
 import pytest
 
 from cadence.engine import hands
-from cadence.engine.engine import KIND_RUNTIME
 from cadence.engine.hands import HandChange
 from cadence.models import PresenceRuntime
+from cadence.store import KIND_RUNTIME
 
 from .conftest import make_engine
 from .test_chapter_ends import _ch, _template, _tick, at, clock

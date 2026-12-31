@@ -8,10 +8,11 @@ from __future__ import annotations
 
 import pytest
 
-from cadence.engine.engine import KIND_RUNTIME, Engine
+from cadence.engine.engine import Engine
 from cadence.models import Variant, VariantCondition
 from cadence.seed import load_seed
 from cadence.services import away_periods
+from cadence.store import KIND_RUNTIME
 
 from .conftest import FakeHA, make_engine, quick_lamp_checks
 from .test_after_midnight import _scene

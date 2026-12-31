@@ -82,7 +82,7 @@ class OnlyOccupied:
         self.day_journal = day_journal
         # Where the building is (empty / in use / fading off). None while the mode is off.
         self.record: PresenceRuntime | None = PresenceRuntime(**stored) if stored else None
-        self.saved: str | None = None  # its last activity, as last stored
+        self._saved: str | None = None  # its last activity, as last stored
         self.members: set[str] = set()  # the sensors it goes by, while the day runs so
         self.cfg: PresenceConfig | None = None  # the settings of the day that runs only when occupied, as the tick found it
         self.off_lamps: set[str] = set()  # the lamps the off scene turns off: one on means the building is not dark
@@ -92,6 +92,10 @@ class OnlyOccupied:
 
     def stored(self) -> dict | None:
         return self.record.model_dump() if self.record else None
+
+    def saved(self) -> None:
+        """The store has taken what `stored` says."""
+        self._saved = self.record.last_activity if self.record else None
 
     def stops(self) -> str | None:
         if self.record is None or self.record.state == "in_use":
@@ -233,7 +237,7 @@ class OnlyOccupied:
             return None
         if found.on or found.awake:
             p.last_activity = now.isoformat()
-            if self.saved is None or (now - datetime.fromisoformat(self.saved)).total_seconds() >= 60:
+            if self._saved is None or (now - datetime.fromisoformat(self._saved)).total_seconds() >= 60:
                 self.tell.save()
             return None
         if found.on is None:
