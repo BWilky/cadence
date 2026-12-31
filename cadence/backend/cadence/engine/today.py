@@ -6,8 +6,12 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime
 from functools import cached_property
+from typing import TYPE_CHECKING
 
 from ..models import Chapter, DayPlan, Settings, Template
+
+if TYPE_CHECKING:
+    from .day.template_change import Swap
 
 
 @dataclass(frozen=True)
@@ -21,6 +25,16 @@ class Moment:
     @property
     def day(self) -> date:
         return self.now.date()
+
+
+@dataclass(frozen=True)
+class Start:
+    """What a tick has from its beginning, whatever is waited for or changes meanwhile."""
+
+    moment: Moment
+    mono: float  # the monotonic clock at that moment, to judge an outage by
+    connected: bool  # whether Home Assistant was there. Whether it is there now is asked anew, wherever it matters
+    swap: Swap | None  # the template change a person asked for, which this tick carries out
 
 
 @dataclass(frozen=True)

@@ -128,6 +128,7 @@ class Timetable:
             carry_over = carry_over.model_copy(update={"template": ytmpl.name, "template_id": ytmpl.id})
         return Found(
             today=t,
+            run=self.running,
             chapters=runs.chapters,
             carry_over=carry_over,
             nxt=runs.nxt,

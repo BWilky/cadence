@@ -36,9 +36,10 @@ class Runs:
 
 @dataclass(frozen=True)
 class Found:
-    """What `Timetable.what_runs` found beside the chapter running, for the rest of the tick."""
+    """What `Timetable.what_runs` found, for the rest of the tick."""
 
     today: Today
+    run: Running | None  # the chapter running
     chapters: list[ResolvedChapter]  # today's rows, as the holds and the ends leave them
     carry_over: CarryOver | None
     nxt: ResolvedChapter | None
@@ -46,6 +47,11 @@ class Found:
     night: Night | None  # None for a day and a day before that mark no start after midnight
     ytmpl: Template | None  # yesterday's template and plan
     yplan: DayPlan | None
+
+    @property
+    def carried(self) -> bool:
+        """Whether the chapter running is yesterday's, running on into today."""
+        return self.run is not None and self.run.carried
 
 
 @dataclass

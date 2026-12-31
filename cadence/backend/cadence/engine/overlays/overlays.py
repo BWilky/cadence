@@ -6,21 +6,24 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 from ...ha.client import HAClient
-from ...models import DayPlan, PresenceConfig, PresenceRuntime, Template
+from ...models import PresenceConfig, PresenceRuntime
 from ..applied import is_record_of, look_sent
 from ..by_hand.hold import Hold
 from ..day.decision import DayDecision
 from ..pause import SWITCHED_OFF
 from ..schedule import add_days, has_own_end
 from ..sending.look_on import LookOn
-from ..timetable.found import Found, Running
+from ..timetable.found import Found
 from ..today import Moment
 from .away import AwayMode
 from .only_occupied import OnlyOccupied
 from .switch import Switch
+
+if TYPE_CHECKING:
+    from ..day.settled import Settled
 
 
 class Overlay(Protocol):
@@ -106,32 +109,33 @@ class Overlays:
         four: dict[str, Overlay] = {"paused": self.switch, "hold": self.hold, "presence": self.only_occupied, "away": self.away_mode}
         return {name: one.shown(moment) for name, one in four.items()}
 
-    def counting(self, found: Found, run: Running | None, tmpl: Template | None, plan: DayPlan | None, *, on_away: bool) -> Counts:
+    def counting(self, day: Settled, found: Found) -> Counts:
         """Whose "run only when occupied" counts now, and whether that day is occupied: asked before the building is stepped, or the
         mode ended by the very template change that asks. It may say that the mode cannot run."""
-        day, s = found.today.day, found.today.s
+        run, s = found.run, day.moment.s
+        whose, tmpl, plan = day.moment.day, day.tmpl, day.plan
         # Today's, but for a chapter carried from yesterday that has an end of its own, which keeps its own day's until it ends. One
         # with none takes the new day's at 00:00 because that is what 0.29.0 did, and a building with no such end is promised no
         # change; stage 4 rebuilds this.
         if run is not None and run.carried and has_own_end(run.row):
-            day, tmpl, plan = add_days(day, -1), found.ytmpl, found.yplan
-        occupied, reason = (False, "none") if on_away else self.decision.occupancy(day, s, plan)
+            whose, tmpl, plan = add_days(whose, -1), found.ytmpl, found.yplan
+        occupied, reason = (False, "none") if day.on_away else self.decision.occupancy(whose, s, plan)
         look_was_on = run is not None and self.look_is_on(run.day, run.chapter.id)
         # Set aside during an away period: Away decides what an empty building looks like, and when.
         pcfg = None if self.away_mode.record else self.only_occupied.config(tmpl, plan, s)
         self.only_occupied.goes_by(pcfg, s, off=self.switch.paused is not None)
         return Counts(occupied, reason, look_was_on, pcfg)
 
-    async def step(self, counts: Counts, moment: Moment, swap: dict | None, *, carried: bool) -> Stands:
-        """Step the building's state, before anything is chosen or applied. `swap`: the template change of this tick."""
-        pcfg, on = counts.pcfg, self.switch.paused is None
+    async def step(self, day: Settled, found: Found, counts: Counts) -> Stands:
+        """Step the building's state, before anything is chosen or applied."""
+        pcfg, swap, on = counts.pcfg, day.swap, self.switch.paused is None
         pickup: str | None = None
         started = self.only_occupied.record is None
         if pcfg and on:
             if self.ha.connected.is_set():
-                pickup = await self.only_occupied.step(pcfg, moment.s, moment.now)
+                pickup = await self.only_occupied.step(pcfg, day.moment.s, day.moment.now)
         elif self.only_occupied.record:
             why = SWITCHED_OFF if pcfg else "away mode is on" if self.away_mode.record else "the day no longer runs only when occupied"
             # "Nothing changes until the next chapter" must not leave the lights stopped part-way down, nor the lamps.
-            await self.only_occupied.end(why, lights_back=bool(on and swap and (carried or swap["when"] == "next_chapter")))
+            await self.only_occupied.end(why, lights_back=bool(on and swap and (found.carried or swap["when"] == "next_chapter")))
         return Stands(pickup, started, self.only_occupied.record if pcfg and self.switch.paused is None else None)

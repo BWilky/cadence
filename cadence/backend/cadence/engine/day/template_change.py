@@ -7,7 +7,7 @@ import math
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import date, datetime
-from typing import Any
+from typing import Any, TypedDict
 
 from ...models import DayPlan, Template
 from ..actions import Executor
@@ -30,6 +30,27 @@ class Change:
     replace_own: bool  # also for a day with chapters of its own, which are dropped
 
 
+class Swap(TypedDict, total=False):
+    """A template change for the tick to carry out: a person's (`TemplateChange.ask`), the rules', or Away's. Whoever made it keeps the
+    same dictionary, and reads in it what the tick made of it."""
+
+    when: str  # "now" or "next_chapter"
+    music: str  # what it does with the music that plays (`Change`)
+    fade_seconds: float | None  # None: the chapter's own fade
+    changed: bool  # whether the template is another than the one before
+    away: bool  # Away's own: to the away lights, or back from them
+    prefix: str  # what Activity says before the look's name, when it is not the usual word
+    transition: bool  # False: the fade is not said in the status (it has a state of its own)
+    # What came of it (`TemplateChange._what_it_did` puts it in words)
+    outcome: str
+    chapter: str  # applied: the chapter and the look
+    variant: str | None
+    next: dict  # from the next chapter: which one, and when
+    runs_on: dict  # nothing of today's is to come: what runs on from yesterday
+    arrival: bool  # it waits for the quiet time: whoever comes in first gets the new look
+    by_hand: bool  # ... or for a hold that is someone's
+
+
 class TemplateChange:
     def __init__(
         self,
@@ -44,7 +65,7 @@ class TemplateChange:
         save_plan: Callable[[DayPlan], None],
         say_template: Callable[[Template | None, str], None],
         off_words: Callable[[], str | None],
-        waiting: Callable[[dict | None], None],
+        waiting: Callable[[Swap | None], None],
         tick: Callable[[], Awaitable[None]],
     ) -> None:
         self.asks = asks  # (`ask` is the change itself)
@@ -98,7 +119,7 @@ class TemplateChange:
             if after and not unchanged:
                 self.say_template(after, change.when)
             fade_seconds = change.fade_minutes * 60 if change.fade_minutes is not None else None
-            request = {**asked, "fade_seconds": fade_seconds, "changed": not unchanged}
+            request: Swap = {**asked, "fade_seconds": fade_seconds, "changed": not unchanged}
             self.waiting(request)
             try:
                 await self.tick()
@@ -182,7 +203,7 @@ class TemplateChange:
         self.save_plan(plan)
         return after
 
-    def _what_it_did(self, request: dict, after: Template | None) -> str:
+    def _what_it_did(self, request: Swap, after: Template | None) -> str:
         """What the change did, as the tick left it in `request`, which the card and the app cannot work out for themselves: where
         the new template takes over, until when Cadence is off, why nothing was sent."""
         outcome = request.get("outcome") or ""

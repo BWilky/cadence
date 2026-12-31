@@ -55,7 +55,8 @@ from .day.fixed_day import FixedDay
 from .day.plan_edits import is_empty
 from .day.rows import DayRows
 from .day.rules_today import RulesToday
-from .day.template_change import TemplateChange
+from .day.settled import Settled
+from .day.template_change import Swap, TemplateChange
 from .daylight import Daylight
 from .ha_scenes import HASceneSync
 from .hands import HAND_EVENTS, HandWatch
@@ -63,7 +64,7 @@ from .lamp_runner import LampRunner, _night_of
 from .mirror import LampSceneMirror
 from .overlays.away import AwayMode
 from .overlays.only_occupied import LIGHTS_FOUND_ON, OnlyOccupied
-from .overlays.overlays import Overlays
+from .overlays.overlays import Counts, Overlays
 from .overlays.switch import Switch
 from .place import Place
 from .publish import COMMAND_EVENT, Publisher
@@ -93,12 +94,12 @@ from .sensors import Sensors
 from .ties import Asks, Tells
 from .timetable.chapter_holds import ChapterHolds
 from .timetable.ends import Ends
-from .timetable.found import Running
+from .timetable.found import Found, Running
 from .timetable.gaps import Gaps
 from .timetable.remembered import Remembered
 from .timetable.starts import Starts
 from .timetable.timetable import Timetable
-from .today import Moment, Today
+from .today import Moment, Start, Today
 from .wakes import Wakes
 
 log = logging.getLogger(__name__)
@@ -509,7 +510,7 @@ class Engine:
             storyline=storyline,
             storyline_name=lambda: self.storyline_name(),
         )
-        self._swap: dict | None = None  # a template change waiting for the tick that carries it out
+        self._swap: Swap | None = None  # a template change waiting for the tick that carries it out
         # The next tick connected to Home Assistant puts the running chapter's look back at once: a person's Resume released a hold
         # (`resume_hold`), or Cadence came back on by itself ("look": a chapter that has started since comes on as at any chapter
         # change), or a person switched it on ("chapter": that one at once too, since it can have started hours ago). In memory
@@ -873,68 +874,24 @@ class Engine:
         return {tid: {"occupied_only": self.only_occupied.check(t, None, s)[0] is not None} for tid, t in self.templates().items()}
 
     async def tick(self) -> None:
-        moment, mono = Moment(self.settings(), self.now()), self.monotonic()
-        day, s, now = moment.day, moment.s, moment.now
-        self.daylight.sky.cfg = s.sky
-        was_connected = self.ha.connected.is_set()  # for `look_watch.take_up`, and to judge an outage
-        swap, self._swap = self._swap, None
-        self.ends.quiet_act = None
-        self.day_journal.failed_now = False
-        await self.calendars.refresh(moment)
-        # A named condition switched by hand for today judges the day first, whatever the time (rule 15).
-        comes = self.rules_today.switch_step(moment, swap["when"] if swap else None)
-        taken = False  # a rule takes the day on this tick, where none had
-        if comes is None:
-            taken = self.rules_today.scan(moment)
-            if taken:
-                self.exec.cancel_all_fades()
-            else:
-                comes = self.rules_today.judge_again(moment, swap["when"] if swap else None)
-        if comes and swap is None:
-            # Today's decision was replaced: the new template comes in as a template changed by hand does (`template_change.ask`),
-            # from its next chapter today, or at once when it has none still to start today; a person's own change on this
-            # tick keeps what they asked for.
-            swap = self._rules_change(self.decision.template_for(day, s), comes)
-        # Today's own chapters, now that the rules have had their say: what the building runs, unless it is on away lights (below).
-        # From them it is judged whether Cadence is switched off, before anything asks.
-        tmpl, plan, chapters = self.rows.resolve(day, s)
-        self.switch.judge(moment, chapters)
-        # Away mode: step the period first. It decides which template the building runs on right now.
-        move = self.away_mode.step(moment)
-        on_away = self.away_mode.look() is not None
-        if move:
-            if swap:
-                swap["outcome"] = "away"
-            swap = {"when": "now", "music": "auto", "changed": True, "away": True, **move}
-        elif swap and on_away:
-            swap["outcome"] = "away"  # the choice is saved; the away lights stay until someone is there
-            swap = None
-        if on_away:
-            tmpl, plan, chapters = self.rows.resolve(day, s, live=True)
-        self.choices.enrich_music(chapters, {c.id: c for c in self.rows.chapters_for(day, s, live=True)}, day, s)
-        self.fixed_day.compare(moment, plan)  # (what the day runs is settled: what the calendar would now give is only said)
+        """One look at the building: where it should be now, and what to send for that. Under the site's lock."""
+        start = self._begins()
+        await self.calendars.refresh(start.moment)
 
-        self.daylight.read(moment)
-        found = self.timetable.what_runs(moment, tmpl, plan, chapters)
-        t, chapters, nxt, beneath = found.today, found.chapters, found.nxt, found.beneath
-        run = self.timetable.running
+        day = self._settle(start)
+        self.daylight.read(start.moment)
+        found = self.timetable.what_runs(start.moment, day.tmpl, day.plan, day.chapters)
+        counts = self.overlays.counting(day, found)
+        day = self._first_decision(day, found, counts)
+        self._note(day, found)
+
+        stands = await self.overlays.step(day, found, counts)
+
+        s, now, tmpl, plan, swap = day.moment.s, day.moment.now, day.tmpl, day.plan, day.swap
+        t, chapters, nxt, beneath, run = found.today, found.chapters, found.nxt, found.beneath, found.run
         current, chapter_obj = (run.row, run.chapter) if run is not None else (None, None)
-        src_day, carried = (run.day, run.carried) if run is not None else (day, False)
-
-        # Whose "run only when occupied" counts, and whether the running chapter's look was on as this tick began.
-        counts = self.overlays.counting(found, run, tmpl, plan, on_away=on_away)
-        if taken and swap is None and not on_away and current and not carried:
-            # A first decision needs no template change: its chapter comes on because it is another than the one on. One the
-            # tick could not tell from that comes in at once, by the change a replaced decision with nothing left to start makes.
-            if self._passes_for_the_one_on(t, tmpl, current, lit_when_empty=counts.pcfg is None):
-                swap = self._rules_change(tmpl, "now")
-        away, paused = self.away_mode.record is not None, self.switch.paused is not None
-        self.day_journal.detect(t, run, tmpl, away=away, paused=paused, started_by=self.starts.started_by)
-        self.starts.started_by = {}
-        # The swap as away left it: a change "from the next chapter" has its template chosen, not yet running.
-        self.template_runs.note(t, run, tmpl, plan, paused=paused, waits=bool(swap and swap.get("when") == "next_chapter"))
-        stands = await self.overlays.step(counts, moment, swap, carried=carried)
-        presence = stands.presence
+        src_day, carried = (run.day, run.carried) if run is not None else (t.day, False)
+        presence, mono, was_connected = stands.presence, start.mono, start.connected
         # Whether this tick's template change is about the chapter running. A change of today's template is not about one still
         # running from yesterday; a change Away makes is, whatever the hour: the building is moving to another template altogether.
         about_it = bool(swap and (not carried or swap.get("away")))
@@ -1016,7 +973,7 @@ class Engine:
             self.only_occupied.record.awaits_arrival = False  # a later switch settles what an earlier one left waiting
             self._persist_runtime()
         # (a night with a start marked after midnight: the row marked so that comes next, if one does)
-        self.lamp_night.at_change(current, src_iso, found.night, day)
+        self.lamp_night.at_change(current, src_iso, found.night, t.day)
         if presence and run is not None and (presence.state != "in_use" or self.only_occupied.hold_wanted):
             # Nothing is sent to an empty building, and lights someone set by hand are theirs: the chapter
             # counts as current without being applied, so it is neither applied late nor releases their hold.
@@ -1076,7 +1033,7 @@ class Engine:
                 if upcoming is not None and upcoming.tail:
                     # A row marked after midnight starts tomorrow, and runs only if tomorrow lets it: the new template does not
                     # take over at it otherwise, and the answer says "from the next chapter".
-                    after = self.rows.resolve(add_days(day, 1), s, live=True)[2]
+                    after = self.rows.resolve(add_days(t.day, 1), s, live=True)[2]
                     later = (r for r in chapters if r.tail and r.enabled and datetime.fromisoformat(r.start or r.nominal) > now)
                     upcoming = next((r for r in later if lets_run(r, after)), None)
                 if upcoming:
@@ -1124,7 +1081,7 @@ class Engine:
         after_outage = self.outage.look_again(s, now, look, mono=mono, here=here, ended=ended, judging=judging)
         fade_back = after_outage or fade_back
 
-        fades_to, default_day = self.ends.default_beneath(t, found.night) if quiet_act == "close" else (None, day)
+        fades_to, default_day = self.ends.default_beneath(t, found.night) if quiet_act == "close" else (None, t.day)
 
         if can_apply and swap and swap_applies and swap_waits:
             # Nothing is sent and a manual hold stays: "empty", "fading_off" or "quiet".
@@ -1292,7 +1249,7 @@ class Engine:
                 if ran or on.get("choice") is None:
                     current.music = self.choices.music_rows(chapter_obj, ran)
                     current.music_name = self.choices.music_name(ran)
-        self.chapter_music.mark_failed(day, chapters)
+        self.chapter_music.mark_failed(t.day, chapters)
 
         if self.look_on.transition and now >= datetime.fromisoformat(self.look_on.transition["until"]):
             self.look_on.transition = None
@@ -1321,7 +1278,7 @@ class Engine:
         # The running chapter's own minimum stay, for the tracker's next reading (the tracker runs before the tick
         # knows which chapter is current, so a new chapter's stay counts from the tick after it came on).
         self.daylight.stay = chapter_obj.pace.stay_minutes if chapter_obj and chapter_obj.pace else None
-        self.days_ahead.step(day, s, now)
+        self.days_ahead.step(t.day, s, now)
         self.emit({"type": "status", "status": self.last_status.model_dump()})
         self.posting.post(self.last_status, s, plan, show=self.show_request, last_command=self.last_command)
         if was_connected and self.ha.connected.is_set() and self.place.known():
@@ -1329,8 +1286,75 @@ class Engine:
         if not self.ha.connected.is_set() or self.outage.resend is not None:
             self.outage.note_up(s)
         if self.place.known():  # (else the date may not be the building's yet)
-            self.calendars.tidy(day)
+            self.calendars.tidy(t.day)
             self.rules_today.keep_judged_on(s)
+
+    def _begins(self) -> Start:
+        """The time, the settings and the change asked for, taken once; what the last tick left for one tick only is forgotten."""
+        moment, mono = Moment(self.settings(), self.now()), self.monotonic()
+        self.daylight.sky.cfg = moment.s.sky  # (before the calendars are waited for: settings saved meanwhile put their own there)
+        connected = self.ha.connected.is_set()
+        swap, self._swap = self._swap, None
+        self.ends.quiet_act = None
+        self.day_journal.failed_now = False
+        return Start(moment, mono, connected, swap)
+
+    def _settle(self, start: Start) -> Settled:
+        """The template the building runs now: what the rules say of the day, then the switch, then Away."""
+        moment, swap = start.moment, start.swap
+        day, s = moment.day, moment.s
+        # A named condition switched by hand for today judges the day first, whatever the time (rule 15).
+        comes = self.rules_today.switch_step(moment, swap["when"] if swap else None)
+        taken = False
+        if comes is None:
+            taken = self.rules_today.scan(moment)
+            if taken:
+                self.exec.cancel_all_fades()
+            else:
+                comes = self.rules_today.judge_again(moment, swap["when"] if swap else None)
+        if comes and swap is None:
+            # Today's decision was replaced: the new template comes in as a template changed by hand does (`template_change.ask`),
+            # from its next chapter today, or at once when it has none still to start today; a person's own change on this
+            # tick keeps what they asked for.
+            swap = self._rules_change(self.decision.template_for(day, s), comes)
+        # Today's own chapters, now that the rules have had their say: what the building runs, unless it is on away lights (below).
+        # From them it is judged whether Cadence is switched off, before anything asks.
+        tmpl, plan, chapters = self.rows.resolve(day, s)
+        self.switch.judge(moment, chapters)
+        # Away mode: step the period first. It decides which template the building runs on right now.
+        move = self.away_mode.step(moment)
+        on_away = self.away_mode.look() is not None
+        if move:
+            if swap:
+                swap["outcome"] = "away"
+            swap = {"when": "now", "music": "auto", "changed": True, "away": True, **move}
+        elif swap and on_away:
+            swap["outcome"] = "away"  # the choice is saved; the away lights stay until someone is there
+            swap = None
+        if on_away:
+            tmpl, plan, chapters = self.rows.resolve(day, s, live=True)
+        self.choices.enrich_music(chapters, {c.id: c for c in self.rows.chapters_for(day, s, live=True)}, day, s)
+        self.fixed_day.compare(moment, plan)  # (what the day runs is settled: what the calendar would now give is only said)
+        return Settled(moment, tmpl, plan, chapters, swap, taken, on_away)
+
+    def _first_decision(self, day: Settled, found: Found, counts: Counts) -> Settled:
+        """The day as it was settled; with a template change when a rule has just taken it and nothing would be sent for that. A first
+        decision needs none as a rule: its chapter comes on because it is another than the one on. One the tick could not tell from
+        that comes in at once, by the change a replaced decision with nothing left to start makes."""
+        if not day.taken or day.swap is not None or day.on_away or found.run is None or found.carried:
+            return day
+        if not self._passes_for_the_one_on(found.today, day.tmpl, found.run.row, lit_when_empty=counts.pcfg is None):
+            return day
+        return replace(day, swap=self._rules_change(day.tmpl, "now"))
+
+    def _note(self, day: Settled, found: Found) -> None:
+        """What runs, noted in the day journal and in the record of the templates' runs."""
+        away, paused = self.away_mode.record is not None, self.switch.paused is not None
+        self.day_journal.detect(found.today, found.run, day.tmpl, away=away, paused=paused, started_by=self.starts.started_by)
+        self.starts.started_by = {}
+        # The swap as away left it: a change "from the next chapter" has its template chosen, not yet running.
+        waits = bool(day.swap and day.swap.get("when") == "next_chapter")
+        self.template_runs.note(found.today, found.run, day.tmpl, day.plan, paused=paused, waits=waits)
 
     async def first_status(self) -> EngineStatus | None:
         """The latest status. When nothing has looked at the building yet (a start, or a storyline just added) it is worked out
@@ -1363,11 +1387,11 @@ class Engine:
 
 
     # ------------------------------------------------------------------ swapping today's template
-    def _wait_for_tick(self, change: dict | None) -> None:
+    def _wait_for_tick(self, change: Swap | None) -> None:
         """A template change waits for the tick that carries it out (None: it has been)."""
         self._swap = change
 
-    def _rules_change(self, after: Template | None, when: str) -> dict:
+    def _rules_change(self, after: Template | None, when: str) -> Swap:
         """A template change the rules make on this tick, said, as the tick carries out one a person asks for (`_swap`)."""
         self.day_journal.say_template(after, when)
         return {"when": when, "music": "auto", "fade_seconds": None, "changed": True}
