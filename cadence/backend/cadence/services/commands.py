@@ -79,6 +79,18 @@ async def handle(engine: Engine, data: dict, context: dict | None = None) -> boo
     return ok
 
 
+async def start_chapter(engine: Engine, data: dict) -> tuple[bool, str]:
+    """A chapter started by hand, from a command or from the app's own route."""
+    # With `"music": "auto"` the chapter's own music that is on goes on; without it, it is started again.
+    music = "once" if str(data.get("music")).strip().lower() == "auto" else "run"
+    try:
+        fade = read_fade_minutes(data) or 0
+    except ValueError as exc:
+        return False, str(exc)
+    look = data.get("variant_key") or data.get("variant") or None
+    return await engine.by_request.look(data.get("chapter_id") or None, look, fade_minutes=fade, music=music)
+
+
 async def _run(engine: Engine, cmd: str, data: dict, who: str | None) -> tuple[bool, str]:
     detail = {"command": cmd, "data": data, "user_id": who}
     if cmd == "switch":
@@ -87,15 +99,7 @@ async def _run(engine: Engine, cmd: str, data: dict, who: str | None) -> tuple[b
         engine.look_back.resume("released from Home Assistant")
         return True, "Hold released"
     if cmd == "apply":
-        # With `"music": "auto"` the chapter's own music that is on goes on; without it, it is started again.
-        music = "once" if str(data.get("music")).strip().lower() == "auto" else "run"
-        try:
-            fade = read_fade_minutes(data) or 0
-        except ValueError as exc:
-            ok, message = False, str(exc)
-        else:
-            look = data.get("variant_key") or data.get("variant") or None
-            ok, message = await engine.by_request.look(data.get("chapter_id") or None, look, fade_minutes=fade, music=music)
+        ok, message = await start_chapter(engine, data)
         if not ok:
             engine.activity.log("warning", "command", f"Apply from Home Assistant: {message or 'nothing to apply'}", detail)
         return ok, message or "Nothing to apply"

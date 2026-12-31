@@ -15,6 +15,7 @@ from .test_chapter_ends import _asleep, _ch, _chapter, _journal, _logged, _templ
 from .test_engine import _configure, _freeze
 from .test_presence import _setup as _presence_setup
 from .test_publish import _last, _settle
+from .test_shared_chapters_api import _app_client
 
 HALL = "binary_sensor.hall"
 WHILE_HALL = ChapterHold(entity_id=HALL, while_state="on")
@@ -337,3 +338,15 @@ async def test_the_commands(engine, fake_ha):
     assert _sent(fake_ha.calls) == [_fade("evening", 300), _on("evening")] and len(_music(fake_ha.calls)) == 1
     assert await commands.handle(engine, {"command": "schedule"})
     assert engine.last_command["message"] == "Back to schedule" and _chapter(engine) == "afternoon"
+
+
+async def test_the_app_s_own_route(engine, fake_ha):
+    """What the pop-up sends where Home Assistant has no status."""
+    await _at_dinner_time(engine, fake_ha, evening=_plays("media_player.hall"))
+    body = {"chapter_id": "evening", "music": "auto"}
+    async with _app_client(engine) as c:
+        assert (await c.post("/api/engine/apply", json={**body, "fade_minutes": -1})).status_code == 400
+        for fade in (5, 0):
+            assert (await c.post("/api/engine/apply", json={**body, "fade_minutes": fade})).status_code == 200
+    await _settle()
+    assert _sent(fake_ha.calls) == [_fade("evening", 300), _on("evening")] and len(_music(fake_ha.calls)) == 1

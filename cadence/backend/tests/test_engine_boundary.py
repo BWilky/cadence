@@ -74,6 +74,7 @@ ASYNC = {
     "away_periods.away_go",
     "wakes.heard",
     "commands.handle",
+    "commands.start_chapter",
     "commands._run",
     "commands._away",
 }
