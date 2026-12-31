@@ -523,7 +523,7 @@ Most entries are one of a few mistakes. Check a new feature against each.
 - **Catch:** what runs is not worked out yet, so the change would have been judged against nothing and begun a manual hold until the next
   chapter. Until 0.30.0 it was passed over by the way: the question whether Cadence drives, which 0.31.0 took out, also answered no
   while there was no tick yet. In 0.31.0's making such a change began a hold for a while.
-- **Rule now:** it is said for itself: until a tick has got through Cadence is not running the look (`_not_running_the_look`: "Cadence has
+- **Rule now:** it is said for itself: until a tick has got through Cadence is not running the look (`overlays.why_not`: "Cadence has
   only just started"), and nothing is judged. At an ordinary start this covers nothing: the first tick is through before Home Assistant
   has connected. What is left open then is under "Known and accepted".
 - **Guarded by:** `tests/test_restart_watch.py::test_a_change_before_the_first_tick_after_a_start_is_nobodys`.
@@ -667,7 +667,7 @@ accepted".
 - **Catch (would have):** half the tick would have gone by "on" and half by "off", and the fades the tick began after the press would
   have run on, twenty minutes of them, with Cadence off.
 - **Rule now:** the switch takes the lock the tick holds. It waits until the tick is through and then stops what that has begun.
-  Within a tick there is one answer, judged before any step asks (`Engine.paused`).
+  Within a tick there is one answer, judged before any step asks (`switch.paused`).
 - **Guarded by:** `::test_a_press_in_the_middle_of_a_tick_waits_for_it_and_stops_what_it_began`.
 
 ### Lights changed between the press and the next tick
@@ -780,10 +780,10 @@ accepted".
 - **Catch (would have):** the page was answered with an error and nothing was switched off; and every tick failed on tomorrow, which
   the tick does not otherwise ask for as long as a chapter of today's is still to come. The first answer to that passed over whatever
   went wrong, a fault in Cadence's own working out of the day included: "off until 00:00", and nobody would have known why.
-- **Rule now:** a day that cannot be read has no fixed change (`Engine._own_rows`): a document that does not read, and nothing else. A
+- **Rule now:** a day that cannot be read has no fixed change (`switch._own_rows`): a document that does not read, and nothing else. A
   fault in choosing the template or in working out the rows comes out, with nothing half switched. A damaged
   document never keeps Cadence from being switched off; the rest of today is then over at midnight, until the template can be read
-  again. The page and the cards are answered by the same code (`Engine.use_switch`). (The tick itself does fail on
+  again. The page and the cards are answered by the same code (`switch.use`). (The tick itself does fail on
   such a tomorrow, once today's last chapter has started: see "A template for tomorrow that cannot be read" under "Known and accepted".)
 - **Guarded by:** `::test_it_can_always_be_switched_off`,
   `::test_a_template_of_tomorrows_that_cannot_be_read_does_not_stop_the_ticks`,
@@ -793,7 +793,7 @@ accepted".
 ### The switch asked for with true or false
 - **Scenario:** a script or a page sends `mode: off` without quotes, which is `false`.
 - **Catch:** the command took it as off; the route refused it with a 422 of its own, before the switch was asked.
-- **Rule now:** the route lets any value through (`SwitchBody`), and none, and `Engine.use_switch` judges it for both, in the same words.
+- **Rule now:** the route lets any value through (`SwitchBody`), and none, and `switch.use` judges it for both, in the same words.
 - **Guarded by:** `::test_the_command_and_the_route`.
 
 ### Whose switch it was
@@ -802,7 +802,7 @@ accepted".
 - **Catch:** the answer was "Cadence is off" whichever it was, though each has a switch of its own; and the pages, which had begun to
   name the storyline by a rule of their own, said it otherwise than the server. The first words for it, "Exterior is off", read as the
   lights outside being off, when they stay as they are.
-- **Rule now:** what is off is always Cadence. The server words how the switch stands, in one place (`Engine._as_switched`): "Cadence is
+- **Rule now:** what is off is always Cadence. The server words how the switch stands, in one place (`switch.words`): "Cadence is
   off until 06:46", and on a site with more than one storyline that runs "Cadence is off for Exterior until 06:46". The pages say it by
   the same rule (`CadenceSwitch.tsx`). On the cards the storyline's name stands beside the words. Activity names none: its lines are
   kept and shown for each storyline.
@@ -1524,7 +1524,7 @@ accepted".
   lit the dark building, which 0.29.0 left dark.
 - **Rule now:** a template change that does not apply now never rewrites or forgets the record of a chapter it is not about
   and whose look is on, and it is not about one of yesterday's. (Nor about a default that stays the day's default: see
-  "Today's template is changed while the default runs".) Whether a look is on has one definition, for whatever in the engine asks it (`_look_is_on`): the record is the
+  "Today's template is changed while the default runs".) Whether a look is on has one definition, for whatever in the engine asks it (`overlays.look_is_on`): the record is the
   chapter's, the look was really sent, and the building was not empty or fading off as the tick began, before the change
   could end the mode that knew. The evening goes on as if nothing had been changed, until today's first chapter starts and
   takes over as at any chapter change. One whose look is not on, in an empty building or because only the change brings it
@@ -1965,7 +1965,7 @@ default beneath is Nightlight, which fades over 10 minutes. The scenarios below 
   evening's look had on, one no look names that someone switched on, and a door light someone changed.
 - **Catch:** the lamp runner sends only the lamps it is given targets for, so a lamp no look names would stay on, and a
   door light left alone is sent nothing until its night ends.
-- **Rule now:** the default's look is laid over 0 for every lamp of the storyline's own lamp groups (`_look_lamps`), and
+- **Rule now:** the default's look is laid over 0 for every lamp of the storyline's own lamp groups (`look_lamps.for_look`), and
   the takeover ends the night (`_night_at_change`) before the look goes out, so the door light is sent too. Another
   storyline's lamps are never among them.
 - **Guarded by:** `tests/test_default_chapter.py::test_an_empty_default_switches_every_lamp_off`,
@@ -1991,7 +1991,7 @@ default beneath is Nightlight, which fades over 10 minutes. The scenarios below 
 - **Catch:** reading today's template would lay a carried chapter's look over a default its own template never picked
   (or leave lamps its template switches off); the day's template would speak for a day with its own chapters or for the
   Away template; the day's forced look could pick the default's look of the same key.
-- **Rule now:** what picks the default of the day the chapter is of decides (`_lamps_beneath`): yesterday's template for a
+- **Rule now:** what picks the default of the day the chapter is of decides (`look_lamps._beneath`): yesterday's template for a
   chapter carried over, the Away template on away lights, the day's own setting for a day with its own chapters (none: they are
   left). The day's forced look is the chapter's alone; the default's look is chosen as its own.
 - **Guarded by:** `tests/test_default_chapter.py::test_a_carried_chapter_from_a_day_that_leaves_them_sends_no_zeros`,
@@ -3303,7 +3303,7 @@ Nightlight has two looks: Lit while it is dark and somebody is in the hall, else
   booked building stayed dark until the next chapter.
 - **Rule now:** then, and only then, the tick makes the template change a replaced decision makes, at once
   (`_passes_for_the_one_on`): when the new template's current chapter has the id of the one on for today, the template is
-  another than the last tick ran, and its look is not on (`_look_is_on`), that is, that chapter was only noted, or the
+  another than the last tick ran, and its look is not on (`overlays.look_is_on`), that is, that chapter was only noted, or the
   building has emptied (or is fading off) and the new day does not itself run only when occupied; or the two places use
   different shared chapters. The same shared chapter already on is not sent again and a hold on it stays. A chapter not
   started yet, yesterday's under the same id, and one under another
@@ -5023,7 +5023,7 @@ The next change of light then sends that chapter's look for it into the dark bui
 it runs and has another look for the new level), and so does an outage, on a storyline that sends the look again after one.
 With no template change both are as in 0.29.0, which lit the building too. To be settled where "run only when occupied" is
 rebuilt: a mark on the record for a look that was sent and then taken off by the mode, written as the mode ends and read by
-`_look_is_on`. Not `noted`, a look never sent: a Resume would then bring nothing back. No test.
+`overlays.look_is_on`. Not `noted`, a look never sent: a Resume would then bring nothing back. No test.
 
 ### The older end, "when motion is quiet"
 The older end "when motion is quiet" stays beside the end when the building is quiet, and the two overlap. It ends the
@@ -5156,7 +5156,7 @@ half of each, until the next. Read, not tried.
 
 ### The Away template chosen while a tick waits
 The Away template is the exception to "Settings saved while a tick waits": it is read from the settings wherever it is asked
-for (`away_look`). One chosen or cleared while a tick on the away lights waits for the calendars counts on that tick for
+for (`away_mode.look`). One chosen or cleared while a tick on the away lights waits for the calendars counts on that tick for
 what the building runs, while Away's own step went by the settings before it. The next tick has both. Read, not tried.
 
 ### The look the lights fade out to goes by the evening's sensor
@@ -5229,7 +5229,7 @@ Cadence is back at 09:00, as it said, though the sensor has brought that chapter
 comes. Pinned by `tests/test_off_today.py::test_when_a_pause_ends`.
 
 ### "For the rest of today" on a very first start
-"For the rest of today" pressed on a first start, before Home Assistant has ever said where the building is: `_judge_paused`
+"For the rest of today" pressed on a first start, before Home Assistant has ever said where the building is: `switch.judge`
 reads the clock in UTC until then, and can end it early or name another time. Read, not tried.
 
 ### "For the rest of today", with nothing fixed in the morning

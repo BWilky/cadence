@@ -21,6 +21,7 @@ from ..sending.look_lamps import LookLamps
 from ..sending.look_on import LookOn
 from ..sensors import Sensors
 from ..ties import Asks, Tells
+from ..today import Moment
 
 log = logging.getLogger(__name__)
 
@@ -82,11 +83,29 @@ class OnlyOccupied:
         self.record: PresenceRuntime | None = PresenceRuntime(**stored) if stored else None
         self.saved: str | None = None  # its last activity, as last stored
         self.members: set[str] = set()  # the sensors it goes by, while the day runs so
-        self.off_scene: str | None = None  # the off scene of the day that runs only when occupied, as the tick found it
+        self.cfg: PresenceConfig | None = None  # the settings of the day that runs only when occupied, as the tick found it
         self.off_lamps: set[str] = set()  # the lamps the off scene turns off: one on means the building is not dark
         self._off_lamps_failed: str | None = None  # why they last could not be worked out, logged once
         self.hold_wanted: str | None = None  # why a manual hold is to begin on this tick
         self._warned: str | None = None  # why the mode cannot run, as last said
+
+    def stored(self) -> dict | None:
+        return self.record.model_dump() if self.record else None
+
+    def stops(self) -> str | None:
+        if self.record is None or self.record.state == "in_use":
+            return None  # (keypad LEDs follow the lights going off: nobody pressed anything)
+        return "the building is empty" if self.record.state == "empty" else "the lights are fading off"
+
+    @property
+    def off_scene(self) -> str | None:
+        """The off scene, while the mode runs: its press is never put back."""
+        return self.cfg.off_scene_id if self.cfg and self.record else None
+
+    def goes_by(self, cfg: PresenceConfig | None, s: Settings, *, off: bool) -> None:
+        """The day's settings from this tick on. `off`: Cadence is switched off, and the mode does not run."""
+        self.cfg = None if off else cfg
+        self.members = self.sensors.members(cfg.sensor, s) | self.sensors.members(cfg.keep_awake, s) if cfg else set()
 
     def config(self, tmpl: Template | None, plan: DayPlan | None, s: Settings) -> PresenceConfig | None:
         """The day's "run only when occupied" settings: its own when the day runs its own chapters, else its
@@ -311,15 +330,19 @@ class OnlyOccupied:
         self.tell.save()
         self.tell.wake()
 
-    async def end(self, why: str) -> None:
-        p = self.record
-        if p and p.state == "fading_off":
-            await self.fade_off.stop(p.snapshot)
+    async def end(self, why: str, *, lights_back: bool = False) -> None:
+        """The day no longer runs so, or Cadence is off. `lights_back`: lights that were fading off go back to where they were."""
+        half_way = self.record if self.record and self.record.state == "fading_off" else None
+        if half_way:
+            await self.fade_off.stop(half_way.snapshot)
         self.record = None
         self.hold_wanted = None
         self.off_lamps = set()
         self.tell.log("info", "presence", f"Run only when occupied stopped: {why}")
         self.tell.save()
+        if half_way and lights_back:
+            self.fade_off.put_back_lamps(half_way.lamp_snapshot, set())  # returns at once: the lamps leave with the Lutron lights
+            await self.fade_off.put_back(half_way.snapshot, set())
 
     def touched_in_fade_off(self, entity_id: Any, lamp: bool) -> bool:
         """Whether `entity_id`, just changed by hand, is one of the lights fading off as the building empties (`lamp`: one of the
@@ -378,9 +401,11 @@ class OnlyOccupied:
         self._off_lamps_failed = None
         return lamps
 
-    def shown(self, cfg: PresenceConfig, s: Settings, now: datetime) -> dict:
-        p = self.record
-        assert p
+    def shown(self, moment: Moment) -> dict | None:
+        """Where the building stands, for the pages. None: the mode does not run."""
+        cfg, p, s, now = self.cfg, self.record, moment.s, moment.now
+        if cfg is None or p is None:
+            return None
         seen = self.sensors.state(cfg.sensor, s) == "on"
         awake = p.state != "empty" and not seen and self._kept_awake(cfg, s)
         active = seen or awake

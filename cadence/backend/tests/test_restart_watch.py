@@ -112,7 +112,7 @@ async def test_a_change_before_the_first_tick_after_a_start_is_nobodys(engine, f
     await fake_ha.fire(EVENING_LED, "on")
     await _judged()
     assert not again.hold.active and again.keypad_changes.pending is None and _said(again) == []
-    assert again._not_running_the_look() == "Cadence has only just started"
+    assert again.overlays.why_not() == "Cadence has only just started"
     await fake_ha.fire(EVENING_LED, "off")
     await again.tick()
     await _settle()

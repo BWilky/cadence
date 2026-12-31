@@ -1,4 +1,4 @@
-"""What the record of the look that is on (`Engine.applied`) says: whose it is, whether it was sent, and its key."""
+"""What the record of the look that is on (`LookOn.record`) says: whose it is, whether it was sent, and its key."""
 
 from __future__ import annotations
 

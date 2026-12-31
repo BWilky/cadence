@@ -1,5 +1,5 @@
 """A template change that does not apply now never rewrites or forgets the record of a chapter it is not about, and whose look is
-on (`Engine._look_is_on`): a chapter of yesterday's, or a default beneath that is still the day's default after the change. Whoever
+on (`Overlays.look_is_on`): a chapter of yesterday's, or a default beneath that is still the day's default after the change. Whoever
 makes the change, and whether or not Cadence can send at that moment, that chapter goes on as if nothing had been changed, until
 today's first chapter starts. One whose look is not on waits for that chapter.
 

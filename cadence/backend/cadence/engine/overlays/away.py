@@ -52,10 +52,15 @@ class AwayMode:
         # Where the current away period stands (away lights / a visit / fading back). None outside one.
         self.record: AwayRuntime | None = AwayRuntime(**stored) if stored else None
         self.saved: str | None = None  # its last activity, as last stored
-        self._runs = False  # an away period covers this moment and Away is set up
         self.members: set[str] = set()  # the sensors it goes by, while it runs
         self._go = False  # "go to away lights now" was asked for
         self._warned: str | None = None  # why it cannot run although a period has come, as last said
+
+    def stored(self) -> dict | None:
+        return self.record.model_dump() if self.record else None
+
+    def stops(self) -> str | None:
+        return "the away lights are coming back" if self.record and self.record.state == "returning" else None  # (keypad LEDs follow them)
 
     def setup(self, s: Settings) -> tuple[AwayConfig | None, Template | None, str | None]:
         """(settings, the Away template, None) when Away can run, else (None, None, what is missing)."""
@@ -113,14 +118,14 @@ class AwayMode:
         """ "Go to the away lights now" was asked for: taken on the next tick (`_go`)."""
         self._go = True
 
-    async def step(self, moment: Moment) -> dict | None:
+    def step(self, moment: Moment) -> dict | None:
         """Advance away lights / a visit / fading back. Returns how the building should change template right
         now ({fade_seconds, prefix}), which the tick carries out like any other template change, else None."""
         day, s, now = moment.day, moment.s, moment.now
         cfg, _, problem = self.setup(s)
         period = self.period_of(day)
-        self._runs = bool(cfg and period)
-        self.members = self.sensors.members(cfg.sensor, s) if cfg and period else set()
+        runs = bool(cfg and period)  # a period covers this moment and Away is set up
+        self.members = self.sensors.members(cfg.sensor, s) if runs else set()
         if period and not cfg and (self.primary or s.away.template_id):  # (another storyline with no Away template: not covered)
             if self._warned != problem:
                 self._warned = problem
@@ -129,7 +134,7 @@ class AwayMode:
             self._warned = None
         go, self._go = self._go, False
         a = self.record
-        if not self._runs:
+        if not runs:
             return self._finish(s, day, "the period is over" if not period else str(problem)) if a else None
         if not self.ha.connected.is_set() or self.switch.paused is not None:
             return None  # Cadence is not driving the building: the period keeps its place until it is
@@ -243,9 +248,10 @@ class AwayMode:
             return None  # the day runs only when occupied: its own timeout takes the lights off an empty building
         return {"fade_seconds": s.away.fade_back_minutes * 60, "prefix": "Away ended → "}
 
-    def shown(self, s: Settings, now: datetime, day: date) -> dict:
+    def shown(self, moment: Moment) -> dict:
         """Away mode for the status entity, the cards and the app: whether it is set up, the queue of
         periods, and where the running period stands."""
+        s, now, day = moment.s, moment.now, moment.day
         cfg, tmpl, problem = self.setup(s)
         today = day.isoformat()
         periods = self.periods()

@@ -13,7 +13,7 @@ from pydantic import ValidationError
 from ...models import ResolvedChapter, Settings
 from ..day.decision import DayDecision
 from ..day.rows import DayRows
-from ..pause import SWITCH_MODES, Paused, ends_at, fixed_changes
+from ..pause import SWITCH_MODES, SWITCHED_OFF, Paused, ends_at, fixed_changes
 from ..schedule import add_days
 from ..sending.look_on import LookOn
 from ..ties import Asks, Place, Tells
@@ -53,6 +53,16 @@ class Switch:
         # Whether Cadence is switched off, and until when: the one answer, which everything that asks reads. None: it is on. Judged once a
         # tick, before any step asks (`judge`), and as the switch is used (`off`, `on`), which waits for a tick under way.
         self.paused: Paused | None = Paused.read(stored)
+
+    def stored(self) -> dict | None:
+        """As the runtime record keeps it. None: Cadence is on."""
+        return self.paused.stored() if self.paused is not None else None
+
+    def shown(self, moment: Moment) -> dict | None:
+        return self.paused.shown() if self.paused is not None else None
+
+    def stops(self) -> str | None:
+        return SWITCHED_OFF if self.paused is not None else None
 
     async def use(self, mode: Any, who: str | None = None) -> tuple[bool, str]:
         """Cadence's one switch, as the command `switch` and the app use it: `mode` (`SWITCH_MODES`) names how Cadence is then to be,

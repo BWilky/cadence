@@ -7,12 +7,11 @@ from datetime import date, datetime
 from typing import TYPE_CHECKING
 
 from ...ha.client import HAClient
-from ...models import AwayPeriod, EngineStatus, PresenceConfig, Settings, Template, Variant
-from ..by_hand.hold import Hold
+from ...models import AwayPeriod, EngineStatus, Settings, Template, Variant
 from ..by_hand.look_watch import LookWatch
 from ..by_hand.telling import ChangeTelling
 from ..day.decision import DayDecision
-from ..pause import Paused
+from ..overlays.overlays import Overlays
 from ..schedule import day_label, has_own_end
 from ..sensors import Sensors
 from ..sky import SkyReading
@@ -34,16 +33,13 @@ class Status:
         sensors: Sensors,
         decision: DayDecision,
         look_watch: LookWatch,
-        hold: Hold,
+        overlays: Overlays,
         telling: ChangeTelling,
         day_journal: DayJournal,
         days_ahead: DaysAhead,
         sky: Callable[[], SkyReading | None],
-        paused: Callable[[], Paused | None],
         fading_out: Callable[[], bool],
         chapter_hold: Callable[[], dict | None],
-        presence_status: Callable[[PresenceConfig, Settings, datetime], dict],
-        away_status: Callable[[Settings, datetime, date], dict],
         away_period: Callable[[date], AwayPeriod | None],
     ) -> None:
         self.ha = ha
@@ -52,16 +48,13 @@ class Status:
         self.sensors = sensors
         self.decision = decision
         self.look_watch = look_watch
-        self.hold = hold
+        self.overlays = overlays
         self.telling = telling
         self.day_journal = day_journal
         self.days_ahead = days_ahead
         self.sky = sky  # the light as last read
-        self.paused = paused
         self.fading_out = fading_out  # whether the running chapter is fading out to the default beneath
         self.chapter_hold = chapter_hold  # a chapter that keeps the next one waiting
-        self.presence_status = presence_status
-        self.away_status = away_status
         self.away_period = away_period
 
     def make(
@@ -76,12 +69,11 @@ class Status:
         occupied: bool,
         occupied_reason: str,
         held: str | None,
-        pcfg: PresenceConfig | None,
         transition: dict | None,
         left_in: str,
     ) -> EngineStatus:
-        """The status as this tick leaves the building. `pcfg`: the day's settings while it runs only when occupied. `left_in`: the
-        band the journal's new events are stamped with, which is done here, once the rest is made: the status shows them so."""
+        """The status as this tick leaves the building. `left_in`: the band the journal's new events are stamped with, which is done
+        here, once the rest is made: the status shows them so."""
         t = found.today
         day, s = t.day, t.s
         current, beneath = run.row if run is not None else None, found.beneath
@@ -134,8 +126,6 @@ class Status:
             asleep=t.asleep,
             occupied=occupied,
             occupied_reason=occupied_reason,
-            hold=self.hold.record,
-            paused=self.paused().shown() if self.paused() is not None else None,
             sun=self._sun(day),
             fading=[
                 {"led": led, "want": "on", "until": datetime.fromtimestamp(until, self.place.tz()).isoformat()}
@@ -151,9 +141,8 @@ class Status:
             closing=self.ask.applied()["closing"] if self.fading_out() else None,
             last_apply=self.ask.applied(),
             hand_change=self.telling.hand_change,
-            presence=self.presence_status(pcfg, s, t.now) if pcfg else None,
-            away=self.away_status(s, t.now, day),
             transition=transition,
+            **self.overlays.shown(t.moment),
         )
         st.events, st.events_dropped = self.day_journal.close(t.now, left_in)
         st.tomorrow = self.days_ahead.tomorrow_or_none(day, s)

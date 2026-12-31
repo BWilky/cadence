@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, tzinfo
 
 from ...models import EngineStatus, ManualHold, hand_mode
 from ..ties import Asks, Tells
+from ..today import Moment
 
 
 class Hold:
@@ -41,6 +42,13 @@ class Hold:
         # engine as it finds what runs, on a tick or at a press. Not saved.
         self.chapter_end: dict | None = None
         self.to_end: str | None = None  # the `since` of a hold announced "until the chapter ends". Not saved.
+
+    def stored(self) -> dict:
+        return self.record.model_dump()
+
+    def shown(self, moment: Moment) -> ManualHold:
+        """Its part of the status: the record itself, never a copy, so that a reason given later shows at once."""
+        return self.record
 
     @property
     def active(self) -> bool:

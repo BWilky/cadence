@@ -665,7 +665,7 @@ async def test_a_change_by_hand_is_not_judged_from_the_press_on(site):
     """Also before the next tick: the lights are whoever's who changes them."""
     e, ha = site
     await e.switch.off()
-    assert e._not_running_the_look() == "Cadence is off"
+    assert e.overlays.why_not() == "Cadence is off"
     await ha.fire("switch.led_evening", "off")
     assert not e.hold.active and e.keypad_changes.pending is None
 

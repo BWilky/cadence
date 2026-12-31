@@ -8,6 +8,7 @@ from datetime import date
 from typing import TYPE_CHECKING
 
 from ..engine.schedule import add_days, day_label
+from ..engine.today import Moment
 from ..models import AwayPeriod
 from ..store import KIND_AWAY, KIND_PLAN
 from .conditions import say_for_site
@@ -124,5 +125,4 @@ async def away_go(engine: Engine) -> tuple[bool, str]:
 
 def away_view(engine: Engine) -> dict:
     """Away mode as the app's Settings page shows it."""
-    now = engine.now()
-    return engine.away_mode.shown(engine.settings(), now, now.date())
+    return engine.away_mode.shown(Moment(engine.settings(), engine.now()))
