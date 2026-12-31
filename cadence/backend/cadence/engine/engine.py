@@ -798,7 +798,7 @@ class Engine:
             if place != self._place:  # kept for the next start, whose first tick runs before this
                 self._place = place
                 self._persist_runtime()
-            self._back_at = self.now().astimezone(UTC)  # (the building's place is known from here on: nothing is judged before it is)
+            self._connected(self.now())  # (the building's place is known from here on: nothing is judged before it is)
             if self.primary:  # one connection for the whole site: said once
                 self.activity.log("info", "system", f"Connected to Home Assistant ({tzname}, {lat}, {lon})")
             # The coming days are worked out again with the calendars Home Assistant now answers for: a list made while
@@ -864,7 +864,7 @@ class Engine:
     # ------------------------------------------------------------------ the look that is on, and changes by hand (`by_hand/`)
     def _let_go_of_lights(self) -> None:
         """A manual hold begins: the lights are someone's now. No look is sent again after an outage, and what is under way stops."""
-        self._resend = self._first_judging = None
+        self._outage_let_go()
         self._stop_fades()
 
     def _stop_fades(self) -> None:
@@ -1429,10 +1429,7 @@ class Engine:
                         just_seen = (unseen.key if unseen else None) != vkey
                     await self.apply(t, run, variant, entering_chapter=chapter_changed, ctx=ctx, quick=just_seen or at_once)
         self._last_sighting = seen  # (not before: whoever came on a tick that broke while sending has still just come on the next)
-        if here and self._resend is None:
-            # The outage is dealt with: its look went out, or something stopped it on the tick it was due, for good. (With the
-            # first judging still kept, the host's clock may yet be put right.)
-            self._left_too, self._cut = None, self._cut and self._first_judging is not None
+        self._dealt_with(here)
         if self.look_watch.unwatched:
             look_on = (src_day, current.chapter_id, vkey, chapter_obj.reevaluate) if current and chapter_obj else None
             self.look_watch.take_up(was_connected, look_on)
@@ -1690,6 +1687,26 @@ class Engine:
         if not dry:
             self.lamps.set_right()
 
+    def _connected(self, now: datetime) -> None:
+        """Home Assistant is there, after a start or a loss of the connection: the next tick judges for how long Cadence was away."""
+        self._back_at = now.astimezone(UTC)
+
+    def _look_went_out(self) -> None:
+        """A look has gone out since the connection: none is sent for the outage before it, however long that turns out to be."""
+        if self.ha.connected.is_set():
+            self._back_at = self._resend = self._found_alive = self._first_judging = self._left_too = None
+
+    def _outage_let_go(self) -> None:
+        """The lights are someone's now: no look is sent again for the outage."""
+        self._resend = self._first_judging = None
+
+    def _dealt_with(self, here: bool) -> None:
+        """The sends of a tick are over (`here`: it was connected from its beginning). With no look waiting the outage is dealt
+        with: its look went out, or something stopped it on the tick it was due, for good. (With the first judging still kept,
+        the host's clock may yet be put right.)"""
+        if here and self._resend is None:
+            self._left_too, self._cut = None, self._cut and self._first_judging is not None
+
     def _judged_away(self, away: timedelta | None, since: datetime) -> None:
         """An outage was judged: `away` long, or none. The look waits from the connection at `since`; one that waits already
         keeps the longer time away."""
@@ -1783,9 +1800,61 @@ class Engine:
         `run` has. The record written is still that chapter's, with its look and its music, and says since and until when
         it fades out: that mark is all there is to know of a fade-out, so a restart keeps it, and any other look that goes
         out ends it."""
-        chapter, resolved = run.chapter, run.row
+        chapter = run.chapter
         scenes = self.scenes()
         chosen = [scenes[sid] for sid in (variant.scene_ids if variant else []) if sid in scenes]
+        self._say_look(chapter, variant, chosen, entering_chapter=entering_chapter, manual=manual, prefix=prefix, ctx=ctx)
+        s = t.s
+        at_once = manual or quick
+        fade_seconds = self._fade_seconds(chapter, s, at_once=at_once, override=fade_seconds_override, left=fade_left)
+        fade_ends = self.now().astimezone(UTC) + timedelta(seconds=fade_seconds)
+        # Keypad LEDs move for as long as the lights do: the chapter's fade, or a longer one asked for here.
+        grace = max(s.override_grace_seconds, int(max(chapter.fade_minutes * 60, fade_seconds)) + 60)
+        # They are expected before anything is sent: while the sends below are waited for, those of the look that is leaving may
+        # already go off, and those of this one come on.
+        self.look_watch.expect({ln.led_entity for sc in chosen for ln in sc.ha_scenes if ln.led_entity}, time.time() + grace)
+        await self.exec.stop_lutron_fades()
+        applied_on = self._date_of(run)
+        lamp_fading = self._send_lamps(t, run, chosen, ctx, fade_seconds, again=fade_left is not None, night=None if manual else applied_on)
+        for sc in chosen:
+            await self.exec.apply_scene(sc, fade_seconds=fade_seconds)
+        self.look_watch.learn_soon([c.id for c in chosen])  # for telling which lights a change by hand touched
+        what = "template" if fade_seconds_override is not None else "other" if at_once else "chapter" if entering_chapter else "variant"
+        self._note_fade(fade_seconds, what, chapter, variant, slow=transition and (bool(self.exec.lutron_fades) or lamp_fading))
+        # The chapter and look the record is of: the ones fading out, while this look is only what follows them.
+        of, look = (closing["chapter_id"], closing["variant_key"]) if closing else (chapter.id, variant.key if variant else None)
+        music_on = self._start_music(chapter, f"{applied_on}|{of}", s, music)
+        if self.only_occupied.record:
+            self.only_occupied.record.awaits_arrival = False  # the look is up: nothing waits for someone to be seen any more
+        self.look_on.record = {
+            "date": applied_on,
+            "chapter_id": of,
+            "variant_key": look,
+            "at": self.now().isoformat(),
+            "scenes": [c.id for c in chosen],
+            "music": music_on,
+            "sky": ctx.get("sky"),  # the light level the look was chosen with: what it is held at while the sky is quiet
+        }
+        if closing:
+            self.look_on.record["closing"] = {"since": self.look_on.record["at"], "until": closing["until"]}
+        if s.resend_after_minutes is not None and fade_seconds >= MIN_LUTRON_FADE_S:
+            self.look_on.record["fade_ends"] = fade_ends.isoformat()  # for sending it again after an outage (`_look_fade_left`)
+        self._look_went_out()
+        self._persist_runtime()
+
+    def _say_look(
+        self,
+        chapter: Chapter,
+        variant: Variant | None,
+        chosen: list[CadenceScene],
+        *,
+        entering_chapter: bool,
+        manual: bool,
+        prefix: str | None,
+        ctx: dict,
+    ) -> None:
+        """The look that goes out, said in Activity, and in the day journal when it was applied by hand or is another look of the
+        chapter that is on."""
         label = f"'{chapter.name}'" + (f" · {variant.label}" if variant else "")
         self.activity.log(
             "info",
@@ -1806,39 +1875,45 @@ class Engine:
             was = (self.look_on.record or {}).get("variant_key")
             left = next((v.label for v in chapter.variants if v.key == was), None)
             self.day_journal.event("variant", **{"from": left, "to": variant.label if variant else None})  # `from` is a keyword
-        s = t.s
-        # A look applied by hand should be there at once; the schedule's own changes take the chapter's fade.
-        # So should the look for someone who has just walked into an empty building or just been seen, and the look a
-        # person's Resume puts back (quick).
-        fade_seconds = chapter.fade_minutes * 60 if s.lutron_fade and not manual and not quick else 0.0
-        if fade_seconds_override is not None:  # a template swap says how fast it wants the change
-            fade_seconds = fade_seconds_override if s.lutron_fade else 0.0
-        if fade_left is not None:
-            fade_seconds = fade_left if s.lutron_fade else 0.0
-        fade_ends = self.now().astimezone(UTC) + timedelta(seconds=fade_seconds)
-        # Keypad LEDs move for as long as the lights do: the chapter's fade, or a longer one asked for here.
-        grace = max(s.override_grace_seconds, int(max(chapter.fade_minutes * 60, fade_seconds)) + 60)
-        # They are expected before anything is sent: while the sends below are waited for, those of the look that is leaving may
-        # already go off, and those of this one come on.
-        self.look_watch.expect({ln.led_entity for sc in chosen for ln in sc.ha_scenes if ln.led_entity}, time.time() + grace)
-        await self.exec.stop_lutron_fades()
+
+    @staticmethod
+    def _fade_seconds(chapter: Chapter, s: Settings, *, at_once: bool, override: float | None, left: float | None) -> float:
+        """How long the lights take. A look applied by hand should be there at once; the schedule's own changes take the chapter's
+        fade. So should the look for someone who has just walked into an empty building or just been seen, and the look a person's
+        Resume puts back. `override`: a template swap says how fast it wants the change. `left`: what is left of a fade."""
+        fade_seconds = chapter.fade_minutes * 60 if s.lutron_fade and not at_once else 0.0
+        if override is not None:
+            fade_seconds = override if s.lutron_fade else 0.0
+        if left is not None:
+            fade_seconds = left if s.lutron_fade else 0.0
+        return fade_seconds
+
+    def _date_of(self, run: Running) -> str:
+        """The date the look, its music and the lamps' night are of, as the tick reads the row it carries (`src_iso`)."""
+        resolved = run.row
         applied_on = resolved.start[:10] if resolved.start else self.now().date().isoformat()
-        default = is_default(chapter.id)
-        if (resolved.tail or default or run.of_the_night) and resolved.day:
+        if (resolved.tail or is_default(run.chapter.id) or run.of_the_night) and resolved.day:
             # A row marked after midnight starts on the day after its own, and is of its own day: its look, its music and
             # the lamps' night are dated by that day, as the tick reads the row it carries (`src_iso`); so is the default
             # beneath such a night after midnight (only its row has a day), and any row of last night the night's step
             # carries: one its night's hold kept waiting starts after midnight too, and is of its night as the marked rows
             # it runs beside. (Any other row keeps the date of its start: the default's row is dated by the day it took over on.)
             applied_on = resolved.day
+        return applied_on
+
+    def _send_lamps(
+        self, t: Today, run: Running, chosen: list[CadenceScene], ctx: dict, fade_seconds: float, *, again: bool, night: str | None
+    ) -> bool:
+        """The look's lamps, and after a power cut the lights left alone with them. Whether they fade. `again`: the look that is on.
+        `night`: the one they are of, None by hand."""
         lamp_fading = False
         try:
-            # (by hand: no night; the default's look neither, so it never ends the marks of the night it runs in: the tick
-            # ends the night when the chapter changes to or from the default, `_night_at_change`)
             targets = self.look_lamps.for_look(run, chosen, ctx, t)
-            night = None if manual or default else applied_on
-            send = self.lamps.apply if fade_left is None else self.lamps.apply_again
-            away = self._left_alone_too(s)
+            # (the default's look has no night either, so it never ends the marks of the night it runs in: the tick ends the
+            # night when the chapter changes to or from the default, `_night_at_change`)
+            night = None if is_default(run.chapter.id) else night
+            send = self.lamps.apply_again if again else self.lamps.apply
+            away = self._left_alone_too(t.s)
             if away is not None:
                 self._set_left_right(away)
             lamp_fading = send(targets, fade_seconds, night=night)
@@ -1846,49 +1921,20 @@ class Engine:
                 self.lamps.recover()  # (after the look: one of a later night ends an earlier recovery)
         except Exception as exc:  # noqa: BLE001 — the lamps must never stop the rest of the look
             self.look_lamps.broke(exc)
-        for sc in chosen:
-            await self.exec.apply_scene(sc, fade_seconds=fade_seconds)
-        self.look_watch.learn_soon([c.id for c in chosen])  # for telling which lights a change by hand touched
-        # A slow fade is under way only when the Lutron Scene Fade integration took one on or the lamps started one:
-        # not in a dry run, nor when everything was sent directly (the integration is missing, or the lights were
-        # already there).
+        return lamp_fading
+
+    def _note_fade(self, fade_seconds: float, what: str, chapter: Chapter, variant: Variant | None, *, slow: bool) -> None:
+        """A slow fade is under way only when the Lutron Scene Fade integration took one on or the lamps started one (`slow`): not
+        in a dry run, nor when everything was sent directly (the integration is missing, or the lights were already there)."""
         self.look_on.transition = None
-        if transition and fade_seconds >= MIN_LUTRON_FADE_S and (self.exec.lutron_fades or lamp_fading):
+        if slow and fade_seconds >= MIN_LUTRON_FADE_S:
             since = self.now().replace(microsecond=0)
-            if fade_seconds_override is not None:
-                what = "template"
-            elif manual or quick:
-                what = "other"
-            else:
-                what = "chapter" if entering_chapter else "variant"
             self.look_on.transition = {
                 "since": since.isoformat(),
                 "until": (since + timedelta(seconds=fade_seconds)).isoformat(timespec="seconds"),
                 "what": what,
                 "label": variant.label if what == "variant" and variant else chapter.name,
             }
-        # The chapter and look the record is of: the ones fading out, while this look is only what follows them.
-        of, look = (closing["chapter_id"], closing["variant_key"]) if closing else (chapter.id, variant.key if variant else None)
-        music_on = self._start_music(chapter, f"{applied_on}|{of}", s, music)
-        if self.only_occupied.record:
-            self.only_occupied.record.awaits_arrival = False  # the look is up: nothing waits for someone to be seen any more
-        self.look_on.record = {
-            "date": applied_on,
-            "chapter_id": of,
-            "variant_key": look,
-            "at": self.now().isoformat(),
-            "scenes": [c.id for c in chosen],
-            "music": music_on,
-            "sky": ctx.get("sky"),  # the light level the look was chosen with: what it is held at while the sky is quiet
-        }
-        if closing:
-            self.look_on.record["closing"] = {"since": self.look_on.record["at"], "until": closing["until"]}
-        if s.resend_after_minutes is not None and fade_seconds >= MIN_LUTRON_FADE_S:
-            self.look_on.record["fade_ends"] = fade_ends.isoformat()  # for sending it again after an outage (`_look_fade_left`)
-        if self.ha.connected.is_set():
-            # A look has gone out since the connection: none is sent for the outage before it, however long that turns out to be.
-            self._back_at = self._resend = self._found_alive = self._first_judging = self._left_too = None
-        self._persist_runtime()
 
     def _start_music(self, chapter: Chapter, key: str, s: Settings, mode: str) -> dict:
         """Start the chapter's music if it is due (see `apply`), and return what is on for the applied record, which is
@@ -1999,19 +2045,7 @@ class Engine:
             found = self.timetable.what_runs(moment, *self.rows.resolve(day, s, live=True))
             run = self.timetable.running
             if chapter_id and (run is None or chapter_id != run.chapter.id):
-                # (The default is not started by hand while a chapter runs: its id is not among the day's chapters.)
-                tmpl, _, chapters = self.rows.resolve(day, s, live=True)
-                row = next((r for r in chapters if r.chapter_id == chapter_id), None)
-                ch = next((c for c in self.rows.chapters_for(day, s, live=True) if c.id == chapter_id), None)
-                run = Running(ch, row, day, carried=False, of_the_night=False) if row is not None and ch is not None else None
-                if run is not None and run.row.pending_condition:
-                    # Manually starting a waiting chapter counts as its trigger and releases any hold on it.
-                    if run.row.held_by and self.chapter_holds.active:
-                        hday = day if self.chapter_holds.active["chapter_id"] in {c.id for c in tmpl.chapters} else add_days(day, -1)
-                        self.remembered.released[self.rows.key(hday, self.chapter_holds.active["chapter_id"])] = now.isoformat()
-                    else:
-                        self.remembered.triggered[self.rows.key(day, chapter_id)] = now.isoformat()
-                    run.row.start = now.isoformat()
+                run = self._named(chapter_id, moment)
             if run is None:
                 return False
             self.hold.release("released by manual apply", "other")
@@ -2027,6 +2061,25 @@ class Engine:
             await self.apply(found.today, run, variant, entering_chapter=True, ctx=ctx, manual=True, music=music)
             self.wake()
             return True
+
+    def _named(self, chapter_id: str, moment: Moment) -> Running | None:
+        """The chapter of today a person named, as it runs once started by hand; what that remembers of a waiting one too. None:
+        today has none of that id."""
+        day, s, now = moment.day, moment.s, moment.now
+        # (The default is not started by hand while a chapter runs: its id is not among the day's chapters.)
+        tmpl, _, chapters = self.rows.resolve(day, s, live=True)
+        row = next((r for r in chapters if r.chapter_id == chapter_id), None)
+        ch = next((c for c in self.rows.chapters_for(day, s, live=True) if c.id == chapter_id), None)
+        run = Running(ch, row, day, carried=False, of_the_night=False) if row is not None and ch is not None else None
+        if run is not None and run.row.pending_condition:
+            # Manually starting a waiting chapter counts as its trigger and releases any hold on it.
+            if run.row.held_by and self.chapter_holds.active:
+                hday = day if self.chapter_holds.active["chapter_id"] in {c.id for c in tmpl.chapters} else add_days(day, -1)
+                self.remembered.released[self.rows.key(hday, self.chapter_holds.active["chapter_id"])] = now.isoformat()
+            else:
+                self.remembered.triggered[self.rows.key(day, chapter_id)] = now.isoformat()
+            run.row.start = now.isoformat()
+        return run
 
     async def test_scene(self, scene: CadenceScene) -> None:
         """Fire one Cadence Scene right now, outside the schedule (respects dry run)."""
