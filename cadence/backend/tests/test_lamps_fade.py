@@ -544,7 +544,7 @@ async def test_a_hold_stops_the_lamp_fade(engine, fake_ha):
     _freeze(engine, NINE)
     await engine.tick()
     assert engine.lamps.fading
-    engine._begin_hold("test")
+    engine.hold.begin("test")
     assert not engine.lamps.fading
     assert engine.store.get(KIND_RUNTIME, "state")["lamps"]["fade"] is None
     await engine.lamps.settle()

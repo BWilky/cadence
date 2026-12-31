@@ -348,7 +348,7 @@ async def _empty_and_dark(engine, fake_ha):
 
 async def test_swap_into_an_empty_vacant_day_keeps_a_manual_hold(engine, fake_ha):
     await _empty_and_dark(engine, fake_ha)
-    engine._begin_hold("test")
+    engine.hold.begin("test")
     await _settle()
     fake_ha.calls.clear()
     assert await commands.handle(engine, _swap(fade_minutes=0))
@@ -404,7 +404,7 @@ async def test_lutron_fade_setting_off(engine, fake_ha):
 
 async def test_hold_then_next_chapter(engine, fake_ha):
     await _running(engine, fake_ha, same_ids=False)
-    engine._begin_hold("dimmer moved")
+    engine.hold.begin("dimmer moved")
     assert await commands.handle(engine, _swap(when="next_chapter"))
     await engine.tick()
     assert engine.hold.active and fake_ha.calls == []

@@ -155,7 +155,7 @@ async def test_the_tail_is_dated_by_its_own_day(engine, fake_ha):
     assert engine.applied["music"]["key"] == f"{D}|late"  # its music is its own day's
     assert engine.lamps.night == D  # and so is the lamps' night
     _freeze(engine, at(1, 30, day=23))
-    engine._begin_hold("The lights were changed by hand")
+    engine.hold.begin("The lights were changed by hand")
     applied = copy.deepcopy(engine.applied)
     for minute in range(105, 3 * 60 + 1, 15):  # 01:45 to 03:00
         assert await _tick(engine, at(minute // 60, minute % 60, day=23)) == []  # not a new chapter on each tick
@@ -459,9 +459,9 @@ async def test_next_and_carry_over_name_the_night(engine, fake_ha):
     assert (st.carry_over.chapter_id, st.carry_over.until) == ("late", NIGHT_ENDS)
     assert [r.chapter_id for r in st.timeline] == ["morning", "dusk", "overnight"]  # tonight's Late is not on today's timeline
     _freeze(engine, at(2, 10, day=23))
-    engine._begin_hold("The lights were changed by hand")
+    engine.hold.begin("The lights were changed by hand")
     assert engine.hold.until == NIGHT_ENDS  # held until the night ends, where the hold is released
-    engine.release_hold()
+    engine.hold.release()
     await _tick(engine, at(7, 30, day=23))
     st = engine.last_status
     assert st.chapter["id"] == "morning" and st.next_chapter["id"] == "dusk"
@@ -1037,7 +1037,7 @@ async def test_a_manual_hold_during_a_tails_end(engine, fake_ha):
     await _tick(engine, at(23, 35))
     assert LATE in await _tick(engine, at(1, 0, day=23))
     _freeze(engine, at(1, 30, day=23))
-    engine._begin_hold("The lights were changed by hand")
+    engine.hold.begin("The lights were changed by hand")
     assert engine.hold.until == at(3, 0, day=23).isoformat()
     assert await _tick(engine, at(2, 0, day=23)) == [] and engine.hold.active
     assert CLOUDY in await _tick(engine, at(3, 5, day=23))
@@ -1451,7 +1451,7 @@ async def test_a_manual_hold_under_a_row_its_nights_hold_kept_waiting_lasts(engi
     await _held_past_midnight(engine, fake_ha)
     await _tick(engine, at(5, 30, day=23))
     _freeze(engine, at(5, 32, day=23))
-    engine._begin_hold("The lights were changed by hand")
+    engine.hold.begin("The lights were changed by hand")
     for m in range(33, 51):
         assert await _tick(engine, at(5, m, day=23)) == []
     assert engine.hold.active and not _logged(engine, "released at chapter change")

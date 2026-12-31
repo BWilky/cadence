@@ -312,14 +312,14 @@ async def test_a_hold_across_the_restart_is_kept(engine, fake_ha, store, tmp_pat
     await fake_ha.fire(EVENING_LED, "on")  # another scene pressed: a hold; the look's own LED stays lit
     await _judged()
     assert engine.hold.active
-    hold = engine.hold.model_dump()
+    hold = engine.hold.record.model_dump()
     said = _said(engine)
     again = await _restart(engine, fake_ha, store, tmp_path)
     await again.tick()
     await _settle()
-    assert again.hold.model_dump() == hold and again.active_leds == {SUNNY_LED}
+    assert again.hold.record.model_dump() == hold and again.active_leds == {SUNNY_LED}
     await _switch(fake_ha, HALL, "off")
     await fake_ha.fire(SUNNY_LED, "off")  # a change while it holds is not judged
     await _judged()
-    assert again.hold.model_dump() == hold and _said(again) == said
+    assert again.hold.record.model_dump() == hold and _said(again) == said
     assert store.get(KIND_RUNTIME, "state")["hold"] == hold

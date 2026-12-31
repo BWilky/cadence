@@ -541,7 +541,7 @@ async def test_a_lull_before_no_sooner_than_does_nothing(site):
 async def test_a_manual_hold_is_released_as_the_fade_out_begins(site):
     e, ha = site
     _freeze(e, at("21:30"))
-    e._begin_hold("The lights were changed by hand")
+    e.hold.begin("The lights were changed by hand")
     _quiet_since(ha, "21:40")
     assert _faded(await _tick(e, at("21:54"))) == [] and e.hold.active
     assert _faded(await _tick(e, at("21:55"))) == [("scene.night_quiet", 600)]
@@ -666,7 +666,7 @@ async def test_someone_seen_during_the_fade_out_ends_a_manual_hold_too(site):
     _quiet_since(ha, "21:40")
     await _tick(e, at("21:55"))
     _freeze(e, at("21:56"))
-    e._begin_hold("The lights were changed by hand")
+    e.hold.begin("The lights were changed by hand")
     assert _pressed(await _tick(e, at("21:57"))) == [] and e.hold.active and e.last_status.closing is not None
     _someone(ha)
     assert _pressed(await _tick(e, at("21:58"))) == ["scene.evening"] and "closing" not in e.applied
@@ -704,10 +704,10 @@ async def test_a_fade_out_whose_end_is_gone_brings_nothing_back_under_a_manual_h
     _quiet_since(ha, "21:40")
     await _tick(e, at("21:55"))
     _freeze(e, at("21:56"))
-    e._begin_hold("The lights were changed by hand")
+    e.hold.begin("The lights were changed by hand")
     _new_end(e, None)
     assert _pressed(await _tick(e, at("21:57"))) == [] and e.hold.active
-    e.release_hold()
+    e.hold.release()
     assert _pressed(await _tick(e, at("21:58"))) == ["scene.evening"] and "closing" not in e.applied
 
 
@@ -721,7 +721,7 @@ async def test_a_fade_out_whose_end_is_gone_waits_for_a_hold_that_begins_on_the_
     _tmpl(e, _ch("evening", clock("18:30"), "evening_dark", fade_minutes=5), default="nightlight", presence=PresenceConfig(**_block(sensor=LOUNGE)))
     assert _pressed(await _tick(e, at("21:57"))) == [] and e.last_status.closing is not None
     assert e.hold.active and e.hold.reason == LIGHTS_FOUND_ON and _journal(e, "hold_released") == []
-    e.release_hold()
+    e.hold.release()
     assert _pressed(await _tick(e, at("21:58"))) == ["scene.evening"] and "closing" not in e.applied
 
 

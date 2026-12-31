@@ -690,19 +690,19 @@ async def test_every_other_hold_stays_when_a_dry_run_goes_off(store, fake_ha, tm
     await site.change("exterior", dry_run=True)
     await site.change("exterior", dry_run=False)
     assert ext.hold.active and _of(store, "exterior", "Manual hold") == []
-    ext.release_hold("released by code")
+    ext.hold.release("released by code")
 
     s = site.main.settings()
     s.dry_run = True
     site.main.save_settings(s)
     await _held_by_another(site, fake_ha, ext)
-    site.main._begin_hold("the lights were changed")
+    site.main.hold.begin("the lights were changed")
     s.dry_run = False
     site.main.save_settings(s)
     await site.change("exterior", dry_run=False)
     await _pass(site)
     assert ext.hold.active and site.main.hold.active
-    ext.release_hold("released by code")
+    ext.hold.release("released by code")
 
     await site.change("exterior", dry_run=True)
     await _held_by_another(site, fake_ha, ext)
@@ -913,7 +913,7 @@ async def test_a_removal_stops_everything_under_way(store, fake_ha, tmp_path, mo
     monkeypatch.setattr(hands, "SETTLE_S", 600)
     await fake_ha.fire("switch.led_x_night", "off")  # at the wall
     change = HandChange(lights=[("light.x_wall", "off")], scene=None, source="wall", by=None, known=True)
-    w = {"change": change, "names": {}, "look": look_key(ext.applied), "holds": ext._holds_begun, "lamps": set()}
+    w = {"change": change, "names": {}, "look": look_key(ext.applied), "holds": ext.hold.begun, "lamps": set()}
     until = time.time() + 600
     ext._check_landing(w, {"switch.led_x_night"}, until)
     ext.expected_leds["switch.led_x_night"] = ("on", until)

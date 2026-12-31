@@ -410,7 +410,7 @@ async def _two_days(e: Engine) -> list[dict]:
         for _ in range(8):
             await asyncio.sleep(0)  # (the posts go out in a task of their own)
         step["activity"] = [x["entry"]["message"] for x in e.events[said:] if x.get("type") == "log"]
-        fields = {"applied": e.applied, "hold": e.hold.model_dump(), "journal": e.journal.dump(), "saved": e.store.get(KIND_RUNTIME, "state")}
+        fields = {"applied": e.applied, "hold": e.hold.record.model_dump(), "journal": e.journal.dump(), "saved": e.store.get(KIND_RUNTIME, "state")}
         for key, value in _json(fields).items():
             step[key] = _change(last.get(key), value)
             last[key] = value

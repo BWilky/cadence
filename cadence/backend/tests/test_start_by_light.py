@@ -506,14 +506,14 @@ async def test_a_chapter_started_by_light_can_be_held_and_ended_by_a_waiting_end
     fake_ha.set("binary_sensor.asleep", "off")
     _lux(fake_ha, 30)
     await _walk(engine, at(17, 30), at(17, 40))
-    engine._begin_hold("The lights were changed by hand")
+    engine.hold.begin("The lights were changed by hand")
     assert engine.hold.active and engine.hold.until.startswith("2026-09-22T19:43:20")  # until Dusk's sun time
     assert await _walk(engine, at(17, 41), at(17, 44)) and engine.hold.active
     calls = await _tick(engine, at(17, 45))
     assert not engine.hold.active and _logged(engine, "released at chapter change")
     assert _scenes(calls) == [DUSK_FADE] and _chapter(engine) == "dusk"
     await _walk(engine, at(17, 46), at(17, 50))
-    engine._begin_hold("The lights were changed by hand")
+    engine.hold.begin("The lights were changed by hand")
     assert engine.hold.active and engine.hold.until is None  # until the chapter ends: its end may come first
     fake_ha.set("binary_sensor.asleep", "on")
     calls = await _tick(engine, at(18, 10))
@@ -611,7 +611,7 @@ async def test_a_chapter_by_light_waits_to_be_the_next_one(engine, fake_ha):
         sent += _scenes(await _tick(engine, when))
         assert _chapter(engine) == "daytime" and _next(engine) == ("afternoon", at(18, 0).isoformat())
         if when == at(17, 50):
-            engine._begin_hold("The lights were changed by hand")
+            engine.hold.begin("The lights were changed by hand")
             assert engine.hold.until == at(18, 0).isoformat()
     assert engine.sky_reading.steady and engine.triggered == {} and _by_light(engine) == []
     sent += _scenes(await _tick(engine, at(18, 0)))

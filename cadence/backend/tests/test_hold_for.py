@@ -316,7 +316,7 @@ async def test_a_hold_from_before_the_upgrade_ends_at_the_next_chapter(engine, f
     _freeze(engine, NINE)
     await engine.tick()
     # A hold the building's "hold for a fixed time" began: its record has an end and no `timed`.
-    engine.hold = ManualHold(active=True, since=NINE.isoformat(), until=(NINE + timedelta(minutes=30)).isoformat(), reason="x")
+    engine.hold.record = ManualHold(active=True, since=NINE.isoformat(), until=(NINE + timedelta(minutes=30)).isoformat(), reason="x")
     engine._persist_runtime()
     rt = store.get(KIND_RUNTIME, "state")
     rt["hold"].pop("timed")

@@ -282,13 +282,13 @@ async def test_whoever_comes_while_nothing_can_be_sent_gets_the_look_at_the_chap
     have not just come. Not when Cadence is switched on: that brings the look at once, whoever is there."""
     await _nightlight(site)
     if why == "a manual hold":
-        site._begin_hold("Held from the app")
+        site.hold.begin("Held from the app")
     else:
         await site.switch_off()
     _hall(site.ha, "on")
     assert await _tick(site, at("22:00")) == [] and site.applied["variant_key"] == "quiet"
     if why == "a manual hold":
-        site.release_hold("released by the test")
+        site.hold.release("released by the test")
     else:
         await site.switch_on()
     calls = await _tick(site, at("22:01"))

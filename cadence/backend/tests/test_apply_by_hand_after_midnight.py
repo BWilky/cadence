@@ -298,7 +298,9 @@ async def test_a_press_and_a_tick_at_one_moment_give_one_answer(tmp_path, moment
         else:
             await engine.tick()
         run = engine._running
-        answers.append((run.chapter.id, run.row.start, run.day, run.of_the_night, engine._hold_end, engine.ended, engine.triggered, _of(engine)))
+        answers.append(
+            (run.chapter.id, run.row.start, run.day, run.of_the_night, engine.hold.chapter_end, engine.ended, engine.triggered, _of(engine))
+        )
         await engine.stop()
         store.close()
     assert answers[0] == answers[1]

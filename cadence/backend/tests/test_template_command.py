@@ -117,7 +117,7 @@ async def test_fade_is_instant_timed_or_the_chapters_own(engine, fake_ha):
 
 async def test_swap_releases_a_hold(engine, fake_ha):
     await _running(engine, fake_ha)
-    engine._begin_hold("dimmer moved")
+    engine.hold.begin("dimmer moved")
     assert await commands.handle(engine, _swap(fade_minutes=0))
     assert not engine.hold.active and fake_ha.calls == [OCC]
 

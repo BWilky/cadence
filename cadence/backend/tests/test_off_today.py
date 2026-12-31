@@ -791,7 +791,7 @@ async def test_switched_on_in_a_quiet_building_the_evening_fades_out_from_there(
 
 async def test_a_manual_hold_in_force_stays_and_goes_at_the_next_chapter(site):
     e, _ = site
-    e._begin_hold("The lights were changed by hand")
+    e.hold.begin("The lights were changed by hand")
     await e.switch_off()
     await _all_day(e, ("22:05", 22))
     await e.switch_on()

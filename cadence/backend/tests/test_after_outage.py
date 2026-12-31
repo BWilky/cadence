@@ -321,7 +321,7 @@ async def test_nothing_is_sent_under_a_manual_hold(engine, fake_ha, store, tmp_p
     fake_ha.calls.clear()
     again = await _restart(engine, fake_ha, store, tmp_path, NINE + HOUR)
     assert again.hold.active
-    await _nothing_now_or_later(again, fake_ha, lambda: again.release_hold("released by code"))
+    await _nothing_now_or_later(again, fake_ha, lambda: again.hold.release("released by code"))
 
 
 async def test_nothing_is_sent_while_cadence_is_off(engine, fake_ha, store, tmp_path):
@@ -721,13 +721,13 @@ async def _ends_chapter(engine) -> str:
 
 
 async def _ends_hold(engine) -> str | None:
-    engine._begin_hold("The lights were changed by hand")
-    engine.release_hold("released by code")  # over again before the next tick
+    engine.hold.begin("The lights were changed by hand")
+    engine.hold.release("released by code")  # over again before the next tick
     return None
 
 
 async def _ends_resume(engine) -> str:
-    engine.hold.active = True  # a hold in force since before the outage
+    engine.hold.record.active = True  # a hold in force since before the outage
     engine.resume_hold("released from the panel")
     return "Resumed: back to"
 
@@ -1693,7 +1693,7 @@ async def test_where_they_are_not_set_right_the_lines_come(engine, fake_ha, stor
         _left_too(again, False)
     if why == "a hold begins":
         assert not _logged(again, FOUND)
-        again._begin_hold("Held from the app")
+        again.hold.begin("Held from the app")
     for minutes in (1, 2, 8):
         await _nights_tick(again, back + timedelta(minutes=minutes))
     assert _logged(again, FOUND) == lines and set(again.lamps.left) == set(DOORS) and not _logged(again, "set right too")
@@ -1888,7 +1888,7 @@ async def test_two_starts_before_home_assistant_answers_are_one_power_cut(engine
 
 # ---- the limits
 async def _holding(engine) -> None:
-    engine._begin_hold("Held from the app")
+    engine.hold.begin("Held from the app")
 
 
 async def _switched_off(engine) -> None:
@@ -1901,7 +1901,7 @@ async def _nobody_there(engine) -> None:
     engine.store.put("template", "cabins", {**raw, "presence": presence})
     engine.ha.set(SENSOR, "off", _age_s=7200)
     await _nights_tick(engine, engine.now())
-    engine.release_hold("released by the test")
+    engine.hold.release("released by the test")
     engine.presence.state = "empty"
     engine._persist_runtime()
 
@@ -1918,7 +1918,7 @@ async def test_what_stops_the_look_leaves_the_marks(engine, fake_ha, store, tmp_
     assert not _sent_to(fake_ha, *DOORS) and set(again.lamps.left) == set(DOORS) and not _logged(again, "Back after")
     if limit is _nobody_there:
         return
-    again.release_hold("released by the test")
+    again.hold.release("released by the test")
     await again.switch_on()
     for when in (_night(20, 21), _night(23, 30), _night(23, 45)):
         await _nights_tick(again, when)
@@ -1938,7 +1938,7 @@ async def test_a_chapter_that_changed_meanwhile_sets_them_right(engine, fake_ha,
 
 
 async def _a_timed_hold(engine) -> None:
-    engine._begin_hold("Held from the app")  # (for ten minutes: they are up when Cadence is back)
+    engine.hold.begin("Held from the app")  # (for ten minutes: they are up when Cadence is back)
     assert engine.hold.timed
 
 
@@ -1965,7 +1965,7 @@ async def test_whatever_else_brings_the_look_up_sets_them_right(engine, fake_ha,
     await _guest(fake_ha, SWITCH, 0)
     await _nights_tick(engine, _night(20))
     if before is _holding:  # (one that lasts until the next chapter)
-        engine._begin_hold("Held from the app", by_hand=False)
+        engine.hold.begin("Held from the app", by_hand=False)
     else:
         await before(engine)
     again = await _power_cut(engine, fake_ha, store, tmp_path, _night(20), levels={DOOR: 100})
@@ -2135,10 +2135,10 @@ async def test_a_change_before_the_first_tick_is_a_guests(engine, fake_ha, store
 
 async def test_a_hold_begun_while_the_look_waits_leaves_the_marks(engine, fake_ha, store, tmp_path):
     again = await _waiting_for_keypads(engine, fake_ha, store, tmp_path)
-    again._begin_hold("Held from the app")
+    again.hold.begin("Held from the app")
     fake_ha.set(LED, "off")
     await _nights_tick(again, _night(0, 12))
-    again.release_hold("released by the test")
+    again.hold.release("released by the test")
     await _nights_tick(again, _night(1))
     assert set(again.lamps.left) == {DOOR} and _shows(fake_ha, DOOR) == {DOOR: 100} and not _logged(again, "Back after")
 

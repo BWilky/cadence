@@ -291,9 +291,9 @@ async def test_a_timed_hold_running_out_is_as_before(engine, fake_ha):
 
 
 async def test_a_release_by_code_is_not_a_resume(engine, fake_ha):
-    """`release_hold` itself is unchanged: only the two places a person resumes put the look back."""
+    """`Hold.release` itself is unchanged: only the two places a person resumes put the look back."""
     await _lit_and_held(engine, fake_ha, None)
-    engine.release_hold("released from Home Assistant", "resume")
+    engine.hold.release("released from Home Assistant", "resume")
     await engine.tick()
     await _settle()
     assert not engine.hold.active and _fades(fake_ha) == []
@@ -301,7 +301,7 @@ async def test_a_release_by_code_is_not_a_resume(engine, fake_ha):
 
 async def test_resume_with_no_hold_sends_nothing(engine, fake_ha):
     await _lit_and_held(engine, fake_ha, None)
-    engine.release_hold("released by manual apply", "other")
+    engine.hold.release("released by manual apply", "other")
     await engine.tick()
     fake_ha.calls.clear()
     said = len(engine.events)
@@ -327,7 +327,7 @@ async def test_a_hold_begun_again_before_the_tick_stands(engine, fake_ha):
     when it ends at the next chapter."""
     await _lit_and_held(engine, fake_ha, None)
     await _resume(engine)
-    engine._begin_hold("The lights were changed by hand")
+    engine.hold.begin("The lights were changed by hand")
     await engine.tick()
     await _settle()
     assert engine.hold.active and _fades(fake_ha) == [] and not _logged(engine, "Resumed")
@@ -404,7 +404,7 @@ async def test_resume_on_a_chapter_carried_from_yesterday_puts_its_look_back(eng
     assert CLOUDY in await _tick(engine, at(23, 35))
     await _tick(engine, at(0, 30, day=23))
     assert engine.last_status.carry_over.chapter_id == "overnight"
-    engine._begin_hold("The lights were changed by hand")
+    engine.hold.begin("The lights were changed by hand")
     await _resume(engine)
     calls = await _tick(engine, at(0, 35, day=23))
     assert CLOUDY in calls
@@ -418,7 +418,7 @@ async def test_resume_on_a_chapter_after_midnight_puts_its_look_back(engine, fak
     await _tick(engine, at(23, 35))
     assert LATE_FADE in await _tick(engine, at(1, 0, day=23))
     _freeze(engine, at(1, 10, day=23))
-    engine._begin_hold("The lights were changed by hand")
+    engine.hold.begin("The lights were changed by hand")
     await _resume(engine)
     calls = await _tick(engine, at(1, 15, day=23))
     assert calls.count(LATE_AT_ONCE) == 1 and LATE_FADE not in calls
@@ -429,7 +429,7 @@ async def test_resume_on_a_chapter_after_midnight_puts_its_look_back(engine, fak
 async def test_resume_under_the_default_puts_the_defaults_look_back(engine, fake_ha):
     await _evening_then_night(engine, fake_ha)
     _freeze(engine, at(23, 10))
-    engine._begin_hold("The lights were changed by hand")
+    engine.hold.begin("The lights were changed by hand")
     await _resume(engine)
     calls = await _tick(engine, at(23, 15))
     assert CLOUDY in calls
@@ -443,7 +443,7 @@ async def test_resume_with_nothing_running_sends_nothing(engine, fake_ha):
     await _tick(engine, at(9, 0))
     await _tick(engine, at(12, 5))
     _freeze(engine, at(13, 0))
-    engine._begin_hold("The lights were changed by hand")
+    engine.hold.begin("The lights were changed by hand")
     await _resume(engine)
     assert await _tick(engine, at(13, 15)) == []
     assert not engine.hold.active and not _logged(engine, "Resumed")
@@ -458,7 +458,7 @@ async def test_resume_on_one_storyline_leaves_the_other(engine, store, fake_ha, 
     ext = _storyline(store, fake_ha, tmp_path)
     _freeze(ext, NINE)
     await ext.tick()
-    ext._begin_hold("The lights were changed by hand")
+    ext.hold.begin("The lights were changed by hand")
     fake_ha.calls.clear()
     await _resume(ext)
     assert ext._resumed and not engine._resumed
@@ -683,7 +683,7 @@ async def test_the_command_event_with_a_storyline_resumes_that_storyline(engine,
     ext = _storyline(store, fake_ha, tmp_path)
     _freeze(ext, NINE)
     await ext.tick()
-    ext._begin_hold("The lights were changed by hand")
+    ext.hold.begin("The lights were changed by hand")
     fake_ha.calls.clear()
     await fake_ha.emit_event("cadence_command", {"command": "resume", "storyline": "exterior"})
     await asyncio.sleep(0.05)

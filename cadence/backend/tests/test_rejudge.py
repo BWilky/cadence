@@ -145,7 +145,7 @@ async def test_a_booking_added_before_decide_by_replaces_the_decision_from_the_n
     assert _extras(eng) == [False, "Quiet day"]
     assert _said(eng) == ["'Weekdays' takes 2026-09-22: Vacant (Tuesday)"]
     await _tick(eng, DAY, 9, 30)
-    eng._begin_hold("The lights were changed by hand")
+    eng.hold.begin("The lights were changed by hand")
     assert _template_posted(fake_ha) == ["Vacant", "rule", "Weekdays · Tuesday"]
     days = _posts(fake_ha, "sensor.cadence_days")[-1]
     _booking(fake_ha, DAY, "Group visit")
@@ -1070,7 +1070,7 @@ async def test_a_replacement_with_nothing_left_to_start_today_comes_in_at_once(e
     await _tick(eng, DAY, 0, 5)
     await _tick(eng, DAY, 9, 0)
     assert eng.applied["chapter_id"] == "daytime_am"
-    eng._begin_hold("The lights were changed by hand")
+    eng.hold.begin("The lights were changed by hand")
     _cancel(fake_ha, "Group visit")
     _stale(eng)
     n = len(fake_ha.calls)

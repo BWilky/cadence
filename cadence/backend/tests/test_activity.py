@@ -75,7 +75,7 @@ async def test_midnight_empties_the_journal_and_carries_a_hold(engine, fake_ha):
     _freeze(engine, datetime(2026, 9, 22, 23, 50, tzinfo=TZ))
     await engine.tick()
     assert [e["t"][:10] for e in engine.last_status.events] == ["2026-09-22"]
-    engine._begin_hold("switch.led_evening turned off by hand")
+    engine.hold.begin("switch.led_evening turned off by hand")
     _freeze(engine, datetime(2026, 9, 23, 0, 0, 30, tzinfo=TZ))
     await engine.tick()
     assert engine.hold.active
@@ -250,7 +250,7 @@ async def test_transition_clears_when_it_ends_and_when_a_hold_starts(engine, fak
         _freeze(engine, LOBBY_DAY + timedelta(minutes=21))
     else:
         _freeze(engine, LOBBY_DAY + timedelta(minutes=5))  # mid-fade
-        engine._begin_hold("switch.led_day_sunny turned off by hand")
+        engine.hold.begin("switch.led_day_sunny turned off by hand")
     await engine.tick()
     assert engine.last_status.transition is None
     assert engine.store.get(KIND_RUNTIME, "state")["transition"] is None
@@ -695,11 +695,11 @@ async def test_a_restart_keeps_a_manual_hold(engine, fake_ha, store, tmp_path, h
     _configure(engine, fake_ha)
     _freeze(engine, _at(held))
     await engine.tick()
-    engine._begin_hold("switch.led_day_sunny turned off by hand")
-    hold = engine.hold.model_dump()
+    engine.hold.begin("switch.led_day_sunny turned off by hand")
+    hold = engine.hold.record.model_dump()
     again = await _restart(fake_ha, store, tmp_path, _at(restart))  # the same chapter still runs on the building's clock
     await again.tick()
-    assert again.hold.active and again.hold.model_dump() == hold
+    assert again.hold.active and again.hold.record.model_dump() == hold
     assert again.last_status.hold.active
 
 
@@ -707,7 +707,7 @@ async def test_the_upgrade_from_a_version_that_did_not_save_the_place_keeps_a_ma
     _configure(engine, fake_ha)
     _freeze(engine, _at((14, 0)))
     await engine.tick()
-    engine._begin_hold("switch.led_day_sunny turned off by hand")
+    engine.hold.begin("switch.led_day_sunny turned off by hand")
     rt = store.get(KIND_RUNTIME, "state")
     del rt["place"]  # as 0.15.0 and earlier saved it: this start reads the clock in UTC until Home Assistant connects
     store.put(KIND_RUNTIME, "state", rt)

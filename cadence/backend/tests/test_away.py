@@ -374,7 +374,7 @@ async def test_leds_moving_during_the_fade_back_are_not_a_hold(engine, fake_ha):
 
 async def test_a_hold_does_not_keep_the_building_off_away_lights(engine, fake_ha):
     await _left(engine, fake_ha)
-    engine._begin_hold("pressed by hand")
+    engine.hold.begin("pressed by hand")
     _freeze(engine, NINE + timedelta(minutes=61))
     await engine.tick()
     assert _sent(fake_ha) == [AWAY_DAY] and not engine.hold.active

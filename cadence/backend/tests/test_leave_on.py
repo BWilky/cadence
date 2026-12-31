@@ -383,7 +383,7 @@ async def test_a_lamp_back_from_unreachable_is_as_before(engine, fake_ha):
 
 async def test_during_a_hold_it_is_as_before(engine, fake_ha):
     await _up(engine, fake_ha)
-    engine._begin_hold("Held from the app")
+    engine.hold.begin("Held from the app")
     await _set(fake_ha, CHANDELIER, 100)
     await _over(engine)
     assert _said(engine) == [f"Held from the app: holding until {_until(engine)}"] and engine.lamps.left_on == set()
@@ -392,7 +392,7 @@ async def test_during_a_hold_it_is_as_before(engine, fake_ha):
 async def test_a_hold_begun_before_it_is_judged(engine, fake_ha):
     await _up(engine, fake_ha)
     await _set(fake_ha, CHANDELIER, 100)
-    engine._begin_hold("Held from the app")
+    engine.hold.begin("Held from the app")
     await _over(engine)
     assert _said(engine)[-1] == f"{ON}: not put back, a hold began" and fake_ha.calls == []
     assert engine.lamps.by_hand == {CHANDELIER} and engine.lamps.left_on == set()

@@ -208,7 +208,7 @@ async def test_a_night_with_nothing_more_to_come_hands_over_to_the_new_day_thoug
     await site.lamps.settle()
     await ha.fire("light.a", "on", **ha.lamps["light.a"], brightness=200, **CT)  # a guest, at the door
     _freeze(site, at("00:10", 23))
-    site._begin_hold("The lights were changed by hand")
+    site.hold.begin("The lights were changed by hand")
     assert await _tick(site, at("00:15", 23)) == [] and site.hold.active and set(site.lamps.left) == {"light.a"}
     _plan(site, DAY, template_id="occupied", chapter_overrides=[ChapterOverride(chapter_id="late", enabled=False)])
     assert _pressed(await _tick(site, at("00:30", 23))) == ["scene.day_cloudy"]

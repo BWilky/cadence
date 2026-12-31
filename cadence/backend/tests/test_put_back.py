@@ -846,8 +846,8 @@ async def test_no_restore_when_a_hold_began_meanwhile(engine, fake_ha, how):
         await _judged()
         assert engine.hold.active
     else:  # a hold that began and was ended again (Resume) during the wait
-        engine._begin_hold("Someone was here")
-        engine.release_hold("released from Home Assistant", "resume")
+        engine.hold.begin("Someone was here")
+        engine.hold.release("released from Home Assistant", "resume")
     await _still()
     assert _restores(fake_ha) == []
     assert _said(engine)[-1] == f"{TEXT}: not put back, a hold began"

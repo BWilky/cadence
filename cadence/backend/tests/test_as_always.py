@@ -130,7 +130,7 @@ async def test_a_storyline_outside_with_a_default_beneath_it_does_what_it_did(mo
             case "23 09:00":
                 run.ha.set("sensor.lux", "900", device_class="illuminance")
             case "23 21:00":
-                run.eng._begin_hold("The lights were changed by hand")
+                run.eng.hold.begin("The lights were changed by hand")
             case "24 00:30":  # today's template is changed while last night's marked chapter is still to come
                 answer["swap"] = await run.eng.swap_template({"template_id": "open", "when": "next_chapter"})
             case "24 02:00":  # and that chapter is running
@@ -239,7 +239,7 @@ async def test_a_storyline_indoors_that_runs_when_occupied_on_some_days_does_wha
             await run.ha.fire(entity, state)
         match moment:
             case "23 20:00":
-                run.eng._begin_hold("The lights were changed by hand")
+                run.eng.hold.begin("The lights were changed by hand")
             case "23 21:00":
                 run.eng.resume_hold("released from the app")
             case "24 02:00":
@@ -312,7 +312,7 @@ async def test_a_second_storyline_of_a_site_and_the_first_beside_it_do_what_they
             case "22 17:00":
                 ha.set("sensor.lux", "20", device_class="illuminance")
             case "22 21:00":
-                run.beside._begin_hold("The lights were changed by hand")
+                run.beside.hold.begin("The lights were changed by hand")
             case "22 21:30":  # (the hold is on until the next chapter, at 22:30)
                 await run.restart()
             case "23 09:00":

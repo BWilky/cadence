@@ -152,7 +152,7 @@ async def test_arrival_during_fade_off_brings_lamps_back(engine, fake_ha, now):
 
 async def test_motion_during_fade_restores_lamps_set_by_hand(engine, fake_ha, now):
     await _in_use(engine, fake_ha, now)
-    engine._begin_hold("dimmer moved")
+    engine.hold.begin("dimmer moved")
     _freeze(engine, NINE + timedelta(minutes=61))
     await engine.tick()
     assert engine.presence.state == "fading_off" and engine.presence.by_hand and engine.lamps.fading
@@ -309,7 +309,7 @@ async def test_lamps_alone_go_back_when_a_template_change_waits(engine, fake_ha,
 
 async def test_the_lamp_snapshot_survives_a_restart(engine, fake_ha, store, now):
     await _in_use(engine, fake_ha, now)
-    engine._begin_hold("dimmer moved")
+    engine.hold.begin("dimmer moved")
     _freeze(engine, NINE + timedelta(minutes=61))
     await engine.tick()
     assert engine.presence.state == "fading_off" and engine.presence.by_hand
@@ -461,7 +461,7 @@ async def test_an_off_scene_lamp_going_on_or_off_wakes_the_engine(engine, fake_h
 # ----------------------------------------------------------------------------- a lamp error never stops the building
 async def test_a_lamp_error_never_stops_the_fade_off_or_the_return(engine, fake_ha, now, monkeypatch):
     await _in_use(engine, fake_ha, now)
-    engine._begin_hold("dimmer moved")
+    engine.hold.begin("dimmer moved")
 
     def broken(*_args, **_kwargs):
         raise RuntimeError("lamps broke")

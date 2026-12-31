@@ -129,7 +129,7 @@ async def _whole_day(tmp_path, name: str, *, late: bool) -> list[dict]:
             ha.set("binary_sensor.occ", "on")
         elif hhmm == "22 09:30":
             _freeze(eng, when)
-            eng._begin_hold("The lights were changed by hand")
+            eng.hold.begin("The lights were changed by hand")
         elif hhmm == "22 12:00":  # a restart
             await eng.stop()
             eng = make_engine(store, ha, tmp_path)
@@ -508,7 +508,7 @@ async def test_an_end_releases_a_manual_hold(engine, fake_ha):
     _template(engine, _ch("day", clock("08:00"), end=clock("12:00")), _ch("evening", clock("18:00"), "evening_dark"))
     await _tick(engine, at(9, 0))
     _freeze(engine, at(9, 30))
-    engine._begin_hold("The lights were changed by hand")
+    engine.hold.begin("The lights were changed by hand")
     await _tick(engine, at(11, 0))
     assert engine.hold.active
     assert await _tick(engine, at(12, 5)) == []
@@ -525,7 +525,7 @@ async def test_a_hold_begun_after_the_end_lasts_until_the_next_chapter(engine, f
     await _tick(engine, at(9, 0))
     await _tick(engine, at(12, 5))
     _freeze(engine, at(13, 0))
-    engine._begin_hold("The lights were changed by hand")
+    engine.hold.begin("The lights were changed by hand")
     await _tick(engine, at(13, 15))
     assert engine.hold.active
     assert EVENING in await _tick(engine, at(18, 0))
@@ -534,11 +534,11 @@ async def test_a_hold_begun_after_the_end_lasts_until_the_next_chapter(engine, f
 
 async def _hold_under(engine, when, *chapters: Chapter) -> None:
     """The template `chapters`, a tick at `when`, and a hold begun by hand five minutes later; it says its line."""
-    engine.release_hold()
+    engine.hold.release()
     _template(engine, *chapters)
     await _tick(engine, when)
     _freeze(engine, when + timedelta(minutes=5))
-    engine._begin_hold("The lights were changed by hand")
+    engine.hold.begin("The lights were changed by hand")
 
 
 async def test_a_hold_is_announced_until_the_end_when_that_comes_first(engine, fake_ha):
@@ -587,7 +587,7 @@ async def test_a_hold_begun_just_after_an_end_is_not_announced_until_a_time_alre
     _template(engine, _ch("day", clock("08:00"), end=clock("12:00")), _ch("evening", clock("18:00"), "evening_dark"))
     await _tick(engine, at(11, 59) + timedelta(seconds=58))
     _freeze(engine, at(12, 0) + timedelta(seconds=3))
-    engine._begin_hold("The lights were changed by hand")
+    engine.hold.begin("The lights were changed by hand")
     assert engine.hold.until == at(18, 0).isoformat()
     assert _logged(engine, "The lights were changed by hand: holding until 18:00")
     assert not _logged(engine, "holding until 12:00")
@@ -597,14 +597,14 @@ async def test_a_hold_begun_just_after_an_end_is_not_announced_until_a_time_alre
     await _tick(engine, at(18, 1))
     assert not engine.hold.active  # released when Evening starts
     # A waiting end whose hard latest (12:00) passed before the next tick: not "until the chapter ends" either.
-    engine.release_hold()
+    engine.hold.release()
     fake_ha.set("binary_sensor.door", "on")
     door = ChapterStart(kind="sensor", entity_id="binary_sensor.door", to_state="off", latest="12:00")
     _template(engine, _ch("day", clock("08:00"), end=door), _ch("evening", clock("18:00"), "evening_dark"))
     await _tick(engine, at(11, 59, day=23) + timedelta(seconds=58))
-    assert engine._hold_end == {"until": None, "by": at(12, 0, day=23).isoformat()}
+    assert engine.hold.chapter_end == {"until": None, "by": at(12, 0, day=23).isoformat()}
     _freeze(engine, at(12, 0, day=23) + timedelta(seconds=3))
-    engine._begin_hold("The lights were changed by hand")
+    engine.hold.begin("The lights were changed by hand")
     assert engine.hold.until == at(18, 0, day=23).isoformat()
 
 
@@ -620,13 +620,13 @@ async def test_a_hold_the_tick_begins_as_an_end_passes_is_announced_as_after_it(
     engine.store.put(KIND_TEMPLATE, "standard_day", t.model_dump())
     await _tick(engine, at(9, 0))
     await _tick(engine, at(11, 59) + timedelta(seconds=58))
-    assert engine.presence.state == "empty" and engine._hold_end == {"until": at(12, 0).isoformat()}
+    assert engine.presence.state == "empty" and engine.hold.chapter_end == {"until": at(12, 0).isoformat()}
     fake_ha.set(OFF_LED, "off")  # someone switched a light on
     await _tick(engine, at(12, 0) + timedelta(seconds=5))
     assert engine.hold.active and engine.hold.until == at(18, 0).isoformat()
     assert not _logged(engine, "holding until 12:00")
     # A waiting end that comes on the very tick that begins the hold: not "until the chapter ends", for it has ended.
-    engine.release_hold()
+    engine.hold.release()
     await _tick(engine, at(19, 0))
     fake_ha.set(OFF_LED, "on")
     fake_ha.set("binary_sensor.door", "on")
@@ -635,7 +635,7 @@ async def test_a_hold_the_tick_begins_as_an_end_passes_is_announced_as_after_it(
     engine.store.put(KIND_TEMPLATE, "standard_day", t.model_copy(update={"chapters": chapters}).model_dump())
     for when in (at(9, 0, day=23), at(9, 15, day=23)):
         await _tick(engine, when)
-    assert _chapter(engine) == "day" and engine.presence.state == "empty" and engine._hold_end == {"until": None}
+    assert _chapter(engine) == "day" and engine.presence.state == "empty" and engine.hold.chapter_end == {"until": None}
     fake_ha.set("binary_sensor.door", "off")  # the end comes
     fake_ha.set(OFF_LED, "off")  # and a light is switched on
     await _tick(engine, at(9, 20, day=23))
@@ -678,7 +678,7 @@ async def test_a_hold_with_no_end_in_sight_is_announced_as_before(engine, fake_h
     known, exactly as before."""
     _configure(engine, fake_ha)
     await _hold_under(engine, at(9, 0), _ch("day", clock("08:00")), _ch("evening", clock("18:00"), "evening_dark"))
-    assert engine.hold.until == at(18, 0).isoformat() and engine._hold_end is None
+    assert engine.hold.until == at(18, 0).isoformat() and engine.hold.chapter_end is None
     engine.store.put(KIND_PLAN, "2026-09-23", DayPlan(date="2026-09-23", chapters=[]).model_dump())
     await _hold_under(engine, at(9, 0), _ch("day", clock("08:00")))
     assert engine.hold.until is None
@@ -865,7 +865,7 @@ async def test_an_end_keeps_a_hold_before_home_assistant_has_said_where_the_buil
     _template(engine, _ch("day", clock("08:00"), end=clock("12:00")), _ch("evening", clock("18:00"), "evening_dark"))
     await _tick(engine, at(9, 0))
     _freeze(engine, at(9, 30))
-    engine._begin_hold("The lights were changed by hand")
+    engine.hold.begin("The lights were changed by hand")
     engine._place = None
     await _tick(engine, at(12, 5))
     assert engine.last_status.chapter is None and engine.hold.active

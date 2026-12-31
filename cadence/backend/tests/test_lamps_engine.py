@@ -240,7 +240,7 @@ async def test_nothing_is_sent_to_a_returning_lamp_during_a_hold(engine, fake_ha
     _freeze(engine, NINE)
     await engine.tick()
     await engine.lamps.settle()
-    engine._begin_hold("test")
+    engine.hold.begin("test")
     await engine.tick()
     assert not engine.lamps.running
     await fake_ha.fire("light.a", "unavailable")
@@ -255,7 +255,7 @@ async def test_a_hold_stops_the_check(engine, fake_ha, slow_checks):
     _freeze(engine, NINE)
     await engine.tick()
     await asyncio.sleep(0.05)  # the burst has gone out; the first check is still to come
-    engine._begin_hold("test")
+    engine.hold.begin("test")
     await engine.lamps.settle()
     assert len(_sent_to(fake_ha, "light.a")) == 1  # the burst, and no re-send
     assert not [e for e in engine.store.recent_log() if "did not reach" in e["message"]]

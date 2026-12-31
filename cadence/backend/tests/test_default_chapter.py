@@ -192,7 +192,7 @@ async def test_the_default_takes_over_when_a_chapter_ends(engine, fake_ha):
     _tmpl(engine, _ch("day", clock("08:00"), end=clock("12:00")), _ch("evening", clock("18:00"), "evening_dark"))
     assert SUNNY in await _tick(engine, at(9, 0))
     _freeze(engine, at(9, 30))
-    engine._begin_hold("The lights were changed by hand")
+    engine.hold.begin("The lights were changed by hand")
     calls = await _tick(engine, at(12, 5))
     assert ("lutron_scene_fade", "fade_to_scene", None, {"scene": "scene.day_cloudy", "duration": 600}) in calls  # its own fade
     assert not engine.hold.active and [e["why"] for e in _journal(engine, "hold_released")] == ["chapter"]
@@ -247,7 +247,7 @@ async def test_one_run_across_midnight(engine, fake_ha):
     while when <= at(0, 10, day=23):
         if when == at(23, 55):
             _freeze(engine, when)
-            engine._begin_hold("The lights were changed by hand")
+            engine.hold.begin("The lights were changed by hand")
             engine._chapter_restores = 2
         assert await _tick(engine, when) == [], when
         assert _chapter(engine) == "default:night" and engine.last_status.chapter["start"] == at(23, 0).isoformat()
@@ -260,7 +260,7 @@ async def test_one_run_across_midnight(engine, fake_ha):
     assert not [e for e in engine.journal.events if e["type"] in ("chapter", "hold_released", "applied", "variant")]
     assert not [e for e in engine.events[said:] if e.get("type") == "log" and e["entry"]["kind"] == "chapter"]
     # A look change of the default after midnight: the same run, under the date it took over on.
-    engine.release_hold()
+    engine.hold.release()
     _freeze(engine, at(0, 15, day=23))
     await fake_ha.fire("binary_sensor.hall", "on")
     assert _scene_calls(await _tick(engine, at(0, 15, day=23))) == [SUNNY]
@@ -276,7 +276,7 @@ async def test_another_default_takes_over_at_midnight(engine, fake_ha):
     _tmpl(engine, _ch("morning", clock("07:00"), "evening_dark"), default="glow", tid="other", name="Other")
     _plan(engine, TOMORROW, template_id="other")
     _freeze(engine, at(23, 55))
-    engine._begin_hold("The lights were changed by hand")
+    engine.hold.begin("The lights were changed by hand")
     calls = await _tick(engine, at(0, 5, day=23))
     assert SUNNY in calls
     assert _chapter(engine) == "default:glow" and engine.last_status.chapter["start"] == at(0, 0, day=23).isoformat()
@@ -537,7 +537,7 @@ async def test_a_first_tick_on_utc_notes_no_chapter_for_the_night(store, fake_ha
 async def test_a_restart_under_the_default_sends_nothing(engine, fake_ha, store, tmp_path):
     await _evening_then_night(engine, fake_ha)
     _freeze(engine, at(23, 10))
-    engine._begin_hold("The lights were changed by hand")
+    engine.hold.begin("The lights were changed by hand")
     await engine.stop()
     again = make_engine(store, fake_ha, tmp_path)
     assert await _tick(again, at(23, 20)) == []
@@ -554,9 +554,9 @@ async def test_next_names_the_default_at_the_end(engine, fake_ha):
     nxt = {"id": "default:night", "name": "Night", "at": at(12, 0).isoformat(), "kind": "clock", "beneath": True}
     assert engine.last_status.next_chapter == nxt
     _freeze(engine, at(9, 30))
-    engine._begin_hold("The lights were changed by hand")
+    engine.hold.begin("The lights were changed by hand")
     assert engine.hold.until == at(12, 0).isoformat()  # held until the end, where the hold is released
-    engine.release_hold()
+    engine.hold.release()
     # A waiting end: when it comes is not known.
     fake_ha.set("binary_sensor.door", "on")
     _tmpl(engine, _ch("day", clock("08:00"), end=DOOR), _ch("evening", clock("18:00"), "evening_dark"))
@@ -608,7 +608,7 @@ async def test_a_day_that_runs_nothing_breaks_the_defaults_run(engine, fake_ha):
     assert await _tick(engine, at(12, 0, day=23)) == []
     assert engine.last_status.chapter is None
     _freeze(engine, at(12, 5, day=23))
-    engine._begin_hold("The lights were changed by hand")
+    engine.hold.begin("The lights were changed by hand")
     said = len(_journal(engine, "chapter"))
     assert CLOUDY in await _tick(engine, at(0, 5, day=24))
     assert _chapter(engine) == "default:night" and engine.last_status.chapter["start"] == at(0, 0, day=24).isoformat()
@@ -1383,9 +1383,9 @@ async def test_a_one_storyline_site_with_no_default_publishes_as_before(engine, 
     while when <= at(2, 0, day=23):
         if when == at(9, 30):
             _freeze(engine, when)
-            engine._begin_hold("The lights were changed by hand")
+            engine.hold.begin("The lights were changed by hand")
         if when == at(11, 0):
-            engine.release_hold()
+            engine.hold.release()
         await _tick(engine, when)
         await _settle()
         st = engine.last_status
@@ -1399,7 +1399,7 @@ async def test_a_one_storyline_site_with_no_default_publishes_as_before(engine, 
         assert tuple(attrs["tomorrow"]) == MAIN_TOMORROW_KEYS and all(tuple(r) == MAIN_TOMORROW_ROW_KEYS for r in attrs["tomorrow"]["chapters"])
         _, chapter = _posted(fake_ha, CHAPTER_ENTITY)
         assert tuple(chapter) == MAIN_CHAPTER_ENTITY_KEYS, when
-        assert engine._hold_end is None, when
+        assert engine.hold.chapter_end is None, when
         when += timedelta(minutes=30)
     assert engine.hold.until is None or not engine.hold.active
 
@@ -1506,7 +1506,7 @@ async def test_a_hold_begun_just_after_an_end_with_the_default_after_it_names_no
     await _tick(engine, at(11, 59) + timedelta(seconds=58))
     assert engine.last_status.next_chapter["at"] == at(12, 0).isoformat()
     _freeze(engine, at(12, 0) + timedelta(seconds=3))
-    engine._begin_hold("The lights were changed by hand")
+    engine.hold.begin("The lights were changed by hand")
     assert engine.hold.active and engine.hold.until is None
     assert _logged(engine, "The lights were changed by hand: holding until the next chapter")
     await _tick(engine, at(12, 0) + timedelta(seconds=10))
@@ -1554,9 +1554,9 @@ async def test_next_names_another_default_that_takes_over_at_midnight(engine, fa
     midnight = at(0, 0, day=23).isoformat()
     assert engine.last_status.next_chapter == {"id": "default:glow", "name": "Glow", "at": midnight, "kind": "clock", "beneath": True}
     _freeze(engine, at(23, 30))
-    engine._begin_hold("The lights were changed by hand")
+    engine.hold.begin("The lights were changed by hand")
     assert engine.hold.until == midnight
-    engine.release_hold()
+    engine.hold.release()
     fake_ha.set("sensor.lux", "100")
     assert await _tick(engine, at(23, 40)) == []  # twenty minutes before the other default
     assert engine.last_status.sky["held"] == "chapter_end"

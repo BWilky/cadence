@@ -450,12 +450,12 @@ async def test_no_auto_attribute_is_posted_and_the_state_word_is_running(engine,
         return state, attrs["icon"]
 
     assert await posted() == ("running", "mdi:robot-outline")
-    engine._begin_hold("The lights were changed by hand")
+    engine.hold.begin("The lights were changed by hand")
     assert await posted() == ("hold", "mdi:hand-back-left-outline")
     await engine.switch_off()
     assert await posted() == ("off", "mdi:robot-off-outline")
     await engine.switch_on()
-    engine.release_hold("over", "resume")
+    engine.hold.release("over", "resume")
     assert await posted() == ("running", "mdi:robot-outline")
     engine.save_settings(engine.settings().model_copy(update={"default_template_id": None}))
     assert (await posted())[0] == "idle"

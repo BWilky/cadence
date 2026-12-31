@@ -251,7 +251,7 @@ async def test_the_same_chapter_already_on_is_not_sent_again(eng, fake_ha, monke
         fake_ha.set("binary_sensor.motion", "on")
     await _tick(eng, DAY, 8, 0)
     assert _sent(fake_ha, 0) == [QUIET]
-    eng._begin_hold("The lights were changed by hand")
+    eng.hold.begin("The lights were changed by hand")
     _booking(fake_ha, DAY, "Group visit")
     n, changes = len(fake_ha.calls), _changes(eng, monkeypatch)
     await _read(eng, 8, 15)
@@ -361,7 +361,7 @@ async def test_a_reset_that_gives_the_day_back_to_its_rule_changes_nothing(eng, 
     _booking(fake_ha, DAY, "Group visit")
     await _tick(eng, DAY, 0, 5)
     await _tick(eng, DAY, 8, 0)
-    eng._begin_hold("The lights were changed by hand")
+    eng.hold.begin("The lights were changed by hand")
     n, changes = len(fake_ha.calls), _changes(eng, monkeypatch)
     planner.reset_day(eng, DAY)
     await _tick(eng, DAY, 8, 1)

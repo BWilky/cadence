@@ -341,7 +341,7 @@ async def _upgrade_while_running(store, fake_ha, tmp_path, setup=None, *, hold: 
     _freeze(before, when)
     await _two_ticks(before)
     if hold:
-        before._begin_hold("test")
+        before.hold.begin("test")
         before._persist_runtime()
     assert ("media_player", "media_play", {"entity_id": "media_player.bar"}, None) in fake_ha.calls  # the music is on
     assert not any(ch.get("ref") for ch in store.get("template", "standard_day")["chapters"])

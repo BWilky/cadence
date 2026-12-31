@@ -309,7 +309,7 @@ async def _three_days(tmp_path, clock: dict, *, second: bool) -> tuple[list[dict
             "posted": [post for post in ha.posted[posted:] if post[0] in FIRST],
             "status": first.last_status.model_dump(),
             "applied": first.applied,
-            "hold": first.hold.model_dump(),
+            "hold": first.hold.record.model_dump(),
             "journal": first.journal.dump(),
             "stored": stored,
             "mirrored": {path: scene for path, scene in ha.scene_configs.items() if "_x_" not in path},

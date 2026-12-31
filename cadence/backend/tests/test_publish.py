@@ -62,7 +62,7 @@ async def test_apply_resume_and_show_commands(engine, fake_ha):
     _configure(engine, fake_ha)
     _freeze(engine, datetime(2026, 9, 22, 9, 0, tzinfo=TZ))
     await engine.tick()
-    engine.hold.active = True
+    engine.hold.record.active = True
     assert await commands.handle(engine, {"command": "resume"})
     assert not engine.hold.active
     first = engine.last_status.timeline[0]

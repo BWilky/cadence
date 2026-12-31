@@ -399,7 +399,7 @@ async def test_a_hold_does_not_stop_a_preview(engine, fake_ha):
     _lamps(engine, fake_ha)
     fake_ha.hang = {"light.a": 0.1}
     lamp_editing.lamp_preview(engine, {"light.a": LampLevel(brightness=80)})
-    engine._begin_hold("test")
+    engine.hold.begin("test")
     await engine.lamps.settle()
     assert _pct(fake_ha, "light.a") == 80
 

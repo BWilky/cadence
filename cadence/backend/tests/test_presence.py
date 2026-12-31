@@ -326,7 +326,7 @@ async def test_motion_during_fade_brings_look_back(engine, fake_ha):
 
 async def test_motion_during_fade_restores_hand_levels(engine, fake_ha):
     await _in_use_then_quiet(engine, fake_ha)
-    engine._begin_hold("dimmer moved")
+    engine.hold.begin("dimmer moved")
     _freeze(engine, NINE + timedelta(minutes=61))
     await engine.tick()
     assert engine.presence.state == "fading_off" and engine.presence.by_hand

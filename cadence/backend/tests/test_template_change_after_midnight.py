@@ -140,7 +140,7 @@ async def test_yesterdays_evening_fades_out_as_if_nothing_had_been_changed(store
 @pytest.mark.parametrize("how", [None, *CHANGES])
 async def test_a_manual_hold_on_yesterdays_evening_stays_until_the_building_is_quiet(store, fake_ha, tmp_path, how):
     e, ha = await _after_midnight(store, fake_ha, tmp_path, end=UNTIL_FOUR)
-    e._begin_hold("dimmed at the wall")
+    e.hold.begin("dimmed at the wall")
     if how:
         assert await _change(e, ha, how, "00:20") == []
     assert await _sent(e, "00:25") == [] and e.hold.active and _logged(e, "Manual hold released") == []
@@ -226,7 +226,7 @@ async def test_nothing_of_yesterdays_evening_is_sent_again_when_cadence_can_act_
     once, and that is the evening's: its record is as it was."""
     e, ha = await _after_midnight(store, fake_ha, tmp_path, end=UNTIL_FOUR, music=_playlist("A"))
     if held:
-        e._begin_hold("dimmed at the wall")
+        e.hold.begin("dimmed at the wall")
     await _settle()
     ha.calls.clear()
     on = copy.deepcopy(e.applied)
@@ -369,7 +369,7 @@ async def test_nothing_of_that_default_is_sent_again_when_cadence_can_act_again(
     """But for the look of what is running, which switching Cadence on brings back at once: that default's own."""
     e, ha = await _under_nightlight(store, fake_ha, tmp_path)
     if held:
-        e._begin_hold("dimmed at the wall")
+        e.hold.begin("dimmed at the wall")
     on = copy.deepcopy(e.applied)
     await _stop_sending(e, why)
     await _sent(e, "00:15")
@@ -503,7 +503,7 @@ async def test_a_look_never_sent_is_not_on_in_a_building_in_use_either(store, fa
     ha.set(OFF_LED, "off")
     assert await _sent(e, "00:15") == [] and e.presence.state == "in_use" and e.hold.active and e.applied["noted"]
     assert await _change(e, ha, how, "00:20") == [] and e.applied["deferred"] and e.hold.active
-    e.release_hold()
+    e.hold.release()
     ha.set("sensor.lux", "100")
     assert await _sent(e, "00:25") == await _sent(e, "06:59") == []
     assert _pressed(await _sent(e, "07:00")) == ["scene.day_sunny"]

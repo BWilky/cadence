@@ -266,7 +266,7 @@ def _standing(eng: Engine) -> dict:
         own = {"settings": doc.pop("settings"), "storyline": doc}
     return {
         "applied": eng.applied,
-        "hold": eng.hold.model_dump(),
+        "hold": eng.hold.record.model_dump(),
         "journal": eng.journal.dump(),
         "saved": eng.store.get(KIND_RUNTIME, "state"),
         **own,
@@ -425,7 +425,7 @@ async def _whole_day(monkeypatch, tmp_path: Path, name: str, *, late: bool, occu
         if hhmm == "22 08:30":
             ha.set("binary_sensor.occ", "on")
         elif hhmm == "22 09:30":
-            run.eng._begin_hold("The lights were changed by hand")
+            run.eng.hold.begin("The lights were changed by hand")
         elif hhmm == "22 11:00":
             answer["apply_again"] = await run.eng.manual_apply(None, None)
         elif hhmm == "22 12:00":
@@ -439,7 +439,7 @@ async def _whole_day(monkeypatch, tmp_path: Path, name: str, *, late: bool, occu
             ha.set("binary_sensor.asleep", "on")
         elif hhmm == "22 23:30":
             ha.set("binary_sensor.lounge", "off")
-            run.eng._begin_hold("The lights were changed by hand")
+            run.eng.hold.begin("The lights were changed by hand")
         await run.tick()
         run.write(**answer)
         when += timedelta(minutes=15)

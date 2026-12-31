@@ -224,7 +224,7 @@ async def test_nothing_is_judged_in_an_empty_building(engine, fake_ha):
 
 async def test_a_change_during_a_hold_is_not_judged(engine, fake_ha):
     await _look_up(engine, fake_ha)
-    engine._begin_hold("Someone was here")
+    engine.hold.begin("Someone was here")
     before = _said(engine)
     await _switch(fake_ha, HALL, "off")
     await fake_ha.fire(SUNNY_LED, "off")
@@ -342,7 +342,7 @@ async def test_odd_target_values_are_ignored(engine, fake_ha):
 async def test_a_second_change_after_the_hold_ended_holds_again(engine, fake_ha):
     await _look_up(engine, fake_ha)
     await fake_ha.fire(SUNNY_LED, "off")  # the hold begins
-    engine.release_hold("resumed", why="resume")  # Resume, inside the two seconds
+    engine.hold.release("resumed", why="resume")  # Resume, inside the two seconds
     await fake_ha.fire(EVENING_LED, "on")  # and Evening pressed, still inside them
     assert engine.hold.active and engine.hold.reason == LOOK  # a hold again, at once, as before
     await _judged()
@@ -373,7 +373,7 @@ async def test_a_hold_that_ended_inside_the_wait_is_said_so(engine, fake_ha):
     engine.hand_change = dict(before)
     await _switch(fake_ha, HALL, "off")
     await fake_ha.fire(SUNNY_LED, "off")
-    engine.release_hold("resumed", why="resume")
+    engine.hold.release("resumed", why="resume")
     await _judged()
     assert not engine.hold.active
     assert _said(engine)[-1] == "Hall Pots switched off at a wall control: the hold had already ended"

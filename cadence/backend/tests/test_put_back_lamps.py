@@ -399,7 +399,7 @@ async def test_lamps_on_a_hold_chapter_are_as_before(engine, fake_ha, mode):
 
 async def test_lamps_during_a_hold_are_as_before(engine, fake_ha):
     await _lamps_up(engine, fake_ha)
-    engine._begin_hold("Held from the app")
+    engine.hold.begin("Held from the app")
     await _at_its_switch(fake_ha)
     await _judged()
     await _still()
@@ -702,7 +702,7 @@ async def test_a_new_look_ends_the_landing_check(engine, fake_ha):
 
 async def test_a_hold_ends_the_landing_check(engine, fake_ha):
     await _pressed_and_never_lit(engine, fake_ha, 0.6)
-    engine._begin_hold("Held from the app")
+    engine.hold.begin("Held from the app")
     await asyncio.sleep(0.7)
     await _settle()
     assert len(_restores(fake_ha)) == 1
