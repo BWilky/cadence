@@ -265,7 +265,7 @@ def _standing(eng: Engine) -> dict:
         doc = eng.store.base.get(KIND_STORYLINE, eng.storyline)
         own = {"settings": doc.pop("settings"), "storyline": doc}
     return {
-        "applied": eng.applied,
+        "applied": eng.look_on.record,
         "hold": eng.hold.record.model_dump(),
         "journal": eng.day_journal.record.dump(),
         "saved": eng.store.get(KIND_RUNTIME, "state"),

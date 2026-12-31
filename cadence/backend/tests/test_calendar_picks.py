@@ -625,7 +625,7 @@ async def _look_by(eng, fake_ha, by: str = "a pick") -> None:
     nl._site(eng, nl._chapter("hall", "Hall", "00:00", nl._look(nl._named("group_in"))), named=(BY[by],))
     _say_in(fake_ha, by, days=3)
     await nl._tick(eng, DAY, 2, 30)
-    assert eng.applied["variant_key"] == "group"
+    assert eng.look_on.record["variant_key"] == "group"
     fake_ha.unanswered_calendars.add(SOUTH)
 
 
@@ -636,7 +636,7 @@ async def test_a_look_follows_the_calendar_for_48_hours_while_it_cannot_be_read(
     for hh, look in ((1, "group"), (3, "plain")):
         _stale(eng)
         await nl._tick(eng, after, hh, 30)
-        assert eng.applied["variant_key"] == look, hh
+        assert eng.look_on.record["variant_key"] == look, hh
 
 
 @pytest.mark.parametrize("by", BY)
@@ -660,7 +660,7 @@ async def test_a_look_by_a_pick_runs_on_past_midnight(eng, fake_ha, how):
     if picked_on:
         _pick(fake_ha, DAY, "Occupied")
     await nl._tick(eng, DAY, 20)
-    assert eng.applied["variant_key"] == "group"
+    assert eng.look_on.record["variant_key"] == "group"
     if how == "a pick, its calendar out since":
         fake_ha.unanswered_calendars.add(SOUTH)
         _stale(eng)
@@ -671,7 +671,7 @@ async def test_a_look_by_a_pick_runs_on_past_midnight(eng, fake_ha, how):
         if mm == 15:
             _stale(eng)
         await nl._tick(eng, day, hh, mm)
-        looks.append(eng.applied["variant_key"])
+        looks.append(eng.look_on.record["variant_key"])
     assert looks == ["group"] * 7 and _sent(fake_ha, n) == []
 
 
@@ -683,7 +683,7 @@ async def test_music_that_starts_after_midnight_follows_a_pick_on_its_own_day(en
     nxt = DAY + timedelta(days=1)
     for day, hh, mm in ((DAY, 23, 0), (nxt, 0, 0), (nxt, 0, 20), (nxt, 0, 30)):
         await nl._tick(eng, day, hh, mm)
-    assert eng.applied["chapter_id"] == "late" and _started(fake_ha) == ["xmas"]
+    assert eng.look_on.record["chapter_id"] == "late" and _started(fake_ha) == ["xmas"]
     eng.exec.cancel_all_fades()
 
 
@@ -694,7 +694,7 @@ async def test_a_look_by_a_calendar_that_cannot_be_read_goes_on_asking_for_it(en
     n = _reads(fake_ha)
     for mm in (0, 1, 2):
         await nl._tick(eng, DAY, 9, mm)
-        assert eng.applied["variant_key"] == "group"
+        assert eng.look_on.record["variant_key"] == "group"
     assert _reads(fake_ha) == n + 3
 
 
@@ -713,7 +713,7 @@ async def test_a_day_a_person_has_in_hand_keeps_its_looks_during_an_outage(eng, 
     for mm in (40, 59):
         _stale(eng)
         await nl._tick(eng, DAY, 9, mm)
-        assert eng.applied["variant_key"] == "group" and _sent(fake_ha, n) == []
+        assert eng.look_on.record["variant_key"] == "group" and _sent(fake_ha, n) == []
 
 
 async def test_the_preview_of_a_rule_follows_a_pick(eng, fake_ha):

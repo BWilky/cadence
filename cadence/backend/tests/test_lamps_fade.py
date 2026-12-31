@@ -530,7 +530,7 @@ async def test_chapter_fade_moves_the_lamps_and_sets_transition(engine, fake_ha)
     _lamps(engine, fake_ha, fade=20)
     _freeze(engine, NINE)
     await engine.tick()
-    assert engine.lamps.fading and engine.transition["what"] == "chapter"  # no Lutron fade is needed for it
+    assert engine.lamps.fading and engine.look_on.transition["what"] == "chapter"  # no Lutron fade is needed for it
     assert not engine.exec.lutron_fades
     assert engine.store.get(KIND_RUNTIME, "state")["lamps"]["fade"]["seconds"] == 1200
     await asyncio.sleep(0.01)  # the fade's first pass, in the background
@@ -571,10 +571,10 @@ async def test_a_reconnect_keeps_the_transition_of_a_lamp_fade(engine, fake_ha):
     _lamps(engine, fake_ha, fade=20)
     _freeze(engine, NINE)
     await engine.tick()
-    assert engine.transition["what"] == "chapter"
+    assert engine.look_on.transition["what"] == "chapter"
     engine._on_connection(False)
     engine._on_connection(True)
-    assert engine.lamps.fading and engine.transition["what"] == "chapter"
+    assert engine.lamps.fading and engine.look_on.transition["what"] == "chapter"
     await _done(engine.lamps)
 
 
@@ -587,7 +587,7 @@ async def test_a_lamp_error_never_stops_the_tick(engine, fake_ha, monkeypatch, c
     monkeypatch.setattr(engine.lamps, "ensure_stepping", broken)
     with caplog.at_level(logging.WARNING):
         await engine.tick()
-    assert engine.last_status is not None and engine.applied["chapter_id"] == "daytime_am"
+    assert engine.last_status is not None and engine.look_on.record["chapter_id"] == "daytime_am"
     assert any(rec.getMessage() == "the lamp fade could not be carried on" for rec in caplog.records)
     await engine.lamps.settle()
 

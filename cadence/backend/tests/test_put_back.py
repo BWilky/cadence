@@ -84,7 +84,7 @@ async def _ready(engine, fake_ha, **chapter) -> None:
     """Daytime's Sunny look up and landed, its own slow fade long over, on a chapter that puts its lights back."""
     await _look_up(engine, fake_ha, "put_back", **chapter)
     engine.exec.forget_lutron_fades()
-    engine.transition = None
+    engine.look_on.transition = None
     await _settle()
     fake_ha.calls.clear()
 
@@ -92,7 +92,7 @@ async def _ready(engine, fake_ha, **chapter) -> None:
 async def _mid_fade(engine, fake_ha, into: timedelta, mode: str = "put_back") -> None:
     """Daytime's 20-minute entry fade under way, `into` it: the look's LED has not lit yet."""
     await _look_up(engine, fake_ha, mode)
-    assert engine.exec.lutron_fades and engine.transition is not None
+    assert engine.exec.lutron_fades and engine.look_on.transition is not None
     fake_ha.set(SUNNY_LED, "off")  # (as it is until the fade lands)
     engine.look_watch.active_leds.discard(SUNNY_LED)
     engine.look_watch.expected_leds[SUNNY_LED] = ("on", time.time() + 20 * 60 + 60)
@@ -192,7 +192,7 @@ async def test_a_wall_change_is_put_back(engine, fake_ha, monkeypatch):
     assert _said(engine) == [f"{TEXT}: put back"]
     assert engine.telling.hand_change == {"at": NINE.isoformat(timespec="seconds"), "text": TEXT, "outcome": "put_back"}
     assert engine.day_journal.record.events == journal  # no entry in the day journal
-    assert engine.applied["scenes"] == ["day_sunny"] and engine.look_watch.expected_leds[SUNNY_LED][0] == "on"
+    assert engine.look_on.record["scenes"] == ["day_sunny"] and engine.look_watch.expected_leds[SUNNY_LED][0] == "on"
     await engine.tick()
     assert engine.last_status.hand_change["outcome"] == "put_back" and engine.last_status.hold.active is False
 
@@ -221,7 +221,7 @@ async def test_a_restore_leaves_every_lamps_by_hand_mark(engine, fake_ha):
 # ----------------------------------------------------------------------------- during the chapter's own slow fade
 async def test_a_restore_during_the_entry_fade_fades_on(engine, fake_ha):
     await _mid_fade(engine, fake_ha, timedelta(minutes=5))
-    transition = dict(engine.transition)
+    transition = dict(engine.look_on.transition)
     await _step(engine, fake_ha, PORCH, 140)  # the fade steps the look's lights, before the change and during the wait
     await _wall(fake_ha, pressed=EVENING_LED, led=OFF_LED)  # Evening pressed at a wall keypad, five minutes in
     await _step(engine, fake_ha, PORCH, 145)
@@ -235,7 +235,7 @@ async def test_a_restore_during_the_entry_fade_fades_on(engine, fake_ha):
     assert [c[:2] for c in fake_ha.calls] == [("lutron_scene_fade", "stop"), ("lutron_scene_fade", "fade_to_scene")]
     assert fake_ha.calls[-1][3] == {"scene": SUNNY, "duration": 900}
     assert _restores(fake_ha) == []
-    assert engine.transition == transition  # the chapter still arrives when it would have
+    assert engine.look_on.transition == transition  # the chapter still arrives when it would have
     assert engine.look_watch.expected_leds[SUNNY_LED][0] == "on" and engine.look_watch.expected_leds[SUNNY_LED][1] > time.time() + 900
     assert _said(engine) == [f"{TEXT}: put back"]
     await fake_ha.fire(EVENING_LED, "off")  # the fade's end: the scene is pressed, its LED lights
@@ -265,7 +265,7 @@ async def test_a_restore_that_fades_on_is_not_checked_for_landing(engine, fake_h
 async def test_a_look_fading_only_its_lamps_presses_its_scenes(engine, fake_ha):
     await _mid_fade(engine, fake_ha, timedelta(minutes=5))
     engine.exec.forget_lutron_fades()  # no Lutron fade job runs for the keypad scene; the transition is the lamps'
-    assert engine.transition is not None
+    assert engine.look_on.transition is not None
     await _wall(fake_ha, pressed=EVENING_LED, led=OFF_LED)
     await _judged()
     await _still()
@@ -373,7 +373,7 @@ async def test_a_restore_near_the_fades_end_presses_the_scene(engine, fake_ha):
     await _still()
     assert [c[:2] for c in fake_ha.calls] == [("lutron_scene_fade", "stop"), ("scene", "turn_on")]
     assert len(_restores(fake_ha)) == 1
-    assert engine.transition is None
+    assert engine.look_on.transition is None
 
 
 # ----------------------------------------------------------------------------- the wait
@@ -671,7 +671,7 @@ async def test_a_restore_waits_for_a_look_being_applied(engine, fake_ha):
     await _settle()
     await asyncio.sleep(0.05)
     assert _restores(fake_ha) == []
-    assert engine.applied["chapter_id"] == "meal_lunch"
+    assert engine.look_on.record["chapter_id"] == "meal_lunch"
     assert _said(engine) == [f"{TEXT}: not put back, the chapter changed"]
 
 
@@ -744,7 +744,7 @@ async def test_gives_up_after_ten_in_a_chapter(engine, fake_ha, monkeypatch):
     _freeze(engine, NINE.replace(hour=13, minute=20))  # Daytime again, its afternoon chapter
     await engine.tick()
     await _settle()
-    assert not engine.hold.active and engine.applied["chapter_id"] == "daytime_pm"
+    assert not engine.hold.active and engine.look_on.record["chapter_id"] == "daytime_pm"
     await _landed(fake_ha)
     for k in list(engine.look_watch.expected_leds):
         engine.look_watch.expected_leds[k] = (engine.look_watch.expected_leds[k][0], time.time() - 1)
@@ -783,7 +783,7 @@ async def test_no_restore_once_the_chapter_has_changed(engine, fake_ha, what):
         fake_ha.set("sensor.lux", "100")  # Daytime's Cloudy look
         _freeze(engine, NINE + timedelta(seconds=5))
     await engine.tick()
-    assert engine.applied["chapter_id" if what == "chapter" else "variant_key"] == ("meal_lunch" if what == "chapter" else "cloudy")
+    assert engine.look_on.record["chapter_id" if what == "chapter" else "variant_key"] == ("meal_lunch" if what == "chapter" else "cloudy")
     await _still()
     assert _restores(fake_ha) == []
     assert _said(engine) == [f"{TEXT}: not put back, the {what} changed"]

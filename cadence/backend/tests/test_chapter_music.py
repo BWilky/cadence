@@ -83,7 +83,7 @@ async def test_a_change_of_look_does_not_touch_the_music(daytime, fake_ha):
     fake_ha.set("sensor.lux", "100")
     _freeze(daytime, datetime(2026, 9, 22, 9, 20, tzinfo=TZ))
     await _tick(daytime)
-    assert daytime.applied["variant_key"] == "cloudy"  # the look did change, inside the same chapter
+    assert daytime.look_on.record["variant_key"] == "cloudy"  # the look did change, inside the same chapter
     assert ("scene", "turn_on", {"entity_id": "scene.day_cloudy"}, None) in fake_ha.calls
     assert len(_media(fake_ha)) == before  # not a volume, not a playlist: nothing
 
@@ -95,7 +95,7 @@ async def test_the_next_chapter_starts_its_own_music_and_one_without_leaves_it(d
     _freeze(daytime, datetime(2026, 9, 22, 12, 0, tzinfo=TZ))  # Lunch: no music of its own
     await _tick(daytime)
     assert _started(fake_ha) == ["coffee"]
-    assert daytime.applied["chapter_id"] == "meal_lunch" and daytime.applied["music"]["ran"] is False
+    assert daytime.look_on.record["chapter_id"] == "meal_lunch" and daytime.look_on.record["music"]["ran"] is False
     _freeze(daytime, datetime(2026, 9, 22, 13, 30, tzinfo=TZ))  # the afternoon: its own
     await _tick(daytime)
     assert _started(fake_ha) == ["coffee", "xmas"]
@@ -131,7 +131,7 @@ async def test_picking_a_look_by_hand_leaves_the_music_and_starting_the_chapter_
     await _tick(daytime)
     assert await commands.handle(daytime, {"command": "apply", "chapter_id": "daytime_am", "variant_key": "cloudy"})
     await _settle()
-    assert daytime.applied["variant_key"] == "cloudy" and _started(fake_ha) == ["coffee"]
+    assert daytime.look_on.record["variant_key"] == "cloudy" and _started(fake_ha) == ["coffee"]
     assert await commands.handle(daytime, {"command": "apply", "chapter_id": "daytime_am"})  # "start this chapter now"
     await _settle()
     assert _started(fake_ha) == ["coffee", "coffee"]
@@ -178,14 +178,14 @@ async def test_a_music_choice_is_used_on_the_days_that_pass_its_conditions(dayti
     await _tick(daytime)
     assert _started(fake_ha) == ["xmas"]
     assert _volumes(fake_ha)[-1] == 0.3  # the chapter's own zones and fades: it inherits them
-    assert daytime.applied["music"]["choice"] == "xmas"
+    assert daytime.look_on.record["music"]["choice"] == "xmas"
 
 
 async def test_outside_its_dates_the_chapters_own_music_plays(daytime, fake_ha):
     _give_music(daytime, "daytime_am", [FADE_UP, COFFEE], choices=[_christmas()])
     _freeze(daytime, datetime(2026, 9, 22, 9, 0, tzinfo=TZ))
     await _tick(daytime)
-    assert _started(fake_ha) == ["coffee"] and daytime.applied["music"]["choice"] is None
+    assert _started(fake_ha) == ["coffee"] and daytime.look_on.record["music"]["choice"] is None
 
 
 async def test_a_choice_can_set_its_own_zones_and_fades(daytime, fake_ha):
@@ -457,14 +457,14 @@ def _music_lines(engine) -> list[str]:
 async def test_a_music_choice_by_a_named_condition_that_holds(hall, fake_ha):
     nl._booking(fake_ha, nl.DAY, "Choir visit")
     await nl._tick(hall, nl.DAY, 9)
-    assert _started(fake_ha) == ["xmas"] and hall.applied["music"]["choice"] == "group"
+    assert _started(fake_ha) == ["xmas"] and hall.look_on.record["music"]["choice"] == "group"
     assert _music_lines(hall) == ["Music for 'Hall' · Group music"]
 
 
 async def test_a_music_choice_by_a_named_condition_that_does_not_hold(hall, fake_ha):
     nl._booking(fake_ha, nl.NEXT, "Choir visit")
     await nl._tick(hall, nl.DAY, 9)
-    assert _started(fake_ha) == ["coffee"] and hall.applied["music"]["choice"] is None
+    assert _started(fake_ha) == ["coffee"] and hall.look_on.record["music"]["choice"] is None
     assert _music_lines(hall) == ["Music for 'Hall'"]
 
 
@@ -480,7 +480,7 @@ async def test_a_music_choice_that_cannot_be_told_is_passed_over_and_not_judged_
         await nl._tick(hall, nl.DAY, 10, mm)
     assert nl._reads(fake_ha) >= 2 and _started(fake_ha) == ["coffee"]
     await nl._tick(hall, nl.DAY, 12)
-    assert _started(fake_ha) == ["coffee", "xmas"] and hall.applied["music"]["choice"] == "group"
+    assert _started(fake_ha) == ["coffee", "xmas"] and hall.look_on.record["music"]["choice"] == "group"
 
 
 async def test_a_switch_by_hand_mid_chapter_leaves_the_music_until_the_next_start(hall, fake_ha):
@@ -503,7 +503,7 @@ async def test_a_chapter_marked_after_midnight_judges_its_music_for_its_own_day(
     nl._booking(fake_ha, nl.DAY if booked == "own_day" else nl.NEXT, "Choir visit")
     await nl._tick(eng, nl.DAY, 23)
     await nl._tick(eng, nl.NEXT, 1, 30)
-    assert eng.applied["chapter_id"] == "late" and eng.applied["music"]["key"] == f"{nl.DAY.isoformat()}|late"
+    assert eng.look_on.record["chapter_id"] == "late" and eng.look_on.record["music"]["key"] == f"{nl.DAY.isoformat()}|late"
     assert _started(fake_ha) == (["xmas"] if booked == "own_day" else ["coffee"])
     eng.exec.cancel_all_fades()
 

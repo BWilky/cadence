@@ -66,7 +66,7 @@ async def _nightlight(e: Engine) -> None:
     """Nightlight has come on, and its fade is over."""
     await _tick(e, at("21:00"))
     e.exec.forget_lutron_fades()
-    assert await _tick(e, at("21:30")) == [] and _chapter(e) == "default:nightlight" and e.transition is None
+    assert await _tick(e, at("21:30")) == [] and _chapter(e) == "default:nightlight" and e.look_on.transition is None
 
 
 async def _seen_in_the_hall(e: Engine) -> None:
@@ -74,16 +74,16 @@ async def _seen_in_the_hall(e: Engine) -> None:
     await _nightlight(e)
     _hall(e.ha, "on")
     await _tick(e, at("22:00"))
-    assert e.applied["variant_key"] == "lit"
+    assert e.look_on.record["variant_key"] == "lit"
 
 
 async def test_a_look_that_changes_because_someone_is_seen_comes_on_at_once(site):
     await _nightlight(site)
-    assert site.applied["variant_key"] == "quiet"
+    assert site.look_on.record["variant_key"] == "quiet"
     _hall(site.ha, "on")
     calls = await _tick(site, at("22:00"))
-    assert _pressed(calls) == ["scene.night_lit"] and _faded(calls) == [] and site.transition is None
-    assert set(site.applied) == RECORD and site.applied["variant_key"] == "lit"
+    assert _pressed(calls) == ["scene.night_lit"] and _faded(calls) == [] and site.look_on.transition is None
+    assert set(site.look_on.record) == RECORD and site.look_on.record["variant_key"] == "lit"
     assert _said(site)[-1] == "Variant change → 'Nightlight' · Lit"  # (said as any change of look is)
     assert await _tick(site, at("22:01")) == []
 
@@ -105,10 +105,10 @@ async def test_it_fades_off_at_the_chapters_pace_when_motion_stops(site):
     _hall(site.ha, "off")
     calls = await _tick(site, at("22:20"))
     assert _faded(calls) == [("scene.night_quiet", 600)] and _pressed(calls) == []
-    assert set(site.applied) == RECORD and site.applied["variant_key"] == "quiet"
+    assert set(site.look_on.record) == RECORD and site.look_on.record["variant_key"] == "quiet"
     _hall(site.ha, "on")  # and someone seen again, in the middle of that fade: at once
     calls = await _tick(site, at("22:25"))
-    assert _pressed(calls) == ["scene.night_lit"] and _faded(calls) == [] and site.transition is None
+    assert _pressed(calls) == ["scene.night_lit"] and _faded(calls) == [] and site.look_on.transition is None
 
 
 async def test_when_it_gets_light_outside_the_lit_look_fades_off_with_someone_there(site):
@@ -126,7 +126,7 @@ async def test_when_it_gets_dark_with_someone_already_there_the_lit_look_fades_i
         _hall(site.ha, "on")
     await _nightlight(site)
     _hall(site.ha, "on")
-    assert await _tick(site, at("21:40")) == [] and site.applied["variant_key"] == "quiet"
+    assert await _tick(site, at("21:40")) == [] and site.look_on.record["variant_key"] == "quiet"
     _outside(site.ha, dark=True)
     calls = await _tick(site, at("22:40"))
     assert _faded(calls) == [("scene.night_lit", 600)] and _pressed(calls) == []
@@ -139,7 +139,7 @@ async def test_whoever_walks_in_in_the_dark_gets_it_at_once_though_others_left_i
     _hall(site.ha, "off")
     assert await _tick(site, at("21:40")) == []  # they leave: it is light, and Quiet stays
     _outside(site.ha, dark=True)
-    assert await _tick(site, at("22:40")) == [] and site.applied["variant_key"] == "quiet"
+    assert await _tick(site, at("22:40")) == [] and site.look_on.record["variant_key"] == "quiet"
     _hall(site.ha, "on")
     calls = await _tick(site, at("23:00"))
     assert _pressed(calls) == ["scene.night_lit"] and _faded(calls) == []
@@ -156,7 +156,7 @@ async def test_entering_a_chapter_with_someone_there_takes_the_chapters_fade(sit
     _hall(site.ha, "on")  # (seen on the very tick Nightlight comes on)
     calls = await _tick(site, at("21:00"))
     assert _faded(calls) == [("scene.night_lit", 600)] and _pressed(calls) == [] and _chapter(site) == "default:nightlight"
-    assert site.transition["what"] == "chapter"
+    assert site.look_on.transition["what"] == "chapter"
 
 
 async def test_a_change_of_look_with_nobody_seen_is_as_before_and_stores_no_new_key(site):
@@ -168,8 +168,8 @@ async def test_a_change_of_look_with_nobody_seen_is_as_before_and_stores_no_new_
     assert _faded(calls) == [("scene.night_quiet", 300)]
     _outside(site.ha, dark=False)
     calls = await _tick(site, at("20:40"))
-    assert _faded(calls) == [("scene.evening", 300)] and _pressed(calls) == [] and site.transition["what"] == "variant"
-    assert set(site.applied) == RECORD == set(site.store.get(KIND_RUNTIME, "state")["applied"])
+    assert _faded(calls) == [("scene.evening", 300)] and _pressed(calls) == [] and site.look_on.transition["what"] == "variant"
+    assert set(site.look_on.record) == RECORD == set(site.store.get(KIND_RUNTIME, "state")["applied"])
 
 
 async def test_a_cloud_with_people_there_changes_the_look_at_the_chapters_pace(site):
@@ -180,7 +180,7 @@ async def test_a_cloud_with_people_there_changes_the_look_at_the_chapters_pace(s
     await _tick(site, at("08:00", 23))
     site.ha.set("binary_sensor.motion", "on")
     for hhmm in ("09:00", "10:00"):
-        assert await _tick(site, at(hhmm, 23)) == [] and site.applied["variant_key"] == "on", hhmm
+        assert await _tick(site, at(hhmm, 23)) == [] and site.look_on.record["variant_key"] == "on", hhmm
     site.ha.set("sensor.lux", "150", device_class="illuminance")
     calls = await _tick(site, at("10:20", 23))
     assert _faded(calls) == [("scene.night_lit", 300)] and _pressed(calls) == []
@@ -196,7 +196,7 @@ async def test_looks_that_do_not_depend_on_motion_never_change_at_once(site, cam
     await _tick(site, at("20:20"))
     if came == "at 20:30":
         _hall(site.ha, "on")
-    assert await _tick(site, at("20:30")) == [] and site.applied["variant_key"] == "on"
+    assert await _tick(site, at("20:30")) == [] and site.look_on.record["variant_key"] == "on"
     _hall(site.ha, "on")
     _outside(site.ha, dark=True)
     calls = await _tick(site, at("20:40"))
@@ -271,9 +271,9 @@ async def test_whoever_comes_on_a_tick_that_breaks_while_sending_gets_the_look_a
         broken.setattr(site, "apply", breaks)
         with pytest.raises(RuntimeError, match="could not be sent"):
             await _tick(site, at("22:00"))
-    assert site.applied["variant_key"] == "quiet"
+    assert site.look_on.record["variant_key"] == "quiet"
     calls = await _tick(site, at("22:01"))
-    assert _pressed(calls) == ["scene.night_lit"] and _faded(calls) == [] and site.transition is None
+    assert _pressed(calls) == ["scene.night_lit"] and _faded(calls) == [] and site.look_on.transition is None
 
 
 @pytest.mark.parametrize("why", ["a manual hold", "Cadence is off"])
@@ -286,7 +286,7 @@ async def test_whoever_comes_while_nothing_can_be_sent_gets_the_look_at_the_chap
     else:
         await site.switch_off()
     _hall(site.ha, "on")
-    assert await _tick(site, at("22:00")) == [] and site.applied["variant_key"] == "quiet"
+    assert await _tick(site, at("22:00")) == [] and site.look_on.record["variant_key"] == "quiet"
     if why == "a manual hold":
         site.hold.release("released by the test")
     else:
@@ -324,7 +324,7 @@ async def test_in_a_building_that_runs_only_when_occupied_only_walking_in_is_at_
     _by_the_light(engine, fake_ha, presence=engine.templates()["standard_day"].presence)
     assert await _tick(engine, at("09:00")) == [] and engine.presence.state == "empty"
     _outside(fake_ha, dark=True)
-    assert await _tick(engine, at("09:20")) == [] and engine.applied["noted"] is True
+    assert await _tick(engine, at("09:20")) == [] and engine.look_on.record["noted"] is True
     fake_ha.set(SENSOR, "on")
     calls = await _tick(engine, at("09:30"))
     assert _pressed(calls) == ["scene.day_cloudy"] and _faded(calls) == []
@@ -354,7 +354,7 @@ async def test_a_look_only_counted_as_on_changes_at_the_chapters_pace_after_a_re
     _by_the_light(engine, fake_ha, presence=engine.templates()["standard_day"].presence)
     assert await _tick(engine, at("09:00")) == [] and engine.presence.state == "in_use" and engine.hold.active
     engine.resume_hold("released from the app")
-    assert await _tick(engine, at("09:10")) == [] and engine.applied["noted"] is True
+    assert await _tick(engine, at("09:10")) == [] and engine.look_on.record["noted"] is True
     _outside(fake_ha, dark=True)
     calls = await _tick(engine, at("09:20"))
     assert _faded(calls) == [("scene.day_cloudy", 600)] and _pressed(calls) == []
@@ -399,7 +399,7 @@ async def test_run_only_when_occupied_stopping_with_someone_there_changes_the_lo
     await _tick(engine, at("09:00"))
     fake_ha.set(SENSOR, "on")  # the chapter's sensor, which the mode does not go by
     assert await _tick(engine, at("09:10")) == [] and engine.presence.state == "empty"
-    assert engine.applied["variant_key"] == "quiet"
+    assert engine.look_on.record["variant_key"] == "quiet"
     _by_motion(engine, fake_ha)
     calls = await _tick(engine, at("09:20"))
     assert _faded(calls) == [("scene.day_sunny", 600)] and _pressed(calls) == [] and engine.presence is None
@@ -420,7 +420,7 @@ async def test_an_away_period_ending_with_someone_there_changes_the_look_at_the_
     _plan(site, "2026-09-22", template_id="late_day")
     assert away_periods.away_add(site, "2026-09-22", "2026-09-22")[0]
     await _tick(site, at("23:00"))
-    assert site.away.state == "away" and (site.applied["chapter_id"], site.applied["variant_key"]) == ("late", "quiet")
+    assert site.away.state == "away" and (site.look_on.record["chapter_id"], site.look_on.record["variant_key"]) == ("late", "quiet")
     site.ha.set(SENSOR, "on")
     assert await _tick(site, at("23:59")) == []
     calls = await _tick(site, at("00:01", 23))

@@ -165,10 +165,10 @@ async def test_the_night_of_a_day_that_stays_as_decided_runs_on_as_it_was(eng, f
     await _read(eng, 14)
     assert _says(eng) == TEXT.format("'standard_day' (Booked)")
     await _tick(eng, DAY, 22)
-    assert eng.applied["chapter_id"] == "late"
+    assert eng.look_on.record["chapter_id"] == "late"
     n = len(fake_ha.calls)
     await _tick(eng, NEXT, 1)
-    assert eng.last_status.chapter["id"] == "late" and eng.applied["chapter_id"] == "late" and _sent(fake_ha, n) == []
+    assert eng.last_status.chapter["id"] == "late" and eng.look_on.record["chapter_id"] == "late" and _sent(fake_ha, n) == []
     view = _client(eng).get("/api/days", params={"start": ISO, "end": ISO}).json()[0]
     assert (view["template_kind"], view["template_id"], view["template_reason"], view["pending_rules"]) == ("default", "vacant", "default", [])
 

@@ -78,7 +78,7 @@ async def test_a_template_that_picks_none_runs_the_storylines_default_after_an_e
     assert await _tick(site, at("23:00")) == [CLOUDY] and _chapter(site) == "default:night"
     assert site.last_status.chapter["start"] == at("23:00").isoformat()
     for when in ("00:00", "06:44"):  # one run across midnight, as with one default on both templates
-        assert await _tick(site, at(when, 23)) == [] and _chapter(site) == "default:night" and site.applied["date"] == DAY, when
+        assert await _tick(site, at(when, 23)) == [] and _chapter(site) == "default:night" and site.look_on.record["date"] == DAY, when
     assert await _tick(site, at("06:45", 23)) == [SUNNY] and _chapter(site) == "coffee"
 
 
@@ -102,7 +102,7 @@ async def test_the_storylines_default_takes_over_at_midnight_from_a_templates_ow
     await _tick(site, at("18:00"))
     await _tick(site, at("23:00"))
     assert site.last_status.next_chapter == {**site.last_status.next_chapter, "id": "default:night", "at": at("00:00", 23).isoformat()}
-    assert await _tick(site, at("00:00", 23)) == [CLOUDY] and _chapter(site) == "default:night" and site.applied["date"] == DAY2
+    assert await _tick(site, at("00:00", 23)) == [CLOUDY] and _chapter(site) == "default:night" and site.look_on.record["date"] == DAY2
 
 
 @pytest.mark.parametrize("own, beneath, sent", [(None, "default:night", CLOUDY), ("glow", "default:glow", SUNNY)])
@@ -134,9 +134,9 @@ async def test_a_day_with_no_template_runs_the_storylines_default_all_day(site, 
     assert await _tick(site, at("00:00", 23)) == [CLOUDY] and _chapter(site) == "default:night"
     status = site.last_status
     assert status.beneath == NIGHT and status.chapter["beneath"] is True and status.chapter["start"] == at("00:00", 23).isoformat()
-    assert site.applied["date"] == DAY2 and status.carry_over is None and site.lamps.running
+    assert site.look_on.record["date"] == DAY2 and status.carry_over is None and site.lamps.running
     for when in (at("07:00", 23), at("23:59", 23), at("00:00", 24), at("12:00", 24)):  # (the 24th has no template: the same run)
-        assert await _tick(site, when) == [] and _chapter(site) == "default:night" and site.applied["date"] == DAY2, when
+        assert await _tick(site, when) == [] and _chapter(site) == "default:night" and site.look_on.record["date"] == DAY2, when
 
 
 @ENDS
@@ -150,7 +150,7 @@ async def test_an_evening_with_an_end_carries_into_such_a_day_and_the_default_fo
         assert await _tick(site, when) == [] and _chapter(site) == "evening", when
     assert site.last_status.carry_over.until == at("01:00", 23).isoformat() and site.last_status.beneath == NIGHT
     assert await _tick(site, at("01:00", 23)) == [CLOUDY] and _chapter(site) == "default:night"
-    assert site.applied["date"] == DAY2 and site.last_status.chapter["start"] == at("01:00", 23).isoformat()
+    assert site.look_on.record["date"] == DAY2 and site.last_status.chapter["start"] == at("01:00", 23).isoformat()
     assert await _tick(site, at("23:59", 23)) == [] and _chapter(site) == "default:night"
 
 
@@ -170,7 +170,7 @@ async def test_it_fills_a_gap_of_the_night_as_a_templates_own_does(site):
     found = []
     for when in (at("23:00"), at("00:30", 23), at("01:00", 23), at("03:00", 23)):
         sent = await _tick(site, when)
-        found.append((when.strftime("%H:%M"), _chapter(site), site.applied["date"], sent))
+        found.append((when.strftime("%H:%M"), _chapter(site), site.look_on.record["date"], sent))
     assert found == [
         ("23:00", "default:night", DAY, [CLOUDY]),
         ("00:30", "default:night", DAY, []),
@@ -190,7 +190,7 @@ async def test_a_night_whose_last_chapter_never_comes_runs_on_until_the_mornings
     await _tick(site, at("18:00"))
     assert await _tick(site, at("23:00")) == [CLOUDY]
     for when in (at("00:10", 23), at("00:30", 23), at("03:00", 23), at("06:44", 23)):
-        assert await _tick(site, when) == [] and (_chapter(site), site.applied["date"]) == ("default:night", DAY), when
+        assert await _tick(site, when) == [] and (_chapter(site), site.look_on.record["date"]) == ("default:night", DAY), when
     assert await _tick(site, at("06:45", 23)) == [SUNNY] and _chapter(site) == "coffee"
 
 
@@ -215,11 +215,11 @@ async def test_a_night_with_nothing_more_to_come_hands_over_to_the_new_day_thoug
     _plan(site, DAY, template_id="occupied", chapter_overrides=[ChapterOverride(chapter_id="late", enabled=False)])
     assert _pressed(await _tick(site, at("00:30", 23))) == ["scene.day_cloudy"]
     status = site.last_status
-    assert (status.chapter["id"], status.chapter["start"]) == ("default:night", at("00:30", 23).isoformat()) and site.applied["date"] == DAY2
+    assert (status.chapter["id"], status.chapter["start"]) == ("default:night", at("00:30", 23).isoformat()) and site.look_on.record["date"] == DAY2
     assert not site.hold.active and site.lamps.left == {}
     await site.lamps.settle()
     for when in (at("00:31", 23), at("06:44", 23)):
-        assert await _tick(site, when) == [] and _chapter(site) == "default:night" and site.applied["date"] == DAY2, when
+        assert await _tick(site, when) == [] and _chapter(site) == "default:night" and site.look_on.record["date"] == DAY2, when
 
 
 # ------------------------------------------------------------------------------------------- the lamps a look does not name

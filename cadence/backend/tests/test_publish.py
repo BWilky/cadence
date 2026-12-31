@@ -67,7 +67,7 @@ async def test_apply_resume_and_show_commands(engine, fake_ha):
     assert not engine.hold.active
     first = engine.last_status.timeline[0]
     assert await commands.handle(engine, {"command": "apply", "chapter_id": first.chapter_id})
-    assert engine.applied["chapter_id"] == first.chapter_id
+    assert engine.look_on.record["chapter_id"] == first.chapter_id
     assert await commands.handle(engine, {"command": "show", "tab": "today", "screens": "tablets"})
     await engine.tick()
     await _settle()
@@ -170,13 +170,13 @@ async def test_running_chapters_music_is_the_same_whatever_the_look(engine, fake
     _give_music(engine, "daytime_pm", CLOUDY_MUSIC)
     _freeze(engine, datetime(2026, 9, 22, 9, 0, tzinfo=TZ))
     rows, _ = await _timeline(engine, fake_ha)
-    assert engine.applied["variant_key"] == "sunny"
+    assert engine.look_on.record["variant_key"] == "sunny"
     assert rows["daytime_am"]["music"] == SUNNY_PUBLISHED
     assert rows["daytime_pm"]["music"] == CLOUDY_PUBLISHED  # a later chapter: its own music
     fake_ha.set("sensor.lux", "100")
     _freeze(engine, datetime(2026, 9, 22, 9, 20, tzinfo=TZ))
     rows, _ = await _timeline(engine, fake_ha)
-    assert engine.applied["variant_key"] == "cloudy"
+    assert engine.look_on.record["variant_key"] == "cloudy"
     assert rows["daytime_am"]["music"] == SUNNY_PUBLISHED  # another look, the same music
 
 
@@ -186,7 +186,7 @@ async def test_running_chapters_music_before_anything_is_applied(engine, fake_ha
     _give_music(engine, "daytime_am", SUNNY_MUSIC)
     _freeze(engine, datetime(2026, 9, 22, 9, 0, tzinfo=TZ))
     rows, attrs = await _timeline(engine, fake_ha)
-    assert attrs["paused"] and engine.applied is None
+    assert attrs["paused"] and engine.look_on.record is None
     assert rows["daytime_am"]["music"] == SUNNY_PUBLISHED  # nothing applied: the music Cadence would run
 
 
@@ -244,7 +244,7 @@ async def test_empty_buildings_running_row_is_the_music_it_would_run(engine, fak
     _setup(engine, fake_ha)  # run only when occupied, nobody there, 09:00
     _give_music(engine, "daytime_am", SUNNY_MUSIC)
     rows, _ = await _timeline(engine, fake_ha)
-    assert engine.presence.state == "empty" and engine.applied["scenes"] == []  # noted as current, not applied
+    assert engine.presence.state == "empty" and engine.look_on.record["scenes"] == []  # noted as current, not applied
     assert rows["daytime_am"]["music"] == SUNNY_PUBLISHED
     assert not [c for c in fake_ha.calls if c[0] in ("media_player", "spotifyplus")]  # and nothing was started
 
@@ -255,10 +255,10 @@ async def test_running_row_while_a_template_change_waits_for_the_next_chapter(en
     _freeze(engine, datetime(2026, 9, 22, 9, 0, tzinfo=TZ))
     await engine.tick()
     assert await commands.handle(engine, {"command": "template", "template_id": "standard_day", "when": "next_chapter"})
-    assert engine.applied["deferred"] and engine.applied["variant_key"] == "sunny"
+    assert engine.look_on.record["deferred"] and engine.look_on.record["variant_key"] == "sunny"
     _freeze(engine, datetime(2026, 9, 22, 9, 20, tzinfo=TZ))
     rows, attrs = await _timeline(engine, fake_ha)
-    assert engine.applied["deferred"]
+    assert engine.look_on.record["deferred"]
     assert rows["daytime_am"]["music"] == SUNNY_PUBLISHED
 
 

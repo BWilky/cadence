@@ -240,7 +240,7 @@ async def test_dusk_starts_sooner_when_it_is_dark_enough(engine, fake_ha):
     said = len(engine.events)
     calls = await _tick(engine, at(17, 45))
     assert _scenes(calls) == [DUSK_FADE]
-    assert _chapter(engine) == "dusk" and engine.applied["chapter_id"] == "dusk" and engine.applied["date"] == D
+    assert _chapter(engine) == "dusk" and engine.look_on.record["chapter_id"] == "dusk" and engine.look_on.record["date"] == D
     assert engine.remembered.triggered == {f"{D}|dusk": at(17, 45).isoformat()}
     assert engine.store.get(KIND_RUNTIME, "state")["triggered"] == {f"{D}|dusk": at(17, 45).isoformat()}
     lines = [e["entry"]["message"] for e in engine.events[said:] if e.get("type") == "log"]
@@ -273,7 +273,7 @@ async def _afternoon(tmp_path, name: str, light_lux: float | None, lux_at) -> li
                 "at": when.isoformat(),
                 "calls": calls,
                 "activity": [e["entry"]["message"] for e in eng.events[said:] if e.get("type") == "log"],
-                "applied": copy.deepcopy(eng.applied),
+                "applied": copy.deepcopy(eng.look_on.record),
                 "chapter": st.chapter,
                 "next": st.next_chapter,
                 "journal": eng.day_journal.record.dump(),
@@ -422,13 +422,13 @@ async def test_a_restart_after_it_fired_keeps_it_started(engine, fake_ha, store,
     await _walk(engine, at(17, 30), at(17, 45))
     assert _chapter(engine) == "dusk"
     fake_ha.set("switch.led_evening", "on")  # the look landed
-    applied = copy.deepcopy(engine.applied)
+    applied = copy.deepcopy(engine.look_on.record)
     await engine.stop()
     again = make_engine(store, fake_ha, tmp_path)
     _lux(fake_ha, 900)
     walked = await _chapters(again, at(18, 0), at(19, 50), step=5)
     assert all(sent == [] for _, _, sent in walked) and {c for _, c, _ in walked} == {"dusk"}
-    assert again.applied == applied
+    assert again.look_on.record == applied
     assert again.last_status.chapter["start"] == at(17, 45).isoformat()
     assert again.remembered.triggered == {f"{D}|dusk": at(17, 45).isoformat()} and _by_light(again) == []
     await again.stop()
@@ -484,11 +484,11 @@ async def test_a_marked_dawn_chapter_starts_by_light_in_the_night(engine, fake_h
     assert engine.remembered.triggered == {f"{D}|late": at(3, 31, day=23).isoformat()}
     assert engine.store.get(KIND_RUNTIME, "state")["triggered"] == {f"{D}|late": at(3, 31, day=23).isoformat()}
     assert _by_light(engine) == ["'Late' started by light: 250 lx (the sun time was 06:30)"]
-    assert engine.applied["date"] == D and _journal(engine, "chapter")[-1]["by"] == "light"
-    applied = copy.deepcopy(engine.applied)
+    assert engine.look_on.record["date"] == D and _journal(engine, "chapter")[-1]["by"] == "light"
+    applied = copy.deepcopy(engine.look_on.record)
     await engine.stop()
     again = make_engine(store, fake_ha, tmp_path)
-    assert await _tick(again, at(3, 40, day=23)) == [] and _chapter(again) == "late" and again.applied == applied
+    assert await _tick(again, at(3, 40, day=23)) == [] and _chapter(again) == "late" and again.look_on.record == applied
     assert again.last_status.carry_over.since == at(3, 31, day=23).isoformat()  # (it began after 00:00: by light, at 03:31)
     walked = await _chapters(again, at(3, 50, day=23), at(7, 0, day=23), step=10)
     assert [sent for _, _, sent in walked if sent] == [[SUNNY]] and _chapter(again) == "morning"
@@ -1606,7 +1606,7 @@ async def _asleep_all_evening(tmp_path, name: str, light_lux: float | None) -> l
         said = len(eng.events)
         calls = await _tick(eng, when)
         msgs = [e["entry"]["message"] for e in eng.events[said:] if e.get("type") == "log"]
-        out.append((when, calls, msgs, _chapter(eng), dict(eng.remembered.ended), copy.deepcopy(eng.applied)))
+        out.append((when, calls, msgs, _chapter(eng), dict(eng.remembered.ended), copy.deepcopy(eng.look_on.record)))
     assert eng.remembered.triggered == {} and _by_light(eng) == []
     await eng.stop()
     return out

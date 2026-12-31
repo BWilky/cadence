@@ -931,7 +931,7 @@ async def test_a_last_known_day_taken_part_way_through_lights_an_emptied_buildin
     fake_ha.connected.clear()
     for day, hh, mm in ((DAY, 23, 30), (NEXT, 0, 0), (NEXT, 6, 30)):
         await _read(eng, day, hh, mm)
-    assert eng.applied["noted"] and eng.applied["chapter_id"] == "coffee" and eng.applied["date"] == NEXT.isoformat()
+    assert eng.look_on.record["noted"] and eng.look_on.record["chapter_id"] == "coffee" and eng.look_on.record["date"] == NEXT.isoformat()
     n = len(fake_ha.calls)
     if back_at == 13:
         await _tick(eng, NEXT, 12, 0)
@@ -940,7 +940,7 @@ async def test_a_last_known_day_taken_part_way_through_lights_an_emptied_buildin
     fake_ha.connected.set()
     await _tick(eng, NEXT, back_at, 0)
     assert _decision(eng, NEXT)[:2] == ["group_in", "group"] and _marked(eng)
-    assert _sent(fake_ha, n) == [QUIET] and not eng.applied.get("noted")
+    assert _sent(fake_ha, n) == [QUIET] and not eng.look_on.record.get("noted")
     await _back(eng, fake_ha, NEXT, back_at, 15)
     assert _marked(eng) is (back_at == 13) and _sent(fake_ha, n) == [QUIET]
 

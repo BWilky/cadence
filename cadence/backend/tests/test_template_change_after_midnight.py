@@ -122,16 +122,16 @@ async def _change(e: Engine, ha: FakeHA, how: str, when: str, says: str = "; its
 async def test_yesterdays_evening_fades_out_as_if_nothing_had_been_changed(store, fake_ha, tmp_path, how):
     """The last people leave at 00:30. A person's change comes before that, a booking is read after it."""
     e, ha = await _after_midnight(store, fake_ha, tmp_path, end=UNTIL_FOUR)
-    on = copy.deepcopy(e.applied)
+    on = copy.deepcopy(e.look_on.record)
     if how in ("now", "next_chapter"):
-        assert await _change(e, ha, how, "00:20") == [] and e.applied == on
+        assert await _change(e, ha, how, "00:20") == [] and e.look_on.record == on
     _quiet_since(ha, "00:30", day=23)
     if how == "a booking":
-        assert await _change(e, ha, how, "00:38") == [] and e.applied == on
-    assert await _sent(e, "00:44") == [] and e.applied == on
+        assert await _change(e, ha, how, "00:38") == [] and e.look_on.record == on
+    assert await _sent(e, "00:44") == [] and e.look_on.record == on
     assert _faded(await _sent(e, "00:45")) == [("scene.night_quiet", 600)]
     closing = {"since": at("00:45", day=23).isoformat(), "until": at("00:55", day=23).isoformat()}
-    assert e.last_status.closing == e.applied["closing"] == closing and "deferred" not in e.applied
+    assert e.last_status.closing == e.look_on.record["closing"] == closing and "deferred" not in e.look_on.record
     assert await _sent(e, "00:54") == [] and _chapter(e) == "evening"
     assert _faded(await _sent(e, "00:55")) == [("scene.night_quiet", 600)]
     assert e.remembered.ended == {f"{DAY}|evening": at("00:55", day=23).isoformat()} and _chapter(e) == "default:nightlight"
@@ -155,12 +155,12 @@ async def test_yesterdays_evening_still_follows_the_light_outside(store, fake_ha
     """An evening with no end, and a look for a bright sky and one for any other."""
     e, ha = await _after_midnight(store, fake_ha, tmp_path, end=None, variants=BY_THE_SKY)
     quick(e)
-    assert await _sent(e, "00:15") == [] and e.applied["variant_key"] == "on"
+    assert await _sent(e, "00:15") == [] and e.look_on.record["variant_key"] == "on"
     if how:
         assert await _change(e, ha, how, "00:20") == []
     ha.set("sensor.lux", "100")
     assert _faded(await _sent(e, "00:25")) == [("scene.evening_dim", 300)]
-    assert (e.applied["date"], e.applied["chapter_id"], e.applied["variant_key"]) == (DAY, "evening", "dim")
+    assert (e.look_on.record["date"], e.look_on.record["chapter_id"], e.look_on.record["variant_key"]) == (DAY, "evening", "dim")
 
 
 @pytest.mark.parametrize("cid", ["morning", "evening"])
@@ -175,8 +175,8 @@ async def test_todays_first_chapter_starts_as_one_of_the_new_template(store, fak
     assert _pressed(await _sent(e, "07:00")) == ["scene.day_sunny"]
     await _settle()
     assert len(_music_calls(ha.calls)) == 1 and _logged(e, "Music for") == ["Music for 'Evening'", f"Music for '{cid.capitalize()}'"]
-    assert (e.applied["date"], e.applied["chapter_id"], e.applied["scenes"]) == (DAY2, cid, ["day_sunny"])
-    assert (e.applied["music"]["key"], e.applied["music"]["ran"]) == (f"{DAY2}|{cid}", True)
+    assert (e.look_on.record["date"], e.look_on.record["chapter_id"], e.look_on.record["scenes"]) == (DAY2, cid, ["day_sunny"])
+    assert (e.look_on.record["music"]["key"], e.look_on.record["music"]["ran"]) == (f"{DAY2}|{cid}", True)
     assert [r["date"] for r in e.template_runs.by_template["other"]] == [DAY2] and await _sent(e, "07:01") == []
 
 
@@ -197,17 +197,17 @@ async def test_a_chapter_after_midnight_goes_on_when_a_rule_replaces_todays_deci
     e, ha = await _after_midnight(store, fake_ha, tmp_path, late, first=_ch("dusk", clock("18:00")), end=None)
     assert _faded(await _sent(e, "00:15")) == [("scene.evening_dim", 300)] and await _sent(e, "00:21") == []  # (its fade is over)
     await _settle()
-    on, said, before = copy.deepcopy(e.applied), len(_said(e)), _last(ha, STATUS_ENTITY)[2]
+    on, said, before = copy.deepcopy(e.look_on.record), len(_said(e)), _last(ha, STATUS_ENTITY)[2]
     assert (on["date"], on["chapter_id"], on["scenes"]) == (DAY, "late", ["evening_dim"])
 
-    assert await _change(e, ha, "a booking", "00:38") == [] and e.applied == on
+    assert await _change(e, ha, "a booking", "00:38") == [] and e.look_on.record == on
     await _settle()
     after = _last(ha, STATUS_ENTITY)[2]
     assert {k for k in after if after[k] != before[k]} == {"template", "template_id", "template_reason", "timeline", "events"}
     assert (after["chapter"]["id"], after["carry_over"]["until"]) == ("late", at("05:00", day=23).isoformat())
     assert _logged(e, "now 'Other'") == [f"{DAY2}: now 'Other' (Booked), was 'Ends' (Every day): calendar: Group visit, from the next chapter"]
 
-    assert await _sent(e, "00:42") == await _sent(e, "04:59") == [] and e.applied == on
+    assert await _sent(e, "00:42") == await _sent(e, "04:59") == [] and e.look_on.record == on
     assert _faded(await _sent(e, "05:00")) == [("scene.night_quiet", 600)] and await _sent(e, "17:59") == []
     assert _pressed(await _sent(e, "18:00")) == ["scene.day_sunny"]
     assert _said(e)[said:] == ["'Late' ended", "Entering 'Nightlight' · Quiet", "Entering 'Dusk' · On"]
@@ -229,7 +229,7 @@ async def test_nothing_of_yesterdays_evening_is_sent_again_when_cadence_can_act_
         e.hold.begin("dimmed at the wall")
     await _settle()
     ha.calls.clear()
-    on = copy.deepcopy(e.applied)
+    on = copy.deepcopy(e.look_on.record)
     await _stop_sending(e, why)
     await _sent(e, "00:15")
     if how:
@@ -237,7 +237,7 @@ async def test_nothing_of_yesterdays_evening_is_sent_again_when_cadence_can_act_
     await _send_again(e, why)
     back = why == OFF and not held
     assert _pressed(await _sent(e, "00:40")) == (["scene.evening"] if back else []) and await _sent(e, "00:41") == []
-    assert e.applied == ({**on, "at": at("00:40", day=23).isoformat()} if back else on) and e.hold.active is held
+    assert e.look_on.record == ({**on, "at": at("00:40", day=23).isoformat()} if back else on) and e.hold.active is held
     await _settle()
     assert _music_calls(ha.calls) == [] and _logged(e, "Music for") == ["Music for 'Evening'"]
 
@@ -250,18 +250,18 @@ async def test_a_quiet_evening_of_yesterdays_still_fades_out_when_cadence_can_ac
     e, ha = await _after_midnight(store, fake_ha, tmp_path, end=UNTIL_FOUR)
     _quiet_since(ha, "00:20" if fading else "00:24", day=23)
     assert _faded(await _sent(e, "00:35")) == ([("scene.night_quiet", 600)] if fading else [])
-    on = copy.deepcopy(e.applied)
+    on = copy.deepcopy(e.look_on.record)
     await _stop_sending(e, why)
     await _sent(e, "00:37")
     if how:
         if why == OFF:
             on.pop("closing", None)
-        assert await _change(e, ha, how, "00:38", SAVED[why]) == [] and e.applied == on
+        assert await _change(e, ha, how, "00:38", SAVED[why]) == [] and e.look_on.record == on
     await _send_again(e, why)
     goes_on = fading and why != OFF
     assert _faded(await _sent(e, "00:40")) == ([] if goes_on else [("scene.night_quiet", 600)])
     over = "00:45" if goes_on else "00:50"
-    assert e.applied["closing"]["until"] == at(over, day=23).isoformat() and await _sent(e, "00:44") == []
+    assert e.look_on.record["closing"]["until"] == at(over, day=23).isoformat() and await _sent(e, "00:44") == []
     assert _faded(await _sent(e, over)) == [("scene.night_quiet", 600)]
     assert e.remembered.ended == {f"{DAY}|evening": at(over, day=23).isoformat()} and _chapter(e) == "default:nightlight"
 
@@ -274,9 +274,9 @@ async def test_a_chapter_of_todays_comes_up_when_cadence_can_act_again_as_before
     _freeze(e, at("21:00"))
     await _stop_sending(e, why)
     assert await e.template_change.ask({"template_id": "other"}) == (True, f"Today switched to Other{SAVED[why]}")
-    assert ha.calls == [] and e.applied is None
+    assert ha.calls == [] and e.look_on.record is None
     await _send_again(e, why)
-    assert _pressed(await _tick(e, at("21:10"))) == ["scene.evening_dim"] and e.applied["scenes"] == ["evening_dim"]
+    assert _pressed(await _tick(e, at("21:10"))) == ["scene.evening_dim"] and e.look_on.record["scenes"] == ["evening_dim"]
 
 
 async def test_a_move_of_aways_is_about_yesterdays_chapter_too(store, fake_ha, tmp_path):
@@ -295,7 +295,7 @@ async def test_a_move_of_aways_is_about_yesterdays_chapter_too(store, fake_ha, t
     assert await _sent(e, "00:05") == [] and e.away is None
     await _send_again(e, GONE)
     assert _faded(await _sent(e, "00:10")) == [("scene.evening", 300)]
-    assert (e.applied["date"], e.applied["chapter_id"], e.applied["scenes"]) == (DAY, "evening", ["evening_dark"])
+    assert (e.look_on.record["date"], e.look_on.record["chapter_id"], e.look_on.record["scenes"]) == (DAY, "evening", ["evening_dark"])
 
 
 # --------------------------------------------------------------------- the default is on, and is still the day's default after it
@@ -337,7 +337,7 @@ async def _somebody_comes(e: Engine, ha: FakeHA) -> None:
     assert await _sent(e, "01:59") == []
     ha.set(YARD, "on")
     calls = await _sent(e, "02:00")
-    assert _pressed(calls) == ["scene.evening_dim"] and _faded(calls) == [] and e.applied["variant_key"] == "motion"
+    assert _pressed(calls) == ["scene.evening_dim"] and _faded(calls) == [] and e.look_on.record["variant_key"] == "motion"
 
 
 @WHOSE
@@ -346,19 +346,19 @@ async def test_a_default_that_stays_the_days_default_goes_on(store, fake_ha, tmp
     """The change is not about it: its record stays, and somebody who walks in at 02:00 gets its look for that. A record that said
     its look was never sent kept them in the dark until 07:00."""
     e, ha = await _under_nightlight(store, fake_ha, tmp_path, whose)
-    on = copy.deepcopy(e.applied)
+    on = copy.deepcopy(e.look_on.record)
     assert (on["chapter_id"], on["variant_key"]) == ("default:nightlight", "quiet")
-    assert await _change(e, ha, how, "00:20", FROM_MORNING) == [] and _chapter(e) == "default:nightlight" and e.applied == on
+    assert await _change(e, ha, how, "00:20", FROM_MORNING) == [] and _chapter(e) == "default:nightlight" and e.look_on.record == on
     await _somebody_comes(e, ha)
     assert _pressed(await _sent(e, "07:00")) == ["scene.day_sunny"] and _chapter(e) == "morning"
 
 
 async def test_a_booking_cancelled_at_night_leaves_the_storylines_default_on(store, fake_ha, tmp_path):
     e, ha = await _under_nightlight(store, fake_ha, tmp_path, booked=True)
-    on = copy.deepcopy(e.applied)
+    on = copy.deepcopy(e.look_on.record)
     ha.calendar_events.clear()
     _stale(e)
-    assert await _sent(e, "00:20") == [] and e.last_status.template_id == "standard_day" and e.applied == on
+    assert await _sent(e, "00:20") == [] and e.last_status.template_id == "standard_day" and e.look_on.record == on
     assert _logged(e, "now 'Ends'") == [f"{DAY2}: now 'Ends' (Every day), was 'Other' (Booked): every day, from the next chapter"]
     await _somebody_comes(e, ha)
 
@@ -370,14 +370,14 @@ async def test_nothing_of_that_default_is_sent_again_when_cadence_can_act_again(
     e, ha = await _under_nightlight(store, fake_ha, tmp_path)
     if held:
         e.hold.begin("dimmed at the wall")
-    on = copy.deepcopy(e.applied)
+    on = copy.deepcopy(e.look_on.record)
     await _stop_sending(e, why)
     await _sent(e, "00:15")
     assert await _change(e, ha, how, "00:20", SAVED[why]) == []
     await _send_again(e, why)
     back = why == OFF and not held
     assert _pressed(await _sent(e, "00:40")) == (["scene.night_quiet"] if back else []) and await _sent(e, "00:41") == []
-    assert e.applied == ({**on, "at": at("00:40", day=23).isoformat()} if back else on) and e.hold.active is held
+    assert e.look_on.record == ({**on, "at": at("00:40", day=23).isoformat()} if back else on) and e.hold.active is held
 
 
 @pytest.mark.parametrize("why", [None, OFF])
@@ -390,11 +390,11 @@ async def test_a_default_that_the_change_replaces_with_another_waits_as_before(s
         await _stop_sending(e, why)
     assert await _change(e, ha, "next_chapter", "00:20", SAVED[why] if why else FROM_MORNING) == [] and _chapter(e) == "default:owl"
     if why:
-        assert e.applied is None
+        assert e.look_on.record is None
         await _send_again(e, why)
         assert _pressed(await _sent(e, "00:21")) == ["scene.day_cloudy"]
         return
-    assert (e.applied["chapter_id"], e.applied["scenes"], e.applied["deferred"]) == ("default:owl", [], True)
+    assert (e.look_on.record["chapter_id"], e.look_on.record["scenes"], e.look_on.record["deferred"]) == ("default:owl", [], True)
     ha.set(YARD, "on")
     assert await _sent(e, "02:00") == await _sent(e, "06:59") == []
     assert _pressed(await _sent(e, "07:00")) == ["scene.day_sunny"]
@@ -404,17 +404,17 @@ async def test_a_default_with_one_look_sends_says_and_posts_what_it_did(store, f
     """Two templates that pick the same default, with one look. Only the record differs: it stays the default's own, where 0.29.0
     wrote one of a look never sent."""
     e, ha = await _under_nightlight(store, fake_ha, tmp_path, "each template's", looks=BY_MOTION[1:])
-    on, said, before = copy.deepcopy(e.applied), len(_said(e)), _last(ha, STATUS_ENTITY)[2]
+    on, said, before = copy.deepcopy(e.look_on.record), len(_said(e)), _last(ha, STATUS_ENTITY)[2]
     assert (on["date"], on["chapter_id"], on["scenes"]) == (DAY, "default:nightlight", ["night_quiet"])
 
-    assert await _change(e, ha, "a booking", "00:38") == [] and e.applied == on
+    assert await _change(e, ha, "a booking", "00:38") == [] and e.look_on.record == on
     await _settle()
     after = _last(ha, STATUS_ENTITY)[2]
     assert {k for k in after if after[k] != before[k]} == {"template", "template_id", "template_reason", "timeline", "next", "events"}
     assert _logged(e, "now 'Other'") == [f"{DAY2}: now 'Other' (Booked), was 'Ends' (Every day): calendar: Group visit, from the next chapter"]
 
     ha.set(YARD, "on")
-    assert await _sent(e, "02:00") == await _sent(e, "06:59") == [] and e.applied == on
+    assert await _sent(e, "02:00") == await _sent(e, "06:59") == [] and e.look_on.record == on
     assert _pressed(await _sent(e, "07:00")) == ["scene.day_sunny"] and _said(e)[said:] == ["Entering 'Morning' · On"]
 
 
@@ -431,11 +431,11 @@ async def test_a_move_of_aways_is_not_about_the_storylines_default(store, fake_h
     assert away_periods.away_add(e, DAY, DAY)[0]
     await _tick(e, at("20:10"))
     assert _faded(await _tick(e, at("23:00"))) == [("scene.night_quiet", 300)] and e.away is not None
-    on = copy.deepcopy(e.applied)
+    on = copy.deepcopy(e.look_on.record)
     await _stop_sending(e, GONE)
     assert await _sent(e, "00:05") == [] and e.away is None
     await _send_again(e, GONE)
-    assert await _sent(e, "00:10") == [] and _chapter(e) == "default:nightlight" and e.applied == on
+    assert await _sent(e, "00:10") == [] and _chapter(e) == "default:nightlight" and e.look_on.record == on
 
 
 # ----------------------------------------------------------------------------------------------- what the rule is not about
@@ -448,11 +448,13 @@ async def test_an_evening_of_yesterdays_that_only_the_change_brings_back_waits(s
     e, ha = await _after_midnight(store, fake_ha, tmp_path, end=None)
     _tmpl(e, _ch("small", clock("00:00")), _ch("evening", clock("18:30"), "evening_dark"), default="nightlight")
     await _sent(e, "00:12")
-    assert _chapter(e) == "small" and (e.applied["date"], e.applied["chapter_id"]) == (DAY2, "small")
+    assert _chapter(e) == "small" and (e.look_on.record["date"], e.look_on.record["chapter_id"]) == (DAY2, "small")
     assert await _change(e, ha, how, "00:20") == [] and _chapter(e) == "evening"
-    assert (e.applied["date"], e.applied["chapter_id"], e.applied["scenes"], e.applied["deferred"]) == (DAY, "evening", [], True)
+    assert (e.look_on.record["date"], e.look_on.record["chapter_id"], e.look_on.record["scenes"], e.look_on.record["deferred"]) == (
+        DAY, "evening", [], True
+    )
     assert await _sent(e, "00:21") == await _sent(e, "06:59") == []
-    assert _pressed(await _sent(e, "07:00")) == ["scene.day_sunny"] and e.applied["chapter_id"] == "morning"
+    assert _pressed(await _sent(e, "07:00")) == ["scene.day_sunny"] and e.look_on.record["chapter_id"] == "morning"
 
 
 async def _only_when_occupied(store, ha: FakeHA, tmp_path, *, came: bool, left: bool = True) -> Engine:
@@ -465,10 +467,10 @@ async def _only_when_occupied(store, ha: FakeHA, tmp_path, *, came: bool, left: 
     _scene(e, ha, "evening_dim", "evening_dim")
     _tmpl(e, _ch("evening", clock("18:30"), variants=BY_THE_SKY), default=None, presence=_block())
     quick(e)
-    assert _pressed(await _tick(e, at("18:30"))) == [] and e.presence.state == "empty" and e.applied["noted"]
+    assert _pressed(await _tick(e, at("18:30"))) == [] and e.presence.state == "empty" and e.look_on.record["noted"]
     if came:
         ha.set(SENSOR, "on")
-        assert _pressed(await _tick(e, at("20:01"))) == ["scene.evening"] and "noted" not in e.applied
+        assert _pressed(await _tick(e, at("20:01"))) == ["scene.evening"] and "noted" not in e.look_on.record
         ha.set(OFF_LED, "off")
     if came and left:
         _since(ha, SENSOR, "off", "20:30")
@@ -487,9 +489,11 @@ async def test_an_empty_building_stays_dark_until_todays_first_chapter(store, fa
     sent and "run only when occupied" has taken it off since. The change ends that mode, on the very tick that asks. So the chapter
     waits, as in 0.29.0: a new light level sends nothing into the dark building."""
     e, ha = await _only_when_occupied(store, fake_ha, tmp_path, came=came), fake_ha
-    assert e.presence.state == "empty" and (e.applied["chapter_id"], bool(e.applied.get("noted"))) == ("evening", not came)
+    assert e.presence.state == "empty" and (e.look_on.record["chapter_id"], bool(e.look_on.record.get("noted"))) == ("evening", not came)
     assert await _change(e, ha, how, "00:20") == [] and e.presence is None and _chapter(e) == "evening"
-    assert (e.applied["date"], e.applied["chapter_id"], e.applied["scenes"], e.applied["deferred"]) == (DAY, "evening", [], True)
+    assert (e.look_on.record["date"], e.look_on.record["chapter_id"], e.look_on.record["scenes"], e.look_on.record["deferred"]) == (
+        DAY, "evening", [], True
+    )
     ha.set("sensor.lux", "100")
     for when in ("00:25", "03:00", "06:59"):
         assert await _sent(e, when) == [], when
@@ -501,8 +505,8 @@ async def test_a_look_never_sent_is_not_on_in_a_building_in_use_either(store, fa
     """Somebody switched a light on by hand in the empty building: it is in use, under their hold, and Evening is still only noted."""
     e, ha = await _only_when_occupied(store, fake_ha, tmp_path, came=False), fake_ha
     ha.set(OFF_LED, "off")
-    assert await _sent(e, "00:15") == [] and e.presence.state == "in_use" and e.hold.active and e.applied["noted"]
-    assert await _change(e, ha, how, "00:20") == [] and e.applied["deferred"] and e.hold.active
+    assert await _sent(e, "00:15") == [] and e.presence.state == "in_use" and e.hold.active and e.look_on.record["noted"]
+    assert await _change(e, ha, how, "00:20") == [] and e.look_on.record["deferred"] and e.hold.active
     e.hold.release()
     ha.set("sensor.lux", "100")
     assert await _sent(e, "00:25") == await _sent(e, "06:59") == []
@@ -513,9 +517,9 @@ async def test_a_look_never_sent_is_not_on_in_a_building_in_use_either(store, fa
 async def test_an_evening_on_in_a_building_in_use_goes_on(store, fake_ha, tmp_path, how):
     """The same with somebody still there: the look is on, so its record stays and it follows the light outside."""
     e, ha = await _only_when_occupied(store, fake_ha, tmp_path, came=True, left=False), fake_ha
-    on = copy.deepcopy(e.applied)
+    on = copy.deepcopy(e.look_on.record)
     assert e.presence.state == "in_use" and on["scenes"] == ["evening_dark"]
-    assert await _change(e, ha, how, "00:20") == [] and e.presence is None and e.applied == on
+    assert await _change(e, ha, how, "00:20") == [] and e.presence is None and e.look_on.record == on
     ha.set("sensor.lux", "100")
     assert _pressed(await _sent(e, "00:25")) == ["scene.evening_dim"]
 
@@ -529,13 +533,13 @@ async def test_a_second_change_while_an_evening_waits_is_as_the_first(store, fak
     _tmpl(e, _ch("breakfast", clock("06:00")), default="nightlight", tid="third", name="Third")
     await _sent(e, "00:12")
     await _change(e, ha, "now", "00:20")
-    assert e.applied["deferred"] and _chapter(e) == "evening"
+    assert e.look_on.record["deferred"] and _chapter(e) == "evening"
     if why:
         await _stop_sending(e, why)
     _freeze(e, at("00:30", day=23))
     n = len(ha.calls)
     assert (await e.template_change.ask({"template_id": "third"}))[0] and ha.calls[n:] == []
-    assert e.applied is None if why else e.applied["deferred"]
+    assert e.look_on.record is None if why else e.look_on.record["deferred"]
     if why:
         await _send_again(e, why)
     assert _pressed(await _sent(e, "00:40")) == (["scene.evening"] if why else [])
@@ -546,12 +550,12 @@ async def test_a_chapter_of_todays_waits_for_the_next_one_as_before(store, fake_
     """The other side of the rule. By day a change "from the next chapter" is about the chapter that is on: the new template's
     counts as current, and the record says that its look was never sent."""
     e, ha = await _site(store, fake_ha, tmp_path)
-    music = e.applied["music"]
+    music = e.look_on.record["music"]
     other = _ch("evening", clock("18:30"), "evening_dim", end=QUIET_END), _ch("late", clock("22:30"))
     _tmpl(e, *other, default="nightlight", tid="other", name="Other")
     _freeze(e, at("21:00"))
     answer = await e.template_change.ask({"template_id": "other", "when": "next_chapter"})
     assert answer == (True, "Today switched to Other; it takes over at its next chapter, Late, at 22:30") and ha.calls == []
     waits = {"date": DAY, "chapter_id": "evening", "variant_key": "on", "at": at("21:00").isoformat(), "scenes": [], "music": music, "deferred": True}
-    assert e.applied == waits and await _tick(e, at("22:29")) == [] and e.applied == waits
-    assert _pressed(await _tick(e, at("22:30"))) == ["scene.day_sunny"] and _chapter(e) == "late" and "deferred" not in e.applied
+    assert e.look_on.record == waits and await _tick(e, at("22:29")) == [] and e.look_on.record == waits
+    assert _pressed(await _tick(e, at("22:30"))) == ["scene.day_sunny"] and _chapter(e) == "late" and "deferred" not in e.look_on.record

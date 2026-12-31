@@ -51,7 +51,7 @@ async def test_the_first_start_after_the_upgrade_sends_nothing(store, fake_ha, t
     fake_ha.set("sensor.lux", lux)
     _freeze(engine, datetime(2026, 9, 22, *ran, tzinfo=TZ))
     await engine.tick()  # 0.11 ran the look
-    assert engine.applied["variant_key"] == look
+    assert engine.look_on.record["variant_key"] == look
     n = len(fake_ha.calls)
     _as_0_11_left_it(store)
 

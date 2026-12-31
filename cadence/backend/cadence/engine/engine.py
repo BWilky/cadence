@@ -93,6 +93,7 @@ from .schedule import (
     midnight,
     next_after,
 )
+from .sending.look_on import LookOn
 from .sensors import Sensors
 from .sky import SkyReading, SkyTracker
 from .suntimes import Sun
@@ -254,7 +255,6 @@ class Engine:
         # UTC, that tick saw another chapter or another day, and let go of a manual hold.
         self._place: dict | None = None
         self._restore_place(rt.get("place"))
-        self.applied: dict | None = rt.get("applied")  # {date, chapter_id, variant_key, at}
         # The parts, and what they may ask the engine and tell it (`ties.py`). Asked of the engine each time, so that what stands in for
         # one of its functions counts there too. First what decides the day (`day/`), then what notices a person changing the lights.
         ask = Asks(
@@ -264,7 +264,7 @@ class Engine:
             scenes=lambda: self.scenes(),
             dry_run=lambda: self.is_dry_run(),
             chapter=lambda: self.timetable.chapter,
-            applied=lambda: self.applied,
+            applied=lambda: self.look_on.record,
             why_not=lambda: self._not_running_the_look(),
             plan=lambda day: self.plan(day),
             templates=lambda: self.templates(),
@@ -277,6 +277,7 @@ class Engine:
             wake=lambda: self.wake(),
         )
         place = Place(tz=lambda: self.tz, sun=lambda: self.sun, known=lambda: self._place is not None)
+        self.look_on = LookOn(rt.get("applied"), rt.get("transition"), tell)
         self.sensors = Sensors(ha, ask.clock)
         self.calendars = CalendarReader(
             ha, ask, tell, place, choices_read=lambda: self.choices.reads_calendar
@@ -342,8 +343,8 @@ class Engine:
             telling=self.telling,
             lock=self._lock,
             judging=lambda: self.keypad_changes.judging_now() or self.lamp_changes.judging_now(),
-            fade=lambda: self.transition,
-            fade_over=self._fade_over,
+            fade=lambda: self.look_on.transition,
+            fade_over=self.look_on.fade_over,
         )
         self.keypad_changes = KeypadChanges(
             ask,
@@ -416,12 +417,9 @@ class Engine:
         self._music_heard: dict[tuple[str, str], int] = {}  # (chapter key, action) -> the try last heard from
         # Run only when occupied: where the building is (empty / in use / fading off). None while the mode is off.
         self.presence: PresenceRuntime | None = PresenceRuntime(**rt["presence"]) if rt.get("presence") else None
-        # A slow fade of a minute or more under way: {since, until, what, label}. Set when it starts, cleared when
-        # it is cancelled or its end has passed; nothing in it ticks.
-        self.transition: dict | None = rt.get("transition")
         self.lamps.load(rt.get("lamps"))
         if self.lamps.night is None:
-            self.lamps.night = _night_of((self.applied or {}).get("date"))  # a real date only
+            self.lamps.night = _night_of((self.look_on.record or {}).get("date"))  # a real date only
         self.sky.load(rt.get("sky"))
         self._sky_saved = self.sky.dump()
         self._presence_members: set[str] = set()
@@ -665,7 +663,7 @@ class Engine:
             KIND_RUNTIME,
             "state",
             {
-                "applied": self.applied,
+                "applied": self.look_on.record,
                 "hold": self.hold.record.model_dump(),
                 "hand": self.telling.hand_change,
                 "triggered": self.remembered.triggered,
@@ -679,7 +677,7 @@ class Engine:
                 "music_failed": self.music_failed,
                 "presence": self.presence.model_dump() if self.presence else None,
                 "away": self.away.model_dump() if self.away else None,
-                "transition": self.transition,
+                "transition": self.look_on.transition,
                 "lamps": self.lamps.dump(),
                 "sky": self.sky.dump(),
                 "place": self._place,
@@ -758,8 +756,8 @@ class Engine:
                 self.mirror.all()  # changed while Cadence was away, or made by scene.create: lost with a restart
         # A Lutron fade is forgotten with the rest (at start-up too: none is tracked across a restart); a lamp fade
         # carries on, and the transition with it.
-        if self.transition and not self.lamps.fading:
-            self.transition = None
+        if self.look_on.transition and not self.lamps.fading:
+            self.look_on.transition = None
             self._persist_runtime()
         if up:
             cfg = self.ha.config or {}
@@ -854,7 +852,7 @@ class Engine:
             return "the away lights are coming back"
         if self.timetable.fading_out():  # a light changed now stays as set until the chapter has ended, and then goes with the rest
             return "the chapter is fading out"
-        if self.applied is None:
+        if self.look_on.record is None:
             return "no look is on"
         return None
 
@@ -863,7 +861,8 @@ class Engine:
         "run only when occupied" has not emptied the building since, nor is fading it off. Every look that goes out writes a new
         record; a building that empties leaves the old one, so the record alone does not say that the lights are on. The mode's
         state goes when the mode ends: a tick that asks about the building it found asks before it steps or ends the mode."""
-        return is_record_of(self.applied, src, chapter_id) and look_sent(self.applied) and (self.presence is None or self.presence.state == "in_use")
+        on = self.look_on.record
+        return is_record_of(on, src, chapter_id) and look_sent(on) and (self.presence is None or self.presence.state == "in_use")
 
     def _by_hand(self) -> None:
         """Someone changed the lights: the hold is theirs from now on, even one a template change began, so whoever is
@@ -877,11 +876,6 @@ class Engine:
         self._resend = self._first_judging = None
         self._stop_fades()
 
-    def _fade_over(self) -> None:
-        """The look is there at once: the record of its slow fade ends."""
-        self.transition = None
-        self._persist_runtime()
-
     def _stop_fades(self) -> None:
         """Cadence lets go of the lights: what it still has under way, of the keypad scenes, the lamps and the music's volume, stops
         where it is. Whoever asks saves it."""
@@ -889,7 +883,7 @@ class Engine:
         self.exec.stop_lutron_fades_soon()
         self.lamps.stop()
         self.lamps.running = False  # the tick says so too; a lamp that comes back before it must not be sent to
-        self.transition = None
+        self.look_on.transition = None
 
     async def end_dry_run(self) -> None:
         """This storyline's own dry run is about to be switched off (`Site.change`, which holds the lock): a manual hold begun
@@ -956,8 +950,8 @@ class Engine:
             if was is None:
                 self._stop_fades()
                 self.exec.drop_waiting_music()
-                if self.applied:
-                    self.applied.pop("closing", None)  # a fade-out to the default beneath stops too: the chapter runs on
+                if self.look_on.record:
+                    self.look_on.record.pop("closing", None)  # a fade-out to the default beneath stops too: the chapter runs on
             self._switched(who)
 
     async def switch_on(self, who: str | None = None) -> None:
@@ -1019,14 +1013,14 @@ class Engine:
         What the day ran is what the last tick ran, not always the default: after the Planner's Reset the same rule takes the
         day again. (No tick since a start: the default, as for any day no rule has.) `lit_when_empty`: the new day does not
         run only when occupied. One that does leaves an emptied building dark, and whoever comes in gets the look."""
-        if tmpl is None or not is_record_of(self.applied, t.day, current.chapter_id) or self.applied.get("deferred"):
+        if tmpl is None or not is_record_of(self.look_on.record, t.day, current.chapter_id) or self.look_on.record.get("deferred"):
             return False
         ran = self.last_status.template_id if self.last_status is not None else t.s.default_template_id
         chapter = next((c for c in tmpl.chapters if c.id == current.chapter_id), None)
         if tmpl.id == ran or chapter is None:
             return False
         # (An emptied building that the new day leaves dark too is as it should be, when its look had been sent.)
-        if not self._look_is_on(t.day, current.chapter_id) and (lit_when_empty or not look_sent(self.applied)):
+        if not self._look_is_on(t.day, current.chapter_id) and (lit_when_empty or not look_sent(self.look_on.record)):
             return True
         raw = self.store.get(KIND_TEMPLATE, ran) if ran else None
         before = next((c for c in Template(**raw).chapters if c.id == chapter.id), None) if raw else None
@@ -1087,7 +1081,7 @@ class Engine:
         its hard start (`latest`): it could start any moment, but a chapter waiting for motion all day must not keep the
         sky quiet all day. With no hard start, or while a chapter hold keeps this chapter on past the next one's start,
         the end is unknown and the rule does not apply."""
-        if self.transition and now < datetime.fromisoformat(self.transition["until"]):
+        if self.look_on.transition and now < datetime.fromisoformat(self.look_on.transition["until"]):
             return "transition"
         if self.away and self.away.state == "returning":
             return "transition"
@@ -1261,8 +1255,8 @@ class Engine:
         # building get the look for the sky as it is now, and so do a fade-out and a look that comes back from one.
         held: str | None = None
         live_ctx = ctx
-        applied = self.applied or {}
-        its_record = chapter_obj is not None and is_record_of(self.applied, src_day, chapter_obj.id)
+        applied = self.look_on.record or {}
+        its_record = chapter_obj is not None and is_record_of(self.look_on.record, src_day, chapter_obj.id)
         can_apply = bool(self.paused is None and current and chapter_obj and self.ha.connected.is_set())
         in_use = presence is None or presence.state == "in_use"
         fading = self.timetable.fading_out()
@@ -1291,7 +1285,7 @@ class Engine:
             and isinstance(applied["sky"], str)
             and self.sky.cfg.index(applied["sky"]) is not None  # (a level since taken out of Settings: not held)
             and its_record
-            and look_sent(self.applied)
+            and look_sent(self.look_on.record)
         ):
             held = self._sky_quiet(now, chapter_obj, nxt, s, ends_at)
             if held:
@@ -1326,10 +1320,10 @@ class Engine:
             if swap_waits and swap and swap["changed"]:
                 # The new template's chapter, even with the old one's id (Duplicate keeps them): its look is the one
                 # counted as current, and its music is left for whoever comes in, unless the switch keeps what plays.
-                music = {**self._music_on(), "key": f"{src_iso}|{current.chapter_id}" if swap["music"] == "keep" else None}
-                self._note_current(run, variant, now, ctx["sky"], music=music)
+                music = {**self.look_on.music_on(), "key": f"{src_iso}|{current.chapter_id}" if swap["music"] == "keep" else None}
+                self.look_on.note_current(run, variant, now, ctx["sky"], music=music)
             else:
-                self._note_current(run, variant, now, ctx["sky"])
+                self.look_on.note_current(run, variant, now, ctx["sky"])
         if self._presence_hold_pending:
             reason, self._presence_hold_pending = self._presence_hold_pending, None
             if presence:
@@ -1346,20 +1340,20 @@ class Engine:
             if swap["changed"] and swap["outcome"] != "nothing" and not keeps_record:
                 # Not applied now. Forget what was applied, so the new template's look comes up as soon as
                 # Cadence can act again, even when its chapter has the same id as the old one.
-                self.applied = None
+                self.look_on.record = None
                 self._persist_runtime()
         elif swap and not swap_applies:
             # From the next chapter, or the new template has not started yet today: the chapter counts as current without being
             # applied, and stays that way through variant changes until a chapter starts. Nothing is sent, so a fade-out of it that
             # is under way goes on, and the record still says so.
             if not keeps_record:
-                self.applied = {
+                self.look_on.record = {
                     "date": src_iso,
                     "chapter_id": current.chapter_id,
                     "variant_key": vkey,
                     "at": now.isoformat(),
                     "scenes": [],
-                    "music": self._music_on(),
+                    "music": self.look_on.music_on(),
                     "deferred": True,
                     **({"closing": applied["closing"]} if fading else {}),
                 }
@@ -1387,7 +1381,7 @@ class Engine:
                     swap["next"] = {"name": upcoming.name, "start": start}
 
         # Chapter boundary => release a hold
-        chapter_changed = current is not None and not is_record_of(self.applied, src_day, current.chapter_id)
+        chapter_changed = current is not None and not is_record_of(self.look_on.record, src_day, current.chapter_id)
         # (Not on a first start, before Home Assistant has ever said where the building is: the clock is UTC then,
         # and the chapter it names is not the building's.)
         hold_over = chapter_changed and self._place is not None
@@ -1449,7 +1443,7 @@ class Engine:
                     self.hold.release("released by template change", "template")
             # music auto: when the new chapter's music is what already plays, it is left playing
             wanted = chapter_obj.music.actions(self.choices.music(chapter_obj, src_day, s, live=True)) if chapter_obj.music else []
-            same_music = self._music_signature(wanted) == self._music_on().get("sig")
+            same_music = self._music_signature(wanted) == self.look_on.music_on().get("sig")
             keep_music = swap["music"] == "keep" or (swap["music"] == "auto" and same_music)
             swap.update(outcome="applied", chapter=current.chapter_id, variant=vkey)
             await self.apply(
@@ -1483,7 +1477,7 @@ class Engine:
                 self.hold.release("released: the building is quiet", "quiet")
             quiet = quiet_for(chapter_obj.end) / timedelta(minutes=1)
             fade = self.ends.fade_out_to(fades_to, s)
-            was_on = vkey if chapter_changed else self.applied.get("variant_key")  # (the chapter's look, which the record keeps)
+            was_on = vkey if chapter_changed else self.look_on.record.get("variant_key")  # (the chapter's look, which the record keeps)
             await self.apply(
                 t,
                 replace(run, chapter=fades_to, day=default_day),  # (the default's look, under the row of the chapter that fades out)
@@ -1517,8 +1511,8 @@ class Engine:
             # (While the chapter fades out none of its looks is sent but the one brought back above: not a new look of it, nor
             # the one a hold's end or a Resume puts back, for a keypad pressed in the moment the fade-out was being sent.)
             want = {"date": src_iso, "chapter_id": current.chapter_id, "variant_key": vkey}
-            have = {k: (self.applied or {}).get(k) for k in want}
-            waiting = bool((self.applied or {}).get("deferred")) and not chapter_changed  # a swap "from the next chapter"
+            have = {k: (self.look_on.record or {}).get(k) for k in want}
+            waiting = bool((self.look_on.record or {}).get("deferred")) and not chapter_changed  # a swap "from the next chapter"
             if fade_back and not waiting:
                 # The hold's minutes are up, a person resumed, or Cadence is back after an outage: the chapter's look again, its
                 # music left as it is; at the chapter's own fade, but at once for a person's Resume (`quick`: only the fade and
@@ -1526,7 +1520,7 @@ class Engine:
                 # outage over what is left of the look's own fade when it would still be under way.
                 # A look only noted was never on (an empty building, a template change that waited): there is nothing to go
                 # back to.
-                if not (self.applied or {}).get("noted"):
+                if not (self.look_on.record or {}).get("noted"):
                     # (a chapter with no look of its own fades the lamps of the default beneath: None is that look)
                     same = (look.key if look else None) == have["variant_key"]
                     left = self._look_fade_left(now) if after_outage and same else None
@@ -1547,7 +1541,7 @@ class Engine:
                 # (While a change on a chapter that puts its lights back is judged, no new look of the chapter is sent,
                 # as none would be under the hold a chapter that holds begins at once. While the look to send again after an
                 # outage waits, neither: the look that goes out then is the one wanted then.)
-                if chapter_changed or chapter_obj.reevaluate or self.applied is None:
+                if chapter_changed or chapter_obj.reevaluate or self.look_on.record is None:
                     # A change of look inside the running chapter goes at once, as for whoever walks in, when someone is seen now,
                     # nobody was at the last tick, and the look would be another with nobody seen. Any other change, and a chapter
                     # that comes on, takes the chapter's fade. It compares with the last tick, not with when the look was chosen:
@@ -1582,7 +1576,7 @@ class Engine:
             # longer hold, and the music does not change while the chapter runs. While the chapter's music has not
             # run (Cadence switched off, an empty building, a template change that kept what was playing), the row keeps
             # the music Cadence would run now.
-            on = self._music_on()
+            on = self.look_on.music_on()
             if on.get("ran") and on.get("key") == f"{src_iso}|{current.chapter_id}" and chapter_obj.music:
                 ran = next((c for c in chapter_obj.music.choices if c.id == on.get("choice")), None)
                 if ran or on.get("choice") is None:
@@ -1590,8 +1584,8 @@ class Engine:
                     current.music_name = self.choices.music_name(ran)
         self._mark_failed_music(day, chapters)
 
-        if self.transition and now >= datetime.fromisoformat(self.transition["until"]):
-            self.transition = None
+        if self.look_on.transition and now >= datetime.fromisoformat(self.look_on.transition["until"]):
+            self.look_on.transition = None
             self._persist_runtime()
         left_in = band(
             current,
@@ -1612,7 +1606,7 @@ class Engine:
             occupied_reason=occupied_reason,
             held=held,
             pcfg=pcfg if presence else None,
-            transition=self.transition,
+            transition=self.look_on.transition,
             left_in=left_in,
         )
         # The running chapter's own minimum stay, for the tracker's next reading (the tracker runs before the tick
@@ -1756,7 +1750,7 @@ class Engine:
             self._look_at_stop(s, first.up, first.at + ahead, first.mono)
         if self._cut and self._resend is not None:
             self._left_too = self._resend.away
-        if ended or (self.applied or {}).get("noted") or s.resend_after_minutes is None:
+        if ended or (self.look_on.record or {}).get("noted") or s.resend_after_minutes is None:
             self._resend = self._first_judging = None
         if self._resend is None or not here:
             return None
@@ -1839,15 +1833,15 @@ class Engine:
     def _look_to_go_back_to(self, run: Running, variant: Variant | None) -> Variant | None:
         """The look a fade back sends: the one the tick picks now (`variant`), but on a chapter that does not change look while
         it runs the look it had."""
-        if not run.chapter.reevaluate and is_record_of(self.applied, run.day, run.chapter.id):
-            return next((v for v in run.chapter.variants if v.key == self.applied.get("variant_key")), variant)
+        if not run.chapter.reevaluate and is_record_of(self.look_on.record, run.day, run.chapter.id):
+            return next((v for v in run.chapter.variants if v.key == self.look_on.record.get("variant_key")), variant)
         return variant
 
     def _look_fade_left(self, now: datetime) -> float | None:
         """Seconds left of the fade of the look that is on, had nothing come between; None when it would be over. Known across
         a lost connection and a restart, which both clear `transition`: from the `applied` record (`fade_ends`, kept while the
         look is sent again after an outage), or, for a look from before the setting was on, from its lamps' saved fade."""
-        raw = (self.applied or {}).get("fade_ends")
+        raw = (self.look_on.record or {}).get("fade_ends")
         try:
             left = (datetime.fromisoformat(raw) - now).total_seconds() if raw else None
         except (TypeError, ValueError):
@@ -1936,7 +1930,7 @@ class Engine:
             self.day_journal.event("applied", name=chapter.name, variant=variant.label if variant else None)
         elif not entering_chapter:
             # The chapter is the one already applied (else it would be an entry): its applied variant is the one left.
-            was = (self.applied or {}).get("variant_key")
+            was = (self.look_on.record or {}).get("variant_key")
             left = next((v.label for v in chapter.variants if v.key == was), None)
             self.day_journal.event("variant", **{"from": left, "to": variant.label if variant else None})  # `from` is a keyword
         s = t.s
@@ -1985,7 +1979,7 @@ class Engine:
         # A slow fade is under way only when the Lutron Scene Fade integration took one on or the lamps started one:
         # not in a dry run, nor when everything was sent directly (the integration is missing, or the lights were
         # already there).
-        self.transition = None
+        self.look_on.transition = None
         if transition and fade_seconds >= MIN_LUTRON_FADE_S and (self.exec.lutron_fades or lamp_fading):
             since = self.now().replace(microsecond=0)
             if fade_seconds_override is not None:
@@ -1994,7 +1988,7 @@ class Engine:
                 what = "other"
             else:
                 what = "chapter" if entering_chapter else "variant"
-            self.transition = {
+            self.look_on.transition = {
                 "since": since.isoformat(),
                 "until": (since + timedelta(seconds=fade_seconds)).isoformat(timespec="seconds"),
                 "what": what,
@@ -2005,7 +1999,7 @@ class Engine:
         music_on = self._start_music(chapter, f"{applied_on}|{of}", s, music)
         if self.presence:
             self.presence.awaits_arrival = False  # the look is up: nothing waits for someone to be seen any more
-        self.applied = {
+        self.look_on.record = {
             "date": applied_on,
             "chapter_id": of,
             "variant_key": look,
@@ -2015,9 +2009,9 @@ class Engine:
             "sky": ctx.get("sky"),  # the light level the look was chosen with: what it is held at while the sky is quiet
         }
         if closing:
-            self.applied["closing"] = {"since": self.applied["at"], "until": closing["until"]}
+            self.look_on.record["closing"] = {"since": self.look_on.record["at"], "until": closing["until"]}
         if s.resend_after_minutes is not None and fade_seconds >= MIN_LUTRON_FADE_S:
-            self.applied["fade_ends"] = fade_ends.isoformat()  # for sending it again after an outage (`_look_fade_left`)
+            self.look_on.record["fade_ends"] = fade_ends.isoformat()  # for sending it again after an outage (`_look_fade_left`)
         if self.ha.connected.is_set():
             # A look has gone out since the connection: none is sent for the outage before it, however long that turns out to be.
             self._back_at = self._resend = self._found_alive = self._first_judging = self._left_too = None
@@ -2029,7 +2023,7 @@ class Engine:
         music was started, `choice` the music choice it ran with, `sig` what plays (see `_music_signature`).
 
         The music choice is judged here, once: on the chapter's own date, with sensors as they are now."""
-        on = self._music_on()
+        on = self.look_on.music_on()
         if mode == "keep" or (mode != "run" and on.get("key") == key):
             return {**on, "key": key}
         try:
@@ -2095,38 +2089,6 @@ class Engine:
                 if error:
                     m["failed"] = True
                     m["error"] = error
-
-    def _note_current(self, run: Running, variant: Variant | None, now: datetime, sky: str | None, *, music: dict | None = None) -> None:
-        """Count the chapter as current without applying it. A record for the same chapter is left as it is, unless
-        `music` is given (a template change that waits): then the record is written afresh with that music, because
-        the new template's chapter can have the old one's id and still another look and other music."""
-        if music is None and is_record_of(self.applied, run.day, run.chapter.id):
-            return
-        self.applied = {
-            "date": run.day.isoformat(),
-            "chapter_id": run.chapter.id,
-            "variant_key": variant.key if variant else None,
-            "at": now.isoformat(),
-            "scenes": [],
-            "music": music if music is not None else self._music_on(),
-            "noted": True,  # counted as current, never applied
-            "sky": sky,
-        }
-        self._persist_runtime()
-
-    def _music_on(self) -> dict:
-        """The music that is on, as far as Cadence knows (see `_start_music` for the keys). It is carried from one
-        applied record to the next, so a chapter that is only noted (an empty building) or waiting (a template
-        change from the next chapter) still knows what plays and has not had its own music yet."""
-        have = self.applied or {}
-        rec = have.get("music")
-        if isinstance(rec, dict):
-            return dict(rec)
-        # A record from before chapters had music. A look that was really applied had its music run with it, so
-        # that chapter's music is settled; what it was is not known.
-        if have.get("chapter_id") and look_sent(self.applied):
-            return {"key": f"{have.get('date')}|{have.get('chapter_id')}", "ran": False, "choice": None, "sig": None}
-        return {"key": None, "ran": False, "choice": None, "sig": None}
 
     # ------------------------------------------------------------------ swapping today's template
     def _wait_for_tick(self, change: dict | None) -> None:
@@ -2403,7 +2365,7 @@ class Engine:
         """Send the lights off, over the day's minutes: what the lights and the lamps were at, to put them back if someone turns up.
         None: they went off at once."""
         await self.exec.stop_lutron_fades()
-        self.transition = None  # the look's own fade stops here, and the fade-off is not a transition
+        self.look_on.transition = None  # the look's own fade stops here, and the fade-off is not a transition
         seconds = cfg.fade_off_minutes * 60
         snapshot: dict[str, int | str] = {}
         lamp_snapshot: dict[str, dict] = {}
@@ -2511,7 +2473,7 @@ class Engine:
         # Darkness has to be seen before a light coming on counts: after a fade-off a lamp that missed its off command
         # keeps the building from being dark, so it cannot bring it back into use either.
         p.led_confirmed = bool(self._is_dark(off_led))
-        self.transition = None  # the lights are off, by the off scene or by hand: no fade of the look is left
+        self.look_on.transition = None  # the lights are off, by the off scene or by hand: no fade of the look is left
         if self.hold.active:
             self.hold.release("released: the building is empty", "empty")
         self.activity.log("info", "presence", "Empty · lights off")
@@ -2905,8 +2867,8 @@ class Engine:
         """Fire one Cadence Scene right now, outside the schedule (respects dry run)."""
         self.activity.log("info", "scene", f"Test: firing '{scene.name}'", {"scene_id": scene.id, "dry_run": self.is_dry_run()})
         await self.exec.stop_lutron_fades()
-        if self.transition:
-            self.transition = None
+        if self.look_on.transition:
+            self.look_on.transition = None
             self._persist_runtime()
         try:
             with self.exec.deliberate():  # as the scene's own press below

@@ -101,7 +101,7 @@ async def test_resume_puts_the_chapters_look_back_at_once(engine, fake_ha):
     assert _logged(engine, "Manual hold released from Home Assistant")
     assert _logged(engine, RESUMED) == [RESUMED]
     assert [e["why"] for e in _journal(engine, "hold_released")] == ["resume"]  # as before: the cards read it
-    assert engine.applied["chapter_id"] == "daytime_am" and engine.transition is None
+    assert engine.look_on.record["chapter_id"] == "daytime_am" and engine.look_on.transition is None
     n = len(fake_ha.calls)
     await engine.tick()  # once only
     assert len(fake_ha.calls) == n
@@ -126,7 +126,7 @@ async def test_resume_does_not_start_the_music_again(engine, fake_ha):
     await _lit_and_held(engine, fake_ha, None, music=True)
     # The chapter's music not settled (as after a template change that kept what played): a look applied as a look change
     # would start it; Resume must not.
-    engine.applied["music"] = {**engine.applied["music"], "key": None}
+    engine.look_on.record["music"] = {**engine.look_on.record["music"], "key": None}
     engine._persist_runtime()
     await _resume(engine)
     await engine.tick()
@@ -181,7 +181,7 @@ async def test_resume_sends_nothing_after_a_lamp_switched_on_in_an_empty_buildin
     _lamps_setup(engine, fake_ha, [START])
     try:
         await engine.tick()
-        assert engine.presence.state == "empty" and engine.applied["noted"]
+        assert engine.presence.state == "empty" and engine.look_on.record["noted"]
         n = len(fake_ha.calls)
         await fake_ha.fire("light.b", "on", **fake_ha.lamps["light.b"], brightness=255, **CT)
         await engine.tick()
@@ -203,7 +203,7 @@ async def test_resume_on_lights_found_on_with_nothing_sent_yet_sends_nothing(eng
     look was never on, so nothing is sent (the building's own lights stay until the quiet time, as before)."""
     _setup(engine, fake_ha, led="off")
     await engine.tick()
-    assert engine.presence.state == "in_use" and engine.hold.active and engine.applied["noted"]
+    assert engine.presence.state == "in_use" and engine.hold.active and engine.look_on.record["noted"]
     await _resume(engine)
     await engine.tick()
     await _settle()
@@ -219,7 +219,7 @@ async def test_resume_on_lights_found_on_after_the_look_was_sent_puts_it_back(en
     block, t["presence"] = t["presence"], None
     engine.store.put("template", "standard_day", t)
     await engine.tick()  # no presence yet: the look is sent
-    assert FADE_BACK in fake_ha.calls and not engine.applied.get("noted")
+    assert FADE_BACK in fake_ha.calls and not engine.look_on.record.get("noted")
     engine.exec.forget_lutron_fades()
     t["presence"] = block
     engine.store.put("template", "standard_day", t)
@@ -273,7 +273,7 @@ async def test_a_hold_that_ends_at_the_next_chapter_is_as_before(engine, fake_ha
     await engine.tick()
     await _settle()
     assert not engine.hold.active and _logged(engine, "Manual hold released at chapter change")
-    assert engine.applied["chapter_id"] == "meal_lunch"
+    assert engine.look_on.record["chapter_id"] == "meal_lunch"
     assert _touching(fake_ha, SUNNY) == []  # no extra send beyond the next chapter's own
     assert not _logged(engine, "fading back") and not _logged(engine, "Resumed")
 
@@ -359,7 +359,7 @@ async def test_resume_as_the_next_chapter_starts_sends_only_its_look(engine, fak
     await engine.tick()
     await engine.tick()
     await _settle()
-    assert engine.applied["chapter_id"] == "meal_lunch" and _logged(engine, "Entering 'Daytime Meal'")
+    assert engine.look_on.record["chapter_id"] == "meal_lunch" and _logged(engine, "Entering 'Daytime Meal'")
     assert _touching(fake_ha, SUNNY) == [] and not _logged(engine, "Resumed")
     assert _fades(fake_ha) == [MEAL_FADE]  # the new chapter's look, once, over its own fade
 
@@ -408,7 +408,7 @@ async def test_resume_on_a_chapter_carried_from_yesterday_puts_its_look_back(eng
     await _resume(engine)
     calls = await _tick(engine, at(0, 35, day=23))
     assert CLOUDY in calls
-    assert (engine.applied["chapter_id"], engine.applied["date"]) == ("overnight", D)  # dated as it is: yesterday's
+    assert (engine.look_on.record["chapter_id"], engine.look_on.record["date"]) == ("overnight", D)  # dated as it is: yesterday's
     assert _logged(engine, "Resumed: back to 'Overnight'")
 
 
@@ -422,7 +422,7 @@ async def test_resume_on_a_chapter_after_midnight_puts_its_look_back(engine, fak
     await _resume(engine)
     calls = await _tick(engine, at(1, 15, day=23))
     assert calls.count(LATE_AT_ONCE) == 1 and LATE_FADE not in calls
-    assert (engine.applied["chapter_id"], engine.applied["date"]) == ("late", D)  # of its own day
+    assert (engine.look_on.record["chapter_id"], engine.look_on.record["date"]) == ("late", D)  # of its own day
     assert _logged(engine, "Resumed: back to 'Late'")
 
 
@@ -433,7 +433,7 @@ async def test_resume_under_the_default_puts_the_defaults_look_back(engine, fake
     await _resume(engine)
     calls = await _tick(engine, at(23, 15))
     assert CLOUDY in calls
-    assert engine.applied["chapter_id"] == "default:night"
+    assert engine.look_on.record["chapter_id"] == "default:night"
     assert _logged(engine, "Resumed: back to 'Night'")
 
 
@@ -587,7 +587,7 @@ async def test_resume_one_second_before_the_next_chapter(engine, fake_ha):
     await engine.tick()
     await _settle()
     assert _fades(fake_ha) == [AT_ONCE, MEAL_FADE]
-    assert engine.applied["chapter_id"] == "meal_lunch" and _logged(engine, RESUMED) == [RESUMED]
+    assert engine.look_on.record["chapter_id"] == "meal_lunch" and _logged(engine, RESUMED) == [RESUMED]
     assert [e["why"] for e in _journal(engine, "hold_released")] == ["resume"]
 
 

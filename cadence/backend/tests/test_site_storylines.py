@@ -656,9 +656,9 @@ async def test_a_look_that_changed_under_that_hold_is_not_sent_as_it_ends(store,
     wanted = ext.choices.look
     ext.choices.look = lambda ch, forced, ctx, *a: wanted(ch, "late", ctx, *a)  # type: ignore[method-assign]
     await _pass(site)
-    assert ext.applied["variant_key"] == "on"  # the hold keeps it out
+    assert ext.look_on.record["variant_key"] == "on"  # the hold keeps it out
     await site.change("exterior", dry_run=False)
-    assert not ext.hold.active and ext.applied["variant_key"] == "late"
+    assert not ext.hold.active and ext.look_on.record["variant_key"] == "late"
     await _pass(site, 3)
     assert fake_ha.calls == []
     assert _of(store, "exterior", "Variant change") == ["Variant change → 'Night' · Late"]
@@ -911,7 +911,7 @@ async def test_a_removal_stops_everything_under_way(store, fake_ha, tmp_path, mo
     monkeypatch.setattr(hands, "SETTLE_S", 600)
     await fake_ha.fire("switch.led_x_night", "off")  # at the wall
     change = HandChange(lights=[("light.x_wall", "off")], scene=None, source="wall", by=None, known=True)
-    w = {"change": change, "names": {}, "look": look_key(ext.applied), "holds": ext.hold.begun, "lamps": set()}
+    w = {"change": change, "names": {}, "look": look_key(ext.look_on.record), "holds": ext.hold.begun, "lamps": set()}
     until = time.time() + 600
     ext.put_back._check_landing(w, {"switch.led_x_night"}, until)
     ext.look_watch.expected_leds["switch.led_x_night"] = ("on", until)
@@ -1210,7 +1210,7 @@ async def test_a_removed_name_can_be_added_again_and_starts_empty(store, fake_ha
     made = await site.add("Exterior")
     again = site.engine("exterior")
     assert made.id == "exterior" and made.dry_run is True and again is not first
-    assert set(site.contents("exterior").values()) == {0} and again.paused is None and again.applied is None
+    assert set(site.contents("exterior").values()) == {0} and again.paused is None and again.look_on.record is None
     _at(site, NINE)
     first._persist_runtime()  # what is left of the old one cannot write into the new one's record
     await _pass(site, 2)

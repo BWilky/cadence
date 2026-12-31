@@ -117,7 +117,7 @@ async def test_the_occupied_answer_is_yesterdays_while_yesterdays_chapter_runs(s
     _next_day(site, _ch("coffee", clock("06:45")), name="Occupied")
     assert EVENING in await _tick(site, at("18:00"))
     for when in (at("23:59"), at("00:00", 23), at("00:59", 23)):
-        assert await _tick(site, when) == [] and site.applied["variant_key"] == "out", when
+        assert await _tick(site, when) == [] and site.look_on.record["variant_key"] == "out", when
         assert (site.last_status.occupied, site.last_status.occupied_reason) == (False, "forced_off"), when
     await _tick(site, at("01:00", 23))
     assert (site.last_status.occupied, site.last_status.occupied_reason) == (True, "template")
@@ -249,7 +249,7 @@ async def test_a_chapter_with_an_end_carries_into_a_day_with_no_template(site, e
     assert EVENING in await _tick(site, at("18:00"))
     for when in (at("23:59"), at("00:00", 23), at("00:59", 23)):
         assert await _tick(site, when) == [] and _chapter(site) == "evening", when
-    assert site.applied["date"] == DAY and site.last_status.carry_over.until == at("01:00", 23).isoformat()
+    assert site.look_on.record["date"] == DAY and site.last_status.carry_over.until == at("01:00", 23).isoformat()
     for when in ("01:00", "01:01", "09:00", "23:59"):
         assert await _tick(site, at(when, 23)) == [] and _chapter(site) is None and site.last_status.beneath is None, when
     assert not site.lamps.running
@@ -266,7 +266,7 @@ async def test_a_chapter_with_an_end_carries_into_a_day_whose_template_has_only_
         assert await _tick(site, when) == [] and _chapter(site) == "evening", when
     assert site.last_status.carry_over.until == at("01:00", 23).isoformat()
     assert await _tick(site, at("01:00", 23)) == [CLOUDY] and _chapter(site) == "default:night"
-    assert site.applied["date"] == DAY2 and site.last_status.chapter["start"] == at("01:00", 23).isoformat()
+    assert site.look_on.record["date"] == DAY2 and site.last_status.chapter["start"] == at("01:00", 23).isoformat()
     assert await _tick(site, at("23:59", 23)) == [] and _chapter(site) == "default:night"
 
 
@@ -412,7 +412,7 @@ async def _two_days(e: Engine) -> list[dict]:
             await asyncio.sleep(0)  # (the posts go out in a task of their own)
         step["activity"] = [x["entry"]["message"] for x in e.events[said:] if x.get("type") == "log"]
         fields = {
-            "applied": e.applied,
+            "applied": e.look_on.record,
             "hold": e.hold.record.model_dump(),
             "journal": e.day_journal.record.dump(),
             "saved": e.store.get(KIND_RUNTIME, "state"),

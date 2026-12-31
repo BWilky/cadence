@@ -155,7 +155,7 @@ async def _whole_day(tmp_path, name: str, *, late: bool) -> list[dict]:
                     for e in eng.events[said:]
                     if e.get("type") == "log"
                 ],
-                "applied": copy.deepcopy(eng.applied),
+                "applied": copy.deepcopy(eng.look_on.record),
                 "chapter": st.chapter,
                 "variant": st.variant,
                 "next": st.next_chapter,
@@ -211,13 +211,13 @@ async def test_a_clock_end_leaves_nothing_current(engine, fake_ha):
     assert await _tick(engine, at(12, 5)) == []  # nothing sent at the end
     assert engine.last_status.chapter is None and engine.last_status.variant is None
     assert engine.last_status.next_chapter["id"] == "evening"
-    assert engine.applied["chapter_id"] == "day"  # the building stays as the chapter left it
+    assert engine.look_on.record["chapter_id"] == "day"  # the building stays as the chapter left it
     assert _logged(engine, "'Day' ended")
     assert not engine.lamps.running
     # The next chapter starts on time, as a chapter change: its look, over its own fade.
     calls = await _tick(engine, at(18, 0))
     assert ("lutron_scene_fade", "fade_to_scene", None, {"scene": "scene.day_cloudy", "duration": 600}) in calls
-    assert _chapter(engine) == "evening" and engine.applied["chapter_id"] == "evening"
+    assert _chapter(engine) == "evening" and engine.look_on.record["chapter_id"] == "evening"
     assert [e["id"] for e in _journal(engine, "chapter")][-1] == "evening"
 
 
@@ -233,14 +233,14 @@ async def test_the_look_is_not_sent_again_after_the_end(engine, fake_ha):
     s.sky.min_stay_minutes = 0
     engine.save_settings(s)
     assert SUNNY in await _tick(engine, at(11, 0))
-    applied = copy.deepcopy(engine.applied)
+    applied = copy.deepcopy(engine.look_on.record)
     await _tick(engine, at(12, 5))
     fake_ha.set("sensor.lux", "100", device_class="illuminance")  # the look would change, were the chapter running
     fake_ha.set("binary_sensor.motion", "on")
     for when in (at(12, 20), at(13, 0), at(15, 0), at(17, 59)):
         assert await _tick(engine, when) == []
         assert engine.last_status.chapter is None
-    assert engine.applied == applied
+    assert engine.look_on.record == applied
 
 
 async def test_apply_again_after_an_end_finds_nothing_to_apply(engine, fake_ha):
@@ -257,14 +257,14 @@ async def test_apply_again_after_an_end_finds_nothing_to_apply(engine, fake_ha):
         await asyncio.sleep(0.05)  # (its music, started in tasks of its own)
         fake_ha.set("binary_sensor.door", "off")
         assert await _tick(engine, after) == [] and _chapter(engine) is None
-        applied = copy.deepcopy(engine.applied)
+        applied = copy.deepcopy(engine.look_on.record)
         n = len(fake_ha.calls)
         _freeze(engine, after + timedelta(minutes=5))
         assert not await engine.manual_apply(None, None)
         assert not await commands.handle(engine, {"command": "apply"})
         assert engine.last_command["message"] == "Nothing to apply"
         await asyncio.sleep(0.05)
-        assert fake_ha.calls[n:] == [] and engine.applied == applied
+        assert fake_ha.calls[n:] == [] and engine.look_on.record == applied
         assert await _tick(engine, after + timedelta(minutes=6)) == []
 
 
@@ -281,7 +281,7 @@ async def test_apply_again_with_no_ends_answers_as_before(engine, fake_ha):
     n = len(fake_ha.calls)
     _freeze(engine, at(12, 5))
     assert await engine.manual_apply(None, None)
-    assert SUNNY in fake_ha.calls[n:] and (engine.applied["chapter_id"], engine.applied["date"]) == ("day", D)
+    assert SUNNY in fake_ha.calls[n:] and (engine.look_on.record["chapter_id"], engine.look_on.record["date"]) == ("day", D)
     assert _journal(engine, "applied")[-1]["name"] == "Day"
 
 
@@ -960,7 +960,7 @@ async def test_an_end_that_came_does_nothing_to_a_chapter_with_no_end(engine, fa
     assert engine.remembered.ended == {f"{D}|day": at(10, 0).isoformat()}
     _second_template(engine, _ch("day", clock("08:00"), "day_cloudy", variants=[Variant(key="t2", label="T2", scene_ids=["day_cloudy"])]))
     assert CLOUDY in await _tick(engine, at(10, 15))
-    assert _chapter(engine) == "day" and engine.applied["variant_key"] == "t2"
+    assert _chapter(engine) == "day" and engine.look_on.record["variant_key"] == "t2"
     row = next(r for r in engine.last_status.timeline if r.chapter_id == "day")
     assert row.end is None and not row.end_pending
 

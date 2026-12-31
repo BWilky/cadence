@@ -41,7 +41,7 @@ async def _past_midnight(engine):
     await _tick(engine, at(19))
     await _settle()
     await _tick(engine, at(0, 30, day=23))
-    assert _chapter(engine) == "evening" and engine.applied["date"] == D
+    assert _chapter(engine) == "evening" and engine.look_on.record["date"] == D
     engine.ha.calls.clear()
     _freeze(engine, at(0, 31, day=23))
     return engine
@@ -81,7 +81,7 @@ async def _ten_ticks(engine, hour: int, minute: int) -> list:
 
 
 def _of(engine) -> tuple:
-    return engine.applied["date"], engine.applied["chapter_id"], engine.applied["variant_key"]
+    return engine.look_on.record["date"], engine.look_on.record["chapter_id"], engine.look_on.record["variant_key"]
 
 
 def _music(calls: list) -> list:
@@ -116,7 +116,7 @@ async def test_its_music_is_not_started_again(site_with_evening_music):
     site.ha.calls.clear()
     assert await site.manual_apply(None, None)
     await _settle()
-    assert len(_music(site.ha.calls)) == 1 and site.applied["music"]["key"] == f"{D}|evening"
+    assert len(_music(site.ha.calls)) == 1 and site.look_on.record["music"]["key"] == f"{D}|evening"
     assert await _ten_ticks(site, 0, 43) == []
 
 
@@ -124,10 +124,10 @@ async def test_another_chapter_named_is_found_among_todays_as_before(site):
     assert await site.manual_apply("morning", None)
     assert _sent(site.ha.calls) == [SUNNY] and _of(site) == (TOMORROW, "morning", "on")
     assert _sent(await _tick(site, at(0, 32, day=23))) == [EVENING] and _of(site) == (D, "evening", "on")  # the schedule's again
-    applied = copy.deepcopy(site.applied)
+    applied = copy.deepcopy(site.look_on.record)
     site.ha.calls.clear()
     assert await site.manual_apply("none_such", None) is False
-    assert site.ha.calls == [] and site.applied == applied
+    assert site.ha.calls == [] and site.look_on.record == applied
 
 
 @pytest.mark.parametrize("named", [None, "late"])
@@ -273,7 +273,7 @@ async def test_a_quiet_end_is_judged_as_the_tick_judges_it(store, fake_ha, tmp_p
         await _tick(engine, datetime.fromisoformat(f"{D}T{quiet}:00-07:00") + timedelta(minutes=15))
         assert engine.last_status.closing is not None
     assert await _press_just_after(engine, press) is True
-    assert _pressed(ha.calls) == [look] and engine.applied["chapter_id"] == chapter
+    assert _pressed(ha.calls) == [look] and engine.look_on.record["chapter_id"] == chapter
 
 
 @pytest.mark.parametrize(

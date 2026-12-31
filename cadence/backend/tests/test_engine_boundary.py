@@ -19,6 +19,8 @@ MOVED = [
     *sorted((CADENCE / "engine" / "day").glob("*.py")),
     *sorted((CADENCE / "engine" / "timetable").glob("*.py")),
     *sorted((CADENCE / "engine" / "reporting").glob("*.py")),
+    *sorted((CADENCE / "engine" / "sending").glob("*.py")),
+    *sorted((CADENCE / "engine" / "overlays").glob("*.py")),
     *(CADENCE / "engine" / f"{name}.py" for name in ("mirror", "registries", "applied", "ties", "sensors")),
 ]
 CLOCKS = {"datetime.now", "datetime.utcnow", "date.today", "time.time", "time.monotonic"}

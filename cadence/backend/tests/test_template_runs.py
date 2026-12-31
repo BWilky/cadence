@@ -239,7 +239,7 @@ async def test_a_failure_while_recording_does_not_stop_the_tick(engine, fake_ha,
     _freeze(engine, at(9))
     await engine.tick()
     await engine.tick()
-    assert engine.applied
+    assert engine.look_on.record
     rows = [r for r in engine.store.recent_log(50) if "template run" in r["message"]]
     assert len(rows) == 1
 
@@ -265,7 +265,7 @@ async def test_a_failing_store_does_not_stop_the_tick(engine, fake_ha, monkeypat
     _freeze(engine, at(9))
     await engine.tick()
     await engine.tick()
-    assert engine.applied and engine.applied["date"] == D and engine.applied["chapter_id"] == "daytime_am"
+    assert engine.look_on.record and engine.look_on.record["date"] == D and engine.look_on.record["chapter_id"] == "daytime_am"
 
 
 async def test_forget_runs(engine, fake_ha, store, tmp_path):

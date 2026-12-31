@@ -160,15 +160,15 @@ async def test_a_booking_added_before_decide_by_replaces_the_decision_from_the_n
     assert eng.hold.active
     st = eng.last_status
     assert st.template_id == "standard_day" and st.template_kind == "rule"
-    assert eng.applied["deferred"] and eng.applied["chapter_id"] == "daytime_am"
+    assert eng.look_on.record["deferred"] and eng.look_on.record["chapter_id"] == "daytime_am"
     assert eng.day_journal.record.marks["template"] == "standard_day"
     assert [e for e in eng.day_journal.record.events if e["type"] == "template"][-1]["when"] == "next_chapter"
     assert _template_posted(fake_ha) == ["Standard day", "rule", "Booked · calendar: Group visit"]
     assert _posts(fake_ha, "sensor.cadence_days")[-1] == days  # tomorrow onwards: unchanged
     await _tick(eng, DAY, 10, 1)
-    assert eng.applied["deferred"] and eng.hold.active and _said(eng)[2:] == []
+    assert eng.look_on.record["deferred"] and eng.hold.active and _said(eng)[2:] == []
     await _tick(eng, DAY, 11, 45)
-    assert eng.applied["chapter_id"] == "meal_lunch" and not eng.applied.get("deferred")
+    assert eng.look_on.record["chapter_id"] == "meal_lunch" and not eng.look_on.record.get("deferred")
     assert not eng.hold.active
 
 
@@ -206,10 +206,10 @@ async def test_an_event_removed_before_decide_by_puts_the_day_back_on_the_defaul
     assert eng.plan(DAY) is None  # nothing left on the day: the plan goes
     assert _said(eng)[1:] == ["2026-09-22: now 'Standard day' (the default), was 'Vacant' (Let out): no matching event, from the next chapter"]
     assert _sent(fake_ha, n) == []
-    assert eng.last_status.template_kind == "default" and eng.applied["deferred"]
+    assert eng.last_status.template_kind == "default" and eng.look_on.record["deferred"]
     assert _template_posted(fake_ha) == ["Standard day", "default", "default"]
     await _tick(eng, DAY, 11, 45)
-    assert eng.applied["chapter_id"] == "meal_lunch" and not eng.applied.get("deferred")
+    assert eng.look_on.record["chapter_id"] == "meal_lunch" and not eng.look_on.record.get("deferred")
 
 
 async def test_an_event_removed_after_decide_by_leaves_the_decision(eng, fake_ha):
@@ -809,7 +809,7 @@ async def test_on_a_site_with_no_calendar_a_rule_edited_before_decide_by_is_judg
     assert _decision(eng) == ["tuesdays", "standard_day", True, {"note": "Open"}]
     assert _extras(eng) == [None, "Open"]
     assert _said(eng)[1:] == ["2026-09-22: now 'Standard day' (Tuesdays open), was 'Vacant' (Weekdays): Tuesday, from the next chapter"]
-    assert _sent(fake_ha, n) == [] and eng.applied["deferred"]
+    assert _sent(fake_ha, n) == [] and eng.look_on.record["deferred"]
     await _tick(eng, DAY, 10, 31)
     await _tick(eng, DAY, 11, 0)
     assert len(_said(eng)) == 2  # judged once for the save, not on every tick
@@ -879,7 +879,7 @@ async def test_a_rule_changed_before_decide_by_counts_at_the_next_read(eng, fake
     await _tick(eng, DAY, 9, 0)
     assert _decision(eng) == ["every_day", "vacant", True, {}]
     assert _extras(eng) == [None, ""]  # Weekdays' occupancy and note taken back
-    assert not eng.applied.get("deferred")  # the same template: nothing waits for the next chapter
+    assert not eng.look_on.record.get("deferred")  # the same template: nothing waits for the next chapter
     assert _said(eng)[1:] == ["2026-09-22: now 'Vacant' (Every day), was 'Vacant' (Weekdays): every day"]
 
 
@@ -925,13 +925,13 @@ async def test_a_day_put_back_on_the_default_is_taken_again_as_a_first_decision(
     _cancel(fake_ha, "Hall let to a choir")
     _stale(eng)
     await _tick(eng, DAY, 9, 0)
-    assert eng.plan(DAY) is None and eng.applied["deferred"]
+    assert eng.plan(DAY) is None and eng.look_on.record["deferred"]
     _booking(fake_ha, DAY, "Hall let to a choir")
     _stale(eng)
     await _tick(eng, DAY, 10, 0)
     assert _decision(eng) == ["let", "vacant", True, {}]
     assert _said(eng)[2:] == ["'Let out' takes 2026-09-22: Vacant (calendar: Hall let to a choir)"]
-    assert eng.applied["chapter_id"] == "security" and not eng.applied.get("deferred")
+    assert eng.look_on.record["chapter_id"] == "security" and not eng.look_on.record.get("deferred")
 
 
 async def test_a_day_put_back_to_automatic_is_judged_on_what_was_read_meanwhile(eng, fake_ha):
@@ -949,7 +949,7 @@ async def test_a_day_put_back_to_automatic_is_judged_on_what_was_read_meanwhile(
     ok, answer = await eng.template_change.ask({"template_id": "default", "when": "now"}, source="the app")
     assert ok and answer == "Today switched to Standard day"
     assert _decision(eng)[:2] == ["booked", "standard_day"]
-    assert eng.applied["chapter_id"] == "daytime_am" and not eng.applied.get("deferred")
+    assert eng.look_on.record["chapter_id"] == "daytime_am" and not eng.look_on.record.get("deferred")
     plan_lines = [e["entry"]["message"] for e in eng.events if e.get("type") == "log" and e["entry"]["kind"] == "plan"]
     assert _said(eng)[1:] == ["2026-09-22: now 'Standard day' (Booked), was 'Vacant' (Weekdays): calendar: Group visit, at once"]
     assert plan_lines[-1] == "2026-09-22 switched to 'Standard day' from the app"
@@ -967,7 +967,7 @@ async def test_a_person_s_change_on_the_tick_that_replaces_keeps_what_they_asked
     _freeze(eng, _at(DAY, 10, 0))
     ok, _ = await eng.template_change.ask({"template_id": "default", "when": "now"}, source="the app")
     assert ok and _decision(eng)[:2] == ["booked", "standard_day"]
-    assert eng.applied["chapter_id"] == "daytime_am" and not eng.applied.get("deferred")
+    assert eng.look_on.record["chapter_id"] == "daytime_am" and not eng.look_on.record.get("deferred")
 
 
 # ---------------------------------------------------------------------------------------------------- a page opened earlier
@@ -1001,7 +1001,7 @@ async def test_a_planner_page_opened_before_a_replacement_cannot_put_the_old_dec
     await _tick(eng, DAY, 10, 5)
     assert _decision(eng) == ["booked", "standard_day", True, {"occupied": True, "note": "Group in"}]
     assert _extras(eng) == [True, "Bring the keys\nGroup in"]  # Weekdays' line (taken back) is not put back
-    assert _sent(fake_ha, n) == [] and eng.applied["deferred"]
+    assert _sent(fake_ha, n) == [] and eng.look_on.record["deferred"]
     _stale(eng)
     await _tick(eng, DAY, 10, 16)
     assert len(_said(eng)) == 2 and _decision(eng)[:2] == ["booked", "standard_day"]
@@ -1070,7 +1070,7 @@ async def test_a_replacement_with_nothing_left_to_start_today_comes_in_at_once(e
     _booking(fake_ha, DAY, "Group visit")
     await _tick(eng, DAY, 0, 5)
     await _tick(eng, DAY, 9, 0)
-    assert eng.applied["chapter_id"] == "daytime_am"
+    assert eng.look_on.record["chapter_id"] == "daytime_am"
     eng.hold.begin("The lights were changed by hand")
     _cancel(fake_ha, "Group visit")
     _stale(eng)
@@ -1078,7 +1078,7 @@ async def test_a_replacement_with_nothing_left_to_start_today_comes_in_at_once(e
     await _tick(eng, DAY, 10, 0)
     assert _decision(eng) == ["weekdays", "vacant", True, {"occupied": False, "note": "Quiet day"}]
     assert _said(eng)[1:] == ["2026-09-22: now 'Vacant' (Weekdays), was 'Standard day' (Booked): Tuesday, at once"]
-    assert eng.applied["chapter_id"] == "security" and not eng.applied.get("deferred")
+    assert eng.look_on.record["chapter_id"] == "security" and not eng.look_on.record.get("deferred")
     assert _sent(fake_ha, n) != []  # Vacant's look, sent now
     assert not eng.hold.active  # released by the template change, as "now" always does
     assert [e for e in eng.day_journal.record.events if e["type"] == "template"][-1]["when"] == "now"
@@ -1096,7 +1096,7 @@ async def test_a_removal_to_a_default_with_nothing_left_to_start_today_comes_in_
     await _tick(eng, DAY, 10, 0)
     assert eng.plan(DAY) is None
     assert _said(eng)[1:] == ["2026-09-22: now 'Vacant' (the default), was 'Standard day' (Let out): no matching event, at once"]
-    assert eng.applied["chapter_id"] == "security" and not eng.applied.get("deferred")
+    assert eng.look_on.record["chapter_id"] == "security" and not eng.look_on.record.get("deferred")
 
 
 async def test_a_chapter_waiting_for_its_condition_is_still_to_start(eng, fake_ha):
@@ -1114,7 +1114,7 @@ async def test_a_chapter_waiting_for_its_condition_is_still_to_start(eng, fake_h
     await _tick(eng, DAY, 22, 0)
     assert _decision(eng)[:2] == ["booked", "standard_day"]
     assert _said(eng)[1:] == ["2026-09-22: now 'Standard day' (Booked), was 'Vacant' (Weekdays): calendar: Late group, from the next chapter"]
-    assert eng.applied["deferred"]
+    assert eng.look_on.record["deferred"]
 
 
 # ---------------------------------------------------------------------------------------------------- a first decision during an outage

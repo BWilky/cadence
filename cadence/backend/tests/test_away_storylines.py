@@ -106,13 +106,13 @@ async def test_a_period_leaves_a_storyline_with_no_away_template_as_it_was(store
     site = _two(store, fake_ha, tmp_path, "main")
     ext = site.engine("exterior")
     assert await _pass(site, fake_ha) == ["scene.exterior_day", "scene.main_day"]
-    before = ext.applied
+    before = ext.look_on.record
     assert away_periods.away_add(site.main, *DAYS)[0]
     assert await _pass(site, fake_ha) == ["scene.main_away"]
     for minutes in (1, 20, 600):
         _at(site, NINE + timedelta(minutes=minutes))
         assert await _pass(site, fake_ha) == []
-    assert site.main.away.state == "away" and ext.away is None and ext.applied == before
+    assert site.main.away.state == "away" and ext.away is None and ext.look_on.record == before
     assert ext.last_status.template_name == "exterior day" and ext.last_status.away["active"] is False
     assert _said(store, "exterior") == []
 

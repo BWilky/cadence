@@ -114,14 +114,14 @@ async def test_switched_on_off_and_back_for_today_through_the_route(eng, fake_ha
     assert _decision(eng) == ["group", "standard_day", True, {"occupied": True, "note": "Group in"}]
     assert _extras(eng) == [True, "Group in"]
     assert _said(eng)[1:] == ["2026-09-22: now 'Standard day' (Group), was 'Vacant' (Weekdays): switched on by hand, from the next chapter"]
-    assert _sent(fake_ha, n) == [] and eng.applied["deferred"] and eng.last_status.template_id == "standard_day"
+    assert _sent(fake_ha, n) == [] and eng.look_on.record["deferred"] and eng.last_status.template_id == "standard_day"
 
     r = _put(c, "group_in", ISO, False)
     assert r.json() == {"date": ISO, "by_hand": {"group_in": False}} and _doc(store) == {ISO: {"group_in": False}}
     await _tick(eng, DAY, 10, 30)
     assert _decision(eng) == ["weekdays", "vacant", True, {"occupied": False, "note": "Quiet day"}]
     assert _said(eng)[2:] == ["2026-09-22: now 'Vacant' (Weekdays), was 'Standard day' (Group): Tuesday, at once"]
-    assert eng.applied["chapter_id"] == "security" and not eng.applied.get("deferred")
+    assert eng.look_on.record["chapter_id"] == "security" and not eng.look_on.record.get("deferred")
 
     r = _put(c, "group_in", ISO, None)
     assert r.json() == {"date": ISO, "by_hand": {}} and _doc(store) == {}
@@ -146,7 +146,7 @@ async def test_a_switch_after_decide_by_judges_the_day_again(eng, fake_ha, store
     await _tick(eng, DAY, 13, 0)
     assert _decision(eng) == ["group", "standard_day", True, {"occupied": True, "note": "Group in"}]
     assert _said(eng)[1:] == ["2026-09-22: now 'Standard day' (Group), was 'Vacant' (Weekdays): switched on by hand, from the next chapter"]
-    assert _sent(fake_ha, n) == [] and eng.applied["deferred"]
+    assert _sent(fake_ha, n) == [] and eng.look_on.record["deferred"]
     await _tick(eng, DAY, 13, 1)
     assert len(_said(eng)) == 2  # judged once for one switch
 
@@ -347,7 +347,7 @@ async def test_one_switch_reaches_every_storyline_each_by_its_own_rules(store, f
     assert _rule_lines(store, "exterior")[1:] == [
         "2026-09-22: now 'Exterior group' (Outside group), was 'Exterior day' (Every day outside): switched on by hand, at once"
     ]
-    assert ext.applied["chapter_id"] == "c" and ext.last_status.template_id == "x_group"
+    assert ext.look_on.record["chapter_id"] == "c" and ext.last_status.template_id == "x_group"
     r = _site_client(site).put("/api/conditions/group_in/by-hand", params={"storyline": "exterior"}, json={"date": ISO, "value": None})
     assert r.status_code == 200  # through the exterior's engine: the same, for both
     for e in (main, ext):
@@ -690,7 +690,7 @@ async def test_a_switch_on_an_undecided_day_before_decide_by_is_a_first_decision
     await _tick(eng, DAY, 9, 30)
     assert _decision(eng) == ["group", "standard_day", True, {"occupied": True, "note": "Group in"}]
     assert _said(eng) == [f"'Group' takes 2026-09-22: Standard day ({why})"]
-    assert eng.applied["chapter_id"] == "daytime_am" and not eng.applied.get("deferred")
+    assert eng.look_on.record["chapter_id"] == "daytime_am" and not eng.look_on.record.get("deferred")
     await _tick(eng, DAY, 9, 31)
     assert len(_said(eng)) == 1
 
@@ -717,9 +717,9 @@ async def test_back_to_automatic_after_a_switch_made_while_the_day_was_planned_b
     assert _said(eng)[1:] == ["2026-09-22: now 'Standard day' (Group), was 'Vacant' (Weekdays): switched on by hand, at once"]
     plan_lines = [e["entry"]["message"] for e in eng.events if e.get("type") == "log" and e["entry"]["kind"] == "plan"]
     assert plan_lines[-1] == "2026-09-22 switched to 'Standard day' from the app"
-    applied, n, lines = dict(eng.applied), len(fake_ha.calls), len(eng.events)
+    applied, n, lines = dict(eng.look_on.record), len(fake_ha.calls), len(eng.events)
     await _tick(eng, DAY, back_at, 1)
-    assert len(_said(eng)) == 2 and eng.applied == applied and _decision(eng)[:2] == ["group", "standard_day"]
+    assert len(_said(eng)) == 2 and eng.look_on.record == applied and _decision(eng)[:2] == ["group", "standard_day"]
     assert _sent(fake_ha, n) == []
     assert [e for e in eng.events[lines:] if e.get("type") == "log" and e["entry"]["kind"] in ("rule", "plan")] == []
 
@@ -972,7 +972,7 @@ async def test_a_switch_held_before_decide_by_is_a_first_decision_once_the_rule_
     await _tick(eng, DAY, 10, 0)
     assert _decision(eng) == ["group", "standard_day", True, {"occupied": True, "note": "Group in"}]
     assert _said(eng) == ["'Group' takes 2026-09-22: Standard day (switched on by hand)"]
-    assert eng.applied["chapter_id"] == "daytime_am" and not eng.applied.get("deferred")
+    assert eng.look_on.record["chapter_id"] == "daytime_am" and not eng.look_on.record.get("deferred")
     await _tick(eng, DAY, 10, 1)
     assert len(_said(eng)) == 1
 

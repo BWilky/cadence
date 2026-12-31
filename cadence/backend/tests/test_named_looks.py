@@ -134,7 +134,7 @@ def _warnings(eng) -> list[str]:
 def _on(eng, fake_ha) -> tuple:
     """The look that is on (`applied`), the one the status names, and the one the posted status entity names."""
     posted = next(p for p in reversed(fake_ha.posted) if p[0] == STATUS_ENTITY)[2]
-    return (eng.applied["variant_key"], (eng.last_status.variant or {}).get("key"), (posted.get("variant") or {}).get("key"))
+    return (eng.look_on.record["variant_key"], (eng.last_status.variant or {}).get("key"), (posted.get("variant") or {}).get("key"))
 
 
 # ---------------------------------------------------------------------------------------------------- holds, or not
@@ -254,13 +254,13 @@ async def test_a_chapter_that_picks_its_look_once_keeps_it_until_its_next_start(
     _booking(fake_ha, DAY, "Choir visit")
     fake_ha.unanswered_calendars = {NORTH}
     await _tick(eng, DAY, 9)
-    assert _scenes(fake_ha) == ["scene.evening"] and eng.applied["variant_key"] == "plain"
+    assert _scenes(fake_ha) == ["scene.evening"] and eng.look_on.record["variant_key"] == "plain"
     fake_ha.unanswered_calendars = set()
     n = len(fake_ha.calls)
     for mm in (1, 2, 10, 30):
         await _tick(eng, DAY, 9, mm)
     assert _reads(fake_ha) >= 2  # read meanwhile
-    assert _scenes(fake_ha, n) == [] and eng.applied["variant_key"] == "plain"
+    assert _scenes(fake_ha, n) == [] and eng.look_on.record["variant_key"] == "plain"
     assert _lines(eng) == ["Entering 'Morning' · Plain"]
     await _tick(eng, DAY, 12)
     assert _scenes(fake_ha, n) == ["scene.day_sunny"] and _on(eng, fake_ha) == ("group", "group", "group")
@@ -307,7 +307,7 @@ async def test_a_chapter_carried_past_midnight_judges_its_own_day(eng, fake_ha, 
     n = len(fake_ha.calls)
     for hh, mm in ((0, 0), (0, 30), (1, 0)):
         await _tick(eng, NEXT, hh, mm)
-    assert eng.last_status.chapter["id"] == "night" and eng.applied["date"] == DAY.isoformat()
+    assert eng.last_status.chapter["id"] == "night" and eng.look_on.record["date"] == DAY.isoformat()
     assert _scenes(fake_ha, n) == [] and _on(eng, fake_ha) == (want, want, want)
     assert _lines(eng) == [f"Entering 'Night' · {want.title()}"]
 
@@ -322,7 +322,7 @@ async def test_a_chapter_marked_after_midnight_judges_its_own_day(eng, fake_ha, 
     await _tick(eng, DAY, 23)
     n = len(fake_ha.calls)
     await _tick(eng, NEXT, 1, 30)
-    assert eng.last_status.chapter["id"] == "late" and eng.applied["date"] == DAY.isoformat()
+    assert eng.last_status.chapter["id"] == "late" and eng.look_on.record["date"] == DAY.isoformat()
     assert _scenes(fake_ha, n) == [{"group": "scene.day_sunny", "plain": "scene.evening"}[want]]
     assert _on(eng, fake_ha) == (want, want, want)
     await _tick(eng, NEXT, 2)
@@ -396,7 +396,7 @@ async def test_a_switch_mid_chapter_in_a_chapter_that_picks_once(eng, fake_ha):
     assert conditions.switch_condition(eng, "quiet_week", DAY, True)[0]
     for mm in (1, 30):
         await _tick(eng, DAY, 10, mm)
-    assert _scenes(fake_ha, n) == [] and eng.applied["variant_key"] == "plain"
+    assert _scenes(fake_ha, n) == [] and eng.look_on.record["variant_key"] == "plain"
     await _tick(eng, DAY, 12)
     assert _scenes(fake_ha, n) == ["scene.day_cloudy"] and _on(eng, fake_ha) == ("quiet", "quiet", "quiet")
 
@@ -430,7 +430,7 @@ async def test_a_look_applied_by_hand_with_none_named_is_chosen_the_same_way(eng
     assert conditions.switch_condition(eng, "group_in", DAY, True)[0]
     n = len(fake_ha.calls)
     assert await commands.handle(eng, {"command": "apply", "chapter_id": "hall"})
-    assert _scenes(fake_ha, n) == ["scene.day_sunny"] and eng.applied["variant_key"] == "group"
+    assert _scenes(fake_ha, n) == ["scene.day_sunny"] and eng.look_on.record["variant_key"] == "group"
     assert _lines(eng)[-1] == "Manual apply 'Hall' · Group"
 
 
@@ -452,7 +452,7 @@ async def test_the_default_beneath_a_chapter_judges_its_look_for_the_chapter_s_d
         assert conditions.switch_condition(eng, "quiet_week", DAY, True)[0]
     await _tick(eng, DAY, 19)
     await eng.lamps.settle()
-    assert eng.applied["chapter_id"] == "evening"
+    assert eng.look_on.record["chapter_id"] == "evening"
     assert eng.lamps.targets == {"light.a": _level(40), "light.b": _level(20) if switched else OFF, "light.c": OFF, "switch.d": OFF}
 
 
@@ -479,12 +479,12 @@ async def test_two_storylines_share_the_site_s_named_conditions(store, fake_ha, 
     _booking(fake_ha, DAY, "Choir visit")
     for e in (main, ext):
         await _tick(e, DAY, 9)
-    assert main.applied["variant_key"] == "group" and ext.applied["variant_key"] == "lit"
+    assert main.look_on.record["variant_key"] == "group" and ext.look_on.record["variant_key"] == "lit"
     assert ("scene", "turn_on", {"entity_id": "scene.x_bright"}, None) in fake_ha.calls
     assert conditions.switch_condition(main, "group_in", DAY, False)[0]
     for e in (main, ext):
         await _tick(e, DAY, 9, 5)
-    assert main.applied["variant_key"] == "plain" and ext.applied["variant_key"] == "dim"
+    assert main.look_on.record["variant_key"] == "plain" and ext.look_on.record["variant_key"] == "dim"
 
 
 # ---------------------------------------------------------------------------------------------------- the promise
@@ -551,7 +551,7 @@ async def _promise_trace(eng, fake_ha, store, monkeypatch, case: str) -> dict:
         await eng.tick()
         for _ in range(5):
             await asyncio.sleep(0)
-        a = eng.applied or {}
+        a = eng.look_on.record or {}
         seen = [t.strftime("%d %H:%M"), a.get("chapter_id"), a.get("variant_key"), (eng.last_status.variant or {}).get("key")]
         if not looks or looks[-1][1:] != seen[1:]:
             looks.append(seen)

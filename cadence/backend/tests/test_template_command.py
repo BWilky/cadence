@@ -78,7 +78,7 @@ async def test_swap_to_a_different_chapter_fires_its_scenes(engine, fake_ha):
     await _running(engine, fake_ha, same_ids=False)
     assert await commands.handle(engine, _swap(fade_minutes=0))
     assert fake_ha.calls == [OCC]
-    assert engine.applied["chapter_id"] == "daytime_am_o"
+    assert engine.look_on.record["chapter_id"] == "daytime_am_o"
 
 
 async def test_swap_with_the_same_chapter_id_still_fires(engine, fake_ha):
@@ -97,12 +97,12 @@ async def test_next_chapter_changes_nothing_until_the_boundary(engine, fake_ha):
     assert engine.last_status.template_name == "Occupied Day"
     _freeze(engine, datetime(2026, 9, 22, 13, 20, tzinfo=TZ))  # Daytime again after lunch: the Occupied one
     await engine.tick()
-    assert engine.applied["chapter_id"] == "daytime_pm" and engine.applied["scenes"]
+    assert engine.look_on.record["chapter_id"] == "daytime_pm" and engine.look_on.record["scenes"]
 
 
 async def test_fade_is_instant_timed_or_the_chapters_own(engine, fake_ha):
     for given, want in (({"fade_minutes": 0}, OCC), ({"fade_minutes": 5}, 300), ({}, 1200), ({"fade_minutes": ""}, 1200)):
-        engine.applied = None
+        engine.look_on.record = None
         engine.store.delete(KIND_PLAN, "2026-09-22")
         await _running(engine, fake_ha)
         fake_ha.lutron_scenes = {"scene.occupied_day": ["light.bar"], "scene.day_sunny": ["light.bar"]}
@@ -194,7 +194,7 @@ async def test_music_auto_keep_restart(engine, fake_ha):
     other = [MusicAction(kind="play_playlist", entity_id="media_player.hall", media_content_id="spotify:playlist:B")]
 
     async def played(occ_music, **given):
-        engine.applied = None  # each case starts from a fresh morning on the default template
+        engine.look_on.record = None  # each case starts from a fresh morning on the default template
         engine.store.delete(KIND_PLAN, "2026-09-22")
         await _running(engine, fake_ha, music=same, occ_music=occ_music)
         assert await commands.handle(engine, _swap(fade_minutes=0, **given))

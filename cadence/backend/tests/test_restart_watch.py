@@ -140,12 +140,12 @@ async def test_an_led_that_is_off_is_not_taken(engine, fake_ha, store, tmp_path)
 async def test_a_look_only_noted_is_not_taken(engine, fake_ha, store, tmp_path):
     _occupied_only(engine, fake_ha)  # nobody on the sensor: the building is empty, the chapter only noted
     await engine.tick()
-    assert engine.presence.state == "empty" and engine.applied.get("noted")
+    assert engine.presence.state == "empty" and engine.look_on.record.get("noted")
     fake_ha.set(SUNNY_LED, "on")
     again = await _restart(engine, fake_ha, store, tmp_path)
     await again.tick()
     await _settle()
-    assert again.applied.get("noted") and again.look_watch.active_leds == set()
+    assert again.look_on.record.get("noted") and again.look_watch.active_leds == set()
 
 
 async def test_a_chapter_that_changed_while_down_is_applied_as_usual(engine, fake_ha, store, tmp_path):
@@ -158,7 +158,7 @@ async def test_a_chapter_that_changed_while_down_is_applied_as_usual(engine, fak
     again = await _restart(engine, fake_ha, store, tmp_path, datetime(2026, 9, 22, 12, 0, tzinfo=TZ))  # lunch began at 11:45
     await again.tick()
     await _settle()
-    assert again.applied["chapter_id"] == "meal_lunch" and any(MEAL in str(c) for c in fake_ha.calls)
+    assert again.look_on.record["chapter_id"] == "meal_lunch" and any(MEAL in str(c) for c in fake_ha.calls)
     assert again.look_watch.active_leds == set() and again.look_watch.expected_leds[MEAL_LED][0] == "on"  # Daytime's LED is not the look's
     assert again.look_watch.asked == 1  # the look's lights asked for by the apply alone
     await fake_ha.fire(SUNNY_LED, "off")  # the old look's LED follows its lights out
@@ -172,7 +172,7 @@ async def test_a_look_no_longer_wanted_is_not_taken(engine, fake_ha, store, tmp_
     again = await _restart(engine, fake_ha, store, tmp_path, datetime(2026, 9, 22, 12, 0, tzinfo=TZ))  # lunch now
     await again.tick()
     await _settle()
-    assert again.applied["chapter_id"] == "daytime_am"  # Cadence is off: nothing was sent
+    assert again.look_on.record["chapter_id"] == "daytime_am"  # Cadence is off: nothing was sent
     assert again.look_watch.active_leds == set() and again.look_watch.asked == 0
 
 
@@ -235,7 +235,7 @@ async def test_a_chapter_that_keeps_its_look_is_watched_whatever_its_conditions_
     again = await _restart(engine, fake_ha, store, tmp_path, NINE + timedelta(minutes=20))
     await again.tick()
     await _settle()
-    assert again.last_status.variant["key"] == "cloudy" and again.applied["variant_key"] == "sunny"
+    assert again.last_status.variant["key"] == "cloudy" and again.look_on.record["variant_key"] == "sunny"
     assert fake_ha.calls == [] and again.look_watch.active_leds == {SUNNY_LED}
     await _switch(fake_ha, HALL, "off")
     await fake_ha.fire(SUNNY_LED, "off")

@@ -429,7 +429,7 @@ async def test_a_lamp_error_never_stops_the_keypad_scene(engine, fake_ha, monkey
     _freeze(engine, NINE)
     await engine.tick()
     assert ("scene", "turn_on", {"entity_id": "scene.day_sunny"}, None) in fake_ha.calls
-    assert engine.applied["chapter_id"] == "daytime_am"
+    assert engine.look_on.record["chapter_id"] == "daytime_am"
     await engine.test_scene(CadenceScene(**engine.store.get(KIND_SCENE, "day_cloudy")))
     assert ("scene", "turn_on", {"entity_id": "scene.day_cloudy"}, None) in fake_ha.calls
     failed = [e for e in engine.store.recent_log() if e["message"].startswith("Lamps not sent their levels")]

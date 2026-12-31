@@ -80,7 +80,7 @@ def _until(engine) -> str:
 # ----------------------------------------------------------------------------- Hold, as before
 async def test_hold_begins_at_once_as_before(engine, fake_ha):
     await _look_up(engine, fake_ha)
-    assert engine.transition is not None and engine.exec.lutron_fades  # the look's 20-minute fade is under way
+    assert engine.look_on.transition is not None and engine.exec.lutron_fades  # the look's 20-minute fade is under way
     done: list[str] = []
     for name, owner in (("cancel_all_fades", engine.exec), ("stop_lutron_fades_soon", engine.exec), ("stop", engine.lamps)):
         real = getattr(owner, name)
@@ -90,7 +90,7 @@ async def test_hold_begins_at_once_as_before(engine, fake_ha):
     # In the same call as the LED change, before any sleep: the hold, and everything it stops.
     assert engine.hold.active and engine.hold.reason == LOOK
     assert done == ["cancel_all_fades", "stop_lutron_fades_soon", "stop"]
-    assert engine.lamps.running is False and engine.transition is None
+    assert engine.lamps.running is False and engine.look_on.transition is None
     assert engine.store.get(KIND_RUNTIME, "state")["hold"]["active"] is True
     assert [e["type"] for e in engine.day_journal.record.events if e["type"] == "hold"] == ["hold"]  # the journal's at once, too
     assert _said(engine) == []  # the Activity line waits for the judging

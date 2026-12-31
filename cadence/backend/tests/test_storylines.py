@@ -71,10 +71,10 @@ async def test_each_storyline_applies_its_own_look(engine, store, fake_ha, tmp_p
     await engine.tick()
     await ext.tick()
     assert any("scene.x_night" in str(t) for d, sv, t, _ in fake_ha.calls if (d, sv) == ("scene", "turn_on"))
-    assert ext.applied["chapter_id"] == "night"
-    assert engine.applied is None or engine.applied["chapter_id"] != "night"
+    assert ext.look_on.record["chapter_id"] == "night"
+    assert engine.look_on.record is None or engine.look_on.record["chapter_id"] != "night"
     assert store.get("runtime:exterior", "state")["applied"]["chapter_id"] == "night"
-    assert (store.get("runtime", "state") or {}).get("applied") == engine.applied  # main's record is main's
+    assert (store.get("runtime", "state") or {}).get("applied") == engine.look_on.record  # main's record is main's
 
 
 async def test_a_keypad_press_holds_only_its_own_storyline(engine, store, fake_ha, tmp_path):
@@ -161,11 +161,11 @@ async def test_a_restart_restores_each_storyline_its_own_state(engine, store, fa
     ext = _storyline(store, fake_ha, tmp_path)
     await engine.tick()
     await ext.tick()
-    assert ext.applied["chapter_id"] == "night"
+    assert ext.look_on.record["chapter_id"] == "night"
     await ext.switch_off()
     main2, ext2 = make_engine(store, fake_ha, tmp_path), _storyline(store, fake_ha, tmp_path)
-    assert ext2.paused is not None and ext2.paused == ext.paused and ext2.applied == ext.applied
-    assert main2.paused is None and main2.applied == engine.applied
+    assert ext2.paused is not None and ext2.paused == ext.paused and ext2.look_on.record == ext.look_on.record
+    assert main2.paused is None and main2.look_on.record == engine.look_on.record
 
 
 async def test_entities_are_named_for_the_storyline(engine, store, fake_ha, tmp_path):
@@ -449,10 +449,10 @@ async def test_each_storyline_runs_its_own_default(engine, store, fake_ha, tmp_p
         await eng.tick()
         sent = [t for d, sv, t, _ in fake_ha.calls if (d, sv) == ("scene", "turn_on")]
         if eng is engine:
-            assert engine.applied["chapter_id"] == "default:glow" and engine.last_status.beneath["name"] == "Glow"
+            assert engine.look_on.record["chapter_id"] == "default:glow" and engine.last_status.beneath["name"] == "Glow"
             assert sent == [{"entity_id": "scene.day_cloudy"}]
         else:
-            assert ext.applied["chapter_id"] == "default:x_glow" and ext.last_status.beneath["name"] == "Porch glow"
+            assert ext.look_on.record["chapter_id"] == "default:x_glow" and ext.last_status.beneath["name"] == "Porch glow"
             assert sent == [{"entity_id": "scene.x_late"}]
     assert store.get("runtime:exterior", "state")["applied"]["chapter_id"] == "default:x_glow"
     assert (store.get("runtime", "state") or {})["applied"]["chapter_id"] == "default:glow"
@@ -478,7 +478,7 @@ async def test_an_empty_default_switches_off_only_its_own_storylines_lamps(engin
     fake_ha.calls.clear()
     await ext.tick()
     await ext.lamps.settle()
-    assert ext.applied["chapter_id"] == "default:x_dark"
+    assert ext.look_on.record["chapter_id"] == "default:x_dark"
     assert fake_ha.state("light.porch") == "off" and fake_ha.state("light.path") == "off"
     assert fake_ha.attr("light.hall", "brightness") == 200
     assert not [c for c in fake_ha.calls if c[0] == "light" and "light.hall" in c[2]["entity_id"]]

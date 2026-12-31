@@ -151,12 +151,12 @@ async def test_an_hours_stop_sends_the_look_again_once(engine, fake_ha, store, t
     assert _looks(fake_ha) == []  # nothing before Home Assistant answers
     # The chapter's music not settled (as after a template change that kept what played): a look applied as a look change
     # would start it; this must not.
-    again.applied["music"] = {**again.applied["music"], "key": None}
+    again.look_on.record["music"] = {**again.look_on.record["music"], "key": None}
     await _tick(again, NINE + HOUR)
     assert _looks(fake_ha) == [FADE_BACK]
     assert _logged(again, "Back after") == [BACK]
     assert not [c for c in fake_ha.calls if c[0] == "media_player"]
-    assert again.transition and again.transition["label"] == "Daytime"
+    assert again.look_on.transition and again.look_on.transition["label"] == "Daytime"
     for minutes in (1, 9, 30):
         await _tick(again, NINE + HOUR + timedelta(minutes=minutes))
     assert _looks(fake_ha) == [FADE_BACK] and _logged(again, "Back after") == [BACK]
@@ -343,7 +343,7 @@ async def _emptied(engine, fake_ha) -> None:
     _occupied_only(engine, fake_ha, NINE, led="off", sensor="on")
     _resend(engine)
     await _tick(engine, NINE)
-    assert _looks(fake_ha) == [FADE_BACK] and not engine.applied.get("noted")
+    assert _looks(fake_ha) == [FADE_BACK] and not engine.look_on.record.get("noted")
     engine.exec.forget_lutron_fades()
     fake_ha.calls.clear()
     fake_ha.set(SENSOR, "off", _age_s=7200)
@@ -378,10 +378,10 @@ async def test_a_building_still_in_use_gets_its_look_again(engine, fake_ha, stor
 async def test_nothing_is_sent_for_a_look_only_noted(engine, fake_ha):
     """The look was never on (the building was empty when the chapter came on); it is in use when Cadence is back."""
     await _lit(engine, fake_ha)
-    engine.applied = {**engine.applied, "noted": True}
+    engine.look_on.record = {**engine.look_on.record, "noted": True}
     engine._persist_runtime()
     await _cut_off(engine, fake_ha, NINE, NINE + HOUR)
-    await _nothing_now_or_later(engine, fake_ha, lambda: engine.applied.pop("noted"))
+    await _nothing_now_or_later(engine, fake_ha, lambda: engine.look_on.record.pop("noted"))
 
 
 async def test_a_dry_run_says_it_and_sends_nothing(engine, fake_ha, store, tmp_path):
@@ -503,7 +503,7 @@ async def test_a_fade_still_under_way_ends_when_it_would_have(engine, fake_ha, s
     await engine.lamps.settle()
     assert _looks(fake_ha) == [_left(480)] and _logged(engine, "Back after") == ["Back after 12 minutes: 'Daytime' · Sunny"]
     ends = NINE + timedelta(minutes=20)
-    assert datetime.fromisoformat(engine.transition["until"]) == ends and engine.transition["what"] == "chapter"
+    assert datetime.fromisoformat(engine.look_on.transition["until"]) == ends and engine.look_on.transition["what"] == "chapter"
     assert engine.lamps.fade.ends == ends.timestamp()
     assert set(_percents(fake_ha)) == {36} and round(fake_ha.attr("light.desk", "brightness") / 2.55) == 36
     for minutes, percent in ((16, 48), (20, 60)):
@@ -521,7 +521,7 @@ async def test_a_fade_that_ended_meanwhile_is_a_look_like_any_other(engine, fake
     back = NINE + timedelta(minutes=30)
     engine = await _away_until(engine, fake_ha, store, tmp_path, back, restarted=restarted)
     await _tick(engine, back)
-    assert _looks(fake_ha) == [FADE_BACK] and datetime.fromisoformat(engine.transition["until"]) == back + timedelta(minutes=20)
+    assert _looks(fake_ha) == [FADE_BACK] and datetime.fromisoformat(engine.look_on.transition["until"]) == back + timedelta(minutes=20)
     assert engine.lamps.fade.ends == (back + timedelta(minutes=20)).timestamp()
     engine.lamps.stop_all()
 
@@ -550,14 +550,14 @@ async def test_the_fade_of_a_chapter_with_no_look_of_its_own_ends_when_it_would_
     _give(engine, "day_sunny", "up")
     _resend(engine)
     await _tick(engine, NINE)
-    assert engine.applied["chapter_id"] == "daytime_am" and engine.applied["variant_key"] is None and engine.lamps.fading
+    assert engine.look_on.record["chapter_id"] == "daytime_am" and engine.look_on.record["variant_key"] is None and engine.lamps.fading
     back, ends = NINE + timedelta(minutes=12), NINE + timedelta(minutes=20)
     await _cut_off(engine, fake_ha, NINE + timedelta(seconds=15), back)
     fake_ha.calls.clear()
     await _tick(engine, back)
     await engine.lamps.settle()
     assert _logged(engine, "Back after") == ["Back after 12 minutes: 'Daytime'"]
-    assert engine.lamps.fade.ends == ends.timestamp() and datetime.fromisoformat(engine.transition["until"]) == ends
+    assert engine.lamps.fade.ends == ends.timestamp() and datetime.fromisoformat(engine.look_on.transition["until"]) == ends
     assert set(_percents(fake_ha)) == {36}  # its place on the line it had
     engine.lamps.stop_all()
 
@@ -567,7 +567,7 @@ async def test_the_last_seconds_of_a_fade_are_not_faded(engine, fake_ha):
     back = NINE + timedelta(minutes=19, seconds=30)
     await _cut_off(engine, fake_ha, NINE, back)
     await _tick(engine, back)
-    assert _looks(fake_ha) == [AT_ONCE] and engine.transition is None
+    assert _looks(fake_ha) == [AT_ONCE] and engine.look_on.transition is None
 
 
 async def test_the_fade_a_template_change_asked_for_is_the_one_that_counts(engine, fake_ha):
@@ -582,7 +582,7 @@ async def test_the_fade_a_template_change_asked_for_is_the_one_that_counts(engin
 async def test_another_look_than_the_one_fading_takes_the_chapters_own_fade(engine, fake_ha):
     await _lit(engine, fake_ha)
     fake_ha.lutron_scenes["scene.day_cloudy"] = ["light.bar"]
-    engine.applied["variant_key"] = "cloudy"  # the sky has changed: cloudy was fading in, and sunny is wanted now
+    engine.look_on.record["variant_key"] = "cloudy"  # the sky has changed: cloudy was fading in, and sunny is wanted now
     await _cut_off(engine, fake_ha, NINE, NINE + timedelta(minutes=12))
     await _tick(engine, NINE + timedelta(minutes=12))
     assert _looks(fake_ha) == [FADE_BACK] and len(_logged(engine, "Back after 12 minutes: ")) == 1
@@ -590,7 +590,7 @@ async def test_another_look_than_the_one_fading_takes_the_chapters_own_fade(engi
 
 async def test_a_fade_from_before_the_setting_was_on_is_known_by_its_lamps(engine, fake_ha):
     await _fading(engine, fake_ha, None)
-    assert "fade_ends" not in engine.applied  # with the setting off the record is as it was
+    assert "fade_ends" not in engine.look_on.record  # with the setting off the record is as it was
     _resend(engine)
     await _tick(engine, NINE + timedelta(seconds=30))
     await _cut_off(engine, fake_ha, NINE + timedelta(seconds=30), NINE + timedelta(minutes=12))
@@ -602,7 +602,7 @@ async def test_a_fade_from_before_the_setting_was_on_is_known_by_its_lamps(engin
 async def test_a_look_sent_at_once_has_no_fade_left(engine, fake_ha):
     await _lit(engine, fake_ha)
     assert await engine.manual_apply("daytime_am", "sunny")
-    assert "fade_ends" not in engine.applied
+    assert "fade_ends" not in engine.look_on.record
     fake_ha.calls.clear()
     await _cut_off(engine, fake_ha, NINE, NINE + timedelta(minutes=12))
     await _tick(engine, NINE + timedelta(minutes=12))
@@ -652,7 +652,7 @@ async def test_a_clock_set_back_does_not_lengthen_the_wait(engine, fake_ha):
 async def test_a_look_only_noted_holds_nothing_back(engine, fake_ha):
     """Nothing waits for it, so a change of look goes out at once, by its own path."""
     await _lit(engine, fake_ha)
-    engine.applied = {**engine.applied, "noted": True, "variant_key": "cloudy"}
+    engine.look_on.record = {**engine.look_on.record, "noted": True, "variant_key": "cloudy"}
     fake_ha.set(LED, "unavailable")
     await _cut_off(engine, fake_ha, NINE, NINE + HOUR)
     await _tick(engine, NINE + HOUR)
@@ -879,7 +879,7 @@ async def _beside_a_change_for_the_next_chapter(engine, fake_ha) -> None:
 async def _beside_a_change_that_waits(engine, fake_ha) -> None:
     """Made before the outage, for the next chapter: the old look stays until then."""
     await _lit(engine, fake_ha)
-    assert (await engine.template_change.ask({"when": "next_chapter"}))[0] and engine.applied["deferred"]
+    assert (await engine.template_change.ask({"when": "next_chapter"}))[0] and engine.look_on.record["deferred"]
     await _cut_off(engine, fake_ha, NINE, NINE + HOUR)
 
 
@@ -956,7 +956,7 @@ async def test_the_away_look_is_sent_again_as_any_look(engine, fake_ha):
     fake_ha.calls.clear()
     await _tick(engine, back)
     assert _looks(fake_ha) == [("lutron_scene_fade", "fade_to_scene", None, {"scene": "scene.away_day", "duration": 600})]
-    assert engine.away.state == "returning" and engine.transition is None and len(_logged(engine, "Back after 20 minutes: ")) == 1
+    assert engine.away.state == "returning" and engine.look_on.transition is None and len(_logged(engine, "Back after 20 minutes: ")) == 1
 
 
 # ----------------------------------------------------------------------------- what is kept, and when
@@ -1377,11 +1377,11 @@ async def test_a_limit_that_stopped_the_look_at_first_stops_it_for_good(engine, 
 
 async def test_a_look_only_noted_is_not_judged_again(engine, fake_ha, store, tmp_path):
     await _lit(engine, fake_ha)
-    engine.applied = {**engine.applied, "noted": True}
+    engine.look_on.record = {**engine.look_on.record, "noted": True}
     engine._persist_runtime()
     again = await _powered(engine, fake_ha, store, tmp_path)
     await _behind(again, _later(0))
-    again.applied.pop("noted")
+    again.look_on.record.pop("noted")
     for minutes in (1, 2):
         await _behind(again, _later(minutes), timedelta(0))
     assert _looks(fake_ha) == [] and not _logged(again, "Back after")
@@ -1922,7 +1922,7 @@ async def test_what_stops_the_look_leaves_the_marks(engine, fake_ha, store, tmp_
     await again.switch_on()
     for when in (_night(20, 21), _night(23, 30), _night(23, 45)):
         await _nights_tick(again, when)
-    assert again.applied["chapter_id"] == "late" and not _sent_to(fake_ha, *DOORS) and set(again.lamps.left) == set(DOORS)
+    assert again.look_on.record["chapter_id"] == "late" and not _sent_to(fake_ha, *DOORS) and set(again.lamps.left) == set(DOORS)
     assert not _logged(again, "set right too")
 
 

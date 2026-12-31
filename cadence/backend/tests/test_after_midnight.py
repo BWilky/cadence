@@ -136,7 +136,7 @@ async def test_overnight_carries_until_the_tail_then_the_tail_runs(engine, fake_
     assert _chapter(engine) == "overnight" and engine.last_status.carry_over.chapter_id == "overnight"
     calls = await _tick(engine, at(1, 0, day=23))
     assert _sent(calls) == [LATE_FADE]  # Late's look, once, over its own fade
-    assert _chapter(engine) == "late" and engine.applied["chapter_id"] == "late"
+    assert _chapter(engine) == "late" and engine.look_on.record["chapter_id"] == "late"
     assert [e["id"] for e in _journal(engine, "chapter")][-1] == "late"
     assert engine.day_journal.record.marks["chapter"][:2] == [D, "late"]  # the journal's chapter mark: the tail's own day
     assert await _tick(engine, at(1, 5, day=23)) == []
@@ -153,16 +153,16 @@ async def test_the_tail_is_dated_by_its_own_day(engine, fake_ha):
     await _tick(engine, at(23, 35))
     assert LATE in await _tick(engine, at(1, 0, day=23))
     await _tick(engine, at(1, 5, day=23))
-    assert (engine.applied["date"], engine.applied["chapter_id"]) == (D, "late")
-    assert engine.applied["music"]["key"] == f"{D}|late"  # its music is its own day's
+    assert (engine.look_on.record["date"], engine.look_on.record["chapter_id"]) == (D, "late")
+    assert engine.look_on.record["music"]["key"] == f"{D}|late"  # its music is its own day's
     assert engine.lamps.night == D  # and so is the lamps' night
     _freeze(engine, at(1, 30, day=23))
     engine.hold.begin("The lights were changed by hand")
-    applied = copy.deepcopy(engine.applied)
+    applied = copy.deepcopy(engine.look_on.record)
     for minute in range(105, 3 * 60 + 1, 15):  # 01:45 to 03:00
         assert await _tick(engine, at(minute // 60, minute % 60, day=23)) == []  # not a new chapter on each tick
     assert engine.hold.active  # a manual hold begun at 01:30 is still on at 03:00
-    assert engine.applied == applied and engine.applied["date"] == D
+    assert engine.look_on.record == applied and engine.look_on.record["date"] == D
     assert not _logged(engine, "released at chapter change")
 
 
@@ -203,7 +203,7 @@ async def test_todays_own_tail_does_not_run_in_todays_small_hours(engine, fake_h
     for when in (at(0, 30), at(1, 0), at(1, 30)):
         sent += await _tick(engine, when)
         assert _chapter(engine) is None and engine.last_status.next_chapter["id"] == "morning"
-    assert sent == [] and engine.applied is None
+    assert sent == [] and engine.look_on.record is None
     assert "late" not in [r.chapter_id for r in engine.last_status.timeline]  # (tonight's, it starts tomorrow)
     assert "late" not in [c["id"] for c in engine.last_status.tomorrow["chapters"]]
     await _tick(engine, at(23, 35))
@@ -232,7 +232,7 @@ async def test_a_marked_waiting_start_is_reached_after_midnight(engine, fake_ha,
     assert engine.remembered.triggered == {f"{D}|late": when.isoformat()}
     assert engine.store.get(KIND_RUNTIME, "state")["triggered"] == {f"{D}|late": when.isoformat()}
     assert _logged(engine, "'Late' triggered by asleep" + ("" if asleep_at else " (hard start reached)"))
-    assert _chapter(engine) == "late" and engine.applied["date"] == D
+    assert _chapter(engine) == "late" and engine.look_on.record["date"] == D
     assert SUNNY in await _tick(engine, at(7, 0, day=23))
 
 
@@ -356,13 +356,13 @@ async def test_a_restart_before_and_during_the_tail(engine, fake_ha, store, tmp_
     assert _chapter(again) == "overnight"
     assert LATE in await _tick(again, at(1, 0, day=23))
     fake_ha.set("switch.led_late", "on")  # the look landed
-    applied = copy.deepcopy(again.applied)
+    applied = copy.deepcopy(again.look_on.record)
     await again.stop()
     third = make_engine(store, fake_ha, tmp_path)
     assert await _tick(third, at(1, 30, day=23)) == []
-    assert _chapter(third) == "late" and third.applied == applied
+    assert _chapter(third) == "late" and third.look_on.record == applied
     assert "switch.led_late" in third.look_watch.active_leds  # the look on is watched again: it is the one the tick runs
-    assert await _tick(third, at(1, 45, day=23)) == [] and third.applied == applied
+    assert await _tick(third, at(1, 45, day=23)) == [] and third.look_on.record == applied
     await third.stop()
 
 
@@ -404,7 +404,7 @@ async def test_a_day_that_runs_nothing_carries_no_endless_tail(engine, fake_ha, 
     assert await _tick(engine, at(1, 30, day=23)) == [] and _chapter(engine) is None
     assert engine.last_status.next_chapter["id"] == "owl"
     assert _sent(await _tick(engine, at(2, 30, day=23))) == [OWL]
-    assert _chapter(engine) == "owl" and engine.applied["date"] == D
+    assert _chapter(engine) == "owl" and engine.look_on.record["date"] == D
     sent = await _tick(engine, at(4, 30, day=23))
     assert _chapter(engine) == under and (EVENING in sent) == bool(under)
     assert await _tick(engine, at(5, 0, day=23)) == [] and _chapter(engine) == under
@@ -439,7 +439,7 @@ async def test_a_template_change_waits_for_the_first_own_chapter(engine, fake_ha
     assert await _tick(engine, at(6, 59, day=23)) == []
     assert _chapter(engine) == "late" and engine.last_status.next_chapter["id"] == "bright"
     assert EVENING in await _tick(engine, at(7, 0, day=23))
-    assert _chapter(engine) == "bright" and engine.applied["date"] == TOMORROW
+    assert _chapter(engine) == "bright" and engine.look_on.record["date"] == TOMORROW
 
 
 async def test_next_and_carry_over_name_the_night(engine, fake_ha):
@@ -545,11 +545,11 @@ async def test_a_tail_ends_at_sunrise_and_the_default_takes_over(engine, fake_ha
     assert _logged(engine, "'Late' ended")  # said for the chapter the tick ran: Late of its own day
     assert engine.remembered.ended == {}  # (a fixed end: nothing to remember)
     assert engine.last_status.chapter["start"] == _sunrise(engine).isoformat()
-    assert engine.applied["date"] == TOMORROW and engine.timetable.chapter_on == (date(2026, 9, 23), "default:dark")
+    assert engine.look_on.record["date"] == TOMORROW and engine.timetable.chapter_on == (date(2026, 9, 23), "default:dark")
     assert engine.last_status.next_chapter["id"] == "morning"
     assert await _settled(engine, at(7, 30, day=23)) == []
     assert EVENING in await _settled(engine, at(8, 0, day=23))
-    assert _chapter(engine) == "morning" and engine.applied["date"] == TOMORROW
+    assert _chapter(engine) == "morning" and engine.look_on.record["date"] == TOMORROW
 
 
 @pytest.mark.usefixtures("quick")
@@ -579,7 +579,7 @@ async def test_the_night_ends_on_the_tick_its_last_chapter_is_let_go_and_is_over
     assert set(engine.lamps.left) == {"light.a"} and engine.last_status.chapter_hold["chapter_id"] == "overnight"
     fake_ha.set("binary_sensor.door", "off")
     assert _sent(await _settled(engine, at(2, 0, day=23))) == []  # nothing of Late
-    assert (_chapter(engine), engine.applied["date"]) == ("default:dark", TOMORROW)
+    assert (_chapter(engine), engine.look_on.record["date"]) == ("default:dark", TOMORROW)
     assert engine.lamps.left == {} and fake_ha.state("light.a") == "off" and fake_ha.state("light.b") == "off"
 
 
@@ -601,7 +601,7 @@ async def test_a_gap_in_the_night_is_filled_by_the_default(engine, fake_ha):
     assert await _tick(engine, at(0, 30, day=23)) == []
     st = engine.last_status
     assert (st.chapter["id"], st.chapter["start"]) == ("default:night", at(23, 0).isoformat())  # one run from 23:00
-    assert engine.applied["date"] == D and st.next_chapter["id"] == "late"
+    assert engine.look_on.record["date"] == D and st.next_chapter["id"] == "late"
     assert _sent(await _tick(engine, at(1, 0, day=23))) == [LATE]
     assert _chapter(engine) == "late"
     nxt = engine.last_status.next_chapter
@@ -609,11 +609,11 @@ async def test_a_gap_in_the_night_is_filled_by_the_default(engine, fake_ha):
     assert _sent(await _tick(engine, at(3, 5, day=23))) == [GLOW]
     st = engine.last_status
     assert (st.chapter["id"], st.chapter["start"]) == ("default:glow", at(3, 0, day=23).isoformat())
-    assert engine.applied["date"] == TOMORROW and engine.timetable.chapter_on == (date(2026, 9, 23), "default:glow")
+    assert engine.look_on.record["date"] == TOMORROW and engine.timetable.chapter_on == (date(2026, 9, 23), "default:glow")
     assert st.next_chapter["id"] == "morning"
     assert await _tick(engine, at(7, 0, day=23)) == []  # (dated as the tick reads it: not sent again)
     sent = await _tick(engine, at(8, 0, day=23))
-    assert _sent(sent) == [SUNNY] and _chapter(engine) == "morning" and engine.applied["date"] == TOMORROW
+    assert _sent(sent) == [SUNNY] and _chapter(engine) == "morning" and engine.look_on.record["date"] == TOMORROW
     assert _sent(fake_ha.calls).count(CLOUDY) == 1 and _sent(fake_ha.calls).count(GLOW) == 1
 
 
@@ -628,7 +628,7 @@ async def test_an_end_after_midnight_before_a_tail_is_followed_by_the_nights_def
     assert _sent(await _tick(engine, at(0, 35, day=23))) == [CLOUDY]
     st = engine.last_status
     assert (st.chapter["id"], st.chapter["start"]) == ("default:night", at(0, 30, day=23).isoformat())
-    assert engine.applied["date"] == D and st.next_chapter["id"] == "late"
+    assert engine.look_on.record["date"] == D and st.next_chapter["id"] == "late"
     assert _sent(await _tick(engine, at(1, 0, day=23))) == [LATE]
     assert GLOW not in fake_ha.calls
 
@@ -650,7 +650,9 @@ async def test_two_days_with_different_defaults_the_nights_in_its_gap_then_the_n
     for when in [at(23, 45)] + [at(h, m, day=23) for h, m in ((0, 35), (0, 50), (1, 0), (2, 5), (2, 30), (3, 0), (4, 5), (5, 0), (8, 0))]:
         sent = await _tick(engine, when)
         st = engine.last_status
-        seen.append((f"{when:%H:%M}", _sent(sent), st.chapter["id"], st.chapter["start"][11:16], engine.applied["date"], st.next_chapter["id"]))
+        seen.append(
+            (f"{when:%H:%M}", _sent(sent), st.chapter["id"], st.chapter["start"][11:16], engine.look_on.record["date"], st.next_chapter["id"])
+        )
     assert seen == [
         ("23:45", [EVENING], "overnight", "23:30", D, "default:night"),
         ("00:35", [CLOUDY], "default:night", "00:30", D, "late"),
@@ -684,7 +686,7 @@ async def test_after_the_nights_last_chapter_a_day_with_no_default_runs_nothing_
     for when in (at(3, 5, day=23), at(7, 0, day=23)):
         assert await _tick(engine, when) == []
         assert engine.last_status.chapter is None and engine.last_status.next_chapter["id"] == "morning"
-    assert _sent(await _tick(engine, at(8, 0, day=23))) == [SUNNY] and engine.applied["date"] == TOMORROW
+    assert _sent(await _tick(engine, at(8, 0, day=23))) == [SUNNY] and engine.look_on.record["date"] == TOMORROW
 
 
 @pytest.mark.parametrize("new_date", ["only a default", "empty", "no template"])
@@ -713,7 +715,9 @@ async def test_a_new_date_with_no_chapter_of_its_own_leaves_the_nights_gaps_to_i
     for when in [at(23, 5)] + [at(h, m, day=23) for h, m in ((0, 30), (1, 0), (2, 5), (2, 30), (3, 0))]:
         sent = await _tick(engine, when)
         st = engine.last_status
-        seen.append((f"{when:%H:%M}", _sent(sent), st.chapter["id"], st.chapter["start"][11:16], engine.applied["date"], st.next_chapter["id"]))
+        seen.append(
+            (f"{when:%H:%M}", _sent(sent), st.chapter["id"], st.chapter["start"][11:16], engine.look_on.record["date"], st.next_chapter["id"])
+        )
     after = "default:glow" if new_date == "only a default" else "morning"  # (with no default: the day after's Morning)
     assert seen == [
         ("23:05", [CLOUDY], "default:night", "23:00", D, "late"),
@@ -728,7 +732,7 @@ async def test_a_new_date_with_no_chapter_of_its_own_leaves_the_nights_gaps_to_i
         if new_date == "only a default":
             assert _sent(sent) == ([GLOW] if when.minute == 5 else [])
             st = engine.last_status
-            assert (st.chapter["id"], st.chapter["start"], engine.applied["date"]) == ("default:glow", at(4, 0, day=23).isoformat(), TOMORROW)
+            assert (st.chapter["id"], st.chapter["start"], engine.look_on.record["date"]) == ("default:glow", at(4, 0, day=23).isoformat(), TOMORROW)
         else:
             assert sent == [] and engine.last_status.chapter is None
 
@@ -764,7 +768,7 @@ async def test_a_gap_between_two_tails_of_a_day_with_no_default_is_empty(engine,
         ("03:00", [OWL], "owl", "default:glow"),
         ("04:05", [GLOW], "default:glow", "morning"),
     ]
-    assert engine.applied["date"] == TOMORROW and engine.last_status.chapter["start"] == at(4, 0, day=23).isoformat()
+    assert engine.look_on.record["date"] == TOMORROW and engine.last_status.chapter["start"] == at(4, 0, day=23).isoformat()
 
 
 async def test_an_armed_tail_waiting_for_its_condition_is_still_to_come(engine, fake_ha):
@@ -784,9 +788,9 @@ async def test_an_armed_tail_waiting_for_its_condition_is_still_to_come(engine, 
     for when in (at(0, 30, day=23), at(1, 0, day=23), at(3, 0, day=23), at(4, 59, day=23)):
         assert await _tick(engine, when) == []
         st = engine.last_status
-        assert (st.chapter["id"], engine.applied["date"], st.next_chapter["id"]) == ("default:night", D, "late")
+        assert (st.chapter["id"], engine.look_on.record["date"], st.next_chapter["id"]) == ("default:night", D, "late")
     assert _sent(await _tick(engine, at(5, 0, day=23))) == [LATE]
-    assert _sent(await _tick(engine, at(7, 5, day=23))) == [GLOW] and engine.applied["date"] == TOMORROW
+    assert _sent(await _tick(engine, at(7, 5, day=23))) == [GLOW] and engine.look_on.record["date"] == TOMORROW
     assert _sent(fake_ha.calls).count(CLOUDY) == 1
 
 
@@ -936,7 +940,7 @@ async def test_a_tail_held_back_by_a_tail_starts_when_the_hold_lets_go(engine, f
     fake_ha.set("binary_sensor.lounge", "off")
     assert _sent(await _tick(engine, at(2, 0, day=23))) == [OWL]
     assert (engine.last_status.chapter["id"], engine.last_status.chapter["start"]) == ("owl", at(2, 0, day=23).isoformat())
-    assert engine.applied["date"] == D
+    assert engine.look_on.record["date"] == D
 
 
 async def test_a_tail_held_back_until_the_bound_never_runs(engine, fake_ha):
@@ -1213,7 +1217,7 @@ async def test_apply_again_answers_for_the_night_as_for_a_carried_chapter(engine
         n = len(fake_ha.calls)
         assert await engine.manual_apply(None, None)
         assert _sent(fake_ha.calls[n:]) == [look]
-        assert (engine.applied["chapter_id"], engine.applied["date"]) == (chapter, D)
+        assert (engine.look_on.record["chapter_id"], engine.look_on.record["date"]) == (chapter, D)
 
 
 async def test_apply_again_in_a_gap_the_default_fills_applies_the_default(engine, fake_ha):
@@ -1230,7 +1234,7 @@ async def test_apply_again_in_a_gap_the_default_fills_applies_the_default(engine
     n = len(fake_ha.calls)
     assert await engine.manual_apply(None, None)
     assert _sent(fake_ha.calls[n:]) == [CLOUDY]
-    assert (engine.applied["chapter_id"], engine.applied["date"]) == ("default:night", D)
+    assert (engine.look_on.record["chapter_id"], engine.look_on.record["date"]) == ("default:night", D)
 
 
 @pytest.mark.parametrize(
@@ -1403,11 +1407,11 @@ async def test_a_row_its_nights_hold_kept_waiting_is_entered_once(engine, fake_h
     tick: dated by its start, today, while the tick read it as last night's.)"""
     await _held_past_midnight(engine, fake_ha)
     assert _sent(await _tick(engine, at(5, 30, day=23))) == [CLOUDY] and _chapter(engine) == "overnight"
-    applied, night = copy.deepcopy(engine.applied), engine.lamps.night
+    applied, night = copy.deepcopy(engine.look_on.record), engine.lamps.night
     assert (applied["date"], applied["chapter_id"]) == (D, "overnight") and night == D
     for m in range(31, 41):
         assert await _tick(engine, at(5, m, day=23)) == [] and _chapter(engine) == "overnight"
-    assert engine.applied == applied and engine.lamps.night == night
+    assert engine.look_on.record == applied and engine.lamps.night == night
     assert len(_entering(engine, "Overnight")) == 1
     assert [e["id"] for e in _journal(engine, "chapter") if e["id"] == "overnight"] == ["overnight"]
 
@@ -1415,12 +1419,12 @@ async def test_a_row_its_nights_hold_kept_waiting_is_entered_once(engine, fake_h
 async def test_a_row_its_nights_hold_kept_waiting_is_not_entered_again_after_a_restart(engine, fake_ha, store, tmp_path):
     await _held_past_midnight(engine, fake_ha)
     await _tick(engine, at(5, 30, day=23))
-    applied = copy.deepcopy(engine.applied)
+    applied = copy.deepcopy(engine.look_on.record)
     await engine.stop()
     again = make_engine(store, fake_ha, tmp_path)
     for m in range(35, 41):
         assert _sent(await _tick(again, at(5, m, day=23))) == [] and _chapter(again) == "overnight"
-    assert again.applied == applied and _entering(again, "Overnight") == []
+    assert again.look_on.record == applied and _entering(again, "Overnight") == []
     await again.stop()
 
 

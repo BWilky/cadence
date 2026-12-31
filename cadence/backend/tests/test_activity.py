@@ -279,7 +279,7 @@ async def test_transition_clears_when_home_assistant_reconnects(engine, fake_ha,
     await _into_lobby_day(engine, fake_ha)
     assert engine.last_status.transition is not None
     engine._on_connection(up)  # Cadence forgets the fades it was tracking
-    assert engine.transition is None
+    assert engine.look_on.transition is None
     assert engine.store.get(KIND_RUNTIME, "state")["transition"] is None
     if up:
         _freeze(engine, LOBBY_DAY + timedelta(minutes=5))  # mid-fade
@@ -325,7 +325,7 @@ async def test_manual_apply_is_an_applied_event(engine, fake_ha):
     assert engine.last_status.transition is not None
     nxt = engine.last_status.next_chapter
     assert await commands.handle(engine, {"command": "apply", "chapter_id": nxt["id"]})
-    assert engine.transition is None  # a look applied by hand comes up at once
+    assert engine.look_on.transition is None  # a look applied by hand comes up at once
     await engine.tick()  # settles the event (and, as before this change, brings the clock's chapter back)
     applied = [e for e in engine.last_status.events if e["type"] == "applied"]
     assert len(applied) == 1
@@ -769,7 +769,7 @@ async def test_a_journal_that_fails_never_stops_a_chapter_change(engine, fake_ha
             _freeze(engine, _at((8, minute)))
             await engine.tick()
     await _settle()
-    assert engine.applied["chapter_id"] == "daytime_am" and ("scene", "turn_on", {"entity_id": "scene.day_sunny"}, None) in fake_ha.calls
+    assert engine.look_on.record["chapter_id"] == "daytime_am" and ("scene", "turn_on", {"entity_id": "scene.day_sunny"}, None) in fake_ha.calls
     assert _last(fake_ha, STATUS_ENTITY)[2]["chapter"]["id"] == "daytime_am"
     [r] = [r for r in caplog.records if "journal" in r.getMessage()]  # once, not every tick
     assert r.exc_info
@@ -785,7 +785,7 @@ async def test_a_broken_stored_journal_does_not_stop_the_engine(fake_ha, store, 
     await eng.tick()
     _freeze(eng, _at((8, 31)))
     await eng.tick()
-    assert eng.applied["chapter_id"] == "daytime_am"
+    assert eng.look_on.record["chapter_id"] == "daytime_am"
     assert [e["type"] for e in eng.last_status.events] == ["state", "chapter"]
 
 
@@ -802,7 +802,7 @@ async def test_the_fade_back_to_the_away_lights_is_not_a_transition(engine, fake
     _freeze(engine, AWAY_NINE + timedelta(minutes=61))
     await engine.tick()
     assert engine.away.state == "returning" and _sent(fake_ha) == [_fade("scene.away_day", 600)]  # the lights fade as before
-    assert engine.last_status.transition is None and engine.transition is None  # the band says `fading`
+    assert engine.last_status.transition is None and engine.look_on.transition is None  # the band says `fading`
     assert _of(engine, "away")[-1]["band"] == "fading"
     engine.exec.forget_lutron_fades()
     _freeze(engine, AWAY_NINE + timedelta(minutes=72))

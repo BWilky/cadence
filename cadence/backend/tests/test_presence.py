@@ -173,7 +173,7 @@ async def test_pickup_uses_the_motion_variant(engine, fake_ha):
     await fake_ha.fire(SENSOR, "on")
     await engine.tick()
     assert engine.last_status.variant["key"] == "motion"
-    assert engine.applied["variant_key"] == "motion"
+    assert engine.look_on.record["variant_key"] == "motion"
 
 
 async def test_chapter_change_while_empty_sends_nothing(engine, fake_ha):
@@ -182,7 +182,7 @@ async def test_chapter_change_while_empty_sends_nothing(engine, fake_ha):
     _freeze(engine, datetime(2026, 9, 22, 11, 50, tzinfo=TZ))
     await engine.tick()
     assert _sent(fake_ha) == []
-    assert engine.applied["chapter_id"] == "meal_lunch"
+    assert engine.look_on.record["chapter_id"] == "meal_lunch"
 
 
 async def test_scheduled_change_while_in_use_still_fades_slowly(engine, fake_ha):

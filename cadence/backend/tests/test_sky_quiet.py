@@ -50,7 +50,7 @@ async def test_no_sky_step_during_a_chapter_fade_then_one_straight_after(engine,
     quick(engine)
     fake_ha.lutron_scenes = {"scene.day_sunny": LIGHTS, "scene.day_cloudy": LIGHTS, "scene.evening": LIGHTS}
     await _at(engine, 8, 30)  # Daytime starts: a 20-minute fade to Sunny
-    assert _fade("scene.day_sunny", 1200) in fake_ha.calls and engine.transition
+    assert _fade("scene.day_sunny", 1200) in fake_ha.calls and engine.look_on.transition
     n = len(fake_ha.calls)
     fake_ha.set("sensor.lux", "100")
     await _at(engine, 8, 40)
@@ -265,7 +265,7 @@ async def test_a_level_taken_out_of_settings_is_not_held(engine, fake_ha):
     _link(engine, "evening_dark", "day_cloudy")
     fake_ha.set("sensor.lux", "100")
     await _at(engine, 11, 0)
-    assert engine.applied["sky"] == "cloudy" and engine.applied["variant_key"] == "bright"
+    assert engine.look_on.record["sky"] == "cloudy" and engine.look_on.record["variant_key"] == "bright"
     n = len(fake_ha.calls)
     s = engine.settings()
     s.sky.levels = [SkyLevel(key="dark", name="Dark"), SkyLevel(key="overcast", name="Overcast", low=10, high=90, slide=True)]

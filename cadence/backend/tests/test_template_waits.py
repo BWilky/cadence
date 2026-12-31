@@ -128,7 +128,7 @@ async def test_a_light_switched_on_by_hand_on_the_switchs_tick_keeps_its_hold(en
     assert await commands.handle(engine, {"command": "template", "template_id": "occupied", "fade_minutes": 0})
     assert _outcome(engine) == "quiet"
     assert fake_ha.calls == [] and engine.hold.active and engine.presence.state == "in_use"
-    assert engine.applied["noted"] and engine.applied["music"]["key"] is None
+    assert engine.look_on.record["noted"] and engine.look_on.record["music"]["key"] is None
     assert "by hand" in engine.last_command["message"] and "new look" not in engine.last_command["message"]
     # Their lights are theirs: being seen afterwards does not replace them.
     _freeze(engine, NINE + timedelta(minutes=10))
@@ -159,7 +159,7 @@ async def test_a_light_touched_during_the_fade_off_on_the_switchs_tick_keeps_its
     assert _outcome(engine) == "quiet"
     assert engine.hold.active and engine.presence.state == "in_use"
     assert OCC not in fake_ha.calls and DAY not in fake_ha.calls
-    assert engine.applied["noted"] and engine.applied["music"]["key"] is None
+    assert engine.look_on.record["noted"] and engine.look_on.record["music"]["key"] is None
     assert "by hand" in engine.last_command["message"] and "new look" not in engine.last_command["message"]
 
 

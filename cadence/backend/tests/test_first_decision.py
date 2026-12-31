@@ -88,12 +88,12 @@ async def test_a_booking_read_in_an_empty_building_lights_the_new_day(eng, fake_
     _two_days(eng, BOOKING)
     _vacant_mode(eng, fake_ha)
     await _tick(eng, DAY, 8, 0)
-    assert eng.presence.state == "empty" and eng.applied["noted"] and eng.applied["chapter_id"] == "coffee"
+    assert eng.presence.state == "empty" and eng.look_on.record["noted"] and eng.look_on.record["chapter_id"] == "coffee"
     _booking(fake_ha, DAY, "Group visit")
     n = len(fake_ha.calls)
     await _read(eng, 8, 15)
     assert _sent(fake_ha, n) == [QUIET]
-    assert not eng.applied.get("noted") and eng.applied["chapter_id"] == "coffee"
+    assert not eng.look_on.record.get("noted") and eng.look_on.record["chapter_id"] == "coffee"
     assert _said(eng) == ["'Booked' takes 2026-09-22: Group day (calendar: Group visit)"]
     assert [(e["name"], e["when"]) for e in eng.day_journal.record.events if e["type"] == "template"] == [("Group day", "now")]
     await _tick(eng, DAY, 8, 16)
@@ -108,7 +108,7 @@ async def test_the_same_by_a_sensor_rule(eng, fake_ha):
     n = len(fake_ha.calls)
     await _tick(eng, DAY, 9, 0)
     assert _decision(eng) == ["guests", "group", False, {}]
-    assert _sent(fake_ha, n) == [QUIET] and not eng.applied.get("noted")
+    assert _sent(fake_ha, n) == [QUIET] and not eng.look_on.record.get("noted")
 
 
 async def _used_then_empty(eng, fake_ha) -> None:
@@ -122,7 +122,7 @@ async def _used_then_empty(eng, fake_ha) -> None:
         await _tick(eng, DAY, hh, mm)
     fake_ha.set("switch.led_all_off", "on")
     await _tick(eng, DAY, 8, 0)
-    assert eng.presence.state == "empty" and eng.applied["chapter_id"] == "coffee" and not eng.applied.get("noted")
+    assert eng.presence.state == "empty" and eng.look_on.record["chapter_id"] == "coffee" and not eng.look_on.record.get("noted")
 
 
 async def test_a_building_used_earlier_in_the_chapter_and_empty_again_is_lit(eng, fake_ha):
@@ -146,7 +146,7 @@ async def test_lights_switched_on_by_hand_give_way_to_the_new_day(eng, fake_ha):
     await _tick(eng, DAY, 8, 0)
     fake_ha.set("switch.led_all_off", "off")
     await _tick(eng, DAY, 8, 5)
-    assert eng.presence.state == "in_use" and eng.hold.active and eng.applied["noted"]
+    assert eng.presence.state == "in_use" and eng.hold.active and eng.look_on.record["noted"]
     _booking(fake_ha, DAY, "Group visit")
     n = len(fake_ha.calls)
     await _read(eng, 8, 15)
@@ -161,7 +161,7 @@ async def test_they_give_way_to_a_new_day_that_runs_only_when_occupied_too(eng, 
     await _tick(eng, DAY, 8, 0)
     fake_ha.set("switch.led_all_off", "off")
     await _tick(eng, DAY, 8, 5)
-    assert eng.presence.state == "in_use" and eng.hold.active and eng.applied["noted"]
+    assert eng.presence.state == "in_use" and eng.hold.active and eng.look_on.record["noted"]
     _booking(fake_ha, DAY, "Group visit")
     n = len(fake_ha.calls)
     await _read(eng, 8, 15)
@@ -179,7 +179,7 @@ async def test_a_building_that_is_fading_off_gets_its_look_back(eng, fake_ha):
     await _tick(eng, DAY, 7, 0)
     await fake_ha.fire("binary_sensor.motion", "off")
     await _tick(eng, DAY, 8, 10)
-    assert eng.presence.state == "fading_off" and not eng.applied.get("noted")
+    assert eng.presence.state == "fading_off" and not eng.look_on.record.get("noted")
     _booking(fake_ha, DAY, "Group visit")
     n = len(fake_ha.calls)
     await _read(eng, 8, 15)
@@ -190,12 +190,12 @@ async def test_the_same_id_with_another_chapter_sends_the_new_look(eng, fake_ha)
     """Both days are lit. Under the id `coffee` the rule's template uses another shared chapter, whose look has the same key."""
     _two_days(eng, BOOKING, coffee="coffee_group")
     await _tick(eng, DAY, 8, 0)
-    assert _sent(fake_ha, 0) == [QUIET] and eng.applied["variant_key"] == "on"
+    assert _sent(fake_ha, 0) == [QUIET] and eng.look_on.record["variant_key"] == "on"
     _booking(fake_ha, DAY, "Group visit")
     n = len(fake_ha.calls)
     await _read(eng, 8, 15)
     assert _sent(fake_ha, n) == [BRIGHT]
-    assert eng.applied["variant_key"] == "on" and eng.applied["scenes"] == ["day_sunny"]
+    assert eng.look_on.record["variant_key"] == "on" and eng.look_on.record["scenes"] == ["day_sunny"]
 
 
 async def test_a_booking_read_on_the_first_tick_after_a_restart_sends_the_new_look(eng, fake_ha, store, tmp_path):
@@ -203,7 +203,7 @@ async def test_a_booking_read_on_the_first_tick_after_a_restart_sends_the_new_lo
     _two_days(eng, BOOKING, coffee="coffee_group")
     await _tick(eng, DAY, 8, 0)
     again = make_engine(store, fake_ha, tmp_path)
-    assert again.last_status is None and again.applied["chapter_id"] == "coffee"
+    assert again.last_status is None and again.look_on.record["chapter_id"] == "coffee"
     _booking(fake_ha, DAY, "Group visit")
     n = len(fake_ha.calls)
     await _tick(again, DAY, 8, 15)
@@ -266,10 +266,10 @@ async def test_a_day_that_also_runs_only_when_occupied_leaves_an_emptied_buildin
     await _used_then_empty(eng, fake_ha)
     _occupied_only(eng)
     _booking(fake_ha, DAY, "Group visit")
-    n, changes, was = len(fake_ha.calls), _changes(eng, monkeypatch), dict(eng.applied)
+    n, changes, was = len(fake_ha.calls), _changes(eng, monkeypatch), dict(eng.look_on.record)
     await _read(eng, 8, 15)
     assert _decision(eng)[:2] == ["booked", "group"] and eng.presence.state == "empty"
-    assert _sent(fake_ha, n) == [] and changes == [] and eng.applied == was
+    assert _sent(fake_ha, n) == [] and changes == [] and eng.look_on.record == was
     fake_ha.set("binary_sensor.motion", "on")
     await _tick(eng, DAY, 8, 20)
     assert _sent(fake_ha, n) == [QUIET]
@@ -288,12 +288,12 @@ async def test_a_chapter_with_the_id_that_has_not_started_changes_nothing(eng, f
     await _tick(eng, DAY - timedelta(days=1), 18, 30)
     await _tick(eng, DAY, 0, 5)
     await _tick(eng, DAY, 8, 0)
-    assert (eng.applied["date"], eng.applied["chapter_id"], bool(eng.applied.get("noted"))) == (DAY.isoformat(), "coffee", empty)
+    assert (eng.look_on.record["date"], eng.look_on.record["chapter_id"], bool(eng.look_on.record.get("noted"))) == (DAY.isoformat(), "coffee", empty)
     _booking(fake_ha, DAY, "Group visit")
     n, changes = len(fake_ha.calls), _changes(eng, monkeypatch)
     await _read(eng, 8, 15)
     assert _decision(eng)[:2] == ["booked", "group"]
-    assert _sent(fake_ha, n) == [EVENING] and changes == [] and not eng.applied.get("deferred")
+    assert _sent(fake_ha, n) == [EVENING] and changes == [] and not eng.look_on.record.get("deferred")
     n = len(fake_ha.calls)
     await _tick(eng, DAY, 9, 0)
     assert _sent(fake_ha, n) == [BRIGHT] and changes == []
@@ -306,11 +306,11 @@ async def test_yesterdays_chapter_under_the_id_that_is_on_comes_in_as_before(eng
     _template(eng, "standard_day", "Standard day", evening_at="07:00")
     await _tick(eng, DAY - timedelta(days=1), 18, 30)
     await _tick(eng, DAY, 8, 0)
-    assert (eng.applied["date"], eng.applied["chapter_id"]) == (DAY.isoformat(), "evening")
+    assert (eng.look_on.record["date"], eng.look_on.record["chapter_id"]) == (DAY.isoformat(), "evening")
     _booking(fake_ha, DAY, "Group visit")
     n, changes = len(fake_ha.calls), _changes(eng, monkeypatch)
     await _read(eng, 8, 15)
-    assert eng.applied["date"] == (DAY - timedelta(days=1)).isoformat() and not eng.applied.get("deferred")
+    assert eng.look_on.record["date"] == (DAY - timedelta(days=1)).isoformat() and not eng.look_on.record.get("deferred")
     assert _sent(fake_ha, n) == [EVENING] and changes == []
 
 
@@ -322,7 +322,7 @@ async def test_a_day_already_at_its_next_chapter_comes_in_as_before(eng, fake_ha
     _booking(fake_ha, DAY, "Group visit")
     n, changes = len(fake_ha.calls), _changes(eng, monkeypatch)
     await _read(eng, 8, 15)
-    assert _sent(fake_ha, n) == [BRIGHT] and eng.applied["chapter_id"] == "evening" and changes == []
+    assert _sent(fake_ha, n) == [BRIGHT] and eng.look_on.record["chapter_id"] == "evening" and changes == []
 
 
 async def test_the_first_decision_at_midnight_is_as_before(eng, fake_ha, monkeypatch):
@@ -337,7 +337,7 @@ async def test_the_first_decision_at_midnight_is_as_before(eng, fake_ha, monkeyp
     n, changes = len(fake_ha.calls), _changes(eng, monkeypatch)
     await _tick(eng, DAY, 0, 0)
     assert _decision(eng)[:2] == ["booked", "group"] and changes == []
-    assert _sent(fake_ha, n) == [] and (eng.applied["date"], eng.applied["chapter_id"]) == (eve.isoformat(), "evening")
+    assert _sent(fake_ha, n) == [] and (eng.look_on.record["date"], eng.look_on.record["chapter_id"]) == (eve.isoformat(), "evening")
     await _tick(eng, DAY, 6, 0)
     assert _sent(fake_ha, n) == [BRIGHT] and changes == []
 
@@ -350,7 +350,9 @@ async def test_a_chapter_that_starts_at_midnight_under_yesterdays_id_is_as_befor
     await _tick(eng, DAY - timedelta(days=1), 18, 30)
     n, changes = len(fake_ha.calls), _changes(eng, monkeypatch)
     await _tick(eng, DAY, 0, 0)
-    assert _decision(eng)[:2] == ["booked", "group"] and (eng.applied["date"], eng.applied["chapter_id"]) == (DAY.isoformat(), "evening")
+    assert _decision(eng)[:2] == ["booked", "group"] and (eng.look_on.record["date"], eng.look_on.record["chapter_id"]) == (
+        DAY.isoformat(), "evening"
+    )
     assert _sent(fake_ha, n) == [BRIGHT] and changes == []
 
 
@@ -378,7 +380,7 @@ async def test_a_rule_that_gives_the_default_changes_nothing(eng, fake_ha, monke
     n, changes = len(fake_ha.calls), _changes(eng, monkeypatch)
     await _read(eng, 8, 15)
     assert _decision(eng)[:2] == ["booked", "standard_day"]
-    assert _sent(fake_ha, n) == [] and eng.applied["noted"] and changes == []
+    assert _sent(fake_ha, n) == [] and eng.look_on.record["noted"] and changes == []
 
 
 async def test_a_person_s_change_on_the_same_tick_comes_in_as_they_asked(eng, fake_ha, monkeypatch):
@@ -395,7 +397,7 @@ async def test_a_person_s_change_on_the_same_tick_comes_in_as_they_asked(eng, fa
     _freeze(eng, _at(DAY, 8, 15))
     await eng.template_change.ask({"template_id": "default", "when": "next_chapter"}, source="the app")
     assert _decision(eng)[:2] == ["booked", "group"]
-    assert _sent(fake_ha, n) == [] and eng.applied["deferred"]
+    assert _sent(fake_ha, n) == [] and eng.look_on.record["deferred"]
     assert [when for _, when in changes] == ["next_chapter"]
 
 
@@ -409,14 +411,14 @@ async def test_a_day_waiting_for_its_next_chapter_goes_on_waiting(eng, fake_ha, 
     await eng.template_change.ask({"template_id": "chosen"}, source="the app")
     _freeze(eng, _at(DAY, 8, 1))
     await eng.template_change.ask({"template_id": "default", "when": "next_chapter"}, source="the app")
-    assert _decision(eng) is None and eng.applied["deferred"]
+    assert _decision(eng) is None and eng.look_on.record["deferred"]
     _booking(fake_ha, DAY, "Group visit")
     n, changes = len(fake_ha.calls), _changes(eng, monkeypatch)
     await _read(eng, 8, 15)
-    assert _decision(eng)[:2] == ["booked", "group"] and eng.applied["deferred"]
+    assert _decision(eng)[:2] == ["booked", "group"] and eng.look_on.record["deferred"]
     assert _sent(fake_ha, n) == [] and changes == []
     await _tick(eng, DAY, 18, 0)
-    assert _sent(fake_ha, n) == [EVENING] and not eng.applied.get("deferred")
+    assert _sent(fake_ha, n) == [EVENING] and not eng.look_on.record.get("deferred")
 
 
 @pytest.mark.parametrize("restart", [False, True], ids=["running", "just started"])
@@ -433,7 +435,7 @@ async def test_the_away_lights_stay_when_a_rule_takes_the_day(eng, fake_ha, stor
     ok, message = away_periods.away_add(eng, DAY, DAY)
     assert ok, message
     await _tick(eng, DAY, 8, 0)
-    assert eng.last_status.template_id == "away" and eng.applied["chapter_id"] == "coffee"
+    assert eng.last_status.template_id == "away" and eng.look_on.record["chapter_id"] == "coffee"
     if restart:
         eng = make_engine(store, fake_ha, tmp_path)
     _booking(fake_ha, DAY, "Group visit")

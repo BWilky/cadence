@@ -441,7 +441,7 @@ async def test_switched_off_without_today_it_stays_off_over_two_midnights_and_a_
     await again.switch_on()
     assert _lines(again)[-1] == ON
     calls = await _tick(again, at("12:01", 24))
-    assert _pressed(calls) == ["scene.day_cloudy"] and _faded(calls) == [] and again.applied["chapter_id"] == "breakfast"
+    assert _pressed(calls) == ["scene.day_cloudy"] and _faded(calls) == [] and again.look_on.record["chapter_id"] == "breakfast"
     assert BACK not in _lines(again) and await _tick(again, at("12:02", 24)) == []
 
 
@@ -478,7 +478,7 @@ async def test_a_stored_switch_that_cannot_be_read_is_on(site, store, fake_ha, t
     e, ha = site
     store.put(KIND_RUNTIME, "state", {**_stored(e), "pause": raw})
     again = make_engine(store, ha, tmp_path)
-    assert again.paused is None and again.applied == e.applied
+    assert again.paused is None and again.look_on.record == e.look_on.record
     assert await _tick(again, at("22:01")) == [] and again.last_status.paused is None
 
 
@@ -612,11 +612,11 @@ async def test_it_stops_a_fade_under_way(store, fake_ha, tmp_path, monkeypatch):
     _lamps(e, "glow", "evening_dark", {"light.lamp": 40})
     await _tick(e, at("18:30"))
     await _settle()
-    assert e.exec.lutron_fades and e.lamps.fading and e.exec.active_fades == ["media_player.hall"] and e.transition
+    assert e.exec.lutron_fades and e.lamps.fading and e.exec.active_fades == ["media_player.hall"] and e.look_on.transition
     ha.calls.clear()
     await e.switch_off(today=True)
     await _settle()
-    assert ha.calls == [STOP] and not e.exec.lutron_fades and not e.lamps.fading and not e.exec.active_fades and e.transition is None
+    assert ha.calls == [STOP] and not e.exec.lutron_fades and not e.lamps.fading and not e.exec.active_fades and e.look_on.transition is None
     ha.calls.clear()
     await _all_day(e, ("18:31", 22), ("18:50", 22))
     assert e.last_status.transition is None and _stored(e)["transition"] is None
@@ -731,7 +731,7 @@ async def test_what_it_does_not_stop(site):
     await _all_day(e, ("01:29", 23), ("01:30", 23), ("06:46", 23))
     assert e.remembered.ended == {f"{DAY}|evening": at("01:30", 23).isoformat()} and "'Evening' ended at its latest time" in _lines(e)
     assert [x["id"] for x in e.last_status.events if x["type"] == "chapter"] == ["default:nightlight", "breakfast"]
-    assert {x["band"] for x in e.last_status.events} == {"off"} and e.applied["chapter_id"] == "evening"
+    assert {x["band"] for x in e.last_status.events} == {"off"} and e.look_on.record["chapter_id"] == "evening"
 
 
 async def test_a_lamp_scene_tried_goes_out_all_the_same(site, monkeypatch):
@@ -751,7 +751,7 @@ async def test_a_quiet_evening_under_it_ends_at_its_latest_time_with_nothing_sen
     await e.switch_off(today=True)
     _quiet_since(ha, "22:05")
     await _all_day(e, ("23:00", 22), ("23:15", 22), ("01:29", 23))
-    assert _chapter(e) == "evening" and e.last_status.closing is None and "closing" not in e.applied
+    assert _chapter(e) == "evening" and e.last_status.closing is None and "closing" not in e.look_on.record
     await _all_day(e, ("01:30", 23))
     assert _chapter(e) == "default:nightlight" and "'Evening' ended at its latest time" in _lines(e)
 
@@ -763,7 +763,7 @@ async def test_switched_off_while_the_evening_fades_out_the_chapter_goes_on(site
     _quiet_since(ha, "23:00")
     assert _faded(await _tick(e, at("23:15"))) == [("scene.night_quiet", 600)] and e.last_status.closing
     await e.switch_off()
-    assert "closing" not in e.applied and "closing" not in _stored(e)["applied"]
+    assert "closing" not in e.look_on.record and "closing" not in _stored(e)["applied"]
     await _settle()
     ha.calls.clear()
     await _tick(e, at("23:16"))
@@ -826,12 +826,12 @@ async def test_a_chapter_that_started_meanwhile_comes_on_at_once_with_its_music(
     e, ha = await _inside(store, fake_ha, tmp_path, "17:30", music=ChapterMusic(plays=[PLAYLIST]), fade_minutes=20)
     await e.switch_off()
     await _all_day(e, ("18:30", 22), ("20:00", 22))
-    assert e.applied["chapter_id"] == "breakfast"
+    assert e.look_on.record["chapter_id"] == "breakfast"
     await e.switch_on()
     calls = await _tick(e, at("20:01"))
     await _settle()
-    assert _pressed(calls) == ["scene.evening"] and _faded(calls) == [] and e.applied["chapter_id"] == "evening"
-    assert len([c for c in ha.calls if c[0] == "media_player"]) == 1 and e.transition is None
+    assert _pressed(calls) == ["scene.evening"] and _faded(calls) == [] and e.look_on.record["chapter_id"] == "evening"
+    assert len([c for c in ha.calls if c[0] == "media_player"]) == 1 and e.look_on.transition is None
     assert await _tick(e, at("20:02")) == []
 
 

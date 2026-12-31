@@ -62,7 +62,7 @@ async def _six_am(engine, fake_ha, when):
     _freeze(engine, datetime(2026, 9, 22, 6, 0, tzinfo=TZ))  # default template: nightlight_early since 00:00
     await engine.tick()
     await _settle()
-    assert engine.applied["chapter_id"] == "nightlight_early"
+    assert engine.look_on.record["chapter_id"] == "nightlight_early"
     fake_ha.calls.clear()
     assert await commands.handle(engine, _swap(when=when))
     msg = engine.last_command["message"]
@@ -410,4 +410,4 @@ async def test_hold_then_next_chapter(engine, fake_ha):
     assert engine.hold.active and fake_ha.calls == []
     _freeze(engine, datetime(2026, 9, 22, 11, 50, tzinfo=TZ))
     await engine.tick()
-    assert not engine.hold.active and engine.applied["chapter_id"] == "meal_lunch_o" and engine.applied["scenes"]
+    assert not engine.hold.active and engine.look_on.record["chapter_id"] == "meal_lunch_o" and engine.look_on.record["scenes"]

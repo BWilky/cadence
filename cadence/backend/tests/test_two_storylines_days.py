@@ -308,7 +308,7 @@ async def _three_days(tmp_path, clock: dict, *, second: bool) -> tuple[list[dict
             "sent": [call for call in ha.calls[sent:] if not _outside(call)],
             "posted": [post for post in ha.posted[posted:] if post[0] in FIRST],
             "status": first.last_status.model_dump(),
-            "applied": first.applied,
+            "applied": first.look_on.record,
             "hold": first.hold.record.model_dump(),
             "journal": first.day_journal.record.dump(),
             "stored": stored,

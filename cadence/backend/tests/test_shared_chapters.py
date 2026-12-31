@@ -295,19 +295,19 @@ async def test_migration_keeps_the_running_chapter(engine, store, fake_ha, tmp_p
     await engine.tick()
     assert ("scene", "turn_on", {"entity_id": "scene.day_sunny"}, None) in fake_ha.calls
     n = len(fake_ha.calls)
-    applied = copy.deepcopy(engine.applied)
+    applied = copy.deepcopy(engine.look_on.record)
 
     assert migrate_chapters(engine.store)
     assert all(ch.get("ref") for ch in store.get("template", "standard_day")["chapters"])
     await engine.tick()
     assert len(fake_ha.calls) == n
-    assert engine.applied["chapter_id"] == applied["chapter_id"]
+    assert engine.look_on.record["chapter_id"] == applied["chapter_id"]
 
     again = make_engine(store, fake_ha, tmp_path)  # a restart on the upgraded add-on
     _freeze(again, when)
     await again.tick()
     assert not [c for c in fake_ha.calls[n:] if c[:2] == ("scene", "turn_on")]
-    assert again.applied["chapter_id"] == applied["chapter_id"]
+    assert again.look_on.record["chapter_id"] == applied["chapter_id"]
 
 
 # ---- the upgrade on a running building, as `main.py` drives it: an engine ticks on chapters written out in full, then
@@ -345,7 +345,7 @@ async def _upgrade_while_running(store, fake_ha, tmp_path, setup=None, *, hold: 
         before._persist_runtime()
     assert ("media_player", "media_play", {"entity_id": "media_player.bar"}, None) in fake_ha.calls  # the music is on
     assert not any(ch.get("ref") for ch in store.get("template", "standard_day")["chapters"])
-    n, applied, runtime = len(fake_ha.calls), copy.deepcopy(before.applied), copy.deepcopy(store.get("runtime", "state"))
+    n, applied, runtime = len(fake_ha.calls), copy.deepcopy(before.look_on.record), copy.deepcopy(store.get("runtime", "state"))
     assert applied["music"]
 
     site = Site(fake_ha, store, Options(dry_run=False, data_dir=tmp_path), lambda e: None)  # type: ignore[arg-type]
@@ -357,7 +357,7 @@ async def _upgrade_while_running(store, fake_ha, tmp_path, setup=None, *, hold: 
 
     assert all(ch.get("ref") for ch in store.get("template", "standard_day")["chapters"])  # the upgrade did run
     assert fake_ha.calls[n:] == []
-    assert {k: after.applied.get(k) for k in APPLIED} == {k: applied.get(k) for k in APPLIED}
+    assert {k: after.look_on.record.get(k) for k in APPLIED} == {k: applied.get(k) for k in APPLIED}
     stored = store.get("runtime", "state")
     assert {k: stored.get(k) for k in RUNTIME} == {k: runtime.get(k) for k in RUNTIME}
     return after
@@ -365,7 +365,7 @@ async def _upgrade_while_running(store, fake_ha, tmp_path, setup=None, *, hold: 
 
 async def test_the_upgrade_keeps_a_running_chapter_and_its_music(store, fake_ha, tmp_path):
     after = await _upgrade_while_running(store, fake_ha, tmp_path)
-    assert after.applied["chapter_id"] == "daytime_am"
+    assert after.look_on.record["chapter_id"] == "daytime_am"
 
 
 async def test_the_upgrade_keeps_a_manual_hold(store, fake_ha, tmp_path):
@@ -383,8 +383,8 @@ def _detached_with_a_forced_look(engine, day: date) -> None:
 
 async def test_the_upgrade_keeps_a_detached_day_with_a_forced_look(store, fake_ha, tmp_path):
     after = await _upgrade_while_running(store, fake_ha, tmp_path, _detached_with_a_forced_look)
-    assert after.applied["variant_key"] == "cloudy"
-    day = after.applied["date"]
+    assert after.look_on.record["variant_key"] == "cloudy"
+    day = after.look_on.record["date"]
     plan, template = store.get("plan", day), store.get("template", "standard_day")
     assert all(ch.get("ref") for ch in plan["chapters"])
     refs = {ch["id"]: ch["ref"] for ch in template["chapters"]}
@@ -404,8 +404,8 @@ def _extras_and_a_moved_start(engine, day: date) -> None:
 
 async def test_the_upgrade_keeps_a_day_with_extra_chapters(store, fake_ha, tmp_path):
     after = await _upgrade_while_running(store, fake_ha, tmp_path, _extras_and_a_moved_start)
-    assert after.applied["chapter_id"] == "extra_1"
-    plan = store.get("plan", after.applied["date"])
+    assert after.look_on.record["chapter_id"] == "extra_1"
+    plan = store.get("plan", after.look_on.record["date"])
     meal = next(ch for ch in store.get("template", "standard_day")["chapters"] if ch["id"] == "meal_lunch")
     assert plan["extra_chapters"][0]["ref"] == meal["ref"]  # the same chapter as the template's lunch
     assert plan["chapter_overrides"][0]["start"]["time"] == "08:00"

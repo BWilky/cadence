@@ -495,25 +495,25 @@ async def site_with_two_evening_looks(store, fake_ha, tmp_path):
     ]
     e, ha = await _site(store, fake_ha, tmp_path, variants=looks)
     quick(e)
-    assert await _tick(e, at("20:01")) == [] and e.applied["variant_key"] == "on"
+    assert await _tick(e, at("20:01")) == [] and e.look_on.record["variant_key"] == "on"
     return e, ha
 
 
 async def test_quiet_for_the_minutes_fades_to_the_default_and_then_ends(site):
     e, ha = site
     _quiet_since(ha, "21:40")
-    assert await _tick(e, at("21:54")) == [] and "closing" not in e.applied
+    assert await _tick(e, at("21:54")) == [] and "closing" not in e.look_on.record
     calls = await _tick(e, at("21:55"))
     assert _faded(calls) == [("scene.night_quiet", 600)] and _pressed(calls) == []
-    assert (e.applied["date"], e.applied["chapter_id"], e.applied["variant_key"]) == (DAY, "evening", "on")
-    assert e.applied["closing"] == {"since": at("21:55").isoformat(), "until": at("22:05").isoformat()}
-    assert e.last_status.chapter["id"] == "evening" and e.last_status.closing == e.applied["closing"]
+    assert (e.look_on.record["date"], e.look_on.record["chapter_id"], e.look_on.record["variant_key"]) == (DAY, "evening", "on")
+    assert e.look_on.record["closing"] == {"since": at("21:55").isoformat(), "until": at("22:05").isoformat()}
+    assert e.last_status.chapter["id"] == "evening" and e.last_status.closing == e.look_on.record["closing"]
     assert _said(e)[-1] == FADING
-    assert e.transition["label"] == "Nightlight" and e.transition["until"] == at("22:05").isoformat()
+    assert e.look_on.transition["label"] == "Nightlight" and e.look_on.transition["until"] == at("22:05").isoformat()
     assert await _tick(e, at("22:04")) == []
     await _tick(e, at("22:05"))
     assert e.remembered.ended == {f"{DAY}|evening": at("22:05").isoformat()}
-    assert e.last_status.chapter["id"] == "default:nightlight" and "closing" not in e.applied
+    assert e.last_status.chapter["id"] == "default:nightlight" and "closing" not in e.look_on.record
     assert e.last_status.closing is None and e.last_status.chapter["start"] == at("22:05").isoformat()
     assert STAYED_QUIET in _said(e) and AT_ITS_LATEST not in _said(e)
     assert await _tick(e, at("22:06")) == [] and _said(e).count(STAYED_QUIET) == 1
@@ -537,10 +537,10 @@ async def test_a_lull_before_no_sooner_than_does_nothing(site):
     _quiet_since(ha, "19:00")
     lines = len(_lines(e))
     for when in ("20:15", "20:45", "20:59"):
-        assert await _tick(e, at(when)) == [] and "closing" not in e.applied
+        assert await _tick(e, at(when)) == [] and "closing" not in e.look_on.record
     assert len(_lines(e)) == lines and e.last_status.closing is None
     assert _faded(await _tick(e, at("21:00"))) == [("scene.night_quiet", 600)]
-    assert e.applied["closing"]["until"] == at("21:10").isoformat() and _said(e)[-1] == FADING
+    assert e.look_on.record["closing"]["until"] == at("21:10").isoformat() and _said(e)[-1] == FADING
 
 
 async def test_a_manual_hold_is_released_as_the_fade_out_begins(site):
@@ -562,11 +562,11 @@ async def test_a_sensor_that_cannot_be_read_neither_holds_nor_ends(site):
     while when < at("23:30"):
         assert await _tick(e, when) == [] and _chapter(e) == "evening", when
         when += timedelta(minutes=1)
-    assert len(_lines(e)) == lines and e.remembered.ended == {} and "closing" not in e.applied
+    assert len(_lines(e)) == lines and e.remembered.ended == {} and "closing" not in e.look_on.record
     calls = await _tick(e, at("23:30"))
     assert _faded(calls) == [("scene.night_quiet", 600)]  # as at any chapter change
     assert e.remembered.ended == {f"{DAY}|evening": at("23:30").isoformat()} and _chapter(e) == "default:nightlight"
-    assert AT_ITS_LATEST in _said(e) and "closing" not in e.applied and _journal(e, "fading_off") == []
+    assert AT_ITS_LATEST in _said(e) and "closing" not in e.look_on.record and _journal(e, "fading_off") == []
 
 
 async def test_a_sensor_that_drops_out_counts_from_when_it_did(site):
@@ -579,7 +579,7 @@ async def test_a_sensor_that_drops_out_counts_from_when_it_did(site):
     _since(ha, HALL, "unavailable", "22:00")
     assert e.sensors.seen(IN_USE, e.settings()) == Seen(False, at("22:00"))
     for when in ("22:01", "22:14"):
-        assert await _tick(e, at(when)) == [] and "closing" not in e.applied, when
+        assert await _tick(e, at(when)) == [] and "closing" not in e.look_on.record, when
     assert _faded(await _tick(e, at("22:15"))) == [("scene.night_quiet", 600)]
 
 
@@ -596,7 +596,7 @@ async def test_quiet_while_nothing_can_be_sent_begins_when_it_can(site, why):
     lines = len(_lines(e))
     for minute in range(10):
         assert await _tick(e, at("21:55") + timedelta(minutes=minute)) == []
-    assert "closing" not in e.applied and e.last_status.closing is None and _chapter(e) == "evening"
+    assert "closing" not in e.look_on.record and e.last_status.closing is None and _chapter(e) == "evening"
     assert len(_lines(e)) == lines and _journal(e, "fading_off") == []
     if why == "Cadence off":
         await e.switch_on()
@@ -604,7 +604,7 @@ async def test_quiet_while_nothing_can_be_sent_begins_when_it_can(site, why):
         ha.connected.set()
         e._on_connection(True)
     assert _faded(await _tick(e, at("22:10"))) == [("scene.night_quiet", 600)]
-    assert e.applied["closing"] == {"since": at("22:10").isoformat(), "until": at("22:20").isoformat()}
+    assert e.look_on.record["closing"] == {"since": at("22:10").isoformat(), "until": at("22:20").isoformat()}
 
 
 async def test_a_fade_out_that_ends_while_home_assistant_is_away_ended_when_it_was_due(site):
@@ -612,7 +612,7 @@ async def test_a_fade_out_that_ends_while_home_assistant_is_away_ended_when_it_w
     e, ha = site
     _quiet_since(ha, "23:10")
     await _tick(e, at("23:25"))
-    assert e.applied["closing"]["until"] == at("23:35").isoformat()
+    assert e.look_on.record["closing"]["until"] == at("23:35").isoformat()
     ha.connected.clear()
     e._on_connection(False)
     assert await _tick(e, at("23:34")) == [] and _chapter(e) == "evening" and e.last_status.closing is not None
@@ -622,7 +622,7 @@ async def test_a_fade_out_that_ends_while_home_assistant_is_away_ended_when_it_w
     assert e.last_status.closing is None and e.day_journal.record.events[-1]["band"] == "lit"
     ha.connected.set()
     e._on_connection(True)
-    assert _faded(await _tick(e, at("23:51"))) == [("scene.night_quiet", 600)] and "closing" not in e.applied
+    assert _faded(await _tick(e, at("23:51"))) == [("scene.night_quiet", 600)] and "closing" not in e.look_on.record
 
 
 async def test_with_no_default_beneath_it_ends_when_quiet_and_sends_nothing(site_without_default):
@@ -630,7 +630,7 @@ async def test_with_no_default_beneath_it_ends_when_quiet_and_sends_nothing(site
     _quiet_since(ha, "21:40")
     assert await _tick(e, at("21:54")) == [] and _chapter(e) == "evening"
     assert await _tick(e, at("21:55")) == [] and _chapter(e) is None
-    assert e.remembered.ended == {f"{DAY}|evening": at("21:55").isoformat()} and "closing" not in e.applied
+    assert e.remembered.ended == {f"{DAY}|evening": at("21:55").isoformat()} and "closing" not in e.look_on.record
     assert _said(e)[-1] == STAYED_QUIET
     _someone(ha)
     assert await _tick(e, at("21:56")) == [] and _chapter(e) is None  # it has ended
@@ -645,7 +645,7 @@ async def test_with_slow_fades_off_it_ends_when_quiet(site):
     calls = await _tick(e, at("21:55"))
     assert _pressed(calls) == ["scene.night_quiet"] and _faded(calls) == []
     assert e.remembered.ended == {f"{DAY}|evening": at("21:55").isoformat()} and _chapter(e) == "default:nightlight"
-    assert STAYED_QUIET in _said(e) and "closing" not in e.applied
+    assert STAYED_QUIET in _said(e) and "closing" not in e.look_on.record
 
 
 async def test_someone_seen_during_the_fade_out_brings_the_look_straight_back(site):
@@ -655,8 +655,8 @@ async def test_someone_seen_during_the_fade_out_brings_the_look_straight_back(si
     _someone(ha)
     calls = await _tick(e, at("21:58"))
     assert _pressed(calls) == ["scene.evening"] and _faded(calls) == []  # at once, not at the fade's pace
-    assert "closing" not in e.applied and e.last_status.closing is None and e.transition is None
-    assert (e.applied["chapter_id"], e.applied["variant_key"]) == ("evening", "on")
+    assert "closing" not in e.look_on.record and e.last_status.closing is None and e.look_on.transition is None
+    assert (e.look_on.record["chapter_id"], e.look_on.record["variant_key"]) == ("evening", "on")
     assert _said(e)[-1] == "Someone is here (Hall motion): back to 'Evening' · On"
     assert _journal(e, "lights_on")[-1]["cause"] == "Hall motion" and _journal(e, "variant") == []
     assert e.day_journal.record.events[-1]["band"] == "lit"
@@ -674,7 +674,7 @@ async def test_someone_seen_during_the_fade_out_ends_a_manual_hold_too(site):
     e.hold.begin("The lights were changed by hand")
     assert _pressed(await _tick(e, at("21:57"))) == [] and e.hold.active and e.last_status.closing is not None
     _someone(ha)
-    assert _pressed(await _tick(e, at("21:58"))) == ["scene.evening"] and "closing" not in e.applied
+    assert _pressed(await _tick(e, at("21:58"))) == ["scene.evening"] and "closing" not in e.look_on.record
     assert not e.hold.active and _logged(e, "Manual hold") == ["Manual hold released: the building is in use again"]
     assert [x["why"] for x in _journal(e, "hold_released")] == ["in_use"]
 
@@ -695,7 +695,7 @@ async def test_a_fade_out_whose_end_is_gone_brings_the_look_back(site, end):
     _new_end(e, end)
     calls = await _tick(e, at("21:57"))
     assert _pressed(calls) == ["scene.evening"] and _faded(calls) == []  # at once
-    assert "closing" not in e.applied and e.last_status.closing is None and _chapter(e) == "evening"
+    assert "closing" not in e.look_on.record and e.last_status.closing is None and _chapter(e) == "evening"
     assert _said(e)[-1] == "'Evening' no longer ends when the building is quiet: back to 'Evening' · On"
     assert _journal(e, "lights_on") == [] and e.day_journal.record.events[-1]["band"] == "lit"  # nobody was seen
     await ha.fire("switch.led_evening", "on")
@@ -713,7 +713,7 @@ async def test_a_fade_out_whose_end_is_gone_brings_nothing_back_under_a_manual_h
     _new_end(e, None)
     assert _pressed(await _tick(e, at("21:57"))) == [] and e.hold.active
     e.hold.release()
-    assert _pressed(await _tick(e, at("21:58"))) == ["scene.evening"] and "closing" not in e.applied
+    assert _pressed(await _tick(e, at("21:58"))) == ["scene.evening"] and "closing" not in e.look_on.record
 
 
 async def test_a_fade_out_whose_end_is_gone_waits_for_a_hold_that_begins_on_the_same_tick(site):
@@ -727,7 +727,7 @@ async def test_a_fade_out_whose_end_is_gone_waits_for_a_hold_that_begins_on_the_
     assert _pressed(await _tick(e, at("21:57"))) == [] and e.last_status.closing is not None
     assert e.hold.active and e.hold.reason == LIGHTS_FOUND_ON and _journal(e, "hold_released") == []
     e.hold.release()
-    assert _pressed(await _tick(e, at("21:58"))) == ["scene.evening"] and "closing" not in e.applied
+    assert _pressed(await _tick(e, at("21:58"))) == ["scene.evening"] and "closing" not in e.look_on.record
 
 
 async def test_a_chapter_that_waits_for_the_next_one_neither_fades_out_nor_comes_back(site):
@@ -738,11 +738,11 @@ async def test_a_chapter_that_waits_for_the_next_one_neither_fades_out_nor_comes
     _freeze(e, at("21:00"))
     ok, _ = await e.template_change.ask({"template_id": "other", "when": "next_chapter"})
     await _tick(e, at("21:00"))
-    assert ok and e.applied["deferred"]
+    assert ok and e.look_on.record["deferred"]
     _quiet_since(ha, "21:05")
     ha.calls.clear()
     for when in ("21:20", "21:30", "22:29"):
-        assert await _tick(e, at(when)) == [] and "closing" not in e.applied and e.applied["deferred"], when
+        assert await _tick(e, at(when)) == [] and "closing" not in e.look_on.record and e.look_on.record["deferred"], when
     assert _journal(e, "fading_off") == []
     assert _pressed(await _tick(e, at("22:30"))) == ["scene.day_sunny"] and _chapter(e) == "late"
 
@@ -814,7 +814,7 @@ async def test_the_sky_changing_during_the_fade_out_sends_no_look_of_the_chapter
     ha.set("sensor.lux", "100")
     for when in ("21:56", "22:00", "22:04"):
         assert await _tick(e, at(when)) == [], when
-    assert e.last_status.variant["key"] == "dim" and e.applied["variant_key"] == "on"
+    assert e.last_status.variant["key"] == "dim" and e.look_on.record["variant_key"] == "on"
     _someone(ha)
     assert _pressed(await _tick(e, at("22:04"))) == ["scene.evening_dim"]  # the look that comes back is the one for the sky as it is
     assert _said(e)[-1] == "Someone is here (Hall motion): back to 'Evening' · Dim"
@@ -838,7 +838,7 @@ async def test_the_looks_of_a_fade_out_are_for_the_sky_as_it_is(store, fake_ha, 
     ha.set("sensor.lux", "100")
     assert await _tick(e, at("21:54")) == [] and e.last_status.sky["held"] == "chapter_end"
     assert _faded(await _tick(e, at("21:55"))) == [("scene.night_quiet", 600)]
-    assert e.applied["variant_key"] == "on"  # the look that was on
+    assert e.look_on.record["variant_key"] == "on"  # the look that was on
     ha.set("sensor.lux", "2000")
     assert await _tick(e, at("21:57")) == [] and e.last_status.sky["held"] == "transition"
     _someone(ha)
@@ -913,24 +913,24 @@ async def test_a_dry_run_says_the_fade_out_and_ends_it_all_the_same(site):
     e.save_settings(s)
     _quiet_since(ha, "21:40")
     assert await _tick(e, at("21:55")) == [] and _said(e)[-1] == FADING
-    assert e.applied["closing"]["until"] == at("22:05").isoformat() and e.last_status.closing is not None
+    assert e.look_on.record["closing"]["until"] == at("22:05").isoformat() and e.last_status.closing is not None
     assert await _tick(e, at("22:05")) == []
     assert e.remembered.ended == {f"{DAY}|evening": at("22:05").isoformat()} and _chapter(e) == "default:nightlight"
-    assert STAYED_QUIET in _said(e) and "closing" not in e.applied
+    assert STAYED_QUIET in _said(e) and "closing" not in e.look_on.record
 
 
 async def test_the_chapters_music_is_still_its_own_during_the_fade_out(store, fake_ha, tmp_path):
     """A look of the chapter picked by hand meanwhile does not start its music again."""
     music = ChapterMusic(plays=[MusicAction(kind="play_playlist", entity_id="media_player.hall", media_content_id="spotify:playlist:A")])
     e, ha = await _site(store, fake_ha, tmp_path, music=music)
-    on = e.applied["music"]
+    on = e.look_on.record["music"]
     assert on["ran"] and on["key"] == f"{DAY}|evening"
     _quiet_since(ha, "21:40")
     await _tick(e, at("21:55"))
-    assert e.applied["music"] == on
+    assert e.look_on.record["music"] == on
     assert await e.manual_apply("evening", "on")
     await _tick(e, at("21:56"))
-    assert e.applied["music"] == on and _music_calls(ha.calls) == []
+    assert e.look_on.record["music"] == on and _music_calls(ha.calls) == []
 
 
 async def test_the_look_it_fades_to_is_for_the_day_the_default_is_of(store, fake_ha, tmp_path):
@@ -947,9 +947,9 @@ async def test_the_look_it_fades_to_is_for_the_day_the_default_is_of(store, fake
     assert conditions.switch_condition(e, "guests", date(2026, 9, 23), True)[0]
     _quiet_since(ha, "00:20", day=23)
     assert _faded(await _tick(e, at("00:35", day=23))) == [("scene.evening_dim", 600)]
-    assert (e.applied["date"], e.applied["chapter_id"]) == (DAY, "evening")
+    assert (e.look_on.record["date"], e.look_on.record["chapter_id"]) == (DAY, "evening")
     await _tick(e, at("00:45", day=23))
-    assert (_chapter(e), e.applied["date"], e.applied["variant_key"]) == ("default:nightlight", "2026-09-23", "lit")
+    assert (_chapter(e), e.look_on.record["date"], e.look_on.record["variant_key"]) == ("default:nightlight", "2026-09-23", "lit")
 
 
 @pytest.mark.parametrize("todays", [None, "glow"])
@@ -963,10 +963,10 @@ async def test_in_a_night_with_a_chapter_still_to_come_it_fades_to_that_nights_d
     assert await _tick(e, at("00:05", day=23)) == [] and _chapter(e) == "evening"
     _quiet_since(ha, "00:10", day=23)
     assert _faded(await _tick(e, at("00:25", day=23))) == [("scene.night_quiet", 600)]
-    assert (e.applied["date"], e.applied["chapter_id"]) == (DAY, "evening") and _said(e)[-1] == FADING
+    assert (e.look_on.record["date"], e.look_on.record["chapter_id"]) == (DAY, "evening") and _said(e)[-1] == FADING
     await _tick(e, at("00:35", day=23))
     assert e.remembered.ended == {f"{DAY}|evening": at("00:35", day=23).isoformat()}
-    assert (_chapter(e), e.applied["date"]) == ("default:nightlight", DAY)
+    assert (_chapter(e), e.look_on.record["date"]) == ("default:nightlight", DAY)
 
 
 async def test_the_nights_last_chapter_let_go_by_its_holders_end_fades_to_the_new_dates_default(store, fake_ha, tmp_path):
@@ -984,10 +984,10 @@ async def test_the_nights_last_chapter_let_go_by_its_holders_end_fades_to_the_ne
     assert await _tick(e, at("01:55", day=23)) == [] and _chapter(e) == "evening"
     ha.set("binary_sensor.door", "off")
     assert _faded(await _tick(e, at("02:00", day=23))) == [("scene.day_cloudy", 1200)]
-    assert (e.applied["date"], e.applied["chapter_id"]) == (DAY, "late") and e.last_status.closing is not None
+    assert (e.look_on.record["date"], e.look_on.record["chapter_id"]) == (DAY, "late") and e.last_status.closing is not None
     assert _said(e)[-1] == "'Late' has been quiet for 15 min: fading to 'Glow' · On"
     await _tick(e, at("02:20", day=23))
-    assert (_chapter(e), e.applied["date"]) == ("default:glow", "2026-09-23")
+    assert (_chapter(e), e.look_on.record["date"]) == ("default:glow", "2026-09-23")
 
 
 @pytest.mark.parametrize("gone", [{"quiet_minutes": None}, {"quiet_minutes": float("nan")}, {"entity_id": None}, {"entity_id": "group:gone"}])
@@ -1019,9 +1019,9 @@ async def test_a_stored_quiet_end_sends_nothing_into_a_building_that_runs_only_w
     ha.set("switch.led_all_off", "on")
     _quiet_since(ha, "20:30")
     for when in ("21:00", "21:55", "23:29"):
-        assert await _tick(e, at(when)) == [] and "closing" not in e.applied
+        assert await _tick(e, at(when)) == [] and "closing" not in e.look_on.record
     assert e.presence.state == "empty"
-    assert await _tick(e, at("23:30")) == [] and _chapter(e) == "default:nightlight" and e.applied["noted"]
+    assert await _tick(e, at("23:30")) == [] and _chapter(e) == "default:nightlight" and e.look_on.record["noted"]
 
 
 @pytest.mark.parametrize(
@@ -1041,7 +1041,7 @@ async def test_a_template_with_no_quiet_end_never_reads_a_sensor_for_one(store, 
     _quiet_since(ha, "20:30")
     for when in ("20:59", "21:30", "22:00", "23:30"):
         await _tick(e, at(when))
-        assert e.ends.quiet_act is None and "closing" not in e.applied and "closing" not in e.last_status.model_dump()
+        assert e.ends.quiet_act is None and "closing" not in e.look_on.record and "closing" not in e.last_status.model_dump()
     assert _chapter(e) == ("evening" if end is None else "default:nightlight")
     assert asked == []
 
@@ -1058,7 +1058,7 @@ async def _again(e: Engine, store, ha: FakeHA, tmp_path, when: str) -> Engine:
     assert await _tick(e, at(when)) == []
     ha.connected.set()
     e._on_connection(True)
-    assert e.exec.lutron_fades == {} and e.transition is None
+    assert e.exec.lutron_fades == {} and e.look_on.transition is None
     return e
 
 
@@ -1069,7 +1069,7 @@ async def test_it_can_fade_out_and_come_back_any_number_of_times_with_one_chapte
         assert _faded(await _tick(e, at(fades))) == [("scene.night_quiet", 600)], fades
         _someone(ha)
         assert _pressed(await _tick(e, at(back))) == ["scene.evening"], back
-        assert "closing" not in e.applied and e.remembered.ended == {}
+        assert "closing" not in e.look_on.record and e.remembered.ended == {}
     assert len(_journal(e, "fading_off")) == len(_journal(e, "lights_on")) == 3 and _journal(e, "chapter") == []
     _quiet_since(ha, "22:50")
     await _tick(e, at("23:05"))
@@ -1081,13 +1081,13 @@ async def test_it_can_fade_out_and_come_back_any_number_of_times_with_one_chapte
 async def test_someone_seen_during_the_fade_out_leaves_the_music_as_it_is(store, fake_ha, tmp_path):
     music = ChapterMusic(plays=[MusicAction(kind="play_playlist", entity_id="media_player.hall", media_content_id="spotify:playlist:A")])
     e, ha = await _site(store, fake_ha, tmp_path, music=music)
-    on = e.applied["music"]
+    on = e.look_on.record["music"]
     _quiet_since(ha, "21:40")
     await _tick(e, at("21:55"))
     _someone(ha)
     assert _pressed(await _tick(e, at("21:58"))) == ["scene.evening"]
     await _tick(e, at("21:59"))
-    assert _music_calls(ha.calls) == [] and _logged(e, "Music for") == ["Music for 'Evening'"] and e.applied["music"] == on
+    assert _music_calls(ha.calls) == [] and _logged(e, "Music for") == ["Music for 'Evening'"] and e.look_on.record["music"] == on
 
 
 @pytest.mark.parametrize("back", ["22:00", "22:10"])
@@ -1103,7 +1103,7 @@ async def test_a_restart_during_the_fade_out_ends_it_when_it_was_due(store, fake
             assert e.last_status.closing == {"since": at("21:55").isoformat(), "until": at("22:05").isoformat()}
     assert _faded(await _tick(e, at(max(back, "22:05")))) == [("scene.night_quiet", 600)]
     assert e.remembered.ended == {f"{DAY}|evening": at("22:05").isoformat()} and _chapter(e) == "default:nightlight"
-    assert "closing" not in e.applied and e.last_status.closing is None and STAYED_QUIET in _said(e)
+    assert "closing" not in e.look_on.record and e.last_status.closing is None and STAYED_QUIET in _said(e)
 
 
 async def test_someone_seen_just_after_a_restart_still_brings_the_look_back(store, fake_ha, tmp_path):
@@ -1115,7 +1115,7 @@ async def test_someone_seen_just_after_a_restart_still_brings_the_look_back(stor
     e = await _again(e, store, ha, tmp_path, "22:00")
     calls = await _tick(e, at("22:00"))
     assert _pressed(calls) == ["scene.evening"] and _faded(calls) == []
-    assert _said(e)[-1] == "Someone is here (Hall motion): back to 'Evening' · On" and "closing" not in e.applied
+    assert _said(e)[-1] == "Someone is here (Hall motion): back to 'Evening' · On" and "closing" not in e.look_on.record
     assert await _tick(e, at("22:05")) == [] and _chapter(e) == "evening" and e.remembered.ended == {}
 
 
@@ -1128,7 +1128,7 @@ async def test_a_chapter_that_starts_during_the_fade_out_takes_over(store, fake_
     assert await _tick(e, at("21:59")) == [] and e.last_status.closing is not None
     calls = await _tick(e, at(starts))
     assert _faded(calls) == [("scene.evening_dim", 300)] and _pressed(calls) == []
-    assert _said(e)[-1] == "Entering 'Late' · On" and e.last_status.closing is None and "closing" not in e.applied
+    assert _said(e)[-1] == "Entering 'Late' · On" and e.last_status.closing is None and "closing" not in e.look_on.record
     for when in ("22:06", "22:15", "23:30"):
         assert await _tick(e, at(when)) == [] and _chapter(e) == "late", when
     assert e.remembered.ended == {} and STAYED_QUIET not in _said(e) and e.day_journal.record.events[-1]["band"] == "lit"
@@ -1141,9 +1141,9 @@ async def test_a_look_applied_by_hand_ends_the_fade_out(site):
     await _tick(e, at("21:55"))
     ha.calls.clear()
     assert await e.manual_apply("evening", "on")
-    assert _pressed(ha.calls) == ["scene.evening"] and "closing" not in e.applied
+    assert _pressed(ha.calls) == ["scene.evening"] and "closing" not in e.look_on.record
     assert _faded(await _tick(e, at("21:58"))) == [("scene.night_quiet", 600)]
-    assert e.applied["closing"] == {"since": at("21:58").isoformat(), "until": at("22:08").isoformat()}
+    assert e.look_on.record["closing"] == {"since": at("21:58").isoformat(), "until": at("22:08").isoformat()}
     assert await _tick(e, at("22:07")) == [] and _chapter(e) == "evening"
     await _tick(e, at("22:08"))
     assert e.remembered.ended == {f"{DAY}|evening": at("22:08").isoformat()}
@@ -1160,7 +1160,7 @@ async def test_a_template_change_during_the_fade_out_ends_it(site):
     ok, answer = await e.template_change.ask({"template_id": "other"})
     assert ok and answer == "Today switched to Other"
     assert _faded(ha.calls) == [("scene.evening_dim", 300)] and _said(e)[-1] == "Template change → 'Evening' · On"
-    assert "closing" not in e.applied and e.last_status.closing is None
+    assert "closing" not in e.look_on.record and e.last_status.closing is None
     for when in ("21:59", "22:05", "23:30"):
         assert await _tick(e, at(when)) == [] and _chapter(e) == "evening", when
     assert e.remembered.ended == {}
@@ -1198,7 +1198,7 @@ async def test_a_timed_holds_end_or_a_resume_during_a_fade_out(store, fake_ha, t
         e.resume_hold("released from the Now page")
     for when in ("21:56", "21:57", "22:00", "22:04"):
         assert await _tick(e, at(when)) == [], when
-        assert e.applied["closing"]["until"] == at("22:05").isoformat() and e.last_status.closing is not None
+        assert e.look_on.record["closing"]["until"] == at("22:05").isoformat() and e.last_status.closing is not None
     assert not e.hold.active and _logged(e, "back to") == []
     assert _faded(await _tick(e, at("22:05"))) == [("scene.night_quiet", 600)] and _chapter(e) == "default:nightlight"
 
@@ -1292,7 +1292,7 @@ async def test_at_the_latest_time_a_fade_out_under_way_runs_to_its_end(site):
     assert await _tick(e, at("23:30")) == [] and _chapter(e) == "evening" and e.last_status.closing is not None
     _someone(ha)
     for when in ("23:32", "23:34"):
-        assert await _tick(e, at(when)) == [] and e.applied["closing"]["until"] == at("23:35").isoformat() and e.remembered.ended == {}, when
+        assert await _tick(e, at(when)) == [] and e.look_on.record["closing"]["until"] == at("23:35").isoformat() and e.remembered.ended == {}, when
     assert _faded(await _tick(e, at("23:35"))) == [("scene.night_quiet", 600)]
     assert e.remembered.ended == {f"{DAY}|evening": at("23:35").isoformat()} and _chapter(e) == "default:nightlight"
     assert STAYED_QUIET in _said(e) and AT_ITS_LATEST not in _said(e) and _journal(e, "lights_on") == []
@@ -1373,10 +1373,10 @@ async def test_yesterdays_evening_fades_out_after_midnight_under_yesterdays_key(
     assert _faded(await _tick(e, at(*begins))) == [("scene.night_quiet", 600)]
     if begins[1] == 22:
         assert await _tick(e, at("00:00", day=23)) == [] and _chapter(e) == "evening" and e.last_status.closing is not None
-    assert (e.applied["date"], e.applied["chapter_id"], e.applied["closing"]["until"]) == (DAY, "evening", at(*ends).isoformat())
+    assert (e.look_on.record["date"], e.look_on.record["chapter_id"], e.look_on.record["closing"]["until"]) == (DAY, "evening", at(*ends).isoformat())
     assert _faded(await _tick(e, at(*ends))) == [("scene.night_quiet", 600)]
     assert e.remembered.ended == {f"{DAY}|evening": at(*ends).isoformat()}
-    assert (_chapter(e), e.applied["date"], "closing" in e.applied) == ("default:nightlight", "2026-09-23", False)
+    assert (_chapter(e), e.look_on.record["date"], "closing" in e.look_on.record) == ("default:nightlight", "2026-09-23", False)
     _someone(ha)
     assert await _tick(e, at("03:00", day=23)) == [] and _chapter(e) == "default:nightlight"
     assert _faded(await _tick(e, at("18:30", day=23))) == [("scene.evening", 300)]  # today's own Evening has not ended
@@ -1411,10 +1411,10 @@ async def test_a_second_storyline_with_the_same_chapter_id_is_not_faded_out(two_
     e, ext, ha = two_storylines
     _quiet_since(ha, "21:40")
     assert _faded(await _tick(e, at("21:55"))) == [("scene.night_quiet", 600)]
-    assert await _tick(ext, at("21:55")) == [] and "closing" not in ext.applied and ext.last_status.closing is None
+    assert await _tick(ext, at("21:55")) == [] and "closing" not in ext.look_on.record and ext.last_status.closing is None
     await ext.stop()
     ext = _storyline(store, ha, tmp_path)  # a restart: what it reads back is its own
-    assert await _tick(ext, at("22:00")) == [] and "closing" not in ext.applied and ext.last_status.closing is None
+    assert await _tick(ext, at("22:00")) == [] and "closing" not in ext.look_on.record and ext.last_status.closing is None
     await _tick(e, at("22:05"))
     assert _chapter(e) == "default:nightlight" and await _tick(ext, at("22:06")) == [] and _chapter(ext) == "evening"
     assert ext.remembered.ended == {}
@@ -1442,11 +1442,11 @@ async def test_a_template_change_from_the_next_chapter_made_during_a_fade_out(si
     """The fade-out goes on: the chapter ends when it was due, and someone seen before that brings the look back, by then the new
     template's for that chapter."""
     e, ha = await _swapped_in_mid_fade(site, "evening", QUIET_END)
-    assert e.applied["deferred"] and e.last_status.closing == {"since": at("21:55").isoformat(), "until": at("22:05").isoformat()}
+    assert e.look_on.record["deferred"] and e.last_status.closing == {"since": at("21:55").isoformat(), "until": at("22:05").isoformat()}
     assert await _tick(e, at("22:00")) == [] and e.last_status.closing is not None
     if seen:
         _someone(ha)
-        assert _pressed(await _tick(e, at("22:02"))) == ["scene.evening_dim"] and "deferred" not in e.applied
+        assert _pressed(await _tick(e, at("22:02"))) == ["scene.evening_dim"] and "deferred" not in e.look_on.record
         assert await _tick(e, at("22:05")) == [] and _chapter(e) == "evening" and e.remembered.ended == {}
     else:
         assert _faded(await _tick(e, at("22:05"))) == [("scene.night_quiet", 600)]
@@ -1458,7 +1458,7 @@ async def test_a_template_change_in_mid_fade_to_the_same_chapter_with_no_quiet_e
     # to, so its look comes up on the next tick, as when a chapter's end is taken away.
     e, ha = await _swapped_in_mid_fade(site, "evening", None)
     assert _pressed(await _tick(e, at("21:59"))) == ["scene.evening_dim"]
-    assert _chapter(e) == "evening" and "closing" not in e.applied and "deferred" not in e.applied
+    assert _chapter(e) == "evening" and "closing" not in e.look_on.record and "deferred" not in e.look_on.record
     assert await _tick(e, at("22:05")) == [] and e.remembered.ended == {}
 
 
@@ -1466,8 +1466,8 @@ async def test_a_template_change_in_mid_fade_to_another_chapter_leaves_the_light
     # A known limit: the fade-out is Evening's, and the chapter that counts as current now is another, which waits for the next one
     # as after any such change. The lights land at the default's look and stay there until then, also when someone is seen.
     e, ha = await _swapped_in_mid_fade(site, "dusk", None)
-    assert e.last_status.closing is None and "closing" not in e.applied
-    assert await _tick(e, at("22:05")) == [] and _chapter(e) == "dusk" and e.applied["deferred"]
+    assert e.last_status.closing is None and "closing" not in e.look_on.record
+    assert await _tick(e, at("22:05")) == [] and _chapter(e) == "dusk" and e.look_on.record["deferred"]
     _someone(ha)
     assert await _tick(e, at("22:10")) == [] and await _tick(e, at("23:59")) == [] and _chapter(e) == "dusk" and e.remembered.ended == {}
 
@@ -1508,12 +1508,12 @@ async def test_a_rule_that_replaces_todays_decision_leaves_yesterdays_fade_out_u
     assert e.plan(date(2026, 9, 23)).decision.rule_id == "every_day"
     _quiet_since(ha, "00:20", day=23)
     assert _faded(await _tick(e, at("00:35", day=23))) == [("scene.night_quiet", 600)]
-    on = copy.deepcopy(e.applied)
+    on = copy.deepcopy(e.look_on.record)
     ha.calendar_events.append({"calendar": BOOKINGS, "summary": "Group visit", "start": "2026-09-23", "end": "2026-09-24"})
     _stale(e)
     calls = [c for c in await _tick(e, at("00:38", day=23)) if c[:2] != ("calendar", "get_events")]
     assert e.plan(date(2026, 9, 23)).decision.rule_id == "booked"
-    assert calls == [] and e.applied == on and e.last_status.closing is not None
+    assert calls == [] and e.look_on.record == on and e.last_status.closing is not None
     assert await _tick(e, at("00:42", day=23)) == [] and e.last_status.closing is not None
     if seen:
         _someone(ha)

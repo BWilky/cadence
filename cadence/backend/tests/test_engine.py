@@ -39,7 +39,7 @@ async def test_tick_applies_current_chapter_and_variant(engine, fake_ha):
     assert st.chapter["name"] == "Daytime"
     assert st.variant["key"] == "sunny"
     assert ("scene", "turn_on", {"entity_id": "scene.day_sunny"}, None) in fake_ha.calls
-    assert engine.applied["chapter_id"] == "daytime_am"
+    assert engine.look_on.record["chapter_id"] == "daytime_am"
     # second tick with nothing changed: no new calls
     n = len(fake_ha.calls)
     await engine.tick()
@@ -552,7 +552,7 @@ async def test_calendar_rule_follows_the_calendar_until_decide_by(engine, fake_h
     await engine.tick()
     assert engine.plan(datetime(2026, 9, 22).date()) is None  # the decision gone, and what Camp set (occupied, its note)
     assert engine.last_status.template_id == "vacant" and engine.last_status.template_kind == "default"
-    assert engine.applied["chapter_id"] == "security" and not engine.applied.get("deferred")  # as a template changed by hand "now"
+    assert engine.look_on.record["chapter_id"] == "security" and not engine.look_on.record.get("deferred")  # as a template changed by hand "now"
 
 
 async def test_calendar_rule_survives_event_removal_after_decide_by(engine, fake_ha):

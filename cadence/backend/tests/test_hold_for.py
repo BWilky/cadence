@@ -112,7 +112,7 @@ async def test_when_the_minutes_are_up_the_look_fades_back(engine, fake_ha, sett
     if not settled:
         # The chapter's music not settled (as after a template change that kept what played): a look applied as a look
         # change would start it ("once"); the fade back must not.
-        engine.applied["music"] = {**engine.applied["music"], "key": None}
+        engine.look_on.record["music"] = {**engine.look_on.record["music"], "key": None}
         engine._persist_runtime()
     _freeze(engine, NINE + timedelta(minutes=29))
     await engine.tick()
@@ -125,7 +125,7 @@ async def test_when_the_minutes_are_up_the_look_fades_back(engine, fake_ha, sett
     assert not [c for c in fake_ha.calls if c[0] == "media_player"]  # the chapter's music is not started again
     assert _logged(engine, "Manual hold timeout elapsed")
     assert [m for m in _logged(engine, "Hold over after 30 minutes: fading back to 'Daytime'")]
-    assert engine.applied["chapter_id"] == "daytime_am" and engine.transition and engine.transition["label"] == "Daytime"
+    assert engine.look_on.record["chapter_id"] == "daytime_am" and engine.look_on.transition and engine.look_on.transition["label"] == "Daytime"
     n = len(fake_ha.calls)
     await engine.tick()  # once only
     assert len(fake_ha.calls) == n
@@ -139,7 +139,7 @@ async def test_a_timed_hold_still_ends_at_the_next_chapter(engine, fake_ha):
     assert not engine.hold.active
     assert _logged(engine, "Manual hold released at chapter change")
     assert not _logged(engine, "Hold over")
-    assert engine.applied["chapter_id"] == "meal_lunch"
+    assert engine.look_on.record["chapter_id"] == "meal_lunch"
 
 
 async def test_nothing_fades_back_into_a_building_fading_off(engine, fake_ha):
@@ -174,7 +174,7 @@ async def test_a_lamp_switched_on_in_an_empty_building_gets_no_fade_back(engine,
     _hold_for(engine, 30)
     try:
         await engine.tick()
-        assert engine.presence.state == "empty" and engine.presence.led_confirmed and engine.applied["noted"]
+        assert engine.presence.state == "empty" and engine.presence.led_confirmed and engine.look_on.record["noted"]
         n = len(fake_ha.calls)
         await fake_ha.fire("light.b", "on", **fake_ha.lamps["light.b"], brightness=255, **CT)
         await engine.tick()
@@ -204,7 +204,7 @@ async def test_a_template_switch_that_waits_with_a_hold_by_hand_gets_no_fade_bac
     fake_ha.calls.clear()
     fake_ha.set("switch.led_all_off", "off")  # someone switched a light on at the wall, just before the switch
     assert await commands.handle(engine, {"command": "template", "template_id": "occupied", "fade_minutes": 0})
-    assert _outcome(engine) == "quiet" and engine.hold.active and engine.hold.timed and engine.applied["noted"]
+    assert _outcome(engine) == "quiet" and engine.hold.active and engine.hold.timed and engine.look_on.record["noted"]
     _freeze(engine, NINE + timedelta(minutes=31))
     await engine.tick()
     await engine.tick()
@@ -234,7 +234,7 @@ async def test_a_light_touched_during_the_fade_off_on_the_switchs_tick_gets_no_f
     await fake_ha.emit_event("lutron_scene_fade_released", {"job_id": 1, "entity_id": "light.bar", "reason": "override"})
     _freeze(engine, touched + timedelta(seconds=3))
     assert await commands.handle(engine, {"command": "template", "template_id": "occupied", "fade_minutes": 0})
-    assert _outcome(engine) == "quiet" and engine.hold.timed and engine.applied["noted"]
+    assert _outcome(engine) == "quiet" and engine.hold.timed and engine.look_on.record["noted"]
     fake_ha.calls.clear()
     _freeze(engine, touched + timedelta(minutes=31))
     await engine.tick()
@@ -258,7 +258,7 @@ async def test_a_light_touched_during_the_fade_off_fades_back_while_the_building
     _freeze(engine, t + timedelta(seconds=3))
     await engine.tick()
     assert engine.hold.active and engine.hold.timed and engine.presence.state == "in_use"
-    assert not engine.applied.get("noted")
+    assert not engine.look_on.record.get("noted")
     fake_ha.calls.clear()
     _freeze(engine, t + timedelta(minutes=31))
     await engine.tick()

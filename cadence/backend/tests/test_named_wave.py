@@ -80,7 +80,7 @@ async def test_the_winning_rule_s_template_edited_before_decide_by_replaces_the_
     assert _decision(eng) == ["weekdays", "standard_day", True, {"occupied": False, "note": "Quiet day"}]
     assert _extras(eng) == [False, "Quiet day"]
     assert _said(eng)[1:] == ["2026-09-22: now 'Standard day' (Weekdays), was 'Vacant' (Weekdays): Tuesday, from the next chapter"]
-    assert _sent(fake_ha, n) == [] and eng.applied["deferred"]
+    assert _sent(fake_ha, n) == [] and eng.look_on.record["deferred"]
     for mm in (1, 20):
         _stale(eng)
         await _tick(eng, DAY, 10, mm)
@@ -101,14 +101,14 @@ async def test_what_the_winning_rule_sets_beside_it_edited_before_decide_by_repl
     _site(eng, BOOKED, WEEKDAYS)
     await _tick(eng, DAY, 0, 5)
     await _tick(eng, DAY, 9, 59)
-    applied = dict(eng.applied)
+    applied = dict(eng.look_on.record)
     _edit(eng, BOOKED, WEEKDAYS.model_copy(update=edit), at=_at(DAY, 10, 0))
     n = len(fake_ha.calls)
     await _tick(eng, DAY, 10, 0)
     assert _decision(eng) == ["weekdays", "vacant", True, decision]
     assert _extras(eng) == extras
     assert _said(eng)[1:] == ["2026-09-22: now 'Vacant' (Weekdays), was 'Vacant' (Weekdays): Tuesday"]
-    assert _sent(fake_ha, n) == [] and eng.applied == applied
+    assert _sent(fake_ha, n) == [] and eng.look_on.record == applied
     _stale(eng)
     await _tick(eng, DAY, 10, 20)
     assert len(_said(eng)) == 2
@@ -198,7 +198,7 @@ async def test_a_chapter_after_midnight_that_tomorrow_will_not_let_run_is_not_st
     await _tick(eng, DAY, 10, 0)
     assert _decision(eng)[:2] == ["booked", "late_day"]
     assert _said(eng)[1:] == [f"2026-09-22: now 'Late day' (Booked), was 'Vacant' (Weekdays): calendar: Group visit, {comes}"]
-    assert bool(eng.applied.get("deferred")) is (tomorrow == "late_day")
+    assert bool(eng.look_on.record.get("deferred")) is (tomorrow == "late_day")
 
 
 # ---------------------------------------------------------------------------------------------------- 3. today while Home Assistant is away
@@ -372,11 +372,11 @@ async def test_starting_the_night_s_default_by_hand_after_midnight_judges_the_ni
     assert conditions.switch_condition(eng, "quiet_week", DAY, True)[0]
     await _tick(eng, DAY, 23, 5)
     await _tick(eng, NEXT, 0, 30)
-    assert (eng.applied["chapter_id"], eng.applied["date"], eng.applied["variant_key"]) == ("default:night", ISO, "quiet")
+    assert (eng.look_on.record["chapter_id"], eng.look_on.record["date"], eng.look_on.record["variant_key"]) == ("default:night", ISO, "quiet")
     n = len(fake_ha.calls)
     assert await eng.manual_apply(None, None)
     assert [c[2]["entity_id"] for c in fake_ha.calls[n:] if c[:2] == ("scene", "turn_on")] == ["scene.day_sunny"]
-    assert (eng.applied["chapter_id"], eng.applied["date"], eng.applied["variant_key"]) == ("default:night", ISO, "quiet")
+    assert (eng.look_on.record["chapter_id"], eng.look_on.record["date"], eng.look_on.record["variant_key"]) == ("default:night", ISO, "quiet")
 
 
 # ---------------------------------------------------------------------------------------------------- 8. the days entity, and today's sensor

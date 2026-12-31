@@ -168,7 +168,7 @@ async def test_the_default_runs_before_the_first_chapter(engine, fake_ha):
     assert st.beneath == {"id": "night", "name": "Night", "color": "#223344"}
     assert st.next_chapter["id"] == "morning"
     assert all(not r.chapter_id.startswith("default:") for r in st.timeline)  # not a row of the day
-    assert (engine.applied["chapter_id"], engine.applied["date"]) == ("default:night", D)
+    assert (engine.look_on.record["chapter_id"], engine.look_on.record["date"]) == ("default:night", D)
     assert await _tick(engine, at(5, 15)) == []  # applied once
     assert SUNNY in await _tick(engine, at(7, 0))
     assert _chapter(engine) == "morning" and "beneath" not in engine.last_status.chapter
@@ -202,7 +202,7 @@ async def test_the_default_takes_over_when_a_chapter_ends(engine, fake_ha):
     assert (event["id"], event["name"], event["color"]) == ("default:night", "Night", "#223344")
     assert _logged(engine, "Entering 'Night'")
     assert engine.last_status.chapter["start"] == at(12, 0).isoformat()
-    assert (engine.applied["chapter_id"], engine.applied["date"]) == ("default:night", D)
+    assert (engine.look_on.record["chapter_id"], engine.look_on.record["date"]) == ("default:night", D)
     assert await _tick(engine, at(12, 20)) == []
     assert EVENING in await _tick(engine, at(18, 0))  # the next chapter starts as a chapter change
     assert _chapter(engine) == "evening" and _journal(engine, "chapter")[-1]["id"] == "evening"
@@ -225,7 +225,7 @@ async def test_the_defaults_looks_follow_motion(engine, fake_ha):
     assert engine._wake.is_set()  # its motion sensor wakes the tick
     assert SUNNY in await _tick(engine, at(12, 10))
     assert engine.last_status.variant["key"] == "busy" and engine.last_status.motion["entity"] == "binary_sensor.hall"
-    assert (engine.applied["chapter_id"], engine.applied["variant_key"]) == ("default:night", "busy")
+    assert (engine.look_on.record["chapter_id"], engine.look_on.record["variant_key"]) == ("default:night", "busy")
 
 
 async def test_one_run_across_midnight(engine, fake_ha):
@@ -242,7 +242,7 @@ async def test_one_run_across_midnight(engine, fake_ha):
     _freeze(engine, at(23, 30))
     await fake_ha.fire("light.a", "on", **fake_ha.lamps["light.a"], brightness=200, **CT)
     assert set(engine.lamps.left) == {"light.a"}
-    applied = copy.deepcopy(engine.applied)
+    applied = copy.deepcopy(engine.look_on.record)
     assert applied["date"] == D
     said = len(engine.events)
     when = at(23, 50)
@@ -256,7 +256,7 @@ async def test_one_run_across_midnight(engine, fake_ha):
         assert engine.hold.active == (when >= at(23, 55)), when
         when += timedelta(minutes=5)
     await engine.lamps.settle()
-    assert engine.applied == applied  # its date is still the date it took over on
+    assert engine.look_on.record == applied  # its date is still the date it took over on
     assert engine.put_back.chapter_restores == 2  # the same chapter run: the put-back count goes on
     assert set(engine.lamps.left) == {"light.a"}  # still left alone: the night did not end at midnight
     assert not [e for e in engine.day_journal.record.events if e["type"] in ("chapter", "hold_released", "applied", "variant")]
@@ -267,7 +267,7 @@ async def test_one_run_across_midnight(engine, fake_ha):
     await fake_ha.fire("binary_sensor.hall", "on")
     assert _scene_calls(await _tick(engine, at(0, 15, day=23))) == [SUNNY]
     await engine.lamps.settle()
-    assert (engine.applied["chapter_id"], engine.applied["variant_key"], engine.applied["date"]) == ("default:night", "busy", D)
+    assert (engine.look_on.record["chapter_id"], engine.look_on.record["variant_key"], engine.look_on.record["date"]) == ("default:night", "busy", D)
     assert engine.last_status.chapter["start"] == at(23, 0).isoformat()
     assert not _journal(engine, "chapter") and set(engine.lamps.left) == {"light.a"}
 
@@ -282,7 +282,7 @@ async def test_another_default_takes_over_at_midnight(engine, fake_ha):
     calls = await _tick(engine, at(0, 5, day=23))
     assert SUNNY in calls
     assert _chapter(engine) == "default:glow" and engine.last_status.chapter["start"] == at(0, 0, day=23).isoformat()
-    assert (engine.applied["chapter_id"], engine.applied["date"]) == ("default:glow", TOMORROW)
+    assert (engine.look_on.record["chapter_id"], engine.look_on.record["date"]) == ("default:glow", TOMORROW)
     assert not engine.hold.active and _journal(engine, "hold_released")[-1]["why"] == "chapter"
     assert _journal(engine, "chapter")[-1]["id"] == "default:glow"
     assert engine.last_status.beneath == {"id": "glow", "name": "Glow", "color": "#223344"}
@@ -310,7 +310,7 @@ async def test_a_day_that_runs_nothing_has_no_default(engine, fake_ha):
     assert await _tick(engine, at(0, 5, day=23)) == []
     st = engine.last_status
     assert st.chapter is None and st.beneath is None and st.next_chapter is None
-    assert engine.applied["chapter_id"] == "default:night"  # the building is left as it is
+    assert engine.look_on.record["chapter_id"] == "default:night"  # the building is left as it is
 
 
 async def test_a_default_with_no_chapters_runs_all_day(engine, fake_ha):
@@ -363,7 +363,7 @@ async def test_the_away_templates_default_runs_on_away_lights(engine, fake_ha):
     day["default_chapter"] = "night"
     engine.store.put(KIND_TEMPLATE, "standard_day", day)
     await engine.tick()
-    assert engine.last_status.away["state"] == "away" and engine.applied["chapter_id"] == "away_day"
+    assert engine.last_status.away["state"] == "away" and engine.look_on.record["chapter_id"] == "away_day"
     calls = await _tick(engine, at(12, 5))
     assert AWAY_NIGHT in calls and CLOUDY not in calls and AWAY_DAY not in calls
     assert _chapter(engine) == "default:away_glow"
@@ -436,7 +436,9 @@ async def test_a_hand_applied_look_goes_to_the_default_when_it_runs(engine, fake
     _freeze(engine, at(12, 10))
     assert await engine.manual_apply(None, "bright")  # no chapter named: the one running, the default
     assert SUNNY in fake_ha.calls
-    assert (engine.applied["chapter_id"], engine.applied["variant_key"], engine.applied["date"]) == ("default:night", "bright", D)
+    assert (engine.look_on.record["chapter_id"], engine.look_on.record["variant_key"], engine.look_on.record["date"]) == (
+        "default:night", "bright", D
+    )
     assert _journal(engine, "applied")[-1]["name"] == "Night"
     assert await _tick(engine, at(12, 15)) == []  # the look picked by hand stays, as on any chapter that keeps its look
     assert await engine.manual_apply("default:night", "on")
@@ -472,7 +474,7 @@ async def test_a_pickup_and_the_fade_off_under_the_default_are_a_chapters(engine
     chapters = [_ch("day", clock("08:00"), "evening_dark", end=clock("12:00")), _ch("evening", clock("18:00"), "evening_dark")]
     _tmpl(engine, *chapters, presence=PresenceConfig(**_block()))
     assert await _tick(engine, at(12, 5)) == []  # nothing is sent to an empty building
-    assert engine.applied["chapter_id"] == "default:night" and engine.applied["noted"]
+    assert engine.look_on.record["chapter_id"] == "default:night" and engine.look_on.record["noted"]
     _freeze(engine, at(12, 6))
     await fake_ha.fire(SENSOR, "on")
     calls = await _tick(engine, at(12, 6))
@@ -503,7 +505,7 @@ async def test_the_default_does_not_take_over_before_home_assistant_has_said_whe
     _freeze(eng, ends.utc(at(18, 0)))
     await eng.tick()
     assert _chapter(eng) is None and eng._night_seen is None and eng.gaps.took is None
-    assert eng.applied is None and eng.remembered.ended == {}
+    assert eng.look_on.record is None and eng.remembered.ended == {}
     fake_ha.connected.set()
     eng._on_connection(True)
     assert EVENING in await _tick(eng, at(18, 35))
@@ -545,7 +547,7 @@ async def test_a_restart_under_the_default_sends_nothing(engine, fake_ha, store,
     assert await _tick(again, at(23, 20)) == []
     assert await _tick(again, at(0, 5, day=23)) == []  # and across midnight
     assert _chapter(again) == "default:night" and again.hold.active
-    assert (again.applied["chapter_id"], again.applied["date"]) == ("default:night", D)
+    assert (again.look_on.record["chapter_id"], again.look_on.record["date"]) == ("default:night", D)
 
 
 async def test_next_names_the_default_at_the_end(engine, fake_ha):
@@ -614,7 +616,7 @@ async def test_a_day_that_runs_nothing_breaks_the_defaults_run(engine, fake_ha):
     said = len(_journal(engine, "chapter"))
     assert CLOUDY in await _tick(engine, at(0, 5, day=24))
     assert _chapter(engine) == "default:night" and engine.last_status.chapter["start"] == at(0, 0, day=24).isoformat()
-    assert (engine.applied["chapter_id"], engine.applied["date"]) == ("default:night", DAY3)
+    assert (engine.look_on.record["chapter_id"], engine.look_on.record["date"]) == ("default:night", DAY3)
     assert not engine.hold.active and _journal(engine, "hold_released")[-1]["why"] == "chapter"
     assert [e["id"] for e in _journal(engine, "chapter")[said:]] == ["default:night"]
 
@@ -644,7 +646,7 @@ async def test_the_night_ends_when_a_chapter_starts_on_an_empty_building_under_t
         await _tick(engine, when)
     await _tick(engine, at(16, 30))
     assert engine.presence.state in ("empty", "fading_off")
-    assert (engine.applied["chapter_id"], bool(engine.applied.get("noted"))) == ("afternoon", True)
+    assert (engine.look_on.record["chapter_id"], bool(engine.look_on.record.get("noted"))) == ("afternoon", True)
     assert len(ended) == 2 and engine.lamps.left == {}  # at the change, the look only noted
     fake_ha.calls.clear()
     _freeze(engine, at(17, 0))
@@ -669,11 +671,11 @@ async def test_the_night_ends_once_for_a_change_that_waits_to_be_sent(engine, fa
     fake_ha.connected.clear()
     for when in (at(12, 5), at(12, 10), at(12, 15)):
         assert await _tick(engine, when) == []
-        assert _chapter(engine) == "default:night" and engine.applied["chapter_id"] == "day"
+        assert _chapter(engine) == "default:night" and engine.look_on.record["chapter_id"] == "day"
     assert len(ended) == 1
     fake_ha.connected.set()
     assert CLOUDY in await _tick(engine, at(12, 20))
-    assert engine.applied["chapter_id"] == "default:night" and len(ended) == 1
+    assert engine.look_on.record["chapter_id"] == "default:night" and len(ended) == 1
     assert EVENING in await _tick(engine, at(18, 0))
     assert len(ended) == 2  # the next change ends it again
 
@@ -706,10 +708,10 @@ async def test_a_look_applied_by_hand_under_the_default_neither_ends_nor_begins_
     _freeze(engine, at(15, 5))
     assert await engine.manual_apply("day", None)
     await engine.lamps.settle()
-    assert engine.applied["chapter_id"] == "day"
+    assert engine.look_on.record["chapter_id"] == "day"
     assert CLOUDY in await _tick(engine, at(15, 6))  # back to the default's look
     await engine.lamps.settle()
-    assert _chapter(engine) == "default:night" and engine.applied["chapter_id"] == "default:night"
+    assert _chapter(engine) == "default:night" and engine.look_on.record["chapter_id"] == "default:night"
     assert ended == [] and set(engine.lamps.left) == {"light.a"}
     assert not _lamp_calls(fake_ha, "light.a") and fake_ha.attr("light.a", "brightness") == 200
 
@@ -766,7 +768,7 @@ async def test_a_look_applied_by_hand_under_a_long_running_default_ends_no_night
     assert ended == [] and set(engine.lamps.left) == {"light.a"}
     assert not _lamp_calls(fake_ha, "light.a") and fake_ha.attr("light.a", "brightness") == 200
     assert _chapter(engine) == "default:night" and engine.last_status.chapter["start"] == taken
-    engine.applied = None  # a template change that could not be applied forgets what was
+    engine.look_on.record = None  # a template change that could not be applied forgets what was
     await _tick(engine, at(hour, 40, day=day))
     await engine.lamps.settle()
     assert engine.last_status.chapter["start"] == taken and ended == [] and set(engine.lamps.left) == {"light.a"}
@@ -808,14 +810,14 @@ async def test_a_default_first_found_after_a_day_that_started_nothing_is_dated_t
     _tmpl(engine, _ch("day", clock("08:00"), enabled=False))
     assert CLOUDY in await _tick(engine, at(9, 0))
     assert engine.last_status.chapter["start"] == at(0, 0).isoformat()
-    assert (engine.applied["chapter_id"], engine.applied["date"]) == ("default:night", D)
+    assert (engine.look_on.record["chapter_id"], engine.look_on.record["date"]) == ("default:night", D)
     assert await _tick(engine, at(1, 0, day=23)) == []
-    assert engine.last_status.chapter["start"] == at(0, 0).isoformat() and engine.applied["date"] == D
+    assert engine.last_status.chapter["start"] == at(0, 0).isoformat() and engine.look_on.record["date"] == D
     await engine.stop()
     again = make_engine(store, fake_ha, tmp_path)  # a restart: nothing in memory, the run read from `applied`
     assert await _tick(again, at(1, 30, day=23)) == []
     assert _chapter(again) == "default:night" and again.last_status.chapter["start"] == at(0, 0).isoformat()
-    assert again.applied["date"] == D
+    assert again.look_on.record["date"] == D
     await again.stop()
 
 
@@ -1025,7 +1027,7 @@ async def test_a_look_applied_by_hand_is_laid_over_the_default(engine, fake_ha):
     _freeze(engine, at(19, 30))
     assert await engine.manual_apply("late", None)
     await engine.lamps.settle()
-    assert engine.applied["chapter_id"] == "late"
+    assert engine.look_on.record["chapter_id"] == "late"
     assert engine.lamps.targets == {"light.a": _at(60), "light.b": _at(20), "light.c": OFF, "switch.d": OFF}
     assert fake_ha.state("light.c") == "off" and fake_ha.attr("light.a", "brightness") == 153
     assert _scene_calls(fake_ha.calls) == [EVENING]
@@ -1046,7 +1048,7 @@ async def test_the_default_applied_by_hand_sends_the_rest_off(engine, fake_ha):
     _freeze(engine, at(23, 10))
     assert await engine.manual_apply(None, None)
     await engine.lamps.settle()
-    assert engine.applied["chapter_id"] == "default:night"
+    assert engine.look_on.record["chapter_id"] == "default:night"
     assert engine.lamps.targets == {"light.a": OFF, "light.b": _at(20), "light.c": OFF, "switch.d": OFF}
     assert fake_ha.state("light.c") == "off" and _to(fake_ha, "light.c")
 
@@ -1147,7 +1149,7 @@ async def test_a_day_with_its_own_chapters_says_for_itself(engine, fake_ha, unna
     _plan(engine, D, chapters=[_ch("evening", clock("18:00"), "day_sunny")], default_chapter="night", unnamed_lamps=unnamed)
     await _tick(engine, at(19, 0))
     await engine.lamps.settle()
-    assert _chapter(engine) == "evening" and engine.applied["scenes"] == ["day_sunny"]  # (the day's own chapter)
+    assert _chapter(engine) == "evening" and engine.look_on.record["scenes"] == ["day_sunny"]  # (the day's own chapter)
     if unnamed == "default":
         assert engine.lamps.targets == {"light.a": _at(40), "light.b": _at(20), "light.c": OFF, "switch.d": OFF}
     else:
@@ -1169,7 +1171,7 @@ async def test_the_away_template_says_on_away_lights(engine, fake_ha):
     _def(engine, "away_glow", "Away glow", "away_night")
     await engine.tick()
     await engine.lamps.settle()
-    assert engine.last_status.away["state"] == "away" and engine.applied["chapter_id"] == "away_day"
+    assert engine.last_status.away["state"] == "away" and engine.look_on.record["chapter_id"] == "away_day"
     assert engine.lamps.targets == {"light.a": _at(40), "light.b": _at(20), "light.c": OFF, "switch.d": OFF}
     assert AWAY_NIGHT not in fake_ha.calls  # the default's keypad scene: not pressed
 
@@ -1241,7 +1243,7 @@ async def _lamps_day(tmp_path, name: str, unnamed: str, default: str | None) -> 
                 "targets": dict(eng.lamps.targets),
                 "left": dict(eng.lamps.left),
                 "by_hand": set(eng.lamps.by_hand),
-                "applied": copy.deepcopy(eng.applied),
+                "applied": copy.deepcopy(eng.look_on.record),
             }
         )
         when += timedelta(minutes=30)
@@ -1576,7 +1578,7 @@ async def test_a_default_over_two_midnights_started_when_it_took_over(engine, fa
     for when in (at(1, 0, day=23), at(12, 0, day=23), at(1, 0, day=24), at(12, 0, day=24)):
         assert await _tick(engine, when) == [], when
         assert _chapter(engine) == "default:night" and engine.last_status.chapter["start"] == at(23, 0).isoformat(), when
-    assert engine.applied["date"] == D
+    assert engine.look_on.record["date"] == D
     await engine.stop()
     again = make_engine(store, fake_ha, tmp_path)
     assert await _tick(again, at(12, 5, day=24)) == []
