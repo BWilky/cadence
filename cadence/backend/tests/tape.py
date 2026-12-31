@@ -47,6 +47,7 @@ import json
 import logging
 import os
 import pkgutil
+import re
 import sys
 import time
 import traceback
@@ -842,7 +843,8 @@ async def play(
 
 
 def held(name: str, tape: list, evidence: Sequence[tuple[str, str]]) -> None:
-    """Hold a tape to its recording: fail at the first entry that is not as recorded, to the letter of its JSON (1 is not 1.0, nor true).
+    """Hold a tape to its recording: fail at the first entry that is not as recorded, to the letter of its JSON (1 is not 1.0, nor true),
+    but for the last digits of the sun's height (`_sun_to_nine_places`).
 
     `evidence` says what must be on the tape for the scenario to have happened: each a kind, and a text that the JSON of an entry of that
     kind holds. That JSON has its keys in order and a space after each comma and colon (`"now": "2026-…", "type": …`), which a recording
@@ -858,7 +860,7 @@ def held(name: str, tape: list, evidence: Sequence[tuple[str, str]]) -> None:
         pytest.fail(f"no recording `{name}`: record it on 44f90c8", pytrace=False)
     recorded = gzip.decompress(file.read_bytes()).decode().removeprefix("[\n").removesuffix("\n]\n").split(",\n")
     for i, (was, now) in enumerate(itertools.zip_longest(recorded, lines, fillvalue='"nothing: the tape ends here"')):
-        if was != now:
+        if was != now and _sun_to_nine_places(was) != _sun_to_nine_places(now):
             before = "".join(f"  {_shortly(line)}\n" for line in recorded[max(0, i - 5) : i])
             differs = "".join(f"  {line}\n" for line in itertools.islice(_differences(json.loads(was), json.loads(now)), 20))
             pytest.fail(
@@ -867,6 +869,12 @@ def held(name: str, tape: list, evidence: Sequence[tuple[str, str]]) -> None:
                 pytrace=False,
             )
     _shown(tape, evidence)
+
+
+def _sun_to_nine_places(line: str) -> str:
+    """An entry's JSON with the sun's height rounded to nine places. It is the one number that is told as it was worked out, and the last
+    digit of a sine is the machine's mathematics library's own: a Mac and a Linux differ there. Everything else stays to the letter."""
+    return re.sub(r'"elevation":(-?\d+\.\d{10,})(?=[,}])', lambda m: f'"elevation":{round(float(m[1]), 9)}', line)
 
 
 def _shown(tape: list, evidence: Sequence[tuple[str, str]]) -> None:
