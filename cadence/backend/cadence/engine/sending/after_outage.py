@@ -155,7 +155,7 @@ class AfterOutage:
         state of one of its keypad LEDs (it answers before it has loaded the keypads, after a power cut above all), or while a
         change on a chapter that puts its lights back is judged (`judging`), but not longer than `RESEND_WAIT` after the
         connection. What sends a look, or has one to send, meanwhile ends it: `ended`, a hold begun (`hold.begin`), any look that
-        goes out (`Engine.apply`). The fade back's own limits are the tick's, asked when it is due: what stops it then stops it for
+        goes out (`Sender.apply`). The fade back's own limits are the tick's, asked when it is due: what stops it then stops it for
         good. Cut off again while it waits, the five minutes start again and it keeps the longer time away. A look only
         noted was never on: nothing waits, and nothing holds back the look that then comes by its own path.
 

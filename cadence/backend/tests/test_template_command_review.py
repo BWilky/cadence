@@ -281,7 +281,7 @@ async def test_f14_last_command_set_when_a_command_raises(engine, fake_ha):
     async def boom(*a, **k):
         raise RuntimeError("boom")
 
-    engine.apply = boom  # type: ignore[method-assign]
+    engine.sender.apply = boom  # type: ignore[method-assign]
     try:
         await commands.handle(engine, _swap(fade_minutes=0))
     except RuntimeError:
