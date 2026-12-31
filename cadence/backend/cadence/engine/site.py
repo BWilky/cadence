@@ -260,7 +260,7 @@ class Site:
                 if eng is not None:
                     await eng.leave()
             finally:
-                self.main._mirror_all()  # its lamp scenes are gone: so are their mirrors in Home Assistant
+                self.main.mirror.all()  # its lamp scenes are gone: so are their mirrors in Home Assistant
                 parts = [f"{held[key]} {one if held[key] == 1 else more}" for key, _, one, more in _CONTENTS if held[key]]
                 self._changed(f'Storyline "{name}" removed' + (f", with {', '.join(parts)}" if parts else ""))
 

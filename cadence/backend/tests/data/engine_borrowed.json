@@ -1,7 +1,6 @@
 [
   ["api/routes.py", "_log"],
   ["engine/site.py", "_log"],
-  ["engine/site.py", "_mirror_all"],
   ["engine/site.py", "_on_connection"],
   ["services/planner.py", "_chapters_for"],
   ["services/planner.py", "_log"],

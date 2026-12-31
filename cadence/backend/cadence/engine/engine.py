@@ -83,6 +83,7 @@ from .hands import HAND_EVENTS, TARGET_KEYS, HandChange, HandWatch, look_changed
 from .journal import REPEAT_SECONDS, Journal
 from .lamp_runner import LampRunner, _night_of
 from .lamps import LampCaps, LampTarget, caps_for, diff, grab, read_level, resolve
+from .mirror import LampSceneMirror
 from .pause import SWITCH_MODES, SWITCHED_OFF, Paused, ends_at, fixed_changes
 from .presence import timeout_minutes
 from .publish import COMMAND_EVENT, Publisher, build_days, build_entities, build_sky
@@ -148,7 +149,6 @@ ON_THE_DAY = "it reads a sensor, so it can only be told on the day"
 LAST_KNOWN = "as last known: the calendar could not be read"  # beside a reason that rests on what `Engine._last_read` kept
 LAST_KNOWN_HOURS = 48  # what a calendar last said counts for this long after it was read
 ANSWERS = {True: "holds", False: "does not hold", None: "cannot tell"}  # a judging's answer, in the Planner's words
-MIRROR_WAIT_S = 5.0  # how long a lamp route waits for Home Assistant's scenes to be written before it answers
 
 
 Calendars = Mapping[str, list[dict] | None] | None  # one day by calendar: its events, or None when not read; None: none was
@@ -485,11 +485,16 @@ class Engine:
         self.lamps.judges_by_hand = self._puts_lamps_back
         self.lamps.keeps_whose = lambda: self._sees_to_left_alone(self.settings())
         self.lamps.holds_words = self._may_be_set_right
-        # The lamp scenes mirrored as Home Assistant scenes. Written in the background, one change at a time and in
-        # order (each job waits for those in the sync's `tasks` before it). The engines of a site share one, as they
-        # share the lock; a lone engine has its own. `_mirror_own`: the jobs this engine asked for, not done yet.
+        # The lamp scenes mirrored as Home Assistant scenes (`engine/mirror.py`). The engines of a site share the sync, as they
+        # share the lock; a lone engine has its own.
         self.ha_scenes = scene_sync or HASceneSync(ha, lambda level, message, detail=None: self._log(level, "system", message, detail))
-        self._mirror_own: set[asyncio.Task] = set()
+        self.mirror = LampSceneMirror(
+            self.store,
+            self.ha_scenes,
+            lambda level, kind, message, detail=None: self._log(level, kind, message, detail),
+            self.lamp_groups,
+            self.lamp_scenes,
+        )
         # The named conditions switched by hand, by date: the site's, shared by its engines as the lock is (a lone engine has
         # its own). Read from the store once, when first asked for; a change made through any engine is in it at once.
         self.switches = switches if switches is not None else SwitchedByHand(self.store.base, self._log)
@@ -714,7 +719,7 @@ class Engine:
             self._keep_alive_time_at_stop()
         except Exception:  # noqa: BLE001 — the store may be what failed: everything below still stops
             log.warning("the time Cadence was last there could not be kept", exc_info=True)
-        mirroring = list(self._mirror_tasks)  # a site's engines stop together: the shared chain ends with the first
+        mirroring = list(self.mirror.tasks)  # a site's engines stop together: the shared chain ends with the first
         for task in mirroring:
             task.cancel()  # the reconcile at the next start-up catches up
         await asyncio.gather(*mirroring, return_exceptions=True)
@@ -801,7 +806,7 @@ class Engine:
             *self._lamp_judging,
             *self._registry_tasks,
             *self._command_tasks,
-            *self._mirror_own,
+            *self.mirror.own,
             *self.exec.tasks(),
             *self.lamps.tasks(),
         ]
@@ -1101,7 +1106,7 @@ class Engine:
             if lamp.startswith("switch.") and lamp in keypad:
                 raise ValueError(f"{lamp} is the keypad light of {keypad[lamp]}: it cannot be a lamp")
         self.store.put(KIND_LAMP_GROUP, g.id, g.model_dump())
-        self._mirror_all()  # a lamp joining or leaving, or a new floor, changes what they hold
+        self.mirror.all()  # a lamp joining or leaving, or a new floor, changes what they hold
         self._watch(self._look_lights or ())  # a switch that joined is watched at once, not from the next look
         self.wake()
         return g
@@ -1134,14 +1139,14 @@ class Engine:
 
     def delete_lamp_group(self, group_id: str) -> bool:
         deleted = self.store.delete(KIND_LAMP_GROUP, group_id)
-        self._mirror_all()
+        self.mirror.all()
         self._watch(self._look_lights or ())
         self.wake()
         return deleted
 
     def save_lamp_scene(self, s: LampScene) -> LampScene:
         self.store.put(KIND_LAMP_SCENE, s.id, s.model_dump())
-        self._mirror_one(s.id, s.name)
+        self.mirror.one(s.id, s.name)
         self.wake()
         return s
 
@@ -1151,7 +1156,7 @@ class Engine:
             raise LookupError(f"used by scene(s): {', '.join(used)}")
         gone = self.lamp_scenes().get(scene_id)
         deleted = self.store.delete(KIND_LAMP_SCENE, scene_id)
-        self._mirror_one(scene_id, gone.name if gone else scene_id)
+        self.mirror.one(scene_id, gone.name if gone else scene_id)
         self.wake()
         return deleted
 
@@ -1239,76 +1244,6 @@ class Engine:
         caps = {e: caps_for(e, a) for e, a in attrs.items() if e.startswith("switch.") or a.get("supported_color_modes")}  # where Home Assistant says
         return diff(saved, scene, groups, {e: self._lamp_name(e) for e in lamps}, caps=caps)
 
-    # ------------------------------------------------------------------ lamp scenes as Home Assistant scenes
-    @property
-    def _mirror_tasks(self) -> set[asyncio.Task]:
-        return self.ha_scenes.tasks
-
-    def _mirror_one(self, scene_id: str, name: str) -> None:
-        """Bring one lamp scene's Home Assistant scene into step with the store: written, or removed if it is gone. One
-        that another storyline holds is that storyline's to keep in step, and is left alone."""
-
-        async def job() -> None:
-            scene = self.lamp_scenes().get(scene_id)
-            if scene is None:
-                if self.store.base.get(KIND_LAMP_SCENE, scene_id) is not None:
-                    return  # another storyline's (a delete of it was refused): its mirror stays
-                await self.ha_scenes.delete(scene_id)
-            else:
-                await self.ha_scenes.put(scene, self.lamp_groups())
-
-        self._mirror(job, f"Lamp scene {name}")
-
-    def _mirror_all(self) -> None:
-        """Write every lamp scene's Home Assistant scene and remove those whose lamp scene is gone. The reconcile removes
-        every mirrored scene it is not handed, so it is handed every storyline's, whichever engine asks; each storyline's
-        scenes with its own lamp groups, so a scene is written as `_mirror_one` writes it."""
-
-        async def job() -> None:
-            sets: list[tuple[list[LampScene], list[LampGroup]]] = []
-            for sid in storyline_ids(self.store.base):
-                view = scoped(self.store.base, sid)
-                scenes = [LampScene(**d) for d in view.list(KIND_LAMP_SCENE)]
-                sets.append((scenes, [LampGroup(**d) for d in view.list(KIND_LAMP_GROUP)]))
-            await self.ha_scenes.reconcile(sets)
-
-        self._mirror(job, "The lamp scenes")
-
-    def _mirror(self, job: Callable[[], Any], what: str) -> None:
-        """Run `job` (it writes Home Assistant's scenes) in the background, after the one before it; if it fails, `what`
-        could not be kept in step. With no event loop running it does nothing: the reconcile at the next connect catches
-        up. Returns at once."""
-        try:
-            asyncio.get_running_loop()
-        except RuntimeError:
-            return
-        task = asyncio.create_task(self._mirroring(job, what, set(self._mirror_tasks)))
-        for tasks in (self._mirror_tasks, self._mirror_own):
-            tasks.add(task)
-            task.add_done_callback(tasks.discard)
-
-    async def _mirroring(self, job: Callable[[], Any], what: str, before: set[asyncio.Task]) -> None:
-        loop = asyncio.get_running_loop()
-        if waiting := [t for t in before if not t.done() and t.get_loop() is loop]:
-            await asyncio.wait(waiting)  # one change at a time, in order: a save then a delete arrive in that order
-        try:
-            await job()
-        except Exception as exc:  # noqa: BLE001 — Home Assistant's scenes must never fail a save
-            log.debug("Home Assistant's scenes not written", exc_info=True)
-            why = str(exc) or type(exc).__name__
-            self._log("error", "system", f"{what} could not be kept in step with Home Assistant: {why}", {"error": why})
-
-    async def mirrored(self, timeout: float | None = None) -> None:
-        """Wait, MIRROR_WAIT_S at most, for Home Assistant's scenes to be written (the lamp routes answer after). A
-        failure is logged where it happens; running out of time is logged here, and the writing carries on."""
-        loop = asyncio.get_running_loop()
-        tasks = {task for task in self._mirror_tasks if task.get_loop() is loop}
-        if not tasks:
-            return
-        _, pending = await asyncio.wait(tasks, timeout=MIRROR_WAIT_S if timeout is None else timeout)
-        if pending:
-            self._log("warning", "system", "Home Assistant's lamp scenes are still being written; they carry on in the background")
-
     def templates(self) -> dict[str, Template]:
         return {d["id"]: Template(**d) for d in self.store.list(KIND_TEMPLATE)}
 
@@ -1345,7 +1280,7 @@ class Engine:
             except Exception:  # noqa: BLE001 — the lamps must never stop the engine from starting
                 log.warning("the lamp fade could not be resumed", exc_info=True)
             if self.primary:  # every storyline's scenes, once for the site
-                self._mirror_all()  # changed while Cadence was away, or made by scene.create: lost with a restart
+                self.mirror.all()  # changed while Cadence was away, or made by scene.create: lost with a restart
         # A Lutron fade is forgotten with the rest (at start-up too: none is tracked across a restart); a lamp fade
         # carries on, and the transition with it.
         if self.transition and not self.lamps.fading:

@@ -11,7 +11,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from cadence.api.lamps import build_lamp_router
-from cadence.engine import engine as engine_module
+from cadence.engine import mirror as mirror_module
 from cadence.engine.ha_scenes import CONFIG_PREFIX, HASceneSync, scene_config
 from cadence.models import LampColour, LampGroup, LampLevel, LampScene
 
@@ -131,7 +131,7 @@ def test_which_lamp_scene_an_entity_mirrors(fake_ha):
 # ---------------------------------------------------------------------- keeping them in step
 async def test_saving_a_lamp_scene_writes_the_ha_scene(engine, fake_ha):
     _evening(engine, fake_ha)
-    await engine.mirrored()
+    await engine.mirror.mirrored()
     posts = [c for c in fake_ha.rest_calls if c[:2] == ("POST", PATH)]
     assert len(posts) == 1  # written once: the save after it found it already there
     body = posts[0][2]
@@ -144,39 +144,39 @@ async def test_saving_a_lamp_scene_writes_the_ha_scene(engine, fake_ha):
 
 async def test_deleting_removes_it(engine, fake_ha):
     _evening(engine, fake_ha)
-    await engine.mirrored()
+    await engine.mirror.mirrored()
     assert engine.delete_lamp_scene("evening")
-    await engine.mirrored()
+    await engine.mirror.mirrored()
     assert fake_ha.rest_calls[-1] == ("DELETE", PATH, None)
 
 
 async def test_changing_a_group_rewrites_the_scenes(engine, fake_ha):
     _evening(engine, fake_ha)
-    await engine.mirrored()
+    await engine.mirror.mirrored()
     engine.save_lamp_group(LampGroup(id="lounge", name="Lounge", entities=["light.a", "light.b"], min_percent=50))
-    await engine.mirrored()
+    await engine.mirror.mirrored()
     assert fake_ha.rest_calls[-1][:2] == ("POST", PATH)
     assert fake_ha.rest_calls[-1][2]["entities"]["light.a"]["brightness"] == 128  # raised to the new floor
     engine.delete_lamp_group("lounge")
-    await engine.mirrored()
+    await engine.mirror.mirrored()
     assert fake_ha.rest_calls[-1][:2] == ("POST", PATH) and fake_ha.rest_calls[-1][2]["entities"] == {}
 
 
 async def test_a_scene_home_assistant_already_holds_is_not_written_again(engine, fake_ha):
     _evening(engine, fake_ha)
-    await engine.mirrored()
+    await engine.mirror.mirrored()
     fake_ha.rest_calls.clear()
     engine._on_connection(True)  # a reconnect with nothing changed
-    await engine.mirrored()
+    await engine.mirror.mirrored()
     assert _paths(fake_ha) == [("GET", PATH)]  # read, and found as it would be written: no rewrite, no reload
     engine.save_lamp_scene(EVENING.model_copy(update={"levels": {**EVENING.levels, "light.a": LampLevel(brightness=60)}}))
-    await engine.mirrored()
+    await engine.mirror.mirrored()
     assert _paths(fake_ha) == [("GET", PATH), ("GET", PATH), ("POST", PATH)]  # a changed level: written once
     assert fake_ha.rest_calls[-1][2]["entities"]["light.a"]["brightness"] == 153
     fake_ha.scene_configs[PATH]["entities"]["light.a"]["brightness"] = 26  # changed in Home Assistant's scene editor
     fake_ha.rest_calls.clear()
     engine._on_connection(True)
-    await engine.mirrored()
+    await engine.mirror.mirrored()
     assert _paths(fake_ha) == [("GET", PATH), ("POST", PATH)]  # Cadence owns it: written back
     assert fake_ha.scene_configs[PATH]["entities"]["light.a"]["brightness"] == 153
 
@@ -195,7 +195,7 @@ async def test_changes_reach_home_assistant_one_at_a_time_in_order(engine, fake_
     engine.save_lamp_scene(EVENING)
     await asyncio.sleep(0.01)  # the write is under way
     engine.delete_lamp_scene("evening")
-    await engine.mirrored()
+    await engine.mirror.mirrored()
     assert answered == ["POST", "DELETE"]
 
 
@@ -203,13 +203,13 @@ async def test_refused_config_api_falls_back_to_scene_create(engine, fake_ha):
     fake_ha.rest_refused = 401
     _evening(engine, fake_ha)
     engine.save_lamp_scene(EVENING.model_copy(update={"name": "Evening"}))
-    await engine.mirrored()
+    await engine.mirror.mirrored()
     creates = [c for c in fake_ha.calls if c[:2] == ("scene", "create")]
     assert ("scene", "create") in [c[:2] for c in fake_ha.calls]
     assert creates[-1][3]["scene_id"] == "cadence_lamps_evening" and creates[-1][3]["entities"]["light.b"] == {"state": "off"}
     n = len(fake_ha.rest_calls)
     engine.save_lamp_scene(EVENING)
-    await engine.mirrored()
+    await engine.mirror.mirrored()
     assert len(fake_ha.rest_calls) == n  # remembered: the configuration API is not asked again this session
     assert len([e for e in engine.store.recent_log() if "scene.create" in e["message"]]) == 1
     assert not [e for e in engine.store.recent_log() if e["level"] == "error"]
@@ -217,14 +217,14 @@ async def test_refused_config_api_falls_back_to_scene_create(engine, fake_ha):
 
 async def test_reconnect_reconciles_and_drops_orphans(engine, fake_ha):
     _evening(engine, fake_ha)
-    await engine.mirrored()
+    await engine.mirror.mirrored()
     fake_ha.rest_calls.clear()
     fake_ha.set("scene.lamps_old", "2026-01-01T00:00:00+00:00", id="cadence_lamps_gone")
     fake_ha.set("scene.cadence_lamps_made", "2026-01-01T00:00:00+00:00")  # made by scene.create, lamp scene gone
     fake_ha.set("scene.lamps_evening", "2026-01-01T00:00:00+00:00", id="cadence_lamps_evening")
     fake_ha.set("scene.welcome", "2026-01-01T00:00:00+00:00", id="1700000000")  # someone else's
     engine._on_connection(True)
-    await engine.mirrored()
+    await engine.mirror.mirrored()
     calls = _paths(fake_ha)
     assert ("GET", PATH) in calls and ("POST", PATH) not in calls  # read, and found unchanged: not written again
     assert ("DELETE", "/config/scene/config/cadence_lamps_gone") in calls  # never written by this Home Assistant: 400
@@ -237,39 +237,39 @@ async def test_reconnect_reconciles_and_drops_orphans(engine, fake_ha):
 
 async def test_deleting_a_scene_never_written_is_quiet(engine, fake_ha):
     _evening(engine, fake_ha)
-    await engine.mirrored()
+    await engine.mirror.mirrored()
     fake_ha.scene_configs.clear()  # Home Assistant lost it (or it was never written)
     engine.delete_lamp_scene("evening")
-    await engine.mirrored()
+    await engine.mirror.mirrored()
     assert fake_ha.rest_calls[-1][:2] == ("DELETE", PATH) and not _errors(engine)
 
 
 async def test_a_refused_delete_switches_to_scene_delete(engine, fake_ha):
     _evening(engine, fake_ha)
-    await engine.mirrored()
+    await engine.mirror.mirrored()
     fake_ha.rest_refused = 403
     fake_ha.set("scene.cadence_lamps_evening", "2026-01-01T00:00:00+00:00")  # made by scene.create
     engine.delete_lamp_scene("evening")
-    await engine.mirrored()
+    await engine.mirror.mirrored()
     assert fake_ha.rest_calls[-1][:2] == ("DELETE", PATH)
     assert ("scene", "delete", {"entity_id": "scene.cadence_lamps_evening"}, None) in fake_ha.calls
     assert len([e for e in engine.store.recent_log() if "scene.create" in e["message"]]) == 1 and not _errors(engine)
     n = len(fake_ha.rest_calls)
     engine.save_lamp_scene(EVENING)
-    await engine.mirrored()
+    await engine.mirror.mirrored()
     assert len(fake_ha.rest_calls) == n and ("scene", "create") in [c[:2] for c in fake_ha.calls]  # the fallback holds
 
 
 async def test_in_the_fallback_every_mirroring_entity_is_removed_with_scene_delete(engine, fake_ha):
     fake_ha.rest_refused = 401
     _evening(engine, fake_ha)
-    await engine.mirrored()
+    await engine.mirror.mirrored()
     fake_ha.set("scene.evening_lamps", "2026-01-01T00:00:00+00:00")  # renamed, made by scene.create: not found by name
     fake_ha.set("scene.cadence_lamps_evening", "2026-01-01T00:00:00+00:00")
     fake_ha.set("scene.lamps_evening", "2026-01-01T00:00:00+00:00", id="cadence_lamps_evening")
     n = len(fake_ha.rest_calls)
     engine.delete_lamp_scene("evening")
-    await engine.mirrored()
+    await engine.mirror.mirrored()
     assert len(fake_ha.rest_calls) == n  # the configuration API is not asked again this session
     deleted = sorted(c[2]["entity_id"] for c in fake_ha.calls if c[:2] == ("scene", "delete"))
     assert deleted == ["scene.cadence_lamps_evening", "scene.lamps_evening"]
@@ -280,7 +280,7 @@ async def test_a_dry_run_still_writes_the_scenes(engine, fake_ha):
     s.dry_run = True
     engine.save_settings(s)
     _evening(engine, fake_ha)
-    await engine.mirrored()
+    await engine.mirror.mirrored()
     assert ("POST", PATH) in _paths(fake_ha)
 
 
@@ -320,14 +320,14 @@ def test_with_no_event_loop_the_next_connect_catches_up(engine, fake_ha):
 
     async def connect() -> None:
         engine._on_connection(True)
-        await engine.mirrored()
+        await engine.mirror.mirrored()
 
     asyncio.run(connect())
     assert _paths(fake_ha) == [("GET", PATH), ("POST", PATH)]
 
 
 async def test_a_slow_home_assistant_holds_the_route_only_so_long(engine, fake_ha, monkeypatch):
-    monkeypatch.setattr(engine_module, "MIRROR_WAIT_S", 0.05)
+    monkeypatch.setattr(mirror_module, "MIRROR_WAIT_S", 0.05)
     answered = asyncio.Event()
 
     async def slow(method, path, json=None):
@@ -335,11 +335,11 @@ async def test_a_slow_home_assistant_holds_the_route_only_so_long(engine, fake_h
 
     fake_ha.rest = slow
     engine.save_lamp_scene(EVENING)
-    await asyncio.wait_for(engine.mirrored(), 1)  # gives up waiting, raises nothing
+    await asyncio.wait_for(engine.mirror.mirrored(), 1)  # gives up waiting, raises nothing
     said = [e for e in engine.store.recent_log() if "still being written" in e["message"]]
     assert len(said) == 1 and said[0]["level"] == "warning"  # in Cadence's log, not only Python's
     answered.set()
-    await engine.mirrored()
+    await engine.mirror.mirrored()
 
 
 async def test_stopping_cancels_the_mirroring(engine, fake_ha):
@@ -353,7 +353,7 @@ async def test_stopping_cancels_the_mirroring(engine, fake_ha):
     engine.save_lamp_scene(EVENING)
     await asyncio.wait_for(started.wait(), 1)
     await asyncio.wait_for(engine.stop(), 1)
-    assert not engine._mirror_tasks
+    assert not engine.mirror.tasks
 
 
 # ---------------------------------------------------------------------- something else activates one
@@ -378,10 +378,10 @@ async def test_renamed_entity_is_still_recognised(engine, fake_ha):
     await fake_ha.fire("scene.hall_lamps_off", "2026-12-16T12:00:00+00:00", id="cadence_lamps_evening")
     await engine.lamps.settle()
     assert fake_ha.attr("light.a", "brightness") == 102 and {"light.a", "light.b"} <= engine.lamps.by_hand
-    await engine.mirrored()
+    await engine.mirror.mirrored()
     fake_ha.rest_calls.clear()
     engine._on_connection(True)
-    await engine.mirrored()
+    await engine.mirror.mirrored()
     assert _paths(fake_ha) == [("GET", PATH)]  # still the lamp scene's: not taken for an orphan (and unchanged)
 
 

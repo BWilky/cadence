@@ -763,7 +763,7 @@ async def test_a_removal_takes_every_document_of_that_storyline_and_none_of_anot
     cabins.save_lamp_group(LampGroup(id="c_lamps", name="Cabin lamps", entities=["light.c_door"]))
     _at(site, NINE)
     await _pass(site)
-    await ext.mirrored()
+    await ext.mirror.mirrored()
     kinds = {kind for kind, _ in _held(store, "exterior")}
     assert kinds == {"storyline", "scene", "template", "lamp_group", "lamp_scene", "chapter", "plan:exterior", "runtime:exterior"}
     going, before, lines = _held(store, "exterior"), _everything(store), len(store.recent_log(500))
@@ -931,7 +931,7 @@ async def test_a_removal_stops_everything_under_way(store, fake_ha, tmp_path, mo
     calls, posts, lines, said = len(fake_ha.calls), len(fake_ha.posted), store.recent_log(500), len(site.events)
 
     def left_running() -> set:
-        return asyncio.all_tasks() - {asyncio.current_task()} - set(site.main._mirror_tasks) - {site.main.publisher._task}
+        return asyncio.all_tasks() - {asyncio.current_task()} - set(site.main.mirror.tasks) - {site.main.publisher._task}
 
     assert left_running() == set()  # so nothing can come of any of it later, however long one waits
     ext._persist_runtime()  # a straggler: it writes nothing, says nothing and sends nothing
@@ -943,7 +943,7 @@ async def test_a_removal_stops_everything_under_way(store, fake_ha, tmp_path, mo
     ext._save_runs()
     ext.save_settings(ext.settings())
     await ext.manual_apply(None, None)
-    await site.main.mirrored()
+    await site.main.mirror.mirrored()
     await _until(lambda: left_running() == set(), "the end of what those started")  # (nor did they start anything that stays)
     assert fake_ha.calls[calls:] == [] and not [p for p in fake_ha.posted[posts:] if p[0] in EXTERIOR]
     assert _held(store, "exterior") == set() and store.recent_log(500) == lines
@@ -1159,24 +1159,24 @@ async def test_a_removal_leaves_the_firsts_mirror_jobs_and_clears_its_own_scenes
     site = _site(store, fake_ha, tmp_path)
     seen = _real_scenes(fake_ha, held=held, until="m_one")
     ext = await _exterior(site, fake_ha)
-    await ext.mirrored()
+    await ext.mirror.mirrored()
     assert "scene.cadence_lamps_x_glow" in fake_ha.states
     fake_ha.lamp("light.m_lamp")
     site.main.save_lamp_group(LampGroup(id="m_lamps", name="Lounge lamps", entities=["light.m_lamp"]))
-    await site.main.mirrored()
+    await site.main.mirror.mirrored()
     site.main.save_lamp_scene(_glow("m_one", "light.m_lamp"))  # being written: Home Assistant is slow to answer
     await asyncio.wait_for(seen["waiting"].wait(), 1)
     ext.save_lamp_scene(_glow("x_two", "light.x_porch"))  # waits for that one
     site.main.save_lamp_scene(_glow("m_two", "light.m_lamp"))  # and waits for the exterior's
-    own = set(ext._mirror_own)
-    firsts = set(site.main._mirror_tasks) - own
+    own = set(ext.mirror.own)
+    firsts = set(site.main.mirror.tasks) - own
     assert len(own) == 1 and len(firsts) == 2
     await site.remove("exterior")
     assert all(t.cancelled() for t in own) and not any(t.done() for t in firsts)
     await asyncio.sleep(0.02)
     assert not any(t.done() for t in firsts)  # the later one still waits its turn behind the first
     held.set()
-    await site.main.mirrored()
+    await site.main.mirror.mirrored()
     assert all(t.done() and not t.cancelled() and t.exception() is None for t in firsts) and seen["most"] == 1
     mirrored = {e for e in fake_ha.states if e.startswith("scene.cadence_lamps_")}
     assert mirrored == {"scene.cadence_lamps_m_one", "scene.cadence_lamps_m_two"}
@@ -1263,7 +1263,7 @@ async def test_stopping_the_site_is_as_before(store, fake_ha, tmp_path):
     _at(site, NINE)
     await _pass(site)
     await site.remove("exterior")
-    await site.main.mirrored()
+    await site.main.mirror.mirrored()
     started, plain = asyncio.Event(), fake_ha.rest
 
     async def hang(method, path, json=None):
@@ -1282,7 +1282,7 @@ async def test_stopping_the_site_is_as_before(store, fake_ha, tmp_path):
     fake_ha.rest = plain
     gone = {eid for eid, state, _ in fake_ha.posted[posted:] if state == "unavailable"}
     assert gone == set(FIRST) | {e.replace("cadence_", "cadence_cabins_") for e in FIRST}
-    assert fake_ha.rest_calls == [] and not site.main._mirror_tasks
+    assert fake_ha.rest_calls == [] and not site.main.mirror.tasks
     assert store.get("storyline", "cabins") and store.get("runtime:cabins", "state") and _held(store, "exterior") == set()
     assert ext.last_status is not None
 

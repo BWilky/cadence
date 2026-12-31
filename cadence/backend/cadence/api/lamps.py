@@ -37,13 +37,13 @@ def build_lamp_router(host: Engine | Site) -> APIRouter:
             saved = engine.save_lamp_group(group)
         except ValueError as e:
             raise HTTPException(400, str(e)) from e
-        await engine.mirrored()  # the lamp scenes' Home Assistant scenes hold the group's lamps: written before answering
+        await engine.mirror.mirrored()  # the lamp scenes' Home Assistant scenes hold the group's lamps: written before answering
         return saved
 
     @r.delete("/lamp-groups/{group_id}")
     async def delete_lamp_group(group_id: str, engine: Engine = Depends(pick)) -> dict:
         deleted = engine.delete_lamp_group(group_id)
-        await engine.mirrored()
+        await engine.mirror.mirrored()
         return {"deleted": deleted}
 
     @r.get("/lamp-scenes")
@@ -55,7 +55,7 @@ def build_lamp_router(host: Engine | Site) -> APIRouter:
         if scene.id != scene_id:
             raise HTTPException(400, "id mismatch")
         saved = engine.save_lamp_scene(scene)
-        await engine.mirrored()  # its Home Assistant scene is written before answering (a failure is logged, not raised)
+        await engine.mirror.mirrored()  # its Home Assistant scene is written before answering (a failure is logged, not raised)
         return saved
 
     @r.delete("/lamp-scenes/{scene_id}")
@@ -64,7 +64,7 @@ def build_lamp_router(host: Engine | Site) -> APIRouter:
             deleted = engine.delete_lamp_scene(scene_id)
         except LookupError as e:
             raise HTTPException(409, str(e)) from e
-        await engine.mirrored()
+        await engine.mirror.mirrored()
         return {"deleted": deleted}
 
     # ---------------------------------------------------------------- the editor (none of these waits on a lamp)

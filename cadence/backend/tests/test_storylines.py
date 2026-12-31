@@ -213,17 +213,17 @@ async def test_the_mirror_keeps_every_storylines_lamp_scenes(engine, store, fake
     fake_ha.lamp("light.x_porch")
     _lamp_scene(engine, "m_lamps", "m_glow", "light.m_lamp")
     _lamp_scene(ext, "x_lamps", "x_glow", "light.x_porch")
-    await engine.mirrored()
-    await ext.mirrored()
+    await engine.mirror.mirrored()
+    await ext.mirror.mirrored()
     both = {"/config/scene/config/cadence_lamps_m_glow", "/config/scene/config/cadence_lamps_x_glow"}
     engine._on_connection(True)
-    await engine.mirrored()
+    await engine.mirror.mirrored()
     assert both <= set(fake_ha.scene_configs)
     ext._on_connection(True)
-    await ext.mirrored()
+    await ext.mirror.mirrored()
     assert both <= set(fake_ha.scene_configs)
     ext.save_lamp_group(ext.lamp_groups()[0])  # a group save rewrites the scenes: all of them
-    await ext.mirrored()
+    await ext.mirror.mirrored()
     assert both <= set(fake_ha.scene_configs)
 
 
@@ -272,15 +272,15 @@ async def test_a_mirrored_scene_holds_only_its_own_storylines_lamps(engine, stor
     # main's lamp scene names its own lamp and, directly, a lamp that is only in the second storyline's group
     levels = {"light.m_lamp": LampLevel(brightness=60), "light.x_porch": LampLevel(brightness=60)}
     engine.save_lamp_scene(LampScene(id="m_glow", name="m_glow", tone=LampColour(kelvin=2700), levels=levels))
-    await engine.mirrored()
-    await ext.mirrored()
+    await engine.mirror.mirrored()
+    await ext.mirror.mirrored()
     path = "/config/scene/config/cadence_lamps_m_glow"
-    engine._mirror_all()
-    await engine.mirrored()
+    engine.mirror.all()
+    await engine.mirror.mirrored()
     by_all = fake_ha.scene_configs[path]
     assert "light.m_lamp" in by_all["entities"] and "light.x_porch" not in by_all["entities"]
-    engine._mirror_one("m_glow", "m_glow")
-    await engine.mirrored()
+    engine.mirror.one("m_glow", "m_glow")
+    await engine.mirror.mirrored()
     assert fake_ha.scene_configs[path] == by_all
 
 
@@ -290,15 +290,15 @@ async def test_a_refused_lamp_scene_delete_leaves_the_other_storylines_mirror(en
     fake_ha.lamp("light.x_porch")
     _lamp_scene(engine, "m_lamps", "m_glow", "light.m_lamp")
     _lamp_scene(ext, "x_lamps", "x_glow", "light.x_porch")
-    await engine.mirrored()
-    await ext.mirrored()
+    await engine.mirror.mirrored()
+    await ext.mirror.mirrored()
     m_path, x_path = "/config/scene/config/cadence_lamps_m_glow", "/config/scene/config/cadence_lamps_x_glow"
     assert {m_path, x_path} <= set(fake_ha.scene_configs)
     assert ext.delete_lamp_scene("m_glow") is False  # main's: the view refuses it
-    await ext.mirrored()
+    await ext.mirror.mirrored()
     assert store.get("lamp_scene", "m_glow") is not None and m_path in fake_ha.scene_configs
     assert engine.delete_lamp_scene("x_glow") is False  # and the other way round
-    await engine.mirrored()
+    await engine.mirror.mirrored()
     assert store.get("lamp_scene", "x_glow") is not None and x_path in fake_ha.scene_configs
 
 
@@ -306,11 +306,11 @@ async def test_a_lamp_scene_deleted_through_its_own_storyline_loses_its_mirror(e
     ext = _storyline(store, fake_ha, tmp_path)
     fake_ha.lamp("light.x_porch")
     _lamp_scene(ext, "x_lamps", "x_glow", "light.x_porch")
-    await ext.mirrored()
+    await ext.mirror.mirrored()
     path = "/config/scene/config/cadence_lamps_x_glow"
     assert path in fake_ha.scene_configs
     assert ext.delete_lamp_scene("x_glow") is True
-    await ext.mirrored()
+    await ext.mirror.mirrored()
     assert store.get("lamp_scene", "x_glow") is None and path not in fake_ha.scene_configs
 
 
@@ -375,7 +375,7 @@ async def test_one_storylines_new_lamp_scene_survives_the_others_reconcile(store
     _lamp_scene(main, "m_lamps", "m_glow", "light.m_lamp")
     for more in ("m_two", "m_three", "m_four"):  # enough lamp scenes that the reconcile is a while writing them
         main.save_lamp_scene(LampScene(id=more, name=more, levels={"light.m_lamp": LampLevel(brightness=30)}))
-    await main.mirrored()
+    await main.mirror.mirrored()
 
     plain_rest = fake_ha.rest
 
@@ -392,12 +392,12 @@ async def test_one_storylines_new_lamp_scene_survives_the_others_reconcile(store
 
     fake_ha.rest = rest
     ext.save_lamp_group(LampGroup(id="x_lamps", name="x_lamps", entities=["light.x_porch"]))
-    await ext.mirrored()
-    main._mirror_all()  # a reconcile that has read the lamp scenes as they are now...
+    await ext.mirror.mirrored()
+    main.mirror.all()  # a reconcile that has read the lamp scenes as they are now...
     await asyncio.sleep(0)
     # ...and the other storyline writes a new one meanwhile
     ext.save_lamp_scene(LampScene(id="x_glow", name="x_glow", levels={"light.x_porch": LampLevel(brightness=60)}))
-    await asyncio.gather(main.mirrored(), ext.mirrored())
+    await asyncio.gather(main.mirror.mirrored(), ext.mirror.mirrored())
     assert {"/config/scene/config/cadence_lamps_m_glow", "/config/scene/config/cadence_lamps_x_glow"} <= set(fake_ha.scene_configs)
     assert "scene.cadence_lamps_x_glow" in fake_ha.states
 
@@ -409,9 +409,9 @@ async def test_scene_configuration_refused_is_said_once_for_the_site(store, fake
     fake_ha.lamp("light.m_lamp")
     fake_ha.lamp("light.x_porch")
     _lamp_scene(main, "m_lamps", "m_glow", "light.m_lamp")
-    await main.mirrored()
+    await main.mirror.mirrored()
     _lamp_scene(ext, "x_lamps", "x_glow", "light.x_porch")
-    await ext.mirrored()
+    await ext.mirror.mirrored()
     said = [e for e in store.recent_log(500) if "scene configuration refused Cadence" in e["message"]]
     assert len(said) == 1
     assert main.ha_scenes is ext.ha_scenes
