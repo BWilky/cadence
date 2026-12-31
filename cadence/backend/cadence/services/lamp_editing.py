@@ -173,7 +173,7 @@ def lamp_try(engine: Engine, scene: LampScene) -> None:
     if not targets:
         return
     said = f"Try: sending '{scene.name}' to its lamps"
-    engine._log("info", "scene", said, {"lamp_scene_id": scene.id, "lamps": sorted(targets), "dry_run": engine.is_dry_run()})
+    engine.activity.log("info", "scene", said, {"lamp_scene_id": scene.id, "lamps": sorted(targets), "dry_run": engine.is_dry_run()})
     try:
         with engine.exec.deliberate():  # as above
             engine.lamps.try_now(targets)

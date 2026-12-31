@@ -19,7 +19,6 @@ from zoneinfo import ZoneInfo
 
 from pydantic import ValidationError
 
-from .. import __version__
 from ..config import Options
 from ..ha.client import HAClient
 from ..migrate import CURRENT as SETTINGS_SCHEMA
@@ -41,7 +40,6 @@ from ..models import (
     ResolvedChapter,
     Settings,
     Template,
-    TemplateRun,
     Variant,
 )
 from ..services import commands
@@ -62,10 +60,10 @@ from .by_hand.lamp_changes import LampChanges
 from .by_hand.look_watch import LookWatch
 from .by_hand.put_back import PutBack
 from .by_hand.telling import ChangeTelling
-from .day.calendars import DAYS_AHEAD, CalendarReader
+from .day.calendars import CalendarReader
 from .day.choices import Choices
 from .day.conditions import DayConditions
-from .day.decision import DayDecision, Decision
+from .day.decision import DayDecision
 from .day.defaults import DayDefaults, is_default
 from .day.fixed_day import FixedDay
 from .day.plan_edits import is_empty
@@ -74,15 +72,20 @@ from .day.rules_today import RulesToday
 from .day.template_change import TemplateChange
 from .ha_scenes import HASceneSync
 from .hands import HAND_EVENTS, HandWatch
-from .journal import REPEAT_SECONDS, Journal
 from .lamp_runner import LampRunner, _night_of
 from .lamps import LampTarget, read_level, resolve
 from .mirror import LampSceneMirror
 from .pause import SWITCH_MODES, SWITCHED_OFF, Paused, ends_at, fixed_changes
 from .presence import timeout_minutes
-from .publish import COMMAND_EVENT, Publisher, build_days, build_entities, build_sky
+from .publish import COMMAND_EVENT, Publisher
 from .quiet import quiet_for
 from .registries import Registries
+from .reporting.activity import Activity
+from .reporting.day_journal import DayJournal, band, minutes
+from .reporting.days_ahead import DaysAhead
+from .reporting.posting import Posting
+from .reporting.status import Status
+from .reporting.template_runs import TemplateRuns
 from .schedule import (
     add_days,
     has_own_end,
@@ -96,7 +99,7 @@ from .suntimes import Sun
 from .ties import Asks, Place, Tells
 from .timetable.chapter_holds import ChapterHolds
 from .timetable.ends import Ends
-from .timetable.found import Beneath, Night, Running
+from .timetable.found import Night, Running
 from .timetable.gaps import Gaps
 from .timetable.remembered import Remembered
 from .timetable.starts import Starts
@@ -107,9 +110,7 @@ log = logging.getLogger(__name__)
 
 
 AWAY_EXIT_GRACE_S = 300.0  # "go to away lights now": the least time the sensors are ignored while people walk out
-RUNS_KEPT = 20  # runs remembered for each template, newest first
 MAX_MUSIC_ERROR = 200  # characters of a refused music action's error kept for the status entity
-DAYS_EVERY = timedelta(minutes=1)  # how often the coming days are worked out again when nothing has asked for it sooner
 ALIVE_EVERY = timedelta(minutes=1)  # how often the time Cadence was last there is written, for a storyline that judges outages by it
 RESEND_WAIT = timedelta(minutes=5)  # after a connection: how long the look to send again after an outage waits for the keypads at most
 # After a power cut a host with no clock battery starts with the time it was switched off at, until it has reached the network.
@@ -117,18 +118,6 @@ CLOCK_WITHIN = timedelta(minutes=10)  # after a start: how long a clock put forw
 CLOCK_JUMP = timedelta(minutes=1)  # how much further than the time that passed the clock must have moved to count as put forward
 
 
-def _minutes(m: float | None) -> float | int | None:
-    """Minutes for the day journal: a whole number as an int (15, not 15.0), a fraction as it is."""
-    return int(m) if m is not None and float(m).is_integer() else m
-
-
-def _same_chapter(seen: Any, running: list | None) -> bool:
-    """Whether the journal's chapter mark `seen` is the `running` one ([source day, id, name, colour]). A mark
-    stored before the name and colour were part of it ("day|id") is compared on day and id alone, so the
-    upgrade itself is not a chapter change."""
-    if isinstance(seen, str) and running is not None:
-        return seen == f"{running[0]}|{running[1]}"
-    return seen == running
 
 
 @dataclass(frozen=True)
@@ -193,6 +182,7 @@ class Engine:
         self._listening: list[Callable[[], Any]] = []  # takes each of its listeners off again
         self.opts = opts
         self.emit = emit
+        self.activity = Activity(store, lambda message: self.emit(message))  # asked for each time: `leave` puts an end to it
         music_notes: list[str] = []
         if self.primary:  # once for the site: a storyline made after these migrations has no older documents
             migrate_settings(store)
@@ -202,13 +192,13 @@ class Engine:
         # every call the executor makes, by the context id Home Assistant answers.
         self.hands = HandWatch()
         self.exec.on_call = self.hands.note_own
-        self.registries = Registries(ha, lambda *said: self._log(*said), says=self.primary)
+        self.registries = Registries(ha, lambda *said: self.activity.log(*said), says=self.primary)
         self._presence_off: str | None = None  # the off scene of the day that runs only when occupied, as the tick found it
         # The lamps of the look: bursts, checks and lamps changed by hand. Every change to what it keeps is saved.
         # What it sends is logged as the executor's actions are.
         self.lamps = LampRunner(
             ha,
-            lambda level, message, detail=None: self._log(level, "action", message, detail),
+            lambda level, message, detail=None: self.activity.log(level, "action", message, detail),
             self.is_dry_run,
             self.lamp_groups,
             self._persist_runtime,
@@ -218,17 +208,17 @@ class Engine:
         self.lamps.holds_words = self._may_be_set_right
         # The lamp scenes mirrored as Home Assistant scenes (`engine/mirror.py`). The engines of a site share the sync, as they
         # share the lock; a lone engine has its own.
-        self.ha_scenes = scene_sync or HASceneSync(ha, lambda level, message, detail=None: self._log(level, "system", message, detail))
+        self.ha_scenes = scene_sync or HASceneSync(ha, lambda level, message, detail=None: self.activity.log(level, "system", message, detail))
         self.mirror = LampSceneMirror(
             self.store,
             self.ha_scenes,
-            lambda level, kind, message, detail=None: self._log(level, kind, message, detail),
+            lambda level, kind, message, detail=None: self.activity.log(level, kind, message, detail),
             self.lamp_groups,
             self.lamp_scenes,
         )
         # The named conditions switched by hand, by date: the site's, shared by its engines as the lock is (a lone engine has
         # its own). Read from the store once, when first asked for; a change made through any engine is in it at once.
-        self.switches = switches if switches is not None else SwitchedByHand(self.store.base, self._log)
+        self.switches = switches if switches is not None else SwitchedByHand(self.store.base, self.activity.log)
         # The site's other engines, asked for when Away, which is the site's, is added or sent to (a lone engine: none).
         self.others: Callable[[], Iterable[Engine]] = others or (lambda: ())
         self.tz = ZoneInfo("UTC")
@@ -241,9 +231,6 @@ class Engine:
         self._last_sighting: bool | None = None
         self._night_seen: tuple[str, str] | None = None  # (date, chapter id) the tick last found current, for the lamps' night
         self.sky_reading: SkyReading | None = None
-        self._sky_down = False  # the light sensor was offline at the last reading, as Activity last said
-        # sensor.cadence_sky: the answer it last gave, and the readings and the time when it became that (`_sky_entity`)
-        self._sky_said: tuple[tuple[str, str | None, str], dict] | None = None
         self._wake = wake if wake is not None else asyncio.Event()  # shared, when given, by the engines of one site
         self._task: asyncio.Task | None = None
         self._stop = False
@@ -273,8 +260,8 @@ class Engine:
             away_look=lambda: self.away_look(),
         )
         tell = Tells(
-            log=lambda *said: self._log(*said),
-            event=lambda type, **fields: self._event(type, **fields),
+            log=lambda *said: self.activity.log(*said),
+            event=lambda type, **fields: self.day_journal.event(type, **fields),
             save=lambda: self._persist_runtime(),
             wake=lambda: self.wake(),
         )
@@ -313,7 +300,7 @@ class Engine:
             rules_today=self.rules_today,
             defaults=self.defaults,
             save_plan=lambda plan: self.save_plan(plan),
-            say_template=lambda after, when: self._say_template(after, when),
+            say_template=lambda after, when: self.day_journal.say_template(after, when),
             off_words=lambda: self._as_switched() if self.paused is not None else None,
             waiting=self._wait_for_tick,
             tick=lambda: self.tick(),
@@ -327,7 +314,7 @@ class Engine:
             tz=lambda: self.tz,
             own_dry_run=self._own_dry_run,
             let_go=self._let_go_of_lights,
-            rename_event=self._rename_hold_event,
+            rename_event=lambda before, reason: self.day_journal.rename_hold(before, reason),
         )
         self.look_watch = LookWatch(ask, ha, self.exec, self.lamps, self.hands)
         self.telling = ChangeTelling(rt.get("hand"), ask, tell, ha, self.lamps)
@@ -426,7 +413,6 @@ class Engine:
             self.lamps.night = _night_of((self.applied or {}).get("date"))  # a real date only
         self.sky.load(rt.get("sky"))
         self._sky_saved = self.sky.dump()
-        self._sky_down = self.sky.sun_leads  # "offline" was said before the restart: not said again, and no false "back"
         self._presence_members: set[str] = set()
         self._off_lamps: set[str] = set()  # the lamps the off scene turns off: one on means the building is not dark
         self._off_lamps_failed: str | None = None  # why they last could not be worked out, logged once
@@ -440,28 +426,56 @@ class Engine:
         self._away_warned: str | None = None
         self._away_saved: str | None = None
         self._away_go = False  # "go to away lights now" was asked for
-        # The day journal: today's events for the activity timeline, and what the engine last saw.
-        self.journal = Journal.load(store.get(KIND_RUNTIME, "journal"))
-        self._journal_saved = self.journal.dump()
-        # Nothing is recorded until Home Assistant has connected. On a first start the clock reads UTC until then (no
-        # `place` is saved yet), and a tick would roll the journal to the wrong day and mark the wrong chapter.
-        self._journal_live = False
-        self._journal_failed: str | None = None  # why the journal last failed, logged once
-        self._journal_failed_now = False  # it failed during the tick under way
-        # When each template ran and what picked it, for the Templates table. Entries that do not read are dropped.
-        self.template_runs: dict[str, list[dict]] = self._load_runs(store.get(KIND_RUNTIME, "template_runs"))
-        self._runs_failed: str | None = None  # why recording a run last failed, logged once
-        self._first_tick = True  # the next tick that records is the first since start-up
-        self._sensor_back: dict[str, datetime] = {}  # sensor -> when it came back, while the journal still has it down
-        self._tomorrow_failed: str | None = None  # why tomorrow's chapters could not be worked out, logged once
-        self._outlook_failed: str | None = None  # why the template outlook could not be worked out, logged once
-        # sensor.cadence_days: the entity last built, and the date and time its days were worked out (None: do it again
-        # on the next tick). Kept in memory only.
-        self._days_entities: dict[str, tuple[str, dict]] | None = None
-        self._days_made: tuple[date, datetime] | None = None
-        self._days_failed: str | None = None  # why the coming days could not be worked out, logged once
+        self.day_journal = DayJournal(store, ask, tell, primary=self.primary, sky_down=self.sky.sun_leads)
+        self.template_runs = TemplateRuns(store, ask, tell, self.decision, self.day_journal)
+        self.days_ahead = DaysAhead(
+            ask,
+            place,
+            calendars=self.calendars,
+            conditions=self.conditions,
+            decision=self.decision,
+            defaults=self.defaults,
+            rows=self.rows,
+            away_on=lambda day, s: self.away_on(day, s),
+            away_days=lambda s: self.away_days(s),
+            others=lambda: (eng.days_ahead for eng in self.others()),
+            storyline=storyline,
+            storyline_name=lambda: self.storyline_name(),
+        )
         self.last_status: EngineStatus | None = None
         self.publisher = Publisher(ha)
+        self.status = Status(
+            ha,
+            ask,
+            place,
+            sensors=self.sensors,
+            decision=self.decision,
+            look_watch=self.look_watch,
+            hold=self.hold,
+            telling=self.telling,
+            day_journal=self.day_journal,
+            days_ahead=self.days_ahead,
+            sky=lambda: self.sky_reading,
+            paused=lambda: self.paused,
+            fading_out=lambda: self.timetable.fading_out(),
+            chapter_hold=lambda: self.chapter_holds.active,
+            presence_status=lambda cfg, s, now: self._presence_status(cfg, s, now),
+            away_status=lambda s, now, day: self._away_status(s, now, day),
+            away_period=lambda day: self._away_period(day),
+            day_label=lambda day: self._day_label(day),
+        )
+        self.posting = Posting(
+            ha,
+            ask,
+            self.publisher,
+            self.sky,
+            self.days_ahead,
+            reading=lambda: self.sky_reading,
+            light=lambda: self._sky_ctx(self.sky.state)["light"],
+            outlook=lambda s: self.template_outlook(s),
+            storyline=storyline,
+            storyline_name=lambda: self.storyline_name(),
+        )
         self._swap: dict | None = None  # a template change waiting for the tick that carries it out
         # The next tick connected to Home Assistant puts the running chapter's look back at once: a person's Resume released a hold
         # (`resume_hold`), or Cadence came back on by itself ("look": a chapter that has started since comes on as at any chapter
@@ -499,9 +513,9 @@ class Engine:
         self.show_request: dict | None = None  # last "show the card" request, mirrored on sensor.cadence_status
         self._command_tasks: set[asyncio.Task] = set()
         # Last, so that an engine that cannot be built leaves no listener behind.
-        self.switches.heard.append(self.days_stale)
+        self.switches.heard.append(self.days_ahead.stale)
         self._listening += [
-            partial(self.switches.heard.remove, self.days_stale),
+            partial(self.switches.heard.remove, self.days_ahead.stale),
             self.ha.on_state(self._on_state),
             self.ha.on_connection(self._on_connection),
             self.ha.on_event(COMMAND_EVENT, self._on_command),
@@ -511,7 +525,7 @@ class Engine:
             *(self.ha.on_event(started, self.hands.note_started) for started in HAND_EVENTS[1:]),  # automation_triggered, script_started
         ]
         for note in music_notes:  # the upgrade that moved music from the looks to the chapters, said once
-            self._log("info", "music", note)
+            self.activity.log("info", "music", note)
 
     # ------------------------------------------------------------------ lifecycle
     def start(self) -> None:
@@ -664,180 +678,6 @@ class Engine:
         self._presence_saved = self.presence.last_activity if self.presence else None
         self._away_saved = self.away.last_activity if self.away else None
 
-    def _log(self, level: str, kind: str, message: str, detail: dict | None = None) -> None:
-        entry = self.store.log(level, kind, message, detail)
-        self.emit({"type": "log", "entry": entry})
-        getattr(log, level if level != "warn" else "warning", log.info)("%s: %s", kind, message)
-
-    # ------------------------------------------------------------------ day journal
-    def _save_journal(self) -> None:
-        raw = self.journal.dump()
-        if raw != self._journal_saved:
-            self.store.put(KIND_RUNTIME, "journal", raw)
-            self._journal_saved = raw
-
-    @staticmethod
-    def _load_runs(raw: Any) -> dict[str, list[dict]]:
-        """The stored runs, keeping only what reads as a list of runs: a broken entry is dropped, never raised."""
-        out: dict[str, list[dict]] = {}
-        if not isinstance(raw, dict):
-            return out
-        for tid, items in raw.items():
-            if not isinstance(items, list):
-                continue
-            runs = []
-            for item in items:
-                try:
-                    runs.append(TemplateRun(**item).model_dump())
-                except Exception:  # noqa: BLE001 — a bad entry is skipped
-                    continue
-            out[str(tid)] = runs[:RUNS_KEPT]
-        return out
-
-    def _save_runs(self) -> None:
-        self.store.put(KIND_RUNTIME, "template_runs", self.template_runs)
-
-    def _add_run(self, template_id: str, run: TemplateRun) -> None:
-        """Put `run` first among the template's runs, keep the newest few, and write the document."""
-        self.template_runs[template_id] = [run.model_dump(), *self.template_runs.get(template_id, [])][:RUNS_KEPT]
-        self._save_runs()
-
-    def forget_runs(self, template_id: str) -> None:
-        """Drop a template's runs, as when the template is deleted."""
-        if self.template_runs.pop(template_id, None) is not None:
-            self._save_runs()
-
-    def _note_run(self, t: Today, run: Running | None, tmpl: Template | None, plan: DayPlan | None, *, waits: bool = False) -> None:
-        """Note that `tmpl` is running today, and what picked it: once per day and trigger. It runs when one of
-        the template's own chapters is current while Cadence drives. `waits`: this tick's template change takes
-        effect from the next chapter. It reads nothing from Home Assistant and never raises: the tick that calls
-        it is driving real lights."""
-        if not (self._journal_live and self.paused is None and run is not None and not run.carried and tmpl is not None and tmpl.id):
-            return
-        try:
-            if waits or ((self.applied or {}).get("deferred") and is_record_of(self.applied, t.day, run.chapter.id)):
-                return  # a change "from the next chapter": the template is chosen, but its chapters have not come on
-            if self.away_look() is not None:
-                via, why, rule_id = "away", "", None
-            else:
-                d = self.decision.decide(t.day, t.s, plan, details=False)
-                via = {"default": "default", "rule": "rule", "custom": "chosen"}.get(d.kind)
-                if via is None:
-                    return  # the day's own chapters, or nothing runs: no template to record
-                why = d.reason if via == "rule" else ""
-                rule_id = d.rule_id
-            seen, iso = self.template_runs.get(tmpl.id), t.day.isoformat()
-            if not (seen and seen[0]["date"] == iso and seen[0]["via"] == via):
-                self._add_run(tmpl.id, TemplateRun(date=iso, at=t.now.isoformat(), via=via, why=why, rule_id=rule_id))
-            self._runs_failed = None
-        except Exception as exc:  # noqa: BLE001 — the record must never stop the lights
-            if str(exc) != self._runs_failed:
-                self._runs_failed = str(exc)
-                log.warning("could not record the template run", exc_info=True)
-                # The activity log is written to the same store, which may be what failed.
-                with contextlib.suppress(Exception):
-                    self._log("warning", "runs", f"could not record the template run: {exc}")
-
-    def _journal_broke(self, exc: Exception) -> None:
-        """The journal failed: log it once, with the traceback, and let the building carry on. Call from an except."""
-        self._journal_failed_now = True
-        why = f"{type(exc).__name__}: {exc}"
-        if self._journal_failed != why:
-            self._journal_failed = why
-            log.warning("the day journal failed; the lights carry on without it", exc_info=True)
-
-    def _event(self, type: str, **fields) -> None:
-        """Record an event in today's journal. The next tick stamps it with the band it leaves the building in.
-        Nothing is recorded before Home Assistant has connected, and a journal that fails never stops the caller."""
-        if not self._journal_live:
-            return
-        try:
-            now = self.now()
-            self.journal.roll(now.date().isoformat())
-            self.journal.add(now, type, **fields)
-            self._save_journal()
-        except Exception as exc:  # noqa: BLE001 — the journal is a record; it must never stop the lights
-            self._journal_broke(exc)
-
-    def _sensor_trouble(self, which: str, down: bool, now: datetime) -> None:
-        """Journal a sensor's trouble from its first drop until it has been steady again for a minute, so a
-        flapping sensor is one `down` and one `back`. `marks["sensor_<which>"]` is set while the journal has it down."""
-        if not self._journal_live:
-            return
-        key, marks = f"sensor_{which}", self.journal.marks
-        if down:
-            self._sensor_back.pop(which, None)
-            if not marks.get(key):
-                marks[key] = True
-                self._event("sensor", which=which, down=True)
-            return
-        if not marks.get(key):
-            return
-        since = self._sensor_back.setdefault(which, now)
-        if (now - since).total_seconds() >= REPEAT_SECONDS:
-            del self._sensor_back[which]
-            del marks[key]
-            self._event("sensor", which=which, down=False)
-
-    def _sky_sensor(self, reading: SkyReading, now: datetime) -> None:
-        """Say once each way when the light sensor goes offline and comes back, and journal it as the other sensors are.
-        Offline means the sun is being followed: a dropout still inside the wait (`waiting`) says nothing, so one that
-        ends before the wait is over writes no line either way."""
-        if reading.sensor == "waiting":
-            return  # neither down nor back: the mark and the journal stay as they are
-        down = reading.sensor == "offline"
-        if down != self._sky_down:
-            self._sky_down = down
-            if self.primary and down:  # one light sensor for the whole site: only the primary engine says it
-                self._log("warning", "sky", "light sensor offline, following the sun")
-            elif self.primary and reading.sensor == "live":
-                self._log("info", "sky", "light sensor back")
-        self._sensor_trouble("sky", down, now)
-
-    def _band(self, current: ResolvedChapter | None) -> str:
-        """The state the building is in from now on, as the day journal stamps it."""
-        if self.away:
-            if self.away.state == "visit":
-                return "hold" if self.hold.active else "lit"
-            return "fading" if self.away.state == "returning" else "away"
-        if self.paused is not None or current is None:
-            return "off"
-        if self.presence and self.presence.state == "empty":
-            return "empty"
-        if self.presence and self.presence.state == "fading_off":
-            return "fading"
-        if self.timetable.fading_out():
-            return "fading"
-        return "hold" if self.hold.active else "lit"
-
-    def _journal_detect(self, t: Today, run: Running | None, tmpl: Template | None) -> None:
-        """Record chapter, template and switch changes against what the journal last saw. The marks are stored,
-        so a restart compares with what was seen before it, and a chapter that started while Cadence was stopped
-        is recorded then. Only a journal that has never taken note (a new one, or the first run of this version)
-        records nothing the first time. A new day's own template is not a change, nor is Away swapping templates.
-        The new day is told from `marks["day"]`, not from the roll: an event recorded between midnight and the
-        day's first tick has already rolled the journal."""
-        m, today = self.journal.marks, t.day.isoformat()
-        self.journal.roll(today)
-        new_day = m.get("day") != today
-        # The running chapter as a heading shows it: a swap to a copy with the same ids, or a rename, is a change.
-        row = run.row if run is not None else None
-        chapter = [run.day.isoformat(), row.chapter_id, row.name, row.color] if run is not None else None
-        template = tmpl.id if tmpl else None
-        away = self.away is not None
-        if m.get("day"):
-            if row is not None and not _same_chapter(m.get("chapter"), chapter):
-                self._event("chapter", id=row.chapter_id, name=row.name, color=row.color, by=self.starts.started_by.get(row.chapter_id))
-            if tmpl and template != m.get("template") and not (away or m.get("away") or new_day):
-                self._event("template", name=tmpl.name)
-            if (self.paused is not None) != bool(m.get("paused")):
-                self._event("pause", off=self.paused is not None)
-        m.update(day=today, chapter=chapter, template=template, away=away)
-        if self.paused is not None:
-            m["paused"] = True  # (a mark only while it is)
-        else:
-            m.pop("paused", None)
-
     # ------------------------------------------------------------------ config access
     def settings(self) -> Settings:
         raw = self.store.get(KIND_SETTINGS, "main")
@@ -849,7 +689,7 @@ class Engine:
         s.schema_version = SETTINGS_SCHEMA
         self.store.put(KIND_SETTINGS, "main", s.model_dump())
         self.sky.cfg = s.sky
-        self._every_days_stale()  # (what is the whole site's in them counts in every storyline)
+        self.days_ahead.every_stale()  # (what is the whole site's in them counts in every storyline)
         self.wake()
 
     def storyline_name(self) -> str:
@@ -917,7 +757,7 @@ class Engine:
                 self.tz = ZoneInfo(tzname)
             except Exception:  # noqa: BLE001
                 self.tz = ZoneInfo("UTC")
-            self._journal_live = True  # the clock reads local time from here on: the journal can record
+            self.day_journal.live = True  # the clock reads local time from here on: the journal can record
             lat, lon = cfg.get("latitude"), cfg.get("longitude")
             if lat is not None and lon is not None:
                 self.sun = Sun(float(lat), float(lon), tzname, float(cfg.get("elevation") or 0))
@@ -927,12 +767,12 @@ class Engine:
                 self._persist_runtime()
             self._back_at = self.now().astimezone(UTC)  # (the building's place is known from here on: nothing is judged before it is)
             if self.primary:  # one connection for the whole site: said once
-                self._log("info", "system", f"Connected to Home Assistant ({tzname}, {lat}, {lon})")
+                self.activity.log("info", "system", f"Connected to Home Assistant ({tzname}, {lat}, {lon})")
             # The coming days are worked out again with the calendars Home Assistant now answers for: a list made while
             # it was away reads calendar-rule days as the default.
-            self.days_stale()
+            self.days_ahead.stale()
         elif self.primary:
-            self._log("warning", "system", "Lost connection to Home Assistant")
+            self.activity.log("warning", "system", "Lost connection to Home Assistant")
         self.wake()
 
     async def _on_state(self, entity_id: str, old: dict | None, new: dict | None) -> None:
@@ -1040,16 +880,6 @@ class Engine:
         self.lamps.running = False  # the tick says so too; a lamp that comes back before it must not be sent to
         self.transition = None
 
-    def _rename_hold_event(self, before: str | None, reason: str) -> None:
-        """The day journal's `hold` event of the hold in force, begun with the reason `before`, says `reason` from now on."""
-        try:
-            event = next((e for e in reversed(self.journal.events) if e.get("type") == "hold"), None)
-            if event is not None and event.get("reason") == before:
-                event["reason"] = reason
-                self._save_journal()
-        except Exception as exc:  # noqa: BLE001 — the journal is a record; it must never stop the lights
-            self._journal_broke(exc)
-
     async def end_dry_run(self) -> None:
         """This storyline's own dry run is about to be switched off (`Site.change`, which holds the lock): a manual hold begun
         in it ends first, as nothing real was being held. One begun before it stays. A tick follows while nothing can be
@@ -1082,7 +912,7 @@ class Engine:
         given = ("on" if mode else "off") if isinstance(mode, bool) else str(mode or "").strip().lower()
         if given not in SWITCH_MODES:
             message = f"mode must be on, off or off_today, not {mode!r}"
-            self._log("warning", "command", f"Cadence was not switched: {message}", {"mode": mode, "user_id": who})
+            self.activity.log("warning", "command", f"Cadence was not switched: {message}", {"mode": mode, "user_id": who})
             return False, message
         if given == "on":
             await self.switch_on(who)
@@ -1129,7 +959,7 @@ class Engine:
 
     def _switched(self, who: str | None) -> None:
         self._persist_runtime()
-        self._log("info", "switch", f"Cadence switched {self.paused.off if self.paused is not None else 'on'}", {"user_id": who})
+        self.activity.log("info", "switch", f"Cadence switched {self.paused.off if self.paused is not None else 'on'}", {"user_id": who})
         self.wake()
 
     def _paused_until(self, off: Paused, s: Settings, known: dict[date, list[ResolvedChapter]] | None = None) -> datetime | None:
@@ -1164,7 +994,7 @@ class Engine:
             return
         self.paused, self._resumed = None, "look"
         self._persist_runtime()
-        self._log("info", "switch", "Cadence is back on")
+        self.activity.log("info", "switch", "Cadence is back on")
 
     # ------------------------------------------------------------------ helpers
     def _passes_for_the_one_on(self, t: Today, tmpl: Template | None, current: ResolvedChapter, *, lit_when_empty: bool) -> bool:
@@ -1264,7 +1094,7 @@ class Engine:
 
     # ------------------------------------------------------------------ main loop
     async def run(self) -> None:
-        self._log("info", "system", f"Cadence engine starting (dry run: {self.is_dry_run()})")
+        self.activity.log("info", "system", f"Cadence engine starting (dry run: {self.is_dry_run()})")
         while not self._stop:
             # Cleared before the tick, not after: a sensor that changes while the tick runs must start the
             # next one at once, not after the idle wait (someone walking into a dark building is waiting).
@@ -1299,7 +1129,7 @@ class Engine:
         was_connected = self.ha.connected.is_set()  # for `look_watch.take_up`, and to judge an outage
         swap, self._swap = self._swap, None
         self.ends.quiet_act = None
-        self._journal_failed_now = False
+        self.day_journal.failed_now = False
         await self.calendars.refresh(moment)
         # A named condition switched by hand for today judges the day first, whatever the time (rule 15).
         comes = self.rules_today.switch_step(moment, swap["when"] if swap else None)
@@ -1343,7 +1173,7 @@ class Engine:
             )
             if self.sky.dump() != self._sky_saved:  # a new level (the first pick too), armed bands, the sensor offline or back, the sun's mode
                 self._persist_runtime()
-            self._sky_sensor(self.sky_reading, now)
+            self.day_journal.sky_sensor(self.sky_reading, now)
         else:
             # Home Assistant is not answering (at start-up, the first tick runs before it does): no states, or stale
             # ones, are not the light sensor going offline. The level holds as it is until there is a reading, and the
@@ -1378,15 +1208,10 @@ class Engine:
             # tick could not tell from that comes in at once, by the change a replaced decision with nothing left to start makes.
             if self._passes_for_the_one_on(t, tmpl, current, lit_when_empty=pcfg is None):
                 swap = self._rules_change(tmpl, "now")
-        try:
-            if self._journal_live:
-                self._journal_detect(t, run, tmpl)
-        except Exception as exc:  # noqa: BLE001 — the journal is a record; it must never stop the lights
-            self._journal_broke(exc)
-        finally:
-            self.starts.started_by = {}
+        self.day_journal.detect(t, run, tmpl, away=self.away is not None, paused=self.paused is not None, started_by=self.starts.started_by)
+        self.starts.started_by = {}
         # The swap as away left it: a change "from the next chapter" has its template chosen, not yet running.
-        self._note_run(t, run, tmpl, plan, waits=bool(swap and swap.get("when") == "next_chapter"))
+        self.template_runs.note(t, run, tmpl, plan, paused=self.paused is not None, waits=bool(swap and swap.get("when") == "next_chapter"))
         pickup: str | None = None
         started = self.presence is None  # run only when occupied starts on this tick, if it runs
         if pcfg and self.paused is None:
@@ -1630,7 +1455,7 @@ class Engine:
         elif can_apply and pickup:
             if self.hold.active:
                 self.hold.release("released: the building is in use again", "in_use")
-            self._event("lights_on", cause=pickup)
+            self.day_journal.event("lights_on", cause=pickup)
             await self.apply(
                 t,
                 run,
@@ -1658,7 +1483,7 @@ class Engine:
                 prefix=f"'{current.name}' has been quiet for {quiet:g} min: fading to ",
                 closing={"chapter_id": current.chapter_id, "variant_key": was_on, "until": (now + fade).isoformat()},
             )
-            self._event("fading_off", quiet=_minutes(quiet), fade=_minutes(fade / timedelta(minutes=1)))
+            self.day_journal.event("fading_off", quiet=minutes(quiet), fade=minutes(fade / timedelta(minutes=1)))
         elif quiet_act == "reopen" and (seen_by or not self.hold.active):
             # Someone seen ends a manual hold, as someone who walks in does. When nobody was, and it is the chapter's end that is
             # gone, the look waits for the hold, also for one that began on this very tick.
@@ -1676,7 +1501,7 @@ class Engine:
                 prefix=f"{why}: back to ",
             )
             if seen_by:
-                self._event("lights_on", cause=seen_by)
+                self.day_journal.event("lights_on", cause=seen_by)
         elif can_apply and in_use and not self.hold.active and not fading:
             # (While the chapter fades out none of its looks is sent but the one brought back above: not a new look of it, nor
             # the one a hold's end or a Resume puts back, for a keypad pressed in the moment the fade-out was being sent.)
@@ -1754,61 +1579,37 @@ class Engine:
                     current.music_name = self.choices.music_name(ran)
         self._mark_failed_music(day, chapters)
 
-        self.last_status = self._build_status(
-            t,
-            run,
-            variant,
-            tmpl=tmpl,
-            chapters=chapters,
-            nxt=nxt,
-            motion=motion,
-            motion_entity=motion_entity,
-            occupied=occupied,
-        )
-        if beneath is not None:
-            self._beneath_status(beneath)
-        fading = self.timetable.fading_out()  # (as this tick leaves it)
-        self.last_status.closing = self.applied["closing"] if fading else None
-        self.last_status.occupied_reason = occupied_reason  # type: ignore[assignment]
-        self.last_status.sky["held"] = held
-        # The running chapter's own minimum stay, for the tracker's next reading (the tracker runs before the tick
-        # knows which chapter is current, so a new chapter's stay counts from the tick after it came on).
-        self._chapter_stay = chapter_obj.pace.stay_minutes if chapter_obj and chapter_obj.pace else None
-        self.last_status.carried = carried
-        self.last_status.carry_over = found.carry_over
-        self.last_status.chapter_hold = self.chapter_holds.active
-        self.last_status.presence = self._presence_status(pcfg, s, now) if presence else None
-        self.last_status.away = self._away_status(s, now, day)
         if self.transition and now >= datetime.fromisoformat(self.transition["until"]):
             self.transition = None
             self._persist_runtime()
-        self.last_status.transition = self.transition
-        # The day starts with an event, and so does every start-up (once Home Assistant has connected). Before
-        # then the journal is left as it was stored, and the status shows it as it is.
-        try:
-            if self._journal_live:
-                self.journal.settle(now, self._band(current), force=self._first_tick or not self.journal.events)
-                self._first_tick = False
-                self._save_journal()
-        except Exception as exc:  # noqa: BLE001 — the journal is a record; it must never stop the lights
-            self._journal_broke(exc)
-        try:
-            self.last_status.events = self.journal.published()
-            self.last_status.events_dropped = self.journal.dropped
-        except Exception as exc:  # noqa: BLE001
-            self._journal_broke(exc)
-        if not self._journal_failed_now:
-            self._journal_failed = None  # working again: a new failure is logged
-        try:
-            self.last_status.tomorrow = self._tomorrow(day, s)
-            self._tomorrow_failed = None
-        except Exception as exc:  # noqa: BLE001 — a preview of tomorrow must never break a tick
-            if self._tomorrow_failed != str(exc):
-                self._tomorrow_failed = str(exc)
-                log.warning("could not work out tomorrow's chapters", exc_info=True)
-        self._days_step(day, s, now)
+        left_in = band(
+            current,
+            away=self.away,
+            paused=self.paused is not None,
+            presence=self.presence,
+            fading_out=self.timetable.fading_out(),
+            held=self.hold.active,
+        )
+        self.last_status = self.status.make(
+            found,
+            run,
+            variant,
+            tmpl=tmpl,
+            motion=motion,
+            motion_entity=motion_entity,
+            occupied=occupied,
+            occupied_reason=occupied_reason,
+            held=held,
+            pcfg=pcfg if presence else None,
+            transition=self.transition,
+            left_in=left_in,
+        )
+        # The running chapter's own minimum stay, for the tracker's next reading (the tracker runs before the tick
+        # knows which chapter is current, so a new chapter's stay counts from the tick after it came on).
+        self._chapter_stay = chapter_obj.pace.stay_minutes if chapter_obj and chapter_obj.pace else None
+        self.days_ahead.step(day, s, now)
         self.emit({"type": "status", "status": self.last_status.model_dump()})
-        self._publish(s, plan)
+        self.posting.post(self.last_status, s, plan, show=self.show_request, last_command=self.last_command)
         if was_connected and self.ha.connected.is_set() and self._place is not None:
             self._note_alive(s)
         if not self.ha.connected.is_set() or self._resend is not None:
@@ -2007,7 +1808,7 @@ class Engine:
         dry = self.is_dry_run()
         if any(g.leave_alone and g.entities for g in self.lamp_groups()):
             did = "would be set right too (dry run)" if dry else "are set right too"
-            self._log("info", "chapter", f"{self._back_after(away)}the lights left alone {did}")
+            self.activity.log("info", "chapter", f"{self._back_after(away)}the lights left alone {did}")
         if not dry:
             self.lamps.set_right()
 
@@ -2044,171 +1845,6 @@ class Engine:
             left = self.lamps.fade.ends - self.lamps.clock()
         return left if left is not None and left > 0 else None
 
-    def _tomorrow(self, day: date, s: Settings) -> dict | None:
-        """The day after `day` for the status entity: its template and enabled chapters as the planner
-        predicts them now. Inside an away period, with Away set up, they are the Away template's: what an
-        empty building runs. None for a day with no template and no chapters of its own, also when the storyline's default
-        runs all day: the cards read null as "no template"."""
-        nxt = add_days(day, 1)
-        cfg, away_tmpl, _ = self._away_setup(s)
-        away = away_tmpl if cfg and self._away_period(nxt) else None
-        tmpl, plan, chapters = self.rows.resolve(nxt, s, away=away)
-        if tmpl is None and not chapters:
-            return None
-        dec = Decision("away", None, "Away mode") if away else self.decision.decide(nxt, s, plan)
-        beneath = self.defaults.beneath_of(self.defaults.pick_from(away, plan, lambda: tmpl), s)
-        return {
-            "date": nxt.isoformat(),
-            "template": tmpl.name if tmpl else None,
-            "template_id": tmpl.id if tmpl else None,
-            "template_kind": dec.kind,
-            "pending": bool(dec.pending),  # a rule may still change the template
-            "away": away is not None,
-            "chapters": [
-                {
-                    "id": r.chapter_id,
-                    "name": r.name,
-                    "color": r.color,
-                    "kind": r.kind,
-                    "nominal": r.nominal,
-                    "latest": r.latest,
-                    "fade": _minutes(r.fade_minutes),
-                    # Only for a chapter with an end, as on today's rows.
-                    **({"end": r.end, "end_pending": r.end_pending} if has_own_end(r) else {}),
-                    # Only for a start by light: `nominal` is its sun time, the latest it starts; the window opens at `light_from`.
-                    **({"light_from": r.light_from} if r.light_from else {}),
-                }
-                for r in chapters
-                if r.enabled and not r.tail  # (a row marked after midnight is the day after's, as on today's timeline)
-            ],
-            # Only when the day has a default that can be read: {id, name, color}.
-            **({"beneath": beneath} if beneath is not None else {}),
-        }
-
-    def _coming_days(self, day: date, s: Settings) -> list[dict]:
-        """The DAYS_AHEAD days after `day` for sensor.cadence_days, in date order: the template each runs as the planner
-        predicts it now, how that was decided (`decision.decide`'s kind), whether a rule judged only on the day may still take
-        it, and whether it is inside an away period Away will run on. Inside one the day still names its own template,
-        what someone walking in gets (unlike `_tomorrow`, which names the Away template). A day on which named conditions
-        hold also names them (`holds`)."""
-        templates = self.templates()
-        periods = self.away_days(s)
-        out = []
-        for n in range(1, DAYS_AHEAD + 1):
-            d = add_days(day, n)
-            iso = d.isoformat()
-            dec = self.decision.decide(d, s, self.plan(d))
-            t = templates.get(dec.template_id) if dec.template_id else None
-            entry = {
-                "date": iso,
-                "template": t.name if t else None,
-                "template_id": t.id if t else None,
-                "kind": dec.kind,
-                "pending": bool(dec.pending),
-                "away": any(p.start <= iso <= p.end for p in periods),
-            }
-            # Only when some named condition holds on the day (switched on counts; one that cannot be told does not): their
-            # names, in the site's order. A site with none posts what it always did. Nothing is judged on a tick before
-            # Home Assistant has said where the building is (its first answer works the days out again).
-            named = self.conditions.judge_all(d, s, self.calendars.day_read(d, s), live=False) if self._place is not None else []
-            holds = [n.name for n, ok, _, _ in named if ok is True]
-            if holds:
-                entry["holds"] = holds
-            out.append(entry)
-        return out
-
-    def days_stale(self) -> None:
-        """A plan, a template or the settings were saved: work out sensor.cadence_days again on the next tick, not up to
-        a minute later. Call it beside every such save, the web routes' included."""
-        self._days_made = None
-
-    def _every_days_stale(self) -> None:
-        """Something of the whole site's was saved: `days_stale` for every storyline."""
-        for eng in (self, *self.others()):
-            eng.days_stale()
-
-    def _days_step(self, day: date, s: Settings, now: datetime) -> None:
-        """Work out the coming days again when the date has changed, a plan was saved or DAYS_EVERY has passed; else
-        keep the last list, so the tick is not slowed. A failure is logged once and leaves the last good list posted."""
-        made = self._days_made
-        if made and made[0] == day and timedelta(0) <= now - made[1] < DAYS_EVERY:
-            return
-        self._days_made = (day, now)
-        try:
-            days = self._coming_days(day, s)
-            self._days_entities = build_days(days, storyline=self.storyline, storyline_name=self.storyline_name())
-            self._days_failed = None
-        except Exception as exc:  # noqa: BLE001 — the coming days must never break a tick
-            if self._days_failed != str(exc):
-                self._days_failed = str(exc)
-                log.warning("could not work out the coming days", exc_info=True)
-
-    def _publish(self, s: Settings, plan: DayPlan | None) -> None:
-        if not self.last_status or not self.ha.connected.is_set():
-            return
-        try:
-            outlook = self.template_outlook(s)
-            self._outlook_failed = None
-        except Exception as exc:  # noqa: BLE001 — which templates run only when occupied is extra: the status entity is still posted
-            outlook = {}
-            if self._outlook_failed != str(exc):
-                self._outlook_failed = str(exc)
-                log.warning("could not work out the template outlook", exc_info=True)
-        entities: dict[str, tuple[str, dict]] = {}
-        try:
-            name = self.storyline_name()
-            entities = build_entities(
-                self.last_status,
-                version=__version__,
-                show=self.show_request,
-                templates=sorted(
-                    (
-                        {
-                            "id": t.id,
-                            "name": t.name,
-                            "color": t.color,
-                            "description": t.description,
-                            "default": t.id == s.default_template_id,
-                            **outlook.get(t.id, {}),
-                        }
-                        for t in self.templates().values()
-                    ),
-                    key=lambda t: t["name"].lower(),
-                ),
-                day_detached=bool(plan and plan.chapters is not None),
-                last_command=self.last_command,
-                storyline=self.storyline,
-                storyline_name=name,
-            )
-            entities.update(self._days_entities or {})
-            entities.update(self._sky_entity(s, name))
-        except Exception:  # noqa: BLE001 — publishing must never break a tick
-            log.exception("could not build Home Assistant entities")
-        if entities:  # (those built before one that failed too)
-            self.publisher.update(entities)
-
-    def _sky_entity(self, s: Settings, name: str) -> dict[str, tuple[str, dict]]:
-        """sensor.cadence_sky: dark or light, as a look's condition reads it (`_sky_ctx`), whatever level a quiet rule holds a look
-        at. The readings it shows are taken when the answer changes (dark or light, the level, or whether it is the light sensor
-        that is followed, also while a short dropout is waited out, or the sun), so a reading that only moves posts nothing. In
-        memory only: after a restart they are the first tick's."""
-        r, light = self.sky_reading, self._sky_ctx(self.sky.state)["light"]
-        state = "unknown" if light is None else "light" if light else "dark"
-        source = "sun" if self.sky.sun_leads or not s.sky.lux_entity else "sensor"
-        answer = (state, self.sky.state, source)
-        if self._sky_said is None or self._sky_said[0] != answer:
-            readings = {"lux": r.lux if r else None, "elevation": r.elevation if r else None}
-            self._sky_said = answer, {**readings, "since": self.now().isoformat(timespec="seconds")}
-        return build_sky(
-            state,
-            level=r.name if r else None,
-            level_key=self.sky.state,
-            source=source,
-            **self._sky_said[1],
-            storyline=self.storyline,
-            storyline_name=name,
-        )
-
     # ------------------------------------------------------------------ commands from Home Assistant
     def _on_command(self, event: dict) -> None:
         """`cadence_command` events: fired by the Lovelace card (through script.cadence_command for
@@ -2226,7 +1862,7 @@ class Engine:
         ):
             message = f"Storyline '{named}' is not running"  # listed, but the site has no engine for it
             who = (event.get("context") or {}).get("user_id")
-            self._log("warning", "command", message, {"data": data, "user_id": who})
+            self.activity.log("warning", "command", message, {"data": data, "user_id": who})
             cmd = str(data.get("command") or "").strip().lower()
             now = self.now().isoformat()
             self.last_command = {"command": cmd, "ok": False, "message": message, "at": now, "user_id": who}
@@ -2273,7 +1909,7 @@ class Engine:
         scenes = self.scenes()
         chosen = [scenes[sid] for sid in (variant.scene_ids if variant else []) if sid in scenes]
         label = f"'{chapter.name}'" + (f" · {variant.label}" if variant else "")
-        self._log(
+        self.activity.log(
             "info",
             "chapter",
             (prefix or ("Manual apply " if manual else "Entering " if entering_chapter else "Variant change → ")) + label,
@@ -2286,12 +1922,12 @@ class Engine:
             },
         )
         if manual:
-            self._event("applied", name=chapter.name, variant=variant.label if variant else None)
+            self.day_journal.event("applied", name=chapter.name, variant=variant.label if variant else None)
         elif not entering_chapter:
             # The chapter is the one already applied (else it would be an entry): its applied variant is the one left.
             was = (self.applied or {}).get("variant_key")
             left = next((v.label for v in chapter.variants if v.key == was), None)
-            self._event("variant", **{"from": left, "to": variant.label if variant else None})  # `from` is a keyword
+            self.day_journal.event("variant", **{"from": left, "to": variant.label if variant else None})  # `from` is a keyword
         s = t.s
         # A look applied by hand should be there at once; the schedule's own changes take the chapter's fade.
         # So should the look for someone who has just walked into an empty building or just been seen, and the look a
@@ -2396,7 +2032,7 @@ class Engine:
             return {**on, "key": key, "ran": False, "choice": None}
         self._music_tries += 1
         name = self.choices.music_name(choice)
-        self._log(
+        self.activity.log(
             "info",
             "music",
             f"Music for '{chapter.name}'" + (f" · {name}" if name else ""),
@@ -2424,7 +2060,7 @@ class Engine:
                 return
             failed[mk] = error
             self.music_failed[key] = failed
-            self._event("music_failed", entity_id=m.entity_id, label=m.label, error=error)
+            self.day_journal.event("music_failed", entity_id=m.entity_id, label=m.label, error=error)
         elif mk in failed:
             del failed[mk]
             if not failed:
@@ -2486,15 +2122,9 @@ class Engine:
         """A template change waits for the tick that carries it out (None: it has been)."""
         self._swap = change
 
-    def _say_template(self, after: Template | None, when: str) -> None:
-        """A template change, recorded in the day journal with how it comes in; the mark keeps the tick from recording it again."""
-        if after and self._journal_live:
-            self._event("template", name=after.name, when=when)
-            self.journal.marks["template"] = after.id
-
     def _rules_change(self, after: Template | None, when: str) -> dict:
         """A template change the rules make on this tick, said, as the tick carries out one a person asks for (`_swap`)."""
-        self._say_template(after, when)
+        self.day_journal.say_template(after, when)
         return {"when": when, "music": "auto", "fade_seconds": None, "changed": True}
 
     def save_plan(self, plan: DayPlan) -> None:
@@ -2502,12 +2132,12 @@ class Engine:
             self.store.delete(KIND_PLAN, plan.date)
         else:
             self.store.put(KIND_PLAN, plan.date, plan.model_dump())
-        self.days_stale()
+        self.days_ahead.stale()
 
     def _lamps_broke(self, exc: Exception) -> None:
         """The lamps could not be sent their levels: say so, and let the keypad scenes carry on. Call from an except."""
         log.debug("lamp levels not sent", exc_info=True)
-        self._log("warning", "action", f"Lamps not sent their levels: {type(exc).__name__}: {exc}")
+        self.activity.log("warning", "action", f"Lamps not sent their levels: {type(exc).__name__}: {exc}")
 
     def _lamp_targets(self, scenes: list[CadenceScene]) -> dict[str, LampTarget]:
         """Every lamp's target for these Cadence scenes: their lamp scenes in order, later ones winning."""
@@ -2562,7 +2192,7 @@ class Engine:
         if problem:
             if self._presence_warned != problem:
                 self._presence_warned = problem
-                self._log("warning", "presence", f"Run only when occupied is switched on but {problem}; it is not running")
+                self.activity.log("warning", "presence", f"Run only when occupied is switched on but {problem}; it is not running")
             return None
         self._presence_warned = None
         return cfg
@@ -2602,7 +2232,7 @@ class Engine:
                 self._off_lamps_failed = why
                 log.warning("the off scene's lamps could not be worked out", exc_info=True)
                 said = f"The off scene's lamps could not be worked out ({why}); whether the building is dark reads its LED alone"
-                self._log("warning", "presence", said)
+                self.activity.log("warning", "presence", said)
             return set()
         self._off_lamps_failed = None
         return lamps
@@ -2630,7 +2260,7 @@ class Engine:
         if p is None:
             if on:
                 p = PresenceRuntime(state="in_use", since=iso, last_activity=iso, cause=self.sensors.seen_by(cfg.sensor, s))
-                self._log("info", "presence", f"Run only when occupied: in use ({p.cause})")
+                self.activity.log("info", "presence", f"Run only when occupied: in use ({p.cause})")
                 if dark:
                     # Someone is there and the building is dark: they get the look now, like any arrival.
                     self.presence = p
@@ -2638,10 +2268,10 @@ class Engine:
                     return p.cause
             elif dark:
                 p = PresenceRuntime(state="empty", since=iso, last_activity=iso, led_confirmed=True)
-                self._log("info", "presence", "Run only when occupied: empty, lights off")
+                self.activity.log("info", "presence", "Run only when occupied: empty, lights off")
             else:
                 p = PresenceRuntime(state="in_use", since=iso, last_activity=iso, cause="lights already on", lit=dark is False)
-                self._log("info", "presence", "Run only when occupied: lights are on with nobody on the sensors; they get the usual timeout")
+                self.activity.log("info", "presence", "Run only when occupied: lights are on with nobody on the sensors; they get the usual timeout")
                 self._presence_hold_pending = LIGHTS_FOUND_ON
             self.presence = p
             self._persist_runtime()
@@ -2649,15 +2279,15 @@ class Engine:
 
         if on is None and not p.sensor_down:
             p.sensor_down = True
-            self._log("warning", "presence", "The presence sensor is unavailable; lights will not fade off until it is back")
+            self.activity.log("warning", "presence", "The presence sensor is unavailable; lights will not fade off until it is back")
             self._persist_runtime()
         elif on is not None and p.sensor_down:
             p.sensor_down = False
             if p.state == "in_use":
                 p.last_activity = iso
-            self._log("info", "presence", "The presence sensor is back")
+            self.activity.log("info", "presence", "The presence sensor is back")
             self._persist_runtime()
-        self._sensor_trouble("presence", on is None, now)
+        self.day_journal.sensor_trouble("presence", on is None, now)
 
         if p.state == "empty":
             if on:
@@ -2675,8 +2305,8 @@ class Engine:
                 if off_led:
                     self.look_watch.forget(off_led)
                 self._presence_hold_pending = "lights switched on in the empty building"
-                self._log("info", "presence", "In use (a light was switched on by hand)")
-                self._event("lights_on", by_hand=True)
+                self.activity.log("info", "presence", "In use (a light was switched on by hand)")
+                self.day_journal.event("lights_on", by_hand=True)
                 self._persist_runtime()
             return None
 
@@ -2697,7 +2327,7 @@ class Engine:
             if p.lit and dark and not on and not unreachable:
                 # Everything on the off button (and its lamps) is off again and nobody is on the sensors: whoever switched
                 # lights on has switched them off and gone. Back to empty, so the next arrival gets the look.
-                self._log("info", "presence", "Everything was switched off by hand")
+                self.activity.log("info", "presence", "Everything was switched off by hand")
                 self._presence_empty(now, off_led, by_hand=True)
                 return None
             if on or awake:
@@ -2765,7 +2395,7 @@ class Engine:
                 except Exception as exc:  # noqa: BLE001 — the lamps must never stop the off scene
                     self._lamps_broke(exc)
             await self.exec.apply_scene(scene)
-            self._log("info", "presence", f"Quiet for {limit:g} min → lights off")
+            self.activity.log("info", "presence", f"Quiet for {limit:g} min → lights off")
             self._presence_empty(now, off_led, quiet=limit)
             return
         for link in pressed:
@@ -2776,8 +2406,8 @@ class Engine:
         p.by_hand, p.snapshot, p.touched, p.touched_at = self.hold.active, snapshot, [], None
         p.lamp_snapshot = lamp_snapshot
         detail = {"lights": len(snapshot), "lamps": len(lamp_snapshot)}
-        self._log("info", "presence", f"Quiet for {limit:g} min → fading off over {cfg.fade_off_minutes:g} min", detail)
-        self._event("fading_off", quiet=_minutes(limit), fade=_minutes(cfg.fade_off_minutes))
+        self.activity.log("info", "presence", f"Quiet for {limit:g} min → fading off over {cfg.fade_off_minutes:g} min", detail)
+        self.day_journal.event("fading_off", quiet=minutes(limit), fade=minutes(cfg.fade_off_minutes))
         self._persist_runtime()
 
     def _lamp_levels(self, lamps: Iterable[str]) -> dict[str, dict]:
@@ -2843,8 +2473,8 @@ class Engine:
         self.transition = None  # the lights are off, by the off scene or by hand: no fade of the look is left
         if self.hold.active:
             self.hold.release("released: the building is empty", "empty")
-        self._log("info", "presence", "Empty · lights off")
-        self._event("empty", quiet=_minutes(quiet), by_hand=by_hand)
+        self.activity.log("info", "presence", "Empty · lights off")
+        self.day_journal.event("empty", quiet=minutes(quiet), by_hand=by_hand)
         self._persist_runtime()
 
     async def _presence_return(self, cfg: PresenceConfig, s: Settings, now: datetime, ref: str | None = None) -> str | None:
@@ -2860,8 +2490,8 @@ class Engine:
             return cause  # the look comes back, its lamps with it
         self._restore_lamps(lamp_snapshot, set())  # returns at once: the lamps leave with the Lutron lights
         await self._restore(snapshot, set())
-        self._log("info", "presence", f"In use ({cause}) → lights back as they were set by hand")
-        self._event("lights_on", cause=cause)
+        self.activity.log("info", "presence", f"In use ({cause}) → lights back as they were set by hand")
+        self.day_journal.event("lights_on", cause=cause)
         return None
 
     async def _presence_hand_return(self, now: datetime) -> None:
@@ -2875,8 +2505,8 @@ class Engine:
         await self._restore(snapshot, touched)
         n = len(touched)
         self._presence_hold_pending = f"{n} light{'s' if n != 1 else ''} changed by hand during the fade-off"
-        self._log("info", "presence", "In use (a light was changed by hand) → fade-off stopped, the other lights are back as they were")
-        self._event("lights_on", by_hand=True)
+        self.activity.log("info", "presence", "In use (a light was changed by hand) → fade-off stopped, the other lights are back as they were")
+        self.day_journal.event("lights_on", by_hand=True)
         self._persist_runtime()
         self.wake()
 
@@ -2913,7 +2543,7 @@ class Engine:
             self.lamps.stop()
         except Exception as exc:  # noqa: BLE001 — the lamps must never stop the Lutron fade from being stopped
             log.debug("lamp fade not stopped", exc_info=True)
-            self._log("warning", "action", f"The lamp fade could not be stopped: {type(exc).__name__}: {exc}")
+            self.activity.log("warning", "action", f"The lamp fade could not be stopped: {type(exc).__name__}: {exc}")
         if self.exec.lutron_fades:
             await self.exec.stop_lutron_fades()
         elif p and p.snapshot:
@@ -2926,7 +2556,7 @@ class Engine:
         self.presence = None
         self._presence_hold_pending = None
         self._off_lamps = set()
-        self._log("info", "presence", f"Run only when occupied stopped: {why}")
+        self.activity.log("info", "presence", f"Run only when occupied stopped: {why}")
         self._persist_runtime()
 
     def _touched_in_fade_off(self, entity_id: Any, lamp: bool) -> bool:
@@ -2996,6 +2626,11 @@ class Engine:
         """The away periods whose days Away will really run on: none while it is not set up."""
         return self.away_periods() if self._away_setup(s)[0] else []
 
+    def away_on(self, day: date, s: Settings) -> Template | None:
+        """The Away template on a day Away will run, else None."""
+        cfg, tmpl, _ = self._away_setup(s)
+        return tmpl if cfg and self._away_period(day) else None
+
     def _away_period(self, day: date) -> AwayPeriod | None:
         iso = day.isoformat()
         return next((p for p in self.away_periods() if p.start <= iso <= p.end), None)
@@ -3019,7 +2654,7 @@ class Engine:
         if period and not cfg and (self.primary or s.away.template_id):  # (another storyline with no Away template: not covered)
             if self._away_warned != problem:
                 self._away_warned = problem
-                self._log("warning", "away", f"Away is scheduled but {problem}; it is not running")
+                self.activity.log("warning", "away", f"Away is scheduled but {problem}; it is not running")
         else:
             self._away_warned = None
         go, self._away_go = self._away_go, False
@@ -3038,31 +2673,31 @@ class Engine:
             if on:
                 cause = self.sensors.seen_by(cfg.sensor, s)
                 self.away = AwayRuntime(state="visit", since=iso, last_activity=iso, cause=cause)
-                self._log("info", "away", f"Away until {until}: someone is here ({cause}); the away lights come up once it has been quiet")
+                self.activity.log("info", "away", f"Away until {until}: someone is here ({cause}); the away lights come up once it has been quiet")
                 self._persist_runtime()
                 self._away_event("visit", cause)  # the away lights wait for them to leave
                 return None
             self.away = AwayRuntime(state="away", since=iso, last_activity=iso)
-            self._log("info", "away", f"Away until {until} → away lights")
+            self.activity.log("info", "away", f"Away until {until} → away lights")
             self._persist_runtime()
             self._away_event("started")
             return {"fade_seconds": fade, "prefix": "Away → "}
 
         if on is None and not a.sensor_down:
             a.sensor_down = True
-            self._log("warning", "away", "The Away sensor is unavailable; the building stays as it is until it is back")
+            self.activity.log("warning", "away", "The Away sensor is unavailable; the building stays as it is until it is back")
             self._persist_runtime()
         elif on is not None and a.sensor_down:
             a.sensor_down = False
             if a.state == "visit":
                 a.last_activity = iso
-            self._log("info", "away", "The Away sensor is back")
+            self.activity.log("info", "away", "The Away sensor is back")
             self._persist_runtime()
-        self._sensor_trouble("away", on is None, now)
+        self.day_journal.sensor_trouble("away", on is None, now)
 
         if a.state == "visit":
             if go:
-                self._log("info", "away", "Going to the away lights now, as asked")
+                self.activity.log("info", "away", "Going to the away lights now, as asked")
                 return self._away_return(a, now, fade, leaving=True)
             if on:
                 a.last_activity = iso
@@ -3074,7 +2709,7 @@ class Engine:
             limit = timeout_minutes(cfg.timeouts, now.time())
             if now >= datetime.fromisoformat(a.last_activity) + timedelta(minutes=limit):
                 over = f" over {cfg.fade_back_minutes:g} min" if fade >= MIN_LUTRON_FADE_S else ""
-                self._log("info", "away", f"Quiet for {limit:g} min → back to the away lights{over}")
+                self.activity.log("info", "away", f"Quiet for {limit:g} min → back to the away lights{over}")
                 return self._away_return(a, now, fade, leaving=False)
             return None
 
@@ -3083,7 +2718,7 @@ class Engine:
         if on and not leaving:
             cause = self.sensors.seen_by(cfg.sensor, s)
             a.state, a.since, a.last_activity, a.cause, a.fade_ends, a.exit_until = "visit", iso, iso, cause, None, None
-            self._log("info", "away", f"Away: someone is here ({cause})")
+            self.activity.log("info", "away", f"Away: someone is here ({cause})")
             self._persist_runtime()
             self._away_event("visit", cause)
             return {"fade_seconds": 0.0, "prefix": f"Someone is here ({cause}) → "}
@@ -3104,18 +2739,18 @@ class Engine:
     def _away_event(self, what: str, cause: str | None = None) -> None:
         """Journal a step of the away period. `marks["away_step"]` is the last step recorded, so a period
         ended early is one `ended`, not a second one when the next tick hands the building back."""
-        if not self._journal_live:
+        if not self.day_journal.live:
             return
-        marks = self.journal.marks
+        marks = self.day_journal.record.marks
         if what == "ended" and marks.get("away_step") == "ended":
             return
         marks["away_step"] = what
-        self._event("away", what=what, cause=cause)
+        self.day_journal.event("away", what=what, cause=cause)
 
     def _away_finish(self, s: Settings, day: date, why: str) -> dict | None:
         """The away period is over (or can no longer run): hand the building back to the day's own template."""
         a, self.away = self.away, None
-        self._log("info", "away", f"Away ended: {why}")
+        self.activity.log("info", "away", f"Away ended: {why}")
         self._persist_runtime()
         if a is not None:
             self._away_event("ended", why)
@@ -3215,7 +2850,7 @@ class Engine:
 
     async def test_scene(self, scene: CadenceScene) -> None:
         """Fire one Cadence Scene right now, outside the schedule (respects dry run)."""
-        self._log("info", "scene", f"Test: firing '{scene.name}'", {"scene_id": scene.id, "dry_run": self.is_dry_run()})
+        self.activity.log("info", "scene", f"Test: firing '{scene.name}'", {"scene_id": scene.id, "dry_run": self.is_dry_run()})
         await self.exec.stop_lutron_fades()
         if self.transition:
             self.transition = None
@@ -3232,113 +2867,6 @@ class Engine:
         self.wake()
 
     # ------------------------------------------------------------------ status
-    def _build_status(
-        self,
-        t: Today,
-        run: Running | None,
-        variant: Variant | None,
-        *,
-        tmpl: Template | None,
-        chapters: list[ResolvedChapter],
-        nxt: ResolvedChapter | None,
-        motion: bool | None,
-        motion_entity: str | None,
-        occupied: bool,
-    ) -> EngineStatus:
-        day, s = t.day, t.s
-        current = run.row if run is not None else None
-        scenes = self.scenes()
-        chosen = [scenes[sid] for sid in (variant.scene_ids if variant else []) if sid in scenes]
-        decision = self.decision.decide(day, s, self.plan(day))
-        if self.away_look():
-            period = self._away_period(day)
-            until = f" until {self._day_label(date.fromisoformat(period.end))}" if period else ""
-            decision = Decision("away", None, f"Away mode{until}")
-        sun_attrs = (self.ha.states.get("sun.sun") or {}).get("attributes") or {}
-        sunrise = sunset = None
-        if self.sun:
-            sr = self.sun.event(day, "sunrise")
-            ss = self.sun.event(day, "sunset")
-            sunrise = sr.isoformat() if sr else None
-            sunset = ss.isoformat() if ss else None
-        fading = [
-            {"led": led, "want": "on", "until": datetime.fromtimestamp(until, self.tz).isoformat()} for led, until in self.look_watch.waiting()
-        ]
-        sky = self.sky_reading
-        return EngineStatus(
-            ha_connected=self.ha.connected.is_set(),
-            dry_run=self.is_dry_run(),
-            now=t.now.isoformat(),
-            timezone=str(self.tz),
-            date=day.isoformat(),
-            template_id=tmpl.id if tmpl else None,
-            template_name=tmpl.name if tmpl else None,
-            template_kind=decision.kind,
-            template_reason=decision.reason,
-            chapter=(
-                {
-                    "id": current.chapter_id,
-                    "name": current.name,
-                    "start": current.start,
-                    "fade_minutes": current.fade_minutes,
-                    "color": current.color,
-                    "note": current.note,
-                    "kind": current.kind,
-                    # Only for a chapter with an end: when it ends (None while a waiting end has not come), for the pages.
-                    **({"end": current.end, "end_pending": current.end_pending} if has_own_end(current) else {}),
-                }
-                if current
-                else None
-            ),
-            variant=({"key": variant.key, "label": variant.label} if variant else None),
-            scenes=[{"id": c.id, "name": c.name, "color": c.color} for c in chosen],
-            next_chapter=(
-                {"id": nxt.chapter_id, "name": nxt.name, "at": nxt.start or nxt.nominal, "pending_condition": nxt.pending_condition, "kind": nxt.kind}
-                if nxt
-                else None
-            ),
-            sky={
-                "state": sky.state if sky else None,
-                "level": sky.level if sky else None,
-                "name": sky.name if sky else None,
-                "mode": sky.mode if sky else None,
-                "sensor": sky.sensor if sky else None,
-                "smoothed": sky.smoothed if sky else None,
-                "lux": sky.lux if sky else None,
-                "elevation": sky.elevation if sky else None,
-                "reason": sky.reason if sky else "",
-                "weather": self.ha.state(s.sky.weather_entity) if s.sky.weather_entity else None,
-                "lux_entity": s.sky.lux_entity,
-            },
-            motion={
-                "active": motion,
-                "entity": motion_entity,
-                "last_on": (
-                    datetime.fromtimestamp(self.sensors.motion_last_on[motion_entity], self.tz).isoformat()
-                    if motion_entity and motion_entity in self.sensors.motion_last_on
-                    else None
-                ),
-            },
-            asleep=t.asleep,
-            occupied=occupied,
-            hold=self.hold.record,
-            paused=self.paused.shown() if self.paused is not None else None,
-            sun={
-                "sunrise": sunrise,
-                "sunset": sunset,
-                "elevation": sun_attrs.get("elevation"),
-                "next_setting": sun_attrs.get("next_setting"),
-                "next_rising": sun_attrs.get("next_rising"),
-            },
-            fading=fading,
-            # Today's own rows: a row marked after midnight starts tomorrow, and the installed cards would draw it at the
-            # start of today. Those rows are `after_midnight`, which a status of a day that marks none does not carry.
-            timeline=[r for r in chapters if not r.tail],
-            after_midnight=[r for r in chapters if r.tail],
-            last_apply=self.applied,
-            hand_change=self.telling.hand_change,
-        )
-
     def _night_at_change(self, current: ResolvedChapter | None, src_iso: str, night: Night | None = None, day: date | None = None) -> None:
         """A change the schedule makes to or from the default ends the night for the lamps left alone (by day, too, under
         the default): the default taking over, and a chapter starting while the default is current. It ends whether the
@@ -3381,16 +2909,3 @@ class Engine:
             self.lamps.end_night()
         except Exception as exc:  # noqa: BLE001 — the lamps must never stop the tick
             self._lamps_broke(exc)
-
-    def _beneath_status(self, beneath: Beneath) -> None:
-        """The default on the status: `beneath` names the day's default; while the default runs, the chapter
-        is marked as it (`beneath: True`); while a chapter whose end comes first runs, the next chapter is the default."""
-        st = self.last_status
-        if st is None:
-            return
-        st.beneath = beneath.info
-        if beneath.running is not None and st.chapter is not None:
-            st.chapter["beneath"] = True
-        if beneath.next is not None:
-            st.next_chapter = dict(beneath.next)
-

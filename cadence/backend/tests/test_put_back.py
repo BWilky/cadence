@@ -180,7 +180,7 @@ async def test_a_wall_change_is_put_back(engine, fake_ha, monkeypatch):
     sc.extra_actions = [HAAction(domain="input_boolean", service="turn_on", target={"entity_id": "input_boolean.sign"})]
     engine.store.put(KIND_SCENE, "day_sunny", sc.model_dump())
     await _ready(engine, fake_ha, music={"plays": [{"kind": "play", "entity_id": "media_player.hall"}]})
-    journal = [dict(e) for e in engine.journal.events]
+    journal = [dict(e) for e in engine.day_journal.record.events]
     await _wall(fake_ha)
     assert not engine.hold.active  # nothing holds at once on a chapter that puts its lights back
     await _judged()
@@ -191,7 +191,7 @@ async def test_a_wall_change_is_put_back(engine, fake_ha, monkeypatch):
     assert not engine.hold.active
     assert _said(engine) == [f"{TEXT}: put back"]
     assert engine.telling.hand_change == {"at": NINE.isoformat(timespec="seconds"), "text": TEXT, "outcome": "put_back"}
-    assert engine.journal.events == journal  # no entry in the day journal
+    assert engine.day_journal.record.events == journal  # no entry in the day journal
     assert engine.applied["scenes"] == ["day_sunny"] and engine.look_watch.expected_leds[SUNNY_LED][0] == "on"
     await engine.tick()
     assert engine.last_status.hand_change["outcome"] == "put_back" and engine.last_status.hold.active is False
@@ -499,7 +499,7 @@ async def test_a_change_through_home_assistant_holds(engine, fake_ha):
     assert _until(engine) == "11:45"  # until the next chapter
     assert _said(engine) == [f"{text}: left as set, holding until 11:45"]
     assert engine.telling.hand_change["outcome"] == "hold"
-    assert [e["reason"] for e in engine.journal.events if e["type"] == "hold"] == [text]
+    assert [e["reason"] for e in engine.day_journal.record.events if e["type"] == "hold"] == [text]
     await _still()
     assert _restores(fake_ha) == []
 

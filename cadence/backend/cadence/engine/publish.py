@@ -234,7 +234,7 @@ def build_sky(
 ) -> dict[str, tuple[str, dict]]:
     """{entity_id: (state, attributes)} for the sky. The state is `dark` (the first light level), `light` (any other) or
     `unknown` (no level yet); `source` is `sensor` while the light sensor is followed, else `sun`. `lux`, `elevation` and
-    `since` are of the moment that answer last changed (Engine._sky_entity)."""
+    `since` are of the moment that answer last changed (`Posting._sky_entity`)."""
     suffix = "" if storyline == MAIN else f" ({storyline_name or storyline})"
     attrs: dict[str, Any] = {
         "friendly_name": f"Cadence sky{suffix}",
@@ -250,7 +250,7 @@ def build_sky(
 
 
 def build_days(days: list[dict], *, storyline: str = MAIN, storyline_name: str | None = None) -> dict[str, tuple[str, dict]]:
-    """{entity_id: (state, attributes)} for the coming days (Engine._coming_days). The state is how many of the days
+    """{entity_id: (state, attributes)} for the coming days (`DaysAhead.coming`). The state is how many of the days
     published have a template chosen by hand. While the attributes are past MAX_ATTR_BYTES, the names of the conditions
     that hold (`holds`, 0.26.0) go first, a day at a time from the far end; then days are cut from the far end, and
     `dropped` says how many."""

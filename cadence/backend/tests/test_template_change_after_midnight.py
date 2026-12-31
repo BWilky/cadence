@@ -169,7 +169,7 @@ async def test_todays_first_chapter_starts_as_one_of_the_new_template(store, fak
     """Also when it has the id of the chapter that runs on from yesterday."""
     first = _ch(cid, clock("07:00"), music=_playlist("B"))
     e, ha = await _after_midnight(store, fake_ha, tmp_path, first=first, end=None, music=_playlist("A"))
-    assert await _change(e, ha, how, "00:20") == [] and await _sent(e, "06:59") == [] and "other" not in e.template_runs
+    assert await _change(e, ha, how, "00:20") == [] and await _sent(e, "06:59") == [] and "other" not in e.template_runs.by_template
     await _settle()  # (music is started beside the tick)
     ha.calls.clear()
     assert _pressed(await _sent(e, "07:00")) == ["scene.day_sunny"]
@@ -177,7 +177,7 @@ async def test_todays_first_chapter_starts_as_one_of_the_new_template(store, fak
     assert len(_music_calls(ha.calls)) == 1 and _logged(e, "Music for") == ["Music for 'Evening'", f"Music for '{cid.capitalize()}'"]
     assert (e.applied["date"], e.applied["chapter_id"], e.applied["scenes"]) == (DAY2, cid, ["day_sunny"])
     assert (e.applied["music"]["key"], e.applied["music"]["ran"]) == (f"{DAY2}|{cid}", True)
-    assert [r["date"] for r in e.template_runs["other"]] == [DAY2] and await _sent(e, "07:01") == []
+    assert [r["date"] for r in e.template_runs.by_template["other"]] == [DAY2] and await _sent(e, "07:01") == []
 
 
 @pytest.mark.parametrize("how", CHANGES)

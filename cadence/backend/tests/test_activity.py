@@ -437,7 +437,7 @@ async def test_an_event_just_after_midnight_does_not_make_the_new_days_template_
     _freeze(engine, datetime(2026, 9, 22, 23, 50, tzinfo=TZ))
     await engine.tick()
     _freeze(engine, datetime(2026, 9, 23, 0, 0, 10, tzinfo=TZ))
-    engine._event("music_failed", entity_id="media_player.lobby", error="no such device")  # outside a tick
+    engine.day_journal.event("music_failed", entity_id="media_player.lobby", error="no such device")  # outside a tick
     _freeze(engine, datetime(2026, 9, 23, 0, 0, 20, tzinfo=TZ))
     await engine.tick()
     assert engine.last_status.template_name == "Occupied Day"
@@ -572,8 +572,8 @@ async def test_a_tomorrow_that_cannot_be_worked_out_never_breaks_a_tick(engine, 
     def broken(day, s):
         raise ValueError("no such template")
 
-    monkeypatch.setattr(engine, "_tomorrow", broken)
-    with caplog.at_level(logging.WARNING, logger="cadence.engine.engine"):
+    monkeypatch.setattr(engine.days_ahead, "tomorrow", broken)
+    with caplog.at_level(logging.WARNING, logger="cadence.engine.reporting.days_ahead"):
         await engine.tick()
         await engine.tick()
     await _settle()
@@ -590,7 +590,7 @@ async def test_a_heavy_day_stays_under_the_limit_and_keeps_todays_chapters(engin
     _give_music(engine, "daytime_pm", many)
     _freeze(engine, datetime(2026, 9, 22, 9, 0, tzinfo=TZ))
     for i in range(60):
-        engine._event("variant", to=f"Variant {i} " + "x" * 40, **{"from": "y" * 40})
+        engine.day_journal.event("variant", to=f"Variant {i} " + "x" * 40, **{"from": "y" * 40})
     rows, attrs = await _timeline(engine, fake_ha)
     assert len(json.dumps(attrs)) <= 14000
     assert rows["daytime_am"]["name"] == "Daytime" and len(attrs["timeline"]) == len(engine.last_status.timeline)
@@ -643,7 +643,7 @@ async def test_a_restart_that_ticks_before_home_assistant_connects_keeps_the_day
     clock = {"now": _at(restart)}
     again.now = lambda: clock["now"].astimezone(again.tz)
     await again.tick()  # before Home Assistant connects: the timezone is not known yet
-    assert store.get(KIND_RUNTIME, "journal") == stored and again.journal.dump() == stored
+    assert store.get(KIND_RUNTIME, "journal") == stored and again.day_journal.record.dump() == stored
     assert again.last_status.events == day  # a card still sees the day
 
     fake_ha.connected.set()
@@ -659,8 +659,8 @@ async def test_a_restart_that_ticks_before_home_assistant_connects_keeps_the_day
 async def test_an_event_before_home_assistant_connects_is_not_recorded(fake_ha, store, tmp_path):
     fake_ha.connected.clear()
     eng = Engine(fake_ha, store, Options(dry_run=False, data_dir=tmp_path), lambda e: None)
-    eng._event("hold", reason="by hand")
-    assert eng.journal.events == [] and store.get(KIND_RUNTIME, "journal") is None
+    eng.day_journal.event("hold", reason="by hand")
+    assert eng.day_journal.record.events == [] and store.get(KIND_RUNTIME, "journal") is None
 
 
 async def test_a_restart_across_a_chapter_boundary_records_the_new_chapter(engine, fake_ha, store, tmp_path):
@@ -746,7 +746,7 @@ async def test_a_chapter_mark_stored_by_the_previous_version_is_not_a_change(eng
     _configure(engine, fake_ha)
     _freeze(engine, _at((9, 0)))
     await engine.tick()
-    engine.journal.marks["chapter"] = "2026-09-22|daytime_am"  # the date|id form 0.10.0's first build stored
+    engine.day_journal.record.marks["chapter"] = "2026-09-22|daytime_am"  # the date|id form 0.10.0's first build stored
     _freeze(engine, _at((9, 5)))
     await engine.tick()
     assert [e["type"] for e in engine.last_status.events] == ["state"]
@@ -763,8 +763,8 @@ async def test_a_journal_that_fails_never_stops_a_chapter_change(engine, fake_ha
     def broken(*args, **kwargs):
         raise RuntimeError("the journal broke")
 
-    engine.journal.roll = engine.journal.add = engine.journal.settle = broken
-    with caplog.at_level(logging.WARNING, logger="cadence.engine.engine"):
+    engine.day_journal.record.roll = engine.day_journal.record.add = engine.day_journal.record.settle = broken
+    with caplog.at_level(logging.WARNING, logger="cadence.engine.reporting.day_journal"):
         for minute in (31, 32):  # Daytime starts at 08:30
             _freeze(engine, _at((8, minute)))
             await engine.tick()

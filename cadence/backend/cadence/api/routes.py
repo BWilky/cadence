@@ -311,7 +311,7 @@ def _share(engine: Engine, doc: dict, source: str) -> None:
     """Make the chapters written out in full on a template or day document shared ones (`chapters.promote`), and say
     in Activity what was renamed or could not be read."""
     for note in promote(engine.store, doc, source):
-        engine._log("info", "system", note)
+        engine.activity.log("info", "system", note)
 
 
 def _keep_unsent(chapters, stored: list[dict] | None) -> None:
@@ -914,7 +914,7 @@ def build_router(host: Engine | Site) -> APIRouter:
         doc = t.model_dump()
         _share(engine, doc, t.name or template_id)
         engine.store.put(KIND_TEMPLATE, template_id, doc)
-        engine.days_stale()
+        engine.days_ahead.stale()
         engine.wake()
         return Template(**engine.store.get(KIND_TEMPLATE, template_id))
 
@@ -935,8 +935,8 @@ def build_router(host: Engine | Site) -> APIRouter:
             raise HTTPException(409, "template is used by Away mode (Settings → Away mode)")
         deleted = engine.store.delete(KIND_TEMPLATE, template_id)
         if deleted:
-            engine.forget_runs(template_id)
-            engine.days_stale()
+            engine.template_runs.forget(template_id)
+            engine.days_ahead.stale()
         return {"deleted": deleted}
 
     # ---------------------------------------------------------------- shared chapters
@@ -955,7 +955,7 @@ def build_router(host: Engine | Site) -> APIRouter:
         _keep_look_conditions(chapter.variants, (stored or {}).get("variants"))
         _check_chapters_named({n.id for n in engine.settings().named_conditions}, [chapter.model_dump()], [stored] if stored else [])
         engine.store.put(KIND_CHAPTER, chapter_id, chapter.model_dump())
-        engine.days_stale()
+        engine.days_ahead.stale()
         engine.wake()
         return chapter
 
@@ -983,7 +983,7 @@ def build_router(host: Engine | Site) -> APIRouter:
 
     @r.get("/template-runs")
     async def template_runs(engine: Engine = Depends(pick)) -> dict[str, list[TemplateRun]]:
-        return engine.template_runs
+        return engine.template_runs.by_template
 
     @r.get("/template-outlook")
     async def template_outlook(engine: Engine = Depends(pick)) -> dict[str, dict]:
@@ -1109,14 +1109,14 @@ def build_router(host: Engine | Site) -> APIRouter:
         if day >= (engine.now().date() - timedelta(days=SHARE_DAYS_BACK)).isoformat():
             _share(engine, doc, day)  # an older day keeps the copy it has, as the upgrade left it
         engine.store.put(KIND_PLAN, day, doc)
-        engine.days_stale()
+        engine.days_ahead.stale()
         engine.wake()
         return DayPlan(**engine.store.get(KIND_PLAN, day))
 
     @r.delete("/plans/{day}")
     async def delete_plan(day: str, engine: Engine = Depends(pick)) -> dict:
         ok = engine.store.delete(KIND_PLAN, day)
-        engine.days_stale()
+        engine.days_ahead.stale()
         engine.wake()
         return {"deleted": ok}
 
@@ -1261,7 +1261,7 @@ def build_router(host: Engine | Site) -> APIRouter:
         except FileNotFoundError as exc:
             raise HTTPException(404, str(exc)) from exc
         for note in migrate_chapters(engine.store, engine.now().date()):  # the seed's chapters are written out in full
-            engine._log("info", "system", note)
+            engine.activity.log("info", "system", note)
         engine.save_settings(engine.settings())
         return summary
 

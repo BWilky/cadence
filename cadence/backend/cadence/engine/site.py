@@ -80,15 +80,15 @@ class Site:
         # main first: if it cannot be built the site cannot start, as before.
         # One chain of lamp scene writes for the site, as for the lock: a reconcile never overlaps another storyline's
         # write, and a refusal by Home Assistant's scene configuration is said once. Said in main's log.
-        self._scenes = HASceneSync(ha, lambda level, message, detail=None: self.main._log(level, "system", message, detail))
+        self._scenes = HASceneSync(ha, lambda level, message, detail=None: self.main.activity.log(level, "system", message, detail))
         # What is switched by hand is the site's too: one for every engine, read once, so a switch made through one is seen
         # by all on their next tick. Its line is said in main's log, as those of Away's periods are.
-        self.switches = SwitchedByHand(store, lambda level, kind, message, detail=None: self.main._log(level, kind, message, detail))
+        self.switches = SwitchedByHand(store, lambda level, kind, message, detail=None: self.main.activity.log(level, kind, message, detail))
         self.main = self._engine_for(MAIN)
         self.engines: dict[str, Engine] = {MAIN: self.main}
         for key, why in unused_storyline_documents(store).items():  # a hand-written document's mistake is said
             self.skipped[key] = why
-            self.main._log("error", "system", f"Storyline document '{key}' was not used: {why}")
+            self.main.activity.log("error", "system", f"Storyline document '{key}' was not used: {why}")
         for sid in storyline_ids(store):
             if sid == MAIN:
                 continue
@@ -96,7 +96,7 @@ class Site:
                 self.engines[sid] = self._engine_for(sid)
             except Exception as exc:  # noqa: BLE001 — one storyline's trouble must not stop the others
                 self.skipped[sid] = str(exc)
-                self.main._log("error", "system", f"Storyline '{sid}' was left out: {exc}")
+                self.main.activity.log("error", "system", f"Storyline '{sid}' was left out: {exc}")
         self.main.running = set(self.engines)
 
     def _engine_for(self, sid: str) -> Engine:
@@ -240,7 +240,7 @@ class Site:
             if after.dry_run != before.dry_run:
                 said.append(f'Storyline "{after.name}": dry run {"on" if after.dry_run else "off"}')
             self.store.put(KIND_STORYLINE, sid, after.model_dump())
-            eng.days_stale()  # its entities carry its name
+            eng.days_ahead.stale()  # its entities carry its name
             self._changed(*said)
             return after
 
@@ -292,7 +292,7 @@ class Site:
         pass starts now. Each is done whether or not the one before it could be; the error is then raised."""
         try:
             for line in said:
-                self.main._log("info", "system", line)
+                self.main.activity.log("info", "system", line)
         finally:
             try:
                 self.emit({"type": "storylines"})
@@ -311,12 +311,12 @@ class Site:
         for eng in list(self.engines.values()):
             try:
                 for note in migrate_hold_length(eng.store):
-                    eng._log("info", "system", note)
+                    eng.activity.log("info", "system", note)
             except Exception:  # noqa: BLE001 — one storyline's trouble must not stop the others
                 log.exception("the hold's length was not moved to the chapters (storyline %s)", eng.storyline)
             try:
                 for note in migrate_chapters(eng.store):
-                    eng._log("info", "system", note)
+                    eng.activity.log("info", "system", note)
             except Exception:  # noqa: BLE001 — one storyline's trouble must not stop the others
                 log.exception("chapters were not shared (storyline %s)", eng.storyline)
 
@@ -333,7 +333,7 @@ class Site:
                 log.exception("engine tick failed (storyline %s)", eng.storyline)
 
     async def _run(self) -> None:
-        self.main._log("info", "system", f"Cadence engine starting (dry run: {self.is_dry_run()})")
+        self.main.activity.log("info", "system", f"Cadence engine starting (dry run: {self.is_dry_run()})")
         while not self._stop:
             # Cleared before the pass, not after: a sensor that changes while it runs must start the next one at once.
             self._wake.clear()

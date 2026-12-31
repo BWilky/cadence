@@ -259,7 +259,7 @@ async def test_one_run_across_midnight(engine, fake_ha):
     assert engine.applied == applied  # its date is still the date it took over on
     assert engine.put_back.chapter_restores == 2  # the same chapter run: the put-back count goes on
     assert set(engine.lamps.left) == {"light.a"}  # still left alone: the night did not end at midnight
-    assert not [e for e in engine.journal.events if e["type"] in ("chapter", "hold_released", "applied", "variant")]
+    assert not [e for e in engine.day_journal.record.events if e["type"] in ("chapter", "hold_released", "applied", "variant")]
     assert not [e for e in engine.events[said:] if e.get("type") == "log" and e["entry"]["kind"] == "chapter"]
     # A look change of the default after midnight: the same run, under the date it took over on.
     engine.hold.release()
@@ -295,9 +295,9 @@ async def test_yesterdays_default_runs_on_when_today_picks_none(engine, fake_ha)
     assert await _tick(engine, at(1, 0, day=23)) == []
     assert _chapter(engine) == "default:night" and engine.last_status.chapter["start"] == at(23, 0).isoformat()
     assert engine.last_status.beneath is None  # today's template picks none
-    assert "plain" not in engine.template_runs  # yesterday's default: today's template has not run yet
+    assert "plain" not in engine.template_runs.by_template  # yesterday's default: today's template has not run yet
     assert EVENING in await _tick(engine, at(7, 0, day=23))
-    assert _chapter(engine) == "morning" and "plain" in engine.template_runs
+    assert _chapter(engine) == "morning" and "plain" in engine.template_runs.by_template
 
 
 async def test_a_day_that_runs_nothing_has_no_default(engine, fake_ha):

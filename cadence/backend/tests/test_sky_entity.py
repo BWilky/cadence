@@ -7,9 +7,9 @@ from datetime import timedelta
 
 import pytest
 
-from cadence.engine import engine as engine_module
 from cadence.engine.engine import Engine
 from cadence.engine.publish import CHAPTER_ENTITY, DAYS_ENTITY, STATUS_ENTITY, build_sky, sky_entity_id
+from cadence.engine.reporting import posting
 from cadence.seed import load_seed
 
 from .conftest import FakeHA, make_engine
@@ -154,7 +154,7 @@ async def test_one_that_cannot_be_built_stops_neither_the_tick_nor_the_other_ent
 
     _outside(fake_ha, "600", 30.0)
     with monkeypatch.context() as m:
-        m.setattr(engine_module, "build_sky", broken)
+        m.setattr(posting, "build_sky", broken)
         await _look(site, at("12:00"))
     assert set(fake_ha.made) == {STATUS_ENTITY, CHAPTER_ENTITY, DAYS_ENTITY}
     await _look(site, at("12:05"))

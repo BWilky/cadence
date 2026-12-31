@@ -18,6 +18,8 @@ from cadence.config import Options
 from cadence.engine import hands, lamp_runner
 from cadence.engine.applied import look_key
 from cadence.engine.hands import HandChange
+from cadence.engine.journal import Journal
+from cadence.engine.reporting.days_ahead import DaysAhead
 from cadence.engine.site import Site, UnknownStoryline
 from cadence.ha.client import HAError
 from cadence.models import (
@@ -288,12 +290,12 @@ async def test_a_storyline_added_while_home_assistant_is_away(store, fake_ha, tm
     ext = site.engine("exterior")
     assert str(ext.tz) == ZONE and ext.sun is not None and ext._place == site.main._place
     assert store.get("runtime:exterior", "state")["place"] == site.main._place  # for a restart before Home Assistant is back
-    assert not ext._journal_live
+    assert not ext.day_journal.live
     _at(site, NINE)
     await _pass(site)
     assert not _posts(fake_ha, EXTERIOR)
     _connect(fake_ha)
-    assert ext._journal_live
+    assert ext.day_journal.live
     await _pass(site)
     assert {json.loads(p)[0] for p in _posts(fake_ha, EXTERIOR)} == set(EXTERIOR)
 
@@ -374,8 +376,6 @@ async def test_a_storyline_that_was_added_is_not_reported_as_failed(store, fake_
 
 
 async def test_a_storyline_that_can_neither_be_built_nor_taken_out_again_says_why_and_can_be_removed(store, fake_ha, tmp_path, monkeypatch):
-    from cadence.engine import engine as engine_mod
-
     site = _site(store, fake_ha, tmp_path)
     before = _everything(store)
 
@@ -384,7 +384,7 @@ async def test_a_storyline_that_can_neither_be_built_nor_taken_out_again_says_wh
 
     store._conn.execute("CREATE TRIGGER full BEFORE DELETE ON docs BEGIN SELECT RAISE(ABORT, 'disk full'); END")
     with monkeypatch.context() as m:
-        m.setattr(engine_mod.Engine, "days_stale", broken)  # (the last thing a connection does)
+        m.setattr(DaysAhead, "stale", broken)  # (the last thing a connection does)
         with pytest.raises(RuntimeError, match="it could not be built"):  # not the rollback's own error
             await site.add("Exterior")
     assert list(site.engines) == ["main"] and store.get("storyline", "exterior") and not site._lock.locked()
@@ -408,7 +408,7 @@ async def test_an_engine_that_cannot_be_stopped_is_taken_out_of_the_store_all_th
         raise RuntimeError("nor stopped")
 
     with monkeypatch.context() as m:
-        m.setattr(engine_mod.Engine, "days_stale", broken)
+        m.setattr(DaysAhead, "stale", broken)
         m.setattr(engine_mod.Engine, "leave", stuck)
         with pytest.raises(RuntimeError, match="it could not be connected"):
             await site.add("Exterior")
@@ -417,8 +417,6 @@ async def test_an_engine_that_cannot_be_stopped_is_taken_out_of_the_store_all_th
 
 @pytest.mark.parametrize("fails", ["building", "connecting"])
 async def test_a_storyline_that_cannot_be_built_is_taken_out_again(store, fake_ha, tmp_path, monkeypatch, fails):
-    from cadence.engine import engine as engine_mod
-
     site = _site(store, fake_ha, tmp_path)
     before, heard, listening = _everything(store), len(site.switches.heard), _listening(fake_ha)
 
@@ -427,9 +425,9 @@ async def test_a_storyline_that_cannot_be_built_is_taken_out_again(store, fake_h
 
     with monkeypatch.context() as m:
         if fails == "building":
-            m.setattr(engine_mod.Journal, "load", broken)
+            m.setattr(Journal, "load", broken)
         else:
-            m.setattr(engine_mod.Engine, "days_stale", broken)  # (the last thing a connection does)
+            m.setattr(DaysAhead, "stale", broken)  # (the last thing a connection does)
         with pytest.raises(RuntimeError, match="no"):
             await site.add("Exterior")
     assert _everything(store) == before and list(site.engines) == ["main"] and site.main.running == {"main"}
@@ -939,12 +937,12 @@ async def test_a_removal_stops_everything_under_way(store, fake_ha, tmp_path, mo
 
     assert left_running() == set()  # so nothing can come of any of it later, however long one waits
     ext._persist_runtime()  # a straggler: it writes nothing, says nothing and sends nothing
-    ext._log("info", "system", "still here")
+    ext.activity.log("info", "system", "still here")
     for _ in range(10):
         await site.tick_all()
         await ext.tick()
-    ext._save_journal()
-    ext._save_runs()
+    ext.day_journal.save()
+    ext.template_runs.save()
     ext.save_settings(ext.settings())
     await ext.manual_apply(None, None)
     await site.main.mirror.mirrored()
@@ -1195,10 +1193,10 @@ async def test_switches_by_hand_still_reach_the_storylines_that_remain(store, fa
     await _pass(site)
     assert len(site.switches.heard) == 3
     await site.remove("exterior")
-    gone_made = ext._days_made
-    assert site.main._days_made and cabins._days_made
+    gone_made = ext.days_ahead.made
+    assert site.main.days_ahead.made and cabins.days_ahead.made
     assert site.switches.switch("2026-09-22", "group_in", True, oldest="2026-09-15", known={"group_in"}) is True
-    assert site.main._days_made is None and cabins._days_made is None and ext._days_made == gone_made
+    assert site.main.days_ahead.made is None and cabins.days_ahead.made is None and ext.days_ahead.made == gone_made
     assert len(site.switches.heard) == 2
 
 

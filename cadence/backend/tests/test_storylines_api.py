@@ -364,8 +364,8 @@ def test_a_server_of_one_engine_does_not_manage_storylines(engine):
 def test_the_log_can_be_one_storylines(store, fake_ha, tmp_path):
     site, c = _site_client(store, fake_ha, tmp_path)
     for n in range(4):  # taken in turns, so that a page of either's must pass over the other's
-        site.main._log("info", "system", f"first {n}")
-        site.engine("exterior")._log("info", "system", f"exterior {n}")
+        site.main.activity.log("info", "system", f"first {n}")
+        site.engine("exterior").activity.log("info", "system", f"exterior {n}")
 
     def said(**params) -> list[str]:
         r = c.get("/api/log", params=params)

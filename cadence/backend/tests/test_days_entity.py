@@ -33,7 +33,7 @@ def _days_posts(fake_ha, eid=DAYS_ENTITY) -> list[tuple]:
 
 
 def _by_date(engine) -> dict[str, dict]:
-    return {d["date"]: d for d in engine._coming_days(engine.now().date(), engine.settings())}
+    return {d["date"]: d for d in engine.days_ahead.coming(engine.now().date(), engine.settings())}
 
 
 def _client(engine) -> TestClient:
@@ -90,7 +90,7 @@ def test_build_days_cuts_from_the_far_end():
 async def test_coming_days_start_tomorrow_and_run_28(engine, fake_ha):
     _configure(engine, fake_ha)
     _freeze(engine, NINE)  # 2026-09-22
-    days = engine._coming_days(engine.now().date(), engine.settings())
+    days = engine.days_ahead.coming(engine.now().date(), engine.settings())
     assert [days[0]["date"], days[-1]["date"], len(days)] == ["2026-09-23", "2026-10-20", 28]
     assert [d["date"] for d in days] == sorted(d["date"] for d in days)
     default = engine.settings().default_template_id
@@ -145,7 +145,7 @@ async def test_an_away_period_keeps_the_days_own_template(engine, fake_ha):
         assert by[iso]["template_id"] == "standard_day" and by[iso]["kind"] == "default"  # not the Away template
     assert by["2026-10-01"]["away"] is False and by["2026-10-01"]["template_id"] == "standard_day"
     # Tomorrow on the status entity names the Away template; the days entity names what someone walking in gets.
-    assert engine._tomorrow(engine.now().date(), engine.settings())["template_id"] == "away"
+    assert engine.days_ahead.tomorrow(engine.now().date(), engine.settings())["template_id"] == "away"
 
 
 async def test_an_away_period_away_will_not_run_on_is_not_marked(engine, fake_ha):
@@ -176,8 +176,8 @@ async def test_the_list_is_kept_between_minutes_and_follows_the_date(engine, fak
     _configure(engine, fake_ha)
     _freeze(engine, NINE)
     worked = []
-    real = engine._coming_days
-    monkeypatch.setattr(engine, "_coming_days", lambda day, s: worked.append(day) or real(day, s))
+    real = engine.days_ahead.coming
+    monkeypatch.setattr(engine.days_ahead, "coming", lambda day, s: worked.append(day) or real(day, s))
     await engine.tick()
     _freeze(engine, datetime(2026, 9, 22, 9, 0, 30, tzinfo=TZ))
     await engine.tick()
@@ -212,7 +212,7 @@ async def test_a_failure_does_not_stop_the_tick(engine, fake_ha, monkeypatch, ca
     def broken(day, s):
         raise RuntimeError("no days today")
 
-    monkeypatch.setattr(engine, "_coming_days", broken)
+    monkeypatch.setattr(engine.days_ahead, "coming", broken)
     fake_ha.posted.clear()
     engine._on_connection(True)  # everything is posted again
     with caplog.at_level(logging.WARNING):
@@ -308,8 +308,8 @@ async def test_a_reconnect_works_the_days_out_again(engine, fake_ha, monkeypatch
     _configure(engine, fake_ha)
     _freeze(engine, NINE)
     worked = []
-    real = engine._coming_days
-    monkeypatch.setattr(engine, "_coming_days", lambda day, s: worked.append(day) or real(day, s))
+    real = engine.days_ahead.coming
+    monkeypatch.setattr(engine.days_ahead, "coming", lambda day, s: worked.append(day) or real(day, s))
     await engine.tick()
     engine._on_connection(True)  # Home Assistant came back within the minute
     await engine.tick()

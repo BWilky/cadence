@@ -270,7 +270,8 @@ async def test_a_second_storyline_off_today_is_still_off_and_comes_back(store, f
 def test_the_journal_keeps_todays_other_events(store, fake_ha, tmp_path):
     _left_by_0_30(store)
     site = _start(store, fake_ha, tmp_path)
-    assert [e["type"] for e in site.main.journal.events] == ["chapter"] and site.main.journal.marks == {"day": TODAY, "band": "lit"}
+    record = site.main.day_journal.record
+    assert [e["type"] for e in record.events] == ["chapter"] and record.marks == {"day": TODAY, "band": "lit"}
 
 
 # ------------------------------------------------------------------------------------- once, and whole
@@ -436,7 +437,7 @@ def test_a_page_from_before_saves_settings_a_day_and_a_rule_without_harm(store, 
 async def test_no_auto_attribute_is_posted_and_the_state_word_is_running(engine, fake_ha):
     _configure(engine, fake_ha)
     _freeze(engine, datetime(2026, 9, 22, 9, 0, tzinfo=ZoneInfo("America/Vancouver")))
-    engine._journal_live = True
+    engine.day_journal.live = True
 
     async def posted() -> tuple[str, str]:
         await engine.tick()

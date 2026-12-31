@@ -138,7 +138,7 @@ async def test_overnight_carries_until_the_tail_then_the_tail_runs(engine, fake_
     assert _sent(calls) == [LATE_FADE]  # Late's look, once, over its own fade
     assert _chapter(engine) == "late" and engine.applied["chapter_id"] == "late"
     assert [e["id"] for e in _journal(engine, "chapter")][-1] == "late"
-    assert engine.journal.marks["chapter"][:2] == [D, "late"]  # the journal's chapter mark: the tail's own day
+    assert engine.day_journal.record.marks["chapter"][:2] == [D, "late"]  # the journal's chapter mark: the tail's own day
     assert await _tick(engine, at(1, 5, day=23)) == []
     assert [e["id"] for e in _journal(engine, "chapter")].count("late") == 1  # (so the next tick records it again not)
     assert await _tick(engine, at(6, 59, day=23)) == []

@@ -57,7 +57,7 @@ async def test_the_sensor_going_offline_and_back_is_one_line_each_way_and_journa
         await engine.tick()
     said = [e["message"] for e in engine.store.recent_log() if e["kind"] == "sky"]
     assert sorted(said) == ["light sensor back", "light sensor offline, following the sun"]
-    sensor = [(e["which"], e["down"]) for e in engine.journal.events if e["type"] == "sensor"]
+    sensor = [(e["which"], e["down"]) for e in engine.day_journal.record.events if e["type"] == "sensor"]
     assert sensor == [("sky", True), ("sky", False)]
 
 
@@ -120,7 +120,7 @@ async def test_home_assistant_dropping_is_not_the_light_sensor_going_offline(eng
     await engine.tick()
     assert engine.sky.state == "sunny" and not engine.sky.seen_offline
     assert _sky_lines(engine) == []
-    assert not [e for e in engine.journal.events if e["type"] == "sensor"]
+    assert not [e for e in engine.day_journal.record.events if e["type"] == "sensor"]
 
 
 async def test_a_first_start_before_home_assistant_answers_has_no_level_yet(store, fake_ha, tmp_path):
@@ -253,7 +253,7 @@ async def test_home_assistant_restarting_with_the_light_sensor_slow_to_come_back
 
 
 def _sensor_events(engine):
-    return [(e["which"], e["down"]) for e in engine.journal.events if e["type"] == "sensor"]
+    return [(e["which"], e["down"]) for e in engine.day_journal.record.events if e["type"] == "sensor"]
 
 
 async def test_a_dropout_shorter_than_the_wait_writes_nothing(engine, fake_ha):
