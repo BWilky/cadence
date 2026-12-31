@@ -20,6 +20,9 @@ class Place:
         self.where: dict | None = None
         self._restore(stored)
 
+    def stored(self) -> dict | None:
+        return self.where
+
     def tz(self) -> ZoneInfo:
         """UTC until it is known."""
         return self._tz

@@ -46,6 +46,10 @@ class Hold:
     def stored(self) -> dict:
         return self.record.model_dump()
 
+    def stored_dry(self) -> str | None:
+        """The `since` of the hold in force, when it began in this storyline's own dry run."""
+        return self.dry if self.in_dry_run() else None
+
     def shown(self, moment: Moment) -> ManualHold:
         """Its part of the status: the record itself, never a copy, so that a reason given later shows at once."""
         return self.record

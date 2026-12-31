@@ -18,6 +18,9 @@ from .sending.chapter_music import ChapterMusic
 from .sending.look_on import LookOn
 from .timetable.remembered import Remembered
 
+# Not written while there is nothing to say, so that a site that does not use them has the record it always had.
+WHILE_THERE_IS_ONE = {"ended", "hand_seen", "calendar_says", "judged_on", "dry_hold", "pause"}
+
 
 class Kept:
     def __init__(
@@ -59,33 +62,30 @@ class Kept:
         return store.get(KIND_RUNTIME, "state") or {}
 
     def save(self) -> None:
-        ended = {"ended": self.remembered.ended} if self.remembered.ended else {}  # (none: the record is as 0.22.0 wrote it)
-        dry = {"dry_hold": self.hold.dry} if self.hold.in_dry_run() else {}
-        off = {"pause": self.switch.stored()} if self.switch.paused is not None else {}  # (none: Cadence is on, as before)
-        self.store.put(
-            KIND_RUNTIME,
-            "state",
-            {
-                "applied": self.look_on.record,
-                "hold": self.hold.stored(),
-                "hand": self.telling.hand_change,
-                "triggered": self.remembered.triggered,
-                "released": self.remembered.released,
-                **ended,
-                **self.rules_today.kept_switches(),
-                **self.fixed_day.kept_words(),
-                **self.rules_today.kept_judged_on(),
-                **dry,
-                **off,
-                "music_failed": self.chapter_music.failed,
-                "presence": self.only_occupied.stored(),
-                "away": self.away_mode.stored(),
-                "transition": self.look_on.transition,
-                "lamps": self.lamps.dump(),
-                "sky": self.daylight.sky.dump(),
-                "place": self.place.where,
-            },
-        )
-        self.daylight.saved = self.daylight.sky.dump()
-        self.only_occupied.saved = self.only_occupied.record.last_activity if self.only_occupied.record else None
-        self.away_mode.saved = self.away_mode.record.last_activity if self.away_mode.record else None
+        """Each part's own, under its key and in this order. A key of `WHILE_THERE_IS_ONE` is left out while its part has nothing (None)."""
+        applied, transition = self.look_on.stored()
+        triggered, released, ended = self.remembered.stored()
+        hand_seen, judged_on = self.rules_today.stored()
+        record = {
+            "applied": applied,
+            "hold": self.hold.stored(),
+            "hand": self.telling.stored(),
+            "triggered": triggered,
+            "released": released,
+            "ended": ended,
+            "hand_seen": hand_seen,
+            "calendar_says": self.fixed_day.stored(),
+            "judged_on": judged_on,
+            "dry_hold": self.hold.stored_dry(),
+            "pause": self.switch.stored(),
+            "music_failed": self.chapter_music.stored(),
+            "presence": self.only_occupied.stored(),
+            "away": self.away_mode.stored(),
+            "transition": transition,
+            "lamps": self.lamps.dump(),
+            "sky": self.daylight.stored(),
+            "place": self.place.stored(),
+        }
+        self.store.put(KIND_RUNTIME, "state", {k: v for k, v in record.items() if v is not None or k not in WHILE_THERE_IS_ONE})
+        for part in (self.daylight, self.only_occupied, self.away_mode):  # they save again by what was last stored, or when
+            part.saved()

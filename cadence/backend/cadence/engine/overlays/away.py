@@ -52,13 +52,17 @@ class AwayMode:
         self.day_journal = day_journal
         # Where the current away period stands (away lights / a visit / fading back). None outside one.
         self.record: AwayRuntime | None = AwayRuntime(**stored) if stored else None
-        self.saved: str | None = None  # its last activity, as last stored
+        self._saved: str | None = None  # its last activity, as last stored
         self.members: set[str] = set()  # the sensors it goes by, while it runs
         self._go = False  # "go to away lights now" was asked for
         self._warned: str | None = None  # why it cannot run although a period has come, as last said
 
     def stored(self) -> dict | None:
         return self.record.model_dump() if self.record else None
+
+    def saved(self) -> None:
+        """The store has taken what `stored` says."""
+        self._saved = self.record.last_activity if self.record else None
 
     def stops(self) -> str | None:
         return "the away lights are coming back" if self.record and self.record.state == "returning" else None  # (keypad LEDs follow them)
@@ -188,7 +192,7 @@ class AwayMode:
             return self._go_back(a, now, fade, leaving=True)
         if on:
             a.last_activity = now.isoformat()
-            if self.saved is None or (now - datetime.fromisoformat(self.saved)).total_seconds() >= 60:
+            if self._saved is None or (now - datetime.fromisoformat(self._saved)).total_seconds() >= 60:
                 self.tell.save()
             return None
         if on is None:

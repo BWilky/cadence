@@ -373,10 +373,11 @@ class RulesToday:
             return raw[0], {k: v for k, v in raw[1].items() if isinstance(k, str) and isinstance(v, bool)}
         return None
 
-    def kept_switches(self) -> dict:
-        """The switches seen, for the runtime record that is being written (nothing seen switched: no key, as before)."""
-        self.hand_saved = self._hand_kept()
-        return {"hand_seen": self.hand_saved} if self.hand_saved else {}
+    def stored(self) -> tuple[list | None, str | None]:
+        """The switches seen (none switched: None) and the last date judged (no rule reads a calendar: None). Asked only as the
+        runtime record is written: from here on it is what that holds."""
+        self.hand_saved, self.judged_saved = self._hand_kept(), self.judged_on
+        return self.hand_saved, self.judged_saved
 
     def keep_judged_on(self, s: Settings) -> None:
         """At the end of a tick: the last date judged is written when it is new; none is kept for a storyline whose rules read no
@@ -385,11 +386,6 @@ class RulesToday:
             self.judged_on = None
         if self.judged_on != self.judged_saved:
             self.tell.save()
-
-    def kept_judged_on(self) -> dict:
-        """The last date judged, for the runtime record that is being written (no rule reads a calendar: no key, as before)."""
-        self.judged_saved = self.judged_on
-        return {"judged_on": self.judged_on} if self.judged_on else {}
 
     @staticmethod
     def _read_date(raw: Any) -> str | None:
