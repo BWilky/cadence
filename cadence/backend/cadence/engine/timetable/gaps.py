@@ -165,7 +165,7 @@ class Gaps:
         """When the run of the default that ran at midnight (`fill`'s one run) began: it is one run, however many
         midnights it has crossed, and keeps the date it took over on, so nothing at midnight is a chapter change.
 
-        As `_what_runs` itself last found it: when it found this default running then (`_chapter_on`), the start it found
+        As `timetable.what_runs` itself last found it: when it found this default running then (`timetable.chapter_on`), the start it found
         with it (`took`), whatever has been applied since (a chapter's look by hand, or `applied` cleared by a template
         change that could not be applied): a look applied by hand never begins or ends a run, nor a night. After a restart
         (nothing in memory), from its `applied` record when that is this default's: 00:00 of the date it took over on.
@@ -185,7 +185,7 @@ class Gaps:
     def _night_gone(self, day: date, now: datetime) -> datetime | None:
         """When the night (last night's, with a row marked after midnight) was found over while its own default ran: a row
         of it that was to come no longer is (switched off, or the template changed), with no end to say when. The moment
-        `_what_runs` first finds it so, while the default it last found running is the night's own (`night_default`); that
+        `timetable.what_runs` first finds it so, while the default it last found running is the night's own (`night_default`); that
         moment again each time after. None: not so. In memory only: after a restart the default beneath is as for a night
         with no mark."""
         went = self.night_went

@@ -455,7 +455,7 @@ async def test_a_change_by_hand_under_the_default_follows_its_choice(engine, fak
     _tmpl(engine, _ch("day", clock("08:00"), "evening_dark", end=clock("12:00")), _ch("evening", clock("18:00"), "evening_dark"))
     await _tick(engine, at(9, 0))
     assert CLOUDY in await _tick(engine, at(12, 5))
-    assert engine._hold_chapter.id == "default:night"
+    assert engine.timetable.chapter.id == "default:night"
     await fake_ha.fire("switch.led_day_cloudy", "on")  # its look's LED lights as expected
     for k in list(engine.look_watch.expected_leds):
         engine.look_watch.expected_leds[k] = (engine.look_watch.expected_leds[k][0], time.time() - 1)

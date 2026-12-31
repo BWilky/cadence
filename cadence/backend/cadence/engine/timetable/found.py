@@ -11,18 +11,18 @@ from ..today import Today
 
 @dataclass(frozen=True)
 class Running:
-    """The chapter running (`Engine._running`): one of today's, yesterday's after midnight, or the default."""
+    """The chapter running (`Timetable.running`): one of today's, yesterday's after midnight, or the default."""
 
     chapter: Chapter
     row: ResolvedChapter
     day: date  # its own day: yesterday for one carried past midnight; for the default, the day its run took over on, or its night's
     carried: bool  # yesterday's, running on into today (the default too, while it is yesterday's or last night's that runs)
-    of_the_night: bool  # ... and carried by the night's step (`Engine._the_night`): a row of last night
+    of_the_night: bool  # ... and carried by the night's step (`Timetable._the_night`): a row of last night
 
 
 @dataclass(frozen=True)
 class Found:
-    """What `Engine._what_runs` found beside the chapter running, for the rest of the tick."""
+    """What `Timetable.what_runs` found beside the chapter running, for the rest of the tick."""
 
     today: Today
     chapters: list[ResolvedChapter]  # today's rows, as the holds and the ends leave them
@@ -36,7 +36,7 @@ class Found:
 
 @dataclass
 class Night:
-    """What the tick's step for a night with a start marked after midnight found (`Engine._the_night`), for the ends and the
+    """What the tick's step for a night with a start marked after midnight found (`Timetable._the_night`), for the ends and the
     default. Never made for a day and a day before that mark nothing."""
 
     covering: ResolvedChapter | None = None  # last night's row at 00:00: whether last night's default ran at midnight
@@ -60,7 +60,7 @@ class Night:
 
 @dataclass
 class Beneath:
-    """What the tick's step for ends and the default found (`Engine._chapter_ends`)."""
+    """What the tick's step for ends and the default found (`Timetable._chapter_ends`)."""
 
     running: Chapter | None = None  # the default, when it is the current chapter
     row: ResolvedChapter | None = None  # ... and its row: start (and nominal) when it took over, kind "clock"

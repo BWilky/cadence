@@ -9,10 +9,11 @@ import copy
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from cadence.engine import engine as engine_module
 from cadence.engine import hands
 from cadence.engine.engine import KIND_PLAN, KIND_RUNTIME, KIND_TEMPLATE, Engine
+from cadence.engine.timetable import timetable as timetable_module
 from cadence.engine.timetable.ends import Ends
+from cadence.engine.timetable.timetable import Timetable
 from cadence.models import Chapter, ChapterHold, ChapterMusic, ChapterStart, DayPlan, MusicAction, Template, Variant, VariantCondition
 from cadence.seed import load_seed
 from cadence.services import commands, day_views
@@ -177,16 +178,16 @@ async def test_with_no_ends_the_ends_step_is_never_entered_and_nothing_ended_is_
     saves, and no `ended` is ever saved. It does not compare with an earlier release: `tests/test_as_before.py` does, against
     days recorded on 0.30.0, which ran them as 0.22.0 did."""
     entered = []
-    step = Engine._chapter_ends
+    step = Timetable._chapter_ends
 
     def counted(self, *args, **kwargs):
         entered.append(args)
         return step(self, *args, **kwargs)
 
-    monkeypatch.setattr(Engine, "_chapter_ends", counted)
+    monkeypatch.setattr(Timetable, "_chapter_ends", counted)
     for late in (False, True):  # the starter day, with its 00:00 chapter; a day carried over from yesterday
         with monkeypatch.context() as off:
-            off.setattr(engine_module, "has_ends", lambda rows: False)  # the tick's new step forced off
+            off.setattr(timetable_module, "has_ends", lambda rows: False)  # the tick's new step forced off
             before = await _whole_day(tmp_path, f"off{late}", late=late)
         now = await _whole_day(tmp_path, f"on{late}", late=late)
         assert now == before

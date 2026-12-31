@@ -33,7 +33,7 @@ class Pick:
 
 @dataclass(frozen=True)
 class Today:
-    """What is known of today once Away and the day's template are settled. Made in one place (`Engine._what_runs`), each time what
+    """What is known of today once Away and the day's template are settled. Made in one place (`Timetable.what_runs`), each time what
     runs is asked, and the same until the tick, or the look applied by hand, that asked is over. What the steps find on the way (the
     rows, the current chapter, the night) is not part of it.
 

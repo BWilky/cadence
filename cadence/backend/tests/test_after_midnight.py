@@ -11,8 +11,9 @@ from datetime import date
 import pytest
 
 from cadence.chapters import KIND_CHAPTER
-from cadence.engine.engine import KIND_RUNTIME, KIND_SCENE, KIND_TEMPLATE, Engine
+from cadence.engine.engine import KIND_RUNTIME, KIND_SCENE, KIND_TEMPLATE
 from cadence.engine.publish import CHAPTER_ENTITY, STATUS_ENTITY
+from cadence.engine.timetable.timetable import Timetable
 from cadence.models import CadenceScene, ChapterDef, ChapterHold, ChapterStart, SceneLink
 from cadence.services import day_views
 
@@ -85,13 +86,13 @@ def _sent(calls: list) -> list:
 def _spy(monkeypatch) -> list:
     """Every entry into the tick's step for the night."""
     entered: list = []
-    step = Engine._the_night
+    step = Timetable._the_night
 
     def counted(self, *args, **kwargs):
         entered.append(args[0])
         return step(self, *args, **kwargs)
 
-    monkeypatch.setattr(Engine, "_the_night", counted)
+    monkeypatch.setattr(Timetable, "_the_night", counted)
     return entered
 
 
@@ -544,7 +545,7 @@ async def test_a_tail_ends_at_sunrise_and_the_default_takes_over(engine, fake_ha
     assert _logged(engine, "'Late' ended")  # said for the chapter the tick ran: Late of its own day
     assert engine.remembered.ended == {}  # (a fixed end: nothing to remember)
     assert engine.last_status.chapter["start"] == _sunrise(engine).isoformat()
-    assert engine.applied["date"] == TOMORROW and engine._chapter_on == (date(2026, 9, 23), "default:dark")
+    assert engine.applied["date"] == TOMORROW and engine.timetable.chapter_on == (date(2026, 9, 23), "default:dark")
     assert engine.last_status.next_chapter["id"] == "morning"
     assert await _settled(engine, at(7, 30, day=23)) == []
     assert EVENING in await _settled(engine, at(8, 0, day=23))
@@ -608,7 +609,7 @@ async def test_a_gap_in_the_night_is_filled_by_the_default(engine, fake_ha):
     assert _sent(await _tick(engine, at(3, 5, day=23))) == [GLOW]
     st = engine.last_status
     assert (st.chapter["id"], st.chapter["start"]) == ("default:glow", at(3, 0, day=23).isoformat())
-    assert engine.applied["date"] == TOMORROW and engine._chapter_on == (date(2026, 9, 23), "default:glow")
+    assert engine.applied["date"] == TOMORROW and engine.timetable.chapter_on == (date(2026, 9, 23), "default:glow")
     assert st.next_chapter["id"] == "morning"
     assert await _tick(engine, at(7, 0, day=23)) == []  # (dated as the tick reads it: not sent again)
     sent = await _tick(engine, at(8, 0, day=23))

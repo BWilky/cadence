@@ -1,7 +1,7 @@
 """A look applied by hand ("Re-apply current chapter", a look picked in the app or on a card) goes to the chapter that is
 running: also yesterday's, running on after midnight. It is applied with its own row and dated by its own day, so the tick
 finds it on and does not enter it again. Any other chapter named is one of today's. What runs is judged at the press, by the
-tick's own judgement (`Engine._what_runs`), so a press between two ticks gets the answer a tick at that moment would."""
+tick's own judgement (`Timetable.what_runs`), so a press between two ticks gets the answer a tick at that moment would."""
 
 from __future__ import annotations
 
@@ -297,7 +297,7 @@ async def test_a_press_and_a_tick_at_one_moment_give_one_answer(tmp_path, moment
             assert await engine.manual_apply(None, None)
         else:
             await engine.tick()
-        run = engine._running
+        run = engine.timetable.running
         answers.append(
             (
                 run.chapter.id,
