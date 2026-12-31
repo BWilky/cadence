@@ -15,6 +15,7 @@ from cadence.engine.engine import KIND_PLAN, KIND_RUNTIME, KIND_TEMPLATE, Engine
 from cadence.engine.publish import STATUS_ENTITY
 from cadence.models import Chapter, ChapterStart, DayPlan, Template, Variant, VariantCondition
 from cadence.seed import load_seed
+from cadence.services import commands
 
 from .test_away import NINE as AWAY_NINE
 from .test_away import SENSOR as AWAY_SENSOR
@@ -119,7 +120,7 @@ async def test_hand_change_holds_and_resume_releases(engine, fake_ha):
     assert kinds(engine)[-1] == ("hold", "hold")
     e = engine.last_status.events[-1]
     assert e["reason"] == "The lights of Daytime — Sunny were changed by hand" and e["until"] == engine.last_status.next_chapter["at"]
-    assert await engine.handle_command({"command": "resume"})
+    assert await commands.handle(engine, {"command": "resume"})
     await engine.tick()
     assert kinds(engine)[-1] == ("hold_released", "lit")
     assert engine.last_status.events[-1]["why"] == "resume"
@@ -323,7 +324,7 @@ async def test_manual_apply_is_an_applied_event(engine, fake_ha):
     await _into_lobby_day(engine, fake_ha)
     assert engine.last_status.transition is not None
     nxt = engine.last_status.next_chapter
-    assert await engine.handle_command({"command": "apply", "chapter_id": nxt["id"]})
+    assert await commands.handle(engine, {"command": "apply", "chapter_id": nxt["id"]})
     assert engine.transition is None  # a look applied by hand comes up at once
     await engine.tick()  # settles the event (and, as before this change, brings the clock's chapter back)
     applied = [e for e in engine.last_status.events if e["type"] == "applied"]
@@ -414,7 +415,7 @@ def _of(engine, type: str) -> list[dict]:
 
 async def test_template_command_is_one_template_event(engine, fake_ha):
     await _running(engine, fake_ha)  # Standard day at nine; "Occupied Day" is the other template
-    assert await engine.handle_command({"command": "template", "template_id": "occupied", "when": "now"})
+    assert await commands.handle(engine, {"command": "template", "template_id": "occupied", "when": "now"})
     await engine.tick()
     await engine.tick()
     [e] = _of(engine, "template")
@@ -456,7 +457,7 @@ async def test_refused_music_is_one_event(engine, fake_ha):
     # Tried again two minutes on (past the journal's own one-minute repeat rule), refused the same way: still one.
     tries = engine._music_tries
     _freeze(engine, datetime(2026, 9, 22, 9, 2, tzinfo=TZ))
-    assert await engine.handle_command({"command": "apply", "chapter_id": "daytime_am"})
+    assert await commands.handle(engine, {"command": "apply", "chapter_id": "daytime_am"})
     await _let_music_run()
     await engine.tick()
     assert engine._music_tries > tries
@@ -484,7 +485,7 @@ async def test_away_day_bands(engine, fake_ha):
 async def test_ending_away_early_is_one_ended_event(engine, fake_ha):
     away_setup(engine, fake_ha)
     await engine.tick()
-    assert await engine.handle_command({"command": "away", "action": "end"})
+    assert await commands.handle(engine, {"command": "away", "action": "end"})
     await engine.tick()
     assert [(e["what"], e.get("cause")) for e in _of(engine, "away")] == [("started", None), ("ended", "ended early")]
     assert _of(engine, "template") == []
@@ -734,7 +735,7 @@ async def test_a_swap_to_a_copy_with_the_same_chapter_ids_records_the_renamed_ch
     _freeze(engine, _at((9, 0)))
     await engine.tick()
     _freeze(engine, _at((9, 5)))
-    assert await engine.handle_command({"command": "template", "template_id": "copy_day", "when": "now"})
+    assert await commands.handle(engine, {"command": "template", "template_id": "copy_day", "when": "now"})
     await engine.tick()
     ev = [e for e in engine.last_status.events if e["type"] in ("template", "chapter")]
     assert [(e["type"], e["name"]) for e in ev] == [("template", "Copy day"), ("chapter", "Hall Daytime")]
@@ -807,5 +808,5 @@ async def test_the_fade_back_to_the_away_lights_is_not_a_transition(engine, fake
     _freeze(engine, AWAY_NINE + timedelta(minutes=72))
     await engine.tick()
     assert engine.away.state == "away"
-    assert await engine.handle_command({"command": "away", "action": "end"})
+    assert await commands.handle(engine, {"command": "away", "action": "end"})
     assert engine.last_status.transition["what"] == "template"  # Away ending fades the building back: a transition

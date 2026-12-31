@@ -25,6 +25,7 @@ from cadence.engine.publish import CHAPTER_ENTITY, STATUS_ENTITY
 from cadence.engine.site import Site
 from cadence.migrate import CURRENT, migrate_settings
 from cadence.models import DayPlan, Settings, TemplateDecision, TemplateRule
+from cadence.services import commands
 from cadence.store import Store
 from cadence.storylines import scoped
 
@@ -464,7 +465,7 @@ async def test_the_old_command_and_route_are_unknown(store, fake_ha, tmp_path):
     _left_by_0_30(store)
     site = _start(store, fake_ha, tmp_path)
     for mode in ("on", "off", "none"):
-        assert not await site.main.handle_command({"command": "auto", "mode": mode})
+        assert not await commands.handle(site.main, {"command": "auto", "mode": mode})
         assert site.main.last_command["message"] == "Unknown command 'auto'" and site.main.paused is None
     c = _client(site)
     old, unknown = (c.post(f"/api/engine/{name}", json={"mode": "off"}) for name in ("auto", "nonsense"))

@@ -32,7 +32,7 @@ from cadence.models import (
     ResolvedChapter,
 )
 from cadence.seed import load_seed
-from cadence.services import lamp_editing
+from cadence.services import commands, lamp_editing
 
 from .conftest import FakeHA, make_engine, quick_lamp_checks
 from .test_after_midnight import _scene, marked
@@ -487,13 +487,13 @@ async def test_it_can_always_be_switched_off(site):
     page is answered as a card is."""
     e, _ = site
     e.store.put(KIND_TEMPLATE, "standard_day", BROKEN)
-    assert await e.handle_command({"command": "switch", "mode": "off_today"}) and e.paused.until == at("00:00", 23)
+    assert await commands.handle(e, {"command": "switch", "mode": "off_today"}) and e.paused.until == at("00:00", 23)
     assert e.last_command["message"] == "Cadence is off until 00:00"
     await e.switch_on()
     answer = _client(e).post("/api/engine/switch", json={"mode": "off_today"})
     assert (answer.status_code, answer.json()) == (200, {"ok": True, "message": "Cadence is off until 00:00"})
     await e.switch_on()
-    assert await e.handle_command({"command": "switch", "mode": "off"}) and "pause" in _stored(e)
+    assert await commands.handle(e, {"command": "switch", "mode": "off"}) and "pause" in _stored(e)
 
 
 async def test_a_template_of_tomorrows_that_cannot_be_read_does_not_stop_the_ticks(store, fake_ha, tmp_path):
@@ -872,7 +872,7 @@ async def test_the_command_and_the_route(site):
     e, _ = site
 
     async def command(**data) -> tuple[bool, str]:
-        ok = await e.handle_command({"command": "switch", **data})
+        ok = await commands.handle(e, {"command": "switch", **data})
         assert e.last_command["ok"] is ok
         return ok, e.last_command["message"]
 
@@ -909,13 +909,13 @@ async def test_the_command_and_the_route(site):
 async def test_there_is_no_command_that_says_the_opposite(site, data):
     """"Pause on" would have switched Cadence off. The switch goes by what Cadence then is."""
     e, _ = site
-    assert not await e.handle_command(data) and e.last_command["message"] == "Unknown command 'pause'" and e.paused is None
+    assert not await commands.handle(e, data) and e.last_command["message"] == "Unknown command 'pause'" and e.paused is None
     assert _client(e).post("/api/engine/pause", json=data).status_code == 404
 
 
 async def test_who_switched_it_is_kept_with_the_line(site):
     e, _ = site
-    await e.handle_command({"command": "switch", "mode": "off_today"}, {"user_id": "someone"})
+    await commands.handle(e, {"command": "switch", "mode": "off_today"}, {"user_id": "someone"})
     entry = next(x["entry"] for x in reversed(e.events) if x.get("type") == "log")
     assert (entry["level"], entry["kind"], entry["message"]) == ("info", "switch", OFF_FOR_TODAY)
     assert entry["detail"] == {"user_id": "someone"}

@@ -40,7 +40,7 @@ from ..models import (
     Variant,
 )
 from ..seed import available_seeds, load_seed
-from ..services import away_periods, conditions, media, planner
+from ..services import away_periods, commands, conditions, media, planner
 from ..storylines import MAIN, StorylineConflict, scoped, storyline_ids
 
 STALE_PAGE = "This page is from before chapters were shared. Reload it, then change the chapter on the Chapters page."
@@ -996,7 +996,7 @@ def build_router(host: Engine | Site) -> APIRouter:
 
     async def away_command(engine: Engine, refused: int | None = None, **data: object) -> dict:
         """Send an away command the way a card does, so the answer already shows what it changed."""
-        ok = await engine.handle_command({"command": "away", **data})
+        ok = await commands.handle(engine, {"command": "away", **data})
         message = (engine.last_command or {}).get("message") or ""
         if not ok and refused:
             raise HTTPException(refused, message)
@@ -1134,7 +1134,7 @@ def build_router(host: Engine | Site) -> APIRouter:
     @r.post("/plans/{day}/template")
     async def set_day_template(day: str, body: TemplateBody, engine: Engine = Depends(pick)) -> dict:
         """The phone card's `template` command, for the app: the same code, so the two cannot drift apart.
-        It does not go through handle_command, which would overwrite the cards' last_command."""
+        It does not go through `commands.handle`, which would overwrite the cards' last_command."""
         d = _day(day)
         data = {**body.model_dump(), "date": d.isoformat()}
         ok, message = await engine.swap_template(data, source="the app")

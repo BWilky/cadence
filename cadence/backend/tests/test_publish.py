@@ -8,7 +8,7 @@ import logging
 from datetime import datetime
 
 from cadence.engine.publish import CHAPTER_ENTITY, STATUS_ENTITY, build_entities
-from cadence.services import planner
+from cadence.services import commands, planner
 
 from .test_engine import TZ, _configure, _freeze
 
@@ -63,17 +63,17 @@ async def test_apply_resume_and_show_commands(engine, fake_ha):
     _freeze(engine, datetime(2026, 9, 22, 9, 0, tzinfo=TZ))
     await engine.tick()
     engine.hold.active = True
-    assert await engine.handle_command({"command": "resume"})
+    assert await commands.handle(engine, {"command": "resume"})
     assert not engine.hold.active
     first = engine.last_status.timeline[0]
-    assert await engine.handle_command({"command": "apply", "chapter_id": first.chapter_id})
+    assert await commands.handle(engine, {"command": "apply", "chapter_id": first.chapter_id})
     assert engine.applied["chapter_id"] == first.chapter_id
-    assert await engine.handle_command({"command": "show", "tab": "today", "screens": "tablets"})
+    assert await commands.handle(engine, {"command": "show", "tab": "today", "screens": "tablets"})
     await engine.tick()
     await _settle()
     show = _last(fake_ha, STATUS_ENTITY)[2]["show"]
     assert show["tab"] == "today" and show["screens"] == "tablets" and show["at"]
-    assert not await engine.handle_command({"command": "dance"})
+    assert not await commands.handle(engine, {"command": "dance"})
 
 
 async def test_command_event_runs_off_the_reader(engine, fake_ha):
@@ -254,7 +254,7 @@ async def test_running_row_while_a_template_change_waits_for_the_next_chapter(en
     _give_music(engine, "daytime_am", SUNNY_MUSIC)
     _freeze(engine, datetime(2026, 9, 22, 9, 0, tzinfo=TZ))
     await engine.tick()
-    assert await engine.handle_command({"command": "template", "template_id": "standard_day", "when": "next_chapter"})
+    assert await commands.handle(engine, {"command": "template", "template_id": "standard_day", "when": "next_chapter"})
     assert engine.applied["deferred"] and engine.applied["variant_key"] == "sunny"
     _freeze(engine, datetime(2026, 9, 22, 9, 20, tzinfo=TZ))
     rows, attrs = await _timeline(engine, fake_ha)

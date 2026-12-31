@@ -14,6 +14,7 @@ from cadence.engine import hands
 from cadence.engine.engine import KIND_PLAN, KIND_RUNTIME, KIND_TEMPLATE, Engine
 from cadence.models import Chapter, ChapterHold, ChapterMusic, ChapterStart, DayPlan, MusicAction, Template, Variant, VariantCondition
 from cadence.seed import load_seed
+from cadence.services import commands
 from cadence.store import Store
 
 from .conftest import FakeHA, make_engine
@@ -258,7 +259,7 @@ async def test_apply_again_after_an_end_finds_nothing_to_apply(engine, fake_ha):
         n = len(fake_ha.calls)
         _freeze(engine, after + timedelta(minutes=5))
         assert not await engine.manual_apply(None, None)
-        assert not await engine.handle_command({"command": "apply"})
+        assert not await commands.handle(engine, {"command": "apply"})
         assert engine.last_command["message"] == "Nothing to apply"
         await asyncio.sleep(0.05)
         assert fake_ha.calls[n:] == [] and engine.applied == applied

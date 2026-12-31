@@ -19,7 +19,7 @@ from cadence.engine.publish import STATUS_ENTITY
 from cadence.migrate import migrate_music
 from cadence.models import ChapterMusic, MusicChoice, Template
 from cadence.seed import load_seed
-from cadence.services import conditions, planner
+from cadence.services import commands, conditions, planner
 
 from . import test_named_looks as nl
 from .conftest import make_engine
@@ -120,7 +120,7 @@ async def test_a_look_applied_before_chapters_had_music_counts_as_its_music_star
     again = make_engine(store, fake_ha, tmp_path)  # the upgrade
     _freeze(again, datetime(2026, 9, 22, 9, 5, tzinfo=TZ))
     await _tick(again)
-    assert await again.handle_command({"command": "apply", "chapter_id": "daytime_am", "variant_key": "cloudy"})
+    assert await commands.handle(again, {"command": "apply", "chapter_id": "daytime_am", "variant_key": "cloudy"})
     await _settle()
     assert _started(fake_ha) == ["coffee"]  # the upgrade itself does not start the playlist again
 
@@ -129,10 +129,10 @@ async def test_a_look_applied_before_chapters_had_music_counts_as_its_music_star
 async def test_picking_a_look_by_hand_leaves_the_music_and_starting_the_chapter_runs_it(daytime, fake_ha):
     _freeze(daytime, datetime(2026, 9, 22, 9, 0, tzinfo=TZ))
     await _tick(daytime)
-    assert await daytime.handle_command({"command": "apply", "chapter_id": "daytime_am", "variant_key": "cloudy"})
+    assert await commands.handle(daytime, {"command": "apply", "chapter_id": "daytime_am", "variant_key": "cloudy"})
     await _settle()
     assert daytime.applied["variant_key"] == "cloudy" and _started(fake_ha) == ["coffee"]
-    assert await daytime.handle_command({"command": "apply", "chapter_id": "daytime_am"})  # "start this chapter now"
+    assert await commands.handle(daytime, {"command": "apply", "chapter_id": "daytime_am"})  # "start this chapter now"
     await _settle()
     assert _started(fake_ha) == ["coffee", "coffee"]
 
@@ -141,7 +141,7 @@ async def test_a_look_of_another_chapter_picked_by_hand_brings_that_chapters_mus
     _give_music(daytime, "daytime_pm", [CHRISTMAS])
     _freeze(daytime, datetime(2026, 9, 22, 9, 0, tzinfo=TZ))
     await _tick(daytime)
-    assert await daytime.handle_command({"command": "apply", "chapter_id": "daytime_pm", "variant_key": "cloudy"})
+    assert await commands.handle(daytime, {"command": "apply", "chapter_id": "daytime_pm", "variant_key": "cloudy"})
     await _settle()
     assert _started(fake_ha) == ["coffee", "xmas"]
 

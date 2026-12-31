@@ -13,6 +13,7 @@ from cadence.engine.engine import KIND_RUNTIME, KIND_TEMPLATE
 from cadence.engine.site import Site
 from cadence.migrate import migrate_hold_length
 from cadence.models import ChapterDef, ChapterMusic, ManualHold, MusicAction, Settings, Storyline, Variant
+from cadence.services import commands
 from cadence.storylines import scoped
 
 from .conftest import make_engine, quick_lamp_checks
@@ -202,7 +203,7 @@ async def test_a_template_switch_that_waits_with_a_hold_by_hand_gets_no_fade_bac
     assert engine.presence.state == "empty" and engine.presence.led_confirmed
     fake_ha.calls.clear()
     fake_ha.set("switch.led_all_off", "off")  # someone switched a light on at the wall, just before the switch
-    assert await engine.handle_command({"command": "template", "template_id": "occupied", "fade_minutes": 0})
+    assert await commands.handle(engine, {"command": "template", "template_id": "occupied", "fade_minutes": 0})
     assert _outcome(engine) == "quiet" and engine.hold.active and engine.hold.timed and engine.applied["noted"]
     _freeze(engine, NINE + timedelta(minutes=31))
     await engine.tick()
@@ -232,7 +233,7 @@ async def test_a_light_touched_during_the_fade_off_on_the_switchs_tick_gets_no_f
     _freeze(engine, touched)
     await fake_ha.emit_event("lutron_scene_fade_released", {"job_id": 1, "entity_id": "light.bar", "reason": "override"})
     _freeze(engine, touched + timedelta(seconds=3))
-    assert await engine.handle_command({"command": "template", "template_id": "occupied", "fade_minutes": 0})
+    assert await commands.handle(engine, {"command": "template", "template_id": "occupied", "fade_minutes": 0})
     assert _outcome(engine) == "quiet" and engine.hold.timed and engine.applied["noted"]
     fake_ha.calls.clear()
     _freeze(engine, touched + timedelta(minutes=31))

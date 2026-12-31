@@ -14,7 +14,7 @@ from cadence.api.routes import build_router
 from cadence.engine.engine import KIND_TEMPLATE
 from cadence.engine.publish import DAYS_ENTITY, STATUS_ENTITY, build_days
 from cadence.models import RuleCondition, TemplateRule
-from cadence.services import away_periods, planner
+from cadence.services import away_periods, commands, planner
 
 from .test_away import _setup as _away_setup
 from .test_engine import TZ, _configure, _freeze
@@ -102,7 +102,7 @@ async def test_coming_days_start_tomorrow_and_run_28(engine, fake_ha):
 
 async def test_a_chosen_day_a_rule_day_and_an_own_day(engine, fake_ha):
     _templates(engine, fake_ha)  # Standard day is the default; "Occupied Day" is the other template
-    assert await engine.handle_command(_swap(date="2026-09-25"))  # a Friday, chosen by hand
+    assert await commands.handle(engine, _swap(date="2026-09-25"))  # a Friday, chosen by hand
     _rules(engine, TemplateRule(id="sat", name="Saturdays", template_id="occupied", conditions=[RuleCondition(kind="weekday", weekdays=[5])]))
     planner.detach_day(engine, date(2026, 9, 27))  # a Sunday with its own chapters, as POST /plans/{day}/detach makes it
     by = _by_date(engine)
@@ -194,7 +194,7 @@ async def test_a_command_for_a_coming_day_shows_on_the_next_tick(engine, fake_ha
     await engine.tick()
     await _settle()
     assert _days_posts(fake_ha)[-1][1] == "0"
-    assert await engine.handle_command(_swap(date="2026-09-25"))
+    assert await commands.handle(engine, _swap(date="2026-09-25"))
     await engine.tick()  # the same minute: the saved plan makes the list be worked out again
     await _settle()
     _, state, attrs = _days_posts(fake_ha)[-1]

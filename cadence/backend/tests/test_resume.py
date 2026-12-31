@@ -17,6 +17,7 @@ from cadence.api.routes import build_router
 from cadence.engine import hands
 from cadence.engine.engine import KIND_SCENE
 from cadence.models import CadenceScene, SceneLink
+from cadence.services import commands
 
 from . import test_chapter_ends as ends
 from .conftest import make_engine, quick_lamp_checks
@@ -76,7 +77,7 @@ async def _lit(engine, fake_ha) -> None:
 
 async def _resume(engine) -> None:
     """A person presses Resume on a card: the `resume` command, as Home Assistant hands it over."""
-    assert await engine.handle_command({"command": "resume"})
+    assert await commands.handle(engine, {"command": "resume"})
 
 
 def _fades(fake_ha) -> list:
@@ -341,7 +342,7 @@ async def test_a_look_applied_by_hand_after_resume_stands(engine, fake_ha):
     look is not sent over it."""
     await _lit_and_held(engine, fake_ha, None)
     await _resume(engine)
-    assert await engine.handle_command({"command": "apply", "chapter_id": "daytime_am", "variant_key": "cloudy"})
+    assert await commands.handle(engine, {"command": "apply", "chapter_id": "daytime_am", "variant_key": "cloudy"})
     await engine.tick()
     await engine.tick()
     await _settle()

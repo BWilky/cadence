@@ -13,7 +13,7 @@ import pytest
 from cadence.engine.engine import KIND_PLAN, KIND_TEMPLATE
 from cadence.models import Chapter, ChapterStart, NamedCondition, Template, TemplateRule, Variant
 from cadence.seed import load_seed
-from cadence.services import conditions, planner
+from cadence.services import commands, conditions, planner
 
 from .conftest import make_engine
 from .test_condition_by_hand import GROUP, GROUP_IN, _put
@@ -262,7 +262,7 @@ async def test_a_switch_for_a_date_ahead_shows_on_the_days_entity_at_the_next_ti
 async def test_a_blank_value_from_a_script_is_missing(eng, fake_ha, store, blank):
     _site(eng, GROUP, WEEKDAYS, named=(GROUP_IN,))
     await _tick(eng, DAY, 9, 0)
-    assert not await eng.handle_command({"command": "condition", "id": "group_in", "value": blank})
+    assert not await commands.handle(eng, {"command": "condition", "id": "group_in", "value": blank})
     assert eng.last_command["message"] == "value is missing: send on, off or auto"
     warned = [e["message"] for e in store.recent_log(100) if e["kind"] == "command" and e["level"] == "warning"]
     assert warned == ["Condition command refused: value is missing: send on, off or auto"]

@@ -27,7 +27,7 @@ from cadence.engine.engine import KIND_TEMPLATE
 from cadence.engine.site import Site
 from cadence.models import Chapter, ChapterStart, NamedCondition, Template, TemplateRule, Variant
 from cadence.seed import load_seed
-from cadence.services import planner
+from cadence.services import commands, planner
 
 from .conftest import FakeHA, make_engine
 from .test_engine import _freeze, _security_template
@@ -155,7 +155,7 @@ async def test_a_settled_decision_is_judged_again_by_a_switch(eng, fake_ha):
     _site(eng, GUESTS, GROUP, WEEKDAYS, named=(GROUP_IN,))
     await _tick(eng, DAY, 0, 5)
     assert _decision(eng) == ["weekdays", "vacant", False, {"occupied": False, "note": "Quiet day"}]
-    assert await eng.handle_command({"command": "condition", "id": "group_in", "value": "on"})
+    assert await commands.handle(eng, {"command": "condition", "id": "group_in", "value": "on"})
     assert eng.last_command["message"] == "Group in: switched on by hand for Sep 22"
     await _tick(eng, DAY, 9, 0)
     assert _decision(eng) == ["group", "standard_day", False, {"occupied": True, "note": "Group in"}]
@@ -210,7 +210,7 @@ async def test_a_switch_for_a_date_ahead_changes_nothing_stored_until_that_day(e
     await _tick(eng, DAY, 0, 5)
     nxt = DAY + timedelta(days=1)
     before = eng.plan(DAY).model_dump()
-    assert await eng.handle_command({"command": "condition", "id": "group_in", "date": nxt.isoformat(), "value": "on"})
+    assert await commands.handle(eng, {"command": "condition", "id": "group_in", "date": nxt.isoformat(), "value": "on"})
     assert eng.last_command["message"] == "Group in: switched on by hand for Sep 23"
     assert _doc(store) == {nxt.isoformat(): {"group_in": True}}
     await _tick(eng, DAY, 0, 5)  # the same minute: the coming days are worked out again at once, not a minute later
@@ -277,7 +277,7 @@ async def test_a_by_hand_only_condition_holds_only_when_switched_on(eng, fake_ha
     await _tick(eng, DAY, 0, 5)
     assert _decision(eng) == ["standard", "standard_day", True, {}]
     assert eng._take(DAY, eng.settings())[2]["quiet"] == "not switched on"
-    assert await eng.handle_command({"command": "condition", "name": "Quiet week", "value": True})  # a script's `on`
+    assert await commands.handle(eng, {"command": "condition", "name": "Quiet week", "value": True})  # a script's `on`
     assert _by_hand(eng) == {"quiet_week": True}
     await _tick(eng, DAY, 10, 0)
     assert _decision(eng) == ["quiet", "vacant", True, {}]
@@ -422,7 +422,7 @@ async def test_a_switch_for_a_condition_that_was_removed_is_ignored_and_dropped(
     c = _client(eng)
     assert c.get("/api/conditions/by-hand", params={"from": ISO}).json() == {ISO: {"group_in": False}}
     assert _put(c, "gone", ISO, None).status_code == 404
-    assert not await eng.handle_command({"command": "condition", "id": "gone", "value": "off"})
+    assert not await commands.handle(eng, {"command": "condition", "id": "gone", "value": "off"})
     assert eng.last_command["message"] == "Unknown condition 'gone'"
     _put(c, "group_in", ISO, None)
     assert _doc(store) == {}
@@ -436,7 +436,7 @@ async def test_the_condition_command(eng, fake_ha, store):
     await _tick(eng, DAY, 9, 0)
 
     async def run(**data) -> tuple[bool, str]:
-        ok = await eng.handle_command({"command": "condition", **data})
+        ok = await commands.handle(eng, {"command": "condition", **data})
         return ok, eng.last_command["message"]
 
     assert await run(name="Group in", value="on") == (True, "Group in: switched on by hand for Sep 22")  # today by default
@@ -785,7 +785,7 @@ async def test_a_switch_of_a_settled_day_before_decide_by_survives_a_restart_bef
     _site(eng, GUESTS, GROUP, WEEKDAYS, named=(GROUP_IN,))
     await _tick(eng, DAY, 0, 5)
     assert _decision(eng)[:3] == ["weekdays", "vacant", False]
-    assert await eng.handle_command({"command": "condition", "id": "group_in", "value": "on"})
+    assert await commands.handle(eng, {"command": "condition", "id": "group_in", "value": "on"})
     again = make_engine(store, fake_ha, tmp_path)
     await _tick(again, DAY, 9, 0)
     assert _decision(again)[:2] == ["group", "standard_day"]
@@ -884,10 +884,10 @@ async def test_the_command_refuses_a_name_two_conditions_share(eng, fake_ha, sto
     twin = NamedCondition(id="group_in_2", name="Group in", conditions=[_cal("twin")])
     _site(eng, GROUP, WEEKDAYS, named=(GROUP_IN, twin))
     await _tick(eng, DAY, 9, 0)
-    assert not await eng.handle_command({"command": "condition", "name": "Group in", "value": "on"})
+    assert not await commands.handle(eng, {"command": "condition", "name": "Group in", "value": "on"})
     assert eng.last_command["message"] == "Two conditions are called 'Group in': send the id of the one you mean"
     assert _doc(store) is None
-    assert await eng.handle_command({"command": "condition", "id": "group_in_2", "value": "on"})
+    assert await commands.handle(eng, {"command": "condition", "id": "group_in_2", "value": "on"})
 
 
 async def test_the_command_with_no_date_waits_for_the_building_s_place(store, fake_ha, tmp_path):
@@ -899,10 +899,10 @@ async def test_the_command_with_no_date_waits_for_the_building_s_place(store, fa
     _site(eng, GROUP, WEEKDAYS, named=(GROUP_IN,))
     _freeze(eng, _at(DAY, 9, 0))
     assert eng._place is None
-    assert not await eng.handle_command({"command": "condition", "id": "group_in", "value": "on"})
+    assert not await commands.handle(eng, {"command": "condition", "id": "group_in", "value": "on"})
     assert eng.last_command["message"] == "The building's place is not known yet, so today cannot be told: send a date"
     assert _doc(store) is None
-    assert await eng.handle_command({"command": "condition", "id": "group_in", "value": "on", "date": ISO})
+    assert await commands.handle(eng, {"command": "condition", "id": "group_in", "value": "on", "date": ISO})
     assert _doc(store) == {ISO: {"group_in": True}}
 
 

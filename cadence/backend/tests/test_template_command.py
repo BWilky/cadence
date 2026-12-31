@@ -11,7 +11,7 @@ from cadence.engine.engine import KIND_PLAN, KIND_SCENE, KIND_TEMPLATE
 from cadence.engine.publish import CHAPTER_ENTITY, STATUS_ENTITY
 from cadence.models import CadenceScene, DayPlan, MusicAction, SceneLink
 from cadence.seed import load_seed
-from cadence.services import planner
+from cadence.services import commands, planner
 from cadence.store import Store
 
 from .conftest import FakeHA, make_engine
@@ -67,7 +67,7 @@ def _plan(engine):
 
 async def test_template_command_sets_todays_template(engine, fake_ha):
     await _running(engine, fake_ha)
-    assert await engine.handle_command(_swap())
+    assert await commands.handle(engine, _swap())
     assert _plan(engine).template_id == "occupied"
     await engine.tick()
     st = engine.last_status
@@ -76,14 +76,14 @@ async def test_template_command_sets_todays_template(engine, fake_ha):
 
 async def test_swap_to_a_different_chapter_fires_its_scenes(engine, fake_ha):
     await _running(engine, fake_ha, same_ids=False)
-    assert await engine.handle_command(_swap(fade_minutes=0))
+    assert await commands.handle(engine, _swap(fade_minutes=0))
     assert fake_ha.calls == [OCC]
     assert engine.applied["chapter_id"] == "daytime_am_o"
 
 
 async def test_swap_with_the_same_chapter_id_still_fires(engine, fake_ha):
     await _running(engine, fake_ha)
-    assert await engine.handle_command(_swap(fade_minutes=0))
+    assert await commands.handle(engine, _swap(fade_minutes=0))
     assert fake_ha.calls == [OCC]
     await engine.tick()
     assert fake_ha.calls == [OCC]  # and the tick does not fire it again
@@ -91,7 +91,7 @@ async def test_swap_with_the_same_chapter_id_still_fires(engine, fake_ha):
 
 async def test_next_chapter_changes_nothing_until_the_boundary(engine, fake_ha):
     await _running(engine, fake_ha)
-    assert await engine.handle_command(_swap(when="next_chapter"))
+    assert await commands.handle(engine, _swap(when="next_chapter"))
     await engine.tick()
     assert fake_ha.calls == []
     assert engine.last_status.template_name == "Occupied Day"
@@ -106,7 +106,7 @@ async def test_fade_is_instant_timed_or_the_chapters_own(engine, fake_ha):
         engine.store.delete(KIND_PLAN, "2026-09-22")
         await _running(engine, fake_ha)
         fake_ha.lutron_scenes = {"scene.occupied_day": ["light.bar"], "scene.day_sunny": ["light.bar"]}
-        assert await engine.handle_command(_swap(**given))
+        assert await commands.handle(engine, _swap(**given))
         if want is OCC:
             assert fake_ha.calls == [OCC]
         else:
@@ -118,14 +118,14 @@ async def test_fade_is_instant_timed_or_the_chapters_own(engine, fake_ha):
 async def test_swap_releases_a_hold(engine, fake_ha):
     await _running(engine, fake_ha)
     engine._begin_hold("dimmer moved")
-    assert await engine.handle_command(_swap(fade_minutes=0))
+    assert await commands.handle(engine, _swap(fade_minutes=0))
     assert not engine.hold.active and fake_ha.calls == [OCC]
 
 
 async def test_switched_off_saves_and_applies_nothing(engine, fake_ha):
     await _running(engine, fake_ha)
     await engine.switch_off()
-    assert await engine.handle_command(_swap())
+    assert await commands.handle(engine, _swap())
     assert _plan(engine).template_id == "occupied" and fake_ha.calls == []
     assert engine.last_command["ok"] and "Cadence is off" in engine.last_command["message"]
 
@@ -135,10 +135,10 @@ async def test_detached_day_is_refused_without_replace_own(engine, fake_ha):
     plan = planner.detach_day(engine, NINE.date())
     plan.notes, plan.occupied = "wedding", True
     engine.store.put(KIND_PLAN, plan.date, plan.model_dump())
-    assert not await engine.handle_command(_swap())
+    assert not await commands.handle(engine, _swap())
     assert _plan(engine).chapters is not None and _plan(engine).template_id is None and fake_ha.calls == []
     assert not engine.last_command["ok"]
-    assert await engine.handle_command(_swap(replace_own="true", fade_minutes=0))
+    assert await commands.handle(engine, _swap(replace_own="true", fade_minutes=0))
     p = _plan(engine)
     assert p.chapters is None and p.template_id == "occupied" and p.presence is None
     assert (p.notes, p.occupied) == ("wedding", True)
@@ -152,7 +152,7 @@ async def test_replace_own_drops_the_days_own_default_with_its_chapters(engine, 
     plan = planner.detach_day(engine, NINE.date())
     plan.default_chapter, plan.unnamed_lamps, plan.notes = "night", "default", "wedding"
     engine.store.put(KIND_PLAN, plan.date, plan.model_dump())
-    assert await engine.handle_command(_swap(replace_own="true", fade_minutes=0))
+    assert await commands.handle(engine, _swap(replace_own="true", fade_minutes=0))
     p = _plan(engine)
     assert p.chapters is None and p.template_id == "occupied" and p.notes == "wedding"
     assert (p.default_chapter, p.unnamed_lamps) == (None, None)
@@ -161,9 +161,9 @@ async def test_replace_own_drops_the_days_own_default_with_its_chapters(engine, 
 
 async def test_default_clears_the_choice(engine, fake_ha):
     await _running(engine, fake_ha)
-    assert await engine.handle_command(_swap(fade_minutes=0))
+    assert await commands.handle(engine, _swap(fade_minutes=0))
     fake_ha.calls.clear()
-    assert await engine.handle_command({"command": "template", "template_id": "default", "fade_minutes": 0})
+    assert await commands.handle(engine, {"command": "template", "template_id": "default", "fade_minutes": 0})
     assert _plan(engine) is None
     assert fake_ha.calls == [DAY]
     await engine.tick()
@@ -172,11 +172,11 @@ async def test_default_clears_the_choice(engine, fake_ha):
 
 async def test_unknown_template_changes_nothing(engine, fake_ha):
     await _running(engine, fake_ha)
-    assert not await engine.handle_command({"command": "template", "template_id": "nope"})
+    assert not await commands.handle(engine, {"command": "template", "template_id": "nope"})
     assert _plan(engine) is None and fake_ha.calls == []
     assert engine.last_command["ok"] is False and "nope" in engine.last_command["message"]
-    assert not await engine.handle_command(_swap(when="tomorrow"))
-    assert not await engine.handle_command(_swap(fade_minutes="soon"))
+    assert not await commands.handle(engine, _swap(when="tomorrow"))
+    assert not await commands.handle(engine, _swap(fade_minutes="soon"))
     assert _plan(engine) is None
 
 
@@ -185,7 +185,7 @@ async def test_dry_run_saves_the_plan_and_calls_nothing(engine, fake_ha):
     s = engine.settings()
     s.dry_run = True
     engine.save_settings(s)
-    assert await engine.handle_command(_swap(fade_minutes=0))
+    assert await commands.handle(engine, _swap(fade_minutes=0))
     assert _plan(engine).template_id == "occupied" and fake_ha.calls == []
 
 
@@ -197,7 +197,7 @@ async def test_music_auto_keep_restart(engine, fake_ha):
         engine.applied = None  # each case starts from a fresh morning on the default template
         engine.store.delete(KIND_PLAN, "2026-09-22")
         await _running(engine, fake_ha, music=same, occ_music=occ_music)
-        assert await engine.handle_command(_swap(fade_minutes=0, **given))
+        assert await commands.handle(engine, _swap(fade_minutes=0, **given))
         for _ in range(3):
             await asyncio.sleep(0)
         return [c for c in fake_ha.calls if c[0] == "media_player"]
@@ -210,13 +210,13 @@ async def test_music_auto_keep_restart(engine, fake_ha):
 
 async def test_template_by_name_any_case(engine, fake_ha):
     await _running(engine, fake_ha)
-    assert await engine.handle_command({"command": "template", "template_id": "occupied DAY", "fade_minutes": 0})
+    assert await commands.handle(engine, {"command": "template", "template_id": "occupied DAY", "fade_minutes": 0})
     assert _plan(engine).template_id == "occupied"
 
 
 async def test_future_date_is_only_stored(engine, fake_ha):
     await _running(engine, fake_ha)
-    assert await engine.handle_command(_swap(date="2026-09-25", fade_minutes=0))
+    assert await commands.handle(engine, _swap(date="2026-09-25", fade_minutes=0))
     assert fake_ha.calls == [] and _plan(engine) is None
     assert DayPlan(**engine.store.get(KIND_PLAN, "2026-09-25")).template_id == "occupied"
 
@@ -227,13 +227,13 @@ async def test_overrides_for_missing_chapters_and_variants_are_dropped(engine, f
     engine.store.put(KIND_PLAN, plan.date, plan.model_dump())
     t = engine.store.get(KIND_TEMPLATE, "occupied")
     t["chapters"] = [c for c in t["chapters"] if c["id"] != "gone"]
-    assert await engine.handle_command(_swap(fade_minutes=0))
+    assert await commands.handle(engine, _swap(fade_minutes=0))
     assert [o.chapter_id for o in _plan(engine).chapter_overrides] == ["evening"]
 
 
 async def test_status_lists_templates_and_the_last_command(engine, fake_ha):
     await _running(engine, fake_ha)
-    assert await engine.handle_command(_swap(fade_minutes=0), {"user_id": "u1"})
+    assert await commands.handle(engine, _swap(fade_minutes=0), {"user_id": "u1"})
     await engine.tick()
     for _ in range(5):
         await asyncio.sleep(0)
@@ -244,7 +244,7 @@ async def test_status_lists_templates_and_the_last_command(engine, fake_ha):
     lc = attrs["last_command"]
     assert lc["command"] == "template" and lc["ok"] and lc["user_id"] == "u1" and "Occupied Day" in lc["message"] and lc["at"]
     assert next(p for p in reversed(fake_ha.posted) if p[0] == CHAPTER_ENTITY)[2]["template_id"] == "occupied"
-    assert not await engine.handle_command({"command": "dance"})
+    assert not await commands.handle(engine, {"command": "dance"})
     assert engine.last_command["ok"] is False and engine.last_command["command"] == "dance"
 
 
@@ -272,7 +272,7 @@ async def test_swap_out_of_an_empty_vacant_day_lights_the_building(engine, fake_
     await engine.tick()
     assert engine.presence.state == "empty" and fake_ha.calls == []
     fake_ha.lutron_scenes = {"scene.occupied_day": ["light.bar"]}
-    assert await engine.handle_command(_swap(fade_minutes=5))
+    assert await commands.handle(engine, _swap(fade_minutes=5))
     await engine.tick()
     assert engine.presence is None
     assert [c[1] for c in fake_ha.calls if c[0] == "lutron_scene_fade"] == ["fade_to_scene"]  # and the tick does not stop it
@@ -297,7 +297,7 @@ async def _on_a_chosen_day(engine, fake_ha, *, lights_on: bool):
 
 async def test_swap_into_a_vacant_day_with_lights_on_and_nobody_sends_nothing(engine, fake_ha):
     await _on_a_chosen_day(engine, fake_ha, lights_on=True)
-    assert await engine.handle_command({"command": "template", "template_id": "default", "fade_minutes": 0})
+    assert await commands.handle(engine, {"command": "template", "template_id": "default", "fade_minutes": 0})
     assert _outcome(engine) == "quiet"
     await engine.tick()
     assert fake_ha.calls == []
@@ -309,7 +309,7 @@ async def test_swap_into_a_vacant_day_with_lights_on_and_nobody_sends_nothing(en
 
 async def test_swap_into_a_vacant_day_dark_and_empty_stays_dark(engine, fake_ha):
     await _on_a_chosen_day(engine, fake_ha, lights_on=False)
-    assert await engine.handle_command({"command": "template", "template_id": "default", "fade_minutes": 0})
+    assert await commands.handle(engine, {"command": "template", "template_id": "default", "fade_minutes": 0})
     assert _outcome(engine) == "empty"
     await engine.tick()
     assert fake_ha.calls == [] and engine.presence.state == "empty"
@@ -321,7 +321,7 @@ async def test_swap_into_a_vacant_day_dark_and_empty_stays_dark(engine, fake_ha)
 async def test_swap_into_a_vacant_day_with_someone_there_applies(engine, fake_ha):
     await _on_a_chosen_day(engine, fake_ha, lights_on=False)
     fake_ha.set("binary_sensor.motion", "on")
-    assert await engine.handle_command({"command": "template", "template_id": "default", "fade_minutes": 0})
+    assert await commands.handle(engine, {"command": "template", "template_id": "default", "fade_minutes": 0})
     assert fake_ha.calls == [DAY] and engine.presence.state == "in_use"
     assert _outcome(engine) == "applied"
 
@@ -330,7 +330,7 @@ async def test_swap_into_a_vacant_day_with_someone_there_uses_the_fade_asked_for
     await _on_a_chosen_day(engine, fake_ha, lights_on=False)
     fake_ha.set("binary_sensor.motion", "on")
     fake_ha.lutron_scenes = {"scene.day_sunny": ["light.bar"]}
-    assert await engine.handle_command({"command": "template", "template_id": "default", "fade_minutes": 5})
+    assert await commands.handle(engine, {"command": "template", "template_id": "default", "fade_minutes": 5})
     assert _outcome(engine) == "applied" and engine.presence.state == "in_use"
     assert ("lutron_scene_fade", "fade_to_scene", None, {"scene": "scene.day_sunny", "duration": 300}) in fake_ha.calls
     assert DAY not in fake_ha.calls
@@ -342,7 +342,7 @@ async def test_a_long_fade_keeps_expecting_led_changes_until_it_is_over(engine, 
     _templates(engine, fake_ha)
     fake_ha.set("switch.led_day_sunny", "on")  # the running look has landed
     await engine.tick()
-    assert await engine.handle_command(_swap(fade_minutes=45))  # the chapter's own fade is 20 minutes
+    assert await commands.handle(engine, _swap(fade_minutes=45))  # the chapter's own fade is 20 minutes
     want, until = engine.expected_leds["switch.led_day_sunny"]
     assert want == "off" and until - time.time() > 45 * 60
 
@@ -355,14 +355,14 @@ async def test_answer_names_the_new_templates_next_chapter(engine, fake_ha):
         if c["id"] == "meal_lunch_o":  # the chapter after daytime_am_o; the standard day's starts at 11:45
             c["name"], c["start"] = "Late lunch", {"kind": "clock", "time": "13:15"}
     engine.store.put(KIND_TEMPLATE, "occupied", t)
-    await engine.handle_command(_swap(when="next_chapter"))
+    await commands.handle(engine, _swap(when="next_chapter"))
     m = engine.last_command["message"]
     assert "Late lunch" in m and "13:15" in m
 
 
 async def test_answer_for_an_empty_building(engine, fake_ha):
     await _on_a_chosen_day(engine, fake_ha, lights_on=False)
-    assert await engine.handle_command({"command": "template", "template_id": "default", "fade_minutes": 0})
+    assert await commands.handle(engine, {"command": "template", "template_id": "default", "fade_minutes": 0})
     assert _outcome(engine) == "empty"
     assert "stay off" in engine.last_command["message"]
 
@@ -384,7 +384,7 @@ def _another_building(tmp_path: Path):
 async def test_answers_for_lights_on_with_nobody_and_for_a_fade_off(engine, fake_ha, tmp_path):
     # Lights on with nobody on the sensors: the usual quiet time runs.
     await _on_a_chosen_day(engine, fake_ha, lights_on=True)
-    assert await engine.handle_command({"command": "template", "template_id": "default", "fade_minutes": 0})
+    assert await commands.handle(engine, {"command": "template", "template_id": "default", "fade_minutes": 0})
     assert _outcome(engine) == "quiet"
     first = engine.last_command["message"]
 
@@ -405,7 +405,7 @@ async def test_answers_for_lights_on_with_nobody_and_for_a_fade_off(engine, fake
         _freeze(engine, NINE + timedelta(minutes=61))
         await engine.tick()
         assert engine.presence.state == "fading_off"
-        assert await engine.handle_command(_swap(fade_minutes=0))
+        assert await commands.handle(engine, _swap(fade_minutes=0))
         assert _outcome(engine) == "fading_off"
         second = engine.last_command["message"]
     finally:
@@ -418,7 +418,7 @@ async def test_answers_for_lights_on_with_nobody_and_for_a_fade_off(engine, fake
 async def test_answer_when_home_assistant_is_not_connected(engine, fake_ha):
     await _running(engine, fake_ha)
     fake_ha.connected.clear()
-    assert await engine.handle_command(_swap())
+    assert await commands.handle(engine, _swap())
     assert engine.last_command["ok"] is True and "not connected" in engine.last_command["message"]
     assert _plan(engine).template_id == "occupied"
 

@@ -14,7 +14,7 @@ from cadence.api.routes import build_router
 from cadence.engine.engine import KIND_PLAN, KIND_SCENE, KIND_TEMPLATE, Engine
 from cadence.engine.publish import STATUS_ENTITY
 from cadence.models import AwayConfig, CadenceScene, Chapter, ChapterStart, DayPlan, SceneLink, Template, Variant
-from cadence.services import away_periods
+from cadence.services import away_periods, commands
 
 from .test_engine import TZ, _configure, _freeze
 
@@ -449,54 +449,54 @@ def _cmd(**kw) -> dict:
 
 async def test_command_adds_a_period_by_days(engine, fake_ha):
     _setup(engine, fake_ha, period=None)
-    assert await engine.handle_command(_cmd(days=3))
+    assert await commands.handle(engine, _cmd(days=3))
     assert [(p.start, p.end) for p in engine.away_periods()] == [("2026-09-22", "2026-09-24")]
     assert engine.last_command["ok"] and "Sep 24" in engine.last_command["message"]
 
 
 async def test_command_adds_a_period_by_dates(engine, fake_ha):
     _setup(engine, fake_ha, period=None)
-    assert await engine.handle_command(_cmd(start="2026-10-01", end="2026-10-05", fade_minutes="", action=""))  # the script sends '' for blanks
-    assert await engine.handle_command(_cmd(until="2026-09-23T15:00:00"))  # "until" takes the date part
+    assert await commands.handle(engine, _cmd(start="2026-10-01", end="2026-10-05", fade_minutes="", action=""))  # the script sends '' for blanks
+    assert await commands.handle(engine, _cmd(until="2026-09-23T15:00:00"))  # "until" takes the date part
     assert [(p.start, p.end) for p in engine.away_periods()] == [("2026-09-22", "2026-09-23"), ("2026-10-01", "2026-10-05")]
 
 
 async def test_command_refusals_are_reported(engine, fake_ha):
     _setup(engine, fake_ha, period=None)
-    assert not await engine.handle_command(_cmd())
+    assert not await commands.handle(engine, _cmd())
     assert "end date" in engine.last_command["message"]
-    assert not await engine.handle_command(_cmd(end="soon"))
-    assert not await engine.handle_command(_cmd(action="dance"))
+    assert not await commands.handle(engine, _cmd(end="soon"))
+    assert not await commands.handle(engine, _cmd(action="dance"))
     assert engine.away_periods() == []
 
 
 async def test_command_removes_a_period(engine, fake_ha):
     _setup(engine, fake_ha, period=("2026-10-01", "2026-10-05"))
     pid = engine.away_periods()[0].id
-    assert await engine.handle_command(_cmd(action="remove", period_id=pid))
+    assert await commands.handle(engine, _cmd(action="remove", period_id=pid))
     assert engine.away_periods() == []
-    assert not await engine.handle_command(_cmd(action="remove", period_id=pid))
+    assert not await commands.handle(engine, _cmd(action="remove", period_id=pid))
 
 
 async def test_command_ends_away_now(engine, fake_ha):
     await _away(engine, fake_ha)
-    assert await engine.handle_command(_cmd(action="end"))
+    assert await commands.handle(engine, _cmd(action="end"))
     assert engine.away_periods() == [] and engine.away is None
     assert _sent(fake_ha) == [DAY]
     assert "ended" in engine.last_command["message"]
-    assert not await engine.handle_command(_cmd(action="end"))  # nothing to end
+    assert not await commands.handle(engine, _cmd(action="end"))  # nothing to end
 
 
 async def test_ending_keeps_the_days_still_to_come(engine, fake_ha):
     await _away(engine, fake_ha)
     assert away_periods.away_add(engine, "2026-10-10", "2026-10-12")[0]
-    assert await engine.handle_command(_cmd(action="end"))
+    assert await commands.handle(engine, _cmd(action="end"))
     assert [(p.start, p.end) for p in engine.away_periods()] == [("2026-10-10", "2026-10-12")]
 
 
 async def test_go_to_away_lights_now(engine, fake_ha):
     await _visit(engine, fake_ha, lutron=True)
-    assert await engine.handle_command(_cmd(action="now"))
+    assert await commands.handle(engine, _cmd(action="now"))
     assert _sent(fake_ha) == [_fade("scene.away_day", 600)]
     assert engine.away.state == "returning"
     fake_ha.calls.clear()
@@ -510,7 +510,7 @@ async def test_go_to_away_lights_now(engine, fake_ha):
 
 async def test_go_now_needs_away_to_be_on(engine, fake_ha):
     _setup(engine, fake_ha, period=None)
-    assert not await engine.handle_command(_cmd(action="now"))
+    assert not await commands.handle(engine, _cmd(action="now"))
     assert "not on" in engine.last_command["message"]
 
 
@@ -525,7 +525,7 @@ async def test_template_change_while_away_waits_for_a_visit(engine, fake_ha):
             for v in c["variants"]:
                 v["scene_ids"] = ["occ_day"]
     engine.store.put(KIND_TEMPLATE, "occupied", t)
-    assert await engine.handle_command({"command": "template", "template_id": "occupied", "fade_minutes": 0})
+    assert await commands.handle(engine, {"command": "template", "template_id": "occupied", "fade_minutes": 0})
     assert _sent(fake_ha) == []  # the away lights stay
     assert "Away" in engine.last_command["message"]
     assert engine.last_status.template_name == "Away" and engine.last_status.away["normal_template_id"] == "occupied"
@@ -635,7 +635,7 @@ async def test_refusals_read_as_sentences(engine, fake_ha):
         {"start": "soon", "days": 2},
         {},
     ]:
-        assert not await engine.handle_command(_cmd(**kw))
+        assert not await commands.handle(engine, _cmd(**kw))
         message = engine.last_command["message"]
         assert message[0].isupper(), message
 

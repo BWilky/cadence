@@ -32,7 +32,7 @@ from cadence.models import (
     Storyline,
 )
 from cadence.seed import load_seed
-from cadence.services import lamp_editing
+from cadence.services import commands, lamp_editing
 from cadence.store import Store
 from cadence.storylines import forget_storyline, new_storyline_id, scoped
 
@@ -247,7 +247,7 @@ async def _switched(site, eng) -> list[str]:
     app.include_router(build_router(site))
     page, said = TestClient(app), []
     for mode in ("off", "off_today", "on"):
-        assert await eng.handle_command({"command": "switch", "mode": mode})
+        assert await commands.handle(eng, {"command": "switch", "mode": mode})
         answer = page.post("/api/engine/switch", json={"mode": mode}, params={"storyline": eng.storyline}).json()
         assert answer == {"ok": True, "message": eng.last_command["message"]}
         said.append(answer["message"])
@@ -990,7 +990,7 @@ async def test_an_away_request_waiting_when_its_storyline_goes_does_and_says_not
     removing = asyncio.create_task(site.remove("exterior"))
     await _until(lambda: site._lock._waiters, "the removal waiting for the lock")
     sent = {"command": "away", "action": action, "period_id": "p1", "days": 2}
-    pressing = asyncio.create_task(ext.handle_command(sent))
+    pressing = asyncio.create_task(commands.handle(ext, sent))
     await _until(lambda: len(site._lock._waiters) == 2, "the request waiting behind it")
     before = len(store.recent_log(1000))
     fake_ha.calls.clear()

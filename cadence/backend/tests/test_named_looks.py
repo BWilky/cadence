@@ -25,7 +25,7 @@ from cadence.engine.publish import STATUS_ENTITY
 from cadence.engine.site import Site
 from cadence.models import Chapter, ChapterMusic, ChapterStart, NamedCondition, RuleCondition, Template, TemplateRule, Variant, VariantCondition
 from cadence.seed import load_seed
-from cadence.services import conditions
+from cadence.services import commands, conditions
 
 from .conftest import make_engine
 from .test_chapter_ends import _ch, clock
@@ -429,7 +429,7 @@ async def test_a_look_applied_by_hand_with_none_named_is_chosen_the_same_way(eng
     assert _on(eng, fake_ha)[0] == "plain"
     assert conditions.switch_condition(eng, "group_in", DAY, True)[0]
     n = len(fake_ha.calls)
-    assert await eng.handle_command({"command": "apply", "chapter_id": "hall"})
+    assert await commands.handle(eng, {"command": "apply", "chapter_id": "hall"})
     assert _scenes(fake_ha, n) == ["scene.day_sunny"] and eng.applied["variant_key"] == "group"
     assert _lines(eng)[-1] == "Manual apply 'Hall' · Group"
 

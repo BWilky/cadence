@@ -30,7 +30,7 @@ from cadence.models import (
     VariantCondition,
 )
 from cadence.seed import load_seed
-from cadence.services import planner
+from cadence.services import commands, planner
 from cadence.store import Store
 from cadence.storylines import KIND_CHAPTER
 
@@ -363,7 +363,7 @@ async def test_a_day_whose_rules_change_and_set_more_than_the_template_goes_as_i
     run = Run(clock, eng, tmp_path)
 
     async def switch(value: str) -> list:
-        ok = await run.eng.handle_command({"command": "condition", "id": "group_in", "value": value})
+        ok = await commands.handle(run.eng, {"command": "condition", "id": "group_in", "value": value})
         return [ok, run.eng.last_command["message"]]
 
     while when <= at(9, 30, day=23):

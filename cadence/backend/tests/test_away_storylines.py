@@ -14,7 +14,7 @@ from cadence.config import Options
 from cadence.engine.site import Site
 from cadence.models import AwayConfig
 from cadence.seed import load_seed
-from cadence.services import away_periods
+from cadence.services import away_periods, commands
 
 from .conftest import make_engine
 from .test_engine import _configure, _freeze
@@ -165,7 +165,7 @@ async def test_a_period_is_added_from_a_storyline_that_is_not_set_up(store, fake
     ext.store.put("plan", "2026-09-25", {"date": "2026-09-25", "template_id": "exterior_day"})
     await _pass(site)
     fake_ha.calls.clear()
-    assert await ext.handle_command({"command": "away", "action": "add", "start": DAYS[0], "end": DAYS[1]})
+    assert await commands.handle(ext, {"command": "away", "action": "add", "start": DAYS[0], "end": DAYS[1]})
     assert ext.last_command["message"] == "Away is on until Sep 30"
     assert await _pass(site, fake_ha) == ["scene.main_away"]
     assert ext.away is None and site.main.away.state == "away"
@@ -262,7 +262,7 @@ async def test_now_from_either_reaches_both_visits(store, fake_ha, tmp_path, sid
     away_periods.away_add(site.main, *DAYS)
     await _pass(site)
     await _visits(site, fake_ha, "main", "exterior")
-    assert await site.engine(sid).handle_command({"command": "away", "action": "now"})
+    assert await commands.handle(site.engine(sid), {"command": "away", "action": "now"})
     assert site.engine(sid).last_command["message"] == "Going to the away lights"
     await _pass(site)
     assert _looks(fake_ha.calls) == ["scene.exterior_away", "scene.main_away"]
@@ -299,7 +299,7 @@ async def test_the_end_from_either_ends_both(store, fake_ha, tmp_path, sid):
     away_periods.away_add(site.main, *DAYS)
     await _pass(site)
     fake_ha.calls.clear()
-    assert await site.engine(sid).handle_command({"command": "away", "action": "end"})
+    assert await commands.handle(site.engine(sid), {"command": "away", "action": "end"})
     await _pass(site)
     assert _looks(fake_ha.calls) == ["scene.exterior_day", "scene.main_day"]
     assert all(eng.away is None for eng in site.engines.values()) and store.list("away") == []
@@ -309,7 +309,7 @@ async def test_the_end_from_a_storyline_that_is_not_covered(store, fake_ha, tmp_
     site = _two(store, fake_ha, tmp_path, "main")
     away_periods.away_add(site.main, *DAYS)
     await _pass(site)
-    assert await site.engine("exterior").handle_command({"command": "away", "action": "end"})
+    assert await commands.handle(site.engine("exterior"), {"command": "away", "action": "end"})
     assert await _pass(site, fake_ha) == ["scene.main_day"] and site.main.away is None
 
 

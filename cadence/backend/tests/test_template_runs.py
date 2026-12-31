@@ -13,6 +13,7 @@ from cadence.engine.engine import KIND_TEMPLATE
 from cadence.engine.site import Site
 from cadence.models import Chapter, ChapterStart, Template, TemplateRun, Variant
 from cadence.seed import load_seed
+from cadence.services import commands
 
 from .conftest import make_engine
 from .test_away import SENSOR as AWAY_SENSOR
@@ -121,7 +122,7 @@ async def test_a_template_replaced_before_its_chapter_came_on_has_no_run(engine,
     _late_template(engine)
     _freeze(engine, at(6))
     await engine.tick()
-    await engine.handle_command({"command": "template", "template_id": "standard_day"})
+    await commands.handle(engine, {"command": "template", "template_id": "standard_day"})
     _freeze(engine, at(7))
     await engine.tick()
     assert "late" not in engine.template_runs
@@ -131,7 +132,7 @@ async def test_a_template_replaced_before_its_chapter_came_on_has_no_run(engine,
 async def test_a_choice_by_hand_records_chosen(engine, fake_ha):
     _templates(engine, fake_ha)
     await engine.tick()
-    await engine.handle_command(_swap())
+    await commands.handle(engine, _swap())
     await engine.tick()
     assert engine.template_runs["occupied"][0]["via"] == "chosen"
     assert engine.template_runs["standard_day"][0]["via"] == "default"
@@ -140,7 +141,7 @@ async def test_a_choice_by_hand_records_chosen(engine, fake_ha):
 async def test_a_change_from_the_next_chapter_records_at_the_next_chapter(engine, fake_ha):
     _templates(engine, fake_ha)
     await engine.tick()
-    await engine.handle_command(_swap(when="next_chapter"))
+    await commands.handle(engine, _swap(when="next_chapter"))
     await engine.tick()
     assert "occupied" not in engine.template_runs
     _freeze(engine, at(11, 45))
@@ -160,7 +161,7 @@ async def test_away_visit_away_in_one_day_is_one_run_each(engine, fake_ha):
     await engine.tick()
     await fake_ha.fire(AWAY_SENSOR, "on")
     await engine.tick()
-    await engine.handle_command({"command": "away", "action": "now"})
+    await commands.handle(engine, {"command": "away", "action": "now"})
     await engine.tick()
     _freeze(engine, at(9, 30))
     await engine.tick()

@@ -14,7 +14,7 @@ from cadence.engine import lamp_runner
 from cadence.engine.engine import Engine
 from cadence.models import CadenceScene, LampColour, LampGroup, LampLevel, LampScene
 from cadence.seed import load_seed
-from cadence.services import lamp_editing
+from cadence.services import commands, lamp_editing
 
 from .conftest import make_engine, quick_lamp_checks
 from .test_engine import TZ, _configure, _freeze  # main at 09:00 on 2026-09-22 is in Day, sunny
@@ -200,10 +200,10 @@ async def test_a_command_for_an_unknown_storyline_is_answered_by_main(engine, st
 
 async def test_a_direct_command_with_no_storyline_is_for_that_engine(engine, store, fake_ha, tmp_path):
     ext = _storyline(store, fake_ha, tmp_path)
-    assert await ext.handle_command({"command": "switch", "mode": "off"}, {}) is True
+    assert await commands.handle(ext, {"command": "switch", "mode": "off"}, {}) is True
     assert ext.paused is not None and engine.paused is None
     assert ext.last_command["ok"] is True
-    assert await ext.handle_command({"command": "switch", "mode": "on", "storyline": "main"}, {}) is False
+    assert await commands.handle(ext, {"command": "switch", "mode": "on", "storyline": "main"}, {}) is False
     assert ext.paused is not None
 
 

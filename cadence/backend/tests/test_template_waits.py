@@ -10,6 +10,7 @@ import pytest
 
 from cadence.engine.engine import KIND_PLAN, KIND_TEMPLATE, Engine
 from cadence.models import DayPlan, MusicAction, PresenceRuntime
+from cadence.services import commands
 
 from .test_engine import _freeze
 from .test_template_command import DAY, NINE, OCC, _on_a_chosen_day, _outcome, _templates, _vacant_mode
@@ -75,7 +76,7 @@ async def test_the_hold_a_waiting_switch_began_does_not_time_out(engine, fake_ha
     engine.store.put(KIND_PLAN, "2026-09-22", DayPlan(date="2026-09-22", template_id="occupied").model_dump())
     await engine.tick()
     fake_ha.calls.clear()
-    assert await engine.handle_command(_to_default())
+    assert await commands.handle(engine, _to_default())
     assert _outcome(engine) == "quiet" and engine.hold.active
     _freeze(engine, NINE + timedelta(minutes=31))  # nobody has ever been on the sensor
     await engine.tick()
@@ -92,7 +93,7 @@ async def test_the_first_person_into_an_empty_building_gets_the_new_templates_mu
     await engine.tick()
     await _settle()
     fake_ha.calls.clear()
-    assert await engine.handle_command(_to_default())
+    assert await commands.handle(engine, _to_default())
     assert _outcome(engine) == "empty" and fake_ha.calls == []
     await fake_ha.fire(MOTION, "on")
     await engine.tick()
@@ -107,7 +108,7 @@ async def test_music_keep_leaves_the_music_for_the_first_person_in(engine, fake_
     await engine.tick()
     await _settle()
     fake_ha.calls.clear()
-    assert await engine.handle_command(_to_default(music="keep"))
+    assert await commands.handle(engine, _to_default(music="keep"))
     assert _outcome(engine) == "empty"
     await fake_ha.fire(MOTION, "on")
     await engine.tick()
@@ -124,7 +125,7 @@ async def test_a_light_switched_on_by_hand_on_the_switchs_tick_keeps_its_hold(en
     assert engine.presence.state == "empty" and engine.presence.led_confirmed
     fake_ha.calls.clear()
     fake_ha.set("switch.led_all_off", "off")  # someone switched a light on at the wall, just before the switch
-    assert await engine.handle_command({"command": "template", "template_id": "occupied", "fade_minutes": 0})
+    assert await commands.handle(engine, {"command": "template", "template_id": "occupied", "fade_minutes": 0})
     assert _outcome(engine) == "quiet"
     assert fake_ha.calls == [] and engine.hold.active and engine.presence.state == "in_use"
     assert engine.applied["noted"] and engine.applied["music"]["key"] is None
@@ -154,7 +155,7 @@ async def test_a_light_touched_during_the_fade_off_on_the_switchs_tick_keeps_its
     await fake_ha.emit_event("lutron_scene_fade_released", {"job_id": 1, "entity_id": "light.bar", "reason": "override"})
     _freeze(engine, touched + timedelta(seconds=3))
     fake_ha.calls.clear()
-    assert await engine.handle_command({"command": "template", "template_id": "occupied", "fade_minutes": 0})
+    assert await commands.handle(engine, {"command": "template", "template_id": "occupied", "fade_minutes": 0})
     assert _outcome(engine) == "quiet"
     assert engine.hold.active and engine.presence.state == "in_use"
     assert OCC not in fake_ha.calls and DAY not in fake_ha.calls
@@ -166,7 +167,7 @@ async def test_a_light_touched_during_the_fade_off_on_the_switchs_tick_keeps_its
 async def _quiet_switch(engine, fake_ha):
     """Lights on, nobody on the sensor: today switched to the default, which runs only when occupied."""
     await _on_a_chosen_day(engine, fake_ha, lights_on=True)
-    assert await engine.handle_command(_to_default())
+    assert await commands.handle(engine, _to_default())
     assert _outcome(engine) == "quiet" and engine.hold.active and fake_ha.calls == []
     m = engine.last_command["message"]
     assert "fade off after the quiet time" in m and "new look" in m
@@ -192,7 +193,7 @@ async def test_the_first_person_in_after_a_quiet_switch_gets_its_music(engine, f
     await engine.tick()
     await _settle()
     fake_ha.calls.clear()
-    assert await engine.handle_command(_to_default())
+    assert await commands.handle(engine, _to_default())
     assert _outcome(engine) == "quiet"
     _freeze(engine, NINE + timedelta(minutes=10))
     await fake_ha.fire(MOTION, "on")
@@ -235,7 +236,7 @@ async def test_a_light_touched_by_hand_after_the_switch_keeps_its_hold(engine, f
 
 async def test_a_later_switch_settles_it(engine, fake_ha):
     await _quiet_switch(engine, fake_ha)
-    assert await engine.handle_command(_to_default(when="next_chapter"))
+    assert await commands.handle(engine, _to_default(when="next_chapter"))
     assert not engine.presence.awaits_arrival
 
 

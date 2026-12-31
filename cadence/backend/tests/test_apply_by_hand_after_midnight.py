@@ -11,6 +11,7 @@ from datetime import datetime, timedelta
 import pytest
 
 from cadence.models import ChapterMusic, ChapterStart, MusicAction, Variant, VariantCondition
+from cadence.services import commands
 
 from .conftest import make_engine, quick_lamp_checks
 from .test_after_midnight import LATE, _entering, _held_past_midnight, _night, _scene, _sent
@@ -91,7 +92,7 @@ async def test_apply_again_under_yesterdays_evening_sends_its_look(site):
     assert await site.manual_apply(None, None) is True
     assert _sent(site.ha.calls) == [EVENING] and _of(site) == (D, "evening", "on")
     assert await _ten_ticks(site, 0, 32) == []
-    await site.handle_command({"command": "apply"})  # (the same from a card)
+    await commands.handle(site, {"command": "apply"})  # (the same from a card)
     assert site.last_command["message"] == "Applied" and _of(site) == (D, "evening", "on")
 
 

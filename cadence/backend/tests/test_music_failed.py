@@ -8,6 +8,7 @@ from datetime import datetime
 from cadence.config import Options
 from cadence.engine.engine import Engine
 from cadence.engine.publish import STATUS_ENTITY, music_summary
+from cadence.services import commands
 
 from .test_engine import TZ, _configure, _freeze
 from .test_publish import _give_music, _last, _settle
@@ -97,7 +98,7 @@ async def test_a_slow_refusal_does_not_overwrite_a_later_try_that_worked(engine,
     _freeze(engine, datetime(2026, 9, 22, 9, 0, tzinfo=TZ))
     await engine.tick()
     await _settle()
-    assert await engine.handle_command({"command": "apply", "chapter_id": "daytime_am"})  # the second try works at once
+    assert await commands.handle(engine, {"command": "apply", "chapter_id": "daytime_am"})  # the second try works at once
     await _settle()
     give_up.set()  # only now does the first one come back with its refusal
     rows = await _rows(engine, fake_ha)
@@ -112,7 +113,7 @@ async def test_a_dry_run_does_not_clear_a_real_mark(engine, fake_ha):
     await _rows(engine, fake_ha)
     engine.opts.dry_run = True
     assert engine.is_dry_run()
-    assert await engine.handle_command({"command": "apply", "chapter_id": "daytime_am"})  # nothing is sent
+    assert await commands.handle(engine, {"command": "apply", "chapter_id": "daytime_am"})  # nothing is sent
     rows = await _rows(engine, fake_ha)
     assert rows["daytime_am"]["music"][0]["failed"] is True
 
@@ -148,7 +149,7 @@ async def test_errors_are_dropped_before_cover_art_near_the_recorders_limit(engi
     rows, size = await published(pad)
     assert MAX_ATTR_BYTES - 1500 < size < MAX_ATTR_BYTES and all("image" in m for m in rows["daytime_am"]["music"])
     fake_ha.failing[PLAY] = "x" * 400  # eight refusals with long errors push it over
-    assert await engine.handle_command({"command": "apply", "chapter_id": "daytime_am"})
+    assert await commands.handle(engine, {"command": "apply", "chapter_id": "daytime_am"})
     rows, size = await published(pad)
     music = rows["daytime_am"]["music"]
     assert size < MAX_ATTR_BYTES
@@ -164,7 +165,7 @@ async def test_the_mark_goes_when_the_action_works_on_a_later_try(engine, fake_h
     rows = await _rows(engine, fake_ha)
     assert rows["daytime_am"]["music"][0]["failed"] is True
     del fake_ha.failing[PLAY]
-    assert await engine.handle_command({"command": "apply", "chapter_id": "daytime_am"})
+    assert await commands.handle(engine, {"command": "apply", "chapter_id": "daytime_am"})
     rows = await _rows(engine, fake_ha)
     assert "failed" not in rows["daytime_am"]["music"][0]
 
