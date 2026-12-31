@@ -404,3 +404,8 @@ def make_engine(store: Store, fake_ha: FakeHA, tmp_path: Path, *, connect: bool 
 def engine(store: Store, fake_ha: FakeHA, tmp_path: Path) -> Engine:
     load_seed(store, "starter")
     return make_engine(store, fake_ha, tmp_path)
+
+
+async def press(engine: Engine, chapter_id: str | None, variant_key: str | None) -> bool:
+    """A look applied by hand, as the app's button does it: whether it was."""
+    return (await engine.by_request.look(chapter_id, variant_key))[0]

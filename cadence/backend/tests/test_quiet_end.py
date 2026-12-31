@@ -40,7 +40,7 @@ from cadence.models import (
 from cadence.seed import load_seed
 from cadence.services import conditions
 
-from .conftest import FakeHA, make_engine, quick_lamp_checks
+from .conftest import FakeHA, make_engine, press, quick_lamp_checks
 from .test_after_midnight import _scene, marked
 from .test_away import _setup as _away_setup
 from .test_carried_day import ZONE, at
@@ -928,7 +928,7 @@ async def test_the_chapters_music_is_still_its_own_during_the_fade_out(store, fa
     _quiet_since(ha, "21:40")
     await _tick(e, at("21:55"))
     assert e.look_on.record["music"] == on
-    assert await e.by_request.look("evening", "on")
+    assert await press(e, "evening", "on")
     await _tick(e, at("21:56"))
     assert e.look_on.record["music"] == on and _music_calls(ha.calls) == []
 
@@ -1140,7 +1140,7 @@ async def test_a_look_applied_by_hand_ends_the_fade_out(site):
     _quiet_since(ha, "21:40")
     await _tick(e, at("21:55"))
     ha.calls.clear()
-    assert await e.by_request.look("evening", "on")
+    assert await press(e, "evening", "on")
     assert _pressed(ha.calls) == ["scene.evening"] and "closing" not in e.look_on.record
     assert _faded(await _tick(e, at("21:58"))) == [("scene.night_quiet", 600)]
     assert e.look_on.record["closing"] == {"since": at("21:58").isoformat(), "until": at("22:08").isoformat()}
@@ -1308,7 +1308,7 @@ async def site_with_lamps(store, fake_ha, tmp_path, monkeypatch):
     _lamps(e, "evening", "evening_dark", {"light.a": 40, "light.b": 40})
     _lamps(e, "night", "night_quiet", {"light.b": 10})
     e.lamps.clock = lambda: e.now().timestamp()
-    assert await e.by_request.look("evening", "on")
+    assert await press(e, "evening", "on")
     await e.lamps.settle()
     assert [ha.attr(x, "brightness") for x in ("light.a", "light.b", "light.c")] == [102, 102, None]
     await ha.fire("switch.led_evening", "on")

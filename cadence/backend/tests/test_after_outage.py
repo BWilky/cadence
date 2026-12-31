@@ -18,7 +18,7 @@ from cadence.models import ChapterDef, ChapterMusic, LampColour, LampGroup, Lamp
 from cadence.seed import load_seed
 from cadence.services import away_periods, lamp_editing
 
-from .conftest import make_engine, quick_lamp_checks
+from .conftest import make_engine, press, quick_lamp_checks
 from .test_away import _setup as _away_setup
 from .test_engine import _configure, _freeze
 from .test_hold_for import FADE_BACK, HALL, SUNNY, _by_hand, _chapter, _hold_for, _logged, _settle, _touching
@@ -285,7 +285,7 @@ async def test_a_look_sent_by_the_tick_that_connected_part_way_is_not_sent_twice
 async def test_a_look_picked_by_hand_just_before_that_tick_stands(engine, fake_ha):
     await _lit(engine, fake_ha)
     await _cut_off(engine, fake_ha, NINE, NINE + HOUR)
-    assert await engine.by_request.look("daytime_am", "sunny")
+    assert await press(engine, "daytime_am", "sunny")
     assert _looks(fake_ha) == [AT_ONCE]
     await _tick(engine, NINE + HOUR)
     assert not _logged(engine, "Back after") and _looks(fake_ha) == [AT_ONCE]  # not again, over the chapter's fade
@@ -296,7 +296,7 @@ async def test_a_look_picked_while_home_assistant_was_away_is_sent_when_it_is_ba
     await _lit(engine, fake_ha)
     _lose(engine, fake_ha)
     _freeze(engine, NINE + timedelta(minutes=30))
-    assert await engine.by_request.look("daytime_am", "sunny")
+    assert await press(engine, "daytime_am", "sunny")
     fake_ha.calls.clear()  # (the fake answers with no connection; Home Assistant would not have)
     _connect(engine, fake_ha)
     await _tick(engine, NINE + HOUR)
@@ -601,7 +601,7 @@ async def test_a_fade_from_before_the_setting_was_on_is_known_by_its_lamps(engin
 
 async def test_a_look_sent_at_once_has_no_fade_left(engine, fake_ha):
     await _lit(engine, fake_ha)
-    assert await engine.by_request.look("daytime_am", "sunny")
+    assert await press(engine, "daytime_am", "sunny")
     assert "fade_ends" not in engine.look_on.record
     fake_ha.calls.clear()
     await _cut_off(engine, fake_ha, NINE, NINE + timedelta(minutes=12))
@@ -751,7 +751,7 @@ async def _ends_template_while_off(engine) -> str:
 
 
 async def _ends_by_hand(engine) -> str:
-    assert await engine.by_request.look("daytime_am", "sunny")
+    assert await press(engine, "daytime_am", "sunny")
     return "Manual apply "
 
 
@@ -814,7 +814,7 @@ async def test_a_look_picked_while_cut_off_again_does_not_end_the_wait(engine, f
     """With no connection it never reached the lights."""
     await _loading(engine, fake_ha)
     _lose(engine, fake_ha)
-    assert await engine.by_request.look("daytime_am", "sunny")
+    assert await press(engine, "daytime_am", "sunny")
     fake_ha.calls.clear()
     fake_ha.set(LED, "off")
     _connect(engine, fake_ha)
@@ -2013,7 +2013,7 @@ async def test_a_look_applied_by_hand_as_cadence_is_back_sets_them_right(engine,
     if ticked:
         await _nights_tick(again, _night(20, 20))
         assert set(again.lamps.left) == set(DOORS) and not _logged(again, "Back after")  # (it waits)
-    assert await again.by_request.look(None, None)
+    assert await press(again, None, None)
     await again.lamps.settle()
     assert _shows(fake_ha) == EVENING and again.lamps.left == {}
     await _nights_tick(again, _night(20, 21))
@@ -2293,7 +2293,7 @@ async def test_nor_does_a_look_applied_by_hand_before_the_first_tick(engine, fak
     again, start = await _host_restarted(engine, fake_ha, store, tmp_path)
     again.monotonic = lambda: (start + timedelta(minutes=8)).timestamp()  # type: ignore[method-assign]
     _freeze(again, start + timedelta(minutes=8))
-    assert await again.by_request.look(None, None)
+    assert await press(again, None, None)
     await again.lamps.settle()
     assert set(again.lamps.left) == {SWITCH} and _shows(fake_ha) == {**EVENING, SWITCH: 0} and not _logged(again, "set right too")
 
@@ -2391,7 +2391,7 @@ async def test_a_door_light_the_look_does_not_name(engine, fake_ha, store, tmp_p
     await _cabins(engine, fake_ha, _night(23, 30))
     levels = {DOOR: LampLevel(brightness=0), PATH: LampLevel(brightness=40)}
     lamp_editing.save_lamp_scene(engine, LampScene(id="night", name="night", tone=LampColour(kelvin=2700), levels=levels))
-    assert await engine.by_request.look(None, None)
+    assert await press(engine, None, None)
     await engine.lamps.settle()
     await _guest(fake_ha, SWITCH, 100)
     assert engine.lamps.left == {SWITCH: None}

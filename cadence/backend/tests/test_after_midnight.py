@@ -20,7 +20,7 @@ from cadence.store import KIND_RUNTIME
 
 from . import test_chapter_ends as ends
 from . import test_engine
-from .conftest import make_engine, quick_lamp_checks
+from .conftest import make_engine, press, quick_lamp_checks
 from .test_away import AWAY_NIGHT
 from .test_away import _setup as _away_setup
 from .test_chapter_ends import (
@@ -1216,7 +1216,7 @@ async def test_apply_again_answers_for_the_night_as_for_a_carried_chapter(engine
     ):
         await _tick(engine, when)
         n = len(fake_ha.calls)
-        assert await engine.by_request.look(None, None)
+        assert await press(engine, None, None)
         assert _sent(fake_ha.calls[n:]) == [look]
         assert (engine.look_on.record["chapter_id"], engine.look_on.record["date"]) == (chapter, D)
 
@@ -1233,7 +1233,7 @@ async def test_apply_again_in_a_gap_the_default_fills_applies_the_default(engine
     await _tick(engine, at(23, 5))
     await _tick(engine, at(0, 30, day=23))
     n = len(fake_ha.calls)
-    assert await engine.by_request.look(None, None)
+    assert await press(engine, None, None)
     assert _sent(fake_ha.calls[n:]) == [CLOUDY]
     assert (engine.look_on.record["chapter_id"], engine.look_on.record["date"]) == ("default:night", D)
 

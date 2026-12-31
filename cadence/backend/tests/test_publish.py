@@ -65,9 +65,10 @@ async def test_apply_resume_and_show_commands(engine, fake_ha):
     engine.hold.record.active = True
     assert await commands.handle(engine, {"command": "resume"})
     assert not engine.hold.active
-    first = engine.last_status.timeline[0]
-    assert await commands.handle(engine, {"command": "apply", "chapter_id": first.chapter_id})
-    assert engine.look_on.record["chapter_id"] == first.chapter_id
+    first, last = engine.last_status.timeline[0], engine.last_status.timeline[-1]
+    assert not await commands.handle(engine, {"command": "apply", "chapter_id": first.chapter_id})  # it is over
+    assert await commands.handle(engine, {"command": "apply", "chapter_id": last.chapter_id})
+    assert engine.look_on.record["chapter_id"] == last.chapter_id
     assert await commands.handle(engine, {"command": "show", "tab": "today", "screens": "tablets"})
     await engine.tick()
     await _settle()

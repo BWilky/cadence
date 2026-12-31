@@ -324,13 +324,13 @@ async def test_variant_change_names_both_labels(engine, fake_ha):
 async def test_manual_apply_is_an_applied_event(engine, fake_ha):
     await _into_lobby_day(engine, fake_ha)
     assert engine.last_status.transition is not None
-    nxt = engine.last_status.next_chapter
-    assert await commands.handle(engine, {"command": "apply", "chapter_id": nxt["id"]})
+    now, look = engine.last_status.chapter, engine.last_status.variant
+    assert await commands.handle(engine, {"command": "apply", "chapter_id": now["id"]})
     assert engine.look_on.transition is None  # a look applied by hand comes up at once
-    await engine.tick()  # settles the event (and, as before this change, brings the clock's chapter back)
+    await engine.tick()  # settles the event
     applied = [e for e in engine.last_status.events if e["type"] == "applied"]
     assert len(applied) == 1
-    assert (applied[0]["name"], applied[0]["variant"]) == (nxt["name"], "Dark")
+    assert (applied[0]["name"], applied[0]["variant"]) == (now["name"], look["label"])
 
 
 def _sensor_day(engine, fake_ha):

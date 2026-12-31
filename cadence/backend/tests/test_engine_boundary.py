@@ -56,6 +56,7 @@ ASYNC = {
     "switch.on",
     "sender.send",
     "by_request.look",
+    "by_request.back_to_schedule",
     "by_request.try_scene",
     "fade_off.start",
     "fade_off.land",

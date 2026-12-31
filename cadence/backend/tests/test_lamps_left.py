@@ -16,7 +16,7 @@ from cadence.models import CadenceScene, Chapter, ChapterDef, ChapterOverride, C
 from cadence.services import lamp_editing
 from cadence.store import KIND_RUNTIME
 
-from .conftest import make_engine, quick_lamp_checks
+from .conftest import make_engine, press, quick_lamp_checks
 from .test_chapter_ends import _ch, _fresh, at, clock
 from .test_engine import TZ, _configure, _freeze
 from .test_lamps_engine import CT, NINE, _give
@@ -1047,7 +1047,7 @@ async def test_the_first_chapter_of_the_next_day_takes_it_back(engine, fake_ha):
 
 async def test_a_look_applied_by_hand_leaves_the_door_light(engine, fake_ha):
     await _door_changed(engine, fake_ha)
-    assert await engine.by_request.look("daytime_am", "sunny")
+    assert await press(engine, "daytime_am", "sunny")
     await engine.lamps.settle()
     assert not _lamp_calls(fake_ha, "light.a") and set(engine.lamps.left) == {"light.a"}
     assert _lamp_calls(fake_ha, "light.b") or fake_ha.attr("light.b", "brightness") == 102
@@ -1191,12 +1191,12 @@ async def test_a_look_applied_by_hand_after_midnight_does_not_end_last_nights_ma
     await fake_ha.fire("light.a", "off")  # marked on day D, switched off
     fake_ha.calls.clear()
     _freeze(engine, datetime(2026, 9, 23, 6, 0, tzinfo=TZ) - timedelta(hours=5))  # 01:00 on D+1
-    assert await engine.by_request.look("breakfast", None)  # a chapter of D+1 that starts at 07:30
+    assert await press(engine, "breakfast", "light")  # a look of a chapter of D+1 that starts at 07:30
     await engine.lamps.settle()
     assert engine.look_on.record["date"] == "2026-09-23"
     assert not _lamp_calls(fake_ha, "light.a")
     assert set(engine.lamps.left) == {"light.a"} and engine.lamps.night == "2026-09-22"
-    await _tick_at(engine, datetime(2026, 9, 23, 6, 50, tzinfo=TZ))  # the first chapter of D+1 (06:46) starts on the schedule
+    await _tick_at(engine, datetime(2026, 9, 23, 8, 30, tzinfo=TZ))  # the chapter of D+1 after it starts on the schedule
     assert engine.lamps.left == {} and _lamp_calls(fake_ha, "light.a")
 
 

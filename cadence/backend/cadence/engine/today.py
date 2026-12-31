@@ -28,6 +28,15 @@ class Moment:
 
 
 @dataclass(frozen=True)
+class ByHand:
+    """A look a person asked for, which the next tick sends (`ByRequest.look`)."""
+
+    fade_seconds: float
+    music: str  # when the chapter's music runs (`Send.music`)
+    new: bool  # the chapter was started early by it; False: the one running, sent again
+
+
+@dataclass(frozen=True)
 class Start:
     """What a tick has from its beginning, whatever is waited for or changes meanwhile."""
 
@@ -35,6 +44,7 @@ class Start:
     mono: float  # the monotonic clock at that moment, to judge an outage by
     connected: bool  # whether Home Assistant was there. Whether it is there now is asked anew, wherever it matters
     swap: Swap | None  # the template change a person asked for, which this tick carries out
+    by_hand: ByHand | None = None  # the look a person asked for, likewise
 
 
 @dataclass(frozen=True)

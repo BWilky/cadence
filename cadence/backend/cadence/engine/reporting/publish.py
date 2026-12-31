@@ -329,9 +329,8 @@ def build_entities(
         "template": st.template_name,
         "template_kind": st.template_kind,
         "template_reason": st.template_reason,
-        "chapter": (
-            {"id": ch.get("id"), "name": ch.get("name"), "color": ch.get("color"), "start": ch.get("start"), "kind": ch.get("kind")} if ch else None
-        ),
+        # `by` ("hand") only for a chapter a person started before its time.
+        "chapter": {**{k: ch.get(k) for k in ("id", "name", "color", "start", "kind")}, **({"by": ch["by"]} if "by" in ch else {})} if ch else None,
         "variant": st.variant,
         "scenes": [sc.get("name") for sc in st.scenes],
         # `pending` is always true or false: the default after a fixed end, or at midnight, carries no `pending_condition`.

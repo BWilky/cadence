@@ -95,6 +95,8 @@ class Status:
                 **({"end": current.end, "end_pending": current.end_pending} if has_own_end(current) else {}),
                 # Only while the default runs.
                 **({"beneath": True} if beneath is not None and beneath.running is not None else {}),
+                # Only for a chapter a person started before its time.
+                **({"by": "hand"} if current.by == "hand" else {}),
             }
         if beneath is not None and beneath.next is not None:
             next_chapter = dict(beneath.next)  # a chapter whose end comes first runs: the default is next

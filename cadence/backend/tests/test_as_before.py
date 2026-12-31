@@ -52,7 +52,7 @@ from cadence.store import KIND_RUNTIME, Store
 from cadence.storylines import KIND_STORYLINE
 
 from . import conftest
-from .conftest import FakeHA, make_engine
+from .conftest import FakeHA, make_engine, press
 from .test_engine import TZ, _configure
 
 RECORD = Path(__file__).parent / "data" / "as_always_0_30.json"
@@ -427,7 +427,7 @@ async def _whole_day(monkeypatch, tmp_path: Path, name: str, *, late: bool, occu
         elif hhmm == "22 09:30":
             run.eng.hold.begin("The lights were changed by hand")
         elif hhmm == "22 11:00":
-            answer["apply_again"] = await run.eng.by_request.look(None, None)
+            answer["apply_again"] = await press(run.eng, None, None)
         elif hhmm == "22 12:00":
             await run.restart()
         elif hhmm == "22 14:00":

@@ -246,6 +246,7 @@ def _day(engine: Engine, made: Parts, stored: dict, ask: Asks, tell: Tells) -> N
     made.fixed_day = FixedDay(stored.get("calendar_says"), ha, ask, tell, place, made.conditions, made.decision, made.defaults)
     made.template_change = TemplateChange(
         ask, tell, exec=made.exec, lock=engine.lock, decision=made.decision, rules_today=made.rules_today, defaults=made.defaults,
+        remembered=made.remembered,
         save_plan=lambda plan: engine.save_plan(plan),
         say_template=lambda after, when: made.day_journal.say_template(after, when),
         off_words=lambda: made.switch.words() if made.switch.paused is not None else None,
@@ -385,10 +386,12 @@ def _what_goes_out(engine: Engine, made: Parts, ask: Asks, tell: Tells) -> None:
     )
     made.by_request = ByRequest(
         ask, tell, lock=engine.lock, exec=made.exec, lamps=made.lamps, rows=made.rows, choices=made.choices, timetable=made.timetable,
-        chapter_holds=made.chapter_holds, remembered=made.remembered, hold=made.hold, only_occupied=made.only_occupied,
+        starts=made.starts, remembered=made.remembered, hold=made.hold, only_occupied=made.only_occupied,
         look_watch=made.look_watch, look_on=made.look_on, look_lamps=made.look_lamps, sender=made.sender,
         sky_ctx=lambda: made.daylight.context(made.daylight.sky.state),
         put_look_back=made.look_back.put_back,
+        tick_sends=lambda: made.switch.paused is None and engine.ha.connected.is_set(),
+        tick=lambda: engine.tick(),
     )
 
 

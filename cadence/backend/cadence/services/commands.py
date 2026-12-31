@@ -8,6 +8,7 @@ import math
 from datetime import date
 from typing import TYPE_CHECKING, Any
 
+from ..engine.day.template_change import read_fade_minutes
 from ..engine.schedule import add_days
 from ..storylines import MAIN, storyline_ids
 from . import away_periods, conditions
@@ -86,10 +87,20 @@ async def _run(engine: Engine, cmd: str, data: dict, who: str | None) -> tuple[b
         engine.look_back.resume("released from Home Assistant")
         return True, "Hold released"
     if cmd == "apply":
-        ok = await engine.by_request.look(data.get("chapter_id") or None, data.get("variant_key") or data.get("variant") or None)
+        # With `"music": "auto"` the chapter's own music that is on goes on; without it, it is started again.
+        music = "once" if str(data.get("music")).strip().lower() == "auto" else "run"
+        try:
+            fade = read_fade_minutes(data) or 0
+        except ValueError as exc:
+            ok, message = False, str(exc)
+        else:
+            look = data.get("variant_key") or data.get("variant") or None
+            ok, message = await engine.by_request.look(data.get("chapter_id") or None, look, fade_minutes=fade, music=music)
         if not ok:
-            engine.activity.log("warning", "command", "Apply from Home Assistant: nothing to apply", detail)
-        return ok, "Applied" if ok else "Nothing to apply"
+            engine.activity.log("warning", "command", f"Apply from Home Assistant: {message or 'nothing to apply'}", detail)
+        return ok, message or "Nothing to apply"
+    if cmd == "schedule":
+        return await engine.by_request.back_to_schedule()
     if cmd == "template":
         return await engine.template_change.ask(data, who)
     if cmd == "away":

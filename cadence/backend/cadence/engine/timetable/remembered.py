@@ -25,6 +25,12 @@ class Remembered:
         """Started, let go, ended (none of these: None), started early (likewise)."""
         return self.triggered, self.released, self.ended or None, self.early or None
 
+    def forget_early(self, day: date) -> bool:
+        """The day goes back to its schedule: what was started early on it was not. False: nothing was."""
+        kept = {k: v for k, v in self.early.items() if k.split("|")[0] != day.isoformat()}
+        self.early, was = kept, self.early
+        return len(kept) < len(was)
+
     def prune(self, day: date) -> None:
         keep = {day.isoformat(), add_days(day, -1).isoformat()}
         self.triggered = {k: v for k, v in self.triggered.items() if k.split("|")[0] in keep}

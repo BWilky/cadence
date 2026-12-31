@@ -5,10 +5,12 @@ Whatever can be asked for by hand is asked for on a page (a route) and from a ca
 on once more, a chapter and a look by name, another template for today, at once and from the next chapter. Resume is asked for on the page,
 and a scene is tried from its editor. Periods of Away are for later: what counts here is what the one who asks for them is told.
 
-Three things in it are faults of 0.31.0, kept here as they were; the script says `FAULT` where each shows, for whoever mends it. A chapter
-started by hand is gone again at once, unless it is one that waits for something. So is a look picked by hand while its chapter goes by the
-sky; and when the look that took its place has come up, Cadence takes that for somebody's change and holds it. And a scene tried while a
-look is still coming up stays on, with no hold that Resume could end."""
+Two things in it are faults of 0.31.0, kept here as they were; the script says `FAULT` where each shows, for whoever mends it. A look picked
+by hand is gone again at once while its chapter goes by the sky; and when the look that took its place has come up, Cadence takes that for
+somebody's change and holds it. And a scene tried while a look is still coming up stays on, with no hold that Resume could end.
+
+A third is mended (0.33.0): a chapter still to come, started by hand, was gone again at once. It was taken out of the script, which was
+recorded once more on 0.31.0; `test_skip_ahead.py` has what such a start does now."""
 
 import json
 from datetime import datetime
@@ -52,7 +54,7 @@ def plays(playlist: str) -> ChapterMusic:
 def the_gallery() -> dict:
     """The gallery's two days. An open day: Morning, whose look is picked once; the tour, when its door opens or at 14:00; Afternoon, whose
     look follows the sky. A private view: Setting up, Guests, with the same music as the tour, and Speeches."""
-    door_opens = ChapterStart(kind="sensor", entity_id=TOUR_DOOR, earliest="11:00", latest="14:00")
+    door_opens = ChapterStart(kind="sensor", entity_id=TOUR_DOOR, earliest="10:30", latest="14:00")
     by_the_sky = [look("bright", "bright", "Bright", sky=["sunny"]), look("soft", "soft", "Soft")]
     the_tour = [look("film", "film", "For the film"), look("tour")]  # (with no condition on either, the last is the one)
     settings = Settings(
@@ -148,15 +150,14 @@ async def script(site: TapedSite) -> None:
     await site.until("10:25")
     site.mark("the other look of the chapter that is on, by name: on the page")
     await site.ask("POST", "/api/engine/apply", json={"chapter_id": "morning", "variant_key": "bright"})
-    await site.until("10:30")
-    site.mark(FAULT + "a chapter still to come, by name: on the page. Morning is back within the second, with the look and the music it began with")
-    await site.ask("POST", "/api/engine/apply", json={"chapter_id": "afternoon", "variant_key": "soft"})
     await site.until("10:35")
     site.mark("a chapter that is not in the day: on the page and from a card")
     await site.ask("POST", "/api/engine/apply", json={"chapter_id": "guests"})
     await ben_asks(site, "apply", chapter_id="guests")
     await site.until("10:40")
-    site.mark("the tour, before its door has opened, with the look for the film: from a card. It has begun, and stays")
+    site.mark("the tour's door opens; then the look for the film, by name: from a card. It stays")
+    await site.state(TOUR_DOOR, "on")
+    await site.until("10:41")
     await ben_asks(site, "apply", chapter_id="tour", variant="film")
 
     await site.until("10:50")
@@ -249,9 +250,6 @@ async def script(site: TapedSite) -> None:
     await site.until("15:20")
     site.mark("the yard's look once more: on the page")
     await site.ask("POST", "/api/engine/apply?storyline=yard", json={})
-    await site.until("15:21")
-    site.mark(FAULT + "the yard's next chapter, by name: from a card. Of lamps alone, nothing is sent before the look that was on is back")
-    await ben_asks(site, "apply", storyline="yard", chapter_id="yard_closing")
     await site.until("15:30")
 
 
@@ -273,16 +271,13 @@ EVIDENCE = [
     applied("morning", "10:21"),
     told("10:21", "apply", "Applied"),
     ("log", "Manual hold released by manual apply"),
-    # With a chapter and a look named: by route the other look of the chapter that is on; by command a chapter that waits, which has begun
-    # with that. A chapter that is not of the day is refused, by both.
+    # With a chapter and a look named: the other look of the chapter that is on, by route and by command. A chapter that is not of the
+    # day is refused, by both.
     ("log", "Manual apply 'Morning' · Bright"),
     ("log", "Manual apply 'Tour' · For the film"),
-    ("put", f'"triggered": {{"{TODAY}|tour": "{TODAY}T10:40:00-07:00"}}'),
     ("http", '"detail": "nothing to apply (no template or chapter)"'),
     told("10:35", "apply", "Nothing to apply", ok=False),
-    # What does not stay: a chapter still to come, and a look the sky does not pick, which leaves a hold behind.
-    ("log", "Manual apply 'Afternoon' · Soft"),
-    applied("morning", "10:30"),
+    # What does not stay: a look the sky does not pick, which leaves a hold behind.
     ("log", "Manual apply 'Afternoon' · Bright"),
     ("log", "Variant change → 'Afternoon' · Soft"),
     ("log", "The lights of Soft look were changed by hand: holding until 09:00"),

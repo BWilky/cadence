@@ -32,7 +32,7 @@ class Send:
     manual: bool = False  # applied by hand
     quick: bool = False  # at once, for someone just seen or a person's Resume: no fade
     prefix: str | None = None  # what Activity says before the look's name, when it is not the usual word
-    fade_seconds_override: float | None = None  # a template swap says how fast it wants the change
+    fade_seconds_override: float | None = None  # a template swap, and a person who starts a chapter, say how fast they want the change
     # This is the look that is on, sent again while its fade would still be under way (after an outage): over these seconds, so that
     # it ends when it would have, with the lamps going on from where their fade has them.
     fade_left: float | None = None
@@ -196,10 +196,10 @@ class Sender:
         self.look_on.transition = None
         if send.transition and fade_seconds >= MIN_LUTRON_FADE_S and (self.exec.lutron_fades or lamp_fading):
             since = self.ask.now().replace(microsecond=0)
-            if send.fade_seconds_override is not None:
-                what = "template"
-            elif send.manual or send.quick:
+            if send.manual or send.quick:
                 what = "other"
+            elif send.fade_seconds_override is not None:
+                what = "chapter" if send.run.row.by == "hand" else "template"
             else:
                 what = "chapter" if send.entering_chapter else "variant"
             self.look_on.transition = {

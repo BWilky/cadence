@@ -12,10 +12,26 @@ from typing import Any, TypedDict
 from ...models import DayPlan, Template
 from ..sending.actions import Executor
 from ..ties import Asks, Tells
+from ..timetable.remembered import Remembered
 from ..today import Moment
 from .decision import DayDecision
 from .defaults import DayDefaults
 from .rules_today import RulesToday
+
+
+def read_fade_minutes(data: dict) -> float | None:
+    """A command's `fade_minutes`. None: none given (the Home Assistant script sends '' for a field left blank). A ValueError says
+    in words why it cannot be read."""
+    raw = data.get("fade_minutes")
+    if raw is None or (isinstance(raw, str) and not raw.strip()):
+        return None
+    try:
+        minutes = float(raw)
+    except (TypeError, ValueError):
+        minutes = -1
+    if not math.isfinite(minutes) or minutes < 0:
+        raise ValueError(f"fade_minutes must be a number of minutes, not {raw!r}")
+    return minutes
 
 
 @dataclass(frozen=True)
@@ -62,6 +78,7 @@ class TemplateChange:
         decision: DayDecision,
         rules_today: RulesToday,
         defaults: DayDefaults,
+        remembered: Remembered,
         save_plan: Callable[[DayPlan], None],
         say_template: Callable[[Template | None, str], None],
         off_words: Callable[[], str | None],
@@ -74,6 +91,7 @@ class TemplateChange:
         self.decision = decision
         self.rules_today = rules_today
         self.defaults = defaults
+        self.remembered = remembered
         self.save_plan = save_plan
         self.say_template = say_template  # in the day journal: (the template, how it comes in)
         self.off_words = off_words  # until when Cadence is switched off; None: it is on
@@ -154,14 +172,10 @@ class TemplateChange:
         music = str(given("music") or "auto").strip().lower()
         if music not in ("auto", "keep", "restart"):
             return f"music must be auto, keep or restart, not {music!r}"
-        fade_minutes: float | None = None
-        if given("fade_minutes") is not None:
-            try:
-                fade_minutes = float(given("fade_minutes"))
-            except (TypeError, ValueError):
-                fade_minutes = -1
-            if not math.isfinite(fade_minutes) or fade_minutes < 0:
-                return f"fade_minutes must be a number of minutes, not {data.get('fade_minutes')!r}"
+        try:
+            fade_minutes = read_fade_minutes(data)
+        except ValueError as exc:
+            return str(exc)
         replace_own = data.get("replace_own") is True or str(given("replace_own") or "").strip().lower() in ("true", "1", "yes", "on")
         day = today
         if given("date") is not None:
@@ -180,6 +194,8 @@ class TemplateChange:
             plan.chapters, plan.chapter_overrides, plan.extra_chapters, plan.presence = None, [], [], None
             plan.default_chapter, plan.unnamed_lamps = None, None
         self.save_plan(plan)
+        if day == now.date() and change.when == "now":
+            self.remembered.forget_early(day)  # what runs from here is what the new template says
         if day == now.date() and not change.target:
             # The choice was cleared while a rule can still take the day: it takes it now, not a tick later. A decision
             # made from the calendar is judged now on a read made while the day was chosen, so this change and its

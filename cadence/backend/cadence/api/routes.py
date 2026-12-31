@@ -1224,9 +1224,9 @@ def build_router(host: Engine | Site) -> APIRouter:
     # ---------------------------------------------------------------- engine controls
     @r.post("/engine/apply")
     async def apply(body: ApplyBody, engine: Engine = Depends(pick)) -> dict:
-        ok = await engine.by_request.look(body.chapter_id, body.variant_key)
+        ok, message = await engine.by_request.look(body.chapter_id, body.variant_key)
         if not ok:
-            raise HTTPException(400, "nothing to apply (no template or chapter)")
+            raise HTTPException(400, message or "nothing to apply (no template or chapter)")
         return {"ok": True}
 
     @r.post("/engine/hold/release")

@@ -40,7 +40,7 @@ from cadence.services import commands, lamp_editing
 from cadence.store import Store
 from cadence.storylines import forget_storyline, new_storyline_id, scoped
 
-from .conftest import FakeHA, quick_lamp_checks
+from .conftest import FakeHA, press, quick_lamp_checks
 from .test_engine import _configure, _freeze
 
 ZONE = "Etc/GMT+7"  # a fixed clock: no time here depends on the machine's time-zone data
@@ -573,7 +573,7 @@ async def test_a_storylines_own_dry_run_stops_it_alone(store, fake_ha, tmp_path)
     assert not ext.is_dry_run()
     await _pass(site, 3)
     assert fake_ha.calls == []
-    assert await ext.by_request.look(None, None) is True
+    assert await press(ext, None, None) is True
     await ext.lamps.settle()
     assert X_NIGHT in fake_ha.calls and fake_ha.is_on("light.x_porch")
     # The site's own switch still stops both, and so does the add-on's.
@@ -945,7 +945,7 @@ async def test_a_removal_stops_everything_under_way(store, fake_ha, tmp_path, mo
     ext.day_journal.save()
     ext.template_runs.save()
     ext.save_settings(ext.settings())
-    await ext.by_request.look(None, None)
+    await press(ext, None, None)
     await site.main.mirror.mirrored()
     await _until(lambda: left_running() == set(), "the end of what those started")  # (nor did they start anything that stays)
     assert fake_ha.calls[calls:] == [] and not [p for p in fake_ha.posted[posts:] if p[0] in EXTERIOR]
@@ -967,7 +967,7 @@ async def test_a_press_on_a_page_waiting_when_its_storyline_goes_sends_nothing(s
     removing = asyncio.create_task(site.remove("exterior"))
     await asyncio.sleep(0)
     scene = ext.scenes()["x_night"]
-    pressing = asyncio.create_task(ext.by_request.look(None, None))
+    pressing = asyncio.create_task(press(ext, None, None))
     await asyncio.sleep(0)
     fake_ha.calls.clear()
     site._lock.release()

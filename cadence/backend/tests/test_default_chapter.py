@@ -40,7 +40,7 @@ from cadence.models import (
 from cadence.services import day_views, lamp_editing
 
 from . import test_chapter_ends as ends
-from .conftest import make_engine, quick_lamp_checks
+from .conftest import make_engine, press, quick_lamp_checks
 from .test_away import AWAY_DAY, AWAY_NIGHT
 from .test_away import _setup as _away_setup
 from .test_chapter_ends import CLOUDY, EVENING, SUNNY, D, _ch, _chapter, _journal, _logged, _tick, at, clock
@@ -435,17 +435,17 @@ async def test_a_hand_applied_look_goes_to_the_default_when_it_runs(engine, fake
     assert CLOUDY in await _tick(engine, at(12, 5))
     fake_ha.calls.clear()
     _freeze(engine, at(12, 10))
-    assert await engine.by_request.look(None, "bright")  # no chapter named: the one running, the default
+    assert await press(engine, None, "bright")  # no chapter named: the one running, the default
     assert SUNNY in fake_ha.calls
     assert (engine.look_on.record["chapter_id"], engine.look_on.record["variant_key"], engine.look_on.record["date"]) == (
         "default:night", "bright", D
     )
     assert _journal(engine, "applied")[-1]["name"] == "Night"
     assert await _tick(engine, at(12, 15)) == []  # the look picked by hand stays, as on any chapter that keeps its look
-    assert await engine.by_request.look("default:night", "on")
+    assert await press(engine, "default:night", "on")
     assert CLOUDY in fake_ha.calls
     assert EVENING in await _tick(engine, at(18, 0))
-    assert not await engine.by_request.look("default:night", None)  # not started by hand while a chapter runs
+    assert not await press(engine, "default:night", None)  # not started by hand while a chapter runs
 
 
 async def test_a_change_by_hand_under_the_default_follows_its_choice(engine, fake_ha, monkeypatch):
@@ -702,33 +702,31 @@ async def _left_under_the_default(engine, fake_ha) -> list[int]:
 
 
 async def test_a_look_applied_by_hand_under_the_default_neither_ends_nor_begins_a_night(engine, fake_ha):
-    """Day's look applied by hand while the default runs, then the tick's return to the default: the same run, no new
-    night, so the lamp left alone stays so and is sent nothing, as after any look applied by hand on a chapter."""
+    """The default's look applied by hand while it runs: the same run, no new night, so the lamp left alone stays so and is sent
+    nothing, as after any look applied by hand on a chapter. (A chapter that is over is refused.)"""
     ended = await _left_under_the_default(engine, fake_ha)
     fake_ha.calls.clear()
     _freeze(engine, at(15, 5))
-    assert await engine.by_request.look("day", None)
-    await engine.lamps.settle()
-    assert engine.look_on.record["chapter_id"] == "day"
-    assert CLOUDY in await _tick(engine, at(15, 6))  # back to the default's look
+    assert not await press(engine, "day", None) and fake_ha.calls == []
+    assert await press(engine, None, None)
+    assert CLOUDY in fake_ha.calls
+    await _tick(engine, at(15, 6))
     await engine.lamps.settle()
     assert _chapter(engine) == "default:night" and engine.look_on.record["chapter_id"] == "default:night"
     assert ended == [] and set(engine.lamps.left) == {"light.a"}
     assert not _lamp_calls(fake_ha, "light.a") and fake_ha.attr("light.a", "brightness") == 200
 
 
-async def test_a_chapter_applied_by_hand_under_the_default_still_ends_the_night_when_it_starts(engine, fake_ha):
-    """The mirror: Afternoon's look applied by hand while the default runs ends no night; Afternoon starting at 16:30 on
-    the schedule does, once, and its look takes the lamp."""
+async def test_a_chapter_started_early_under_the_default_ends_the_night_once(engine, fake_ha):
+    """The mirror: Afternoon started early while the default runs ends the night, once, and its look takes the lamp, as when it
+    starts on the schedule; at 16:30, its own time, nothing more happens."""
     ended = await _left_under_the_default(engine, fake_ha)
-    _freeze(engine, at(15, 5))
-    assert await engine.by_request.look("afternoon", None)
-    await _tick(engine, at(15, 6))  # the schedule's chapter is still the default
-    await engine.lamps.settle()
-    assert ended == [] and set(engine.lamps.left) == {"light.a"}
     fake_ha.calls.clear()
-    assert EVENING in await _tick(engine, at(16, 30))
+    _freeze(engine, at(15, 5))
+    assert await press(engine, "afternoon", None)
     await engine.lamps.settle()
+    assert EVENING in fake_ha.calls
+    assert await _tick(engine, at(16, 30)) == []
     assert _chapter(engine) == "afternoon" and ended == [1]
     assert _lamp_calls(fake_ha, "light.a") and fake_ha.attr("light.a", "brightness") == 102 and engine.lamps.left == {}
     await _tick(engine, at(16, 45))
@@ -738,8 +736,8 @@ async def test_a_chapter_applied_by_hand_under_the_default_still_ends_the_night_
 @pytest.mark.parametrize("last", [(9, 23), (9, 24)])
 async def test_a_look_applied_by_hand_under_a_long_running_default_ends_no_night(engine, fake_ha, last):
     """A template with no chapter switched on runs its default from the 22nd on, across one midnight or two. A door light
-    is changed under it, then Day's look is applied by hand and the tick goes back to the default. The run is judged by what
-    the tick last found running, not by a date worked out again from what was last applied, so the return is the same run:
+    is changed under it, then the default's look is applied by hand. The run is judged by what
+    the tick last found running, not by a date worked out again from what was last applied, so the next tick finds the same run:
     no night ends, and the door light stays left alone and is sent nothing. The same once `applied` is cleared (a template
     change that could not be applied)."""
     hour, day = last
@@ -762,9 +760,11 @@ async def test_a_look_applied_by_hand_under_a_long_running_default_ends_no_night
     engine.lamps.end_night = lambda: (ended.append(1), real())[1]
     fake_ha.calls.clear()
     _freeze(engine, at(hour, 35, day=day))
-    assert await engine.by_request.look("day", None)
+    assert not await press(engine, "day", None)  # (switched off)
+    assert await press(engine, None, None)
     await engine.lamps.settle()
-    assert CLOUDY in await _tick(engine, at(hour, 36, day=day))  # back to the default's look
+    assert CLOUDY in fake_ha.calls
+    await _tick(engine, at(hour, 36, day=day))
     await engine.lamps.settle()
     assert ended == [] and set(engine.lamps.left) == {"light.a"}
     assert not _lamp_calls(fake_ha, "light.a") and fake_ha.attr("light.a", "brightness") == 200
@@ -1006,7 +1006,7 @@ async def test_the_look_beneath_is_chosen_with_the_chapters_context_at_its_apply
     await engine.lamps.settle()
     assert fake_ha.calls == [] and engine.lamps.targets["light.b"] == _at(20)
     _freeze(engine, at(19, 25))
-    assert await engine.by_request.look("evening", None)
+    assert await press(engine, "evening", None)
     await engine.lamps.settle()
     assert engine.lamps.targets == {"light.a": _at(40), "light.b": _at(5), "light.c": OFF, "switch.d": OFF}
     assert fake_ha.attr("light.b", "brightness") == round(5 * 255 / 100)
@@ -1026,7 +1026,7 @@ async def test_a_look_applied_by_hand_is_laid_over_the_default(engine, fake_ha):
     await fake_ha.fire("light.c", "on", **fake_ha.lamps["light.c"], brightness=128, **CT)  # someone switches it on
     fake_ha.calls.clear()
     _freeze(engine, at(19, 30))
-    assert await engine.by_request.look("late", None)
+    assert await press(engine, "late", None)
     await engine.lamps.settle()
     assert engine.look_on.record["chapter_id"] == "late"
     assert engine.lamps.targets == {"light.a": _at(60), "light.b": _at(20), "light.c": OFF, "switch.d": OFF}
@@ -1047,7 +1047,7 @@ async def test_the_default_applied_by_hand_sends_the_rest_off(engine, fake_ha):
     await fake_ha.fire("light.c", "on", **fake_ha.lamps["light.c"], brightness=128, **CT)
     fake_ha.calls.clear()
     _freeze(engine, at(23, 10))
-    assert await engine.by_request.look(None, None)
+    assert await press(engine, None, None)
     await engine.lamps.settle()
     assert engine.look_on.record["chapter_id"] == "default:night"
     assert engine.lamps.targets == {"light.a": OFF, "light.b": _at(20), "light.c": OFF, "switch.d": OFF}
@@ -1231,8 +1231,8 @@ async def _lamps_day(tmp_path, name: str, unnamed: str, default: str | None) -> 
             await ha.fire("light.c", "on", **ha.lamps["light.c"], brightness=128, **CT)  # named by no look
         elif hhmm == "22 10:00":
             ha.set("sensor.lux", "100", device_class="illuminance")
-        elif hhmm == "22 14:00":
-            assert await eng.by_request.look("morning", "sunny")
+        elif hhmm == "22 11:00":
+            assert await press(eng, "morning", "sunny")
             await eng.lamps.settle()
         n = len(ha.calls)
         await eng.tick()

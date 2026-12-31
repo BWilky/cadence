@@ -17,7 +17,7 @@ from cadence.models import Chapter, ChapterDef, LampColour, LampGroup, LampLevel
 from cadence.services import lamp_editing
 from cadence.store import KIND_RUNTIME
 
-from .conftest import make_engine, quick_lamp_checks
+from .conftest import make_engine, press, quick_lamp_checks
 from .test_chapter_ends import _ch, clock
 from .test_default_chapter import _def, _tmpl
 from .test_engine import _freeze
@@ -163,7 +163,7 @@ async def test_a_look_that_has_it_on_takes_it_whole(engine, fake_ha):
         engine, LampScene(id="grey", name="Grey", tone=LampColour(kelvin=2700), levels={CHANDELIER: LampLevel(brightness=40)})
     )
     engine.store.put("scene", "day_cloudy", {**engine.store.get("scene", "day_cloudy"), "lamp_scene_ids": ["grey"]})
-    assert await engine.by_request.look("daytime_am", "cloudy")
+    assert await press(engine, "daytime_am", "cloudy")
     await engine.lamps.settle()
     assert _percent(fake_ha, CHANDELIER) == 40 and not engine.lamps.by_hand
     fake_ha.calls.clear()
@@ -204,7 +204,7 @@ async def test_switched_on_just_after_cadence_put_it_out(engine, fake_ha):
     raw = engine.store.get("scene", "day_cloudy")
     lamp_editing.save_lamp_scene(engine, LampScene(id="grey", name="Grey", levels={CHANDELIER: LampLevel(brightness=0)}))
     engine.store.put("scene", "day_cloudy", {**raw, "lamp_scene_ids": ["grey"]})
-    assert await engine.by_request.look("daytime_am", "cloudy")
+    assert await press(engine, "daytime_am", "cloudy")
     await engine.lamps.settle()
     assert _percent(fake_ha, CHANDELIER) == 0
     fake_ha.calls.clear()

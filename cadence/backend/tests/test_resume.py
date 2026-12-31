@@ -20,7 +20,7 @@ from cadence.models import CadenceScene, SceneLink
 from cadence.services import commands
 
 from . import test_chapter_ends as ends
-from .conftest import make_engine, quick_lamp_checks
+from .conftest import make_engine, press, quick_lamp_checks
 from .test_after_midnight import LATE_FADE, _night
 from .test_chapter_ends import CLOUDY, D, _ch, _journal, _tick, at, clock
 from .test_default_chapter import _evening_then_night, _grounds, _lamps
@@ -530,7 +530,7 @@ async def test_the_reports_after_resumes_look_fall_in_the_grace_of_a_look_applie
     assert _fades(fake_ha) == [AT_ONCE]
     # the same look applied by hand has the same grace (its LED taken as dark again, so that it is waited for)
     fake_ha.set("switch.led_day_sunny", "off")
-    assert await engine.by_request.look("daytime_am", "sunny")
+    assert await press(engine, "daytime_am", "sunny")
     _, by_hand = engine.look_watch.expected_leds["switch.led_day_sunny"]
     assert abs(by_hand - until) < 5
 

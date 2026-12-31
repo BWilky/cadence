@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo
 from cadence.engine.engine import KIND_SCENE
 from cadence.models import CadenceScene, SceneLink
 
+from .conftest import press
 from .test_engine import _configure, _freeze
 
 TZ = ZoneInfo("America/Vancouver")
@@ -113,7 +114,7 @@ async def test_short_fade_fires_directly(engine, fake_ha):
 
 async def test_manual_apply_is_immediate(engine, fake_ha):
     _setup(engine, fake_ha)
-    assert await engine.by_request.look("daytime_am", "sunny")
+    assert await press(engine, "daytime_am", "sunny")
     assert PRESS in fake_ha.calls
     assert FADE not in fake_ha.calls
 

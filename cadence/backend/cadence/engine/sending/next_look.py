@@ -19,7 +19,7 @@ from ..ties import Tells
 from ..timetable.ends import Ends
 from ..timetable.found import Found
 from ..timetable.quiet import quiet_for
-from ..today import Start
+from ..today import ByHand, Start
 from .after_outage import AfterOutage
 from .chapter_music import ChapterMusic
 from .look_back import Again, LookBack
@@ -73,18 +73,29 @@ class NextLook:
         judging = self.keypad_changes.judging_to_put_back
         here = start.connected and self.ha.connected.is_set()
         again = self.look_back.judge(start, day, found, wanted, here=here, judging=judging)
-        return Chosen(self._goes_out(day, found, stands, wanted, waits, again, judging), here=here, judging=judging)
+        send = self._goes_out(day, found, stands, wanted, waits, again, judging, start.by_hand)
+        return Chosen(send, here=here, judging=judging)
 
     def _goes_out(
-        self, day: Settled, found: Found, stands: Stands, wanted: Wanted, waits: str | None, again: Again, judging: bool
+        self,
+        day: Settled,
+        found: Found,
+        stands: Stands,
+        wanted: Wanted,
+        waits: str | None,
+        again: Again,
+        judging: bool,
+        by_hand: ByHand | None,
     ) -> Send | None:
-        """The first of the six that fits."""
+        """The first of the seven that fits."""
         fades_to, of = self.ends.default_beneath(found.today, found.night) if wanted.quiet_act == "close" else (None, None)
         if wanted.swap_applies and waits:
             self._change_waits(day.swap, stands, waits)
             return None
         if wanted.swap_applies:
             return self._for_a_change(day, found, wanted)
+        if wanted.can_apply and by_hand is not None:
+            return self._asked_for(found, wanted, by_hand)
         if wanted.can_apply and stands.pickup:
             return self._for_an_arrival(found, stands.pickup, wanted)
         if fades_to is not None:
@@ -135,6 +146,20 @@ class NextLook:
             music="keep" if keep_music else "run",
             prefix=swap.get("prefix") or "Template change → ",
             transition=swap.get("transition", True),
+        )
+
+    def _asked_for(self, found: Found, wanted: Wanted, by_hand: ByHand) -> Send:
+        """The look a person asked for: of the chapter they started early, or of the one running, sent again."""
+        return Send(
+            found.today,
+            found.run,
+            wanted.variant,
+            entering_chapter=True,
+            ctx=wanted.ctx,
+            manual=not by_hand.new,
+            fade_seconds_override=by_hand.fade_seconds,
+            music=by_hand.music,
+            prefix="Started early: " if by_hand.new else None,
         )
 
     def _for_an_arrival(self, found: Found, pickup: str, wanted: Wanted) -> Send:

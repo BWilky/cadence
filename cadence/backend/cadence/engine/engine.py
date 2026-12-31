@@ -212,7 +212,7 @@ class Engine:
         swap = self.template_change.take()
         self.ends.quiet_act = None
         self.day_journal.failed_now = False
-        return Start(moment, mono, connected, swap)
+        return Start(moment, mono, connected, swap, self.by_request.take())
 
     def _note(self, day: Settled, found: Found) -> None:
         """What runs, noted in the day journal and in the record of the templates' runs."""

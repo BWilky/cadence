@@ -35,7 +35,7 @@ from cadence.seed import load_seed
 from cadence.services import commands, lamp_editing
 from cadence.store import KIND_RUNTIME
 
-from .conftest import FakeHA, make_engine, quick_lamp_checks
+from .conftest import FakeHA, make_engine, press, quick_lamp_checks
 from .test_after_midnight import _scene, marked
 from .test_away import _setup as _away_setup
 from .test_carried_day import DAY, DAY2, ZONE, at
@@ -722,7 +722,7 @@ async def test_what_it_does_not_stop(site):
     """A look applied by hand and a Test go out; the clock's starts and ends are remembered, said and written down."""
     e, ha = site
     await e.switch.off()
-    assert await e.by_request.look(None, None)
+    assert await press(e, None, None)
     assert _pressed(ha.calls) == ["scene.evening"]
     ha.calls.clear()
     await e.by_request.try_scene(CadenceScene(**e.store.get(KIND_SCENE, "day_sunny")))
@@ -860,7 +860,7 @@ async def test_a_look_picked_by_hand_just_after_switching_on_stands(site):
     e, ha = site
     await e.switch.off()
     await e.switch.on()
-    assert await e.by_request.look("breakfast", None)
+    assert await press(e, None, None)
     ha.calls.clear()
     assert e.look_back.resumed is None
 

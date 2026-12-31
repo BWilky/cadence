@@ -478,14 +478,15 @@ async def test_the_old_command_and_route_are_unknown(store, fake_ha, tmp_path):
 
 NAMED = re.compile(r"auto_[a-z]+|auto[- ]mode|engine/auto|AutoBody|WeeklySchedule|TimeWindow|window_active", re.IGNORECASE)
 WORD = re.compile(r"\bauto\b", re.IGNORECASE)
-# The word alone has two other uses, here to the letter: how a template change deals with the music, and a named condition put back to
-# its own rules. Whatever else a line says of `auto` is found.
+# The word alone has two other uses, here to the letter: how a template change, or a look by hand, deals with the music, and a named
+# condition put back to its own rules. Whatever else a line says of `auto` is found.
 OTHER_USES = (
     '"music": "auto"',
     "# music auto: when the new chapter's music",
     'swap["music"] == "auto"',
     'str(given("music") or "auto")',
     'music not in ("auto", "keep", "restart")',
+    'str(data.get("music")).strip().lower() == "auto"',
     "music must be auto, keep or restart",
     "`value`: on, off, or auto (back to its own rules)",
     '{"on": True, "off": False, "auto": None}',
