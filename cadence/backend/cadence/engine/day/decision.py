@@ -18,7 +18,7 @@ from .conditions import DayConditions
 
 
 class Judging(NamedTuple):
-    """A day's rules judged (`DayDecision.judge_day`). The order of the fields matters: tests read `_take(...)[1]` and `[2]`, `held`
+    """A day's rules judged (`DayDecision.judge_day`). The order of the fields matters: tests read `RulesToday.take(...)[1]` and `[2]`, `held`
     and `whys`, by position."""
 
     matches: list[RuleMatch]  # the rules that hold, in priority order: the first takes the day

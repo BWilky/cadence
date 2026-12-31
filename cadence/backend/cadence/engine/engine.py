@@ -43,10 +43,8 @@ from ..models import (
     PresenceConfig,
     PresenceRuntime,
     ResolvedChapter,
-    RuleMatch,
     Settings,
     Template,
-    TemplateDecision,
     TemplateRule,
     TemplateRun,
     Variant,
@@ -69,12 +67,15 @@ from .by_hand.lamp_changes import LampChanges
 from .by_hand.look_watch import LookWatch
 from .by_hand.put_back import PutBack
 from .by_hand.telling import ChangeTelling
-from .day.calendars import DAYS_AHEAD, LAST_KNOWN, CalendarReader, DayRead
+from .day.calendars import DAYS_AHEAD, CalendarReader, DayRead
 from .day.choices import Choices
 from .day.conditions import ON_THE_DAY, DayConditions
-from .day.decision import DayDecision, Judging
+from .day.decision import DayDecision
 from .day.defaults import DayDefaults, is_default
+from .day.fixed_day import FixedDay
+from .day.plan_edits import is_empty
 from .day.rows import DayRows
+from .day.rules_today import RulesToday
 from .ha_scenes import HASceneSync
 from .hands import HAND_EVENTS, HandWatch
 from .journal import REPEAT_SECONDS, Journal
@@ -93,7 +94,6 @@ from .rules import (
     picked,
     reads_sensor,
     rule_events,
-    rules_read_calendar,
     spelt,
     with_named,
 )
@@ -255,19 +255,6 @@ class Found:
     yplan: DayPlan | None
 
 
-def without_line(notes: str, line: str) -> str:
-    """A day's notes without `line`, where it stands as a line of its own (as a rule's note is added); else as they are."""
-    if notes == line:
-        return ""
-    if notes.endswith("\n" + line):
-        return notes[: -len(line) - 1]
-    if notes.startswith(line + "\n"):
-        return notes[len(line) + 1 :]
-    if f"\n{line}\n" in notes:
-        return notes.replace(f"\n{line}\n", "\n", 1)
-    return notes
-
-
 def _named_storyline(data: dict) -> str:
     """The storyline a `cadence_command` is for: its `storyline` field, `main` when that is missing or empty."""
     return str(data.get("storyline") or "").strip() or MAIN
@@ -383,19 +370,6 @@ class Engine:
 
         # Runtime state (persisted lightly so a restart doesn't re-fire the current chapter)
         rt = store.get(KIND_RUNTIME, "state") or {}
-        # Today's switches by hand as this storyline last judged its day with them (`_switch_step`): a change to one its
-        # rules use judges the day again. Kept in the runtime record while it holds a switch (`_hand_kept`), so a switch not
-        # yet judged is still judged after a restart; with none kept, nothing was seen switched.
-        self._hand_seen: tuple[str, dict[str, bool]] | None = self._read_hand_seen(rt.get("hand_seen"))
-        self._hand_saved = self._hand_kept()  # what the runtime record holds of it
-        # What today, once it is fixed, says of the calendar (`_compare_fixed`): (its date, the text). None: nothing to say.
-        # Kept in the runtime record while there is one, so a restart neither loses it nor says it again.
-        self._calendar_says: tuple[str, str] | None = self._read_calendar_says(rt.get("calendar_says"))
-        # The last date that needs no late judging (`_rules_for_today`): judged on the calendars while it was open, taken by a rule,
-        # or in a person's hand. None: nothing is known of the days before. Kept in the runtime record while a rule of this
-        # storyline reads a calendar, so that a restart after "decide by" tells a day that was judged from one that was missed.
-        self._judged_on: str | None = self._read_date(rt.get("judged_on"))
-        self._judged_saved = self._judged_on  # what the runtime record holds of it
         # The building's time zone and position, as Home Assistant last gave them. The first tick after a start runs
         # before Home Assistant answers: with these the clock and the sun are the building's from the start. Read in
         # UTC, that tick saw another chapter or another day, and let go of a manual hold.
@@ -435,6 +409,21 @@ class Engine:
         self.rows = DayRows(
             ask, place, self.sensors, self.choices, self.decision, started=lambda: self.triggered, ended=lambda: self.ended
         )
+        self.rules_today = RulesToday(
+            rt,
+            ha,
+            store,
+            ask,
+            tell,
+            place,
+            calendars=self.calendars,
+            conditions=self.conditions,
+            decision=self.decision,
+            defaults=self.defaults,
+            rows=self.rows,
+            save_plan=lambda plan: self.save_plan(plan),
+        )
+        self.fixed_day = FixedDay(rt.get("calendar_says"), ha, ask, tell, place, self.conditions, self.decision, self.defaults)
         self.hold = Hold(
             rt.get("hold"),
             rt.get("dry_hold"),
@@ -554,14 +543,6 @@ class Engine:
         self._days_failed: str | None = None  # why the coming days could not be worked out, logged once
         self.active_hold: dict | None = None
         self.last_status: EngineStatus | None = None
-        # What today's decision was last judged on (`decision.judged_by`): judged again only when some of it is new (`_judge_again`).
-        # In memory: after a restart the first tick judges it once more.
-        self._judged: tuple[str, float | None, tuple] | None = None
-        # What a fixed day was last compared on (`_compare_fixed`), compared again only when some of it is new. In memory too.
-        self._compared: tuple | None = None
-        # What today's decision dropped by the Planner's Reset had set (`planner.reset_day`): the scan's next decision for that day
-        # takes it back first (`_scan_rules`). In memory only.
-        self._reset_set: tuple[str, dict] | None = None
         self.publisher = Publisher(ha)
         self._swap: dict | None = None  # a template change waiting for the tick that carries it out
         # The next tick connected to Home Assistant puts the running chapter's look back at once: a person's Resume released a hold
@@ -747,9 +728,9 @@ class Engine:
                 "triggered": self.triggered,
                 "released": self.released,
                 **ended,
-                **self._kept_switches(),
-                **self._kept_calendar_words(),
-                **self._kept_judged_on(),
+                **self.rules_today.kept_switches(),
+                **self.fixed_day.kept_words(),
+                **self.rules_today.kept_judged_on(),
                 **dry,
                 **off,
                 "music_failed": self.music_failed,
@@ -1297,101 +1278,6 @@ class Engine:
         """Whether the rule reads a sensor, directly or through a named condition it uses: the rule preview's `live`."""
         return reads_sensor(rule, named_conditions(self.settings()))
 
-    def _scan_rules(self, moment: Moment) -> bool:
-        """Day-of rule check. When the building's place is known and today's rules give the day, which no rule has yet, to one
-        (`_rules_for_today`), record the decision on the day plan, with whether it was made from calendars and dates alone
-        (`ahead`) and as last known, and apply the rule's extras, recording what they set (`set`). Home Assistant need not be
-        connected, as before: while it is not, no calendar is taken as read, nor as it last read (a rule above that is left to be
-        told by one holds the day), and the sensors read as they last did. Returns True when a rule took the day."""
-        day, s = moment.day, moment.s
-        plan = self.plan(day)
-        if self._place is None:
-            return False  # the clock may not be the building's yet
-        judged = self._rules_for_today(moment, plan)
-        if judged is None or judged.held or not judged.matches:
-            return False
-        matches = judged.matches
-        m, others = matches[0], [x.rule_name for x in matches[1:]]
-        plan = plan or DayPlan(date=day.isoformat())
-        dropped, self._reset_set = self._reset_set, None
-        if dropped is not None and dropped[0] == plan.date:
-            self._take_back(plan, dropped[1])  # what a decision dropped by a Reset set: the new decision sets its own
-        self._decide_by(moment, judged, plan)
-        self.store.put(KIND_PLAN, plan.date, plan.model_dump())
-        self._judged = self.decision.judged_by(day, s)  # judged again only on newer answers or rules
-        detail = {"date": plan.date, "rule": m.rule_id, "template": m.template_id, "why": m.why, "also_matched": others}
-        tname = self.defaults.day_called(m.template_name or m.template_id or None, s).bare
-        self._log("info", "rule", f"'{m.rule_name}' takes {plan.date}: {tname} ({m.why})" + (f", {LAST_KNOWN}" if judged.last_known else ""), detail)
-        if others:
-            self._log("warning", "rule", f"{plan.date}: {len(matches)} rules matched; '{m.rule_name}' wins. Also: {', '.join(others)}", detail)
-        return True
-
-    def _decide_by(self, moment: Moment, judged: Judging, plan: DayPlan) -> None:
-        """Put on the day what a judging gives it: the first rule's decision, and what that rule sets beside its template. The
-        caller saves the plan."""
-        m, s = judged.matches[0], moment.s
-        plan.decision = TemplateDecision(
-            template_id=m.template_id,
-            rule_id=m.rule_id,
-            rule_name=m.rule_name,
-            why=m.why,
-            at=moment.now.isoformat(),
-            matched=[x.rule_id for x in judged.matches],
-            ahead=self.decision.ahead(s, m.rule_id),
-            last_known=judged.last_known,
-        )
-        plan.decision.set = self._apply_rule_extras(plan, next(r for r in s.rules if r.id == m.rule_id))
-
-    def _rules_for_today(self, moment: Moment, plan: DayPlan | None) -> Judging | None:
-        """Today's rules judged, for a day that is still to be given to one; None when it is not: a rule has it, a person has it
-        in hand (own chapters, a template chosen), or its time has passed.
-
-        While the day is open it is judged on every tick (`decision.judge_day`). While Home Assistant is not connected it waits where a
-        calendar rule stands above: nothing can be sent, and the first connected tick asks for the calendars.
-
-        Once "decide by" has passed it is judged once more, on the first connected tick, when nobody could judge it while it was
-        open (the calendars not read, Home Assistant away, Cadence stopped). Only calendars and dates count then: a sensor can
-        no longer take today. `_judged_on`, set here alone, tells such a day: an earlier date. Never when nothing is known of the
-        days before, nor for a storyline that leaves its days no open time, nor for one whose rules read no calendar."""
-        day, s, now = moment.day, moment.s, moment.now
-        if not s.rules:
-            return None
-        iso, before, judged = day.isoformat(), self._judged_on, None
-        reads, connected, is_open = rules_read_calendar(s), self.ha.connected.is_set(), self.decision.scan_open(s, now)
-        if plan is not None and (plan.decision or plan.chapters is not None or plan.template_id):
-            done = is_open or plan.decision is not None
-        elif is_open:
-            judged = self.decision.judge_day(day, s, live=True)
-            done = connected and not judged.last_known and not self.decision.reaches(s, judged.matches, judged.waits)  # no calendar is waited for
-        else:
-            done = connected
-            if reads and connected and before is not None and before < iso and self.decision.scan_open(s, at(day, "00:00", self.tz)):
-                judged = self.decision.judge_day(day, s, live=False)
-        if reads and done:
-            self._judged_on = iso
-        return judged
-
-    @staticmethod
-    def _read_date(raw: Any) -> str | None:
-        """A date the runtime record kept, or None when it kept none or not that."""
-        try:
-            return raw if isinstance(raw, str) and date.fromisoformat(raw).isoformat() == raw else None
-        except ValueError:
-            return None
-
-    def _keep_judged_on(self, s: Settings) -> None:
-        """At the end of a tick: the last date judged is written when it is new; none is kept for a storyline whose rules read no
-        calendar."""
-        if not rules_read_calendar(s):
-            self._judged_on = None
-        if self._judged_on != self._judged_saved:
-            self._persist_runtime()
-
-    def _kept_judged_on(self) -> dict:
-        """The last date judged, for the runtime record that is being written (no rule reads a calendar: no key, as before)."""
-        self._judged_saved = self._judged_on
-        return {"judged_on": self._judged_on} if self._judged_on else {}
-
     def _passes_for_the_one_on(self, t: Today, tmpl: Template | None, current: ResolvedChapter, *, lit_when_empty: bool) -> bool:
         """Whether the chapter that is current today, of a template a rule has just given the day where none had, would be
         taken for the one that counts as on though its look is not: nothing would be sent. It has that one's id, the template
@@ -1415,326 +1301,6 @@ class Engine:
         raw = self.store.get(KIND_TEMPLATE, ran) if ran else None
         before = next((c for c in Template(**raw).chapters if c.id == chapter.id), None) if raw else None
         return before is not None and before.ref != chapter.ref
-
-    def _take(self, day: date, s: Settings, hand: dict[str, bool] | None = None) -> Judging:
-        """Today's rules judged live (`decision.judge_day`), for a day that is judged again."""
-        return self.decision.judge_day(day, s, live=True, hand=hand)
-
-    def _still_to_start(self, moment: Moment) -> bool:
-        """Whether the day's template, as it resolves now, has a chapter still to start today: one that has not started (a
-        chapter waiting for its condition counts, and so does one marked after midnight when tomorrow lets it run, `lets_run`:
-        tomorrow is resolved only for such a row, on this path where a decision is being replaced)."""
-        day, s, now = moment.day, moment.s, moment.now
-        after: list[ResolvedChapter] | None = None
-        for r in self.rows.resolve(day, s)[2]:
-            if not r.enabled or not ((r.start is None and r.pending_condition) or datetime.fromisoformat(r.start or r.nominal) > now):
-                continue
-            if r.tail:
-                if after is None:
-                    after = self.rows.resolve(add_days(day, 1), s, live=True)[2]
-                if not lets_run(r, after):
-                    continue
-            return True
-        return False
-
-    @staticmethod
-    def _read_hand_seen(raw: Any) -> tuple[str, dict[str, bool]] | None:
-        """What the runtime record kept of the switches seen (`[date, {condition id: bool}]`), or None when it kept none or
-        not that."""
-        if isinstance(raw, list) and len(raw) == 2 and isinstance(raw[0], str) and isinstance(raw[1], dict):
-            return raw[0], {k: v for k, v in raw[1].items() if isinstance(k, str) and isinstance(v, bool)}
-        return None
-
-    def _hand_kept(self) -> list | None:
-        """What the runtime record keeps of the switches seen: only while they hold a switch, so a site that never switched
-        anything writes no more than before. None is read back as nothing seen switched."""
-        seen = self._hand_seen
-        return [seen[0], dict(seen[1])] if seen and seen[1] else None
-
-    def _kept_switches(self) -> dict:
-        """The switches seen, for the runtime record that is being written (nothing seen switched: no key, as before)."""
-        self._hand_saved = self._hand_kept()
-        return {"hand_seen": self._hand_saved} if self._hand_saved else {}
-
-    def _see_hand(self, iso: str, hand: dict[str, bool]) -> None:
-        """Remember today's switches as this storyline has judged its day with them; the runtime record is written when what
-        it keeps of them changes."""
-        self._hand_seen = (iso, dict(hand))
-        if self._hand_kept() != self._hand_saved:
-            self._persist_runtime()
-
-    def _switch_step(self, moment: Moment, when: str | None = None) -> str | None:
-        """Rule 15: a named condition an enabled rule of this storyline uses, switched on or off by hand for today (or put back
-        to its own rules) since the day was last judged with its switches, judges today's day again by the switch's own
-        effect (`_judge_switch`): also after "decide by", also a decision that read a sensor, and also a day no rule
-        has taken. It waits (it is not taken as seen) while Home Assistant has not said where the building is, is not
-        connected, or a rule above the one that would win cannot tell, and is tried on each tick until it can be judged;
-        what was seen is kept across a restart (`_hand_kept`). A change only to conditions no enabled rule uses is taken as
-        seen. A day's switches are new to it until it is judged with them: one set days ahead, or seen only on another day,
-        is judged like one made today (the scan's first decision counts it, and a day held past "decide by" judges it once
-        it can tell). Returns how the day's template changes, as `_judge_again` does."""
-        day, s = moment.day, moment.s
-        named = named_conditions(s)
-        if not named:
-            return None  # nothing can be switched: the switches are never read
-        iso, hand = day.isoformat(), self.conditions.by_hand(day, named)
-        seen = self._hand_seen
-        if seen is not None and seen[0] != iso and not hand:
-            self._see_hand(iso, hand)
-            return None
-        # None seen (none kept), or only another day's: whatever is switched today is new to this storyline.
-        was = seen[1] if seen is not None and seen[0] == iso else {}
-        if was == hand:
-            self._hand_seen = (iso, hand)
-            return None
-        used = {c.condition_id for r in s.rules if r.enabled for c in r.conditions if c.kind == "named"}
-        if not {cid for cid in set(was) | set(hand) if was.get(cid) != hand.get(cid)} & used:
-            self._see_hand(iso, hand)
-            return None
-        return self._judge_switch(moment, when, hand, was)
-
-    def _winner(self, matches: list[RuleMatch], s: Settings) -> tuple | None:
-        """What a judging gives the day: the winning rule, its template and what it sets beside it; None for no rule."""
-        if not matches:
-            return None
-        m = matches[0]
-        rule = next((r for r in s.rules if r.id == m.rule_id), None)
-        extras = (rule.set_occupied, rule.note.strip()) if rule else None
-        return (m.rule_id, m.template_id, extras)
-
-    @staticmethod
-    def _as_decided(dec: TemplateDecision | None, new: RuleMatch | None, s: Settings, plan: DayPlan | None) -> bool:
-        """Whether the rule that wins now gives the day what its stored decision gave it: the same rule, its template, and
-        what the rule sets beside it (occupied, its note) as the decision recorded it (`set`) against the rule as it
-        now stands. A field the decision did not set differs only when the rule now sets it and the day leaves it free (as
-        `_apply_rule_extras` would write it); a field it set and a person changed since is not the rule's edit. No rule and no
-        decision are the same."""
-        if dec is None or new is None or plan is None:
-            return dec is None and new is None
-        rule = next((r for r in s.rules if r.id == new.rule_id), None)
-        if rule is None or (new.rule_id, new.template_id) != (dec.rule_id, dec.template_id):
-            return False
-        note = rule.note.strip()
-        sets = (
-            ("occupied", rule.set_occupied, plan.occupied is None),
-            ("note", note or None, note not in plan.notes),
-        )
-        return all(dec.set[key] == wants if key in dec.set else wants is None or not free for key, wants, free in sets)
-
-    def _judge_again(self, moment: Moment, when: str | None = None) -> str | None:
-        """Today's decision, when it may still change (`TemplateDecision.may_change`), judged again until the "decide by" time
-        (`decision.scan_open`, the meaning `_scan_rules` gives it): each time the calendars have been read since it was last judged,
-        and when this storyline's rules, the site's named conditions or its calendars were saved changed since
-        (`decision.judged_by`), on any site and also while no calendar can be read. The same rule winning as it decided
-        (`_as_decided`: its template and what it sets beside it unedited) changes nothing, and nothing is said; judged on what
-        is read, it is no longer as last known. Another rule winning, none, or the same rule edited, replaces the decision
-        (`_replace_decision`). While a rule above the one that would win cannot tell, the decision stays: also with what the
-        calendars not read last said, which does not count for a decision that read a sensor (it is settled, but for the read
-        that was missing: judged on that too, it would follow its sensor at every read). Never a day with a template chosen or
-        chapters of its own, never before the building's place is known nor while Home Assistant is not connected.
-        Returns how the day's template changes (`_replace_decision`), None when it stays."""
-        day, s, now = moment.day, moment.s, moment.now
-        if self._place is None or not self.ha.connected.is_set() or not self.decision.scan_open(s, now):
-            return None
-        plan = self.plan(day)
-        dec = plan.decision if plan else None
-        if dec is None or not dec.may_change or plan.chapters is not None or plan.template_id:
-            return None
-        was, self._judged = self._judged, self.decision.judged_by(day, s)
-        if self._judged == was:
-            return None  # the same answers and the same rules are never judged twice
-        edited = was is not None and was[2] != self._judged[2]
-        if s.calendars and self.calendars.day_read(day, s).now is None and not edited:
-            return None  # the calendars not read yet: judged on their answers once they are, or once the rules are saved changed
-        judged = self._take(day, s)
-        if judged.held or (judged.last_known and not dec.ahead):
-            return None
-        if self._as_decided(dec, judged.first, s, plan):
-            if not judged.last_known:
-                self._no_longer_last_known(plan)
-            return None  # the same rule, unedited: nothing to change
-        return self._replace_decision(moment, when, plan, judged)
-
-    def _judge_switch(self, moment: Moment, when: str | None, hand: dict[str, bool], was: dict[str, bool]) -> str | None:
-        """Today judged for its switches by hand, now `hand`, changed from `was`, the ones this storyline last judged it with
-        (`_switch_step`). A person did it, so the switch is judged by its own effect whatever the decision and the time: the
-        day is judged twice with everything else as it is now, once with `was` and once with `hand`, and only when the two
-        winners differ (rule, template or what the rule sets beside it) does the new one come in (`_replace_decision`): the
-        day is then brought up to date with everything as it is now. Otherwise nothing is said; and a decision made as last
-        known is one like any other only when it took the switch to make it certain: a day that was so without it, by a
-        calendar that has answered since the day was fixed, keeps its words. Also after "decide by", also a decision that read
-        a sensor, and also a day with no decision. Before "decide by" a day no rule has taken is left to the ordinary scan
-        (`_scan_rules`), which makes a first decision at once, as for a calendar; while that scan is held the switch is not
-        taken as seen, so a day still held at "decide by" judges it by its own effect. A day planned by hand is never touched,
-        and its switches are left unjudged: putting it back to automatic judges them (`swap_template`). Once judged they are
-        taken as seen; while the switch cannot be judged now (a rule above the winner cannot tell with the new switches: once
-        "decide by" has passed, what a calendar not read last said does not tell it; the place not known, not connected) they
-        are not, and the next tick tries again. Returns as `_judge_again` does."""
-        day, s, now = moment.day, moment.s, moment.now
-        if self._place is None or not self.ha.connected.is_set():
-            return None
-        plan, iso, is_open = self.plan(day), day.isoformat(), self.decision.scan_open(s, now)
-        dec = plan.decision if plan else None
-        if plan is not None and (plan.chapters is not None or plan.template_id):
-            return None
-        if dec is None and is_open:
-            if not self._take(day, s).held:
-                self._see_hand(iso, hand)
-            return None  # a first decision: the scan takes the day, at once; held, the switch waits unseen
-        before, after = self._take(day, s, was), self._take(day, s)
-
-        def told(judged: Judging) -> bool:
-            return not judged.held and (is_open or not judged.last_known)
-
-        if not told(after):
-            return None
-        self._see_hand(iso, hand)
-        same = told(before) and self._winner(before.matches, s) == self._winner(after.matches, s)
-        if self._as_decided(dec, after.first, s, plan):
-            if not after.last_known and (before.last_known or not same):
-                self._no_longer_last_known(plan)
-            return None  # the day already runs what the switch gives it
-        if same:
-            return None  # the switch changes no winner: nothing else gets in through it
-        return self._replace_decision(moment, when, plan, after)
-
-    def _replace_decision(self, moment: Moment, when: str | None, plan: DayPlan | None, judged: Judging) -> str | None:
-        """Today brought up to date with a judging that gives it something else than it has: what the old rule set is taken
-        back where the day still holds it (`_take_back`), the new rule's decision and extras are recorded, or no decision when
-        no rule holds, and one Activity line says so and how the new template comes in.
-        Returns how the day's template changes, as a template changed by hand does: from its next chapter today, or at once
-        ("now") when it has none still to start today; `when` is how a person asked for it, when one did. None when the
-        template stays."""
-        day, s = moment.day, moment.s
-        self._judged = self.decision.judged_by(day, s)
-        plan = plan or DayPlan(date=day.isoformat())
-        dec, new = plan.decision, judged.first
-        was_tid = dec.template_id if dec else s.default_template_id
-        was_by = dec.rule_name if dec else "the default"
-        if dec is not None:
-            self._take_back(plan, dec.set)
-        if new is None:
-            plan.decision = None
-            now_tid, by, why = s.default_template_id, "the default", judged.whys.get(dec.rule_id) or "no rule takes the day"
-        else:
-            self._decide_by(moment, judged, plan)
-            now_tid, by, why = new.template_id, new.rule_name, new.why
-        self.save_plan(plan)
-        changes = now_tid != was_tid
-        if changes and when is None:
-            when = "next_chapter" if self._still_to_start(moment) else "now"
-        name = partial(self.defaults.name_in, self.templates(), s)
-        detail = {
-            "date": plan.date,
-            "rule": new.rule_id if new else None,
-            "template": now_tid,
-            "was_rule": dec.rule_id if dec else None,
-            "was_template": was_tid,
-            "why": why,
-            "when": when if changes else None,
-        }
-        comes = {"now": ", at once", "next_chapter": ", from the next chapter"}.get(when or "", "") if changes else ""
-        line = f"{plan.date}: now {name(now_tid)} ({by}), was {name(was_tid)} ({was_by}): {why}{comes}"
-        self._log("info", "rule", line + (f", {LAST_KNOWN}" if judged.last_known else ""), detail)
-        return when if changes else None
-
-    def _no_longer_last_known(self, plan: DayPlan | None) -> None:
-        """A decision made as last known that a judging now bears out is one like any other: saved, and nothing said."""
-        if plan is not None and plan.decision is not None and plan.decision.last_known:
-            plan.decision.last_known = False
-            self.save_plan(plan)
-
-    def _compare_fixed(self, moment: Moment, plan: DayPlan | None) -> None:
-        """Today, once "decide by" has passed, held against what the calendar and the rules would now give it: when that is
-        another template, the Planner's today says so (`DayView.calendar_says`) and Activity says it once. It decides,
-        changes and sends nothing.
-
-        What they give is the first rule that holds with the sensors not read (a sensor rule can no longer take today), else
-        the default. What stands is the decision's template, or the default on a day no rule took. The same template by
-        another rule changes no light, so nothing is said. Compared only when something is new since it last was: the
-        calendars' read, the rules, named conditions and calendars as set up, what stands, the app's switches for the day, or the
-        storyline's default beneath every day, which the text names where no template is given.
-        While a rule above the one that holds waits on a calendar not read (all are unread once the last read has run out),
-        and while Home Assistant is not connected, the text stays as it is. What a calendar last said, which decides an open day,
-        tells nothing here; a pick it held only keeps a condition it would switch otherwise from being told (`decision.judge_rules`). A
-        day planned by hand and a decision that read a sensor, which the calendar alone cannot be held against, say nothing; so
-        does a day that is open again, and a storyline none of whose rules reads a calendar. The text goes with its date.
-
-        `plan`: the day's plan as this tick read it. With it, and with no template read before there is a name to write, a
-        day whose calendar agrees with it costs no store read."""
-        day, s, now = moment.day, moment.s, moment.now
-        if self._place is None:
-            return  # the date may not be the building's yet
-        iso = day.isoformat()
-        fixed = not self.decision.scan_open(s, now) and rules_read_calendar(s)
-        if not fixed or (self._calendar_says is not None and self._calendar_says[0] != iso):
-            self._say_of_fixed(iso, "")
-        if not fixed or not self.ha.connected.is_set():
-            return
-        dec = plan.decision if plan else None
-        if (plan is not None and (plan.chapters is not None or plan.template_id)) or (dec is not None and not dec.ahead):
-            self._compared = None  # given back to its rules, it is compared again
-            self._say_of_fixed(iso, "")
-            return
-        hand = self.conditions.by_hand(day, named_conditions(s))
-        new = (*self.decision.judged_by(day, s), s.default_template_id, s.default_chapter, dec, hand)
-        if self._compared == new:
-            return
-        self._compared = new
-        judged = self.decision.judge_rules(day, s, live=False, names=False)
-        if judged.held:
-            return  # (also when the last read has run out: a rule that is left to be told by a calendar waits then)
-        first = judged.first
-        gives = first.template_id if first else s.default_template_id
-        stands = dec.template_id if dec else s.default_template_id
-        if gives == stands:
-            self._say_of_fixed(iso, "")
-            return
-        by = first.rule_name if first else "the default"
-        text = f"the calendar and the rules now give {self.defaults.name_in(self.templates(), s, gives)} ({by}); today stays as decided"
-        self._say_of_fixed(iso, text, {"date": iso, "rule": first.rule_id if first else None, "template": gives, "stands": stands})
-
-    def _say_of_fixed(self, iso: str, text: str, detail: dict | None = None) -> None:
-        """Keep what the fixed day says of the calendar ("": nothing), and say it in Activity when it becomes another text."""
-        says = (iso, text) if text else None
-        if says == self._calendar_says:
-            return
-        self._calendar_says = says
-        self._persist_runtime()
-        if says is not None:
-            self._log("warning", "rule", f"{iso}: {text}", detail)
-
-    def _kept_calendar_words(self) -> dict:
-        """What a fixed day says of the calendar, for the runtime record (nothing to say: no key, as before)."""
-        return {"calendar_says": list(self._calendar_says)} if self._calendar_says else {}
-
-    @staticmethod
-    def _read_calendar_says(raw: Any) -> tuple[str, str] | None:
-        """What the runtime record kept of it (`[date, text]`), or None when it kept none or not that."""
-        if isinstance(raw, list) and len(raw) == 2 and all(isinstance(x, str) for x in raw):
-            return raw[0], raw[1]
-        return None
-
-    @staticmethod
-    def _apply_rule_extras(plan: DayPlan, rule: TemplateRule) -> dict:
-        """The rule's extras, on what the day has not set itself; returns what was set, for `TemplateDecision.set`."""
-        done: dict = {}
-        if rule.set_occupied is not None and plan.occupied is None:
-            plan.occupied = done["occupied"] = rule.set_occupied
-        if rule.note.strip() and rule.note.strip() not in plan.notes:
-            plan.notes = (plan.notes + "\n" if plan.notes else "") + rule.note.strip()
-            done["note"] = rule.note.strip()
-        return done
-
-    @staticmethod
-    def _take_back(plan: DayPlan, done: dict) -> None:
-        """Undo what `_apply_rule_extras` set (`done`), only where the day still holds it: a rule sets a field only while it
-        is at its default (occupancy automatic, the note not there), so taking back puts the default again. A field a person
-        changed since (another value, the note reworded or removed) is theirs: left alone."""
-        if "occupied" in done and plan.occupied == done["occupied"]:
-            plan.occupied = None
-        if done.get("note"):
-            plan.notes = without_line(plan.notes, done["note"])
 
     async def preview_rule(self, rule: TemplateRule, start: date, end: date) -> list[dict]:
         """Days in [start, end] the rule would take on its calendar and date conditions alone (live sensor
@@ -2944,14 +2510,14 @@ class Engine:
         self._journal_failed_now = False
         await self.calendars.refresh(moment)
         # A named condition switched by hand for today judges the day first, whatever the time (rule 15).
-        comes = self._switch_step(moment, swap["when"] if swap else None)
+        comes = self.rules_today.switch_step(moment, swap["when"] if swap else None)
         taken = False  # a rule takes the day on this tick, where none had
         if comes is None:
-            taken = self._scan_rules(moment)
+            taken = self.rules_today.scan(moment)
             if taken:
                 self.exec.cancel_all_fades()
             else:
-                comes = self._judge_again(moment, swap["when"] if swap else None)
+                comes = self.rules_today.judge_again(moment, swap["when"] if swap else None)
         if comes and swap is None:
             # Today's decision was replaced: the new template comes in as a template changed by hand does (`swap_template`),
             # from its next chapter today, or at once when it has none still to start today; a person's own change on this
@@ -2974,7 +2540,7 @@ class Engine:
         if on_away:
             tmpl, plan, chapters = self.rows.resolve(day, s, live=True)
         self.choices.enrich_music(chapters, {c.id: c for c in self.rows.chapters_for(day, s, live=True)}, day, s)
-        self._compare_fixed(moment, plan)  # (what the day runs is settled: what the calendar would now give is only said)
+        self.fixed_day.compare(moment, plan)  # (what the day runs is settled: what the calendar would now give is only said)
 
         # Senses
         if self.ha.connected.is_set():
@@ -3457,7 +3023,7 @@ class Engine:
             self._note_up(s)
         if self._place is not None:  # (else the date may not be the building's yet)
             self.calendars.tidy(day)
-            self._keep_judged_on(s)
+            self.rules_today.keep_judged_on(s)
 
     async def first_status(self) -> EngineStatus | None:
         """The latest status. When nothing has looked at the building yet (a start, or a storyline just added) it is worked out
@@ -4225,11 +3791,11 @@ class Engine:
             # answer are about the template the day will run. A switch by hand made while the day was chosen is judged
             # now by its own effect, as the tick would, so the answer names what runs and the next tick changes nothing.
             moment = Moment(self.settings(), now)
-            if self._switch_step(moment, change.when) is None:
-                if self._scan_rules(moment):
+            if self.rules_today.switch_step(moment, change.when) is None:
+                if self.rules_today.scan(moment):
                     self.exec.cancel_all_fades()
                 else:
-                    self._judge_again(moment, change.when)
+                    self.rules_today.judge_again(moment, change.when)
         plan = self.plan(day) or DayPlan(date=day.isoformat())
         after = self.decision.template_for(day, self.settings())
         # Tweaks made for the old template's chapters: keep the ones the day can still use.
@@ -4289,7 +3855,7 @@ class Engine:
         return {"when": when, "music": "auto", "fade_seconds": None, "changed": True}
 
     def save_plan(self, plan: DayPlan) -> None:
-        if self._plan_is_empty(plan):
+        if is_empty(plan):
             self.store.delete(KIND_PLAN, plan.date)
         else:
             self.store.put(KIND_PLAN, plan.date, plan.model_dump())
@@ -5185,23 +4751,6 @@ class Engine:
         if beneath.next is not None:
             st.next_chapter = dict(beneath.next)
 
-    # ------------------------------------------------------------------ day plan operations (`services/planner.py`)
-    def note_reset(self, value: tuple[str, dict]) -> None:
-        """What today's decision dropped by a Reset had set, by its date (`_reset_set`)."""
-        self._reset_set = value
-
-    @staticmethod
-    def _plan_is_empty(p: DayPlan) -> bool:
-        return (
-            p.chapters is None
-            and not p.template_id
-            and not p.chapter_overrides
-            and not p.extra_chapters
-            and p.occupied is None
-            and not p.notes
-            and p.decision is None
-        )
-
     # ------------------------------------------------------------------ planner support
     def preview_template(self, t: Template, day: date) -> dict:
         """A template that may not be saved, laid out on `day` as the Planner would draw it from that template alone:
@@ -5286,7 +4835,7 @@ class Engine:
                 DayCondition(id=n.id, name=n.name, answer=ANSWERS[ok], why=w, by_hand=hand, picks=self.conditions.day_picks(n, titles, hand))  # type: ignore[arg-type]
                 for n, ok, w, hand in self.conditions.judge_all(d, s, read, live=d == today)
             ]
-            says = self._calendar_says if d == today and dec["kind"] not in ("own", "custom") else None
+            says = self.fixed_day.says if d == today and dec["kind"] not in ("own", "custom") else None
             out.append(
                 DayView(
                     date=d.isoformat(),

@@ -165,12 +165,12 @@ async def test_a_pick_read_after_decide_by_is_not_taken_for_a_switch(eng, fake_h
     n = await _vacant_after_decide_by(eng, fake_ha)
     await _tick(eng, DAY, 13, 1)
     assert _decision(eng)[:2] == ["group", "standard_day"] and len(_said(eng)) == 1 and _sent(fake_ha, n) == []
-    assert eng._hand_seen == (ISO, {}) and "hand_seen" not in store.get("runtime", "state")
+    assert eng.rules_today.hand_seen == (ISO, {}) and "hand_seen" not in store.get("runtime", "state")
     again = make_engine(store, fake_ha, tmp_path)
     await _tick(again, DAY, 13, 20)
     assert _decision(again)[:2] == ["group", "standard_day"] and _said(again) == []
     assert again.last_status.template_id == "standard_day"  # (its next chapter, begun meanwhile, comes on as on any day)
-    assert again._hand_seen == (ISO, {}) and "hand_seen" not in store.get("runtime", "state")
+    assert again.rules_today.hand_seen == (ISO, {}) and "hand_seen" not in store.get("runtime", "state")
     assert _conditions(again)[0]["why"] == "switched off by the calendar: Cadence: Vacant"
 
 
@@ -183,7 +183,7 @@ async def test_an_app_switch_with_no_effect_lets_no_pick_in_after_decide_by(eng,
     for mm in (5, 6):
         await _tick(eng, DAY, 13, mm)
     assert _decision(eng)[:2] == ["group", "standard_day"] and len(_said(eng)) == 1 and _sent(fake_ha, n) == []
-    assert eng._hand_seen == (ISO, {"quiet_week": False})  # judged with it: the switch alone is kept as seen
+    assert eng.rules_today.hand_seen == (ISO, {"quiet_week": False})  # judged with it: the switch alone is kept as seen
 
 
 async def test_an_app_switch_to_what_a_late_pick_already_says_changes_nothing(eng, fake_ha):
@@ -195,7 +195,7 @@ async def test_an_app_switch_to_what_a_late_pick_already_says_changes_nothing(en
         assert conditions.switch_condition(eng, "group_in", DAY, value)[0]
         await _tick(eng, DAY, 13, mm)
         assert _decision(eng)[:2] == ["group", "standard_day"] and len(_said(eng)) == 1
-        assert eng._hand_seen == (ISO, {"group_in": value})
+        assert eng.rules_today.hand_seen == (ISO, {"group_in": value})
 
 
 async def test_a_pick_is_judged_once_over_a_restart(eng, fake_ha, store, tmp_path):
@@ -499,7 +499,7 @@ async def test_a_rule_that_reads_the_calendar_only_through_picks_goes_by_the_las
     fake_ha.unanswered_calendars.add(SOUTH)
     _stale(eng)
     await _tick(eng, nxt, 0, 0)
-    assert not eng._take(nxt, eng.settings()).held
+    assert not eng.rules_today.take(nxt, eng.settings()).held
     assert _decision(eng, nxt)[0] == rule and eng.plan(nxt).decision.last_known
 
 
@@ -536,7 +536,7 @@ async def test_a_calendar_never_read_leaves_the_condition_untold(eng, fake_ha):
     _site(eng, GROUP, named=(GROUP_IN,))
     fake_ha.unanswered_calendars.add(SOUTH)
     await _tick(eng, DAY, 0, 5)
-    judged = eng._take(DAY, eng.settings())
+    judged = eng.rules_today.take(DAY, eng.settings())
     assert judged.held and judged.whys["group"] == SOUTH_UNREAD
     assert _decision(eng) is None
     c = _conditions(eng)[0]

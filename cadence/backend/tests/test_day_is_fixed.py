@@ -451,7 +451,7 @@ async def test_it_goes_with_the_day(eng, fake_ha, store, tmp_path):
 @pytest.mark.parametrize("kept", ["text", [ISO], [ISO, 5], {"date": ISO}, [None, "text"]])
 def test_a_record_that_does_not_read_is_no_text(eng, store, fake_ha, tmp_path, kept):
     store.put("runtime", "state", {**(store.get("runtime", "state") or {}), "calendar_says": kept})
-    assert make_engine(store, fake_ha, tmp_path)._calendar_says is None
+    assert make_engine(store, fake_ha, tmp_path).fixed_day.says is None
 
 
 # ---------------------------------------------------------------------------------------------------- who is compared

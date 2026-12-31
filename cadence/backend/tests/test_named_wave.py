@@ -129,8 +129,8 @@ async def test_nothing_edited_in_the_winning_rule_changes_nothing(eng, fake_ha, 
     put = eng.store.put
     monkeypatch.setattr(eng.store, "put", lambda kind, key, body: (puts.append(kind), put(kind, key, body))[1])
     took: list = []
-    take = eng._take
-    monkeypatch.setattr(eng, "_take", lambda d, s, hand=None: (took.append(d), take(d, s, hand))[1])
+    take = eng.rules_today.take
+    monkeypatch.setattr(eng.rules_today, "take", lambda d, s, hand=None: (took.append(d), take(d, s, hand))[1])
     await _tick(eng, DAY, 10, 0)
     assert took == [DAY]
     assert KIND_PLAN not in puts and len(_said(eng)) == 1
@@ -235,7 +235,7 @@ async def test_today_s_calendar_conditions_cannot_tell_while_home_assistant_is_a
             _cond("quiet_week", "Quiet week", "does not hold", "not switched on"),
         ],
     }
-    assert eng._take(DAY, eng.settings())[1] is True  # the tick's judging: the day cannot be told either
+    assert eng.rules_today.take(DAY, eng.settings())[1] is True  # the tick's judging: the day cannot be told either
     fake_ha.connected.set()
     days = {d["date"]: d["conditions"] for d in c.get("/api/days", params={"start": ISO, "end": ISO}).json()}
     assert days[ISO][0] == _cond("group_in", "Group in", "holds", "calendar: Group visit")

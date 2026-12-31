@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import date
 from typing import TYPE_CHECKING
 
+from ..engine.day.plan_edits import is_empty
 from ..models import Chapter, DayPlan, Settings
 from ..store import KIND_PLAN
 
@@ -57,21 +58,21 @@ def detach_day(engine: Engine, day: date, *, force_occupied: bool = True) -> Day
 
 def reset_day(engine: Engine, day: date) -> DayPlan | None:
     """Drop a day's own chapters, tweaks and any rule decision so rules and the default decide it again.
-    Keeps occupancy and notes; but what today's dropped decision set is remembered (`_reset_set`): when the scan takes
-    the day again, it takes that back where the day still holds it (`_take_back`) before it applies its own rule's, so a
+    Keeps occupancy and notes; but what today's dropped decision set is remembered (`RulesToday.reset_set`): when the scan takes
+    the day again, it takes that back where the day still holds it (`take_back`) before it applies its own rule's, so a
     later replacement can take that back. When no rule takes the day again, they stay, as before."""
     plan = engine.plan(day)
     if not plan:
         return None
     if plan.decision is not None and day == engine.now().date():
-        engine.note_reset((plan.date, dict(plan.decision.set)))
+        engine.rules_today.note_reset((plan.date, dict(plan.decision.set)))
     plan.chapters = None
     plan.extra_chapters = []
     plan.chapter_overrides = []
     plan.decision = None
     plan.presence = None
     plan.default_chapter, plan.unnamed_lamps = None, None
-    if engine._plan_is_empty(plan):
+    if is_empty(plan):
         engine.store.delete(KIND_PLAN, plan.date)
         plan = None
     else:
@@ -85,7 +86,7 @@ def reset_day(engine: Engine, day: date) -> DayPlan | None:
 def set_occupied(engine: Engine, day: date, value: bool | None) -> DayPlan | None:
     plan = engine.plan(day) or DayPlan(date=day.isoformat())
     plan.occupied = value
-    if engine._plan_is_empty(plan):
+    if is_empty(plan):
         engine.store.delete(KIND_PLAN, plan.date)
         plan = None
     else:

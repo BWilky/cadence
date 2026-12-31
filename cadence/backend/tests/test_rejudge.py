@@ -835,8 +835,8 @@ async def test_an_edit_that_leaves_the_same_rule_winning_saves_and_says_nothing(
     put = eng.store.put
     monkeypatch.setattr(eng.store, "put", lambda kind, key, body: (puts.append(kind), put(kind, key, body))[1])
     took: list = []
-    take = eng._take
-    monkeypatch.setattr(eng, "_take", lambda d, s: (took.append(d), take(d, s))[1])
+    take = eng.rules_today.take
+    monkeypatch.setattr(eng.rules_today, "take", lambda d, s: (took.append(d), take(d, s))[1])
     await _tick(eng, DAY, 10, 0)
     assert took == [DAY]  # judged again
     assert KIND_PLAN not in puts and len(_said(eng)) == 1 and _decision(eng)[:2] == ["weekdays", "vacant"]
@@ -858,8 +858,8 @@ async def test_a_storyline_s_rules_saved_judge_only_that_storyline_again(eng, fa
     s.rules = [TemplateRule(id="x_tue", name="Tuesdays outside", template_id="x_group", conditions=[_weekdays(1)]), *s.rules]
     ext.save_settings(s)
     took: list = []
-    take = eng._take
-    monkeypatch.setattr(eng, "_take", lambda d, s: (took.append(d), take(d, s))[1])
+    take = eng.rules_today.take
+    monkeypatch.setattr(eng.rules_today, "take", lambda d, s: (took.append(d), take(d, s))[1])
     for e in (eng, ext):
         await _tick(e, DAY, 10, 0)
     assert took == [] and len(_said(eng)) == 1

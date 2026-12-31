@@ -594,7 +594,7 @@ class TemplateDecision(BaseModel):
     # conditions. Such a decision is judged again whenever the calendars are read, until the "decide by" time that day.
     # A decision stored before this was recorded reads False: settled.
     ahead: bool = False
-    # What the rule set beside the template, as `Engine._apply_rule_extras` wrote it ("occupied", "note"): what a
+    # What the rule set beside the template, as `apply_extras` wrote it ("occupied", "note"): what a
     # replaced decision takes back, where the field still holds it.
     set: dict = Field(default_factory=dict)
     # Made on what a calendar that could not be read last said of the day (`CalendarReader.day_read`). The next good read

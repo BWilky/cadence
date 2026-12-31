@@ -510,7 +510,7 @@ async def test_a_sensor_takes_no_day_that_nobody_could_judge(eng, fake_ha, out):
 @pytest.mark.parametrize("kept", ["yesterday", 5, None, "20260922"])
 def test_a_date_that_does_not_read_is_none(eng, store, fake_ha, tmp_path, kept):
     store.put("runtime", "state", {**(store.get("runtime", "state") or {}), "judged_on": kept})
-    assert make_engine(store, fake_ha, tmp_path)._judged_on is None
+    assert make_engine(store, fake_ha, tmp_path).rules_today.judged_on is None
 
 
 async def test_a_day_a_rule_had_and_that_was_emptied_after_decide_by_stays_empty(eng, fake_ha):
@@ -1059,7 +1059,7 @@ async def test_nothing_is_kept_or_dropped_before_the_building_is_placed(store, f
     eng = make_engine(store, fake_ha, tmp_path, connect=False)
     _site(eng, GROUP_RULE, EVERY_DAY)
     await _tick(eng, DAY, 0, 5)
-    assert eng.calendars.last_read == {} and eng._judged_on is None
+    assert eng.calendars.last_read == {} and eng.rules_today.judged_on is None
     eng.calendars.last_read = {DAY.isoformat(): {NORTH: LastRead(_at(DAY, 0), [])}}  # (the date may not be the building's yet)
     await _tick(eng, NEXT, 1, 0)
     assert DAY.isoformat() in eng.calendars.last_read and _decision(eng, NEXT) is None

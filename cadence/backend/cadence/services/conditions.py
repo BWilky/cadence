@@ -23,7 +23,7 @@ def switch_condition(engine: Engine, condition_id: str, day: date, value: bool |
     """Switch a named condition on (True) or off (False) by hand for `day`, for the whole site, or put it back to its own
     rules (None). Refused for a condition that does not exist and for a date more than a week before today (in the
     building's zone); none is too far ahead. A change is said once, in the site's main log; every storyline's engine
-    judges with it from its next tick, today's day again (`_switch_step`). The same value again changes nothing."""
+    judges with it from its next tick, today's day again (`RulesToday.switch_step`). The same value again changes nothing."""
     named = named_conditions(engine.settings())
     cond = named.get(condition_id)
     if cond is None:

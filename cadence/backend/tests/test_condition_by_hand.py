@@ -264,8 +264,8 @@ async def test_a_switch_that_changes_nothing_says_only_its_own_line(eng, fake_ha
     assert _put(c, "group_in", ISO, False).status_code == 200
     assert "by_hand" not in puts and _switch_lines(store) == ["Group in: switched off by hand for Sep 22"]
     taken: list = []
-    real_take = eng._take
-    monkeypatch.setattr(eng, "_take", lambda *a, **k: (taken.append(a), real_take(*a, **k))[1])
+    real_take = eng.rules_today.take
+    monkeypatch.setattr(eng.rules_today, "take", lambda *a, **k: (taken.append(a), real_take(*a, **k))[1])
     _put(c, "quiet_week", ISO, True)
     await _tick(eng, DAY, 10, 1)
     assert taken == [] and len(_said(eng)) == 1
@@ -278,7 +278,7 @@ async def test_a_by_hand_only_condition_holds_only_when_switched_on(eng, fake_ha
     _site(eng, QUIET, STANDARD, named=(QUIET_WEEK,))
     await _tick(eng, DAY, 0, 5)
     assert _decision(eng) == ["standard", "standard_day", True, {}]
-    assert eng._take(DAY, eng.settings())[2]["quiet"] == "not switched on"
+    assert eng.rules_today.take(DAY, eng.settings())[2]["quiet"] == "not switched on"
     assert await commands.handle(eng, {"command": "condition", "name": "Quiet week", "value": True})  # a script's `on`
     assert _by_hand(eng) == {"quiet_week": True}
     await _tick(eng, DAY, 10, 0)
@@ -483,8 +483,8 @@ async def test_a_restart_keeps_the_switches_and_judges_nothing_twice(eng, fake_h
     again = make_engine(store, fake_ha, tmp_path)
     assert _by_hand(again) == {"group_in": True}
     taken: list = []
-    real_take = again._take
-    monkeypatch.setattr(again, "_take", lambda *a, **k: (taken.append(a), real_take(*a, **k))[1])
+    real_take = again.rules_today.take
+    monkeypatch.setattr(again.rules_today, "take", lambda *a, **k: (taken.append(a), real_take(*a, **k))[1])
     await _tick(again, DAY, 13, 10)
     assert taken == []  # the switches as stored are taken as judged: the day is not judged again for them
     assert _said(again) == [] and _decision(again) == ["group", "standard_day", True, {"occupied": True, "note": "Group in"}]
@@ -730,8 +730,8 @@ async def test_a_condition_used_only_by_a_disabled_rule_judges_nothing(eng, fake
     _site(eng, GROUP.model_copy(update={"enabled": False}), WEEKDAYS, named=(GROUP_IN,))
     await _tick(eng, DAY, 0, 5)
     taken: list = []
-    real_take = eng._take
-    monkeypatch.setattr(eng, "_take", lambda *a, **k: (taken.append(a), real_take(*a, **k))[1])
+    real_take = eng.rules_today.take
+    monkeypatch.setattr(eng.rules_today, "take", lambda *a, **k: (taken.append(a), real_take(*a, **k))[1])
     _put(_client(eng), "group_in", ISO, True)
     await _tick(eng, DAY, 13, 0)
     assert taken == [] and _decision(eng)[:2] == ["weekdays", "vacant"] and len(_said(eng)) == 1
@@ -988,7 +988,7 @@ async def test_a_switch_held_by_a_rule_above_that_then_holds_changes_nothing_and
     await _tick(eng, DAY, 9, 0)
     _put(_client(eng), "group_in", ISO, True)
     await _tick(eng, DAY, 9, 1)
-    assert _decision(eng) is None and eng._hand_seen != (ISO, {"group_in": True})
+    assert _decision(eng) is None and eng.rules_today.hand_seen != (ISO, {"group_in": True})
     _booking(fake_ha, DAY, "Choir", calendar=SOUTH)
     fake_ha.unanswered_calendars.discard(SOUTH)
     _stale(eng)
@@ -998,7 +998,7 @@ async def test_a_switch_held_by_a_rule_above_that_then_holds_changes_nothing_and
         assert _said(eng) == ["'South booked' takes 2026-09-22: Standard day (calendar: Choir)"]
     else:
         assert _decision(eng) is None and _said(eng) == []
-    assert eng._hand_seen == (ISO, {"group_in": True})
+    assert eng.rules_today.hand_seen == (ISO, {"group_in": True})
     await _tick(eng, DAY, answer_at, 41)
     assert len(_said(eng)) == (1 if answer_at == 10 else 0)
 

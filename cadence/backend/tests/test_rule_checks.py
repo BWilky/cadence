@@ -481,12 +481,12 @@ async def test_nothing_is_asked_written_or_left_to_ask(eng, fake_ha, store, monk
     stands = (
         "calendars.calendar_cache",
         "calendars.last_read",
-        "_judged",
-        "_judged_on",
-        "_compared",
-        "_calendar_says",
+        "rules_today.judged",
+        "rules_today.judged_on",
+        "fixed_day.compared",
+        "fixed_day.says",
         "calendars.tried_at",
-        "_hand_seen",
+        "rules_today.hand_seen",
     )
 
     def _state() -> tuple:
