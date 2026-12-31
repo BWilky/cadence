@@ -59,7 +59,7 @@ async def test_restart_keeps_the_day_and_marks_it_once(engine, fake_ha, store, t
     _freeze(engine, datetime(2026, 9, 22, 9, 0, tzinfo=TZ))
     await engine.tick()
     again = Engine(fake_ha, store, Options(dry_run=False, data_dir=tmp_path), lambda e: None)
-    again._on_connection(True)
+    again.on_connection(True)
     _freeze(again, datetime(2026, 9, 22, 9, 5, tzinfo=TZ))
     await again.tick()
     await again.tick()
@@ -278,7 +278,7 @@ async def test_transition_clears_when_everything_is_switched_off_by_hand(engine,
 async def test_transition_clears_when_home_assistant_reconnects(engine, fake_ha, up):
     await _into_lobby_day(engine, fake_ha)
     assert engine.last_status.transition is not None
-    engine._on_connection(up)  # Cadence forgets the fades it was tracking
+    engine.on_connection(up)  # Cadence forgets the fades it was tracking
     assert engine.look_on.transition is None
     assert engine.store.get(KIND_RUNTIME, "state")["transition"] is None
     if up:
@@ -609,10 +609,10 @@ async def _restart(fake_ha, store, tmp_path, when: datetime) -> Engine:
     fake_ha.connected.clear()
     again = Engine(fake_ha, store, Options(dry_run=False, data_dir=tmp_path), lambda e: None)
     clock = {"now": when}
-    again.now = lambda: clock["now"].astimezone(again.tz)  # datetime.now(self.tz), as the engine reads it
+    again.now = lambda: clock["now"].astimezone(again.place.tz())  # datetime.now(self.place.tz()), as the engine reads it
     await again.tick()
     fake_ha.connected.set()
-    again._on_connection(True)
+    again.on_connection(True)
     clock["now"] = when + timedelta(seconds=15)
     return again
 
@@ -641,13 +641,13 @@ async def test_a_restart_that_ticks_before_home_assistant_connects_keeps_the_day
     fake_ha.connected.clear()
     again = Engine(fake_ha, store, Options(dry_run=False, data_dir=tmp_path), lambda e: None)
     clock = {"now": _at(restart)}
-    again.now = lambda: clock["now"].astimezone(again.tz)
+    again.now = lambda: clock["now"].astimezone(again.place.tz())
     await again.tick()  # before Home Assistant connects: the timezone is not known yet
     assert store.get(KIND_RUNTIME, "journal") == stored and again.day_journal.record.dump() == stored
     assert again.last_status.events == day  # a card still sees the day
 
     fake_ha.connected.set()
-    again._on_connection(True)
+    again.on_connection(True)
     clock["now"] = _at(restart) + timedelta(seconds=15)
     await again.tick()
     await again.tick()
@@ -717,12 +717,13 @@ async def test_the_upgrade_from_a_version_that_did_not_save_the_place_keeps_a_ma
 
 
 async def test_the_clock_is_the_buildings_from_the_start_after_a_restart(engine, fake_ha, store, tmp_path):
-    assert str(engine.tz) == "America/Vancouver" and engine.sun is not None
+    assert str(engine.place.tz()) == "America/Vancouver" and engine.place.sun() is not None
     fake_ha.connected.clear()
     again = Engine(fake_ha, store, Options(dry_run=False, data_dir=tmp_path), lambda e: None)  # Home Assistant has not answered
-    assert str(again.tz) == "America/Vancouver"
+    assert str(again.place.tz()) == "America/Vancouver"
     day = _at((12, 0)).date()
-    assert again.sun is not None and again.sun.event(day, "sunset") == engine.sun.event(day, "sunset")  # sun-timed chapters too
+    # sun-timed chapters too
+    assert again.place.sun() is not None and again.place.sun().event(day, "sunset") == engine.place.sun().event(day, "sunset")
 
 
 async def test_a_swap_to_a_copy_with_the_same_chapter_ids_records_the_renamed_chapter(engine, fake_ha):
@@ -779,7 +780,7 @@ async def test_a_broken_stored_journal_does_not_stop_the_engine(fake_ha, store, 
     load_seed(store, "starter")
     store.put(KIND_RUNTIME, "journal", {"date": "2026-09-22", "events": [{"t": "2026-09-22T08:00:00-07:00", "band": "lit"}], "marks": None})
     eng = Engine(fake_ha, store, Options(dry_run=False, data_dir=tmp_path), lambda e: None)
-    eng._on_connection(True)
+    eng.on_connection(True)
     _configure(eng, fake_ha)
     _freeze(eng, _at((8, 0)))
     await eng.tick()

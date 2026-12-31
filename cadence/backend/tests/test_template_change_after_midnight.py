@@ -99,7 +99,7 @@ async def _send_again(e: Engine, why: str) -> None:
         await e.switch.on()
     else:
         e.ha.connected.set()
-        e._on_connection(True)
+        e.on_connection(True)
 
 
 async def _change(e: Engine, ha: FakeHA, how: str, when: str, says: str = "; its first chapter has not started yet") -> list:

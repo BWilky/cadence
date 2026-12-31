@@ -1293,7 +1293,7 @@ accepted".
   sensor no chapter of today names; or the sensor is the building's presence sensor or the Away sensor as well.
 - **Catch:** a sighting was remembered only for the building's own sensor and today's chapters, and not at all when "run
   only when occupied" or Away took the report first. The visit was lost, and the look by motion never came.
-- **Rule now:** `_on_state` goes through the motion sensors once, the building's, those of today's and yesterday's
+- **Rule now:** `wakes.heard` goes through the motion sensors once, the building's, those of today's and yesterday's
   chapters and of the defaults, before anything returns. A ruled change for every building.
 - **Guarded by:** `tests/test_quiet_end.py::test_someone_seen_between_two_ticks_under_yesterdays_chapter_is_remembered`,
   `::test_a_motion_sensor_that_is_the_buildings_presence_sensor_too_is_remembered`,
@@ -1402,7 +1402,7 @@ accepted".
   default and ended the night for the lamps left alone. And a chapter's fixed end, passed by that clock, ended its chapter
   hold on the next chapter, and that was saved: Day (08:00 to 17:00, holding while the lounge is on) had its hold ended
   at 10:00 in the building, so Evening (16:00) came at 16:05 with the lounge still on.
-- **Rule now:** until the place is known (`self._place`) nothing about an end or the default is judged: no waiting end
+- **Rule now:** until the place is known (`place.known()`) nothing about an end or the default is judged: no waiting end
   is armed, judged or remembered, a fixed end that has passed by that clock releases no manual hold, ends no chapter
   hold and says nothing (the status shows nothing current for that tick, as before), the default does not take over, and
   the chapter found is not noted for the night. A chapter hold's own release, by its sensor or its hard end, is judged on
@@ -2645,7 +2645,7 @@ Nightlight has two looks: Lit while it is dark and somebody is in the hall, else
 - **Scenario:** a first start; connected, but Home Assistant has not yet said where the building is, so the clock reads UTC and
   there is no sun: a start by the sun falls back to 12:00 by that clock, and its window can hold `now`.
 - **Catch:** it would start, be recorded and be saved by a clock that is not the building's.
-- **Rule now:** nothing is judged, recorded or started by light while `_place` is None.
+- **Rule now:** nothing is judged, recorded or started by light while the place is not known.
 - **Guarded by:** `tests/test_start_by_light.py::test_nothing_starts_by_light_on_the_utc_tick`.
 
 ### Remembered as a waiting start is
@@ -3397,7 +3397,7 @@ Nightlight has two looks: Lit while it is dark and somebody is in the hall, else
 ### Before the building is placed, and while Home Assistant is away
 - **Scenario:** a first start with nothing saved; a restart; Home Assistant away across midnight.
 - **Rule now:** nothing is decided, judged again or replaced before the building's place is known: Home Assistant says it
-  at the first connection, and it is saved, so after a restart it is known from the start (`_restore_place`). A first start
+  at the first connection, and it is saved, so after a restart it is known from the start (`Place._restore`). A first start
   with no saved place decides nothing until the first connection. A first decision needs the place, not the connection, as
   before: while Home Assistant is away the calendars cannot tell, nor does what they last said count (it may no longer be so, and
   nothing can be sent: a rule above the winner that reads one, for an event or a calendar pick, holds the day, and the day runs

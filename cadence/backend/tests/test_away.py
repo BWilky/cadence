@@ -329,7 +329,7 @@ async def test_a_restart_keeps_the_state(engine, fake_ha, store, tmp_path):
     from cadence.config import Options
 
     again = Engine(fake_ha, store, Options(dry_run=False, data_dir=tmp_path), lambda e: None)  # type: ignore[arg-type]
-    again._on_connection(True)
+    again.on_connection(True)
     _freeze(again, NINE + timedelta(minutes=1))
     await again.tick()
     assert again.away_mode.record.state == "visit" and _sent(fake_ha) == []

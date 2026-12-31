@@ -205,7 +205,7 @@ async def test_a_storyline_is_added_while_the_site_runs(store, fake_ha, tmp_path
     ext = site.engine("exterior")
     assert ext._lock is site.main._lock and ext._wake is site.main._wake and ext.ha_scenes is site.main.ha_scenes
     assert ext.switches is site.switches
-    assert ext.templates() == {} and str(ext.tz) == ZONE and ext._place["time_zone"] == ZONE
+    assert ext.templates() == {} and str(ext.place.tz()) == ZONE and ext.place.where["time_zone"] == ZONE
     assert ext.settings().resend_after_minutes == 10
     _at(site, NINE)
     await _pass(site)
@@ -285,11 +285,11 @@ async def test_the_switchs_answers_name_the_storyline_when_the_site_has_more_tha
 
 async def test_a_storyline_added_while_home_assistant_is_away(store, fake_ha, tmp_path):
     site = _site(store, fake_ha, tmp_path, connect=False)
-    site.main._restore_place({"time_zone": ZONE, "latitude": 49.0, "longitude": -123.0, "elevation": 20})  # saved before the restart
+    site.main.place._restore({"time_zone": ZONE, "latitude": 49.0, "longitude": -123.0, "elevation": 20})  # saved before the restart
     await site.add("Exterior")
     ext = site.engine("exterior")
-    assert str(ext.tz) == ZONE and ext.sun is not None and ext._place == site.main._place
-    assert store.get("runtime:exterior", "state")["place"] == site.main._place  # for a restart before Home Assistant is back
+    assert str(ext.place.tz()) == ZONE and ext.place.sun() is not None and ext.place.where == site.main.place.where
+    assert store.get("runtime:exterior", "state")["place"] == site.main.place.where  # for a restart before Home Assistant is back
     assert not ext.day_journal.live
     _at(site, NINE)
     await _pass(site)
@@ -302,13 +302,13 @@ async def test_a_storyline_added_while_home_assistant_is_away(store, fake_ha, tm
 
 async def test_a_storyline_added_on_a_first_start_waits_for_the_place(store, fake_ha, tmp_path):
     site = _site(store, fake_ha, tmp_path, connect=False)
-    assert site.main._place is None
+    assert site.main.place.where is None
     await site.add("Exterior")
     ext = site.engine("exterior")
     await _pass(site)
-    assert ext._place is None
+    assert ext.place.where is None
     _connect(fake_ha)
-    assert ext._place["time_zone"] == ZONE
+    assert ext.place.where["time_zone"] == ZONE
 
 
 async def test_names_that_are_refused(store, fake_ha, tmp_path):
@@ -833,7 +833,7 @@ async def test_a_removal_that_the_store_refuses_leaves_the_storyline_running(sto
     assert _everything(store) == before and site.engine("exterior") is ext and site.main.running == {"main", "exterior"}
     await ext.switch.off()  # it still writes, and still hears
     assert "pause" in store.get("runtime:exterior", "state")
-    assert ext._on_state in fake_ha._listeners and not site._lock.locked()
+    assert ext.wakes.heard in fake_ha._listeners and not site._lock.locked()
 
 
 async def test_an_activity_line_that_cannot_be_written_leaves_no_engine_behind(store, fake_ha, tmp_path):
@@ -925,8 +925,8 @@ async def test_a_removal_stops_everything_under_way(store, fake_ha, tmp_path, mo
     await asyncio.sleep(0)
     await fake_ha.emit_event("cadence_command", {"command": "template", "template_id": "x_day", "storyline": "exterior"})
     await asyncio.sleep(0)
-    dropped = [*ext._command_tasks, ext.keypad_changes.task, ext.put_back.landing, *ext.exec.tasks(), ext.lamps._stepper]
-    assert ext._command_tasks and len(dropped) >= 6
+    dropped = [*ext.command_tasks, ext.keypad_changes.task, ext.put_back.landing, *ext.exec.tasks(), ext.lamps._stepper]
+    assert ext.command_tasks and len(dropped) >= 6
     site._lock.release()
     await asyncio.wait_for(removing, 20)  # it does not wait for what waits for its lock
     assert all(t.cancelled() for t in dropped)
@@ -1103,7 +1103,7 @@ async def test_a_removal_whose_request_is_cancelled_is_carried_through(store, fa
         return await plain(method, path, json)
 
     if lands == "while its tasks end":
-        ext._command_tasks.add(asyncio.create_task(slow_to_end()))
+        ext.command_tasks.add(asyncio.create_task(slow_to_end()))
     elif lands == "while a post ends":
         fake_ha.set_state = lambda *_args: slow_to_end()
         ext.publisher.update({EXTERIOR[0]: ("hold", {})})
@@ -1238,7 +1238,7 @@ async def test_a_command_for_a_removed_storyline_is_answered_by_the_first(store,
     await site.add("Exterior")
     await site.remove("exterior")
     await fake_ha.emit_event("cadence_command", {"command": "switch", "mode": "off", "storyline": "exterior"})
-    await asyncio.gather(*site.main._command_tasks)
+    await asyncio.gather(*site.main.command_tasks)
     assert site.main.last_command["message"] == "Unknown storyline 'exterior'" and site.main.switch.paused is None
 
 

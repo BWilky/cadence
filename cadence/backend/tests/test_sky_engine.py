@@ -71,7 +71,7 @@ async def test_restart_keeps_the_level_and_sends_nothing(store, fake_ha, tmp_pat
     again = make_engine(store, fake_ha, tmp_path)
     _freeze(again, datetime(2026, 9, 22, 9, 1, tzinfo=TZ))
     await again.tick()
-    assert again.sky.state == "sunny" and len(fake_ha.calls) == n  # one low reading, 15-minute median, restored level
+    assert again.daylight.sky.state == "sunny" and len(fake_ha.calls) == n  # one low reading, 15-minute median, restored level
 
 
 def _sky_lines(engine):
@@ -84,7 +84,7 @@ async def test_a_tick_before_home_assistant_answers_keeps_the_restored_level(sto
     fake_ha.set("sensor.lux", "5")
     _freeze(engine, datetime(2026, 9, 22, 9, 0, tzinfo=TZ))
     await engine.tick()
-    assert engine.sky.state == "dark" and engine.last_status.variant["key"] == "dim"
+    assert engine.daylight.sky.state == "dark" and engine.last_status.variant["key"] == "dim"
     n = len(fake_ha.calls)
     # A restart as it really happens: the engine ticks at once, before the websocket is up and with no states.
     again = make_engine(store, fake_ha, tmp_path, connect=False)
@@ -92,13 +92,13 @@ async def test_a_tick_before_home_assistant_answers_keeps_the_restored_level(sto
     states, fake_ha.states = fake_ha.states, {}
     fake_ha.connected.clear()
     await again.tick()
-    assert again.sky.state == "dark" and again.last_status.sky["state"] == "dark"  # the status builds, on the held level
+    assert again.daylight.sky.state == "dark" and again.last_status.sky["state"] == "dark"  # the status builds, on the held level
     fake_ha.states = states
     fake_ha.connected.set()
-    again._on_connection(True)
+    again.on_connection(True)
     _freeze(again, datetime(2026, 9, 22, 9, 2, tzinfo=TZ))
     await again.tick()
-    assert again.sky.state == "dark" and again.last_status.variant["key"] == "dim"
+    assert again.daylight.sky.state == "dark" and again.last_status.variant["key"] == "dim"
     assert len(fake_ha.calls) == n
     assert _sky_lines(again) == []
     assert again.store.get(KIND_RUNTIME, "state")["sky"]["seen_offline"] is False
@@ -118,7 +118,7 @@ async def test_home_assistant_dropping_is_not_the_light_sensor_going_offline(eng
     fake_ha.connected.set()
     _freeze(engine, datetime(2026, 9, 22, 9, 15, tzinfo=TZ))
     await engine.tick()
-    assert engine.sky.state == "sunny" and not engine.sky.seen_offline
+    assert engine.daylight.sky.state == "sunny" and not engine.daylight.sky.seen_offline
     assert _sky_lines(engine) == []
     assert not [e for e in engine.day_journal.record.events if e["type"] == "sensor"]
 
@@ -129,7 +129,7 @@ async def test_a_first_start_before_home_assistant_answers_has_no_level_yet(stor
     fake_ha.connected.clear()
     _freeze(eng, datetime(2026, 9, 22, 9, 0, tzinfo=TZ))
     await eng.tick()
-    assert eng.sky.state is None and eng.last_status.sky["state"] is None
+    assert eng.daylight.sky.state is None and eng.last_status.sky["state"] is None
 
 
 async def test_a_level_change_is_saved(engine, fake_ha):
@@ -191,8 +191,8 @@ async def test_status_carries_mode_sensor_and_smoothed(engine, fake_ha):
 
 
 async def test_the_sun_says_whether_it_is_rising(engine):
-    assert engine.sun.rising(datetime(2026, 9, 22, 9, 0, tzinfo=TZ))
-    assert not engine.sun.rising(datetime(2026, 9, 22, 16, 0, tzinfo=TZ))
+    assert engine.place.sun().rising(datetime(2026, 9, 22, 9, 0, tzinfo=TZ))
+    assert not engine.place.sun().rising(datetime(2026, 9, 22, 16, 0, tzinfo=TZ))
 
 
 async def test_the_sun_entity_s_rising_attribute_is_used_first(engine, fake_ha):
@@ -215,13 +215,13 @@ async def test_a_restart_long_after_a_sensor_dropout_sends_nothing(store, fake_h
     for minute in range(1, 59):  # then a very dark hour
         _freeze(engine, datetime(2026, 9, 22, 9, minute, tzinfo=TZ))
         await engine.tick()
-    assert engine.sky.state == "dark" and engine.last_status.variant["key"] == "dim"
+    assert engine.daylight.sky.state == "dark" and engine.last_status.variant["key"] == "dim"
     assert engine.store.get(KIND_RUNTIME, "state")["sky"]["seen_offline"] is False
     n = len(fake_ha.calls)
     again = make_engine(store, fake_ha, tmp_path)
     _freeze(again, datetime(2026, 9, 22, 10, 0, tzinfo=TZ))
     await again.tick()
-    assert again.sky.state == "dark" and fake_ha.calls[n:] == []
+    assert again.daylight.sky.state == "dark" and fake_ha.calls[n:] == []
 
 
 async def test_home_assistant_restarting_with_the_light_sensor_slow_to_come_back_sends_nothing(engine, fake_ha):
@@ -233,7 +233,7 @@ async def test_home_assistant_restarting_with_the_light_sensor_slow_to_come_back
     for minute in range(0, 20):
         _freeze(engine, datetime(2026, 9, 22, 9, minute, tzinfo=TZ))
         await engine.tick()
-    assert engine.sky.state == "dark"
+    assert engine.daylight.sky.state == "dark"
     n = len(fake_ha.calls)
     states, fake_ha.states = fake_ha.states, {}
     fake_ha.connected.clear()
@@ -244,12 +244,12 @@ async def test_home_assistant_restarting_with_the_light_sensor_slow_to_come_back
     fake_ha.connected.set()
     _freeze(engine, datetime(2026, 9, 22, 9, 22, tzinfo=TZ))
     await engine.tick()
-    assert engine.sky.state == "dark" and engine.last_status.sky["reason"] == "sensor offline; waiting 15 min"
+    assert engine.daylight.sky.state == "dark" and engine.last_status.sky["reason"] == "sensor offline; waiting 15 min"
     fake_ha.set("sensor.lux", "8")
     for minute in range(23, 59):
         _freeze(engine, datetime(2026, 9, 22, 9, minute, tzinfo=TZ))
         await engine.tick()
-    assert engine.sky.state == "dark" and fake_ha.calls[n:] == []
+    assert engine.daylight.sky.state == "dark" and fake_ha.calls[n:] == []
 
 
 def _sensor_events(engine):

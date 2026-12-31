@@ -6,8 +6,9 @@ from typing import Any
 
 from ...ha.client import HAClient
 from ...models import DayPlan
+from ..place import Place
 from ..rules import named_conditions, rules_read_calendar
-from ..ties import Asks, Place, Tells
+from ..ties import Asks, Tells
 from ..today import Moment
 from .conditions import DayConditions
 from .decision import DayDecision, by_the_rules

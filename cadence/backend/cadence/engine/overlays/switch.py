@@ -14,9 +14,10 @@ from ...models import ResolvedChapter, Settings
 from ..day.decision import DayDecision
 from ..day.rows import DayRows
 from ..pause import SWITCH_MODES, SWITCHED_OFF, Paused, ends_at, fixed_changes
+from ..place import Place
 from ..schedule import add_days
 from ..sending.look_on import LookOn
-from ..ties import Asks, Place, Tells
+from ..ties import Asks, Tells
 from ..today import Moment
 
 

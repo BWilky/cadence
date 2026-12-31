@@ -6,14 +6,12 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
-import math
 import time
 from collections.abc import Callable, Iterable
 from dataclasses import replace
 from datetime import date, datetime, timedelta
 from functools import partial
 from typing import Any, Literal
-from zoneinfo import ZoneInfo
 
 from ..config import Options
 from ..ha.client import HAClient
@@ -39,7 +37,6 @@ from ..storylines import (
     StorylineStore,
     SwitchedByHand,
     scoped,
-    storyline_ids,
 )
 from .actions import LUTRON_FADE_FINISHED, LUTRON_FADE_RELEASED, Executor
 from .applied import is_record_of, look_sent
@@ -59,6 +56,7 @@ from .day.plan_edits import is_empty
 from .day.rows import DayRows
 from .day.rules_today import RulesToday
 from .day.template_change import TemplateChange
+from .daylight import Daylight
 from .ha_scenes import HASceneSync
 from .hands import HAND_EVENTS, HandWatch
 from .lamp_runner import LampRunner, _night_of
@@ -67,6 +65,7 @@ from .overlays.away import AwayMode
 from .overlays.only_occupied import LIGHTS_FOUND_ON, OnlyOccupied
 from .overlays.overlays import Overlays
 from .overlays.switch import Switch
+from .place import Place
 from .publish import COMMAND_EVENT, Publisher
 from .quiet import quiet_for
 from .registries import Registries
@@ -91,9 +90,7 @@ from .sending.look_lamps import LookLamps
 from .sending.look_on import LookOn
 from .sending.sender import Send, Sender
 from .sensors import Sensors
-from .sky import SkyReading, SkyTracker
-from .suntimes import Sun
-from .ties import Asks, Place, Tells
+from .ties import Asks, Tells
 from .timetable.chapter_holds import ChapterHolds
 from .timetable.ends import Ends
 from .timetable.found import Running
@@ -102,13 +99,11 @@ from .timetable.remembered import Remembered
 from .timetable.starts import Starts
 from .timetable.timetable import Timetable
 from .today import Moment, Today
+from .wakes import Wakes
 
 log = logging.getLogger(__name__)
 
 
-def _named_storyline(data: dict) -> str:
-    """The storyline a `cadence_command` is for: its `storyline` field, `main` when that is missing or empty."""
-    return str(data.get("storyline") or "").strip() or MAIN
 
 
 def _tagged(emit: Callable[[dict], Any], storyline: str) -> Callable[[dict], Any]:
@@ -182,15 +177,9 @@ class Engine:
         self.switches = switches if switches is not None else SwitchedByHand(self.store.base, self.activity.log)
         # The site's other engines, asked for when Away, which is the site's, is added or sent to (a lone engine: none).
         self.others: Callable[[], Iterable[Engine]] = others or (lambda: ())
-        self.tz = ZoneInfo("UTC")
-        self.sun: Sun | None = None
-        # The light level, on the saved level list: the level restored below is saved by its key and read against it.
-        self.sky = SkyTracker(self.settings().sky)
-        self._chapter_stay: float | None = None  # the running chapter's own minimum stay for a light level, if it has one
         # Whether the last tick to get through what it sends saw someone on the running chapter's motion sensor, for the look that
         # comes on at once for someone just seen. None: it could not tell, or there has been none since the start. Not saved.
         self._last_sighting: bool | None = None
-        self.sky_reading: SkyReading | None = None
         self._wake = wake if wake is not None else asyncio.Event()  # shared, when given, by the engines of one site
         self._task: asyncio.Task | None = None
         self._stop = False
@@ -198,11 +187,6 @@ class Engine:
 
         # Runtime state (persisted lightly so a restart doesn't re-fire the current chapter)
         rt = store.get(KIND_RUNTIME, "state") or {}
-        # The building's time zone and position, as Home Assistant last gave them. The first tick after a start runs
-        # before Home Assistant answers: with these the clock and the sun are the building's from the start. Read in
-        # UTC, that tick saw another chapter or another day, and let go of a manual hold.
-        self._place: dict | None = None
-        self._restore_place(rt.get("place"))
         # The parts, and what they may ask the engine and tell it (`ties.py`). Asked of the engine each time, so that what stands in for
         # one of its functions counts there too. First what decides the day (`day/`), then what notices a person changing the lights.
         ask = Asks(
@@ -227,7 +211,10 @@ class Engine:
             save=lambda: self._persist_runtime(),
             wake=lambda: self.wake(),
         )
-        place = Place(tz=lambda: self.tz, sun=lambda: self.sun, known=lambda: self._place is not None)
+        self.place = place = Place(rt.get("place"), tell)
+        self.daylight = Daylight(
+            rt.get("sky"), ha, ask, tell, place, sensor_said=lambda reading, now: self.day_journal.sky_sensor(reading, now)
+        )
         self.look_on = LookOn(rt.get("applied"), rt.get("transition"), tell)
         self.sensors = Sensors(ha, ask.clock)
         self.calendars = CalendarReader(
@@ -280,7 +267,7 @@ class Engine:
             ask,
             tell,
             status=lambda: self.last_status,
-            tz=lambda: self.tz,
+            tz=place.tz,
             own_dry_run=self._own_dry_run,
             let_go=let_go,
             rename_event=lambda before, reason: self.day_journal.rename_hold(before, reason),
@@ -399,14 +386,12 @@ class Engine:
             gaps=self.gaps,
             hold=self.hold,
             put_back=self.put_back,
-            reading=lambda: self.sky_reading,
+            reading=lambda: self.daylight.reading,
         )
         self.lamps.load(rt.get("lamps"))
         if self.lamps.night is None:
             self.lamps.night = _night_of((self.look_on.record or {}).get("date"))  # a real date only
-        self.sky.load(rt.get("sky"))
-        self._sky_saved = self.sky.dump()
-        self.day_journal = DayJournal(store, ask, tell, primary=self.primary, sky_down=self.sky.sun_leads)
+        self.day_journal = DayJournal(store, ask, tell, primary=self.primary, sky_down=self.daylight.sky.sun_leads)
         self.only_occupied = OnlyOccupied(
             rt.get("presence"),
             ha,
@@ -451,7 +436,7 @@ class Engine:
             look_on=self.look_on,
             look_lamps=self.look_lamps,
             sender=self.sender,
-            sky_ctx=lambda: self._sky_ctx(self.sky.state),
+            sky_ctx=lambda: self.daylight.context(self.daylight.sky.state),
             put_look_back=self._put_look_back,
         )
         self.away_mode = AwayMode(
@@ -507,7 +492,7 @@ class Engine:
             telling=self.telling,
             day_journal=self.day_journal,
             days_ahead=self.days_ahead,
-            sky=lambda: self.sky_reading,
+            sky=lambda: self.daylight.reading,
             fading_out=lambda: self.timetable.fading_out(),
             chapter_hold=lambda: self.chapter_holds.active,
             away_period=self.away_mode.period_of,
@@ -516,10 +501,10 @@ class Engine:
             ha,
             ask,
             self.publisher,
-            self.sky,
+            self.daylight.sky,
             self.days_ahead,
-            reading=lambda: self.sky_reading,
-            light=lambda: self._sky_ctx(self.sky.state)["light"],
+            reading=lambda: self.daylight.reading,
+            light=lambda: self.daylight.context(self.daylight.sky.state)["light"],
             outlook=lambda s: self.template_outlook(s),
             storyline=storyline,
             storyline_name=lambda: self.storyline_name(),
@@ -533,14 +518,27 @@ class Engine:
         self.running: set[str] | None = None  # the storylines the site built an engine for; None: not built by a site
         self.last_command: dict | None = None  # result of the latest cadence_command, mirrored on sensor.cadence_status
         self.show_request: dict | None = None  # last "show the card" request, mirrored on sensor.cadence_status
-        self._command_tasks: set[asyncio.Task] = set()
+        self.command_tasks: set[asyncio.Task] = set()
+        self.wakes = Wakes(
+            ask,
+            tell,
+            hands=self.hands,
+            sensors=self.sensors,
+            rows=self.rows,
+            timetable=self.timetable,
+            look_watch=self.look_watch,
+            keypad_changes=self.keypad_changes,
+            lamp_changes=self.lamp_changes,
+            only_occupied=self.only_occupied,
+            away_mode=self.away_mode,
+        )
         # Last, so that an engine that cannot be built leaves no listener behind.
         self.switches.heard.append(self.days_ahead.stale)
         self._listening += [
             partial(self.switches.heard.remove, self.days_ahead.stale),
-            self.ha.on_state(self._on_state),
-            self.ha.on_connection(self._on_connection),
-            self.ha.on_event(COMMAND_EVENT, self._on_command),
+            self.ha.on_state(self.wakes.heard),
+            self.ha.on_connection(self.on_connection),
+            self.ha.on_event(COMMAND_EVENT, lambda event: commands.heard(self, event)),
             self.ha.on_event(LUTRON_FADE_FINISHED, lambda ev: self.exec.lutron_finished(ev.get("data") or {})),
             self.ha.on_event(LUTRON_FADE_RELEASED, self.keypad_changes.lutron_released),
             self.ha.on_event(HAND_EVENTS[0], self.hands.note_call),  # call_service
@@ -637,7 +635,7 @@ class Engine:
             *self.put_back.tasks,
             *self.lamp_changes.judging,
             *self.registries.tasks,
-            *self._command_tasks,
+            *self.command_tasks,
             *self.mirror.own,
             *self.exec.tasks(),
             *self.lamps.tasks(),
@@ -646,27 +644,6 @@ class Engine:
 
     def wake(self) -> None:
         self._wake.set()
-
-    def _restore_place(self, place: Any) -> None:
-        """The clock and the sun from the saved time zone and position. One that does not read is left out: the
-        clock is UTC until Home Assistant connects, as on a first start."""
-        try:
-            tzname = place["time_zone"]
-            tz = ZoneInfo(tzname)
-            lat, lon = place.get("latitude"), place.get("longitude")
-            sun = None
-            if lat is not None and lon is not None:
-                sun = Sun(float(lat), float(lon), tzname, float(place.get("elevation") or 0))
-        except Exception:  # noqa: BLE001 — nothing saved yet, or not what was saved: Home Assistant will say
-            return
-        self.tz, self.sun, self._place = tz, sun, dict(place)
-
-    def take_place(self, other: Engine) -> None:
-        """The clock and the sun of another storyline's engine (the building is one), for an engine made while Home
-        Assistant is away, and kept for the next start as a connection keeps them. Nothing when that one has none yet."""
-        self._restore_place(other._place)
-        if self._place is not None:
-            self._persist_runtime()
 
     def _persist_runtime(self) -> None:
         ended = {"ended": self.remembered.ended} if self.remembered.ended else {}  # (none: the record is as 0.22.0 wrote it)
@@ -692,11 +669,11 @@ class Engine:
                 "away": self.away_mode.stored(),
                 "transition": self.look_on.transition,
                 "lamps": self.lamps.dump(),
-                "sky": self.sky.dump(),
-                "place": self._place,
+                "sky": self.daylight.sky.dump(),
+                "place": self.place.where,
             },
         )
-        self._sky_saved = self.sky.dump()
+        self.daylight.saved = self.daylight.sky.dump()
         self.only_occupied.saved = self.only_occupied.record.last_activity if self.only_occupied.record else None
         self.away_mode.saved = self.away_mode.record.last_activity if self.away_mode.record else None
 
@@ -710,7 +687,7 @@ class Engine:
         # open from before an upgrade) would otherwise have the migration run over it again at the next start.
         s.schema_version = SETTINGS_SCHEMA
         self.store.put(KIND_SETTINGS, "main", s.model_dump())
-        self.sky.cfg = s.sky
+        self.daylight.sky.cfg = s.sky
         self.days_ahead.every_stale()  # (what is the whole site's in them counts in every storyline)
         self.wake()
 
@@ -747,14 +724,14 @@ class Engine:
         return not self.primary and bool((self.store.base.get(KIND_STORYLINE, self.storyline) or {}).get("dry_run"))
 
     def now(self) -> datetime:
-        return datetime.now(self.tz)
+        return datetime.now(self.place.tz())
 
     def monotonic(self) -> float:
         """Seconds by a clock that nothing puts forward or back, to tell when the host's was (`AfterOutage`)."""
         return time.monotonic()
 
     # ------------------------------------------------------------------ HA events
-    def _on_connection(self, up: bool) -> None:
+    def on_connection(self, up: bool) -> None:
         self.publisher.reset()  # state-only entities vanish when Home Assistant restarts: post them again
         self.exec.forget_lutron_fades()
         if up:
@@ -774,21 +751,11 @@ class Engine:
             self._persist_runtime()
         if up:
             cfg = self.ha.config or {}
-            tzname = cfg.get("time_zone") or "UTC"
-            try:
-                self.tz = ZoneInfo(tzname)
-            except Exception:  # noqa: BLE001
-                self.tz = ZoneInfo("UTC")
             self.day_journal.live = True  # the clock reads local time from here on: the journal can record
-            lat, lon = cfg.get("latitude"), cfg.get("longitude")
-            if lat is not None and lon is not None:
-                self.sun = Sun(float(lat), float(lon), tzname, float(cfg.get("elevation") or 0))
-            place = {"time_zone": str(self.tz), "latitude": lat, "longitude": lon, "elevation": cfg.get("elevation")}
-            if place != self._place:  # kept for the next start, whose first tick runs before this
-                self._place = place
-                self._persist_runtime()
+            self.place.learn(cfg)
             self.outage.connected(self.now())  # (the building's place is known from here on: nothing is judged before it is)
             if self.primary:  # one connection for the whole site: said once
+                tzname, lat, lon = cfg.get("time_zone") or "UTC", cfg.get("latitude"), cfg.get("longitude")
                 self.activity.log("info", "system", f"Connected to Home Assistant ({tzname}, {lat}, {lon})")
             # The coming days are worked out again with the calendars Home Assistant now answers for: a list made while
             # it was away reads calendar-rule days as the default.
@@ -796,59 +763,6 @@ class Engine:
         elif self.primary:
             self.activity.log("warning", "system", "Lost connection to Home Assistant")
         self.wake()
-
-    async def _on_state(self, entity_id: str, old: dict | None, new: dict | None) -> None:
-        if entity_id.startswith(("light.", "switch.")):  # (the watch keeps only the switches of the look that is on)
-            try:
-                self.hands.note_state(entity_id, old, new)
-            except Exception:  # noqa: BLE001 — the watch must never stop the rest of a state change
-                log.warning("a light's change could not be noted: %s", entity_id, exc_info=True)
-        lamp = self.lamp_changes.reported(entity_id, old, new)
-        if lamp and entity_id in self.only_occupied.off_lamps and ((old or {}).get("state") == "on") != ((new or {}).get("state") == "on"):
-            self.wake()  # on or off: the building may have gone dark, or stopped being dark
-        s = self.settings()
-        watched = {s.sky.lux_entity, s.asleep_entity, "sun.sun"}
-        for rule in s.rules:
-            for c in rule.conditions:
-                if c.live and c.entity_id:
-                    watched |= self.sensors.members(c.entity_id, s)
-        today = self.now().date()
-        yday = add_days(today, -1)
-        running = self.rows.chapters_for(today, s, live=True) + self.rows.chapters_for(yday, s, live=True) if self.away_mode.look() else []
-        chapters = self.rows.chapters_for(today, s) + self.rows.chapters_for(yday, s) + running
-        for ch in chapters:
-            if ch.start.kind == "sensor" and ch.start.entity_id:
-                watched |= self.sensors.members(ch.start.entity_id, s)
-            if ch.hold:
-                watched |= self.sensors.members(ch.hold.entity_id, s)
-            if ch.end is not None and ch.end.kind in ("sensor", "quiet") and ch.end.entity_id:
-                watched |= self.sensors.members(ch.end.entity_id, s)
-        # The motion sensors, each an entity or a Cadence group: the global one, the chapters' (yesterday's, which may still run,
-        # too) and the defaults', as `timetable.what_runs` last found them. Someone seen is remembered here, between two ticks.
-        for ref in {s.motion_entity, *(ch.motion_entity for ch in chapters), *self.timetable.watch}:
-            members = self.sensors.members(ref, s)
-            watched |= members
-            if entity_id in members and new and new.get("state") == "on" and self.sensors.seen(ref, s).on:
-                self.sensors.saw_someone(ref)
-        if self.look_watch.knows(entity_id):
-            self.keypad_changes.led_changed(entity_id, old, new)
-            self.wake()
-            return
-        if entity_id in self.only_occupied.members:
-            p = self.only_occupied.record
-            if p and p.state == "in_use" and "on" in ((old or {}).get("state"), (new or {}).get("state")):
-                p.last_activity = self.now().isoformat()  # someone was there until this moment, or is there now
-            self.wake()
-            return
-        if entity_id in self.away_mode.members:
-            a = self.away_mode.record
-            if a and a.state == "visit" and "on" in ((old or {}).get("state"), (new or {}).get("state")):
-                a.last_activity = self.now().isoformat()
-            self.wake()
-            return
-        if entity_id in watched:
-            self.wake()
-            return
 
     # ------------------------------------------------------------------ the look that is on, and changes by hand (`by_hand/`)
     async def end_dry_run(self) -> None:
@@ -903,48 +817,6 @@ class Engine:
         raw = self.store.get(KIND_TEMPLATE, ran) if ran else None
         before = next((c for c in Template(**raw).chapters if c.id == chapter.id), None) if raw else None
         return before is not None and before.ref != chapter.ref
-
-    def _lux(self, s: Settings) -> tuple[float | None, float | None]:
-        """The light sensor's reading and its age in seconds. None when it is unavailable, unknown or not a number."""
-        eid = s.sky.lux_entity
-        if not eid:
-            return None, None
-        val = self.ha.numeric(eid)
-        if val is not None and not math.isfinite(val):
-            val = None
-        st = self.ha.states.get(eid) or {}
-        age = None
-        lu = st.get("last_updated") or st.get("last_changed")
-        if lu:
-            try:
-                age = max(0.0, (datetime.now(ZoneInfo("UTC")) - datetime.fromisoformat(lu)).total_seconds())
-            except ValueError:
-                age = None
-        return val, age
-
-    def _elevation(self) -> float | None:
-        el = self.ha.attr("sun.sun", "elevation")
-        if el is not None:
-            try:
-                return float(el)
-            except (TypeError, ValueError):
-                pass
-        if self.sun:
-            return self.sun.elevation_now(self.now())
-        return None
-
-    def _rising(self, now: datetime) -> bool | None:
-        """Whether the sun is climbing: Home Assistant's word for it, else the sun's own geometry."""
-        r = self.ha.attr("sun.sun", "rising")
-        if isinstance(r, bool):
-            return r
-        return self.sun.rising(now) if self.sun else None
-
-    def _sky_ctx(self, key: str | None) -> dict:
-        """The sky's part of a variant's context: the level's key, and whether it is light (any level but the first).
-        Before a level is known, or for a key the level list no longer has, it is neither light nor dark."""
-        i = self.sky.cfg.index(key) if key is not None else None
-        return {"sky": key, "light": None if i is None else i > 0}
 
     def _sky_quiet(self, now: datetime, chapter: Chapter, nxt: ResolvedChapter | None, s: Settings, ends_at: str | None = None) -> str | None:
         """Why a change of light level must not move the lights right now, else None.
@@ -1003,7 +875,7 @@ class Engine:
     async def tick(self) -> None:
         moment, mono = Moment(self.settings(), self.now()), self.monotonic()
         day, s, now = moment.day, moment.s, moment.now
-        self.sky.cfg = s.sky
+        self.daylight.sky.cfg = s.sky
         was_connected = self.ha.connected.is_set()  # for `look_watch.take_up`, and to judge an outage
         swap, self._swap = self._swap, None
         self.ends.quiet_act = None
@@ -1042,21 +914,7 @@ class Engine:
         self.choices.enrich_music(chapters, {c.id: c for c in self.rows.chapters_for(day, s, live=True)}, day, s)
         self.fixed_day.compare(moment, plan)  # (what the day runs is settled: what the calendar would now give is only said)
 
-        # Senses
-        if self.ha.connected.is_set():
-            lux, lux_age = self._lux(s)
-            el = self._elevation()
-            self.sky_reading = self.sky.update(
-                now, lux, lux_age, el, self._rising(now), configured=bool(s.sky.lux_entity), min_stay=self._chapter_stay
-            )
-            if self.sky.dump() != self._sky_saved:  # a new level (the first pick too), armed bands, the sensor offline or back, the sun's mode
-                self._persist_runtime()
-            self.day_journal.sky_sensor(self.sky_reading, now)
-        else:
-            # Home Assistant is not answering (at start-up, the first tick runs before it does): no states, or stale
-            # ones, are not the light sensor going offline. The level holds as it is until there is a reading, and the
-            # readings from before start afresh after it.
-            self.sky_reading = self.sky.held("waiting for Home Assistant")
+        self.daylight.read(moment)
         found = self.timetable.what_runs(moment, tmpl, plan, chapters)
         t, chapters, nxt, beneath = found.today, found.chapters, found.nxt, found.beneath
         run = self.timetable.running
@@ -1092,7 +950,7 @@ class Engine:
         else:
             seen, motion_entity = self.sensors.motion(s, chapter_obj)
             motion = seen
-        ctx = {**self._sky_ctx(self.sky.state), "motion": motion, "asleep": t.asleep, "occupied": counts.occupied}
+        ctx = {**self.daylight.context(self.daylight.sky.state), "motion": motion, "asleep": t.asleep, "occupied": counts.occupied}
         src_iso = src_day.isoformat()
         # The sky is held back: during a deliberate fade, or near the chapter's end, the running chapter's look keeps
         # the light level it was chosen with. Only the level: motion, asleep and occupied still change the look at once.
@@ -1128,13 +986,13 @@ class Engine:
             and quiet_act is None
             and "sky" in applied  # (a look applied before light levels were remembered: not held)
             and isinstance(applied["sky"], str)
-            and self.sky.cfg.index(applied["sky"]) is not None  # (a level since taken out of Settings: not held)
+            and self.daylight.sky.cfg.index(applied["sky"]) is not None  # (a level since taken out of Settings: not held)
             and its_record
             and look_sent(self.look_on.record)
         ):
             held = self._sky_quiet(now, chapter_obj, nxt, s, ends_at)
             if held:
-                ctx = {**ctx, **self._sky_ctx(applied["sky"])}
+                ctx = {**ctx, **self.daylight.context(applied["sky"])}
         forced = current.forced_variant if current else None
         variant = self.choices.look(chapter_obj, forced, ctx, src_day, s) if chapter_obj else None  # judged for its own day
         if held and chapter_obj:
@@ -1229,7 +1087,7 @@ class Engine:
         chapter_changed = current is not None and not is_record_of(self.look_on.record, src_day, current.chapter_id)
         # (Not on a first start, before Home Assistant has ever said where the building is: the clock is UTC then,
         # and the chapter it names is not the building's.)
-        hold_over = chapter_changed and self._place is not None
+        hold_over = chapter_changed and self.place.known()
         # A timed hold (a chapter that holds for a set time) also ends when its minutes are up. The lights then fade back
         # to the chapter's look, below, by the same path and on the same conditions as any look. While Home Assistant is
         # not connected (the first tick after a start runs before it is) the hold waits, so the fade back is not lost.
@@ -1462,15 +1320,15 @@ class Engine:
         )
         # The running chapter's own minimum stay, for the tracker's next reading (the tracker runs before the tick
         # knows which chapter is current, so a new chapter's stay counts from the tick after it came on).
-        self._chapter_stay = chapter_obj.pace.stay_minutes if chapter_obj and chapter_obj.pace else None
+        self.daylight.stay = chapter_obj.pace.stay_minutes if chapter_obj and chapter_obj.pace else None
         self.days_ahead.step(day, s, now)
         self.emit({"type": "status", "status": self.last_status.model_dump()})
         self.posting.post(self.last_status, s, plan, show=self.show_request, last_command=self.last_command)
-        if was_connected and self.ha.connected.is_set() and self._place is not None:
+        if was_connected and self.ha.connected.is_set() and self.place.known():
             self.outage.note_alive(s)
         if not self.ha.connected.is_set() or self.outage.resend is not None:
             self.outage.note_up(s)
-        if self._place is not None:  # (else the date may not be the building's yet)
+        if self.place.known():  # (else the date may not be the building's yet)
             self.calendars.tidy(day)
             self.rules_today.keep_judged_on(s)
 
@@ -1503,34 +1361,6 @@ class Engine:
             left = self.lamps.fade.ends - self.lamps.clock()
         return left if left is not None and left > 0 else None
 
-    # ------------------------------------------------------------------ commands from Home Assistant
-    def _on_command(self, event: dict) -> None:
-        """`cadence_command` events: fired by the Lovelace card (through script.cadence_command for
-        non-admin accounts) or by any automation. Run off the websocket reader: handlers take the
-        engine lock, and a tick holding it may be waiting on a reply that same reader delivers.
-        Each engine takes the commands for its own storyline; the primary engine also answers one naming a storyline
-        that does not exist, so whoever sent it hears why nothing happened."""
-        data = event.get("data") or {}
-        named = _named_storyline(data)
-        if (
-            self.primary
-            and self.running is not None
-            and named in storyline_ids(self.store.base)
-            and named not in self.running
-        ):
-            message = f"Storyline '{named}' is not running"  # listed, but the site has no engine for it
-            who = (event.get("context") or {}).get("user_id")
-            self.activity.log("warning", "command", message, {"data": data, "user_id": who})
-            cmd = str(data.get("command") or "").strip().lower()
-            now = self.now().isoformat()
-            self.last_command = {"command": cmd, "ok": False, "message": message, "at": now, "user_id": who}
-            self.wake()
-            return
-        if named != self.storyline and not (self.primary and named not in storyline_ids(self.store.base)):
-            return  # another storyline's engine takes it
-        task = asyncio.create_task(commands.handle(self, data, event.get("context") or {}))
-        self._command_tasks.add(task)
-        task.add_done_callback(self._command_tasks.discard)
 
     # ------------------------------------------------------------------ swapping today's template
     def _wait_for_tick(self, change: dict | None) -> None:

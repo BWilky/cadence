@@ -52,7 +52,7 @@ def _storyline(store, fake_ha, tmp_path, sid="exterior", *, connect=True) -> Eng
         s.default_template_id = "x_day"
         eng.save_settings(s)
     if connect:
-        eng._on_connection(True)
+        eng.on_connection(True)
     return eng
 
 
@@ -183,17 +183,17 @@ async def test_entities_are_named_for_the_storyline(engine, store, fake_ha, tmp_
 async def test_a_command_goes_to_the_storyline_it_names(engine, store, fake_ha, tmp_path):
     ext = _storyline(store, fake_ha, tmp_path)
     await fake_ha.emit_event("cadence_command", {"command": "switch", "mode": "off", "storyline": "exterior"})
-    await asyncio.gather(*engine._command_tasks, *ext._command_tasks)
+    await asyncio.gather(*engine.command_tasks, *ext.command_tasks)
     assert ext.switch.paused is not None and engine.switch.paused is None
     await fake_ha.emit_event("cadence_command", {"command": "switch", "mode": "off"})
-    await asyncio.gather(*engine._command_tasks, *ext._command_tasks)
+    await asyncio.gather(*engine.command_tasks, *ext.command_tasks)
     assert engine.switch.paused is not None
 
 
 async def test_a_command_for_an_unknown_storyline_is_answered_by_main(engine, store, fake_ha, tmp_path):
     ext = _storyline(store, fake_ha, tmp_path)
     await fake_ha.emit_event("cadence_command", {"command": "switch", "mode": "off", "storyline": "nowhere"})
-    await asyncio.gather(*engine._command_tasks, *ext._command_tasks)
+    await asyncio.gather(*engine.command_tasks, *ext.command_tasks)
     assert engine.last_command["ok"] is False and "nowhere" in engine.last_command["message"]
     assert engine.switch.paused is None and ext.switch.paused is None and ext.last_command is None
 
@@ -217,10 +217,10 @@ async def test_the_mirror_keeps_every_storylines_lamp_scenes(engine, store, fake
     await engine.mirror.mirrored()
     await ext.mirror.mirrored()
     both = {"/config/scene/config/cadence_lamps_m_glow", "/config/scene/config/cadence_lamps_x_glow"}
-    engine._on_connection(True)
+    engine.on_connection(True)
     await engine.mirror.mirrored()
     assert both <= set(fake_ha.scene_configs)
-    ext._on_connection(True)
+    ext.on_connection(True)
     await ext.mirror.mirrored()
     assert both <= set(fake_ha.scene_configs)
     lamp_editing.save_lamp_group(ext, ext.lamp_groups()[0])  # a group save rewrites the scenes: all of them
@@ -364,7 +364,7 @@ def _site_of_two(store, fake_ha, tmp_path):
     store.put("storyline", "exterior", {"id": "exterior", "name": "Exterior"})
     site = Site(fake_ha, store, Options(dry_run=False, data_dir=tmp_path), lambda e: None)  # type: ignore[arg-type]
     for eng in site.engines.values():
-        eng._on_connection(True)
+        eng.on_connection(True)
     return site
 
 

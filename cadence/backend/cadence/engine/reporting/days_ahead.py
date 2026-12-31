@@ -12,9 +12,10 @@ from ..day.conditions import DayConditions
 from ..day.decision import DayDecision, Decision
 from ..day.defaults import DayDefaults
 from ..day.rows import DayRows
+from ..place import Place
 from ..publish import build_days
 from ..schedule import add_days, has_own_end
-from ..ties import Asks, Place
+from ..ties import Asks
 from .day_journal import minutes
 
 log = logging.getLogger(__name__)

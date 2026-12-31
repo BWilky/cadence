@@ -112,12 +112,12 @@ async def _restart(engine, fake_ha, store, tmp_path, when: datetime) -> Engine:
 
 def _lose(engine, fake_ha) -> None:
     fake_ha.connected.clear()
-    engine._on_connection(False)
+    engine.on_connection(False)
 
 
 def _connect(engine, fake_ha) -> None:
     fake_ha.connected.set()
-    engine._on_connection(True)
+    engine.on_connection(True)
 
 
 async def _cut_off(engine, fake_ha, since: datetime, until: datetime) -> None:
@@ -1045,7 +1045,7 @@ async def test_nothing_is_kept_before_the_building_is_placed(engine, fake_ha, st
     fresh = make_engine(store, fake_ha, tmp_path, connect=False)  # Home Assistant answers, but has not said where it is
     state = store.get("runtime", "state") or {}
     store.put("runtime", "state", {**state, "place": None})
-    fresh._place = None
+    fresh.place.where = None
     await _tick(fresh, NINE)
     assert _stamp(fresh) is None
 

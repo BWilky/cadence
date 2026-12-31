@@ -167,7 +167,7 @@ async def test_a_scene_home_assistant_already_holds_is_not_written_again(engine,
     _evening(engine, fake_ha)
     await engine.mirror.mirrored()
     fake_ha.rest_calls.clear()
-    engine._on_connection(True)  # a reconnect with nothing changed
+    engine.on_connection(True)  # a reconnect with nothing changed
     await engine.mirror.mirrored()
     assert _paths(fake_ha) == [("GET", PATH)]  # read, and found as it would be written: no rewrite, no reload
     lamp_editing.save_lamp_scene(engine, EVENING.model_copy(update={"levels": {**EVENING.levels, "light.a": LampLevel(brightness=60)}}))
@@ -176,7 +176,7 @@ async def test_a_scene_home_assistant_already_holds_is_not_written_again(engine,
     assert fake_ha.rest_calls[-1][2]["entities"]["light.a"]["brightness"] == 153
     fake_ha.scene_configs[PATH]["entities"]["light.a"]["brightness"] = 26  # changed in Home Assistant's scene editor
     fake_ha.rest_calls.clear()
-    engine._on_connection(True)
+    engine.on_connection(True)
     await engine.mirror.mirrored()
     assert _paths(fake_ha) == [("GET", PATH), ("POST", PATH)]  # Cadence owns it: written back
     assert fake_ha.scene_configs[PATH]["entities"]["light.a"]["brightness"] == 153
@@ -224,7 +224,7 @@ async def test_reconnect_reconciles_and_drops_orphans(engine, fake_ha):
     fake_ha.set("scene.cadence_lamps_made", "2026-01-01T00:00:00+00:00")  # made by scene.create, lamp scene gone
     fake_ha.set("scene.lamps_evening", "2026-01-01T00:00:00+00:00", id="cadence_lamps_evening")
     fake_ha.set("scene.welcome", "2026-01-01T00:00:00+00:00", id="1700000000")  # someone else's
-    engine._on_connection(True)
+    engine.on_connection(True)
     await engine.mirror.mirrored()
     calls = _paths(fake_ha)
     assert ("GET", PATH) in calls and ("POST", PATH) not in calls  # read, and found unchanged: not written again
@@ -320,7 +320,7 @@ def test_with_no_event_loop_the_next_connect_catches_up(engine, fake_ha):
     assert fake_ha.rest_calls == []
 
     async def connect() -> None:
-        engine._on_connection(True)
+        engine.on_connection(True)
         await engine.mirror.mirrored()
 
     asyncio.run(connect())
@@ -381,7 +381,7 @@ async def test_renamed_entity_is_still_recognised(engine, fake_ha):
     assert fake_ha.attr("light.a", "brightness") == 102 and {"light.a", "light.b"} <= engine.lamps.by_hand
     await engine.mirror.mirrored()
     fake_ha.rest_calls.clear()
-    engine._on_connection(True)
+    engine.on_connection(True)
     await engine.mirror.mirrored()
     assert _paths(fake_ha) == [("GET", PATH)]  # still the lamp scene's: not taken for an orphan (and unchanged)
 

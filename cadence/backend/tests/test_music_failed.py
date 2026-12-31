@@ -177,7 +177,7 @@ async def test_the_mark_survives_a_restart(engine, fake_ha, store, tmp_path):
     _freeze(engine, datetime(2026, 9, 22, 9, 0, tzinfo=TZ))
     await _rows(engine, fake_ha)
     again = Engine(fake_ha, store, Options(dry_run=False, data_dir=tmp_path), lambda e: None)  # type: ignore[arg-type]
-    again._on_connection(True)
+    again.on_connection(True)
     _freeze(again, datetime(2026, 9, 22, 9, 5, tzinfo=TZ))
     del fake_ha.failing[PLAY]  # the chapter is already applied: nothing is run again
     rows = await _rows(again, fake_ha)

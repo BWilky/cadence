@@ -288,7 +288,7 @@ async def test_a_restart_across_the_end_still_fades_back(engine, fake_ha, store,
     await again.tick()
     assert again.hold.active and again.hold.timed and fake_ha.calls == []
     fake_ha.connected.set()
-    again._on_connection(True)
+    again.on_connection(True)
     await again.tick()
     await again.tick()
     assert not again.hold.active
@@ -299,12 +299,12 @@ async def test_a_restart_across_the_end_still_fades_back(engine, fake_ha, store,
 async def test_home_assistant_dropping_across_the_end_still_fades_back(engine, fake_ha):
     await _lit_and_held(engine, fake_ha, 30)
     fake_ha.connected.clear()
-    engine._on_connection(False)
+    engine.on_connection(False)
     _freeze(engine, NINE + timedelta(minutes=31))
     await engine.tick()
     assert engine.hold.active and fake_ha.calls == []
     fake_ha.connected.set()
-    engine._on_connection(True)
+    engine.on_connection(True)
     _freeze(engine, NINE + timedelta(minutes=33))
     await engine.tick()
     await engine.tick()

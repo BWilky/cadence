@@ -55,7 +55,7 @@ def fake_ha(fake_ha):
 def _fixed_clock(engine, ha) -> None:
     """An engine made with another stand-in (`_fresh`): put its building on the fixed UTC-7 clock."""
     ha.config["time_zone"] = ZONE
-    engine._on_connection(True)
+    engine.on_connection(True)
 
 
 def dusk(light_lux: float | None = 40, not_before: str | None = None) -> ChapterStart:
@@ -147,10 +147,10 @@ async def test_the_day_is_as_the_tests_say(engine, fake_ha):
     _dusk_day(engine, fake_ha)
     rows = {r.chapter_id: r for r in engine.rows.resolve(date(2026, 9, 22), engine.settings())[2]}
     sun = datetime.fromisoformat(rows["dusk"].start)
-    assert engine.tz.key == ZONE and sun.isoformat().startswith(SUN_TIME) and sun.utcoffset() == timedelta(hours=-7)
+    assert engine.place.tz().key == ZONE and sun.isoformat().startswith(SUN_TIME) and sun.utcoffset() == timedelta(hours=-7)
     assert datetime.fromisoformat(rows["dusk"].light_from) == sun - timedelta(hours=3)
     assert not rows["dusk"].pending_condition
-    sun = engine.sun
+    sun = engine.place.sun()
     assert sun.resolve(date(2026, 9, 22), "sunrise", None, "rising", 0).strftime("%H:%M") == "07:01"
     assert sun.resolve(date(2026, 9, 23), "dawn", None, "rising", 0).strftime("%H:%M") == "06:30"
 
@@ -323,7 +323,7 @@ async def test_a_short_dip_is_not_enough(engine, fake_ha):
     for when in _minutes(at(16, 30), at(19, 44)):
         _lux(fake_ha, 5 if at(17, 30) <= when < at(17, 34) else 900)
         await _tick(engine, when)
-        smoothed.append(engine.sky_reading.smoothed)
+        smoothed.append(engine.daylight.reading.smoothed)
     assert min(smoothed) == 900
     assert engine.remembered.triggered == {} and _by_light(engine) == []
     assert _chapter(engine) == "dusk" and engine.last_status.chapter["start"].startswith(SUN_TIME)
@@ -336,7 +336,7 @@ async def test_a_dead_sensor_that_last_said_zero_starts_nothing(engine, fake_ha)
     fake_ha.set("sun.sun", "above_horizon", elevation=2.0)
     _lux(fake_ha, 0, age_s=3 * 3600)
     walked = await _chapters(engine, at(16, 30), at(19, 45), step=5)
-    assert engine.last_status.sky["sensor"] == "live" and engine.sky_reading.steady and not engine.sky_reading.fresh
+    assert engine.last_status.sky["sensor"] == "live" and engine.daylight.reading.steady and not engine.daylight.reading.fresh
     assert _started_at(walked, "dusk") == at(19, 45)
     assert engine.remembered.triggered == {} and _by_light(engine) == []
 
@@ -384,14 +384,14 @@ async def test_nothing_starts_by_light_on_the_utc_tick(engine, fake_ha, store, t
     for when in _minutes(utc(at(2, 40)), utc(at(3, 0))):
         _freeze(eng, when)
         await eng.tick()
-        assert eng._place is None
+        assert eng.place.where is None
     row = next(r for r in eng.last_status.timeline if r.chapter_id == "dusk")
     now = utc(at(3, 0))
     assert datetime.fromisoformat(row.light_from) <= now < datetime.fromisoformat(row.start)  # (inside its window by that clock)
-    assert eng.sky_reading.steady and eng.sky_reading.fresh and eng.sky_reading.smoothed == 30
+    assert eng.daylight.reading.steady and eng.daylight.reading.fresh and eng.daylight.reading.smoothed == 30
     assert eng.remembered.triggered == {} and _by_light(eng) == []
     assert not (store.get(KIND_RUNTIME, "state") or {}).get("triggered")
-    eng._on_connection(True)
+    eng.on_connection(True)
     walked = await _chapters(eng, at(17, 30), at(17, 31))
     assert walked[0][1] == "daytime" and _started_at(walked, "dusk") == at(17, 31)
     await eng.stop()
@@ -614,7 +614,7 @@ async def test_a_chapter_by_light_waits_to_be_the_next_one(engine, fake_ha):
         if when == at(17, 50):
             engine.hold.begin("The lights were changed by hand")
             assert engine.hold.until == at(18, 0).isoformat()
-    assert engine.sky_reading.steady and engine.remembered.triggered == {} and _by_light(engine) == []
+    assert engine.daylight.reading.steady and engine.remembered.triggered == {} and _by_light(engine) == []
     sent += _scenes(await _tick(engine, at(18, 0)))
     assert _chapter(engine) == "afternoon" and not engine.hold.active and _logged(engine, "released at chapter change")
     assert _next(engine)[0] == "dusk" and _next(engine)[1].startswith(SUN_TIME)
@@ -849,7 +849,7 @@ async def test_a_chapter_by_light_waits_for_last_nights_chapter_still_to_come(en
     for when in _minutes(at(3, 50, day=23), at(4, 59, day=23)):
         sent += _scenes(await _tick(engine, when))
         assert _chapter(engine) == "overnight" and _next(engine) == ("late", at(5, 0, day=23).isoformat())
-    assert engine.sky_reading.steady and _opens(engine, "morning") < at(4, 59, day=23)
+    assert engine.daylight.reading.steady and _opens(engine, "morning") < at(4, 59, day=23)
     assert engine.remembered.triggered == {} and _by_light(engine) == []
     sent += _scenes(await _tick(engine, at(5, 0, day=23)))
     assert _chapter(engine) == "late" and _next(engine)[0] == "morning"
@@ -945,7 +945,7 @@ async def test_a_chapter_hold_before_it_keeps_a_start_by_light_from_coming(engin
     _lux(fake_ha, 30)
     walked = await _chapters(engine, at(17, 30), at(18, 29))
     assert {c for _, c, _ in walked} == {"daytime"} and engine.last_status.chapter_hold is None
-    assert engine.sky_reading.steady and engine.remembered.triggered == {} and _by_light(engine) == []
+    assert engine.daylight.reading.steady and engine.remembered.triggered == {} and _by_light(engine) == []
     fake_ha.set("binary_sensor.meeting", "off")
     calls = await _tick(engine, at(18, 30))
     assert _chapter(engine) == "dusk" and _scenes(calls) == [DUSK_FADE]
@@ -1587,7 +1587,7 @@ async def test_a_chapter_does_not_start_by_light_while_its_end_is_already_due(en
     fake_ha.set("binary_sensor.asleep", "on")
     _lux(fake_ha, 30)
     walked = await _chapters(engine, at(17, 30), at(18, 9))
-    assert {c for _, c, _ in walked} == {"daytime"} and engine.sky_reading.steady
+    assert {c for _, c, _ in walked} == {"daytime"} and engine.daylight.reading.steady
     assert engine.remembered.triggered == {} and engine.remembered.ended == {} and _by_light(engine) == [] and _logged(engine, "ended by") == []
     fake_ha.set("binary_sensor.asleep", "off")
     walked = await _chapters(engine, at(18, 10), at(18, 15))
@@ -1809,7 +1809,7 @@ async def test_a_sensor_silent_since_before_the_window_starts_nothing_by_light(e
     its sun time, as with no light level."""
     _dusk_day(engine, fake_ha)
     walked = await _reporting(engine, fake_ha, list(_minutes(at(15, 30), at(16, 15))), at(16, 0), at(16, 44))
-    reading = engine.sky_reading
+    reading = engine.daylight.reading
     assert reading.sensor == "live" and reading.steady and reading.smoothed == 20 and not reading.fresh
     walked += await _reporting(engine, fake_ha, [at(16, 15)], at(16, 45), at(19, 45))
     assert _started_at(walked, "dusk") == at(19, 44)
@@ -1853,7 +1853,7 @@ async def test_a_slow_sensor_starts_it_only_within_the_smoothing_time_after_a_re
     _dusk_day(engine, fake_ha)
     reports = list(_minutes(at(15, 45), at(19, 45), step=20))
     walked = await _reporting(engine, fake_ha, reports, at(16, 0), at(16, 44))
-    assert engine.sky_reading.steady and not engine.sky_reading.fresh and _chapter(engine) == "daytime"
+    assert engine.daylight.reading.steady and not engine.daylight.reading.fresh and _chapter(engine) == "daytime"
     walked += await _reporting(engine, fake_ha, reports, at(16, 45), at(16, 46))
     assert _started_at(walked, "dusk") == at(16, 45)
     assert engine.remembered.triggered == {f"{D}|dusk": at(16, 45).isoformat()}

@@ -90,7 +90,7 @@ class Posting:
             self.publisher.update(entities)
 
     def _sky_entity(self, s: Settings, name: str) -> dict[str, tuple[str, dict]]:
-        """sensor.cadence_sky: dark or light, as a look's condition reads it (`Engine._sky_ctx`), whatever level a quiet rule holds a look
+        """sensor.cadence_sky: dark or light, as a look's condition reads it (`Daylight.context`), whatever level a quiet rule holds a look
         at. The readings it shows are taken when the answer changes (dark or light, the level, or whether it is the light sensor
         that is followed, also while a short dropout is waited out, or the sun), so a reading that only moves posts nothing. In
         memory only: after a restart they are the first tick's."""

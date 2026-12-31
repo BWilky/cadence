@@ -141,10 +141,10 @@ async def test_a_storyline_outside_with_a_default_beneath_it_does_what_it_did(mo
                 answer["swap"] = await run.eng.template_change.ask({"template_id": "shut", "when": "now"})
             case "25 03:00":
                 run.ha.connected.clear()
-                run.eng._on_connection(False)
+                run.eng.on_connection(False)
             case "25 03:30":
                 run.ha.connected.set()
-                run.eng._on_connection(True)
+                run.eng.on_connection(True)
         await _step(run, **answer)
         when += timedelta(minutes=5)
     await run.eng.stop()
@@ -268,7 +268,7 @@ class SiteRun(Run):
         self.site.main.events = said  # type: ignore[attr-defined]  (the whole site's, as an open page hears them)
         self.site.share_chapters()
         for eng in self.site.engines.values():
-            eng._on_connection(True)
+            eng.on_connection(True)
         self.beside = next((eng for eng in self.site.engines.values() if not eng.primary), None)
         return self.site.main
 

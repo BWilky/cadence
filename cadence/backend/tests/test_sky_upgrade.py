@@ -65,7 +65,7 @@ async def test_the_first_start_after_the_upgrade_sends_nothing(store, fake_ha, t
     await again.tick()  # before Home Assistant answers
     fake_ha.states = states
     fake_ha.connected.set()
-    again._on_connection(True)
+    again.on_connection(True)
     for later in (1, 2, 10):
         _freeze(again, datetime(2026, 9, 22, hour, minute + later, tzinfo=TZ))
         await again.tick()

@@ -314,7 +314,7 @@ def _two(store, fake_ha, tmp_path) -> Site:
     store.put("storyline", "exterior", {"id": "exterior", "name": "Exterior"})
     site = Site(fake_ha, store, Options(dry_run=False, data_dir=tmp_path), lambda e: None)  # type: ignore[arg-type]
     for e in site.engines.values():
-        e._on_connection(True)
+        e.on_connection(True)
     _site(site.main, GROUP, WEEKDAYS, decide_by="10:00", named=(GROUP_IN,))
     _exterior(site.engine("exterior"), fake_ha)
     for e in site.engines.values():
@@ -543,7 +543,7 @@ async def test_a_site_with_no_named_condition_starts_with_no_new_document(store,
     real_put = store.put
     store.put = lambda kind, id_, body: (puts.append(kind), real_put(kind, id_, body))  # type: ignore[method-assign]
     site = Site(fake_ha, store, Options(dry_run=False, data_dir=tmp_path), lambda e: None)  # type: ignore[arg-type]
-    site.main._on_connection(True)
+    site.main.on_connection(True)
     await _tick(site.main, DAY, 8, 0)
     assert "by_hand" not in puts and store.get("by_hand", "main") is None
 
@@ -900,7 +900,7 @@ async def test_the_command_with_no_date_waits_for_the_building_s_place(store, fa
     eng = make_engine(store, fake_ha, tmp_path, connect=False)
     _site(eng, GROUP, WEEKDAYS, named=(GROUP_IN,))
     _freeze(eng, _at(DAY, 9, 0))
-    assert eng._place is None
+    assert eng.place.where is None
     assert not await commands.handle(eng, {"command": "condition", "id": "group_in", "value": "on"})
     assert eng.last_command["message"] == "The building's place is not known yet, so today cannot be told: send a date"
     assert _doc(store) is None

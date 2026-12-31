@@ -7,8 +7,8 @@ from datetime import date, datetime
 from ...models import ResolvedChapter
 from ..day.defaults import is_default
 from ..lamp_runner import LampRunner
+from ..place import Place
 from ..schedule import add_days
-from ..ties import Place
 from ..timetable.found import Night
 from .look_lamps import LookLamps
 

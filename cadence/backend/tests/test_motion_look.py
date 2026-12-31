@@ -221,7 +221,7 @@ async def test_someone_found_by_the_first_tick_that_can_tell_is_faded_to_at_the_
     if late:
         assert await _tick(again, at("22:09")) == []
         fake_ha.connected.set()
-        again._on_connection(True)
+        again.on_connection(True)
     calls = await _tick(again, at("22:10"))
     assert _faded(calls) == [("scene.night_lit", 600)] and _pressed(calls) == []
     _hall(fake_ha, "off")

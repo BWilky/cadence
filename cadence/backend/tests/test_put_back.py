@@ -825,10 +825,10 @@ async def test_no_restore_when_home_assistant_disconnects(engine, fake_ha, back)
     await _wall(fake_ha)
     await _judged()
     fake_ha.connected.clear()  # Home Assistant goes away during the wait
-    engine._on_connection(False)
+    engine.on_connection(False)
     if back:  # and comes back before the wait is over: what it did meanwhile is not known
         fake_ha.connected.set()
-        engine._on_connection(True)
+        engine.on_connection(True)
     await _still()
     assert _restores(fake_ha) == []
     words = "Home Assistant reconnected" if back else "Home Assistant is not connected"

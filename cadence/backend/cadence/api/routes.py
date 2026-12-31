@@ -784,7 +784,7 @@ def build_router(host: Engine | Site) -> APIRouter:
         (live, waiting, offline, none, unknown), the smoothed reading, and whether a start by light would trust it (steady and
         fresh). Read-only, and it never ticks: before the first tick it knows only whether a sensor is set."""
         configured = bool(engine.settings().sky.lux_entity)
-        reading = engine.sky_reading
+        reading = engine.daylight.reading
         if reading is None:
             return {"configured": configured, "sensor": "unknown" if configured else "none", "smoothed": None, "steady": False, "fresh": False}
         return {"configured": configured, "sensor": reading.sensor, "smoothed": reading.smoothed, "steady": reading.steady, "fresh": reading.fresh}

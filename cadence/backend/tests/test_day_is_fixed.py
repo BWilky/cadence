@@ -287,11 +287,11 @@ async def test_while_the_calendar_cannot_be_read_the_text_stays_as_it_was(eng, f
 
 async def test_nothing_is_compared_before_the_building_is_placed(eng, fake_ha):
     await _fixed(eng, BOOKED, WEEKDAYS)
-    eng._place = None  # (as before Home Assistant has said where the building is)
+    eng.place.where = None  # (as before Home Assistant has said where the building is)
     _booking(fake_ha, DAY, "Group visit")
     await _read(eng, 13)
     assert _says(eng) is None and _warned(eng) == []
-    eng._on_connection(True)
+    eng.on_connection(True)
     await _tick(eng, DAY, 13, 1)
     assert _says(eng) == STANDARD
 

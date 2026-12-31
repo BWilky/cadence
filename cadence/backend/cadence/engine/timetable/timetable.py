@@ -14,6 +14,7 @@ from ..by_hand.hold import Hold
 from ..by_hand.put_back import PutBack
 from ..day.defaults import DayDefaults
 from ..day.rows import DayRows
+from ..place import Place
 from ..schedule import (
     add_days,
     at,
@@ -30,7 +31,7 @@ from ..schedule import (
     runs_on_into,
 )
 from ..sky import SkyReading
-from ..ties import Asks, Place, Tells
+from ..ties import Asks, Tells
 from ..today import Moment, Today
 from .chapter_holds import ChapterHolds
 from .ends import Ends

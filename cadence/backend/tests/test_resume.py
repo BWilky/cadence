@@ -370,14 +370,14 @@ async def test_resume_while_home_assistant_is_away_puts_the_look_back_once_it_is
     that can send it, as a timed hold's fade back does."""
     await _lit_and_held(engine, fake_ha, None)
     fake_ha.connected.clear()
-    engine._on_connection(False)
+    engine.on_connection(False)
     app = FastAPI()
     app.include_router(build_router(engine))
     assert TestClient(app).post("/api/engine/hold/release").json() == {"ok": True}
     await engine.tick()
     assert not engine.hold.active and _fades(fake_ha) == []
     fake_ha.connected.set()
-    engine._on_connection(True)
+    engine.on_connection(True)
     await engine.tick()
     await engine.tick()
     await _settle()

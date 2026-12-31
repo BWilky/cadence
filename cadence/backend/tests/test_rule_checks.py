@@ -442,7 +442,7 @@ async def test_before_anything_was_read_every_calendar_is_unread(eng, fake_ha):
     _site(eng, BOOKED, EVERY_DAY)
     _booking(fake_ha, DAY, "Group visit")
     fake_ha.connected.clear()
-    eng._place = None
+    eng.place.where = None
     _freeze(eng, _at(DAY, 9))
     coming = _coming(eng)
     assert coming["unread"] == [NORTH, SOUTH] and coming["picks"] == [] and _events_of(coming) == {"booked": [], "every_day": []}

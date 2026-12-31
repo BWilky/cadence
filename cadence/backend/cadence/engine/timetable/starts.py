@@ -8,10 +8,11 @@ from datetime import date, datetime
 from ...ha.client import HAClient
 from ...models import Chapter, ResolvedChapter, Settings
 from ..day.rows import DayRows
+from ..place import Place
 from ..schedule import apply_overrides, latest_before, light_says, of_the_night
 from ..sensors import Sensors
 from ..sky import SkyReading
-from ..ties import Asks, Place, Tells
+from ..ties import Asks, Tells
 from ..today import Moment, Today
 from .chapter_holds import ChapterHolds
 from .ends import Ends

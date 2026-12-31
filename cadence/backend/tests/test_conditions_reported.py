@@ -342,7 +342,7 @@ async def test_the_days_entity_names_the_conditions_that_hold_only_when_there_ar
         {"date": "2026-09-27", **base},
     ]
     assert len(posted) == 28 and sum("holds" in d for d in posted) == 3
-    eng._place = None  # before Home Assistant has said where the building is, nothing is judged
+    eng.place.where = None  # before Home Assistant has said where the building is, nothing is judged
     assert not any("holds" in d for d in eng.days_ahead.coming(DAY, eng.settings()))
 
 

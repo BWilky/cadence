@@ -52,7 +52,7 @@ async def test_unchanged_status_is_not_reposted(engine, fake_ha):
     await _settle()
     assert len(fake_ha.posted) == n
     # A reconnect forgets what was posted, so the entities come back after a Home Assistant restart.
-    engine._on_connection(True)
+    engine.on_connection(True)
     await engine.tick()
     await _settle()
     assert len(fake_ha.posted) == n + 4

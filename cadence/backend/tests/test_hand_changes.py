@@ -308,7 +308,7 @@ async def test_a_registry_answer_that_is_not_a_list_is_a_failed_read(engine, fak
         return {"error": "not a list"}
 
     fake_ha.command = odd
-    engine._on_connection(True)
+    engine.on_connection(True)
     await _settle()
     assert engine.registries._entities is None
     assert engine.registries.lutron("scene.reading_nook")  # leans towards "through Home Assistant"
@@ -322,7 +322,7 @@ async def test_odd_target_values_are_ignored(engine, fake_ha):
         {"entity_id": PORCH, "platform": "lutron", "area_id": ["odd"], "device_id": {"x": 1}, "labels": ["outside"]},
     ]
     fake_ha.registry_devices = [{"id": "dev", "area_id": "hall"}]
-    engine._on_connection(True)
+    engine.on_connection(True)
     await _settle()
     assert engine.registries._entities is not None
     for target in (
