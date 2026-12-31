@@ -234,7 +234,7 @@ def build_sky(
 ) -> dict[str, tuple[str, dict]]:
     """{entity_id: (state, attributes)} for the sky. The state is `dark` (the first light level), `light` (any other) or
     `unknown` (no level yet); `source` is `sensor` while the light sensor is followed, else `sun`. `lux`, `elevation` and
-    `since` are of the moment that answer last changed (Engine._sky_entity)."""
+    `since` are of the moment that answer last changed (`Posting._sky_entity`)."""
     suffix = "" if storyline == MAIN else f" ({storyline_name or storyline})"
     attrs: dict[str, Any] = {
         "friendly_name": f"Cadence sky{suffix}",

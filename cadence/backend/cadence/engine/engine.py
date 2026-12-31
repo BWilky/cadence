@@ -19,7 +19,6 @@ from zoneinfo import ZoneInfo
 
 from pydantic import ValidationError
 
-from .. import __version__
 from ..config import Options
 from ..ha.client import HAClient
 from ..migrate import CURRENT as SETTINGS_SCHEMA
@@ -79,12 +78,14 @@ from .lamps import LampTarget, read_level, resolve
 from .mirror import LampSceneMirror
 from .pause import SWITCH_MODES, SWITCHED_OFF, Paused, ends_at, fixed_changes
 from .presence import timeout_minutes
-from .publish import COMMAND_EVENT, Publisher, build_entities, build_sky
+from .publish import COMMAND_EVENT, Publisher
 from .quiet import quiet_for, quiet_step
 from .registries import Registries
 from .reporting.activity import Activity
 from .reporting.day_journal import DayJournal, band, minutes
 from .reporting.days_ahead import DaysAhead
+from .reporting.posting import Posting
+from .reporting.status import Status
 from .reporting.template_runs import TemplateRuns
 from .schedule import (
     add_days,
@@ -321,8 +322,6 @@ class Engine:
         self._night_default: date | None = None
         self._night_went: tuple[date, datetime] | None = None
         self.sky_reading: SkyReading | None = None
-        # sensor.cadence_sky: the answer it last gave, and the readings and the time when it became that (`_sky_entity`)
-        self._sky_said: tuple[tuple[str, str | None, str], dict] | None = None
         self._wake = wake if wake is not None else asyncio.Event()  # shared, when given, by the engines of one site
         self._task: asyncio.Task | None = None
         self._stop = False
@@ -510,10 +509,39 @@ class Engine:
             storyline_name=lambda: self.storyline_name(),
         )
         self._started_by: dict[str, str] = {}  # chapter id -> what started it this tick, for its `chapter` event
-        self._outlook_failed: str | None = None  # why the template outlook could not be worked out, logged once
         self.active_hold: dict | None = None
         self.last_status: EngineStatus | None = None
         self.publisher = Publisher(ha)
+        self.status = Status(
+            ha,
+            ask,
+            place,
+            sensors=self.sensors,
+            decision=self.decision,
+            look_watch=self.look_watch,
+            hold=self.hold,
+            telling=self.telling,
+            sky=lambda: self.sky_reading,
+            paused=lambda: self.paused,
+            fading_out=lambda: self._fading_out(),
+            chapter_hold=lambda: self.active_hold,
+            presence_status=lambda cfg, s, now: self._presence_status(cfg, s, now),
+            away_status=lambda s, now, day: self._away_status(s, now, day),
+            away_period=lambda day: self._away_period(day),
+            day_label=lambda day: self._day_label(day),
+        )
+        self.posting = Posting(
+            ha,
+            ask,
+            self.publisher,
+            self.sky,
+            self.days_ahead,
+            reading=lambda: self.sky_reading,
+            light=lambda: self._sky_ctx(self.sky.state)["light"],
+            outlook=lambda s: self.template_outlook(s),
+            storyline=storyline,
+            storyline_name=lambda: self.storyline_name(),
+        )
         self._swap: dict | None = None  # a template change waiting for the tick that carries it out
         # The next tick connected to Home Assistant puts the running chapter's look back at once: a person's Resume released a hold
         # (`resume_hold`), or Cadence came back on by itself ("look": a chapter that has started since comes on as at any chapter
@@ -2601,7 +2629,7 @@ class Engine:
                     current.music_name = self.choices.music_name(ran)
         self._mark_failed_music(day, chapters)
 
-        self.last_status = self._status_now(
+        self.last_status = self.status.now(
             found,
             run,
             variant,
@@ -2628,46 +2656,6 @@ class Engine:
             self.calendars.tidy(day)
             self.rules_today.keep_judged_on(s)
 
-    def _status_now(
-        self,
-        found: Found,
-        run: Running | None,
-        variant: Variant | None,
-        *,
-        tmpl: Template | None,
-        motion: bool | None,
-        motion_entity: str | None,
-        occupied: bool,
-        occupied_reason: str,
-        held: str | None,
-        pcfg: PresenceConfig | None,
-    ) -> EngineStatus:
-        """The status as this tick leaves the building, but for what `_tell` adds. `pcfg`: the day's settings while it runs only when
-        occupied."""
-        t = found.today
-        st = self._build_status(
-            t,
-            run,
-            variant,
-            tmpl=tmpl,
-            chapters=found.chapters,
-            nxt=found.nxt,
-            motion=motion,
-            motion_entity=motion_entity,
-            occupied=occupied,
-        )
-        if found.beneath is not None:
-            self._beneath_status(st, found.beneath)
-        st.closing = self.applied["closing"] if self._fading_out() else None  # (as this tick leaves it)
-        st.occupied_reason = occupied_reason  # type: ignore[assignment]
-        st.sky["held"] = held
-        st.carried = run is not None and run.carried
-        st.carry_over = found.carry_over
-        st.chapter_hold = self.active_hold
-        st.presence = self._presence_status(pcfg, t.s, t.now) if pcfg else None
-        st.away = self._away_status(t.s, t.now, t.day)
-        return st
-
     def _tell(self, t: Today, plan: DayPlan | None, current: ResolvedChapter | None) -> None:
         """The end of a tick, told: the journal's events and tomorrow on the status, the coming days when they are due, then the
         status to the pages and the entities to Home Assistant."""
@@ -2685,7 +2673,7 @@ class Engine:
         st.tomorrow = self.days_ahead.tomorrow_or_none(t.day, t.s)
         self.days_ahead.step(t.day, t.s, t.now)
         self.emit({"type": "status", "status": st.model_dump()})
-        self._publish(st, t.s, plan, show=self.show_request, last_command=self.last_command)
+        self.posting.post(st, t.s, plan, show=self.show_request, last_command=self.last_command)
 
     async def first_status(self) -> EngineStatus | None:
         """The latest status. When nothing has looked at the building yet (a start, or a storyline just added) it is worked out
@@ -2913,72 +2901,6 @@ class Engine:
         if left is None and self.lamps.fade is not None:
             left = self.lamps.fade.ends - self.lamps.clock()
         return left if left is not None and left > 0 else None
-
-    def _publish(self, status: EngineStatus, s: Settings, plan: DayPlan | None, *, show: dict | None, last_command: dict | None) -> None:
-        if not self.ha.connected.is_set():
-            return
-        try:
-            outlook = self.template_outlook(s)
-            self._outlook_failed = None
-        except Exception as exc:  # noqa: BLE001 — which templates run only when occupied is extra: the status entity is still posted
-            outlook = {}
-            if self._outlook_failed != str(exc):
-                self._outlook_failed = str(exc)
-                log.warning("could not work out the template outlook", exc_info=True)
-        entities: dict[str, tuple[str, dict]] = {}
-        try:
-            name = self.storyline_name()
-            entities = build_entities(
-                status,
-                version=__version__,
-                show=show,
-                templates=sorted(
-                    (
-                        {
-                            "id": t.id,
-                            "name": t.name,
-                            "color": t.color,
-                            "description": t.description,
-                            "default": t.id == s.default_template_id,
-                            **outlook.get(t.id, {}),
-                        }
-                        for t in self.templates().values()
-                    ),
-                    key=lambda t: t["name"].lower(),
-                ),
-                day_detached=bool(plan and plan.chapters is not None),
-                last_command=last_command,
-                storyline=self.storyline,
-                storyline_name=name,
-            )
-            entities.update(self.days_ahead.entities or {})
-            entities.update(self._sky_entity(s, name))
-        except Exception:  # noqa: BLE001 — publishing must never break a tick
-            log.exception("could not build Home Assistant entities")
-        if entities:  # (those built before one that failed too)
-            self.publisher.update(entities)
-
-    def _sky_entity(self, s: Settings, name: str) -> dict[str, tuple[str, dict]]:
-        """sensor.cadence_sky: dark or light, as a look's condition reads it (`_sky_ctx`), whatever level a quiet rule holds a look
-        at. The readings it shows are taken when the answer changes (dark or light, the level, or whether it is the light sensor
-        that is followed, also while a short dropout is waited out, or the sun), so a reading that only moves posts nothing. In
-        memory only: after a restart they are the first tick's."""
-        r, light = self.sky_reading, self._sky_ctx(self.sky.state)["light"]
-        state = "unknown" if light is None else "light" if light else "dark"
-        source = "sun" if self.sky.sun_leads or not s.sky.lux_entity else "sensor"
-        answer = (state, self.sky.state, source)
-        if self._sky_said is None or self._sky_said[0] != answer:
-            readings = {"lux": r.lux if r else None, "elevation": r.elevation if r else None}
-            self._sky_said = answer, {**readings, "since": self.now().isoformat(timespec="seconds")}
-        return build_sky(
-            state,
-            level=r.name if r else None,
-            level_key=self.sky.state,
-            source=source,
-            **self._sky_said[1],
-            storyline=self.storyline,
-            storyline_name=name,
-        )
 
     # ------------------------------------------------------------------ commands from Home Assistant
     def _on_command(self, event: dict) -> None:
@@ -4002,113 +3924,6 @@ class Engine:
         self.wake()
 
     # ------------------------------------------------------------------ status
-    def _build_status(
-        self,
-        t: Today,
-        run: Running | None,
-        variant: Variant | None,
-        *,
-        tmpl: Template | None,
-        chapters: list[ResolvedChapter],
-        nxt: ResolvedChapter | None,
-        motion: bool | None,
-        motion_entity: str | None,
-        occupied: bool,
-    ) -> EngineStatus:
-        day, s = t.day, t.s
-        current = run.row if run is not None else None
-        scenes = self.scenes()
-        chosen = [scenes[sid] for sid in (variant.scene_ids if variant else []) if sid in scenes]
-        decision = self.decision.decide(day, s, self.plan(day))
-        if self.away_look():
-            period = self._away_period(day)
-            until = f" until {self._day_label(date.fromisoformat(period.end))}" if period else ""
-            decision = {"kind": "away", "reason": f"Away mode{until}"}
-        sun_attrs = (self.ha.states.get("sun.sun") or {}).get("attributes") or {}
-        sunrise = sunset = None
-        if self.sun:
-            sr = self.sun.event(day, "sunrise")
-            ss = self.sun.event(day, "sunset")
-            sunrise = sr.isoformat() if sr else None
-            sunset = ss.isoformat() if ss else None
-        fading = [
-            {"led": led, "want": "on", "until": datetime.fromtimestamp(until, self.tz).isoformat()} for led, until in self.look_watch.waiting()
-        ]
-        sky = self.sky_reading
-        return EngineStatus(
-            ha_connected=self.ha.connected.is_set(),
-            dry_run=self.is_dry_run(),
-            now=t.now.isoformat(),
-            timezone=str(self.tz),
-            date=day.isoformat(),
-            template_id=tmpl.id if tmpl else None,
-            template_name=tmpl.name if tmpl else None,
-            template_kind=decision["kind"],
-            template_reason=decision["reason"],
-            chapter=(
-                {
-                    "id": current.chapter_id,
-                    "name": current.name,
-                    "start": current.start,
-                    "fade_minutes": current.fade_minutes,
-                    "color": current.color,
-                    "note": current.note,
-                    "kind": current.kind,
-                    # Only for a chapter with an end: when it ends (None while a waiting end has not come), for the pages.
-                    **({"end": current.end, "end_pending": current.end_pending} if has_own_end(current) else {}),
-                }
-                if current
-                else None
-            ),
-            variant=({"key": variant.key, "label": variant.label} if variant else None),
-            scenes=[{"id": c.id, "name": c.name, "color": c.color} for c in chosen],
-            next_chapter=(
-                {"id": nxt.chapter_id, "name": nxt.name, "at": nxt.start or nxt.nominal, "pending_condition": nxt.pending_condition, "kind": nxt.kind}
-                if nxt
-                else None
-            ),
-            sky={
-                "state": sky.state if sky else None,
-                "level": sky.level if sky else None,
-                "name": sky.name if sky else None,
-                "mode": sky.mode if sky else None,
-                "sensor": sky.sensor if sky else None,
-                "smoothed": sky.smoothed if sky else None,
-                "lux": sky.lux if sky else None,
-                "elevation": sky.elevation if sky else None,
-                "reason": sky.reason if sky else "",
-                "weather": self.ha.state(s.sky.weather_entity) if s.sky.weather_entity else None,
-                "lux_entity": s.sky.lux_entity,
-            },
-            motion={
-                "active": motion,
-                "entity": motion_entity,
-                "last_on": (
-                    datetime.fromtimestamp(self.sensors.motion_last_on[motion_entity], self.tz).isoformat()
-                    if motion_entity and motion_entity in self.sensors.motion_last_on
-                    else None
-                ),
-            },
-            asleep=t.asleep,
-            occupied=occupied,
-            hold=self.hold.record,
-            paused=self.paused.shown() if self.paused is not None else None,
-            sun={
-                "sunrise": sunrise,
-                "sunset": sunset,
-                "elevation": sun_attrs.get("elevation"),
-                "next_setting": sun_attrs.get("next_setting"),
-                "next_rising": sun_attrs.get("next_rising"),
-            },
-            fading=fading,
-            # Today's own rows: a row marked after midnight starts tomorrow, and the installed cards would draw it at the
-            # start of today. Those rows are `after_midnight`, which a status of a day that marks none does not carry.
-            timeline=[r for r in chapters if not r.tail],
-            after_midnight=[r for r in chapters if r.tail],
-            last_apply=self.applied,
-            hand_change=self.telling.hand_change,
-        )
-
     def _night_at_change(self, current: ResolvedChapter | None, src_iso: str, night: Night | None = None, day: date | None = None) -> None:
         """A change the schedule makes to or from the default ends the night for the lamps left alone (by day, too, under
         the default): the default taking over, and a chapter starting while the default is current. It ends whether the
@@ -4151,14 +3966,3 @@ class Engine:
             self.lamps.end_night()
         except Exception as exc:  # noqa: BLE001 — the lamps must never stop the tick
             self._lamps_broke(exc)
-
-    @staticmethod
-    def _beneath_status(st: EngineStatus, beneath: Beneath) -> None:
-        """The default on the status: `beneath` names the day's default; while the default runs, the chapter
-        is marked as it (`beneath: True`); while a chapter whose end comes first runs, the next chapter is the default."""
-        st.beneath = beneath.info
-        if beneath.running is not None and st.chapter is not None:
-            st.chapter["beneath"] = True
-        if beneath.next is not None:
-            st.next_chapter = dict(beneath.next)
-
