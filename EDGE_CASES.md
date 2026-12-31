@@ -4594,6 +4594,12 @@ in this repository. That is a debt. Go through these again when the router, the 
   "from the next chapter" keeps them: the chapter that is on is to stay.
 - **Guarded by:** `test_skip_ahead.py::test_a_template_change_at_once_ends_it`.
 
+### Back to schedule, after midnight
+- **Scenario:** the day's last chapter was started early, and runs on past midnight.
+- **Catch:** the cards went on offering Back to schedule until the morning, and a press only said that nothing was started early today.
+- **Rule now:** the status says `by: "hand"` only of a chapter of today.
+- **Guarded by:** `test_skip_ahead.py::test_after_midnight_there_is_no_schedule_to_go_back_to`.
+
 ## Known and accepted
 
 What can still go wrong and is left as it is, the highest score first. A case that is fixed leaves this table for the section it
@@ -4619,6 +4625,10 @@ A name that is a link leads to the case in full, below the table.
 | [The day's music, when its chapter passed while Cadence was off](#the-days-music-when-its-chapter-passed-while-cadence-was-off) | Cadence off over the start of the one chapter that starts the music: "Until I switch it back on" overnight, and switched on later in the morning | 2 | 3 | 6 | A chapter that has passed is not made up for, and cannot be started by hand | A building reports it |
 | [A look applied by hand is chosen without what the tick knows](#a-look-applied-by-hand-is-chosen-without-what-the-tick-knows) | "Re-apply current chapter" on a chapter with a look for an occupied day, for motion or for people asleep. It stays so on a chapter that picks its look once. (A chapter started early, and "Now" during its fade, go through the tick and are right: 0.33.0) | 2 | 3 | 6 | Tried and taken back: what the look was chosen by is in the recorded days, which hold this release to the last one and are not to be changed in it | The recorded days are made again, or the calendar reads leave the tick |
 | [Nothing after the day's last chapter to skip to](#nothing-after-the-days-last-chapter-to-skip-to) | Somebody who wants to end the evening's chapter early, or tomorrow's first chapter tonight; or, after midnight, one of last night's chapters still to come | 2 | 1 | 2 | Not asked for: forward, and within today. The switch, or a scene, turns the lights off | A building asks for it |
+| A chapter that another one holds back is jumped over by a skip. The cards name it as next, held, until the hold lets go; the lights are right | A chapter with a hold that is holding, and a skip of two or more ahead | 1 | 1 | 1 | Holds are judged after the rows are made; what runs goes by the order of the rows | A card names it wrongly for somebody |
+| A skip says that it is fading, and the scene comes at once | The fade integration is off or does not know the scene, or the cards' `skip_fade` is under a minute | 1 | 1 | 1 | Only the words | A building without the integration uses it |
+| A calendar rule changes the day after a skip | A booking that is added or cancelled within the day, after somebody skipped ahead, and a new template with a chapter of the same id: it goes on as started early | 1 | 2 | 2 | A person's change ends the skip; Back to schedule does so here | A building reports it |
+| "Now" is no longer offered during a skip's fade | Cadence restarted, or Home Assistant's connection lost, within those minutes | 1 | 1 | 1 | The lights go on fading by themselves | A building reports it |
 | ["For the rest of today", with a chapter at 00:00](#for-the-rest-of-today-with-a-chapter-at-0000) | A template with such a chapter, as every site has that kept the starter's, and a press by day: its look is sent at midnight to a building that was switched off for the day | 3 | 2 | 6 | It is the rule, and the time is said as it is pressed | A building reports it |
 | An app that talks to the Lutron system directly, and the repeater's own timeclock, read as a wall control. | Somebody who uses that app, or a timeclock left on in the Lutron system. On a chapter that puts its lights back, what was set that way is undone | 2 | 2 | 4 | No call passes through Home Assistant, so nothing tells it from a keypad | A building reports it |
 | [A light sensor that reports seldom](#a-light-sensor-that-reports-seldom) | A start by light, a sensor that reports less often than every 15 minutes, and an evening that is dark early. Not settled how common such a sensor is: 1 or 2 | 2 | 2 | 4 | The chapter then comes at its sun time, as with no light level; an old reading would be worse | A building reports it |

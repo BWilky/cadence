@@ -350,3 +350,13 @@ async def test_the_app_s_own_route(engine, fake_ha):
             assert (await c.post("/api/engine/apply", json={**body, "fade_minutes": fade})).status_code == 200
     await _settle()
     assert _sent(fake_ha.calls) == [_fade("evening", 300), _on("evening")] and len(_music(fake_ha.calls)) == 1
+
+
+async def test_after_midnight_there_is_no_schedule_to_go_back_to(engine, fake_ha):
+    """The day's last chapter, started early, runs on into the next day: the cards offer Back to schedule by this word."""
+    await _at_dinner_time(engine, fake_ha)
+    await _skip(engine)
+    assert engine.last_status.chapter["by"] == "hand"
+    await _tick(engine, at(0, 30, day=23))
+    assert engine.last_status.carried and "by" not in engine.last_status.chapter
+    assert await engine.by_request.back_to_schedule() == (False, "Nothing was started early today")
