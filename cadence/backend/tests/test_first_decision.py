@@ -388,12 +388,12 @@ async def test_a_person_s_change_on_the_same_tick_comes_in_as_they_asked(eng, fa
     _template(eng, "chosen", "Chosen day")
     await _tick(eng, DAY, 7, 59)
     _freeze(eng, _at(DAY, 8, 0))
-    await eng.swap_template({"template_id": "chosen"}, source="the app")
+    await eng.template_change.ask({"template_id": "chosen"}, source="the app")
     _booking(fake_ha, DAY, "Group visit")
     _stale(eng)
     n, changes = len(fake_ha.calls), _changes(eng, monkeypatch)
     _freeze(eng, _at(DAY, 8, 15))
-    await eng.swap_template({"template_id": "default", "when": "next_chapter"}, source="the app")
+    await eng.template_change.ask({"template_id": "default", "when": "next_chapter"}, source="the app")
     assert _decision(eng)[:2] == ["booked", "group"]
     assert _sent(fake_ha, n) == [] and eng.applied["deferred"]
     assert [when for _, when in changes] == ["next_chapter"]
@@ -406,9 +406,9 @@ async def test_a_day_waiting_for_its_next_chapter_goes_on_waiting(eng, fake_ha, 
     _template(eng, "chosen", "Chosen day")
     await _tick(eng, DAY, 7, 59)
     _freeze(eng, _at(DAY, 8, 0))
-    await eng.swap_template({"template_id": "chosen"}, source="the app")
+    await eng.template_change.ask({"template_id": "chosen"}, source="the app")
     _freeze(eng, _at(DAY, 8, 1))
-    await eng.swap_template({"template_id": "default", "when": "next_chapter"}, source="the app")
+    await eng.template_change.ask({"template_id": "default", "when": "next_chapter"}, source="the app")
     assert _decision(eng) is None and eng.applied["deferred"]
     _booking(fake_ha, DAY, "Group visit")
     n, changes = len(fake_ha.calls), _changes(eng, monkeypatch)

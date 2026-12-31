@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo
 
 from cadence.engine.engine import KIND_SCENE, KIND_SETTINGS
 from cadence.models import CadenceScene, SceneLink, Settings
-from cadence.services import planner
+from cadence.services import day_views, planner, rule_checks
 
 TZ = ZoneInfo("America/Vancouver")
 
@@ -496,7 +496,7 @@ async def test_sensor_rule_takes_provisional_default_and_locks(engine, fake_ha):
     _freeze(engine, datetime(2026, 9, 22, 9, 0, tzinfo=TZ))
     await engine.tick()
     assert engine.last_status.template_id == "vacant"
-    views = await engine.day_views(datetime(2026, 9, 22).date(), datetime(2026, 9, 22).date())
+    views = await day_views.day_views(engine, datetime(2026, 9, 22).date(), datetime(2026, 9, 22).date())
     assert [p.rule_id for p in views[0].pending_rules] == ["guests"]  # may still take the day
     fake_ha.set("input_boolean.occ", "on")
     await engine.tick()
@@ -510,7 +510,7 @@ async def test_sensor_rule_takes_provisional_default_and_locks(engine, fake_ha):
     _freeze(engine, datetime(2026, 9, 22, 15, 0, tzinfo=TZ))
     await engine.tick()
     assert engine.last_status.template_id == "standard_day"
-    views = await engine.day_views(datetime(2026, 9, 22).date(), datetime(2026, 9, 23).date())
+    views = await day_views.day_views(engine, datetime(2026, 9, 22).date(), datetime(2026, 9, 23).date())
     assert views[0].template_kind == "rule" and views[0].decided and views[0].rule_name == "Guests"
     assert views[1].template_kind == "default" and views[1].predicted and not views[1].decided
 
@@ -522,7 +522,7 @@ async def test_sensor_rule_ignored_after_scan_cutoff(engine, fake_ha):
     _freeze(engine, datetime(2026, 9, 22, 12, 30, tzinfo=TZ))
     await engine.tick()
     assert engine.last_status.template_id == "vacant" and engine.plan(datetime(2026, 9, 22).date()) is None
-    views = await engine.day_views(datetime(2026, 9, 22).date(), datetime(2026, 9, 22).date())
+    views = await day_views.day_views(engine, datetime(2026, 9, 22).date(), datetime(2026, 9, 22).date())
     assert views[0].pending_rules == []
     s = engine.settings()
     s.rule_scan_until = "23:00"
@@ -584,7 +584,7 @@ async def test_rules_first_match_wins_and_conflicts_are_flagged(engine, fake_ha)
     _events(engine, "2026-09-25", "Arrow Camp")
     _events(engine, "2026-09-26", "Arrow retreat")
     _freeze(engine, datetime(2026, 9, 22, 9, 0, tzinfo=TZ))
-    views = await engine.day_views(datetime(2026, 9, 25).date(), datetime(2026, 9, 26).date())
+    views = await day_views.day_views(engine, datetime(2026, 9, 25).date(), datetime(2026, 9, 26).date())
     assert views[0].template_id == "standard_day" and views[0].rule_name == "Arrow Camp" and views[0].predicted
     assert [c.rule_name for c in views[0].conflicts] == ["Arrow"]
     assert views[1].template_id == "arrow" and views[1].conflicts == []
@@ -653,11 +653,11 @@ async def test_preview_rule_lists_matching_days(engine, fake_ha):
     _events(engine, "2026-09-24", "Arrow Camp")
     conds = [RuleCondition(kind="calendar", terms=["camp"]), RuleCondition(kind="weekday", weekdays=[3, 5])]
     rule = TemplateRule(id="x", name="x", template_id="standard_day", conditions=conds)
-    out = await engine.preview_rule(rule, datetime(2026, 9, 21).date(), datetime(2026, 9, 27).date())
+    out = await rule_checks.preview_rule(engine, rule, datetime(2026, 9, 21).date(), datetime(2026, 9, 27).date())
     assert [m["date"] for m in out] == ["2026-09-24"] and not out[0]["day_of"]
     conds = [RuleCondition(kind="weekday", weekdays=[5]), RuleCondition(kind="numeric", entity_id="sensor.wifi", above=10)]
     live = TemplateRule(id="y", name="y", template_id="standard_day", conditions=conds)
-    out = await engine.preview_rule(live, datetime(2026, 9, 21).date(), datetime(2026, 9, 27).date())
+    out = await rule_checks.preview_rule(engine, live, datetime(2026, 9, 21).date(), datetime(2026, 9, 27).date())
     assert [m["date"] for m in out] == ["2026-09-26"] and out[0]["day_of"]
 
 
@@ -699,7 +699,7 @@ async def test_detach_day_then_refine_and_copy(engine, fake_ha):
     # Paste onto two other days (which would otherwise run nothing): they get their own copies, forced occupied.
     out = planner.copy_day(engine, day, [datetime(2026, 9, 25).date(), datetime(2026, 9, 26).date(), day])
     assert [p.date for p in out] == ["2026-09-25", "2026-09-26"]
-    views = await engine.day_views(datetime(2026, 9, 25).date(), datetime(2026, 9, 26).date())
+    views = await day_views.day_views(engine, datetime(2026, 9, 25).date(), datetime(2026, 9, 26).date())
     for v in views:
         assert v.detached and v.occupied_reason == "forced" and v.template_kind == "own"
         assert next(r for r in v.chapters if r.chapter_id == "daytime_am").start.endswith("07:45:00-07:00")

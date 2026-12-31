@@ -15,7 +15,7 @@ import pytest
 from cadence.engine.rules import Switch, waits_on_calendar
 from cadence.models import Chapter, ChapterStart, NamedCondition, TemplateRule
 from cadence.seed import load_seed
-from cadence.services import conditions, planner
+from cadence.services import conditions, day_views, planner
 
 from . import test_condition_by_hand as two
 from .conftest import make_engine
@@ -485,7 +485,7 @@ async def test_each_storyline_says_its_own(store, fake_ha, tmp_path):
     for e in (main, ext):
         await _read(e, 11)
     text = TEXT.format("'Standard day' (Group)")
-    assert [(await e.day_views(DAY, DAY))[0].model_dump().get("calendar_says") for e in (main, ext)] == [text, None]
+    assert [(await day_views.day_views(e, DAY, DAY))[0].model_dump().get("calendar_says") for e in (main, ext)] == [text, None]
     assert _decision(main)[:2] == ["weekdays", "vacant"] and _decision(ext)[:2] == ["x_group", "x_group"]
     said = [(e.get("storyline"), e["message"]) for e in store.recent_log(1000) if e["kind"] == "rule" and e["level"] == "warning"]
     assert said == [(None, "2026-09-22: " + text)]

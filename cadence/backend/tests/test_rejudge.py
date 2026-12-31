@@ -383,7 +383,7 @@ async def test_a_field_a_person_changed_since_is_not_taken_back(eng, fake_ha):
 async def test_a_day_planned_by_hand_is_never_touched(eng, fake_ha):
     _site(eng, BOOKED, WEEKDAYS)
     await _tick(eng, DAY, 0, 5)
-    ok, _ = await eng.swap_template({"template_id": "vacant", "when": "next_chapter"}, source="the app")
+    ok, _ = await eng.template_change.ask({"template_id": "vacant", "when": "next_chapter"}, source="the app")
     assert ok
     before = eng.plan(DAY).model_dump()
     _booking(fake_ha, DAY, "Group visit")
@@ -939,13 +939,13 @@ async def test_a_day_put_back_to_automatic_is_judged_on_what_was_read_meanwhile(
     _site(eng, BOOKED, WEEKDAYS)
     await _tick(eng, DAY, 0, 5)
     _freeze(eng, _at(DAY, 9, 0))
-    await eng.swap_template({"template_id": "vacant", "when": "now"}, source="the app")
+    await eng.template_change.ask({"template_id": "vacant", "when": "now"}, source="the app")
     _booking(fake_ha, DAY, "Group visit")
     _stale(eng)
     await _tick(eng, DAY, 9, 30)  # read while chosen by hand: not judged
     assert _decision(eng)[:2] == ["weekdays", "vacant"] and len(_said(eng)) == 1
     _freeze(eng, _at(DAY, 10, 0))
-    ok, answer = await eng.swap_template({"template_id": "default", "when": "now"}, source="the app")
+    ok, answer = await eng.template_change.ask({"template_id": "default", "when": "now"}, source="the app")
     assert ok and answer == "Today switched to Standard day"
     assert _decision(eng)[:2] == ["booked", "standard_day"]
     assert eng.applied["chapter_id"] == "daytime_am" and not eng.applied.get("deferred")
@@ -960,11 +960,11 @@ async def test_a_person_s_change_on_the_tick_that_replaces_keeps_what_they_asked
     _site(eng, BOOKED, WEEKDAYS)
     await _tick(eng, DAY, 0, 5)
     _freeze(eng, _at(DAY, 9, 0))
-    await eng.swap_template({"template_id": "vacant", "when": "now"}, source="the app")
+    await eng.template_change.ask({"template_id": "vacant", "when": "now"}, source="the app")
     _booking(fake_ha, DAY, "Group visit")
     _stale(eng)
     _freeze(eng, _at(DAY, 10, 0))
-    ok, _ = await eng.swap_template({"template_id": "default", "when": "now"}, source="the app")
+    ok, _ = await eng.template_change.ask({"template_id": "default", "when": "now"}, source="the app")
     assert ok and _decision(eng)[:2] == ["booked", "standard_day"]
     assert eng.applied["chapter_id"] == "daytime_am" and not eng.applied.get("deferred")
 
@@ -1269,14 +1269,14 @@ async def test_a_reset_of_a_day_with_a_template_chosen_is_taken_back_when_a_rule
     _booking(fake_ha, DAY, "Camp")
     await _tick(eng, DAY, 0, 5)
     _freeze(eng, _at(DAY, 9, 0))
-    ok, _ = await eng.swap_template({"template_id": "vacant", "when": "next_chapter"}, source="the app")
+    ok, _ = await eng.template_change.ask({"template_id": "vacant", "when": "next_chapter"}, source="the app")
     assert ok and eng.plan(DAY).decision is not None
     plan = planner.reset_day(eng, DAY)
     assert plan is not None and plan.decision is None and [plan.occupied, plan.notes] == [True, "Group in"]
     await _tick(eng, DAY, 9, 1)
     assert _decision(eng) is None and _extras(eng) == [True, "Group in"]
     _freeze(eng, _at(DAY, 9, 30))
-    ok, _ = await eng.swap_template({"template_id": "default", "when": "now"}, source="the app")
+    ok, _ = await eng.template_change.ask({"template_id": "default", "when": "now"}, source="the app")
     assert ok and _decision(eng) == ["booked", "standard_day", True, {"occupied": True, "note": "Group in"}]
     _cancel(fake_ha, "Camp")
     _stale(eng)

@@ -12,10 +12,10 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from cadence.engine import engine as engine_module
 from cadence.engine.day import decision
 from cadence.models import Chapter, ChapterMusic, ChapterStart, MusicChoice, RuleCondition, TemplateRule
 from cadence.seed import load_seed
+from cadence.services import day_views, rule_checks
 
 from .conftest import make_engine
 from .test_engine import _configure, _freeze, _security_template
@@ -139,7 +139,7 @@ async def test_calendars_that_always_answer_are_read_as_before(eng, fake_ha):
     _freeze(eng, _at(DAY, 0, 21))
     await eng.tick()
     step("stale")
-    for v in await eng.day_views(DAY, DAY + timedelta(days=12)):
+    for v in await day_views.day_views(eng, DAY, DAY + timedelta(days=12)):
         trace.append(
             [
                 v.date,
@@ -156,7 +156,7 @@ async def test_calendars_that_always_answer_are_read_as_before(eng, fake_ha):
         )
     step("day views")
     for r in (fridays, retreat, choir, quiet):
-        trace.append([r.id, await eng.preview_rule(r, DAY - timedelta(days=1), DAY + timedelta(days=13))])
+        trace.append([r.id, await rule_checks.preview_rule(eng, r, DAY - timedelta(days=1), DAY + timedelta(days=13))])
     step("previews")
     s = eng.settings()
     trace.append(
@@ -305,7 +305,7 @@ def _rules_seen(monkeypatch) -> list[tuple[str, date, object]]:
         seen.append((rule.id, day, events))
         return real(rule, day, events, *args, **kwargs)
 
-    for module in (decision, engine_module):  # (the day's judging, and the rule preview's)
+    for module in (decision, rule_checks):  # (the day's judging, and the rule preview's)
         monkeypatch.setattr(module, "match_rule", spy)
     return seen
 
@@ -358,7 +358,7 @@ async def test_a_rule_that_cannot_tell_does_not_take_the_day_until_the_calendar_
     await eng.tick()
     assert eng.plan(DAY) is None and eng.last_status.template_kind == "default"
     assert _activity(eng, "rule") == []
-    views = await eng.day_views(DAY, DAY)
+    views = await day_views.day_views(eng, DAY, DAY)
     assert _ids(views[0].pending_rules) == ["quiet"] and views[0].pending_rules[0].why == BETA_UNREAD
     fake_ha.unanswered_calendars.clear()
     _freeze(eng, _at(DAY, 0, 6))
@@ -412,8 +412,8 @@ async def test_once_a_minute_slows_nothing_else(eng, fake_ha):
     assert await _tick_every(eng, fake_ha, start, 10) == [0]
     _age(eng, 901)
     assert await _tick_every(eng, fake_ha, start + timedelta(seconds=10), 5) == [0]  # stale: asked at once
-    await eng.day_views(DAY, DAY)
-    await eng.preview_rule(CHOIR, DAY, DAY)
+    await day_views.day_views(eng, DAY, DAY)
+    await rule_checks.preview_rule(eng, CHOIR, DAY, DAY)
     assert len(_fetches(fake_ha)) == 4  # the Planner and the preview ask as before
     tried = []
     fake_ha.failing[("calendar", "get_events")] = lambda target, data: tried.append(data) or "boom"
@@ -457,13 +457,13 @@ async def test_while_not_connected_nothing_is_asked_nor_kept_as_empty(eng, fake_
     _freeze(eng, _at(DAY, 0, 5))
     fake_ha.connected.clear()
     await eng.tick()
-    views = await eng.day_views(DAY, DAY + timedelta(days=2))
+    views = await day_views.day_views(eng, DAY, DAY + timedelta(days=2))
     assert _fetches(fake_ha) == [] and eng.calendars.calendar_cache == {}
     assert [v.events for v in views] == [[], [], []] and _ids(views[1].pending_rules) == ["choir"]
     seen = _rules_seen(monkeypatch)
     _, pending = eng.decision.match_rules(DAY + timedelta(days=1), eng.settings(), live=False)
     assert seen == [("choir", DAY + timedelta(days=1), None)] and pending[0].why == "calendar not loaded"  # not read yet
-    preview = await eng.preview_rule(CHOIR, DAY, DAY + timedelta(days=1))
+    preview = await rule_checks.preview_rule(eng, CHOIR, DAY, DAY + timedelta(days=1))
     assert preview == [{"date": d, "why": BETA_UNREAD, "day_of": True} for d in ("2026-09-22", "2026-09-23")]
 
 
@@ -473,7 +473,7 @@ async def test_a_day_read_before_home_assistant_went_away_is_kept(eng, fake_ha):
     _freeze(eng, _at(DAY, 0, 5))
     await eng.tick()
     fake_ha.connected.clear()
-    views = await eng.day_views(DAY, DAY + timedelta(days=1))
+    views = await day_views.day_views(eng, DAY, DAY + timedelta(days=1))
     assert views[1].events == []  # the Planner is told nothing was read
     assert eng.calendars.calendar_cache[(DAY + timedelta(days=1)).isoformat()][1][BETA][0]["summary"] == "Choir"  # nor is it forgotten
     matches, _ = eng.decision.match_rules(DAY + timedelta(days=1), eng.settings(), live=False)
@@ -491,7 +491,7 @@ async def test_a_failing_call_is_tried_each_tick_and_said_once_per_outage(eng, f
     assert _activity(eng, "calendar") == [("warning", "calendar", "The calendars could not be read: boom")]
     _, pending = eng.decision.match_rules(DAY, eng.settings(), live=False)
     assert [(p.rule_id, p.why) for p in pending] == [("choir", "calendar not loaded")]
-    views = await eng.day_views(DAY, DAY)
+    views = await day_views.day_views(eng, DAY, DAY)
     assert views[0].events == [] and len(tried) == 4 and len(_activity(eng, "calendar")) == 1
     del fake_ha.failing[("calendar", "get_events")]
     for minute in range(8, 10):
@@ -684,7 +684,7 @@ async def test_the_rules_are_given_the_events_in_home_assistants_order(eng, fake
     await eng.tick()
     assert [e["summary"] for e in seen[0][2]] == ["Alpha retreat", "Beta retreat"]
     assert eng.plan(DAY).decision.why == "calendar: Alpha retreat"
-    views = await eng.day_views(DAY, DAY)
+    views = await day_views.day_views(eng, DAY, DAY)
     assert [e["summary"] for e in views[0].events] == ["Alpha retreat", "Beta retreat"]
 
 

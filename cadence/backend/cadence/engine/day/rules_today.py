@@ -194,7 +194,7 @@ class RulesToday:
         a sensor, and also a day with no decision. Before "decide by" a day no rule has taken is left to the ordinary scan
         (`scan`), which makes a first decision at once, as for a calendar; while that scan is held the switch is not
         taken as seen, so a day still held at "decide by" judges it by its own effect. A day planned by hand is never touched,
-        and its switches are left unjudged: putting it back to automatic judges them (`swap_template`). Once judged they are
+        and its switches are left unjudged: putting it back to automatic judges them (`TemplateChange.ask`). Once judged they are
         taken as seen; while the switch cannot be judged now (a rule above the winner cannot tell with the new switches: once
         "decide by" has passed, what a calendar not read last said does not tell it; the place not known, not connected) they
         are not, and the next tick tries again. Returns as `judge_again` does."""

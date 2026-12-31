@@ -19,7 +19,7 @@ import pytest
 from cadence.engine.day.calendars import LastRead
 from cadence.models import NamedCondition, TemplateRule
 from cadence.seed import load_seed
-from cadence.services import conditions, planner
+from cadence.services import conditions, day_views, planner
 
 from . import test_condition_by_hand as two
 from .conftest import make_engine
@@ -305,11 +305,11 @@ async def test_a_sensor_rule_above_does_not_settle_a_last_known_day(eng, fake_ha
     await _out(eng, fake_ha)
     await _tick(eng, NEXT, 0, 0)
     assert _decision(eng, NEXT) == ["group_in", "standard_day", False, {"occupied": True}] and _marked(eng)
-    view = (await eng.day_views(NEXT, NEXT))[0]
+    view = (await day_views.day_views(eng, NEXT, NEXT))[0]
     assert view.open_until == "12:00" and view.template_reason.endswith(WORDS)
     await _back(eng, fake_ha, NEXT, 0, 45)
     assert _decision(eng, NEXT)[:3] == ["group_in", "standard_day", False] and not _marked(eng)
-    assert (await eng.day_views(NEXT, NEXT))[0].open_until is None
+    assert (await day_views.day_views(eng, NEXT, NEXT))[0].open_until is None
     _cancel(fake_ha, "Youth group")
     await _read(eng, NEXT, 1)
     assert _decision(eng, NEXT)[:2] == ["group_in", "standard_day"]
@@ -376,7 +376,7 @@ async def test_a_last_known_day_that_is_fixed_stays_and_says_so(eng, fake_ha):
     n = len(fake_ha.calls)
     await _back(eng, fake_ha, NEXT, 0, 45)
     assert _decision(eng, NEXT) == TAKEN and _marked(eng) and _sent(fake_ha, n) == []
-    view = (await eng.day_views(NEXT, NEXT))[0]
+    view = (await day_views.day_views(eng, NEXT, NEXT))[0]
     assert view.calendar_says == "the calendar and the rules now give 'Vacant' (Every day); today stays as decided"
 
 
@@ -406,7 +406,7 @@ async def test_a_day_that_nobody_could_judge_while_it_was_open_is_what_was_last_
     assert _decision(eng, NEXT) == TAKEN and _marked(eng) is marked
     assert _said(eng)[-1] == TAKES + (f", {WORDS}" if marked else "")
     assert eng.last_status.template_id == "standard_day" and _sent(fake_ha, n) == []
-    assert (await eng.day_views(NEXT, NEXT))[0].model_dump().get("calendar_says") is None
+    assert (await day_views.day_views(eng, NEXT, NEXT))[0].model_dump().get("calendar_says") is None
 
 
 async def test_a_calendar_that_first_answers_as_the_day_closes_still_decides_it(eng, fake_ha):
@@ -545,7 +545,7 @@ async def test_a_day_planned_by_hand_only_after_it_closed_is_what_was_last_known
     for hh in (0, 12):
         await _read(eng, NEXT, hh)
     for tid in ("vacant", "default"):
-        await eng.swap_template({"template_id": tid}, source="the app")
+        await eng.template_change.ask({"template_id": tid}, source="the app")
         assert _decision(eng, NEXT) is None
     fake_ha.unanswered_calendars.add(NORTH)
     fake_ha.connected.set()
@@ -609,11 +609,11 @@ async def test_the_planner_s_word_on_a_condition_goes_by_what_was_kept_too(eng, 
     await _out(eng, fake_ha)
     await _tick(eng, NEXT, 0, 0)
     assert _decision(eng, NEXT) == TAKEN and _marked(eng)
-    row = (await eng.day_views(NEXT, NEXT))[0].conditions[0]
+    row = (await day_views.day_views(eng, NEXT, NEXT))[0].conditions[0]
     assert (row.answer, row.why) == ("holds", "calendar: Youth group")
     for day, hh in ((NEXT, 12), (AFTER, 0), (AFTER, 23)):
         await _read(eng, day, hh)
-    row = (await eng.day_views(AFTER, AFTER))[0].conditions[0]
+    row = (await day_views.day_views(eng, AFTER, AFTER))[0].conditions[0]
     assert (row.answer, row.why) == ("cannot tell", f'the calendar "{NORTH}" could not be read')
 
 
@@ -634,7 +634,7 @@ async def test_today_on_the_default_says_it_too(eng, fake_ha):
     await _tick(eng, NEXT, 0, 0)
     st = eng.last_status
     assert (_decision(eng, NEXT), st.template_kind, st.template_reason) == (None, "default", f"default · {WORDS}")
-    view = (await eng.day_views(NEXT, NEXT))[0]
+    view = (await day_views.day_views(eng, NEXT, NEXT))[0]
     assert view.template_reason == f"default · {WORDS}" and [r.rule_id for r in view.pending_rules] == ["group_in"]
     await _back(eng, fake_ha, NEXT, 0, 45)
     assert eng.last_status.template_reason == "default"
@@ -709,13 +709,13 @@ async def test_a_coming_day_planned_by_hand_and_given_back_goes_by_what_the_cale
     if own:
         planner.detach_day(eng, NEXT)
     else:
-        await eng.swap_template({"template_id": "standard_day", "date": NEXT.isoformat()}, source="the app")
+        await eng.template_change.ask({"template_id": "standard_day", "date": NEXT.isoformat()}, source="the app")
     await _tick(eng, DAY, 22, 51)
     if cancelled:
         _cancel(fake_ha, "Youth group")
     await _read(eng, DAY, 22, 55)
     await _out(eng, fake_ha)
-    await eng.swap_template({"template_id": "default", "date": NEXT.isoformat(), "replace_own": True}, source="the app")
+    await eng.template_change.ask({"template_id": "default", "date": NEXT.isoformat(), "replace_own": True}, source="the app")
     await _tick(eng, DAY, 23, 10)
     assert _ahead(eng, NEXT)["rule_id"] == ("every_day" if cancelled else "group_in")
     await _tick(eng, NEXT, 0, 0)
@@ -860,11 +860,11 @@ async def test_a_day_planned_by_hand_and_put_back_during_the_outage(eng, fake_ha
     open it is judged as any open day is, on what the calendars last said; after "decide by" it is the default, as before."""
     await _evening(eng, fake_ha)
     await _out(eng, fake_ha)
-    await eng.swap_template({"template_id": "standard_day", "date": NEXT.isoformat()}, source="the app")
+    await eng.template_change.ask({"template_id": "standard_day", "date": NEXT.isoformat()}, source="the app")
     await _tick(eng, NEXT, 0, 0)
     assert eng.last_status.template_kind == "custom"
     _freeze(eng, _at(NEXT, back_at, 0))
-    await eng.swap_template({"template_id": "default"}, source="the app")
+    await eng.template_change.ask({"template_id": "default"}, source="the app")
     for mm in (0, 10):
         await _tick(eng, NEXT, back_at, mm)
         if back_at == 8:
@@ -967,7 +967,7 @@ async def test_nothing_is_stored_for_rules_that_read_no_calendar(eng, fake_ha, s
     planner.reset_day(eng, NEXT)
     eng._persist_runtime()  # (as a change by hand writes it, between two ticks)
     await _read(eng, NEXT, 16)
-    await eng.swap_template({"template_id": "standard_day"}, source="the app")
+    await eng.template_change.ask({"template_id": "standard_day"}, source="the app")
     await _read(eng, date(2026, 9, 26), 9)  # a Saturday: no rule takes it
     assert len(states) > 5 and not any("judged_on" in body for body in states)
 
@@ -987,7 +987,7 @@ async def test_no_booking_is_ever_stored(eng, fake_ha, store, tmp_path, monkeypa
     fake_ha.calendar_events[1].update(location="Upper meadow", description="Forty chairs")
     for hh in (0, 6, 12, 18):
         await _read(eng, DAY, hh, 5)
-        await eng.day_views(DAY, DAY + timedelta(days=20))
+        await day_views.day_views(eng, DAY, DAY + timedelta(days=20))
     await _out(eng, fake_ha)
     await _tick(eng, NEXT, 0, 0)
     assert _ahead(eng, DAY + timedelta(days=5))["reason"] == f"Group in · calendar: Hillside retreat · {WORDS}"  # known all the same
@@ -1036,7 +1036,7 @@ async def test_the_date_judged_is_written_once_a_day_and_each_storyline_has_its_
 async def test_what_is_kept_is_of_yesterday_and_the_days_after(eng, fake_ha):
     """Yesterday's too: its last chapter may still be running, and is judged for its own day."""
     await _evening(eng, fake_ha)
-    await eng.day_views(DAY - timedelta(days=30), DAY + timedelta(days=60))  # two months in the Planner
+    await day_views.day_views(eng, DAY - timedelta(days=30), DAY + timedelta(days=60))  # two months in the Planner
     assert (DAY - timedelta(days=30)).isoformat() in eng.calendars.last_read
     await _tick(eng, DAY, 23, 0)
     assert min(eng.calendars.last_read) == (DAY - timedelta(days=1)).isoformat()

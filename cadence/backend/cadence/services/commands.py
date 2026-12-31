@@ -57,7 +57,7 @@ async def _run(engine: Engine, cmd: str, data: dict, who: str | None) -> tuple[b
             engine._log("warning", "command", "Apply from Home Assistant: nothing to apply", detail)
         return ok, "Applied" if ok else "Nothing to apply"
     if cmd == "template":
-        return await engine.swap_template(data, who)
+        return await engine.template_change.ask(data, who)
     if cmd == "away":
         return await _away(engine, data, who)
     if cmd == "condition":

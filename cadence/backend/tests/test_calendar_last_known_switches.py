@@ -12,6 +12,7 @@ import pytest
 
 from cadence.models import NamedCondition, TemplateRule
 from cadence.seed import load_seed
+from cadence.services import day_views
 
 from .conftest import make_engine
 from .test_calendar_last_known import (
@@ -210,7 +211,7 @@ async def test_a_booking_read_on_one_calendar_while_a_switch_stands_for_the_othe
     assert _decision(eng, NEXT)[:2] == ["choir", "standard_day"] and _marked(eng)
     await _back(eng, fake_ha, NEXT, 0, 45)  # fixed, and right
     assert _decision(eng, NEXT)[:2] == ["choir", "standard_day"]
-    assert (await eng.day_views(NEXT, NEXT))[0].calendar_says == ""
+    assert (await day_views.day_views(eng, NEXT, NEXT))[0].calendar_says == ""
 
 
 @pytest.mark.parametrize("value", [True, False], ids=["on", "off"])

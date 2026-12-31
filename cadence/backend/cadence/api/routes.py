@@ -41,7 +41,7 @@ from ..models import (
     Variant,
 )
 from ..seed import available_seeds, load_seed
-from ..services import away_periods, commands, conditions, media, planner
+from ..services import away_periods, commands, conditions, day_views, media, planner, rule_checks
 from ..store import KIND_LAMP_SCENE, KIND_PLAN, KIND_SCENE, KIND_TEMPLATE
 from ..storylines import MAIN, StorylineConflict, scoped, storyline_ids
 
@@ -921,7 +921,7 @@ def build_router(host: Engine | Site) -> APIRouter:
     @r.post("/templates/preview")
     async def preview_template(body: TemplatePreviewBody, engine: Engine = Depends(pick)) -> dict:
         """A template, saved or not, laid out on a day (today if none is given): for the template editor's drawing."""
-        return engine.preview_template(body.template, _day(body.day) if body.day else engine.now().date())
+        return day_views.preview_template(engine, body.template, _day(body.day) if body.day else engine.now().date())
 
     @r.delete("/templates/{template_id}")
     async def delete_template(template_id: str, engine: Engine = Depends(pick)) -> dict:
@@ -1055,22 +1055,22 @@ def build_router(host: Engine | Site) -> APIRouter:
         if (e - s) > timedelta(days=366):
             raise HTTPException(400, "range too large (max 366 days)")
         # `live`: the rule reads a sensor, directly or through a named condition, so its days are told on the day itself.
-        return {"matches": await engine.preview_rule(body.rule, s, e), "live": engine.rule_reads_sensor(body.rule)}
+        return {"matches": await rule_checks.preview_rule(engine, body.rule, s, e), "live": rule_checks.rule_reads_sensor(engine, body.rule)}
 
     @r.post("/rules/try-event")
     async def try_event(body: TryEventBody, engine: Engine = Depends(pick)) -> dict:
-        """What the rules as saved make of an event, on a day with that event alone (`Engine.try_event`). Writes nothing."""
+        """What the rules as saved make of an event, on a day with that event alone (`rule_checks.try_event`). Writes nothing."""
         if body.calendar is not None and body.calendar not in engine.settings().calendars:
             raise HTTPException(400, f"unknown calendar: {body.calendar}")
         d = _day(body.date) if body.date is not None else engine.now().date()
-        return engine.try_event(
-            body.title, d, location=body.location, description=body.description, calendar=body.calendar, all_day=body.all_day
+        return rule_checks.try_event(
+            engine, body.title, d, location=body.location, description=body.description, calendar=body.calendar, all_day=body.all_day
         )
 
     @r.get("/rules/coming")
     async def coming_matches(engine: Engine = Depends(pick)) -> dict:
-        """The coming events each rule matched, and the calendar picks (`Engine.coming_matches`). Asks the calendars nothing."""
-        return engine.coming_matches()
+        """The coming events each rule matched, and the calendar picks (`rule_checks.coming_matches`). Asks the calendars nothing."""
+        return rule_checks.coming_matches(engine)
 
     # ---------------------------------------------------------------- day plans
     @r.get("/plans/{day}")
@@ -1139,7 +1139,7 @@ def build_router(host: Engine | Site) -> APIRouter:
         It does not go through `commands.handle`, which would overwrite the cards' last_command."""
         d = _day(day)
         data = {**body.model_dump(), "date": d.isoformat()}
-        ok, message = await engine.swap_template(data, source="the app")
+        ok, message = await engine.template_change.ask(data, source="the app")
         if not ok:
             raise HTTPException(400, message)
         plan = engine.plan(d)
@@ -1162,7 +1162,7 @@ def build_router(host: Engine | Site) -> APIRouter:
             raise HTTPException(400, "end before start")
         if (e - s) > timedelta(days=62):
             raise HTTPException(400, "range too large (max 62 days)")
-        return [d.model_dump() for d in await engine.day_views(s, e)]
+        return [d.model_dump() for d in await day_views.day_views(engine, s, e)]
 
     # ---------------------------------------------------------------- log
     @r.get("/log")

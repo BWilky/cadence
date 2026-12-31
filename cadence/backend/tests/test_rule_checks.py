@@ -1,9 +1,9 @@
 """The two tools that check the rules against the calendar: try an event, and what the coming events matched.
 
 Both only read. Trying an event judges the rules as saved on a day with that event alone: no switch in the app, no sensor
-(`Engine.try_event`, `POST /api/rules/try-event`). The coming matches list, from today to the last of the coming days, the
+(`rule_checks.try_event`, `POST /api/rules/try-event`). The coming matches list, from today to the last of the coming days, the
 events each rule matched and the calendar picks, from what the calendars said, one that cannot be read as it last said
-(`Engine.coming_matches`, `GET /api/rules/coming`). Neither has a judging or a matcher of its own: the events a condition
+(`rule_checks.coming_matches`, `GET /api/rules/coming`). Neither has a judging or a matcher of its own: the events a condition
 matches come from `rules.matching_events`, which the judging itself takes the first of."""
 
 from __future__ import annotations

@@ -23,6 +23,7 @@ from cadence.engine.engine import KIND_PLAN, KIND_RUNTIME, Engine
 from cadence.engine.publish import SKY_ENTITY, STATUS_ENTITY
 from cadence.models import CarryOver, ChapterStart, RuleCondition, TemplateRule, Variant, VariantCondition
 from cadence.seed import load_seed
+from cadence.services import day_views
 
 from .conftest import make_engine
 from .test_after_midnight import LATE, _scene, marked
@@ -364,7 +365,7 @@ def test_a_carry_over_with_no_template_dumps_as_before():
 
 async def _drawn(e: Engine) -> tuple[str, str | None] | None:
     """What the Planner draws carried into the 23rd: the chapter, and until when."""
-    (view,) = await e.day_views(date(2026, 9, 23), date(2026, 9, 23))
+    (view,) = await day_views.day_views(e, date(2026, 9, 23), date(2026, 9, 23))
     return (view.carry_over.chapter_id, view.carry_over.until) if view.carry_over else None
 
 

@@ -13,6 +13,7 @@ from cadence.engine.day.defaults import DayDefaults
 from cadence.engine.engine import KIND_SETTINGS, Engine
 from cadence.models import ChapterDef, ChapterOverride, Settings, Template
 from cadence.seed import load_seed
+from cadence.services import day_views
 
 from .conftest import make_engine, quick_lamp_checks
 from .test_after_midnight import marked
@@ -275,10 +276,10 @@ async def test_a_change_to_no_template_says_that_the_storylines_default_runs(sit
     """The answer and Activity name it. A storyline with none, or with one that is gone, runs nothing and says so as before."""
     _beneath_every_day(site, chapter)
     _evening(site, None)
-    _, tomorrow = await site.swap_template({"template_id": "default", "date": DAY2}, source="the app")
+    _, tomorrow = await site.template_change.ask({"template_id": "default", "date": DAY2}, source="the app")
     assert _logged(site, "cannot be read") == []  # (naming it says nothing of one that is gone: that is the tick's to say)
     await _tick(site, at("18:00"))
-    _, today = await site.swap_template({"template_id": "default"}, source="the app")
+    _, today = await site.template_change.ask({"template_id": "default"}, source="the app")
     runs, comma = chapter == "night", "," if chapter == "night" else ""
     assert _chapter(site) == ("default:night" if runs else None)
     assert today == f"Today switched to {bare}" + ("" if runs else "; nothing runs right now")
@@ -306,7 +307,7 @@ async def test_a_rule_that_gives_a_day_no_template_says_that_the_storylines_defa
     _stale(eng)
     await _rules_tick(eng, TODAY, 13)
     text = f"the calendar and the rules now give {quoted} (Closed); today stays as decided"
-    assert (await eng.day_views(TODAY, TODAY))[0].calendar_says == text and _logged(eng, "stays as decided") == [f"2026-09-22: {text}"]
+    assert (await day_views.day_views(eng, TODAY, TODAY))[0].calendar_says == text and _logged(eng, "stays as decided") == [f"2026-09-22: {text}"]
 
 
 async def test_a_fixed_day_names_another_default_once_it_is_chosen(eng, fake_ha):
@@ -340,8 +341,8 @@ async def test_leaving_today_without_a_template_while_yesterdays_evening_runs_on
     await _tick(site, at("18:00"))
     await _tick(site, at("00:20", 23))
     ask = {"template_id": "default", "when": when}
-    assert await site.swap_template(ask) == (True, f"Today switched to {bare}{ON_UNTIL_IT_ENDS}") and _chapter(site) == "evening"
-    assert await site.swap_template(ask) == (True, f"Today already runs {bare}{ON_UNTIL_IT_ENDS}")
+    assert await site.template_change.ask(ask) == (True, f"Today switched to {bare}{ON_UNTIL_IT_ENDS}") and _chapter(site) == "evening"
+    assert await site.template_change.ask(ask) == (True, f"Today already runs {bare}{ON_UNTIL_IT_ENDS}")
     assert await _tick(site, at("00:59", 23)) == [] and _chapter(site) == "evening"
     assert await _tick(site, at("01:00", 23)) == ([CLOUDY] if beneath else []) and _chapter(site) == ("default:night" if beneath else None)
 
@@ -352,8 +353,8 @@ async def test_the_answer_names_what_runs_on_from_yesterday_only_when_today_has_
     _tmpl(site, _ch("coffee", clock("06:45")), default=None, tid="open", name="Open")
     await _tick(site, at("18:00"))
     await _tick(site, at("00:20", 23))
-    assert (await site.swap_template({"template_id": "off"}))[1] == "Today switched to Off" + ON_UNTIL_IT_ENDS
-    assert (await site.swap_template({"template_id": "open"}))[1] == "Today switched to Open; its first chapter has not started yet"
+    assert (await site.template_change.ask({"template_id": "off"}))[1] == "Today switched to Off" + ON_UNTIL_IT_ENDS
+    assert (await site.template_change.ask({"template_id": "open"}))[1] == "Today switched to Open; its first chapter has not started yet"
 
 
 async def test_leaving_today_without_a_template_in_a_gap_of_last_night_says_what_runs_on(site):
@@ -362,7 +363,7 @@ async def test_leaving_today_without_a_template_in_a_gap_of_last_night_says_what
     _next_day(site, _ch("coffee", clock("06:45")))
     for when in (at("18:00"), at("23:00"), at("00:30", 23)):
         await _tick(site, when)
-    _, message = await site.swap_template({"template_id": "default"})
+    _, message = await site.template_change.ask({"template_id": "default"})
     assert message == f"Today switched to {NO_TEMPLATE}; Night runs on from yesterday"
     await _tick(site, at("01:00", 23))
     assert _chapter(site) == "late"
@@ -375,7 +376,7 @@ async def test_no_template_from_the_next_chapter_says_that_the_lights_stay_until
     _next_day(site, _ch("coffee", clock("06:45")))
     await _tick(site, at("18:00"))
     await _tick(site, at("00:20", 23))
-    _, message = await site.swap_template({"template_id": "default", "when": "next_chapter"})
+    _, message = await site.template_change.ask({"template_id": "default", "when": "next_chapter"})
     assert message == f"Today switched to {NO_TEMPLATE}{STAYS}" and _chapter(site) == "default:night"
     for when in ("00:21", "06:45", "23:59"):
         assert await _tick(site, at(when, 23)) == [], when
@@ -406,7 +407,7 @@ async def test_with_no_default_beneath_every_day_nothing_is_on_that_could_stay(s
     await _tick(site, at(when, 23))
     assert _chapter(site) == on
     n = len(site.ha.calls)
-    assert await site.swap_template({"template_id": "default", "when": "next_chapter"}) == (True, f"Today switched to nothing{tail}")
+    assert await site.template_change.ask({"template_id": "default", "when": "next_chapter"}) == (True, f"Today switched to nothing{tail}")
     assert site.ha.calls[n:] == [] and _chapter(site) == ("evening" if tail == ON_UNTIL_IT_ENDS else None)
 
 
@@ -465,8 +466,8 @@ async def test_with_none_set_nothing_is_read_or_sent_that_was_not_before(site, m
         sent += [(when, c) for c in await _tick(site, when)]
         assert _chapter(site) == ("evening" if when == at("18:00") else None) and site.last_status.beneath is None, when
     assert sent == [(at("18:00"), EVENING)]
-    views = await site.day_views(date(2026, 9, 22), date(2026, 9, 24))
-    preview = site.preview_template(Template(id="new", name="New"), date(2026, 9, 24))
+    views = await day_views.day_views(site, date(2026, 9, 22), date(2026, 9, 24))
+    preview = day_views.preview_template(site, Template(id="new", name="New"), date(2026, 9, 24))
     assert [v.beneath for v in views] == [None, None, None] and preview["beneath"] is None
     assert read == [] and _logged(site, "default") == []
 
@@ -479,11 +480,11 @@ async def test_the_planner_and_a_templates_page_draw_it(site):
     _tmpl(site, default="glow", tid="own", name="Own")
     _plan(site, DAY3, template_id="own")
     await _tick(site, at("18:00"))
-    views = await site.day_views(date(2026, 9, 22), date(2026, 9, 24))  # Evening; no template; a template with its own
+    views = await day_views.day_views(site, date(2026, 9, 22), date(2026, 9, 24))  # Evening; no template; a template with its own
     assert [v.beneath for v in views] == [NIGHT, NIGHT, GLOW]
     assert (views[1].carry_over.chapter_id, views[1].carry_over.until) == ("evening", at("01:00", 23).isoformat())
-    assert site.preview_template(Template(id="new", name="New"), date(2026, 9, 24))["beneath"] == NIGHT
-    assert site.preview_template(Template(id="new", name="New", default_chapter="glow"), date(2026, 9, 24))["beneath"] == GLOW
+    assert day_views.preview_template(site, Template(id="new", name="New"), date(2026, 9, 24))["beneath"] == NIGHT
+    assert day_views.preview_template(site, Template(id="new", name="New", default_chapter="glow"), date(2026, 9, 24))["beneath"] == GLOW
 
 
 # --------------------------------------------------------------------------------------------------------- what is saved

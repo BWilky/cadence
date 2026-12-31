@@ -14,7 +14,7 @@ from cadence.api.routes import build_router
 from cadence.engine.engine import KIND_PLAN, KIND_SCENE, KIND_TEMPLATE, Engine
 from cadence.engine.publish import STATUS_ENTITY
 from cadence.models import AwayConfig, CadenceScene, Chapter, ChapterStart, DayPlan, SceneLink, Template, Variant
-from cadence.services import away_periods, commands
+from cadence.services import away_periods, commands, day_views
 
 from .test_engine import TZ, _configure, _freeze
 
@@ -604,7 +604,7 @@ def test_the_away_template_cannot_be_deleted(engine, fake_ha):
 
 async def test_planner_days_say_they_are_away(engine, fake_ha):
     _setup(engine, fake_ha, period=("2026-09-23", "2026-09-24"))
-    views = await engine.day_views(NINE.date(), NINE.date() + timedelta(days=3))
+    views = await day_views.day_views(engine, NINE.date(), NINE.date() + timedelta(days=3))
     assert [v.away for v in views] == [False, True, True, False]
     assert views[1].template_name == "Standard day"  # the day's own template is what a visitor gets
 
@@ -622,7 +622,7 @@ async def test_the_planner_marks_no_days_while_away_is_not_set_up(engine, fake_h
     s = engine.settings()
     s.away.sensor = None
     engine.save_settings(s)
-    views = await engine.day_views(NINE.date(), NINE.date() + timedelta(days=3))
+    views = await day_views.day_views(engine, NINE.date(), NINE.date() + timedelta(days=3))
     assert [v.away for v in views] == [False, False, False, False]
 
 

@@ -19,7 +19,7 @@ from cadence.engine.day.conditions import ON_THE_DAY
 from cadence.engine.rules import Switch, event_days, picked, with_named
 from cadence.models import DayPlan, NamedCondition, RuleCondition, TemplateRule
 from cadence.seed import load_seed
-from cadence.services import conditions, planner
+from cadence.services import conditions, planner, rule_checks
 
 from . import test_condition_by_hand as two
 from . import test_named_looks as nl
@@ -213,7 +213,7 @@ async def test_a_pick_is_judged_once_over_a_restart(eng, fake_ha, store, tmp_pat
 async def test_a_day_planned_by_hand_is_not_touched_by_a_pick(eng, fake_ha):
     _site(eng, GROUP, WEEKDAYS, named=(GROUP_IN,))
     await _tick(eng, DAY, 0, 5)
-    ok, _ = await eng.swap_template({"template_id": "vacant", "when": "next_chapter"}, source="the app")
+    ok, _ = await eng.template_change.ask({"template_id": "vacant", "when": "next_chapter"}, source="the app")
     assert ok
     before = eng.plan(DAY).model_dump()
     _pick(fake_ha, DAY, "Occupied")
@@ -721,10 +721,10 @@ async def test_the_preview_of_a_rule_follows_a_pick(eng, fake_ha):
     _pick(fake_ha, DAY + timedelta(days=1), "Occupied", days=2)
     await _tick(eng, DAY, 9, 0)
     why = "switched on by the calendar: Cadence: Occupied"
-    got = await eng.preview_rule(GROUP, DAY, DAY + timedelta(days=4))
+    got = await rule_checks.preview_rule(eng, GROUP, DAY, DAY + timedelta(days=4))
     assert got == [{"date": (DAY + timedelta(days=n)).isoformat(), "why": why, "day_of": False} for n in (1, 2)]
     fake_ha.unanswered_calendars.add(SOUTH)  # read again, without it: the picks it last said, and on the other days one cannot be ruled out
-    got = await eng.preview_rule(GROUP, DAY, DAY + timedelta(days=4))
+    got = await rule_checks.preview_rule(eng, GROUP, DAY, DAY + timedelta(days=4))
     assert [g["date"] for g in got if g["why"] == why and not g["day_of"]] == [(DAY + timedelta(days=n)).isoformat() for n in (1, 2)]
 
 

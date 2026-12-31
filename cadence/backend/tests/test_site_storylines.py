@@ -253,7 +253,7 @@ async def _switched(site, eng) -> list[str]:
         assert answer == {"ok": True, "message": eng.last_command["message"]}
         said.append(answer["message"])
     await eng.switch_off(today=True)
-    said.append((await eng.swap_template({"template_id": eng.settings().default_template_id}))[1].partition(" (saved, ")[2])
+    said.append((await eng.template_change.ask({"template_id": eng.settings().default_template_id}))[1].partition(" (saved, ")[2])
     await eng.switch_on()
     return said
 

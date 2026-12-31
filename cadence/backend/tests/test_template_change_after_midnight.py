@@ -112,7 +112,7 @@ async def _change(e: Engine, ha: FakeHA, how: str, when: str, says: str = "; its
         assert e.plan(date(2026, 9, 23)).decision.rule_id == "booked"
     else:
         _freeze(e, at(when, day=23))
-        answer = await e.swap_template({"template_id": "other", "when": how})
+        answer = await e.template_change.ask({"template_id": "other", "when": how})
         assert answer == (True, f"Today switched to Other{says}")
     assert e.last_status.template_id == "other"
     return [c for c in ha.calls[n:] if c[0] != "calendar"]
@@ -273,7 +273,7 @@ async def test_a_chapter_of_todays_comes_up_when_cadence_can_act_again_as_before
     _tmpl(e, _ch("evening", clock("18:30"), "evening_dim"), default="nightlight", tid="other", name="Other")
     _freeze(e, at("21:00"))
     await _stop_sending(e, why)
-    assert await e.swap_template({"template_id": "other"}) == (True, f"Today switched to Other{SAVED[why]}")
+    assert await e.template_change.ask({"template_id": "other"}) == (True, f"Today switched to Other{SAVED[why]}")
     assert ha.calls == [] and e.applied is None
     await _send_again(e, why)
     assert _pressed(await _tick(e, at("21:10"))) == ["scene.evening_dim"] and e.applied["scenes"] == ["evening_dim"]
@@ -534,7 +534,7 @@ async def test_a_second_change_while_an_evening_waits_is_as_the_first(store, fak
         await _stop_sending(e, why)
     _freeze(e, at("00:30", day=23))
     n = len(ha.calls)
-    assert (await e.swap_template({"template_id": "third"}))[0] and ha.calls[n:] == []
+    assert (await e.template_change.ask({"template_id": "third"}))[0] and ha.calls[n:] == []
     assert e.applied is None if why else e.applied["deferred"]
     if why:
         await _send_again(e, why)
@@ -550,7 +550,7 @@ async def test_a_chapter_of_todays_waits_for_the_next_one_as_before(store, fake_
     other = _ch("evening", clock("18:30"), "evening_dim", end=QUIET_END), _ch("late", clock("22:30"))
     _tmpl(e, *other, default="nightlight", tid="other", name="Other")
     _freeze(e, at("21:00"))
-    answer = await e.swap_template({"template_id": "other", "when": "next_chapter"})
+    answer = await e.template_change.ask({"template_id": "other", "when": "next_chapter"})
     assert answer == (True, "Today switched to Other; it takes over at its next chapter, Late, at 22:30") and ha.calls == []
     waits = {"date": DAY, "chapter_id": "evening", "variant_key": "on", "at": at("21:00").isoformat(), "scenes": [], "music": music, "deferred": True}
     assert e.applied == waits and await _tick(e, at("22:29")) == [] and e.applied == waits

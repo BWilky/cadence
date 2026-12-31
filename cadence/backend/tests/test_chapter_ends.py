@@ -14,7 +14,7 @@ from cadence.engine import hands
 from cadence.engine.engine import KIND_PLAN, KIND_RUNTIME, KIND_TEMPLATE, Engine
 from cadence.models import Chapter, ChapterHold, ChapterMusic, ChapterStart, DayPlan, MusicAction, Template, Variant, VariantCondition
 from cadence.seed import load_seed
-from cadence.services import commands
+from cadence.services import commands, day_views
 from cadence.store import Store
 
 from .conftest import FakeHA, make_engine
@@ -477,7 +477,7 @@ async def test_the_planners_day_after_a_waiting_end_carries_it_no_later_than_its
     for latest, until in (("01:00", at(1, 0, day=23).isoformat()), ("23:30", None)):
         _template(engine, _ch("morning", clock("07:00")), _ch("late", clock("22:00"), "evening_dark", end=door.model_copy(update={"latest": latest})))
         await _tick(engine, at(9, 0))
-        views = {v.date: v for v in await engine.day_views(date(2026, 9, 22), date(2026, 9, 23))}
+        views = {v.date: v for v in await day_views.day_views(engine, date(2026, 9, 22), date(2026, 9, 23))}
         carry = views["2026-09-23"].carry_over
         assert (carry.until if carry else None) == until, latest
 

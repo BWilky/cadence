@@ -425,5 +425,5 @@ async def test_answer_when_home_assistant_is_not_connected(engine, fake_ha):
 
 async def test_log_line_names_where_the_change_came_from(engine, fake_ha):
     await _running(engine, fake_ha)
-    await engine.swap_template({"template_id": "occupied"}, source="the app")
+    await engine.template_change.ask({"template_id": "occupied"}, source="the app")
     assert "from the app" in engine.store.recent_log(1)[0]["message"]

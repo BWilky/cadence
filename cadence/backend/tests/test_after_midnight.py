@@ -14,6 +14,7 @@ from cadence.chapters import KIND_CHAPTER
 from cadence.engine.engine import KIND_RUNTIME, KIND_SCENE, KIND_TEMPLATE, Engine
 from cadence.engine.publish import CHAPTER_ENTITY, STATUS_ENTITY
 from cadence.models import CadenceScene, ChapterDef, ChapterHold, ChapterStart, SceneLink
+from cadence.services import day_views
 
 from . import test_chapter_ends as ends
 from . import test_engine
@@ -431,7 +432,7 @@ async def test_a_template_change_waits_for_the_first_own_chapter(engine, fake_ha
     assert LATE in await _tick(engine, at(1, 0, day=23))
     n = len(fake_ha.calls)
     _freeze(engine, at(1, 30, day=23))
-    ok, message = await engine.swap_template({"template_id": "other"}, source="the app")
+    ok, message = await engine.template_change.ask({"template_id": "other"}, source="the app")
     assert ok and message.endswith("its first chapter has not started yet")
     assert fake_ha.calls[n:] == [] and _chapter(engine) == "late"
     assert await _tick(engine, at(6, 59, day=23)) == []
@@ -1248,7 +1249,7 @@ async def test_a_template_change_names_a_chapter_after_midnight_only_when_it_run
         _tmpl(engine, _ch("early", clock(tomorrow_first)), tid="soon", name="Soon", default=None)
         _plan(engine, TOMORROW, template_id="soon")
     await _tick(engine, at(23, 45))
-    ok, message = await engine.swap_template({"template_id": "other", "when": "next_chapter"}, source="the app")
+    ok, message = await engine.template_change.ask({"template_id": "other", "when": "next_chapter"}, source="the app")
     assert ok and message == answer
 
 
@@ -1261,13 +1262,13 @@ async def test_a_template_change_after_midnight_names_no_tail_of_the_new_templat
     await _tick(engine, at(23, 45))
     await _tick(engine, at(0, 30, day=23))
     n = len(fake_ha.calls)
-    ok, message = await engine.swap_template({"template_id": "other"}, source="the app")
+    ok, message = await engine.template_change.ask({"template_id": "other"}, source="the app")
     assert ok and message == "Today switched to Other; nothing runs right now"
     assert fake_ha.calls[n:] == [] and engine.last_status.chapter is None
 
 
 async def _days(engine, first=date(2026, 9, 22), last=date(2026, 9, 24)) -> dict:
-    return {v.date: v for v in await engine.day_views(first, last)}
+    return {v.date: v for v in await day_views.day_views(engine, first, last)}
 
 
 async def test_the_planners_carry_over_follows_the_night(engine, fake_ha):
@@ -1349,7 +1350,7 @@ async def test_the_planners_carry_over_for_days_that_mark_nothing_is_what_it_was
     _plan(engine, "2026-09-26", template_id="lateonly")
     _plan(engine, "2026-09-27", template_id="deflt")
     await _tick(engine, at(9, 0))
-    views = await engine.day_views(date(2026, 9, 22), date(2026, 9, 28))
+    views = await day_views.day_views(engine, date(2026, 9, 22), date(2026, 9, 28))
     got = {v.date: (v.carry_over.chapter_id, v.carry_over.until) if v.carry_over else None for v in views}
     assert got == UNMARKED_WEEK
     assert all(
@@ -1363,7 +1364,7 @@ async def test_the_planners_carry_over_for_the_seed_template_for_a_week(engine, 
     """The seed template has a chapter at 00:00 on every day: no day carries anything into it, as always."""
     _configure(engine, fake_ha)
     await _tick(engine, at(9, 0))
-    views = await engine.day_views(date(2026, 9, 22), date(2026, 9, 28))
+    views = await day_views.day_views(engine, date(2026, 9, 22), date(2026, 9, 28))
     assert len(views) == 7 and all(v.carry_over is None for v in views)
     assert all(v.chapters[0].start.endswith("T00:00:00-07:00") and not any(r.tail for r in v.chapters) for v in views)
 

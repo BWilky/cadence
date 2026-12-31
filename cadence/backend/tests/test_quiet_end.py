@@ -734,7 +734,7 @@ async def test_a_chapter_that_waits_for_the_next_one_neither_fades_out_nor_comes
     evening = _ch("evening", clock("18:30"), "evening_dim", end=QUIET_END)
     _tmpl(e, evening, _ch("late", clock("22:30")), default="nightlight", tid="other", name="Other")
     _freeze(e, at("21:00"))
-    ok, _ = await e.swap_template({"template_id": "other", "when": "next_chapter"})
+    ok, _ = await e.template_change.ask({"template_id": "other", "when": "next_chapter"})
     await _tick(e, at("21:00"))
     assert ok and e.applied["deferred"]
     _quiet_since(ha, "21:05")
@@ -1155,7 +1155,7 @@ async def test_a_template_change_during_the_fade_out_ends_it(site):
     _tmpl(e, _ch("evening", clock("18:30"), "evening_dim", fade_minutes=5), default="nightlight", tid="other", name="Other")
     _freeze(e, at("21:58"))
     ha.calls.clear()
-    ok, answer = await e.swap_template({"template_id": "other"})
+    ok, answer = await e.template_change.ask({"template_id": "other"})
     assert ok and answer == "Today switched to Other"
     assert _faded(ha.calls) == [("scene.evening_dim", 300)] and _said(e)[-1] == "Template change → 'Evening' · On"
     assert "closing" not in e.applied and e.last_status.closing is None
@@ -1431,7 +1431,7 @@ async def _swapped_in_mid_fade(site, cid: str, end: ChapterStart | None) -> tupl
     _tmpl(e, _ch(cid, clock("18:30"), "evening_dim", end=end, fade_minutes=5), default="nightlight", tid="other", name="Other")
     _freeze(e, at("21:58"))
     ha.calls.clear()
-    assert (await e.swap_template({"template_id": "other", "when": "next_chapter"}))[0] and ha.calls == []
+    assert (await e.template_change.ask({"template_id": "other", "when": "next_chapter"}))[0] and ha.calls == []
     return e, ha
 
 
@@ -1479,7 +1479,7 @@ async def test_a_change_of_todays_template_leaves_yesterdays_fade_out_under_way(
     await _tick(e, at("00:35", day=23))
     _freeze(e, at("00:38", day=23))
     ha.calls.clear()
-    assert (await e.swap_template({"template_id": "other"}))[0] and ha.calls == []
+    assert (await e.template_change.ask({"template_id": "other"}))[0] and ha.calls == []
     assert await _tick(e, at("00:42", day=23)) == [] and e.last_status.closing is not None
     if seen:
         _someone(ha)

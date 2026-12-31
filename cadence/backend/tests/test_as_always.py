@@ -132,13 +132,13 @@ async def test_a_storyline_outside_with_a_default_beneath_it_does_what_it_did(mo
             case "23 21:00":
                 run.eng.hold.begin("The lights were changed by hand")
             case "24 00:30":  # today's template is changed while last night's marked chapter is still to come
-                answer["swap"] = await run.eng.swap_template({"template_id": "open", "when": "next_chapter"})
+                answer["swap"] = await run.eng.template_change.ask({"template_id": "open", "when": "next_chapter"})
             case "24 02:00":  # and that chapter is running
                 await run.restart()
             case "24 23:00":
                 answer["apply_again"] = await run.eng.manual_apply(None, None)
             case "25 00:20":
-                answer["swap"] = await run.eng.swap_template({"template_id": "shut", "when": "now"})
+                answer["swap"] = await run.eng.template_change.ask({"template_id": "shut", "when": "now"})
             case "25 03:00":
                 run.ha.connected.clear()
                 run.eng._on_connection(False)

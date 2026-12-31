@@ -709,7 +709,7 @@ async def test_a_template_changed_before_the_next_tick_puts_no_light_back(engine
     assert engine.presence.state == "fading_off" and engine.presence.snapshot
     await engine.switch_off()
     fake_ha.calls.clear()
-    assert (await engine.swap_template({"template_id": "other", "when": "next_chapter"}))[1].endswith("(saved, Cadence is off)")
+    assert (await engine.template_change.ask({"template_id": "other", "when": "next_chapter"}))[1].endswith("(saved, Cadence is off)")
     await _settle()
     assert [c for c in fake_ha.calls if c[:2] != STOP[:2]] == [] and engine.presence is None
 
@@ -967,7 +967,7 @@ async def test_a_template_changed_while_it_is_off_is_saved_and_says_so(site, tod
     e, ha = site
     _tmpl(e, _ch("party", clock("18:00"), "day_sunny", fade_minutes=10), default=None, tid="other", name="Other")
     await e.switch_off(today=today)
-    assert await e.swap_template({"template_id": "other"}) == (True, f"Today switched to Other (saved, Cadence is {off})")
+    assert await e.template_change.ask({"template_id": "other"}) == (True, f"Today switched to Other (saved, Cadence is {off})")
     assert ha.calls == [] and _chapter(e) == "party"
     await e.switch_on()
     assert _pressed(await _tick(e, at("22:01"))) == ["scene.day_sunny"]  # the new template's, at once

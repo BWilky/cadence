@@ -35,7 +35,7 @@ from cadence.models import (
     Variant,
     VariantCondition,
 )
-from cadence.services import lamp_editing
+from cadence.services import day_views, lamp_editing
 
 from . import test_chapter_ends as ends
 from .conftest import make_engine, quick_lamp_checks
@@ -1463,7 +1463,7 @@ async def test_the_planners_days_carry_them(engine, fake_ha):
     _plan(engine, DAY5, template_id="quiet")
     await _tick(engine, at(9, 0))
     said = len(engine.events)
-    views = {v.date: v for v in await engine.day_views(date.fromisoformat(YESTERDAY), date.fromisoformat(DAY5))}
+    views = {v.date: v for v in await day_views.day_views(engine, date.fromisoformat(YESTERDAY), date.fromisoformat(DAY5))}
     assert views[YESTERDAY].beneath is None  # its own template's, not today's
     assert views[D].beneath == NIGHT
     rows = {r.chapter_id: r for r in views[D].chapters}

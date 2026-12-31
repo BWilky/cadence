@@ -22,14 +22,13 @@ from fastapi.testclient import TestClient
 
 from cadence.api import routes
 from cadence.config import Options
-from cadence.engine import engine as engine_module
 from cadence.engine.day import decision
 from cadence.engine.engine import KIND_TEMPLATE
 from cadence.engine.rules import named_conditions
 from cadence.engine.site import Site
 from cadence.models import Chapter, ChapterStart, NamedCondition, Template, TemplateRule, Variant
 from cadence.seed import load_seed
-from cadence.services import commands, planner
+from cadence.services import commands, planner, rule_checks
 
 from .conftest import FakeHA, make_engine
 from .test_engine import _freeze, _security_template
@@ -234,7 +233,7 @@ async def test_a_switch_for_a_date_ahead_changes_nothing_stored_until_that_day(e
 async def test_a_day_planned_by_hand_is_never_touched(eng, fake_ha):
     _site(eng, GROUP, WEEKDAYS, named=(GROUP_IN,))
     await _tick(eng, DAY, 0, 5)
-    ok, _ = await eng.swap_template({"template_id": "vacant", "when": "next_chapter"}, source="the app")
+    ok, _ = await eng.template_change.ask({"template_id": "vacant", "when": "next_chapter"}, source="the app")
     assert ok
     before = eng.plan(DAY).model_dump()
     _put(_client(eng), "group_in", ISO, True)
@@ -415,7 +414,7 @@ async def test_a_switch_for_a_condition_that_was_removed_is_ignored_and_dropped(
         seen.append((a[1], k.get("by_hand")))
         return real(*a, **k)
 
-    for module in (decision, engine_module):  # (the day's judging, and the rule preview's)
+    for module in (decision, rule_checks):  # (the day's judging, and the rule preview's)
         monkeypatch.setattr(module, "match_rule", spy)
     await _tick(eng, DAY, 0, 5)
     today = [h for d, h in seen if d == DAY]
@@ -705,14 +704,14 @@ async def test_back_to_automatic_after_a_switch_made_while_the_day_was_planned_b
     _site(eng, GROUP, WEEKDAYS, named=(GROUP_IN,))
     await _tick(eng, DAY, 0, 5)
     _freeze(eng, _at(DAY, 9, 0))
-    await eng.swap_template({"template_id": "vacant", "when": "now"}, source="the app")
+    await eng.template_change.ask({"template_id": "vacant", "when": "now"}, source="the app")
     _put(_client(eng), "group_in", ISO, True)
     await _tick(eng, DAY, 9, 1)
     assert eng.plan(DAY).template_id == "vacant" and _decision(eng)[:2] == ["weekdays", "vacant"] and len(_said(eng)) == 1
     await _tick(eng, DAY, 9, 30)
     assert eng.plan(DAY).template_id == "vacant" and len(_said(eng)) == 1  # nothing tried on later ticks
     _freeze(eng, _at(DAY, back_at, 0))
-    ok, answer = await eng.swap_template({"template_id": "default", "when": "now"}, source="the app")
+    ok, answer = await eng.template_change.ask({"template_id": "default", "when": "now"}, source="the app")
     assert ok and answer.startswith("Today switched to Standard day"), answer
     assert _decision(eng)[:2] == ["group", "standard_day"]
     assert _said(eng)[1:] == ["2026-09-22: now 'Standard day' (Group), was 'Vacant' (Weekdays): switched on by hand, at once"]

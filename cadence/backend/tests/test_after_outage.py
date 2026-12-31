@@ -572,7 +572,7 @@ async def test_the_last_seconds_of_a_fade_are_not_faded(engine, fake_ha):
 
 async def test_the_fade_a_template_change_asked_for_is_the_one_that_counts(engine, fake_ha):
     await _lit(engine, fake_ha)
-    ok, _ = await engine.swap_template({"fade_minutes": 60})
+    ok, _ = await engine.template_change.ask({"fade_minutes": 60})
     assert ok and _looks(fake_ha) == [_left(3600)]
     await _cut_off(engine, fake_ha, NINE, NINE + timedelta(minutes=45))
     await _tick(engine, NINE + timedelta(minutes=45))
@@ -733,19 +733,19 @@ async def _ends_resume(engine) -> str:
 
 
 async def _ends_template(engine) -> str:
-    assert (await engine.swap_template({}))[0]
+    assert (await engine.template_change.ask({}))[0]
     return "Template change → "
 
 
 async def _ends_template_later(engine) -> str | None:
-    assert (await engine.swap_template({"when": "next_chapter"}))[0]
+    assert (await engine.template_change.ask({"when": "next_chapter"}))[0]
     return None
 
 
 async def _ends_template_while_off(engine) -> str:
     """The same template again while Cadence is off: nothing is sent. Switched on again, the look goes out at once, by the switch."""
     await engine.switch_off()
-    assert (await engine.swap_template({}))[0]
+    assert (await engine.template_change.ask({}))[0]
     await engine.switch_on()
     return "Resumed: back to "
 
@@ -879,7 +879,7 @@ async def _beside_a_change_for_the_next_chapter(engine, fake_ha) -> None:
 async def _beside_a_change_that_waits(engine, fake_ha) -> None:
     """Made before the outage, for the next chapter: the old look stays until then."""
     await _lit(engine, fake_ha)
-    assert (await engine.swap_template({"when": "next_chapter"}))[0] and engine.applied["deferred"]
+    assert (await engine.template_change.ask({"when": "next_chapter"}))[0] and engine.applied["deferred"]
     await _cut_off(engine, fake_ha, NINE, NINE + HOUR)
 
 
@@ -1947,7 +1947,7 @@ async def _a_resume(engine) -> None:
 
 
 async def _another_template(engine) -> None:
-    ok, _ = await engine.swap_template({"template_id": "cabins", "when": "now"})
+    ok, _ = await engine.template_change.ask({"template_id": "cabins", "when": "now"})
     assert ok
 
 
