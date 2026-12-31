@@ -21,7 +21,10 @@ MOVED = [
     *sorted((CADENCE / "engine" / "reporting").glob("*.py")),
     *sorted((CADENCE / "engine" / "sending").glob("*.py")),
     *sorted((CADENCE / "engine" / "overlays").glob("*.py")),
-    *(CADENCE / "engine" / f"{name}.py" for name in ("mirror", "registries", "applied", "ties", "sensors", "place", "daylight", "wakes", "kept")),
+    *(
+        CADENCE / "engine" / f"{name}.py"
+        for name in ("mirror", "registries", "applied", "ties", "sensors", "place", "daylight", "wakes", "kept", "parts")
+    ),
 ]
 CLOCKS = {"datetime.now", "datetime.utcnow", "date.today", "time.time", "time.monotonic"}
 # What waits, of all that has moved: what waited as a method of the engine, and nothing else.
