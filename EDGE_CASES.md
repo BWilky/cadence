@@ -4561,6 +4561,39 @@ in this repository. That is a debt. Go through these again when the router, the 
 - **Rule now:** "On now", and it can be ended there.
 - **Guarded by:** by hand.
 
+## A chapter started early
+
+### A chapter started by hand did not stay
+- **Scenario:** dinner is early: at 16:41 somebody starts Dinner, which the template has at 17:00. Or a chapter that the one before it
+  keeps waiting.
+- **Catch (did):** its look went out, and the next tick, seconds later, found another chapter running by the clock and sent that one's
+  look again, over its fade.
+- **Rule now:** the press is remembered (`Remembered.early`) and applied where the day's rows are made (`DayRows._start_early`): the row
+  starts at the press, and the rows before it that had not started are switched off for that day. So there is still one answer to what
+  runs, and everything that reads the rows (next, holds, ends, music, the cards) goes by it. A hold before it counts no more.
+- **Guarded by:** `test_skip_ahead.py::test_the_clock_passes_what_was_skipped`, `::test_a_hold_does_not_keep_an_early_chapter_back`,
+  `::test_a_jumped_chapters_hold_holds_nothing`, `::test_a_waiting_chapter_started_early`.
+
+### The same skip pressed twice
+- **Scenario:** a phone and a wall tablet both ask "Skip to Evening?", and both are answered. Or "Now" is pressed during the fade.
+- **Catch (would have):** the second press finds Evening running, and a chapter applied by hand starts its music again: the playlist
+  would begin anew.
+- **Rule now:** the cards send `music: auto`, which leaves the chapter's own music that is on (`Send.music` "once").
+- **Guarded by:** `test_skip_ahead.py::test_a_second_press_leaves_the_music`, `::test_now_during_the_fade`.
+
+### A restart after a skip
+- **Scenario:** Cadence is restarted while the chapter started early runs.
+- **Catch (would have):** the clock's chapter would come back.
+- **Rule now:** `early` is stored, only while there is one, and forgotten with the other starts of the day before yesterday.
+- **Guarded by:** `test_skip_ahead.py::test_an_early_start_outlives_a_restart`, `::test_early_starts_are_kept_only_while_there_are_any`.
+
+### Another template after a skip
+- **Scenario:** Evening was started early; then today is given another template, at once.
+- **Catch (would have):** the new template's Evening, if it has one, would count as started, and what comes before it would be switched off.
+- **Rule now:** a person's change at once forgets the day's early starts (`Remembered.forget_early`, as Back to schedule does). A change
+  "from the next chapter" keeps them: the chapter that is on is to stay.
+- **Guarded by:** `test_skip_ahead.py::test_a_template_change_at_once_ends_it`.
+
 ## Known and accepted
 
 What can still go wrong and is left as it is, the highest score first. A case that is fixed leaves this table for the section it
@@ -4571,10 +4604,10 @@ belongs to, in the same change.
 - **Effect:** 1, a wrong word or drawing, with nothing sent wrongly; 2, lights or music wrong for a while, and put right by Cadence
   itself; 3, lights or music wrong until a person acts, or people left in the dark.
 - **Score:** the one times the other. Where a number could not be settled the higher one is given, and the row says so.
-- **Look again when** names what would change the case. Four of these are planned releases. *"Run only when occupied" and Away are
+- **Look again when** names what would change the case. Three of these are planned releases. *"Run only when occupied" and Away are
   rebuilt*: the two become one. *The calendar reads leave the tick*: what is fetched goes into an object of its own, and a tick takes one
   frozen copy of it, so nothing that lands while a tick waits counts half. *One function decides the day*: its template, its chapter and
-  the reason. *A chapter started by hand stays*: it is then the one running.
+  the reason.
 
 A name that is a link leads to the case in full, below the table.
 
@@ -4583,9 +4616,9 @@ A name that is a link leads to the case in full, below the table.
 | [Music plays on after the evening has ended](#music-plays-on-after-the-evening-has-ended) | A chapter that starts music and an end when the building is quiet, with nothing after it that stops the music: every such evening. Not settled whether effect 2 or 3: a next chapter with music of its own puts it right, else somebody has to | 3 | 3 | 9 | The default beneath has no music to set. A pause among the extra actions of its scene stops it without a change to Cadence | It is decided whether an end can stop the music |
 | [A replaced decision's looks wait for the next chapter](#a-replaced-decisions-looks-wait-for-the-next-chapter) | A day a rule had taken, given to another before "decide by" (a booking added or cancelled). People are left in the dark when the old template runs only when occupied, nobody is in, and somebody comes before the next chapter. Not settled how often: 1 or 2 | 2 | 3 | 6 | Ruled for a lit building, where a booking is not to change the light over people. That an empty one stays dark for whoever comes was seen only now | "Run only when occupied" and Away are rebuilt |
 | [A template picked "from the next chapter" for an empty, dark building](#a-template-picked-from-the-next-chapter-for-an-empty-dark-building) | Today on a template that runs only when occupied, nobody in, a template that is lit whoever is there picked with those words, and people before its next chapter. Not settled how often: 1 or 2 | 2 | 3 | 6 | A look that is not on waits, by the rule for every such change. "Now", or a fade, lights the building. Whether the choice should be offered then is an open question | "Run only when occupied" and Away are rebuilt |
-| [The day's music, when its chapter passed while Cadence was off](#the-days-music-when-its-chapter-passed-while-cadence-was-off) | Cadence off over the start of the one chapter that starts the music: "Until I switch it back on" overnight, and switched on later in the morning | 2 | 3 | 6 | A chapter that has passed is not made up for. Starting it by hand starts its music | A building reports it |
-| [A look applied by hand is chosen without what the tick knows](#a-look-applied-by-hand-is-chosen-without-what-the-tick-knows) | "Re-apply current chapter", or a chapter started by hand with no look chosen, on a chapter with a look for an occupied day, for motion or for people asleep. It stays so on a chapter that picks its look once | 2 | 3 | 6 | Tried and taken back: what the look was chosen by is in the recorded days, which hold this release to the last one and are not to be changed in it | The recorded days are made again, or the calendar reads leave the tick |
-| [A chapter started by hand does not stay](#a-chapter-started-by-hand-does-not-stay) | "Apply now" on Now or in the Planner, or a card's start button, on a chapter that is not the one running. Not settled how often it is used: 2 or 3 | 3 | 2 | 6 | What it should hold until, and how a person goes back, has a design of its own | A chapter started by hand stays |
+| [The day's music, when its chapter passed while Cadence was off](#the-days-music-when-its-chapter-passed-while-cadence-was-off) | Cadence off over the start of the one chapter that starts the music: "Until I switch it back on" overnight, and switched on later in the morning | 2 | 3 | 6 | A chapter that has passed is not made up for, and cannot be started by hand | A building reports it |
+| [A look applied by hand is chosen without what the tick knows](#a-look-applied-by-hand-is-chosen-without-what-the-tick-knows) | "Re-apply current chapter" on a chapter with a look for an occupied day, for motion or for people asleep. It stays so on a chapter that picks its look once. (A chapter started early, and "Now" during its fade, go through the tick and are right: 0.33.0) | 2 | 3 | 6 | Tried and taken back: what the look was chosen by is in the recorded days, which hold this release to the last one and are not to be changed in it | The recorded days are made again, or the calendar reads leave the tick |
+| [Nothing after the day's last chapter to skip to](#nothing-after-the-days-last-chapter-to-skip-to) | Somebody who wants to end the evening's chapter early, or tomorrow's first chapter tonight; or, after midnight, one of last night's chapters still to come | 2 | 1 | 2 | Not asked for: forward, and within today. The switch, or a scene, turns the lights off | A building asks for it |
 | ["For the rest of today", with a chapter at 00:00](#for-the-rest-of-today-with-a-chapter-at-0000) | A template with such a chapter, as every site has that kept the starter's, and a press by day: its look is sent at midnight to a building that was switched off for the day | 3 | 2 | 6 | It is the rule, and the time is said as it is pressed | A building reports it |
 | An app that talks to the Lutron system directly, and the repeater's own timeclock, read as a wall control. | Somebody who uses that app, or a timeclock left on in the Lutron system. On a chapter that puts its lights back, what was set that way is undone | 2 | 2 | 4 | No call passes through Home Assistant, so nothing tells it from a keypad | A building reports it |
 | [A light sensor that reports seldom](#a-light-sensor-that-reports-seldom) | A start by light, a sensor that reports less often than every 15 minutes, and an evening that is dark early. Not settled how common such a sensor is: 1 or 2 | 2 | 2 | 4 | The chapter then comes at its sun time, as with no light level; an old reading would be worse | A building reports it |
@@ -5334,17 +5367,15 @@ switch itself does not fail on it: see "A day whose template cannot be read, whi
 
 ### The day's music, when its chapter passed while Cadence was off
 The chapter that starts the day's music begins while Cadence is off. Switched on in a later chapter, that one's look comes
-up, and with no music of its own there is none, all day. Starting the first chapter by hand starts its music; its look comes
-up too and goes again (see "A chapter started by hand does not stay"). With "for the rest of today" Cadence is back for the
+up, and with no music of its own there is none, all day. The first chapter is over, so it is no longer started by hand either (0.33.0): the
+music is started where it plays. With "for the rest of today" Cadence is back for the
 morning's first fixed change. Seen in the simulation of 0.31.0, and tried by hand; no test.
 
-### A chapter started by hand does not stay
-A chapter started by hand that is not the one running by the clock: its look goes out, and the next tick, within seconds,
-finds another chapter running and sends that one's look again, over its fade. So does one that a chapter hold keeps waiting:
-the press does not let go of the hold, since `by_request.look` asks `held_by` of a row that `chapter_holds.apply` has not seen. A
-chapter that waits for its condition, with nothing holding it back, starts and stays. What Now says beside the button, that
-the schedule takes over again at the next chapter, is not so. Older than 0.31.0. Tried by hand, for a later chapter and for
-one held back; no test.
+### Nothing after the day's last chapter to skip to
+A chapter can be started early only while it is one of today's own and still to come. In the day's last chapter there is none, so the
+cards show no button, though tomorrow's first is next. After midnight, while last night's chapter still runs, it is today's chapters that
+can be started, not one of last night's marked after midnight that is still to come: `still_to_come` reads today's rows alone. Read, and
+the first half tried in `tests/test_skip_ahead.py::test_still_to_come`.
 
 ### A template picked "from the next chapter" for an empty, dark building
 Today runs only when occupied and the building is empty and dark. Another template, lit whoever is there, is picked "From the
@@ -5384,7 +5415,7 @@ is the next morning's, and pressed just after midnight, on a day with nothing fi
 away.
 
 ### A look applied by hand is chosen without what the tick knows
-"Re-apply current chapter", and a chapter started by hand with no look chosen, pick the look as if nobody were seen, nobody were
+"Re-apply current chapter" picks the look as if nobody were seen, nobody were
 asleep and the day were not occupied (under "run only when occupied": as if somebody were seen). `by_request.look` makes up what a look
 is chosen by for itself, where the tick works it out. On an occupied day, with one look for that and one for a vacant day, Activity
 says "Manual apply 'Evening' · Vacant". The next tick puts it right, over the chapter's fade, but not on a chapter that picks its look

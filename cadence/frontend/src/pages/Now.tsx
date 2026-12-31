@@ -275,7 +275,7 @@ export function Now({ live }: { live: Live }) {
                 <div className="row">
                   <span className="row-text">
                     <span className="row-title">
-                      {pick.name} <span className="muted tnum" style={{ fontWeight: 400, fontSize: 13 }}>{pick.start ? orSooner(fmtTime(pick.start), lightFrom(pick, st.date, minutesOfDay(pick.start), minutesOfDay(st.now)) !== null) + (pick.by === "light" ? " · by light" : "") : "waiting"}</span>
+                      {pick.name} <span className="muted tnum" style={{ fontWeight: 400, fontSize: 13 }}>{pick.start ? orSooner(fmtTime(pick.start), lightFrom(pick, st.date, minutesOfDay(pick.start), minutesOfDay(st.now)) !== null) + (pick.by === "light" ? " · by light" : pick.by === "hand" ? " · started early" : "") : "waiting"}</span>
                     </span>
                     {pick.note ? <span className="row-sub">{pick.note}</span> : null}
                   </span>

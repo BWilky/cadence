@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.33.0
+
+- **A chapter can be started early, and stays on.** Lunch over sooner, dinner sooner than planned: press **Skip to …** on
+  the phone card or a wall tablet, or start a chapter from the Now page or the Planner. The lights change now, or over a few
+  minutes; while they fade, one more press finishes the change at once. The chapter runs until the one after it starts, and those
+  it jumped over do not run that day. Until now such a chapter was gone again within seconds.
+- **Back to schedule** takes it back, at once.
+- Its music comes with it: its playlist and volumes, or, when it has none, what is playing is left alone.
+- Only a chapter still to come can be started. Pressing one that is over used to flash its lights and start its music; it is now
+  refused, with the reason.
+- For automations: `apply` takes `fade_minutes` and `music: auto`, and there is a new command, `schedule`.
+- The buttons need the cards that go with this release: `cadence-card` 1.7.0, `station-cadence-view` 1.18.0 and
+  `station-cadence-tablet` 1.5.0. Install Cadence first. The cards you have go on working.
+
 ## 0.32.0
 
 - **Nothing you see or set changes.** This release tidies the part of Cadence that decides what your lights do and when.

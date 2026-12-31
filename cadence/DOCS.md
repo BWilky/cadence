@@ -978,7 +978,21 @@ Home Assistant refused. Picking one of the running chapter's looks by hand chang
 After midnight, while yesterday's last chapter is still the one running, both go to that chapter, also
 when today has a chapter of the same name later on.
 
-**Which look comes up then.** With no look chosen, Cadence picks one as for a day that is not occupied, with nobody
+**Starting the next chapter early** (from 0.33.0). A chapter of today that is still to come can be started before its time, from
+the button **Skip to …** on the dashboard cards, or from the Now page and the Planner. It then *is* the running chapter:
+
+- It stays on until the chapter after it starts, or until its own end. When its own time comes, nothing happens.
+- The chapters it jumped over do not run that day.
+- Its music is what it says: its playlist and volumes, or, when it has none, what plays is left alone.
+- It ends a manual hold, and counts as somebody being there on a day that *runs only when occupied*.
+- A chapter that waits for a sensor, or is kept waiting by the one before it, can be started too.
+- A restart of Cadence changes nothing about it. Changing today's template at once ends it.
+
+**Back to schedule**, on the cards, takes it back: the chapter that would be running now comes up at once. Only a chapter still
+to come can be started. One that is over is refused, and so is tomorrow's.
+
+**Which look comes up then.** A chapter started early gets the look that is right for it, as at its own time. When the chapter that
+is running is applied again with no look chosen, Cadence picks one as for a day that is not occupied, with nobody
 seen and nobody asleep (on a day that *runs only when occupied*, as if somebody had just been seen). The light outside
 and the named conditions count as ever. So where a chapter has a look for an occupied day, for motion or for people
 asleep, the press can bring another of its looks than the one that is right. A chapter that changes look while it
@@ -2375,7 +2389,7 @@ The events:
 | `type` | Fields | Recorded when |
 | --- | --- | --- |
 | `state` | none | The band changed with no other event to carry it. The day's first event, and the first after Cadence starts and has connected to Home Assistant, is a `state` event when nothing else happened at that moment, so the day always opens with its band. A restart adds one, unless it records something else, such as a chapter that started while Cadence was stopped. |
-| `chapter` | `id`, `name`, `color`, `by` | The running chapter changed, or its name or colour did (a template change to a copy that keeps the chapter ids, or the chapter renamed). A chapter that started while Cadence was stopped is recorded when it starts again. `by` says what started a chapter that waits on a condition: a sensor's name, `motion`, `asleep`, or `hard start` when its latest start came first; and `light` for a chapter that started sooner by light (from 0.25.0). It is left out for a chapter that starts at its time. |
+| `chapter` | `id`, `name`, `color`, `by` | The running chapter changed, or its name or colour did (a template change to a copy that keeps the chapter ids, or the chapter renamed). A chapter that started while Cadence was stopped is recorded when it starts again. `by` says what started a chapter that waits on a condition: a sensor's name, `motion`, `asleep`, or `hard start` when its latest start came first; `light` for a chapter that started sooner by light (from 0.25.0); and `hand` for one that somebody started early (from 0.33.0). It is left out for a chapter that starts at its time. |
 | `lights_on` | `cause` or `by_hand: true` | *Run only when occupied*: the building came into use, seen by the sensor named in `cause`, or a light was switched on or changed by hand. From 0.30.0 also when somebody seen (`cause`) brings back the look of a chapter that was fading out. |
 | `fading_off` | `quiet`, `fade` | It was quiet for `quiet` minutes and the fade to off began, over `fade` minutes; from 0.30.0 also the fade to the default beneath, of a chapter that ends when the building is quiet. |
 | `empty` | `quiet` or `by_hand: true`, both optional | The building is empty and its lights are off: `quiet` when the timeout fired the off scene directly, `by_hand` when everything was switched off by hand, neither when a fade-off ended. |
@@ -2445,7 +2459,7 @@ Automations can drive Cadence with the `cadence_command` event (or the script):
 ```yaml
 action: script.cadence_command
 data:
-  command: resume    # switch | resume | apply | template | away | condition | recompute | show
+  command: resume    # switch | resume | apply | schedule | template | away | condition | recompute | show
 ```
 
 The `condition` command needs the event form, not the script: see *Switching a condition from Home
@@ -2477,6 +2491,30 @@ is refused. With several storylines the command is for the first unless `storyli
 in `last_command`: "Cadence is off until 06:46", or "Cadence is off for Exterior until 06:46" on a site with more than
 one storyline. Sending the same mode again changes nothing. To follow it in an automation, watch for the state `off` of
 `sensor.cadence_status`.
+
+### Starting a chapter early from Home Assistant
+
+The `apply` command starts a chapter of today that is still to come (see *Starting the next chapter early*, under **Music**), and
+`schedule` takes that back:
+
+```yaml
+action: script.cadence_command
+data:
+  command: apply
+  chapter_id: evening
+  fade_minutes: 5    # from 0.33.0; left out: at once
+  music: auto        # from 0.33.0
+```
+
+| Field | Meaning |
+| --- | --- |
+| `chapter_id` | The `id` of its row in `timeline`. Left out, or the chapter that is running: its look is sent again, which also finishes a fade under way. |
+| `variant_key` | One of its looks. Left out: the look that is right for it. |
+| `fade_minutes` | How long the lights take. A fade under a minute goes at once. |
+| `music` | `auto`: the chapter's music starts unless it is on already. Left out: it starts again. |
+
+While a chapter that was started early runs, `chapter` has `by: hand`; in `timeline` its `start` is when it was started and its
+`nominal` its own time, and the chapters it jumped over have `enabled: false`. The answer is in `last_command`: "Evening started early, fading over 5 min", "Back to schedule", or why not.
 
 ### Changing today's template
 

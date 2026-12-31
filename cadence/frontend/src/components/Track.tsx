@@ -41,7 +41,7 @@ export function minuteOn(iso: string, date: string, total = 1440): number {
  * night's column). Else null, and `light_from` is not drawn.
  */
 export function lightFrom(c: ResolvedChapter, date: string, s: number, nowMin: number | null, total = 1440): number | null {
-  if (!c.light_from || c.by === "light") return null;
+  if (!c.light_from || c.by) return null;
   // A day already past has had its starts, but for a row of its night whose start has not come yet (after midnight): that
   // one may still start by light until its sun time comes. Read against the clock, not the date, as the browser's zone
   // may not be the site's.
