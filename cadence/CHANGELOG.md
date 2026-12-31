@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.32.0
+
+- **Nothing you see or set changes.** This release tidies the part of Cadence that decides what your lights do and when.
+  That was one file of nearly 8,000 lines; it is now about 500, which read from top to bottom, with the rest in smaller
+  files of one job each. The same chapters start at the same times, and the same looks, lamps and music go out in the
+  same order. If something does behave differently after this update, that is a fault: please report it.
+- There is nothing to set up, and nothing in what is stored changes. The known faults of 0.31.0 are still there; they
+  come next.
+
 ## 0.31.0
 
 - **Auto mode is gone. Cadence drives around the clock, and has one switch.** The hours, the switch in Home
