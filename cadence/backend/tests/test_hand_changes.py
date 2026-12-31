@@ -310,8 +310,8 @@ async def test_a_registry_answer_that_is_not_a_list_is_a_failed_read(engine, fak
     fake_ha.command = odd
     engine._on_connection(True)
     await _settle()
-    assert engine._registry is None
-    assert engine._lutron("scene.reading_nook")  # leans towards "through Home Assistant"
+    assert engine.registries._entities is None
+    assert engine.registries.lutron("scene.reading_nook")  # leans towards "through Home Assistant"
     said = [e["message"] for e in engine.store.recent_log() if "device lists" in e["message"]]
     assert len(said) == 1
 
@@ -324,7 +324,7 @@ async def test_odd_target_values_are_ignored(engine, fake_ha):
     fake_ha.registry_devices = [{"id": "dev", "area_id": "hall"}]
     engine._on_connection(True)
     await _settle()
-    assert engine._registry is not None
+    assert engine.registries._entities is not None
     for target in (
         {"entity_id": 5},
         {"entity_id": None},
@@ -332,10 +332,10 @@ async def test_odd_target_values_are_ignored(engine, fake_ha):
         {"area_id": {"hall": 1}, "device_id": [None, 7], "label_id": [["outside"]]},
         {"entity_id": [HALL, 5, None]},
     ):
-        got = engine._expand_target(target)
+        got = engine.registries.expand(target)
         assert got <= {HALL}
-    assert engine._expand_target({"area_id": "hall"}) == {HALL}
-    assert engine._expand_target({"label_id": "outside"}) == {PORCH}
+    assert engine.registries.expand({"area_id": "hall"}) == {HALL}
+    assert engine.registries.expand({"label_id": "outside"}) == {PORCH}
 
 
 # ----------------------------------------------------------------------------- a second change while the judging waits

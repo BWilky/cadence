@@ -16,6 +16,7 @@ from fastapi.testclient import TestClient
 from cadence.api.routes import build_router
 from cadence.config import Options
 from cadence.engine import hands, lamp_runner
+from cadence.engine.applied import look_key
 from cadence.engine.hands import HandChange
 from cadence.engine.site import Site, UnknownStoryline
 from cadence.ha.client import HAError
@@ -912,7 +913,7 @@ async def test_a_removal_stops_everything_under_way(store, fake_ha, tmp_path, mo
     monkeypatch.setattr(hands, "SETTLE_S", 600)
     await fake_ha.fire("switch.led_x_night", "off")  # at the wall
     change = HandChange(lights=[("light.x_wall", "off")], scene=None, source="wall", by=None, known=True)
-    w = {"change": change, "names": {}, "look": ext._look_key(), "holds": ext._holds_begun, "lamps": set()}
+    w = {"change": change, "names": {}, "look": look_key(ext.applied), "holds": ext._holds_begun, "lamps": set()}
     until = time.time() + 600
     ext._check_landing(w, {"switch.led_x_night"}, until)
     ext.expected_leds["switch.led_x_night"] = ("on", until)

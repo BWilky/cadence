@@ -13,13 +13,14 @@ from pathlib import Path
 CADENCE = Path(__file__).parents[1] / "cadence"
 ENGINE = CADENCE / "engine" / "engine.py"
 BORROWED = Path(__file__).parent / "data" / "engine_borrowed.json"  # [file, name], each until its own move
-MOVED = sorted((CADENCE / "services").glob("*.py")) + [CADENCE / "engine" / "mirror.py"]
+MOVED = sorted((CADENCE / "services").glob("*.py")) + [CADENCE / "engine" / f"{name}.py" for name in ("mirror", "registries", "applied")]
 CLOCKS = {"datetime.now", "datetime.utcnow", "date.today", "time.time", "time.monotonic"}
 # What waits, of all that has moved: what waited as a method of the engine, and nothing else.
 ASYNC = {
     "media.spotify_search",
     "mirror._running",
     "mirror.mirrored",
+    "registries._read",
     "lamp_editing.lamp_overlaps",
     "away_periods.away_go",
     "commands.handle",

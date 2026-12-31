@@ -327,7 +327,9 @@ async def test_a_light_let_go_of_is_no_longer_under_the_fade(engine, fake_ha, re
     await _step(engine, fake_ha, HALL, 120)
 
     def since(lights):
-        return engine.hands.through_ha_since(lights, t0, lutron=engine._lutron, expand=engine._expand_target, user_name=engine._user_name)
+        return engine.hands.through_ha_since(
+            lights, t0, lutron=engine.registries.lutron, expand=engine.registries.expand, user_name=engine.registries.user_name
+        )
 
     assert since([PORCH]) is not None and since([HALL]) is None
 

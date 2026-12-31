@@ -74,8 +74,9 @@ from ..storylines import (
 )
 from . import hands
 from .actions import LAND_MARGIN_S, LUTRON_FADE, LUTRON_FADE_FINISHED, LUTRON_FADE_RELEASED, MIN_LUTRON_FADE_S, Executor
+from .applied import is_record_of, look_key, look_sent
 from .ha_scenes import HASceneSync, was_activated
-from .hands import HAND_EVENTS, TARGET_KEYS, HandChange, HandWatch, look_changed
+from .hands import HAND_EVENTS, HandChange, HandWatch, look_changed
 from .journal import REPEAT_SECONDS, Journal
 from .lamp_runner import LampRunner, _night_of
 from .lamps import LampTarget, read_level, resolve
@@ -84,6 +85,7 @@ from .pause import SWITCH_MODES, SWITCHED_OFF, Paused, ends_at, fixed_changes
 from .presence import timeout_minutes
 from .publish import COMMAND_EVENT, Publisher, build_days, build_entities, build_sky
 from .quiet import quiet_for, quiet_step
+from .registries import Registries
 from .rules import (
     Events,
     Switch,
@@ -126,7 +128,6 @@ from .today import Moment, Pick, Today
 
 log = logging.getLogger(__name__)
 
-UNREAD_LUTRON = ("scene.", "switch.", "button.")  # what `_lutron` counts as the Lutron system's before the registries are read
 
 AWAY_EXIT_GRACE_S = 300.0  # "go to away lights now": the least time the sensors are ignored while people walk out
 RUNS_KEPT = 20  # runs remembered for each template, newest first
@@ -347,15 +348,6 @@ def _merged(parts: list[HandChange]) -> HandChange:
     return out
 
 
-def _strings(value: Any) -> set[str]:
-    """A target's value as the strings it names: one string, or the strings of a list. Anything else names nothing."""
-    if isinstance(value, str):
-        return {value}
-    if isinstance(value, (list, tuple, set, frozenset)):
-        return {v for v in value if isinstance(v, str)}
-    return set()
-
-
 def without_line(notes: str, line: str) -> str:
     """A day's notes without `line`, where it stands as a line of its own (as a rule's note is added); else as they are."""
     if notes == line:
@@ -422,12 +414,7 @@ class Engine:
         self.exec.on_call = self.hands.note_own
         self._let_go: set[tuple[str, str]] = set()  # (job id, light) the Lutron Scene Fade integration let go of
         self.exec.on_fades = self._fades_changed
-        # Home Assistant's entity and device lists, read at each connection for the hand watch: entity id -> its
-        # platform, area, device and labels; device id -> its area. None until read, and when they cannot be.
-        self._registry: dict[str, dict] | None = None
-        self._devices: dict[str, str | None] = {}
-        self._registry_failed = False  # said in Activity, once until a read works
-        self._registry_tasks: set[asyncio.Task] = set()
+        self.registries = Registries(ha, lambda *said: self._log(*said), says=self.primary)
         # The lights and switched loads of the keypad scenes of the look that is on, asked of the Lutron Scene Fade
         # integration in a spawned task whenever a look is applied: None until answered, or when they cannot be asked
         # for. `_look_asked` counts the asks, so an answer for a look no longer on is dropped.
@@ -777,7 +764,7 @@ class Engine:
             *self._look_tasks,
             *self._put_back_tasks,
             *self._lamp_judging,
-            *self._registry_tasks,
+            *self.registries.tasks,
             *self._command_tasks,
             *self.mirror.own,
             *self.exec.tasks(),
@@ -897,7 +884,7 @@ class Engine:
         if not (self._journal_live and self.paused is None and run is not None and not run.carried and tmpl is not None and tmpl.id):
             return
         try:
-            if waits or ((self.applied or {}).get("deferred") and self._is_record_of(t.day, run.chapter.id)):
+            if waits or ((self.applied or {}).get("deferred") and is_record_of(self.applied, t.day, run.chapter.id)):
                 return  # a change "from the next chapter": the template is chosen, but its chapters have not come on
             if self._away_look() is not None:
                 via, why, rule_id = "away", "", None
@@ -1079,8 +1066,8 @@ class Engine:
         self.exec.forget_lutron_fades()
         if up:
             self.hands.connected()  # what Home Assistant did while Cadence was away is not known
-            self._registry, self._devices = None, {}  # not read since this connection: `_lutron` leans the safe way
-            self._load_registries_soon()
+            self.registries.forget()
+            self.registries.read_soon()
             try:
                 self.lamps.resume()  # a lamp fade saved before a restart, or under way across a reconnect, carries on
             except Exception:  # noqa: BLE001 — the lamps must never stop the engine from starting
@@ -1116,79 +1103,6 @@ class Engine:
         elif self.primary:
             self._log("warning", "system", "Lost connection to Home Assistant")
         self.wake()
-
-    # ------------------------------------------------------------------ where a change came from
-    def _load_registries_soon(self) -> None:
-        """Read Home Assistant's entity and device lists in the background (never inside a listener). Returns at once;
-        with no event loop running it does nothing, and the next connection reads them."""
-        try:
-            asyncio.get_running_loop()
-        except RuntimeError:
-            return
-        task = asyncio.create_task(self._load_registries())
-        self._registry_tasks.add(task)
-        task.add_done_callback(self._registry_tasks.discard)
-
-    async def _load_registries(self) -> None:
-        try:
-            entities = await self.ha.command("config/entity_registry/list")
-            devices = await self.ha.command("config/device_registry/list")
-            if not isinstance(entities, list) or not isinstance(devices, list):  # not the lists: as good as not read
-                raise ValueError("Home Assistant did not answer with its lists")
-            registry = {e["entity_id"]: e for e in entities or [] if isinstance(e, dict) and e.get("entity_id")}
-            areas = {d["id"]: d.get("area_id") for d in devices or [] if isinstance(d, dict) and d.get("id")}
-        except Exception as exc:  # noqa: BLE001 — without them a change is judged on the entities a call names
-            log.debug("the registries could not be read", exc_info=True)
-            self._registry, self._devices = None, {}
-            if not self._registry_failed and self.primary:  # the site's lists: said once, by the primary engine
-                why = str(exc) or type(exc).__name__
-                self._log(
-                    "warning",
-                    "system",
-                    f"Home Assistant's device lists could not be read ({why}): any scene, switch or button pressed through Home "
-                    "Assistant will count as the cause of a light change",
-                    {"error": why},
-                )
-            self._registry_failed = True
-            return
-        self._registry, self._devices, self._registry_failed = registry, areas, False
-
-    def _lutron(self, entity_id: str) -> bool:
-        """Whether an entity is the Lutron system's (its integration's name has "lutron" in it). While the registries
-        have not been read since the connection, any scene, switch or button counts: a tablet's press of a keypad scene
-        must never be taken for a wall control, so when unsure a change leans towards "through Home Assistant"."""
-        if self._registry is None:
-            return entity_id.startswith(UNREAD_LUTRON)
-        entry = self._registry.get(entity_id)
-        return bool(entry) and "lutron" in str(entry.get("platform") or "").lower()
-
-    def _expand_target(self, target: dict) -> set[str]:
-        """The entities a call's target reaches: those it names, and those of the areas, devices and labels it names. An
-        entity is in an area when it is set there, or when it has no area of its own and its device is there. What it
-        cannot read (a number, a nested list, a registry entry of another shape) is passed over: it never raises."""
-        named = {key: _strings(val) for key, val in target.items()} if isinstance(target, dict) else {}
-        out = set(named.get("entity_id", set()))
-        areas, devices, labels = (named.get(k, set()) for k in TARGET_KEYS[1:])
-        if not self._registry or not (areas or devices or labels):
-            return out
-        for eid, entry in self._registry.items():
-            device = entry.get("device_id")
-            device = device if isinstance(device, str) else None
-            area = entry.get("area_id")
-            area = area if isinstance(area, str) and area else self._devices.get(device or "")
-            area = area if isinstance(area, str) else None
-            if (area and area in areas) or (device and device in devices) or labels & _strings(entry.get("labels")):
-                out.add(eid)
-        return out
-
-    def _user_name(self, user_id: str) -> str | None:
-        """The name of the person Home Assistant links to a user, if there is one."""
-        for eid, state in self.ha.states.items():
-            if eid.startswith("person."):
-                attrs = state.get("attributes") or {}
-                if attrs.get("user_id") == user_id:
-                    return attrs.get("friendly_name") or eid.split(".", 1)[1]
-        return None
 
     async def _on_state(self, entity_id: str, old: dict | None, new: dict | None) -> None:
         if entity_id.startswith(("light.", "switch.")):  # (the watch keeps only the switches of the look that is on)
@@ -1427,7 +1341,7 @@ class Engine:
                 pending.update(mode=mode, since=None)  # the first change's hold has ended, and the chapter carries on
             elif mode == "put_back" and not self.hold.active and pending["mode"] != mode:
                 # The first change's hold has ended, and the chapter now puts its lights back: judged as of now.
-                pending.update(mode=mode, since=None, look=self._look_key(), holds=self._holds_begun)
+                pending.update(mode=mode, since=None, look=look_key(self.applied), holds=self._holds_begun)
         else:
             try:
                 loop = asyncio.get_running_loop()
@@ -1444,7 +1358,7 @@ class Engine:
                 "said": False,  # the Activity line of the hold it began has been written
                 "pressed": [],
                 # For a chapter that puts its lights back: the look that was on, and how many holds had begun.
-                "look": self._look_key(),
+                "look": look_key(self.applied),
                 "holds": self._holds_begun,
             }
             self._hand_task = loop.create_task(self._judge_hand_change())
@@ -1523,7 +1437,12 @@ class Engine:
             pressed, name = self._pressed_scene(pending["pressed"][0])
             names[pressed] = name
         return self.hands.judge(
-            self._look_lights, pending["at"], pressed=pressed, lutron=self._lutron, expand=self._expand_target, user_name=self._user_name
+            self._look_lights,
+            pending["at"],
+            pressed=pressed,
+            lutron=self.registries.lutron,
+            expand=self.registries.expand,
+            user_name=self.registries.user_name,
         )
 
     def _pressed_scene(self, led: str) -> tuple[str, str]:
@@ -1596,7 +1515,7 @@ class Engine:
         if not change.through_ha and not off:
             self._wall_change(change, names, at=pending["at"], when=pending["when"], look=pending.get("look"), holds=pending.get("holds", 0))
             return
-        if not self.hold.active and self._running_the_look() and pending.get("look") == self._look_key():
+        if not self.hold.active and self._running_the_look() and pending.get("look") == look_key(self.applied):
             self._begin_hold(text, said=False)
             pending["since"] = self.hold.since
         if not self._holds_for(pending):
@@ -1616,31 +1535,12 @@ class Engine:
         leds = {ln.led_entity for ln in sc.ha_scenes if ln.led_entity} if sc else set()
         return bool(leds.intersection(pending["pressed"]))
 
-    def _is_record_of(self, day: date, chapter_id: str) -> bool:
-        """Whether `applied` is the record of `day`'s chapter `chapter_id`, whichever of its looks it holds, sent or not."""
-        a = self.applied or {}
-        return (a.get("date"), a.get("chapter_id")) == (day.isoformat(), chapter_id)
-
-    def _look_sent(self) -> bool:
-        """Whether `applied` is the record of a look really sent: not of a chapter only counted as current, in an empty building
-        (`noted`) or waiting for the next one after a template change (`deferred`)."""
-        a = self.applied
-        return bool(a) and not (a.get("noted") or a.get("deferred"))
-
     def _look_is_on(self, src: date, chapter_id: str) -> bool:
         """Whether the look of `src`'s chapter `chapter_id` is on: `applied` is that chapter's record, the look was really sent, and
         "run only when occupied" has not emptied the building since, nor is fading it off. Every look that goes out writes a new
         record; a building that empties leaves the old one, so the record alone does not say that the lights are on. The mode's
         state goes when the mode ends: a tick that asks about the building it found asks before it steps or ends the mode."""
-        return self._is_record_of(src, chapter_id) and self._look_sent() and (self.presence is None or self.presence.state == "in_use")
-
-    def _look_key(self) -> tuple | None:
-        """The look that is on, to tell whether it is still the one: its day, chapter, variant and Cadence Scenes. None
-        when no look was sent (`_look_sent`)."""
-        a = self.applied
-        if not self._look_sent():
-            return None
-        return (a.get("date"), a.get("chapter_id"), a.get("variant_key"), tuple(a.get("scenes") or ()))
+        return is_record_of(self.applied, src, chapter_id) and look_sent(self.applied) and (self.presence is None or self.presence.state == "in_use")
 
     def _put_back_stops(self, look: tuple | None, holds: int, since: float | None = None) -> str | None:
         """Why the look `look` may not be put back now (in plain words), or None when it may: no hold has begun since
@@ -1653,7 +1553,7 @@ class Engine:
             return "Home Assistant is not connected"
         if since is not None and self.hands.blind_since(since):
             return "Home Assistant reconnected"
-        return self._not_running_the_look() or self._look_moved(look, self._look_key())
+        return self._not_running_the_look() or self._look_moved(look, look_key(self.applied))
 
     @staticmethod
     def _look_moved(look: tuple | None, now: tuple | None) -> str | None:
@@ -1825,14 +1725,18 @@ class Engine:
         in it: while only lamps wait, the look's LED is lit, and a change to its lights is judged as any other."""
         if not w["keypad"]:
             return None
-        return self.hands.through_ha_since(self._look_lights, w["first"], lutron=self._lutron, expand=self._expand_target, user_name=self._user_name)
+        return self.hands.through_ha_since(
+            self._look_lights, w["first"], lutron=self.registries.lutron, expand=self.registries.expand, user_name=self.registries.user_name
+        )
 
     def _lamps_left_as_set(self, w: dict) -> bool:
         """Leave out of the wait `w` each of its lamps changed through Home Assistant since its first change (a lamp is
         marked by hand while it waits, so the runner reports nothing more of it): such a lamp is left as set, and said so.
         True when nothing is left to put back: the wait is over."""
         for lamp in sorted(w["lamps"]):
-            change = self.hands.through_ha_since([lamp], w["first"], lutron=self._lutron, expand=self._expand_target, user_name=self._user_name)
+            change = self.hands.through_ha_since(
+                [lamp], w["first"], lutron=self.registries.lutron, expand=self.registries.expand, user_name=self.registries.user_name
+            )
             if change is None:
                 continue
             w["lamps"].discard(lamp)
@@ -1865,7 +1769,7 @@ class Engine:
         if not w["keypad"] or not w["change"].lights:
             return
         named = {e for e, _ in w["change"].lights}
-        wall = self.hands.at_wall_since(self._look_lights, w["first"], lutron=self._lutron, expand=self._expand_target)
+        wall = self.hands.at_wall_since(self._look_lights, w["first"], lutron=self.registries.lutron, expand=self.registries.expand)
         more = [(e, k) for e, k in wall if e not in named]
         if more:
             w["change"] = replace(w["change"], lights=[*w["change"].lights, *more])
@@ -2639,14 +2543,14 @@ class Engine:
         What the day ran is what the last tick ran, not always the default: after the Planner's Reset the same rule takes the
         day again. (No tick since a start: the default, as for any day no rule has.) `lit_when_empty`: the new day does not
         run only when occupied. One that does leaves an emptied building dark, and whoever comes in gets the look."""
-        if tmpl is None or not self._is_record_of(t.day, current.chapter_id) or self.applied.get("deferred"):
+        if tmpl is None or not is_record_of(self.applied, t.day, current.chapter_id) or self.applied.get("deferred"):
             return False
         ran = self.last_status.template_id if self.last_status is not None else t.s.default_template_id
         chapter = next((c for c in tmpl.chapters if c.id == current.chapter_id), None)
         if tmpl.id == ran or chapter is None:
             return False
         # (An emptied building that the new day leaves dark too is as it should be, when its look had been sent.)
-        if not self._look_is_on(t.day, current.chapter_id) and (lit_when_empty or not self._look_sent()):
+        if not self._look_is_on(t.day, current.chapter_id) and (lit_when_empty or not look_sent(self.applied)):
             return True
         raw = self.store.get(KIND_TEMPLATE, ran) if ran else None
         before = next((c for c in Template(**raw).chapters if c.id == chapter.id), None) if raw else None
@@ -3767,7 +3671,7 @@ class Engine:
     def _closing(self, src: date, chapter_id: str) -> tuple[datetime, datetime] | None:
         """The fade-out under way of `src`'s chapter `chapter_id`, as (since, until): its look is the one `applied` says is on,
         and the lights are fading to the default beneath. None when it is not fading out."""
-        if self._is_record_of(src, chapter_id):
+        if is_record_of(self.applied, src, chapter_id):
             with contextlib.suppress(KeyError, TypeError, ValueError):  # (no mark, or one that cannot be read)
                 mark = self.applied["closing"]
                 return datetime.fromisoformat(mark["since"]), datetime.fromisoformat(mark["until"])
@@ -4803,7 +4707,7 @@ class Engine:
         held: str | None = None
         live_ctx = ctx
         applied = self.applied or {}
-        its_record = chapter_obj is not None and self._is_record_of(src_day, chapter_obj.id)
+        its_record = chapter_obj is not None and is_record_of(self.applied, src_day, chapter_obj.id)
         can_apply = bool(self.paused is None and current and chapter_obj and self.ha.connected.is_set())
         in_use = presence is None or presence.state == "in_use"
         fading = self._fading_out()
@@ -4832,7 +4736,7 @@ class Engine:
             and isinstance(applied["sky"], str)
             and self.sky.cfg.index(applied["sky"]) is not None  # (a level since taken out of Settings: not held)
             and its_record
-            and self._look_sent()
+            and look_sent(self.applied)
         ):
             held = self._sky_quiet(now, chapter_obj, nxt, s, ends_at)
             if held:
@@ -4924,7 +4828,7 @@ class Engine:
                     swap["next"] = {"name": upcoming.name, "start": start}
 
         # Chapter boundary => release a hold
-        chapter_changed = current is not None and not self._is_record_of(src_day, current.chapter_id)
+        chapter_changed = current is not None and not is_record_of(self.applied, src_day, current.chapter_id)
         # (Not on a first start, before Home Assistant has ever said where the building is: the clock is UTC then,
         # and the chapter it names is not the building's.)
         hold_over = chapter_changed and self._place is not None
@@ -5400,7 +5304,7 @@ class Engine:
     def _look_to_go_back_to(self, run: Running, variant: Variant | None) -> Variant | None:
         """The look a fade back sends: the one the tick picks now (`variant`), but on a chapter that does not change look while
         it runs the look it had."""
-        if not run.chapter.reevaluate and self._is_record_of(run.day, run.chapter.id):
+        if not run.chapter.reevaluate and is_record_of(self.applied, run.day, run.chapter.id):
             return next((v for v in run.chapter.variants if v.key == self.applied.get("variant_key")), variant)
         return variant
 
@@ -5902,8 +5806,8 @@ class Engine:
         a = self.applied
         on_now = bool(
             want
-            and self._look_sent()
-            and self._is_record_of(want[0], want[1])
+            and look_sent(self.applied)
+            and is_record_of(self.applied, want[0], want[1])
             and (a.get("variant_key") == want[2] or not want[3])
         )
         if not on_now:
@@ -5925,7 +5829,7 @@ class Engine:
         """Count the chapter as current without applying it. A record for the same chapter is left as it is, unless
         `music` is given (a template change that waits): then the record is written afresh with that music, because
         the new template's chapter can have the old one's id and still another look and other music."""
-        if music is None and self._is_record_of(run.day, run.chapter.id):
+        if music is None and is_record_of(self.applied, run.day, run.chapter.id):
             return
         self.applied = {
             "date": run.day.isoformat(),
@@ -5949,7 +5853,7 @@ class Engine:
             return dict(rec)
         # A record from before chapters had music. A look that was really applied had its music run with it, so
         # that chapter's music is settled; what it was is not known.
-        if have.get("chapter_id") and self._look_sent():
+        if have.get("chapter_id") and look_sent(self.applied):
             return {"key": f"{have.get('date')}|{have.get('chapter_id')}", "ran": False, "choice": None, "sig": None}
         return {"key": None, "ran": False, "choice": None, "sig": None}
 
@@ -6609,7 +6513,7 @@ class Engine:
         except RuntimeError:
             return  # (never so in a running add-on) nothing can be judged: the lamp is left as set
         at, when = self.hands.clock(), self.now().isoformat(timespec="seconds")
-        task = loop.create_task(self._judge_lamp_change(entity_id, at, when, self._look_key(), self._holds_begun, switched_on))
+        task = loop.create_task(self._judge_lamp_change(entity_id, at, when, look_key(self.applied), self._holds_begun, switched_on))
         self._lamp_judging[task] = entity_id
         task.add_done_callback(lambda done: self._lamp_judging.pop(done, None))
 
@@ -6622,7 +6526,9 @@ class Engine:
         try:
             await asyncio.sleep(hands.SETTLE_S)
             try:
-                change = self.hands.judge([entity_id], at, pressed=None, lutron=self._lutron, expand=self._expand_target, user_name=self._user_name)
+                change = self.hands.judge(
+                    [entity_id], at, pressed=None, lutron=self.registries.lutron, expand=self.registries.expand, user_name=self.registries.user_name
+                )
             except Exception:  # noqa: BLE001 — never put back on a guess
                 log.warning("could not tell where a lamp's change came from", exc_info=True)
                 change = HandChange(lights=[], scene=None, source="home_assistant", by=None, known=False)

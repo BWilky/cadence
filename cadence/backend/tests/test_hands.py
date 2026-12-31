@@ -698,7 +698,7 @@ async def test_the_engine_feeds_the_watch(engine, fake_ha):
 
     def judged() -> HandChange:
         return engine.hands.judge(
-            [HALL], clock.t, pressed=None, lutron=engine._lutron, expand=engine._expand_target, user_name=engine._user_name
+            [HALL], clock.t, pressed=None, lutron=engine.registries.lutron, expand=engine.registries.expand, user_name=engine.registries.user_name
         )
 
     # A look applied: its call is Cadence's own, not a cause.
@@ -751,16 +751,16 @@ async def test_the_engine_reads_the_registries(engine, fake_ha):
     engine._on_connection(True)
     for _ in range(5):
         await asyncio.sleep(0)
-    assert engine._lutron(HALL) and engine._lutron(PORCH) and engine._lutron(ALL_OFF)
-    assert not engine._lutron(DESK) and not engine._lutron("light.unknown")
+    assert engine.registries.lutron(HALL) and engine.registries.lutron(PORCH) and engine.registries.lutron(ALL_OFF)
+    assert not engine.registries.lutron(DESK) and not engine.registries.lutron("light.unknown")
     # An area holds the entities in it, and those of its devices that have no area of their own.
-    assert engine._expand_target({"area_id": "hall"}) == {HALL}
-    assert engine._expand_target({"area_id": ["porch"], "entity_id": "light.other"}) == {PORCH, "light.other"}
-    assert engine._expand_target({"device_id": "dev-desk"}) == {DESK}
-    assert engine._expand_target({"label_id": "outside"}) == {PORCH, DESK}
-    assert engine._expand_target({}) == set()
-    assert engine._user_name("u-sam") == "Sam"
-    assert engine._user_name("u-other") is None
+    assert engine.registries.expand({"area_id": "hall"}) == {HALL}
+    assert engine.registries.expand({"area_id": ["porch"], "entity_id": "light.other"}) == {PORCH, "light.other"}
+    assert engine.registries.expand({"device_id": "dev-desk"}) == {DESK}
+    assert engine.registries.expand({"label_id": "outside"}) == {PORCH, DESK}
+    assert engine.registries.expand({}) == set()
+    assert engine.registries.user_name("u-sam") == "Sam"
+    assert engine.registries.user_name("u-other") is None
 
 
 async def test_registries_that_cannot_be_read(engine, fake_ha):
@@ -772,8 +772,8 @@ async def test_registries_that_cannot_be_read(engine, fake_ha):
         engine._on_connection(True)
         for _ in range(5):
             await asyncio.sleep(0)
-    assert not engine._lutron(HALL)
-    assert engine._expand_target({"entity_id": [HALL], "area_id": "hall"}) == {HALL}
+    assert not engine.registries.lutron(HALL)
+    assert engine.registries.expand({"entity_id": [HALL], "area_id": "hall"}) == {HALL}
     said = [e for e in engine.events if e.get("type") == "log" and "device lists" in e["entry"]["message"]]
     assert len(said) == 1
     # Read again at the next connection, where it works.
@@ -782,8 +782,8 @@ async def test_registries_that_cannot_be_read(engine, fake_ha):
     engine._on_connection(True)
     for _ in range(5):
         await asyncio.sleep(0)
-    assert engine._lutron(HALL)
-    assert engine._expand_target({"area_id": "hall"}) == {HALL}
+    assert engine.registries.lutron(HALL)
+    assert engine.registries.expand({"area_id": "hall"}) == {HALL}
 
 
 async def _scene_pressed_then_lights_change(engine, fake_ha) -> HandChange:
@@ -797,7 +797,9 @@ async def _scene_pressed_then_lights_change(engine, fake_ha) -> HandChange:
     await _hear(fake_ha, call("scene", "turn_on", "tab1", entity_id="scene.reading_nook"))
     clock.t = 1102.0
     await fake_ha.fire(HALL, "off")
-    return engine.hands.judge([HALL], 1102.0, pressed=None, lutron=engine._lutron, expand=engine._expand_target, user_name=engine._user_name)
+    return engine.hands.judge(
+        [HALL], 1102.0, pressed=None, lutron=engine.registries.lutron, expand=engine.registries.expand, user_name=engine.registries.user_name
+    )
 
 
 async def test_unread_registries_lean_through_home_assistant(engine, fake_ha):
@@ -809,8 +811,8 @@ async def test_unread_registries_lean_through_home_assistant(engine, fake_ha):
     for _ in range(5):
         await asyncio.sleep(0)
     # Any scene, switch or button counts as the Lutron system's; nothing else does.
-    assert engine._lutron("scene.reading_nook") and engine._lutron("switch.fan") and engine._lutron("button.doorbell")
-    assert not engine._lutron(HALL) and not engine._lutron("media_player.x")
+    assert engine.registries.lutron("scene.reading_nook") and engine.registries.lutron("switch.fan") and engine.registries.lutron("button.doorbell")
+    assert not engine.registries.lutron(HALL) and not engine.registries.lutron("media_player.x")
     got = await _scene_pressed_then_lights_change(engine, fake_ha)
     assert (got.source, got.known, got.lights) == ("home_assistant", True, [(HALL, "off")])
     assert got.through_ha
@@ -823,12 +825,12 @@ async def test_unread_registries_lean_through_home_assistant(engine, fake_ha):
 
 async def test_not_yet_read_registries_lean_the_same_way(engine, fake_ha):
     # Connected, the lists not read yet (the read has not run): the same leaning.
-    engine._registry = {"scene.reading_nook": {"entity_id": "scene.reading_nook", "platform": "homeassistant"}}
+    engine.registries._entities = {"scene.reading_nook": {"entity_id": "scene.reading_nook", "platform": "homeassistant"}}
     engine._on_connection(True)  # a reconnect: what was read before no longer counts until read again
-    assert engine._lutron("scene.reading_nook")
+    assert engine.registries.lutron("scene.reading_nook")
     for _ in range(5):
         await asyncio.sleep(0)
-    assert not engine._lutron("scene.reading_nook")  # read now: FakeHA registers nothing
+    assert not engine.registries.lutron("scene.reading_nook")  # read now: FakeHA registers nothing
 
 
 async def test_read_registries_a_scene_not_lutrons_is_a_wall_control(engine, fake_ha):
@@ -839,6 +841,6 @@ async def test_read_registries_a_scene_not_lutrons_is_a_wall_control(engine, fak
     engine._on_connection(True)
     for _ in range(5):
         await asyncio.sleep(0)
-    assert not engine._lutron("scene.reading_nook") and engine._lutron(HALL)
+    assert not engine.registries.lutron("scene.reading_nook") and engine.registries.lutron(HALL)
     got = await _scene_pressed_then_lights_change(engine, fake_ha)
     assert (got.source, got.known, got.lights) == ("wall", True, [(HALL, "off")])
