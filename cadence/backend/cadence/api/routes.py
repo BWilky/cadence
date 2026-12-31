@@ -569,7 +569,7 @@ class ApplyBody(BaseModel):
 
 class SwitchBody(BaseModel):
     """How Cadence is then to be: on, off (until it is switched on) or off_today (for the rest of today). Any value is let through, and
-    none: `Engine.use_switch` judges it, for the route as for the command, and answers in the same words."""
+    none: `Switch.use` judges it, for the route as for the command, and answers in the same words."""
 
     mode: Any = None
 
@@ -1237,7 +1237,7 @@ def build_router(host: Engine | Site) -> APIRouter:
     @r.post("/engine/switch")
     async def switch(body: SwitchBody, engine: Engine = Depends(pick)) -> dict:
         """The cards' `switch` command, for the app: the same code and the same answer."""
-        ok, message = await engine.use_switch(body.mode)
+        ok, message = await engine.switch.use(body.mode)
         if not ok:
             raise HTTPException(400, message)
         return {"ok": True, "message": message}

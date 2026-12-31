@@ -1,5 +1,5 @@
 """Cadence's one switch, while it is off: until somebody switches it on again, or for the rest of the day. Pure: the engine hands
-it the time and the days' rows, keeps the answer (`Engine.paused`) and acts on it."""
+it the time and the days' rows, keeps the answer (`Switch.paused`) and acts on it."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from .schedule import add_days, lets_run, midnight
 
 # What the command `switch` and its route take: how Cadence is then to be. Off lasts until it is switched on, or for the rest of today.
 SWITCH_MODES = ("on", "off", "off_today")
-SWITCHED_OFF = "Cadence is off"  # why something is not done, as Activity says it (until when, and whose: `Engine._as_switched`, to whoever asks)
+SWITCHED_OFF = "Cadence is off"  # why something is not done, as Activity says it (until when, and whose: `Switch.words`, to whoever asks)
 
 FIXED = ("clock", "sun")  # the kinds of a start or an end that comes at a time known ahead
 NOON = time(12, 0)  # a change from then on is no morning's: outside, a day's first can be at dusk
@@ -25,7 +25,7 @@ class Paused:
 
     since: datetime  # when somebody switched it off, in the way it is off now
     today: bool  # for the rest of that day: it comes back by itself. Else only when somebody switches it on
-    until: datetime | None = None  # when it comes back by itself, as last judged (`Engine._paused_until`). None: it does not
+    until: datetime | None = None  # when it comes back by itself, as last judged (`Switch._until`). None: it does not
 
     @classmethod
     def read(cls, raw: Any) -> Paused | None:

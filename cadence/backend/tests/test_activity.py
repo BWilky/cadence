@@ -628,10 +628,10 @@ async def test_a_restart_that_ticks_before_home_assistant_connects_keeps_the_day
     _configure(engine, fake_ha)
     _freeze(engine, _at(ticks[0]))
     await engine.tick()
-    await engine.switch_off()
+    await engine.switch.off()
     _freeze(engine, _at(ticks[1]))
     await engine.tick()
-    await engine.switch_on()
+    await engine.switch.on()
     _freeze(engine, _at(ticks[2]))
     await engine.tick()
     day = engine.last_status.events

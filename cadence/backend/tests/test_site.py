@@ -144,4 +144,4 @@ async def test_a_command_for_a_storyline_left_out_is_answered_by_main(store, fak
     await asyncio.gather(*tasks)
     assert site.main.last_command["ok"] is False
     assert site.main.last_command["message"] == "Storyline 'cabins' is not running"
-    assert all(e.paused is None for e in site.engines.values())
+    assert all(e.switch.paused is None for e in site.engines.values())

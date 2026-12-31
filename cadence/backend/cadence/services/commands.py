@@ -47,7 +47,7 @@ async def handle(engine: Engine, data: dict, context: dict | None = None) -> boo
 async def _run(engine: Engine, cmd: str, data: dict, who: str | None) -> tuple[bool, str]:
     detail = {"command": cmd, "data": data, "user_id": who}
     if cmd == "switch":
-        return await engine.use_switch(data.get("mode"), who)
+        return await engine.switch.use(data.get("mode"), who)
     if cmd in ("resume", "release"):
         engine.resume_hold("released from Home Assistant")
         return True, "Hold released"

@@ -4,7 +4,7 @@ chapter's start at a set time before noon, or the set end of a chapter of the ni
 is off nothing is sent that nobody asks for, and the clock goes on: chapters start and end and are remembered, so that switching on
 gives the look that is right then.
 
-That it is off has one answer (`Engine.paused`), judged once a tick, before anything asks (`Engine._judge_paused`)."""
+That it is off has one answer (`Switch.paused`), judged once a tick, before anything asks (`Switch.judge`)."""
 
 from __future__ import annotations
 
@@ -301,7 +301,7 @@ async def _all_day(e: Engine, *times: tuple[str, int]) -> None:
     """Ticks at those times: each sends nothing, and Cadence is still off."""
     for hhmm, day in times:
         assert await _tick(e, at(hhmm, day)) == [], (hhmm, day)
-        assert e.paused is not None and e.last_status.paused is not None, (hhmm, day)
+        assert e.switch.paused is not None and e.last_status.paused is not None, (hhmm, day)
 
 
 def _client(e: Engine) -> TestClient:
@@ -324,15 +324,15 @@ def _events(e: Engine) -> list[tuple]:
 
 async def test_off_today_sends_nothing_until_the_morning_and_then_the_chapter_comes_up(site):
     e, ha = site
-    await e.switch_off(today=True)
-    assert _lines(e)[-1] == OFF_FOR_TODAY and e.paused == Paused(at("22:00"), today=True, until=at("06:46", 23))
+    await e.switch.off(today=True)
+    assert _lines(e)[-1] == OFF_FOR_TODAY and e.switch.paused == Paused(at("22:00"), today=True, until=at("06:46", 23))
     assert _stored(e)["pause"] == {"since": at("22:00").isoformat(), "today": True}  # (its end is not stored: tomorrow can still change)
     _quiet_since(ha, "22:05")
     await _all_day(e, ("22:01", 22), ("23:20", 22), ("00:00", 23), ("00:05", 23), ("01:30", 23), ("06:45", 23))
     assert e.last_status.paused == {"since": at("22:00").isoformat(), "until": at("06:46", 23).isoformat()}
     said = len(_lines(e))
     assert _faded(await _tick(e, at("06:46", 23))) == [("scene.day_cloudy", 600)]  # as every morning, over its own fade
-    assert e.paused is None and "pause" not in _stored(e) and e.last_status.paused is None
+    assert e.switch.paused is None and "pause" not in _stored(e) and e.last_status.paused is None
     assert _lines(e)[said : said + 2] == [BACK, "Entering 'Breakfast' · On"] and not [x for x in _lines(e) if x.startswith("Resumed")]
     assert await _tick(e, at("06:47", 23)) == [] and _lines(e).count(BACK) == 1
 
@@ -341,24 +341,24 @@ async def test_pressed_after_midnight_it_ends_that_same_morning(site):
     e, _ = site
     await _tick(e, at("00:30", 23))
     assert _chapter(e) == "evening"
-    await e.switch_off(today=True)
-    assert e.paused.until == at("06:46", 23)
+    await e.switch.off(today=True)
+    assert e.switch.paused.until == at("06:46", 23)
     await _all_day(e, ("00:31", 23), ("06:45", 23))
-    assert _faded(await _tick(e, at("06:46", 23))) == [("scene.day_cloudy", 600)] and e.paused is None
+    assert _faded(await _tick(e, at("06:46", 23))) == [("scene.day_cloudy", 600)] and e.switch.paused is None
 
 
 async def test_outside_it_ends_at_the_sunrise_that_ends_the_night(site_outside):
     e, _ = site_outside
     sunrise = e.sun.event(date(2026, 9, 23), "sunrise")
-    await e.switch_off(today=True)
-    assert e.paused.until == sunrise and _lines(e)[-1] == f"Cadence switched off until {sunrise:%H:%M}"
+    await e.switch.off(today=True)
+    assert e.switch.paused.until == sunrise and _lines(e)[-1] == f"Cadence switched off until {sunrise:%H:%M}"
     await _all_day(e, ("22:01", 22), ("01:00", 23), ("05:30", 23))
     assert _chapter(e) == "small_hours"
     assert _faded(await _tick(e, sunrise)) == [("scene.all_off", 120)] and _chapter(e) == "default:daytime"
     # Pressed by day it is the next morning's, not this one's nor dusk's.
     await _tick(e, at("10:00", 23))
-    await e.switch_off(today=True)
-    assert e.paused.until == e.sun.event(date(2026, 9, 24), "sunrise")
+    await e.switch.off(today=True)
+    assert e.switch.paused.until == e.sun.event(date(2026, 9, 24), "sunrise")
 
 
 async def test_outside_pressed_by_day_the_lights_stay_off_that_evening(site_outside):
@@ -367,16 +367,16 @@ async def test_outside_pressed_by_day_the_lights_stay_off_that_evening(site_outs
     _tmpl(e, _ch("dusk", ChapterStart(kind="sun", sun_event="sunset"), "evening_dark", end=clock("23:00")), default="daytime")
     await _tick(e, at("10:00", 23))
     ha.calls.clear()
-    await e.switch_off(today=True)
-    assert e.paused.until == at("00:00", 24) and _lines(e)[-1] == "Cadence switched off until 00:00"
+    await e.switch.off(today=True)
+    assert e.switch.paused.until == at("00:00", 24) and _lines(e)[-1] == "Cadence switched off until 00:00"
     await _all_day(e, ("10:01", 23), ("20:00", 23), ("23:30", 23), ("23:59", 23))
     assert [x["id"] for x in e.last_status.events if x["type"] == "chapter"][-2:] == ["dusk", "default:daytime"]
-    assert _faded(await _tick(e, at("00:00", 24))) == [("scene.all_off", 120)] and e.paused is None
+    assert _faded(await _tick(e, at("00:00", 24))) == [("scene.all_off", 120)] and e.switch.paused is None
 
 
 async def test_tomorrows_template_changed_during_it_moves_its_end(site):
     e, _ = site
-    await e.switch_off(today=True)
+    await e.switch.off(today=True)
     _tmpl(e, _ch("brunch", clock("08:30"), "day_sunny", fade_minutes=10), default="nightlight", tid="other", name="Other")
     _plan(e, DAY2, template_id="other")
     await _tick(e, at("22:10"))
@@ -392,8 +392,8 @@ async def test_its_end_goes_by_the_days_own_chapters_on_away_lights_too(engine, 
     _away_setup(engine, fake_ha, at("21:00"))
     _tmpl(engine, _ch("breakfast", clock("06:46"), "day_cloudy"), _ch("evening", clock("18:30"), "evening_dark"), default=None)
     assert _pressed(await _tick(engine, at("21:00"))) == ["scene.away_day"]
-    await engine.switch_off(today=True)
-    assert engine.paused.until == at("06:46", 23)
+    await engine.switch.off(today=True)
+    assert engine.switch.paused.until == at("06:46", 23)
     await _all_day(engine, ("22:00", 22), ("06:45", 23))  # (Away's own night came at 22:00, and is remembered)
     assert engine.away.state == "away" and _chapter(engine) == "away_night"
     assert _pressed(await _tick(engine, at("06:46", 23))) == ["scene.away_night"]
@@ -406,8 +406,8 @@ async def test_a_day_with_nothing_fixed_ends_it_as_the_day_ends_and_the_look_com
     _tmpl(e, default="nightlight")
     await _tick(e, at("22:10"))
     assert _chapter(e) == "default:nightlight"
-    await e.switch_off(today=True)
-    assert e.paused.until == at("00:00", 23)
+    await e.switch.off(today=True)
+    assert e.switch.paused.until == at("00:00", 23)
     ha.calls.clear()
     await _all_day(e, ("22:11", 22), ("23:59", 22))
     calls = await _tick(e, at("00:00", 23))
@@ -419,7 +419,7 @@ async def test_a_morning_kept_waiting_by_last_nights_chapter_brings_that_ones_lo
     keeps = {"end": None, "hold": {"entity_id": HALL, "while_state": "on", "latest": "09:00"}}
     evening = _ch("evening", clock("18:30"), "evening_dark", **keeps)
     e, _ = await _inside(store, fake_ha, tmp_path, end=None, hold=evening.hold)
-    await e.switch_off(today=True)
+    await e.switch.off(today=True)
     await _all_day(e, ("06:45", 23))
     assert _pressed(await _tick(e, at("06:46", 23))) == ["scene.evening"] and _chapter(e) == "evening"
     assert _faded(await _tick(e, at("09:00", 23))) == [("scene.day_cloudy", 600)]
@@ -430,15 +430,15 @@ async def test_a_morning_kept_waiting_by_last_nights_chapter_brings_that_ones_lo
 
 async def test_switched_off_without_today_it_stays_off_over_two_midnights_and_a_restart(site, store, fake_ha, tmp_path):
     e, ha = site
-    await e.switch_off()
-    assert _lines(e)[-1] == OFF and e.paused == Paused(at("22:00"), today=False)
+    await e.switch.off()
+    assert _lines(e)[-1] == OFF and e.switch.paused == Paused(at("22:00"), today=False)
     await _all_day(e, ("22:30", 22), ("00:00", 23), ("06:46", 23), ("18:30", 23))
     assert e.last_status.paused == {"since": at("22:00").isoformat(), "until": None}
     await e.stop()
     again = make_engine(store, ha, tmp_path)
     await _all_day(again, ("18:45", 23), ("00:00", 24), ("06:46", 24), ("12:00", 24))
-    assert again.paused == Paused(at("22:00"), today=False) and _chapter(again) == "breakfast"
-    await again.switch_on()
+    assert again.switch.paused == Paused(at("22:00"), today=False) and _chapter(again) == "breakfast"
+    await again.switch.on()
     assert _lines(again)[-1] == ON
     calls = await _tick(again, at("12:01", 24))
     assert _pressed(calls) == ["scene.day_cloudy"] and _faded(calls) == [] and again.look_on.record["chapter_id"] == "breakfast"
@@ -447,7 +447,7 @@ async def test_switched_off_without_today_it_stays_off_over_two_midnights_and_a_
 
 async def test_it_survives_a_restart(site, store, fake_ha, tmp_path):
     e, ha = site
-    await e.switch_off(today=True)
+    await e.switch.off(today=True)
     await _tick(e, at("22:01"))
     await e.stop()
     ha.connected.clear()
@@ -462,11 +462,11 @@ async def test_it_survives_a_restart(site, store, fake_ha, tmp_path):
 
 async def test_one_whose_end_came_while_cadence_was_stopped_is_over_on_the_first_tick(site, store, fake_ha, tmp_path):
     e, ha = site
-    await e.switch_off(today=True)
+    await e.switch.off(today=True)
     await e.stop()
     ha.connected.clear()
     again = make_engine(store, ha, tmp_path, connect=False)
-    assert await _tick(again, at("12:00", 24)) == [] and again.paused is None and _lines(again)[0] == BACK and "pause" not in _stored(again)
+    assert await _tick(again, at("12:00", 24)) == [] and again.switch.paused is None and _lines(again)[0] == BACK and "pause" not in _stored(again)
     ha.connected.set()
     again._on_connection(True)
     assert _faded(await _tick(again, at("12:01", 24))) == [("scene.day_cloudy", 600)]
@@ -478,7 +478,7 @@ async def test_a_stored_switch_that_cannot_be_read_is_on(site, store, fake_ha, t
     e, ha = site
     store.put(KIND_RUNTIME, "state", {**_stored(e), "pause": raw})
     again = make_engine(store, ha, tmp_path)
-    assert again.paused is None and again.look_on.record == e.look_on.record
+    assert again.switch.paused is None and again.look_on.record == e.look_on.record
     assert await _tick(again, at("22:01")) == [] and again.last_status.paused is None
 
 
@@ -487,12 +487,12 @@ async def test_it_can_always_be_switched_off(site):
     page is answered as a card is."""
     e, _ = site
     e.store.put(KIND_TEMPLATE, "standard_day", BROKEN)
-    assert await commands.handle(e, {"command": "switch", "mode": "off_today"}) and e.paused.until == at("00:00", 23)
+    assert await commands.handle(e, {"command": "switch", "mode": "off_today"}) and e.switch.paused.until == at("00:00", 23)
     assert e.last_command["message"] == "Cadence is off until 00:00"
-    await e.switch_on()
+    await e.switch.on()
     answer = _client(e).post("/api/engine/switch", json={"mode": "off_today"})
     assert (answer.status_code, answer.json()) == (200, {"ok": True, "message": "Cadence is off until 00:00"})
-    await e.switch_on()
+    await e.switch.on()
     assert await commands.handle(e, {"command": "switch", "mode": "off"}) and "pause" in _stored(e)
 
 
@@ -503,7 +503,7 @@ async def test_a_template_of_tomorrows_that_cannot_be_read_does_not_stop_the_tic
     e.store.put(KIND_TEMPLATE, "broken", {**BROKEN, "id": "broken"})
     _plan(e, DAY2, template_id="broken")
     await _tick(e, at("17:01"))  # (on: it says nothing of tomorrow, and works)
-    await e.switch_off(today=True)
+    await e.switch.off(today=True)
     await _all_day(e, ("17:02", 22), ("17:30", 22))
     assert e.last_status.paused["until"] == at("00:00", 23).isoformat()
     e.store.put(KIND_TEMPLATE, "broken", {**whole, "id": "broken"})
@@ -514,8 +514,8 @@ async def test_a_template_of_tomorrows_that_cannot_be_read_does_not_stop_the_tic
 async def test_a_day_whose_plan_is_no_document_has_no_fixed_change_either(site):
     e, _ = site
     e.store.put(KIND_PLAN, "2026-09-23", ["what"])
-    await e.switch_off(today=True)
-    assert e.paused.until == at("00:00", 23)
+    await e.switch.off(today=True)
+    assert e.switch.paused.until == at("00:00", 23)
 
 
 @pytest.mark.parametrize("fault_in", ["the choice of the day's template", "the working out of its rows"])
@@ -531,8 +531,8 @@ async def test_a_fault_of_the_code_is_not_taken_for_a_day_that_cannot_be_read(si
     else:
         monkeypatch.setattr(rows_module, "resolve_day", fault)
     with pytest.raises(TypeError):
-        await e.switch_off(today=True)
-    assert e.paused is None and "pause" not in _stored(e)
+        await e.switch.off(today=True)
+    assert e.switch.paused is None and "pause" not in _stored(e)
 
 
 async def test_a_press_between_a_hard_start_and_the_tick_that_records_it_says_what_that_tick_says(site):
@@ -543,11 +543,11 @@ async def test_a_press_between_a_hard_start_and_the_tick_that_records_it_says_wh
     _tmpl(e, _ch("breakfast", waits, "day_cloudy"), _ch("lunch", clock("11:45"), "day_sunny"), default="nightlight")
     await _tick(e, at("06:59", 23))
     e.now = lambda: at("07:00", 23).replace(second=20)
-    await e.switch_off(today=True)
-    said = e.paused.until
+    await e.switch.off(today=True)
+    said = e.switch.paused.until
     await _tick(e, at("07:00", 23).replace(second=30))
     assert e.remembered.triggered["2026-09-23|breakfast"] == at("07:00", 23).isoformat()
-    assert said == e.paused.until == at("11:45", 24)
+    assert said == e.switch.paused.until == at("11:45", 24)
 
 
 @pytest.mark.parametrize(
@@ -564,27 +564,27 @@ async def test_a_hard_start_after_midnight_that_never_comes_changes_nothing_of_t
     late = _ch("late", waits, "day_sunny", end=clock(late_ends) if late_ends else None)
     _tmpl(e, _ch("breakfast", clock("06:46"), "day_cloudy"), evening, late, default="nightlight")
     await _tick(e, at("22:00"))
-    await e.switch_off(today=True)
-    said = e.paused.until
+    await e.switch.off(today=True)
+    said = e.switch.paused.until
     assert said == at(back, 23)
     for hhmm in ("00:30", "01:01", "01:59", "02:00", "06:00", "06:45", "06:46"):
         await _tick(e, at(hhmm, 23))
-        assert (e.paused is None) == (at(hhmm, 23) >= said), hhmm
+        assert (e.switch.paused is None) == (at(hhmm, 23) >= said), hhmm
         assert _chapter(e) != "late"
 
 
 async def test_off_can_be_changed_to_off_for_today_and_back_without_anything_sent(site):
     e, _ = site
-    await e.switch_off()
+    await e.switch.off()
     await _tick(e, at("22:05"))
-    await e.switch_off(today=True)
+    await e.switch.off(today=True)
     assert _lines(e)[-1] == OFF_FOR_TODAY
     await _all_day(e, ("22:06", 22))
     said = len(_lines(e))
-    await e.switch_off(today=True)  # as it is already: nothing to say
+    await e.switch.off(today=True)  # as it is already: nothing to say
     assert len(_lines(e)) == said
-    await e.switch_off()
-    assert _lines(e)[said:] == [OFF] and e.paused == Paused(at("22:06"), today=False)
+    await e.switch.off()
+    assert _lines(e)[said:] == [OFF] and e.switch.paused == Paused(at("22:06"), today=False)
     await _all_day(e, ("22:07", 22), ("06:46", 23), ("12:00", 23))
     assert _events(e) == []  # (the day before's: it has been off all this day)
     assert [x["type"] for x in e.day_journal.record.events if x["type"] == "pause"] == []
@@ -593,10 +593,10 @@ async def test_off_can_be_changed_to_off_for_today_and_back_without_anything_sen
 async def test_the_rest_of_today_counts_from_when_it_was_asked_for(site):
     """Off since Tuesday evening; on Thursday afternoon, from then on, for the rest of that day."""
     e, _ = site
-    await e.switch_off()
+    await e.switch.off()
     await _all_day(e, ("12:00", 23), ("15:00", 24))
-    await e.switch_off(today=True)
-    assert e.paused == Paused(at("15:00", 24), today=True, until=at("06:46", 25))
+    await e.switch.off(today=True)
+    assert e.switch.paused == Paused(at("15:00", 24), today=True, until=at("06:46", 25))
     await _all_day(e, ("15:01", 24), ("06:45", 25))
 
 
@@ -614,7 +614,7 @@ async def test_it_stops_a_fade_under_way(store, fake_ha, tmp_path, monkeypatch):
     await _settle()
     assert e.exec.lutron_fades and e.lamps.fading and e.exec.active_fades == ["media_player.hall"] and e.look_on.transition
     ha.calls.clear()
-    await e.switch_off(today=True)
+    await e.switch.off(today=True)
     await _settle()
     assert ha.calls == [STOP] and not e.exec.lutron_fades and not e.lamps.fading and not e.exec.active_fades and e.look_on.transition is None
     ha.calls.clear()
@@ -627,7 +627,7 @@ async def test_music_that_waits_for_its_delay_is_not_started(store, fake_ha, tmp
     soon = PLAYLIST.model_copy(update={"delay_seconds": 0.02})
     e, ha = await _inside(store, fake_ha, tmp_path, "18:30", music=ChapterMusic(plays=[soon]))
     await _tick(e, at("18:30"))
-    await e.switch_off()
+    await e.switch.off()
     await asyncio.sleep(0.05)
     assert not [c for c in ha.calls if c[0] == "media_player"] and not e.exec._delayed
 
@@ -645,14 +645,14 @@ async def test_a_press_in_the_middle_of_a_tick_waits_for_it_and_stops_what_it_be
     e.now = lambda: at("18:30")  # type: ignore[method-assign]
     tick = asyncio.create_task(_locked(e))
     await _settle()
-    press = asyncio.create_task(e.switch_off(today=True))
+    press = asyncio.create_task(e.switch.off(today=True))
     await _settle()
-    assert not press.done() and e.paused is None
+    assert not press.done() and e.switch.paused is None
     answered.set()
     await tick
     await press
     await _settle()
-    assert e.paused is not None and ha.calls[-1] == STOP and not e.exec.lutron_fades
+    assert e.switch.paused is not None and ha.calls[-1] == STOP and not e.exec.lutron_fades
 
 
 async def _locked(e: Engine) -> None:
@@ -664,7 +664,7 @@ async def _locked(e: Engine) -> None:
 async def test_a_change_by_hand_is_not_judged_from_the_press_on(site):
     """Also before the next tick: the lights are whoever's who changes them."""
     e, ha = site
-    await e.switch_off()
+    await e.switch.off()
     assert e._not_running_the_look() == "Cadence is off"
     await ha.fire("switch.led_evening", "off")
     assert not e.hold.active and e.keypad_changes.pending is None
@@ -682,7 +682,7 @@ async def test_run_only_when_occupied_stops_where_it_is(engine, fake_ha):
     fake_ha.set(SENSOR, "off")
     assert _faded(await _tick(engine, at("20:01"))) == [("scene.all_off", 600)]
     fake_ha.calls.clear()
-    await engine.switch_off(today=True)
+    await engine.switch.off(today=True)
     await _settle()
     assert STOP in fake_ha.calls
     fake_ha.calls.clear()
@@ -691,7 +691,7 @@ async def test_run_only_when_occupied_stops_where_it_is(engine, fake_ha):
     fake_ha.calls.clear()
     await _all_day(engine, ("20:15", 22), ("21:00", 22))
     fake_ha.set(OFF_LED, "on")  # everything was switched off by hand meanwhile: nobody is there, and it stays dark
-    await engine.switch_on()
+    await engine.switch.on()
     assert await _tick(engine, at("21:01")) == [] and engine.presence.state == "empty"
 
 
@@ -707,7 +707,7 @@ async def test_a_template_changed_before_the_next_tick_puts_no_light_back(engine
     fake_ha.set(SENSOR, "off")
     await _tick(engine, at("20:01"))
     assert engine.presence.state == "fading_off" and engine.presence.snapshot
-    await engine.switch_off()
+    await engine.switch.off()
     fake_ha.calls.clear()
     assert (await engine.template_change.ask({"template_id": "other", "when": "next_chapter"}))[1].endswith("(saved, Cadence is off)")
     await _settle()
@@ -720,7 +720,7 @@ async def test_a_template_changed_before_the_next_tick_puts_no_light_back(engine
 async def test_what_it_does_not_stop(site):
     """A look applied by hand and a Test go out; the clock's starts and ends are remembered, said and written down."""
     e, ha = site
-    await e.switch_off()
+    await e.switch.off()
     assert await e.manual_apply(None, None)
     assert _pressed(ha.calls) == ["scene.evening"]
     ha.calls.clear()
@@ -739,7 +739,7 @@ async def test_a_lamp_scene_tried_goes_out_all_the_same(site, monkeypatch):
     e, ha = site
     ha.lamp("light.lamp")
     lamp_editing.save_lamp_group(e, LampGroup(id="lounge", name="Lounge", entities=["light.lamp"]))
-    await e.switch_off()
+    await e.switch.off()
     await _tick(e, at("22:01"))
     lamp_editing.lamp_try(e, LampScene(id="glow", name="Glow", tone=LampColour(kelvin=2700), levels={"light.lamp": LampLevel(brightness=40)}))
     await e.lamps.settle()
@@ -748,7 +748,7 @@ async def test_a_lamp_scene_tried_goes_out_all_the_same(site, monkeypatch):
 
 async def test_a_quiet_evening_under_it_ends_at_its_latest_time_with_nothing_sent(site):
     e, ha = site
-    await e.switch_off(today=True)
+    await e.switch.off(today=True)
     _quiet_since(ha, "22:05")
     await _all_day(e, ("23:00", 22), ("23:15", 22), ("01:29", 23))
     assert _chapter(e) == "evening" and e.last_status.closing is None and "closing" not in e.look_on.record
@@ -762,7 +762,7 @@ async def test_switched_off_while_the_evening_fades_out_the_chapter_goes_on(site
     e, ha = site
     _quiet_since(ha, "23:00")
     assert _faded(await _tick(e, at("23:15"))) == [("scene.night_quiet", 600)] and e.last_status.closing
-    await e.switch_off()
+    await e.switch.off()
     assert "closing" not in e.look_on.record and "closing" not in _stored(e)["applied"]
     await _settle()
     ha.calls.clear()
@@ -771,7 +771,7 @@ async def test_switched_off_while_the_evening_fades_out_the_chapter_goes_on(site
     _someone(ha)
     await _all_day(e, ("23:20", 22), ("23:25", 22), ("23:40", 22))
     assert _chapter(e) == "evening" and e.remembered.ended == {}
-    await e.switch_on()
+    await e.switch.on()
     assert _pressed(await _tick(e, at("23:41"))) == ["scene.evening"]
 
 
@@ -779,11 +779,11 @@ async def test_switched_on_in_a_quiet_building_the_evening_fades_out_from_there(
     e, ha = site
     _quiet_since(ha, "23:00")
     await _tick(e, at("23:15"))
-    await e.switch_off()
+    await e.switch.off()
     await _settle()
     ha.calls.clear()
     await _all_day(e, ("23:30", 22))
-    await e.switch_on()
+    await e.switch.on()
     calls = await _tick(e, at("23:31"))
     assert _faded(calls) == [("scene.night_quiet", 600)] and _pressed(calls) == []
     assert e.last_status.closing == {"since": at("23:31").isoformat(), "until": at("23:41").isoformat()}
@@ -792,11 +792,11 @@ async def test_switched_on_in_a_quiet_building_the_evening_fades_out_from_there(
 async def test_a_manual_hold_in_force_stays_and_goes_at_the_next_chapter(site):
     e, _ = site
     e.hold.begin("The lights were changed by hand")
-    await e.switch_off()
+    await e.switch.off()
     await _all_day(e, ("22:05", 22))
-    await e.switch_on()
+    await e.switch.on()
     assert await _tick(e, at("22:06")) == [] and e.hold.active and e.last_status.paused is None  # (on again: the hold is the person's)
-    await e.switch_off(today=True)
+    await e.switch.off(today=True)
     await _all_day(e, ("01:29", 23))
     assert e.hold.active
     await _all_day(e, ("01:30", 23))
@@ -808,12 +808,12 @@ async def test_a_manual_hold_in_force_stays_and_goes_at_the_next_chapter(site):
 
 async def test_ended_by_hand_the_look_comes_back_at_once(store, fake_ha, tmp_path):
     e, ha = await _inside(store, fake_ha, tmp_path, music=ChapterMusic(plays=[PLAYLIST]))
-    await e.switch_off(today=True)
+    await e.switch.off(today=True)
     await _tick(e, at("22:01"))
     await ha.fire("switch.led_evening", "off")  # someone switches the lights off meanwhile
     await _all_day(e, ("22:10", 22))
-    await e.switch_on()
-    assert e.paused is None and _lines(e)[-1] == ON
+    await e.switch.on()
+    assert e.switch.paused is None and _lines(e)[-1] == ON
     calls = await _tick(e, at("22:11"))
     await _settle()
     assert _pressed(calls) == ["scene.evening"] and _faded(calls) == [] and not [c for c in ha.calls if c[0] == "media_player"]
@@ -824,10 +824,10 @@ async def test_ended_by_hand_the_look_comes_back_at_once(store, fake_ha, tmp_pat
 async def test_a_chapter_that_started_meanwhile_comes_on_at_once_with_its_music(store, fake_ha, tmp_path):
     """Off in the afternoon, on again in the evening: whoever switches it on sees the evening's look, not twenty minutes of nothing."""
     e, ha = await _inside(store, fake_ha, tmp_path, "17:30", music=ChapterMusic(plays=[PLAYLIST]), fade_minutes=20)
-    await e.switch_off()
+    await e.switch.off()
     await _all_day(e, ("18:30", 22), ("20:00", 22))
     assert e.look_on.record["chapter_id"] == "breakfast"
-    await e.switch_on()
+    await e.switch.on()
     calls = await _tick(e, at("20:01"))
     await _settle()
     assert _pressed(calls) == ["scene.evening"] and _faded(calls) == [] and e.look_on.record["chapter_id"] == "evening"
@@ -837,11 +837,11 @@ async def test_a_chapter_that_started_meanwhile_comes_on_at_once_with_its_music(
 
 async def test_switched_on_while_home_assistant_is_away_the_look_waits_for_it(site):
     e, ha = site
-    await e.switch_off()
+    await e.switch.off()
     await _tick(e, at("22:01"))
     ha.connected.clear()
     e._on_connection(False)
-    await e.switch_on()
+    await e.switch.on()
     assert await _tick(e, at("22:02")) == []
     ha.connected.set()
     e._on_connection(True)
@@ -851,14 +851,14 @@ async def test_switched_on_while_home_assistant_is_away_the_look_waits_for_it(si
 async def test_switched_on_when_it_is_on_changes_nothing(site):
     e, _ = site
     said = _lines(e)
-    await e.switch_on()
+    await e.switch.on()
     assert await _tick(e, at("22:01")) == [] and _lines(e) == said and "pause" not in _stored(e)
 
 
 async def test_a_look_picked_by_hand_just_after_switching_on_stands(site):
     e, ha = site
-    await e.switch_off()
-    await e.switch_on()
+    await e.switch.off()
+    await e.switch.on()
     assert await e.manual_apply("breakfast", None)
     ha.calls.clear()
     assert e._resumed is None
@@ -868,7 +868,7 @@ async def test_a_look_picked_by_hand_just_after_switching_on_stands(site):
 
 
 async def test_the_command_and_the_route(site):
-    """One way in for both (`Engine.use_switch`), whose modes name how Cadence then is."""
+    """One way in for both (`Switch.use`), whose modes name how Cadence then is."""
     e, _ = site
 
     async def command(**data) -> tuple[bool, str]:
@@ -883,33 +883,33 @@ async def test_the_command_and_the_route(site):
         ("on", None, "Cadence is on"),
     )
     for mode, paused, says in ways:
-        assert await command(mode=mode) == (True, says) and e.paused == paused, mode
+        assert await command(mode=mode) == (True, says) and e.switch.paused == paused, mode
     assert _lines(e)[-3:] == [OFF, OFF_FOR_TODAY, ON]
     for mode, paused, says in ways:
-        assert c.post("/api/engine/switch", json={"mode": mode}).json() == {"ok": True, "message": says} and e.paused == paused, mode
+        assert c.post("/api/engine/switch", json={"mode": mode}).json() == {"ok": True, "message": says} and e.switch.paused == paused, mode
     # as somebody writes it: capitals and spaces aside, and `off` with no quotes, which a script hands over as false
     assert await command(mode=" Off_Today ") == (True, "Cadence is off until 06:46")
     assert await command(mode=True) == (True, "Cadence is on") and await command(mode=False) == (True, "Cadence is off")
-    await e.switch_on()
+    await e.switch.on()
     for bad in ({}, {"mode": "today"}, {"mode": None}):
         ok, message = await command(**bad)
-        assert not ok and message.startswith("mode must be on, off or off_today, not") and e.paused is None
+        assert not ok and message.startswith("mode must be on, off or off_today, not") and e.switch.paused is None
     # the route takes what the command takes: `true` and `false`, and it answers in the same words to what is neither
-    assert c.post("/api/engine/switch", json={"mode": False}).json() == {"ok": True, "message": "Cadence is off"} and e.paused is not None
-    assert c.post("/api/engine/switch", json={"mode": True}).json() == {"ok": True, "message": "Cadence is on"} and e.paused is None
+    assert c.post("/api/engine/switch", json={"mode": False}).json() == {"ok": True, "message": "Cadence is off"} and e.switch.paused is not None
+    assert c.post("/api/engine/switch", json={"mode": True}).json() == {"ok": True, "message": "Cadence is on"} and e.switch.paused is None
     for body in ({}, {"mode": None}, {"mode": 1}, {"mode": ["off"]}):
         ok, message = await command(**body)
         answer = c.post("/api/engine/switch", json=body)
-        assert not ok and (answer.status_code, answer.json()["detail"]) == (400, message) and e.paused is None, body
+        assert not ok and (answer.status_code, answer.json()["detail"]) == (400, message) and e.switch.paused is None, body
     refused = c.post("/api/engine/switch", json={"mode": "today"})
-    assert refused.status_code == 400 and refused.json()["detail"] == "mode must be on, off or off_today, not 'today'" and e.paused is None
+    assert refused.status_code == 400 and refused.json()["detail"] == "mode must be on, off or off_today, not 'today'" and e.switch.paused is None
 
 
 @pytest.mark.parametrize("data", [{"command": "pause", "mode": "on"}, {"command": "pause", "mode": "today"}])
 async def test_there_is_no_command_that_says_the_opposite(site, data):
     """"Pause on" would have switched Cadence off. The switch goes by what Cadence then is."""
     e, _ = site
-    assert not await commands.handle(e, data) and e.last_command["message"] == "Unknown command 'pause'" and e.paused is None
+    assert not await commands.handle(e, data) and e.last_command["message"] == "Unknown command 'pause'" and e.switch.paused is None
     assert _client(e).post("/api/engine/pause", json=data).status_code == 404
 
 
@@ -928,12 +928,12 @@ async def test_each_storyline_has_its_own(site, store, fake_ha, tmp_path):
     ha.calls.clear()
     await ha.emit_event("cadence_command", {"command": "switch", "mode": "off", "storyline": "exterior"})
     await asyncio.gather(*ext._command_tasks)
-    assert ext.paused is not None and e.paused is None
+    assert ext.switch.paused is not None and e.switch.paused is None
     assert "pause" in ext.store.get(KIND_RUNTIME, "state") and "pause" not in _stored(e)
     await _all_day(ext, ("00:00", 23))
     assert _faded(await _tick(e, at("06:46", 23))) == [("scene.day_cloudy", 600)]
     again, ext_again = make_engine(store, ha, tmp_path), _storyline(store, ha, tmp_path)
-    assert again.paused is None and ext_again.paused == ext.paused
+    assert again.switch.paused is None and ext_again.switch.paused == ext.switch.paused
 
 
 async def test_paused_is_posted_only_while_it_is(site):
@@ -947,14 +947,14 @@ async def test_paused_is_posted_only_while_it_is(site):
     state, on = posted()
     assert state == "running" and "paused" not in on and "paused" not in e.last_status.model_dump()
     for today, until in ((False, None), (True, at("06:46", 23).isoformat())):
-        await e.switch_off(today=today)
+        await e.switch.off(today=today)
         await _tick(e, at("22:01"))
         await _settle()
         state, attrs = posted()
-        assert state == "off" and attrs["paused"] == {"since": e.paused.since.isoformat(), "until": until}
+        assert state == "off" and attrs["paused"] == {"since": e.switch.paused.since.isoformat(), "until": until}
         assert e.last_status.model_dump()["paused"] == attrs["paused"]
         assert e.day_journal.record.marks["paused"] is True
-    await e.switch_on()
+    await e.switch.on()
     await _tick(e, at("22:02"))
     await _settle()
     state, attrs = posted()
@@ -966,10 +966,10 @@ async def test_paused_is_posted_only_while_it_is(site):
 async def test_a_template_changed_while_it_is_off_is_saved_and_says_so(site, today, off):
     e, ha = site
     _tmpl(e, _ch("party", clock("18:00"), "day_sunny", fade_minutes=10), default=None, tid="other", name="Other")
-    await e.switch_off(today=today)
+    await e.switch.off(today=today)
     assert await e.template_change.ask({"template_id": "other"}) == (True, f"Today switched to Other (saved, Cadence is {off})")
     assert ha.calls == [] and _chapter(e) == "party"
-    await e.switch_on()
+    await e.switch.on()
     assert _pressed(await _tick(e, at("22:01"))) == ["scene.day_sunny"]  # the new template's, at once
 
 
@@ -986,7 +986,7 @@ async def test_the_day_is_worked_out_once_for_a_tick(site, monkeypatch):
     monkeypatch.setattr(rows_module, "resolve_day", counted)
     await _tick(e, at("22:01"))
     on = days.count(date(2026, 9, 22))
-    await e.switch_off(today=True)
+    await e.switch.off(today=True)
     days.clear()
     await _tick(e, at("22:02"))
     assert days.count(date(2026, 9, 22)) == on

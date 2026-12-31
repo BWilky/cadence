@@ -137,7 +137,7 @@ async def test_resume_does_not_start_the_music_again(engine, fake_ha):
 
 async def test_resume_sends_nothing_while_cadence_is_off(engine, fake_ha):
     await _lit_and_held(engine, fake_ha, None)
-    await engine.switch_off()
+    await engine.switch.off()
     await engine.tick()
     fake_ha.calls.clear()
     await _resume(engine)
@@ -146,7 +146,7 @@ async def test_resume_sends_nothing_while_cadence_is_off(engine, fake_ha):
     assert not engine.hold.active and _fades(fake_ha) == []
     assert not _logged(engine, "Resumed")
     await engine.tick()  # nothing is tried again later, as for a timed hold
-    await engine.switch_on()
+    await engine.switch.on()
     await engine.tick()
     await _settle()
     assert _fades(fake_ha) == [AT_ONCE]  # switched on again: the look, once, for the switch

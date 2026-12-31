@@ -327,12 +327,12 @@ async def test_nothing_is_sent_under_a_manual_hold(engine, fake_ha, store, tmp_p
 async def test_nothing_is_sent_while_cadence_is_off(engine, fake_ha, store, tmp_path):
     """Nor later for the outage: the look that goes out when Cadence is switched on is the switch's own, at once."""
     await _lit(engine, fake_ha)
-    await engine.switch_off()
+    await engine.switch.off()
     again = await _restart(engine, fake_ha, store, tmp_path, NINE + HOUR)
     for seconds in (0, 15):
         await _tick(again, NINE + HOUR + timedelta(seconds=seconds))
     assert _looks(fake_ha) == []
-    await again.switch_on()
+    await again.switch.on()
     for seconds in (30, 60):
         await _tick(again, NINE + HOUR + timedelta(seconds=seconds))
     assert _looks(fake_ha) == [AT_ONCE] and not _logged(again, "Back after")
@@ -744,9 +744,9 @@ async def _ends_template_later(engine) -> str | None:
 
 async def _ends_template_while_off(engine) -> str:
     """The same template again while Cadence is off: nothing is sent. Switched on again, the look goes out at once, by the switch."""
-    await engine.switch_off()
+    await engine.switch.off()
     assert (await engine.template_change.ask({}))[0]
-    await engine.switch_on()
+    await engine.switch.on()
     return "Resumed: back to "
 
 
@@ -783,14 +783,14 @@ async def test_what_ends_the_wait(engine, fake_ha, ends):
 async def test_the_limits_are_asked_when_the_look_is_due(engine, fake_ha, off_first):
     await _lit(engine, fake_ha)
     fake_ha.set(LED, "unavailable")
-    await (engine.switch_off() if off_first else engine.switch_on())
+    await (engine.switch.off() if off_first else engine.switch.on())
     await _cut_off(engine, fake_ha, NINE, NINE + HOUR)
     await _tick(engine, NINE + HOUR)
-    await (engine.switch_on() if off_first else engine.switch_off())
+    await (engine.switch.on() if off_first else engine.switch.off())
     fake_ha.set(LED, "off")
     await _tick(engine, NINE + HOUR + timedelta(seconds=30))
     assert _looks(fake_ha) == ([AT_ONCE] if off_first else [])
-    await engine.switch_on()
+    await engine.switch.on()
     await _tick(engine, NINE + HOUR + timedelta(seconds=45))
     assert _looks(fake_ha) == [AT_ONCE] and not _logged(engine, "Back after")  # (the switch's own look, once: never the outage's)
 
@@ -1319,7 +1319,7 @@ async def _seen_and_sent(engine) -> None:
 
 
 async def _cadence_off(engine) -> None:
-    await engine.switch_off()
+    await engine.switch.off()
 
 
 @pytest.mark.parametrize(
@@ -1350,7 +1350,7 @@ async def test_what_ends_the_judging_again(engine, fake_ha, store, tmp_path, end
         await _behind(again, _later(minutes), timedelta(0))
     if ends is _cadence_off:
         assert _looks(fake_ha) == []
-    await again.switch_on()
+    await again.switch.on()
     if ends is _ends_setting:
         _resend(again)
     for minutes in (4, 8):
@@ -1363,12 +1363,12 @@ async def test_a_limit_that_stopped_the_look_at_first_stops_it_for_good(engine, 
     """The clock is three quarters of an hour behind: the first tick sees fifteen minutes away, with Cadence off. Cadence is
     on again when the clock is put right: its look goes out then, by the switch, and no other for the outage."""
     await _lit(engine, fake_ha)
-    await engine.switch_off()
+    await engine.switch.off()
     behind = timedelta(minutes=45)
     again = await _powered(engine, fake_ha, store, tmp_path, by=behind)
     await _behind(again, _later(0), behind)
     assert _looks(fake_ha) == []
-    await again.switch_on()
+    await again.switch.on()
     await _behind(again, _later(1), behind)
     for minutes in (2, 3):
         await _behind(again, _later(minutes), timedelta(0))
@@ -1681,7 +1681,7 @@ async def test_where_they_are_not_set_right_the_lines_come(engine, fake_ha, stor
     if why in ("the switch goes off", "a hold begins"):
         engine.store.put("scene", "c_evening", {**scene, "ha_scenes": [{"entity_id": SUNNY, "led_entity": LED}]})
     if why == "a limit":
-        await engine.switch_off()
+        await engine.switch.off()
     back = _night(20, 5) if why == "the stop was short" else _night(20, 20)
     again = await _power_cut(engine, fake_ha, store, tmp_path, _night(20), back=back, levels={DOOR: 100, SWITCH: 0, LED: None})
     lines = [f"{DOOR} {FOUND}", f"{SWITCH} {FOUND}"]
@@ -1892,7 +1892,7 @@ async def _holding(engine) -> None:
 
 
 async def _switched_off(engine) -> None:
-    await engine.switch_off()
+    await engine.switch.off()
 
 
 async def _nobody_there(engine) -> None:
@@ -1919,7 +1919,7 @@ async def test_what_stops_the_look_leaves_the_marks(engine, fake_ha, store, tmp_
     if limit is _nobody_there:
         return
     again.hold.release("released by the test")
-    await again.switch_on()
+    await again.switch.on()
     for when in (_night(20, 21), _night(23, 30), _night(23, 45)):
         await _nights_tick(again, when)
     assert again.look_on.record["chapter_id"] == "late" and not _sent_to(fake_ha, *DOORS) and set(again.lamps.left) == set(DOORS)
@@ -2360,7 +2360,7 @@ async def test_a_door_light_first_found_at_a_later_connection(engine, fake_ha, s
 async def test_a_door_light_back_while_cadence_does_not_run_the_look(engine, fake_ha, store, tmp_path, by):
     """Cadence is off when it is seen again: nothing is sent, and it is nobody's. It gets its level when Cadence is on."""
     again = await _right_at_ten_past(engine, fake_ha, store, tmp_path)
-    await again.switch_off()
+    await again.switch.off()
     await _nights_tick(again, _night(0, 12))
     await _guest(fake_ha, SWITCH, 100)
     await _nights_tick(again, _night(0, 13))
@@ -2368,7 +2368,7 @@ async def test_a_door_light_back_while_cadence_does_not_run_the_look(engine, fak
     if by == "a look":
         again.lamps.apply(dict(again.lamps.targets))  # one that goes out first takes it, and it is not sent to twice
         await again.lamps.settle()
-    await again.switch_on()
+    await again.switch.on()
     await _nights_tick(again, _night(0, 14))
     # (once; and where a look has gone out already, by the look that switching Cadence on brings)
     assert _shows(fake_ha, SWITCH) == {SWITCH: 0} and len(_sent_to(fake_ha, SWITCH)) == (2 if by == "a look" else 1)
@@ -2376,11 +2376,11 @@ async def test_a_door_light_back_while_cadence_does_not_run_the_look(engine, fak
 
 async def test_a_door_light_back_and_changed_while_cadence_does_not_run_the_look(engine, fake_ha, store, tmp_path):
     again = await _right_at_ten_past(engine, fake_ha, store, tmp_path)
-    await again.switch_off()
+    await again.switch.off()
     await _nights_tick(again, _night(0, 12))
     await _guest(fake_ha, SWITCH, 0)
     await _guest(fake_ha, SWITCH, 100)  # seen off first: now it is somebody's
-    await again.switch_on()
+    await again.switch.on()
     await _nights_tick(again, _night(0, 14))
     assert _shows(fake_ha, SWITCH) == {SWITCH: 100} and set(again.lamps.left) == {SWITCH} and not _sent_to(fake_ha, SWITCH)
 

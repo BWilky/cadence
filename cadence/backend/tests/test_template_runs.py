@@ -92,7 +92,7 @@ async def test_a_new_day_adds_a_run_at_the_front(engine, fake_ha):
 
 async def test_no_run_while_cadence_is_off(engine, fake_ha):
     _configure(engine, fake_ha)
-    await engine.switch_off()
+    await engine.switch.off()
     _freeze(engine, at(9))
     await engine.tick()
     assert engine.template_runs.by_template == {}

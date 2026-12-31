@@ -6,7 +6,7 @@ the default (what runs when no rule matches).
 
 Version 1 → 2: the sky's fixed dark / sunny lux thresholds become an ordered list of light levels with bands.
 
-Version 2 → 3: auto mode is gone: Cadence drives unless it is switched off (`Engine.paused`). What was stored of it is taken out of
+Version 2 → 3: auto mode is gone: Cadence drives unless it is switched off (`Switch.paused`). What was stored of it is taken out of
 the documents of every storyline, not of the settings alone, and said in that storyline's Activity (`_without_auto_mode`).
 
 Every step is safe to run again on a document it has already changed, and never raises for a stored value: a

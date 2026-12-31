@@ -244,12 +244,12 @@ def test_off_today_in_force_at_the_upgrade_is_still_off(store, fake_ha, tmp_path
     store.put(KIND_RUNTIME, "state", _state(override, day))
     site = _start(store, fake_ha, tmp_path)
     if not paused:
-        assert site.main.paused is None and "pause" not in store.get(KIND_RUNTIME, "state")
+        assert site.main.switch.paused is None and "pause" not in store.get(KIND_RUNTIME, "state")
         return
     since = NOW.astimezone(ZoneInfo(ZONE))
-    assert (site.main.paused.since, site.main.paused.today) == (since, True)  # it comes back by itself, as it was to
+    assert (site.main.switch.paused.since, site.main.switch.paused.today) == (since, True)  # it comes back by itself, as it was to
     assert store.get(KIND_RUNTIME, "state")["pause"] == {"since": since.isoformat(), "today": True}
-    assert all(eng.paused is None for eng in site.engines.values() if eng is not site.main)  # each storyline has its own
+    assert all(eng.switch.paused is None for eng in site.engines.values() if eng is not site.main)  # each storyline has its own
 
 
 async def test_a_second_storyline_off_today_is_still_off_and_comes_back(store, fake_ha, tmp_path):
@@ -258,13 +258,13 @@ async def test_a_second_storyline_off_today_is_still_off_and_comes_back(store, f
     site = _start(store, fake_ha, tmp_path)
     garden = site.engines["garden"]
     garden._on_connection(True)
-    assert site.main.paused is None and garden.paused is not None
+    assert site.main.switch.paused is None and garden.switch.paused is not None
     _freeze(garden, NOW.astimezone(ZoneInfo(ZONE)))
     await garden.tick()
     assert garden.last_status.paused == {"since": "2026-12-29T22:00:00-07:00", "until": "2026-12-30T00:00:00-07:00"}
     _freeze(garden, datetime(2026, 12, 30, 0, 0, tzinfo=ZoneInfo(ZONE)))  # (it has no chapter: nothing fixed in the morning)
     await garden.tick()
-    assert garden.paused is None
+    assert garden.switch.paused is None
 
 
 def test_the_journal_keeps_todays_other_events(store, fake_ha, tmp_path):
@@ -367,7 +367,7 @@ def test_a_stored_value_that_makes_no_sense_stops_nothing(store, fake_ha, tmp_pa
     store.put("runtime:garden", "journal", ["what"])
     store.put("storyline", "gone", {"id": "elsewhere", "settings": "none"})  # no storyline: it is not run
     site = _start(store, fake_ha, tmp_path)
-    assert site.main.paused is None and store.get(KIND_SETTINGS, "main")["schema_version"] == CURRENT  # (in UTC, today is the 30th)
+    assert site.main.switch.paused is None and store.get(KIND_SETTINGS, "main")["schema_version"] == CURRENT  # (in UTC, today is the 30th)
     assert store.get(KIND_PLAN, "2027-01-05")["decision"]["set"] == {}
 
 
@@ -453,9 +453,9 @@ async def test_no_auto_attribute_is_posted_and_the_state_word_is_running(engine,
     assert await posted() == ("running", "mdi:robot-outline")
     engine.hold.begin("The lights were changed by hand")
     assert await posted() == ("hold", "mdi:hand-back-left-outline")
-    await engine.switch_off()
+    await engine.switch.off()
     assert await posted() == ("off", "mdi:robot-off-outline")
-    await engine.switch_on()
+    await engine.switch.on()
     engine.hold.release("over", "resume")
     assert await posted() == ("running", "mdi:robot-outline")
     engine.save_settings(engine.settings().model_copy(update={"default_template_id": None}))
@@ -467,11 +467,11 @@ async def test_the_old_command_and_route_are_unknown(store, fake_ha, tmp_path):
     site = _start(store, fake_ha, tmp_path)
     for mode in ("on", "off", "none"):
         assert not await commands.handle(site.main, {"command": "auto", "mode": mode})
-        assert site.main.last_command["message"] == "Unknown command 'auto'" and site.main.paused is None
+        assert site.main.last_command["message"] == "Unknown command 'auto'" and site.main.switch.paused is None
     c = _client(site)
     old, unknown = (c.post(f"/api/engine/{name}", json={"mode": "off"}) for name in ("auto", "nonsense"))
     assert (old.status_code, old.json()) == (unknown.status_code, unknown.json()) == (404, {"detail": "Not Found"})
-    assert site.main.paused is None
+    assert site.main.switch.paused is None
 
 
 # ------------------------------------------------------------------------------------- the owner's rule

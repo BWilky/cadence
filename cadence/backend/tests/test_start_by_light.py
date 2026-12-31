@@ -1084,13 +1084,13 @@ async def test_a_start_by_light_while_cadence_is_off_is_recorded_as_a_waiting_st
     """Cadence is off until 18:00. Dusk starts by light at 17:45 as a waiting start would start then: recorded, saved and said,
     with nothing sent; at 18:00, when it is switched on again, Dusk's look comes up once, at once, and nothing is said by light again."""
     _dusk_day(engine, fake_ha)
-    await engine.switch_off()
+    await engine.switch.off()
     _lux(fake_ha, 30)
     walked = await _chapters(engine, at(17, 30), at(17, 59))
     assert _started_at(walked, "dusk") == at(17, 45) and fake_ha.calls == [] and engine.last_status.paused is not None
     assert engine.store.get(KIND_RUNTIME, "state")["triggered"] == {f"{D}|dusk": at(17, 45).isoformat()}
     assert _by_light(engine) == ["'Dusk' started by light: 30 lx (the sun time was 19:43)"]
-    await engine.switch_on()
+    await engine.switch.on()
     walked = await _chapters(engine, at(18, 0), at(18, 5))
     dusk = ("scene", "turn_on", {"entity_id": "scene.evening"}, None)
     assert [c for _, _, s in walked for c in s] == [dusk] and len(_by_light(engine)) == 1

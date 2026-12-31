@@ -209,6 +209,6 @@ async def test_documents_of_0_30_load(engine, store, fake_ha, tmp_path, monkeypa
 
     assert again.last_status.chapter["name"] == "Daytime" and again.last_status.occupied is True
     assert [e["type"] for e in again.last_status.events] == [e["type"] for e in journal["events"]] + ["pause" if paused else "state"]
-    assert (again.paused is not None) is paused
+    assert (again.switch.paused is not None) is paused
     assert fake_ha.calls == []  # the look was on, and stays as it is
     assert [(r.id, r.template_id) for r in again.settings().rules] == [("closed", None)]

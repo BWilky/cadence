@@ -124,7 +124,7 @@ async def test_swap_releases_a_hold(engine, fake_ha):
 
 async def test_switched_off_saves_and_applies_nothing(engine, fake_ha):
     await _running(engine, fake_ha)
-    await engine.switch_off()
+    await engine.switch.off()
     assert await commands.handle(engine, _swap())
     assert _plan(engine).template_id == "occupied" and fake_ha.calls == []
     assert engine.last_command["ok"] and "Cadence is off" in engine.last_command["message"]

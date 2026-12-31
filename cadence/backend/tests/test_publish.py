@@ -82,7 +82,7 @@ async def test_command_event_runs_off_the_reader(engine, fake_ha):
     for cb in fake_ha._events["cadence_command"]:
         cb({"event_type": "cadence_command", "data": {"command": "switch", "mode": "off"}, "context": {"user_id": "abc"}})
     await _settle()
-    assert engine.paused is not None
+    assert engine.switch.paused is not None
 
 
 # ---------------------------------------------------------------- chapter music on the timeline
@@ -182,7 +182,7 @@ async def test_running_chapters_music_is_the_same_whatever_the_look(engine, fake
 
 async def test_running_chapters_music_before_anything_is_applied(engine, fake_ha):
     _configure(engine, fake_ha)
-    await engine.switch_off()
+    await engine.switch.off()
     _give_music(engine, "daytime_am", SUNNY_MUSIC)
     _freeze(engine, datetime(2026, 9, 22, 9, 0, tzinfo=TZ))
     rows, attrs = await _timeline(engine, fake_ha)

@@ -254,9 +254,9 @@ async def _switched(site, eng) -> list[str]:
         answer = page.post("/api/engine/switch", json={"mode": mode}, params={"storyline": eng.storyline}).json()
         assert answer == {"ok": True, "message": eng.last_command["message"]}
         said.append(answer["message"])
-    await eng.switch_off(today=True)
+    await eng.switch.off(today=True)
     said.append((await eng.template_change.ask({"template_id": eng.settings().default_template_id}))[1].partition(" (saved, ")[2])
-    await eng.switch_on()
+    await eng.switch.on()
     return said
 
 
@@ -831,7 +831,7 @@ async def test_a_removal_that_the_store_refuses_leaves_the_storyline_running(sto
     with pytest.raises(Exception, match="disk full"):
         await site.remove("exterior")
     assert _everything(store) == before and site.engine("exterior") is ext and site.main.running == {"main", "exterior"}
-    await ext.switch_off()  # it still writes, and still hears
+    await ext.switch.off()  # it still writes, and still hears
     assert "pause" in store.get("runtime:exterior", "state")
     assert ext._on_state in fake_ha._listeners and not site._lock.locked()
 
@@ -1204,13 +1204,13 @@ async def test_a_removed_name_can_be_added_again_and_starts_empty(store, fake_ha
     site = _site(store, fake_ha, tmp_path)
     first = await _exterior(site, fake_ha)
     first.store.put("plan", "2026-09-22", {"date": "2026-09-22", "notes": "old"})
-    await first.switch_off()
+    await first.switch.off()
     await _pass(site)
     await site.remove("exterior")
     made = await site.add("Exterior")
     again = site.engine("exterior")
     assert made.id == "exterior" and made.dry_run is True and again is not first
-    assert set(site.contents("exterior").values()) == {0} and again.paused is None and again.look_on.record is None
+    assert set(site.contents("exterior").values()) == {0} and again.switch.paused is None and again.look_on.record is None
     _at(site, NINE)
     first._persist_runtime()  # what is left of the old one cannot write into the new one's record
     await _pass(site, 2)
@@ -1239,7 +1239,7 @@ async def test_a_command_for_a_removed_storyline_is_answered_by_the_first(store,
     await site.remove("exterior")
     await fake_ha.emit_event("cadence_command", {"command": "switch", "mode": "off", "storyline": "exterior"})
     await asyncio.gather(*site.main._command_tasks)
-    assert site.main.last_command["message"] == "Unknown storyline 'exterior'" and site.main.paused is None
+    assert site.main.last_command["message"] == "Unknown storyline 'exterior'" and site.main.switch.paused is None
 
 
 async def test_the_running_loop_takes_a_storyline_in_and_lets_it_go(store, fake_ha, tmp_path):

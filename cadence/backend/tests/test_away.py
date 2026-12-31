@@ -338,7 +338,7 @@ async def test_a_restart_keeps_the_state(engine, fake_ha, store, tmp_path):
 # ----------------------------------------------------------------------------- things that get in the way
 async def test_switched_off_for_today_away_does_not_act(engine, fake_ha):
     _setup(engine, fake_ha)
-    await engine.switch_off(today=True)
+    await engine.switch.off(today=True)
     await engine.tick()
     assert _sent(fake_ha) == []
     assert engine.last_status.paused is not None and engine.away is None  # (the period waits where it is: it has not begun)

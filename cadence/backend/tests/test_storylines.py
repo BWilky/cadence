@@ -162,10 +162,10 @@ async def test_a_restart_restores_each_storyline_its_own_state(engine, store, fa
     await engine.tick()
     await ext.tick()
     assert ext.look_on.record["chapter_id"] == "night"
-    await ext.switch_off()
+    await ext.switch.off()
     main2, ext2 = make_engine(store, fake_ha, tmp_path), _storyline(store, fake_ha, tmp_path)
-    assert ext2.paused is not None and ext2.paused == ext.paused and ext2.look_on.record == ext.look_on.record
-    assert main2.paused is None and main2.look_on.record == engine.look_on.record
+    assert ext2.switch.paused is not None and ext2.switch.paused == ext.switch.paused and ext2.look_on.record == ext.look_on.record
+    assert main2.switch.paused is None and main2.look_on.record == engine.look_on.record
 
 
 async def test_entities_are_named_for_the_storyline(engine, store, fake_ha, tmp_path):
@@ -184,10 +184,10 @@ async def test_a_command_goes_to_the_storyline_it_names(engine, store, fake_ha, 
     ext = _storyline(store, fake_ha, tmp_path)
     await fake_ha.emit_event("cadence_command", {"command": "switch", "mode": "off", "storyline": "exterior"})
     await asyncio.gather(*engine._command_tasks, *ext._command_tasks)
-    assert ext.paused is not None and engine.paused is None
+    assert ext.switch.paused is not None and engine.switch.paused is None
     await fake_ha.emit_event("cadence_command", {"command": "switch", "mode": "off"})
     await asyncio.gather(*engine._command_tasks, *ext._command_tasks)
-    assert engine.paused is not None
+    assert engine.switch.paused is not None
 
 
 async def test_a_command_for_an_unknown_storyline_is_answered_by_main(engine, store, fake_ha, tmp_path):
@@ -195,16 +195,16 @@ async def test_a_command_for_an_unknown_storyline_is_answered_by_main(engine, st
     await fake_ha.emit_event("cadence_command", {"command": "switch", "mode": "off", "storyline": "nowhere"})
     await asyncio.gather(*engine._command_tasks, *ext._command_tasks)
     assert engine.last_command["ok"] is False and "nowhere" in engine.last_command["message"]
-    assert engine.paused is None and ext.paused is None and ext.last_command is None
+    assert engine.switch.paused is None and ext.switch.paused is None and ext.last_command is None
 
 
 async def test_a_direct_command_with_no_storyline_is_for_that_engine(engine, store, fake_ha, tmp_path):
     ext = _storyline(store, fake_ha, tmp_path)
     assert await commands.handle(ext, {"command": "switch", "mode": "off"}, {}) is True
-    assert ext.paused is not None and engine.paused is None
+    assert ext.switch.paused is not None and engine.switch.paused is None
     assert ext.last_command["ok"] is True
     assert await commands.handle(ext, {"command": "switch", "mode": "on", "storyline": "main"}, {}) is False
-    assert ext.paused is not None
+    assert ext.switch.paused is not None
 
 
 async def test_the_mirror_keeps_every_storylines_lamp_scenes(engine, store, fake_ha, tmp_path):

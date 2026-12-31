@@ -199,7 +199,7 @@ async def test_someone_who_comes_in_while_cadence_is_off_gets_no_look(engine, fa
     _setup(engine, fake_ha)
     await engine.tick()
     assert engine.presence.state == "empty"
-    await engine.switch_off()
+    await engine.switch.off()
     await engine.tick()
     assert engine.presence is None
     await fake_ha.fire(SENSOR, "on")

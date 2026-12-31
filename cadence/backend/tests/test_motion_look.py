@@ -284,13 +284,13 @@ async def test_whoever_comes_while_nothing_can_be_sent_gets_the_look_at_the_chap
     if why == "a manual hold":
         site.hold.begin("Held from the app")
     else:
-        await site.switch_off()
+        await site.switch.off()
     _hall(site.ha, "on")
     assert await _tick(site, at("22:00")) == [] and site.look_on.record["variant_key"] == "quiet"
     if why == "a manual hold":
         site.hold.release("released by the test")
     else:
-        await site.switch_on()
+        await site.switch.on()
     calls = await _tick(site, at("22:01"))
     paced = [("scene.night_lit", 600)], []
     assert (_faded(calls), _pressed(calls)) == (paced if why == "a manual hold" else ([], ["scene.night_lit"]))
