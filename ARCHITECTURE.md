@@ -887,7 +887,7 @@ Every handler takes an optional `storyline` query parameter, and no parameter me
 | Home Assistant | `GET /ha/entities`, `GET /ha/state/{id}`, `GET /spotify/search`, `GET /spotify/devices` | For the pickers. |
 | Log and seeds | `GET /log`, `GET /seeds`, `POST /seeds/import` | `GET /log?only=1` (0.27.0) gives the lines of the storyline named and no others, and `limit` and `before` count those; `main`'s are the lines that name no storyline, the site's own among them. An import shares the seed's chapters (`migrate_chapters`) once it is loaded; for another storyline than `main` it is a 400, before anything is written. |
 
-Handlers call methods on `Engine`, which save and then `wake()` the loop. A handler that writes a plan or a template to the store itself also calls `Engine.days_stale()`, so `sensor.cadence_days` is worked out again on the next tick (section 12).
+Handlers call methods on `Engine` or functions in `services/`, which save and then `wake()` the loop. A handler that writes a plan or a template to the store itself also calls `Engine.days_stale()`, so `sensor.cadence_days` is worked out again on the next tick (section 12).
 
 ## 14. The front end
 

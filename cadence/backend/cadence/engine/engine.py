@@ -3212,9 +3212,6 @@ class Engine:
             return True, ref
         return seen.on, ref
 
-    def _occupied(self, day: date, s: Settings, plan: DayPlan | None) -> bool:
-        return self._occupancy(day, s, plan)[0]
-
     def _occupancy(self, day: date, s: Settings, plan: DayPlan | None) -> tuple[bool, str]:
         """Is the day occupied, for variant conditions? Forced in the planner > set by the rule that took the
         day (recorded on the plan) > occupied whenever it has a template or chapters of its own. A day with neither is vacant,
@@ -6712,9 +6709,9 @@ class Engine:
         """ "Sep 30", with the year when it is not this one."""
         return f"{d:%b} {d.day}" + ("" if d.year == self.now().year else f", {d.year}")
 
-    def ask_away_go(self, value: bool) -> None:
+    def ask_away_go(self) -> None:
         """ "Go to the away lights now" was asked for: taken on the next tick (`_away_go`)."""
-        self._away_go = value
+        self._away_go = True
 
     async def _away_step(self, moment: Moment) -> dict | None:
         """Advance away lights / a visit / fading back. Returns how the building should change template right

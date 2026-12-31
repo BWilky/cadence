@@ -16,6 +16,14 @@ BIRDS = {
     "release_date": "2019-04-01",
     "images": [{"url": "large.jpg"}, {"url": "small.jpg"}],
 }
+HOUR = {
+    "uri": "spotify:playlist:hour",
+    "name": "Quiet hour",
+    "owner": {"display_name": "The garden"},
+    "tracks": {"total": 12},
+    "images": [{"url": "only.jpg"}],
+}
+WRENS = {"uri": "spotify:artist:wrens", "name": "The Wrens", "genres": ["folk", "choral", "field", "drone"], "followers": {"total": 40}}
 
 
 @pytest.fixture
@@ -67,6 +75,16 @@ def test_the_search_asks_the_player_and_gives_its_answer(client, asked, fake_ha)
     data = {"entity_id": PLAYER, "criteria": "birds", "limit_total": 50}
     assert asked == [("spotifyplus", "search_albums", {"data": data, "return_response": True})]
     assert client.get("/api/spotify/devices").json() == {"entity": PLAYER, "devices": ["Palm house"]}
+
+    asked.answer = {"response": {"result": {"items": [HOUR]}}}
+    [hour] = client.get("/api/spotify/search?q=quiet").json()["items"]  # (a playlist, when no type is given)
+    assert (hour["type"], hour["subtitle"], hour["extra"]) == ("playlist", "The garden", "12 tracks")
+    assert (hour["image"], hour["image_large"]) == ("only.jpg", "only.jpg")
+    asked.answer = {"response": {"result": {"items": [WRENS]}}}
+    [wrens] = client.get("/api/spotify/search?q=wrens&type=artist").json()["items"]
+    assert (wrens["type"], wrens["subtitle"], wrens["extra"]) == ("artist", "folk, choral, field", "40 followers")
+    assert (wrens["image"], wrens["image_large"]) == (None, None)
+    assert [service for _, service, _ in asked[1:]] == ["search_playlists", "search_artists"]
 
 
 def test_home_assistant_refusing_the_search_is_said(client, asked, engine):

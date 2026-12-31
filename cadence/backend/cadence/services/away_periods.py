@@ -117,7 +117,7 @@ async def away_go(engine: Engine) -> tuple[bool, str]:
     if not visited:
         return (True, "Already on the away lights") if any(eng.away for eng in engines) else (False, "Away mode is not on")
     for eng in visited:
-        eng.ask_away_go(True)  # taken on its next tick
+        eng.ask_away_go()  # taken on its next tick
     minutes = visited[0].settings().away.fade_back_minutes
     return True, f"Going to the away lights over {minutes:g} min" if minutes >= 1 else "Going to the away lights"
 

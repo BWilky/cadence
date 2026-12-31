@@ -5,10 +5,11 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
-from ..engine.engine import KIND_LAMP_GROUP, Engine
+from ..engine.engine import Engine
 from ..engine.site import Site
 from ..models import LampGroup, LampLevel, LampScene
 from ..services import lamp_editing
+from ..store import KIND_LAMP_GROUP
 from .routes import ConflictRoute, picker
 
 
