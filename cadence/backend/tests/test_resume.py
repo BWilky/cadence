@@ -58,8 +58,8 @@ def _meal_linked(engine, fake_ha) -> None:
 
 def _expire(engine) -> None:
     """The grace after Cadence's own sends is over (it runs on the real clock)."""
-    for k in list(engine.expected_leds):
-        engine.expected_leds[k] = (engine.expected_leds[k][0], time.time() - 1)
+    for k in list(engine.look_watch.expected_leds):
+        engine.look_watch.expected_leds[k] = (engine.look_watch.expected_leds[k][0], time.time() - 1)
 
 
 async def _lit(engine, fake_ha) -> None:
@@ -255,7 +255,7 @@ async def test_the_look_put_back_is_not_a_change_by_hand(engine, fake_ha):
     await engine.tick()
     await _settle()
     assert AT_ONCE in fake_ha.calls
-    assert "switch.led_day_sunny" in engine.expected_leds  # expected for the grace (the chapter's fade and a minute)
+    assert "switch.led_day_sunny" in engine.look_watch.expected_leds  # expected for the grace (the chapter's fade and a minute)
     for level in (60, 120, 200):
         await fake_ha.fire("light.bar", "on", brightness=level)
     await fake_ha.fire("switch.led_day_sunny", "on")  # the look lands
@@ -492,7 +492,7 @@ async def test_a_wall_press_then_resume_with_the_keypads_answering(engine, fake_
     await fake_ha.fire("switch.led_day_sunny", "on")
     await engine.tick()
     await _settle()
-    assert not engine.hold.active and "switch.led_day_sunny" in engine.active_leds
+    assert not engine.hold.active and "switch.led_day_sunny" in engine.look_watch.active_leds
     assert _logged(engine, "holding until") == _logged(engine, "holding until")[:1]  # only the wall press's
     assert _fades(fake_ha) == [AT_ONCE]
     await fake_ha.fire("switch.led_day_sunny", "off")  # someone switches the look off again
@@ -514,7 +514,7 @@ async def test_the_reports_after_resumes_look_fall_in_the_grace_of_a_look_applie
     await engine.tick()
     await _settle()
     assert _fades(fake_ha) == [AT_ONCE]
-    want, until = engine.expected_leds["switch.led_day_sunny"]
+    want, until = engine.look_watch.expected_leds["switch.led_day_sunny"]
     assert want == "on" and 1200 < until - time.time() <= 1260
     # the reports, in the order Home Assistant gives them: the press's lights, in the press's own context, then the LEDs
     pressed = next(cid for done, cid in reversed(fake_ha.call_contexts) if done == AT_ONCE)
@@ -531,7 +531,7 @@ async def test_the_reports_after_resumes_look_fall_in_the_grace_of_a_look_applie
     # the same look applied by hand has the same grace (its LED taken as dark again, so that it is waited for)
     fake_ha.set("switch.led_day_sunny", "off")
     assert await engine.manual_apply("daytime_am", "sunny")
-    _, by_hand = engine.expected_leds["switch.led_day_sunny"]
+    _, by_hand = engine.look_watch.expected_leds["switch.led_day_sunny"]
     assert abs(by_hand - until) < 5
 
 

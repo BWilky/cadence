@@ -79,11 +79,11 @@ async def test_manual_led_change_starts_hold_until_next_chapter(engine, fake_ha)
     await engine.tick()
     # Our LED lights as expected inside the grace window.
     await fake_ha.fire("switch.led_day_sunny", "on")
-    assert "switch.led_day_sunny" in engine.active_leds
+    assert "switch.led_day_sunny" in engine.look_watch.active_leds
     assert not engine.hold.active
     # Later, someone presses Evening on a keypad: a foreign LED comes on.
-    for k in list(engine.expected_leds):
-        engine.expected_leds[k] = (engine.expected_leds[k][0], time.time() - 1)
+    for k in list(engine.look_watch.expected_leds):
+        engine.look_watch.expected_leds[k] = (engine.look_watch.expected_leds[k][0], time.time() - 1)
     await fake_ha.fire("switch.led_evening", "on")
     assert engine.hold.active
     assert engine.hold.reason == "The lights of Daytime — Sunny were changed by hand"

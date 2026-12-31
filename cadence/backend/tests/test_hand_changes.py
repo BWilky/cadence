@@ -64,8 +64,8 @@ async def _look_up(engine, fake_ha, mode: str = "hold", *, lights=(HALL, PORCH),
     await engine.tick()
     await _settle()
     await fake_ha.fire(SUNNY_LED, "on")  # the look's own LED lights as expected
-    for k in list(engine.expected_leds):
-        engine.expected_leds[k] = (engine.expected_leds[k][0], time.time() - 1)
+    for k in list(engine.look_watch.expected_leds):
+        engine.look_watch.expected_leds[k] = (engine.look_watch.expected_leds[k][0], time.time() - 1)
 
 
 def _said(engine) -> list[str]:
@@ -154,7 +154,7 @@ async def test_another_scene_pressed(engine, fake_ha):
 
 async def test_lights_not_known_falls_back_to_the_look(engine, fake_ha):
     await _look_up(engine, fake_ha, lights=())  # Lutron Scene Fade is not installed: the look's lights cannot be asked for
-    assert engine._look_lights is None
+    assert engine.look_watch.lights is None
     await _switch(fake_ha, HALL, "off")
     await fake_ha.fire(SUNNY_LED, "off")
     await _judged()
@@ -293,7 +293,7 @@ async def test_a_judging_that_fails_leans_through_home_assistant(engine, fake_ha
 
 async def test_the_looks_switched_loads_are_watched(engine, fake_ha):
     await _look_up(engine, fake_ha, lights=(HALL, FAN))
-    assert engine._look_lights == {HALL, FAN}
+    assert engine.look_watch.lights == {HALL, FAN}
     fake_ha.set("switch.other", "on")
     await fake_ha.fire("switch.other", "off")  # a switch not in the look: not noted
     await _switch(fake_ha, FAN, "off")

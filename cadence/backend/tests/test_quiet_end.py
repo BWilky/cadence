@@ -768,7 +768,7 @@ async def test_a_keypad_change_during_the_fade_out_is_not_judged(site):
     _quiet_since(ha, "21:40")
     await _tick(e, at("21:55"))
     await ha.fire("switch.led_night_quiet", "on")  # it landed
-    assert "switch.led_night_quiet" in e.active_leds
+    assert "switch.led_night_quiet" in e.look_watch.active_leds
     for led, state in (("switch.led_night_quiet", "off"), ("switch.led_day_sunny", "on")):
         await ha.fire(led, state)
         assert not e.hold.active and e.hand_change is None and e._hand_pending is None
@@ -1202,7 +1202,7 @@ async def test_the_looks_own_keypad_light_going_off_while_the_fade_out_is_sent_i
     """The lights leave the look as soon as the fade has begun, and Home Assistant may say so before it has answered the call."""
     e, ha = site
     _quiet_since(ha, "21:40")
-    assert "switch.led_evening" in e.active_leds
+    assert "switch.led_evening" in e.look_watch.active_leds
 
     async def its_light_goes_off(target, data) -> None:
         await ha.fire("switch.led_evening", "off")

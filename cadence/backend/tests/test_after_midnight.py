@@ -359,7 +359,7 @@ async def test_a_restart_before_and_during_the_tail(engine, fake_ha, store, tmp_
     third = make_engine(store, fake_ha, tmp_path)
     assert await _tick(third, at(1, 30, day=23)) == []
     assert _chapter(third) == "late" and third.applied == applied
-    assert "switch.led_late" in third.active_leds  # the look on is watched again: it is the one the tick runs
+    assert "switch.led_late" in third.look_watch.active_leds  # the look on is watched again: it is the one the tick runs
     assert await _tick(third, at(1, 45, day=23)) == [] and third.applied == applied
     await third.stop()
 

@@ -75,6 +75,7 @@ from . import hands
 from .actions import LAND_MARGIN_S, LUTRON_FADE, LUTRON_FADE_FINISHED, LUTRON_FADE_RELEASED, MIN_LUTRON_FADE_S, Executor
 from .applied import is_record_of, look_key, look_sent
 from .by_hand.hold import Hold
+from .by_hand.look_watch import LookWatch
 from .ha_scenes import HASceneSync, was_activated
 from .hands import HAND_EVENTS, HandChange, HandWatch, look_changed
 from .journal import REPEAT_SECONDS, Journal
@@ -416,12 +417,6 @@ class Engine:
         self._let_go: set[tuple[str, str]] = set()  # (job id, light) the Lutron Scene Fade integration let go of
         self.exec.on_fades = self._fades_changed
         self.registries = Registries(ha, lambda *said: self._log(*said), says=self.primary)
-        # The lights and switched loads of the keypad scenes of the look that is on, asked of the Lutron Scene Fade
-        # integration in a spawned task whenever a look is applied: None until answered, or when they cannot be asked
-        # for. `_look_asked` counts the asks, so an answer for a look no longer on is dropped.
-        self._look_lights: set[str] | None = None
-        self._look_asked = 0
-        self._look_tasks: set[asyncio.Task] = set()
         # A change by hand being judged: the one task that waits and judges, and what it is waiting with (see
         # `_hand_changed`). One at a time: a second LED change of the same press adds to it.
         self._hand_task: asyncio.Task | None = None
@@ -555,6 +550,7 @@ class Engine:
             let_go=self._let_go_of_lights,
             rename_event=self._rename_hold_event,
         )
+        self.look_watch = LookWatch(ask, ha, self.exec, self.lamps, self.hands)
         # The latest change by hand Cadence judged: {at, text, outcome}, for the Now page.
         self.hand_change: dict | None = rt.get("hand") if isinstance(rt.get("hand"), dict) else None
         # Whether Cadence is switched off, and until when: the one answer, which everything that asks reads. None: it is on. Judged once a
@@ -583,8 +579,7 @@ class Engine:
         self._presence_members: set[str] = set()
         self._off_lamps: set[str] = set()  # the lamps the off scene turns off: one on means the building is not dark
         self._off_lamps_failed: str | None = None  # why they last could not be worked out, logged once
-        self._watch_failed: str | None = None  # why the lamp groups last could not be read for the hand watch, logged once
-        self._lamp_changes_failed: str | None = None  # ... and for a light's or switch's change, logged once
+        self._lamp_changes_failed: str | None = None  # why the lamp groups last could not be read for a lamp's change, logged once
         self._presence_warned: str | None = None
         self._presence_hold_pending: str | None = None
         self._presence_saved: str | None = None
@@ -618,11 +613,6 @@ class Engine:
         self._days_failed: str | None = None  # why the coming days could not be worked out, logged once
         self.active_hold: dict | None = None
         self.motion_last_on: dict[str, float] = {}
-        self.expected_leds: dict[str, tuple[str, float]] = {}  # led -> (state, grace_until_ts)
-        self.active_leds: set[str] = set()
-        # Both start empty at every start. The look on before the restart is taken up again once, on the first tick
-        # connected to Home Assistant on which its LEDs are known, unless something sends them first (`_watch_the_look_on`).
-        self._look_unwatched = True
         self.last_status: EngineStatus | None = None
         # The calendars as last read, by day (YYYY-MM-DD): (when, {calendar: its events that day, or None when it was not read}).
         # Good for 15 minutes. `_day_read` alone gives it to what judges by it or shows it, and so the next.
@@ -718,7 +708,7 @@ class Engine:
         self._say_wait_dropped()
         judging = [
             t
-            for t in (self._hand_task, *self._look_tasks, *self._put_back_tasks, *self._lamp_judging)
+            for t in (self._hand_task, *self.look_watch.tasks, *self._put_back_tasks, *self._lamp_judging)
             if t is not None and t.get_loop() is asyncio.get_running_loop()
         ]
         unjudged = [lamp for t, lamp in self._lamp_judging.items() if not t.done()]  # (they stay marked by hand)
@@ -780,7 +770,7 @@ class Engine:
         tasks = [
             self._task,
             self._hand_task,
-            *self._look_tasks,
+            *self.look_watch.tasks,
             *self._put_back_tasks,
             *self._lamp_judging,
             *self.registries.tasks,
@@ -1156,7 +1146,7 @@ class Engine:
             watched |= members
             if entity_id in members and new and new.get("state") == "on" and self._seen(ref, s).on:
                 self.motion_last_on[ref] = time.time()
-        if entity_id in self.expected_leds or entity_id in self._all_led_entities():
+        if entity_id in self.look_watch.expected_leds or entity_id in self.look_watch.every_led():
             self._check_led(entity_id, old, new)
             self.wake()
             return
@@ -1201,7 +1191,7 @@ class Engine:
 
     def _lamps_heard(self) -> set[str]:
         """Every lamp in a group, for a light's or a switch's change. It never raises: with lamp groups that cannot be
-        read it answers none, and says why once for each reason (as `_watch` does), not at every change."""
+        read it answers none, and says why once for each reason (as `look_watch.watch_again` does), not at every change."""
         try:
             lamps = self.lamps.watched()
         except Exception as exc:  # noqa: BLE001 — runs in the WebSocket reader, on every light's change
@@ -1269,14 +1259,6 @@ class Engine:
                 r.music = self._music_rows(ch, choice)
                 r.music_name = self._choice_name(choice)
 
-    def _all_led_entities(self) -> set[str]:
-        out = set()
-        for sc in self.scenes().values():
-            for link in sc.ha_scenes:
-                if link.led_entity:
-                    out.add(link.led_entity)
-        return out
-
     # ------------------------------------------------------------------ override detection
     def _check_led(self, entity_id: str, old: dict | None, new: dict | None) -> None:
         if not new or not old:
@@ -1285,14 +1267,14 @@ class Engine:
         if ns == os_ or ns in ("unknown", "unavailable") or os_ in ("unknown", "unavailable"):
             return
         now_ts = time.time()
-        exp = self.expected_leds.get(entity_id)
+        exp = self.look_watch.expected_leds.get(entity_id)
         if exp:
             want, until = exp
             if ns == want:
                 # Our scene landed (fade finished or immediate).
-                self.expected_leds.pop(entity_id, None)
+                self.look_watch.expected_leds.pop(entity_id, None)
                 if want == "on":
-                    self.active_leds.add(entity_id)
+                    self.look_watch.active_leds.add(entity_id)
                 self._log("info", "scene", f"{entity_id} now {ns} as expected")
                 self._emit_status_soon()
                 return
@@ -1300,7 +1282,7 @@ class Engine:
                 return  # transitional flicker inside the grace window
         if not self._running_the_look():
             return
-        if (entity_id in self.active_leds and ns == "off") or (entity_id not in self.active_leds and ns == "on"):
+        if (entity_id in self.look_watch.active_leds and ns == "off") or (entity_id not in self.look_watch.active_leds and ns == "on"):
             self._hand_changed(entity_id, ns)
 
     @property
@@ -1448,15 +1430,15 @@ class Engine:
 
     async def _what_changed(self, pending: dict, names: dict[str, str]) -> HandChange:
         """The `HandChange` for `pending`. Fills `names` with the names of the scenes pressed."""
-        if self._look_lights is None and (self.applied or {}).get("scenes"):
+        if self.look_watch.lights is None and (self.applied or {}).get("scenes"):
             # Not asked for since this look (a restart keeps the look, not its lights): asked for now.
-            await self._learn_look_lights(list(self.applied["scenes"]), self._look_asked)
+            await self.look_watch.learn(list(self.applied["scenes"]), self.look_watch.asked)
         pressed = None
         if pending["pressed"]:
             pressed, name = self._pressed_scene(pending["pressed"][0])
             names[pressed] = name
         return self.hands.judge(
-            self._look_lights,
+            self.look_watch.lights,
             pending["at"],
             pressed=pressed,
             lutron=self.registries.lutron,
@@ -1719,7 +1701,7 @@ class Engine:
             self._landing = None
             if self._put_back_stops(rec["look"], rec["holds"], rec["since"]) is not None:
                 return
-            if not any(self.expected_leds.get(led) == ("on", rec["until"]) and not self.ha.is_on(led) for led in rec["leds"]):
+            if not any(self.look_watch.expected_leds.get(led) == ("on", rec["until"]) and not self.ha.is_on(led) for led in rec["leds"]):
                 return  # it landed (a later change is judged as any other)
             when = self.now().isoformat(timespec="seconds")
             self._wall_change(rec["change"], rec["names"], at=self.hands.clock(), when=when, look=rec["look"], holds=rec["holds"])
@@ -1745,7 +1727,7 @@ class Engine:
         if not w["keypad"]:
             return None
         return self.hands.through_ha_since(
-            self._look_lights, w["first"], lutron=self.registries.lutron, expand=self.registries.expand, user_name=self.registries.user_name
+            self.look_watch.lights, w["first"], lutron=self.registries.lutron, expand=self.registries.expand, user_name=self.registries.user_name
         )
 
     def _lamps_left_as_set(self, w: dict) -> bool:
@@ -1788,7 +1770,7 @@ class Engine:
         if not w["keypad"] or not w["change"].lights:
             return
         named = {e for e, _ in w["change"].lights}
-        wall = self.hands.at_wall_since(self._look_lights, w["first"], lutron=self.registries.lutron, expand=self.registries.expand)
+        wall = self.hands.at_wall_since(self.look_watch.lights, w["first"], lutron=self.registries.lutron, expand=self.registries.expand)
         more = [(e, k) for e, k in wall if e not in named]
         if more:
             w["change"] = replace(w["change"], lights=[*w["change"].lights, *more])
@@ -1796,7 +1778,7 @@ class Engine:
     def _still_for(self, w: dict) -> float:
         """How much longer the wait `w` lasts: until the look's lights and the latest change folded in are `STILL_S`
         old, and no longer than `STILL_MAX_S` from the first change. Zero or less: it is over."""
-        last = self.hands.last_change(set(self._look_lights or ()) | w["lamps"])
+        last = self.hands.last_change(set(self.look_watch.lights or ()) | w["lamps"])
         still_since = max(w["latest"], last if last is not None else w["latest"])
         return min(still_since + STILL_S, w["first"] + STILL_MAX_S) - self.hands.clock()
 
@@ -1958,7 +1940,7 @@ class Engine:
         if faded:
             grace = max(grace, int(left) + 60)
         until = time.time() + grace
-        self._expect_leds(leds, until)
+        self.look_watch.expect(leds, until)
         self._last_restore = (leds, until)
         return "faded" if faded else "pressed"
 
@@ -4522,7 +4504,7 @@ class Engine:
         moment, mono = Moment(self.settings(), self.now()), self.monotonic()
         day, s, now = moment.day, moment.s, moment.now
         self.sky.cfg = s.sky
-        was_connected = self.ha.connected.is_set()  # for `_watch_the_look_on`, and to judge an outage
+        was_connected = self.ha.connected.is_set()  # for `look_watch.take_up`, and to judge an outage
         swap, self._swap = self._swap, None
         self._quiet_act = None
         self._journal_failed_now = False
@@ -4951,9 +4933,9 @@ class Engine:
             # The outage is dealt with: its look went out, or something stopped it on the tick it was due, for good. (With the
             # first judging still kept, the host's clock may yet be put right.)
             self._left_too, self._cut = None, self._cut and self._first_judging is not None
-        if self._look_unwatched:
+        if self.look_watch.unwatched:
             look_on = (src_day, current.chapter_id, vkey, chapter_obj.reevaluate) if current and chapter_obj else None
-            self._watch_the_look_on(was_connected, look_on)
+            self.look_watch.take_up(was_connected, look_on)
         # Cadence is running the look: a lamp that comes back is sent its level.
         self.lamps.running = can_apply and not self.hold.active and not judging and in_use
         try:
@@ -5528,7 +5510,7 @@ class Engine:
         grace = max(s.override_grace_seconds, int(max(chapter.fade_minutes * 60, fade_seconds)) + 60)
         # They are expected before anything is sent: while the sends below are waited for, those of the look that is leaving may
         # already go off, and those of this one come on.
-        self._expect_leds({ln.led_entity for sc in chosen for ln in sc.ha_scenes if ln.led_entity}, time.time() + grace)
+        self.look_watch.expect({ln.led_entity for sc in chosen for ln in sc.ha_scenes if ln.led_entity}, time.time() + grace)
         await self.exec.stop_lutron_fades()
         applied_on = resolved.start[:10] if resolved.start else self.now().date().isoformat()
         default = _is_default(chapter.id)
@@ -5556,7 +5538,7 @@ class Engine:
             self._lamps_broke(exc)
         for sc in chosen:
             await self.exec.apply_scene(sc, fade_seconds=fade_seconds)
-        self._learn_look_lights_soon([c.id for c in chosen])  # for telling which lights a change by hand touched
+        self.look_watch.learn_soon([c.id for c in chosen])  # for telling which lights a change by hand touched
         # A slow fade is under way only when the Lutron Scene Fade integration took one on or the lamps started one:
         # not in a dry run, nor when everything was sent directly (the integration is missing, or the lights were
         # already there).
@@ -5597,56 +5579,6 @@ class Engine:
             # A look has gone out since the connection: none is sent for the outage before it, however long that turns out to be.
             self._back_at = self._resend = self._found_alive = self._first_judging = self._left_too = None
         self._persist_runtime()
-
-    def _watch(self, lights: Iterable[str]) -> None:
-        """What the hand watch holds: the switches of the look that is on, and every switch that is a lamp (the watch drops
-        any other switch's change, and each look applied resets what it holds). It never raises: with lamp groups that
-        cannot be read it holds the look's lights alone, and says why once (the lamps never stop the lights)."""
-        try:
-            lamps = {e for e in self.lamps.watched() if e.startswith("switch.")}
-        except Exception as exc:  # noqa: BLE001 — called from `apply`, before the look is recorded
-            why = f"{type(exc).__name__}: {exc}"
-            if self._watch_failed != why:  # once per problem, not at every look
-                self._watch_failed = why
-                log.warning("the lamp groups could not be read; the hand watch holds the look's lights alone", exc_info=True)
-            lamps = set()
-        else:
-            self._watch_failed = None
-        self.hands.watch(set(lights) | lamps)
-
-    def _learn_look_lights_soon(self, scene_ids: list[str]) -> None:
-        """Ask, in the background, for the lights of the look just applied (`_look_lights`). Until the answer comes they
-        are not known. Returns at once; with no event loop running it does nothing."""
-        self._look_asked += 1
-        self._look_lights = None
-        self._watch(())
-        try:
-            loop = asyncio.get_running_loop()
-        except RuntimeError:
-            return
-        task = loop.create_task(self._learn_look_lights(scene_ids, self._look_asked))
-        self._look_tasks.add(task)
-        task.add_done_callback(self._look_tasks.discard)
-
-    async def _learn_look_lights(self, scene_ids: list[str], asked: int) -> None:
-        """The lights and switched loads of the keypad scenes of `scene_ids`, from the Lutron Scene Fade integration. Kept
-        only if no other look was applied meanwhile; none found (not Lutron scenes, the integration missing) leaves them
-        not known."""
-        try:
-            scenes = self.scenes()
-            lights: set[str] = set()
-            for sid in scene_ids:
-                sc = scenes.get(sid)
-                for link in sc.ha_scenes if sc else []:
-                    lights.update(await self.exec.lutron_scene_lights(link.entity_id))
-        except asyncio.CancelledError:
-            raise
-        except Exception:  # noqa: BLE001 — then they are not known, and a change by hand names the look
-            log.warning("the look's lights could not be asked for", exc_info=True)
-            return
-        if asked == self._look_asked:
-            self._look_lights = lights or None
-            self._watch(lights)
 
     def _start_music(self, chapter: Chapter, key: str, s: Settings, mode: str) -> dict:
         """Start the chapter's music if it is due (see `apply`), and return what is on for the applied record, which is
@@ -5720,55 +5652,6 @@ class Engine:
                 if error:
                     m["failed"] = True
                     m["error"] = error
-
-    def _expect_leds(self, new_leds: set[str], until: float) -> None:
-        """Our LEDs should light; LEDs of scenes we're leaving should go dark. Whatever sends them (a look, a restore,
-        a fade-off) sets them for what is on now: nothing is taken up after a start any more (`_watch_the_look_on`)."""
-        self._look_unwatched = False
-        for led in new_leds:
-            if self.ha.is_on(led):
-                self.active_leds.add(led)
-            else:
-                self.expected_leds[led] = ("on", until)
-        for led in list(self.active_leds):
-            if led not in new_leds:
-                self.active_leds.discard(led)
-                self.expected_leds[led] = ("off", until)
-
-    def _watch_the_look_on(self, connected: bool, want: tuple | None) -> None:
-        """After a start, the look that was on before it is watched again, so the look's own LED going off is noticed
-        as it is after an apply. Once per start, on a tick connected to Home Assistant from its beginning (an earlier one
-        has no states, and may read the wrong clock), until something sends the LEDs (`_expect_leds` ends it): when the
-        `applied` record is a look really sent (not only noted, not deferred) that is the look on now (`want`: the day,
-        chapter and variant the tick picks, and whether the chapter changes look while it runs; one that does not keeps
-        the recorded look all chapter, whatever its conditions pick now), its keypad LEDs that are lit are taken as
-        active, as if they had just been seen to land, and its lights are asked for as an apply asks. While any of its
-        LEDs has no known state yet (the Lutron integration still loading), the next tick tries again. An LED that is
-        off is not taken: nothing is judged about what happened while Cadence was stopped. Nothing is sent, held or said
-        here; whether a later change is judged is `_check_led`'s, as always."""
-        if not (connected and self.ha.connected.is_set()):
-            return  # (a later tick, the first connected one, does it)
-        a = self.applied
-        on_now = bool(
-            want
-            and look_sent(self.applied)
-            and is_record_of(self.applied, want[0], want[1])
-            and (a.get("variant_key") == want[2] or not want[3])
-        )
-        if not on_now:
-            self._look_unwatched = False
-            return
-        scenes = self.scenes()
-        ids = [sid for sid in a.get("scenes") or () if sid in scenes]
-        known = {ln.led_entity: self.ha.is_on(ln.led_entity) for sid in ids for ln in scenes[sid].ha_scenes if ln.led_entity}
-        if None in known.values():
-            return  # not known yet: taken on a later tick, if nothing has sent them by then
-        self._look_unwatched = False
-        lit = {led for led, on in known.items() if on}
-        self.active_leds |= lit
-        if ids:
-            self._learn_look_lights_soon(ids)
-        log.info("after the start, watching the keypad LEDs of the look that is on: %s", sorted(lit) or "none lit")
 
     def _note_current(self, run: Running, variant: Variant | None, now: datetime, sky: str | None, *, music: dict | None = None) -> None:
         """Count the chapter as current without applying it. A record for the same chapter is left as it is, unless
@@ -6125,8 +6008,8 @@ class Engine:
                 self._presence_in_use(now, "a light was switched on")
                 p.lit = True
                 if off_led:
-                    self.active_leds.discard(off_led)
-                    self.expected_leds.pop(off_led, None)
+                    self.look_watch.active_leds.discard(off_led)
+                    self.look_watch.expected_leds.pop(off_led, None)
                 self._presence_hold_pending = "lights switched on in the empty building"
                 self._log("info", "presence", "In use (a light was switched on by hand)")
                 self._event("lights_on", by_hand=True)
@@ -6210,7 +6093,7 @@ class Engine:
                     started = True
                 else:
                     pressed.append(link)
-        self._expect_leds({off_led} if off_led else set(), time.time() + seconds + max(s.override_grace_seconds, 60))
+        self.look_watch.expect({off_led} if off_led else set(), time.time() + seconds + max(s.override_grace_seconds, 60))
         if not started and not lamps_fading:
             if seconds < MIN_LUTRON_FADE_S:  # (from a minute they were sent above, as a burst: none had far to go)
                 try:
@@ -6398,7 +6281,7 @@ class Engine:
         if not self._touched_in_fade_off(eid, lamp=False) and isinstance(eid, str) and hand_mode(self._hold_chapter) == "put_back":
             # On a chapter that puts its lights back, a light of the look changed during its slow fade: the look's LED is
             # not lit yet, so this is how the change is seen. Judged as any change by hand (with no scene pressed).
-            if self._running_the_look() and not self.hold.active and (eid in (self._look_lights or ()) or (job and eid in job.entities)):
+            if self._running_the_look() and not self.hold.active and (eid in (self.look_watch.lights or ()) or (job and eid in job.entities)):
                 self._hand_changed(eid, "off")
 
     def _fades_changed(self) -> None:
@@ -6817,7 +6700,7 @@ class Engine:
         until = time.time() + self.settings().override_grace_seconds
         for led in leds:
             if not self.ha.is_on(led):
-                self.expected_leds[led] = ("on", until)
+                self.look_watch.expected_leds[led] = ("on", until)
         self.wake()
 
     # ------------------------------------------------------------------ status
@@ -6855,7 +6738,7 @@ class Engine:
             sunset = ss.isoformat() if ss else None
         fading = [
             {"led": led, "want": want, "until": datetime.fromtimestamp(until, self.tz).isoformat()}
-            for led, (want, until) in self.expected_leds.items()
+            for led, (want, until) in self.look_watch.expected_leds.items()
             if want == "on"
         ]
         sky = self.sky_reading

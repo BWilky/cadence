@@ -185,7 +185,7 @@ async def test_after_a_restart_the_look_that_is_on_is_watched_again(store, fake_
     e, ha = await _after_midnight(store, fake_ha, tmp_path, end=UNTIL_FOUR)
     await _change(e, ha, how, "00:20")
     e = await _again(e, store, ha, tmp_path, "00:30")
-    assert await _sent(e, "00:31") == [] and e.active_leds == {"switch.led_evening"}
+    assert await _sent(e, "00:31") == [] and e.look_watch.active_leds == {"switch.led_evening"}
     await ha.fire("switch.led_evening", "off")
     assert e.hold.active and e.hold.reason == "The lights of Evening — Dark were changed by hand"
 

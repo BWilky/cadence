@@ -55,8 +55,8 @@ async def _settle():
 async def _by_hand(engine, fake_ha) -> None:
     """Someone turns the look off at a keypad, after it has landed."""
     await fake_ha.fire("switch.led_day_sunny", "on")  # the look's own LED lights as expected
-    for k in list(engine.expected_leds):
-        engine.expected_leds[k] = (engine.expected_leds[k][0], time.time() - 1)
+    for k in list(engine.look_watch.expected_leds):
+        engine.look_watch.expected_leds[k] = (engine.look_watch.expected_leds[k][0], time.time() - 1)
     await fake_ha.fire("switch.led_day_sunny", "off")
 
 

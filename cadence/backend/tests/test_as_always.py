@@ -79,7 +79,7 @@ async def _step(run: Run, **answer) -> None:
     await run.tick()
     for scene in [call[2]["entity_id"] for call in run.sent() if call[:2] == ("scene", "turn_on")]:
         pressed = f"switch.led_{scene.removeprefix('scene.')}"
-        keypads = next(leds for eng in (run.eng, run.beside) if eng is not None and pressed in (leds := eng._all_led_entities()))
+        keypads = next(leds for eng in (run.eng, run.beside) if eng is not None and pressed in (leds := eng.look_watch.every_led()))
         for led in [e for e in run.ha.states if e in keypads]:
             state = "on" if led == pressed else "off"
             if run.ha.state(led) != state:

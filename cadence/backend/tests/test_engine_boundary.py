@@ -25,6 +25,7 @@ ASYNC = {
     "mirror._running",
     "mirror.mirrored",
     "registries._read",
+    "look_watch.learn",
     "lamp_editing.lamp_overlaps",
     "away_periods.away_go",
     "commands.handle",

@@ -87,11 +87,11 @@ async def test_a_keypad_press_holds_only_its_own_storyline(engine, store, fake_h
     await ext.tick()
     await fake_ha.fire("switch.led_day_sunny", "on")  # each storyline's own LED, inside its grace
     await fake_ha.fire("switch.led_x_night", "on")
-    assert "switch.led_x_night" in ext.active_leds and "switch.led_x_night" not in engine.active_leds
+    assert "switch.led_x_night" in ext.look_watch.active_leds and "switch.led_x_night" not in engine.look_watch.active_leds
     assert not engine.hold.active and not ext.hold.active
     for eng in (engine, ext):
-        for k in list(eng.expected_leds):
-            eng.expected_leds[k] = (eng.expected_leds[k][0], time.time() - 1)
+        for k in list(eng.look_watch.expected_leds):
+            eng.look_watch.expected_leds[k] = (eng.look_watch.expected_leds[k][0], time.time() - 1)
     await fake_ha.fire("switch.led_x_late", "on")  # someone presses the second storyline's other scene
     assert ext.hold.active and not engine.hold.active
     await fake_ha.fire("switch.led_evening", "on")  # and the building's Evening
@@ -259,8 +259,8 @@ async def test_a_switch_lamp_reports_to_its_own_storyline_only(engine, store, fa
     fake_ha.set("switch.s", "on")
     await fake_ha.fire("switch.s", "off")  # at its button
     assert "switch.s" in ext.lamps.by_hand and not engine.lamps.by_hand
-    ext._watch(())
-    engine._watch(())
+    ext.look_watch.watch_again(())
+    engine.look_watch.watch_again(())
     assert ext.hands._switches == {"switch.s"} and not engine.hands._switches  # each watch holds its own storyline's switches
 
 

@@ -83,7 +83,7 @@ async def test_after_a_restart_the_looks_switched_loads_are_watched(engine, fake
     again = await _restart(engine, fake_ha, store, tmp_path)
     await again.tick()
     await _settle()
-    assert again._look_lights == {HALL, FAN}
+    assert again.look_watch.lights == {HALL, FAN}
     await _switch(fake_ha, FAN, "off")
     await fake_ha.fire(SUNNY_LED, "off")
     await _judged()
@@ -127,7 +127,7 @@ async def test_an_led_that_is_off_is_not_taken(engine, fake_ha, store, tmp_path)
     again = await _restart(engine, fake_ha, store, tmp_path)
     await again.tick()
     await _settle()
-    assert again.active_leds == set() and not again.hold.active and _said(again) == []  # nothing judged for the past
+    assert again.look_watch.active_leds == set() and not again.hold.active and _said(again) == []  # nothing judged for the past
     # Handled as before this change: the look's LED coming on is a keypad change, judged; going off again is not.
     await fake_ha.fire(SUNNY_LED, "on")
     await _judged()
@@ -145,7 +145,7 @@ async def test_a_look_only_noted_is_not_taken(engine, fake_ha, store, tmp_path):
     again = await _restart(engine, fake_ha, store, tmp_path)
     await again.tick()
     await _settle()
-    assert again.applied.get("noted") and again.active_leds == set()
+    assert again.applied.get("noted") and again.look_watch.active_leds == set()
 
 
 async def test_a_chapter_that_changed_while_down_is_applied_as_usual(engine, fake_ha, store, tmp_path):
@@ -159,8 +159,8 @@ async def test_a_chapter_that_changed_while_down_is_applied_as_usual(engine, fak
     await again.tick()
     await _settle()
     assert again.applied["chapter_id"] == "meal_lunch" and any(MEAL in str(c) for c in fake_ha.calls)
-    assert again.active_leds == set() and again.expected_leds[MEAL_LED][0] == "on"  # Daytime's LED is not the look's
-    assert again._look_asked == 1  # the look's lights asked for by the apply alone
+    assert again.look_watch.active_leds == set() and again.look_watch.expected_leds[MEAL_LED][0] == "on"  # Daytime's LED is not the look's
+    assert again.look_watch.asked == 1  # the look's lights asked for by the apply alone
     await fake_ha.fire(SUNNY_LED, "off")  # the old look's LED follows its lights out
     await _judged()
     assert not again.hold.active and _said(again) == []
@@ -173,7 +173,7 @@ async def test_a_look_no_longer_wanted_is_not_taken(engine, fake_ha, store, tmp_
     await again.tick()
     await _settle()
     assert again.applied["chapter_id"] == "daytime_am"  # Cadence is off: nothing was sent
-    assert again.active_leds == set() and again._look_asked == 0
+    assert again.look_watch.active_leds == set() and again.look_watch.asked == 0
 
 
 # ----------------------------------------------------------------------------- what taking does and does not do
@@ -186,7 +186,7 @@ async def test_nothing_is_sent_or_said_by_taking_the_leds(engine, fake_ha, store
     await again.tick()
     await _settle()
     await asyncio.sleep(STILL)
-    assert again.active_leds == {SUNNY_LED}
+    assert again.look_watch.active_leds == {SUNNY_LED}
     assert fake_ha.calls == [] and len(again.store.recent_log()) == logged and _said(again) == []
     assert not again.hold.active and not _holds(again) and len(again.journal.events) <= journal + 1  # (the start's own `state`)
     assert again._put_back is None and again._hand_pending is None
@@ -197,9 +197,9 @@ async def test_it_happens_once(engine, fake_ha, store, tmp_path):
     again = await _restart(engine, fake_ha, store, tmp_path)
     await again.tick()
     await _settle()
-    assert again.active_leds == {SUNNY_LED}
-    asked = again._look_asked
-    again.active_leds.clear()  # (to see whether anything takes it again)
+    assert again.look_watch.active_leds == {SUNNY_LED}
+    asked = again.look_watch.asked
+    again.look_watch.active_leds.clear()  # (to see whether anything takes it again)
     await again.tick()
     fake_ha.connected.clear()
     again._on_connection(False)
@@ -207,7 +207,7 @@ async def test_it_happens_once(engine, fake_ha, store, tmp_path):
     again._on_connection(True)
     await again.tick()
     await _settle()
-    assert again.active_leds == set() and again._look_asked == asked
+    assert again.look_watch.active_leds == set() and again.look_watch.asked == asked
 
 
 async def test_it_waits_for_home_assistant(engine, fake_ha, store, tmp_path):
@@ -215,12 +215,12 @@ async def test_it_waits_for_home_assistant(engine, fake_ha, store, tmp_path):
     await _look_up(engine, fake_ha, "hold")
     again = await _restart(engine, fake_ha, store, tmp_path, connect=False)
     await again.tick()
-    assert again.active_leds == set()
+    assert again.look_watch.active_leds == set()
     fake_ha.connected.set()
     again._on_connection(True)
     await again.tick()
     await _settle()
-    assert again.active_leds == {SUNNY_LED}
+    assert again.look_watch.active_leds == {SUNNY_LED}
 
 
 async def test_a_chapter_that_keeps_its_look_is_watched_whatever_its_conditions_pick_now(engine, fake_ha, store, tmp_path):
@@ -236,7 +236,7 @@ async def test_a_chapter_that_keeps_its_look_is_watched_whatever_its_conditions_
     await again.tick()
     await _settle()
     assert again.last_status.variant["key"] == "cloudy" and again.applied["variant_key"] == "sunny"
-    assert fake_ha.calls == [] and again.active_leds == {SUNNY_LED}
+    assert fake_ha.calls == [] and again.look_watch.active_leds == {SUNNY_LED}
     await _switch(fake_ha, HALL, "off")
     await fake_ha.fire(SUNNY_LED, "off")
     await _judged()
@@ -251,11 +251,11 @@ async def test_an_led_not_known_yet_is_waited_for(engine, fake_ha, store, tmp_pa
     again = await _restart(engine, fake_ha, store, tmp_path)
     await again.tick()
     await again.tick()
-    assert again.active_leds == set() and again._look_unwatched
+    assert again.look_watch.active_leds == set() and again.look_watch.unwatched
     await fake_ha.fire(SUNNY_LED, "on")  # the integration has loaded
     await again.tick()
     await _settle()
-    assert again.active_leds == {SUNNY_LED} and not again._look_unwatched and fake_ha.calls == []
+    assert again.look_watch.active_leds == {SUNNY_LED} and not again.look_watch.unwatched and fake_ha.calls == []
     await _switch(fake_ha, HALL, "off")
     await fake_ha.fire(SUNNY_LED, "off")
     assert again.hold.active
@@ -266,13 +266,13 @@ async def test_a_look_sent_while_waiting_ends_the_wait(engine, fake_ha, store, t
     fake_ha.set(SUNNY_LED, "unavailable")
     again = await _restart(engine, fake_ha, store, tmp_path)
     await again.tick()
-    assert again._look_unwatched
+    assert again.look_watch.unwatched
     assert await again.manual_apply("daytime_am", "sunny")  # Re-apply: the look is sent, its LED expected to light
-    assert not again._look_unwatched and again.expected_leds[SUNNY_LED][0] == "on"
+    assert not again.look_watch.unwatched and again.look_watch.expected_leds[SUNNY_LED][0] == "on"
     await fake_ha.fire(SUNNY_LED, "on")  # (from unavailable: no change to judge, nor a landing)
     await again.tick()
     await _settle()
-    assert again.active_leds == set()  # nothing taken up after the look was sent
+    assert again.look_watch.active_leds == set()  # nothing taken up after the look was sent
 
 
 async def test_a_tick_that_began_before_the_connection_takes_nothing(engine, fake_ha, store, tmp_path):
@@ -288,11 +288,11 @@ async def test_a_tick_that_began_before_the_connection_takes_nothing(engine, fak
 
     again._refresh_calendar = connecting  # type: ignore[method-assign]
     await again.tick()
-    assert fake_ha.connected.is_set() and again.active_leds == set()
+    assert fake_ha.connected.is_set() and again.look_watch.active_leds == set()
     again._refresh_calendar = refresh  # type: ignore[method-assign]
     await again.tick()
     await _settle()
-    assert again.active_leds == {SUNNY_LED}
+    assert again.look_watch.active_leds == {SUNNY_LED}
 
 
 async def test_an_empty_building_still_judges_nothing(engine, fake_ha, store, tmp_path):
@@ -301,7 +301,7 @@ async def test_an_empty_building_still_judges_nothing(engine, fake_ha, store, tm
     again = await _restart(engine, fake_ha, store, tmp_path, NINE + timedelta(minutes=62))
     await again.tick()
     await _settle()
-    assert again.presence.state != "in_use" and SUNNY_LED in again.active_leds  # taken, as if it had just landed
+    assert again.presence.state != "in_use" and SUNNY_LED in again.look_watch.active_leds  # taken, as if it had just landed
     await fake_ha.fire(SUNNY_LED, "off")
     await _judged()
     assert not again.hold.active and _said(again) == []
@@ -317,7 +317,7 @@ async def test_a_hold_across_the_restart_is_kept(engine, fake_ha, store, tmp_pat
     again = await _restart(engine, fake_ha, store, tmp_path)
     await again.tick()
     await _settle()
-    assert again.hold.record.model_dump() == hold and again.active_leds == {SUNNY_LED}
+    assert again.hold.record.model_dump() == hold and again.look_watch.active_leds == {SUNNY_LED}
     await _switch(fake_ha, HALL, "off")
     await fake_ha.fire(SUNNY_LED, "off")  # a change while it holds is not judged
     await _judged()

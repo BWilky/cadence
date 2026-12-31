@@ -597,8 +597,8 @@ async def _held_by_another(site, fake_ha, ext) -> None:
     """The exterior's look is up, then another automation, still running, switches its keypad light off: a hold begins."""
     await _pass(site)
     await fake_ha.fire("switch.led_x_night", "on")
-    ext.expected_leds.clear()
-    ext.active_leds.add("switch.led_x_night")
+    ext.look_watch.expected_leds.clear()
+    ext.look_watch.active_leds.add("switch.led_x_night")
     await fake_ha.fire("switch.led_x_night", "off")
     await _until(lambda: ext._hand_pending is None, "the change judged")
     assert ext.hold.active
@@ -899,8 +899,8 @@ async def _busy(site, fake_ha, monkeypatch):
 
     await _until(stepped, "a step of the lamp fade")
     await fake_ha.fire("switch.led_x_night", "on")  # the look landed
-    for led in list(ext.expected_leds):
-        ext.expected_leds[led] = (ext.expected_leds[led][0], time.time() - 1)
+    for led in list(ext.look_watch.expected_leds):
+        ext.look_watch.expected_leds[led] = (ext.look_watch.expected_leds[led][0], time.time() - 1)
     return ext
 
 
@@ -916,7 +916,7 @@ async def test_a_removal_stops_everything_under_way(store, fake_ha, tmp_path, mo
     w = {"change": change, "names": {}, "look": look_key(ext.applied), "holds": ext.hold.begun, "lamps": set()}
     until = time.time() + 600
     ext._check_landing(w, {"switch.led_x_night"}, until)
-    ext.expected_leds["switch.led_x_night"] = ("on", until)
+    ext.look_watch.expected_leds["switch.led_x_night"] = ("on", until)
     ext.exec.start_fade("media_player.porch", 0.0, 1.0, 600)
     ext.exec.schedule_music(MusicAction(kind="play", entity_id="media_player.porch", delay_seconds=600))
     await _until(lambda: ext.lamps.fading and ext._hand_task and ext._landing and ext.exec._delayed and ext.exec.active_fades, "all at once")

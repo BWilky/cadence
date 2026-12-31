@@ -211,7 +211,7 @@ async def _finished(site: Site) -> None:
 
 async def _keypads_answer(site: Site, ha: FakeHA) -> None:
     """The light of the keypad button whose scene was pressed comes on, and the others go off."""
-    for led, (wanted, _) in list(site.main.expected_leds.items()):
+    for led, (wanted, _) in list(site.main.look_watch.expected_leds.items()):
         if ha.state(led) != wanted:
             await ha.fire(led, wanted)
 

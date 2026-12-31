@@ -455,8 +455,8 @@ async def test_a_change_by_hand_under_the_default_follows_its_choice(engine, fak
     assert CLOUDY in await _tick(engine, at(12, 5))
     assert engine._hold_chapter.id == "default:night"
     await fake_ha.fire("switch.led_day_cloudy", "on")  # its look's LED lights as expected
-    for k in list(engine.expected_leds):
-        engine.expected_leds[k] = (engine.expected_leds[k][0], time.time() - 1)
+    for k in list(engine.look_watch.expected_leds):
+        engine.look_watch.expected_leds[k] = (engine.look_watch.expected_leds[k][0], time.time() - 1)
     await fake_ha.fire("switch.led_day_cloudy", "off")  # someone changed the lights
     assert not engine.hold.active  # "carry on": no hold (a chapter that holds would hold here, at once)
     await asyncio.sleep(0.2)

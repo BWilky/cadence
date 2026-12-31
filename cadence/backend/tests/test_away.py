@@ -356,8 +356,8 @@ async def test_a_dead_sensor_never_sends_the_building_back_to_away(engine, fake_
 async def test_a_keypad_press_on_away_lights_is_an_ordinary_hold(engine, fake_ha):
     await _away(engine, fake_ha)
     fake_ha.set("switch.led_away_day", "on")
-    engine.active_leds.add("switch.led_away_day")
-    engine.expected_leds.clear()
+    engine.look_watch.active_leds.add("switch.led_away_day")
+    engine.look_watch.expected_leds.clear()
     await fake_ha.fire("switch.led_evening", "on")
     await engine.tick()
     assert engine.hold.active and engine.away.state == "away"
@@ -367,7 +367,7 @@ async def test_leds_moving_during_the_fade_back_are_not_a_hold(engine, fake_ha):
     await _left(engine, fake_ha, lutron=True)
     _freeze(engine, NINE + timedelta(minutes=61))
     await engine.tick()
-    engine.expected_leds.clear()
+    engine.look_watch.expected_leds.clear()
     await fake_ha.fire("switch.led_evening", "on")
     assert not engine.hold.active
 

@@ -39,7 +39,7 @@ async def test_lutron_scene_fades_over_the_chapter_fade(engine, fake_ha):
     await engine.tick()
     assert FADE in fake_ha.calls
     assert PRESS not in fake_ha.calls
-    assert engine.expected_leds["switch.led_day_sunny"][0] == "on"
+    assert engine.look_watch.expected_leds["switch.led_day_sunny"][0] == "on"
     assert [j.scene for j in engine.exec.lutron_fades.values()] == ["scene.day_sunny"]
 
 

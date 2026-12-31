@@ -374,7 +374,7 @@ async def test_a_hold_leaves_a_tests_check_running(engine, fake_ha):
     await engine.tick()
     await engine.lamps.settle()
     await fake_ha.fire("switch.led_day_sunny", "on")  # the look landed: its LED is ours
-    assert "switch.led_day_sunny" in engine.active_leds
+    assert "switch.led_day_sunny" in engine.look_watch.active_leds
     fake_ha.deaf = {"light.a"}
     await engine.test_scene(CadenceScene(**engine.store.get(KIND_SCENE, "day_cloudy")))
     await fake_ha.fire("switch.led_day_sunny", "off")  # the Test's keypad scene takes the look's LED off

@@ -94,8 +94,8 @@ async def _mid_fade(engine, fake_ha, into: timedelta, mode: str = "put_back") ->
     await _look_up(engine, fake_ha, mode)
     assert engine.exec.lutron_fades and engine.transition is not None
     fake_ha.set(SUNNY_LED, "off")  # (as it is until the fade lands)
-    engine.active_leds.discard(SUNNY_LED)
-    engine.expected_leds[SUNNY_LED] = ("on", time.time() + 20 * 60 + 60)
+    engine.look_watch.active_leds.discard(SUNNY_LED)
+    engine.look_watch.expected_leds[SUNNY_LED] = ("on", time.time() + 20 * 60 + 60)
     _freeze(engine, NINE + into)
     await _settle()
     fake_ha.calls.clear()
@@ -192,7 +192,7 @@ async def test_a_wall_change_is_put_back(engine, fake_ha, monkeypatch):
     assert _said(engine) == [f"{TEXT}: put back"]
     assert engine.hand_change == {"at": NINE.isoformat(timespec="seconds"), "text": TEXT, "outcome": "put_back"}
     assert engine.journal.events == journal  # no entry in the day journal
-    assert engine.applied["scenes"] == ["day_sunny"] and engine.expected_leds[SUNNY_LED][0] == "on"
+    assert engine.applied["scenes"] == ["day_sunny"] and engine.look_watch.expected_leds[SUNNY_LED][0] == "on"
     await engine.tick()
     assert engine.last_status.hand_change["outcome"] == "put_back" and engine.last_status.hold.active is False
 
@@ -236,11 +236,11 @@ async def test_a_restore_during_the_entry_fade_fades_on(engine, fake_ha):
     assert fake_ha.calls[-1][3] == {"scene": SUNNY, "duration": 900}
     assert _restores(fake_ha) == []
     assert engine.transition == transition  # the chapter still arrives when it would have
-    assert engine.expected_leds[SUNNY_LED][0] == "on" and engine.expected_leds[SUNNY_LED][1] > time.time() + 900
+    assert engine.look_watch.expected_leds[SUNNY_LED][0] == "on" and engine.look_watch.expected_leds[SUNNY_LED][1] > time.time() + 900
     assert _said(engine) == [f"{TEXT}: put back"]
     await fake_ha.fire(EVENING_LED, "off")  # the fade's end: the scene is pressed, its LED lights
     await fake_ha.fire(SUNNY_LED, "on")
-    assert SUNNY_LED in engine.active_leds and SUNNY_LED not in engine.expected_leds  # the look landed
+    assert SUNNY_LED in engine.look_watch.active_leds and SUNNY_LED not in engine.look_watch.expected_leds  # the look landed
     assert engine._hand_task is None
     await _judged()
     assert not engine.hold.active and len(_said(engine)) == 1
@@ -256,7 +256,7 @@ async def test_a_restore_that_fades_on_is_not_checked_for_landing(engine, fake_h
     # integration lets go of that light and the fade does not press the scene at its end. Nothing waits to undo that.
     assert engine._put_back is None and engine._put_back_task is None
     fake_ha.calls.clear()
-    engine.expected_leds[SUNNY_LED] = ("on", time.time() - 1)  # the fade's end, plus its minute, has come
+    engine.look_watch.expected_leds[SUNNY_LED] = ("on", time.time() - 1)  # the fade's end, plus its minute, has come
     await asyncio.sleep(STILL)
     await _settle()
     assert fake_ha.calls == [] and _said(engine) == [f"{TEXT}: put back"]
@@ -441,8 +441,8 @@ async def test_a_change_to_another_look_is_not_folded(engine, fake_ha):
     await engine.tick()
     await _settle()
     await fake_ha.fire(CLOUDY_LED, "on")
-    for k in list(engine.expected_leds):
-        engine.expected_leds[k] = (engine.expected_leds[k][0], time.time() - 1)
+    for k in list(engine.look_watch.expected_leds):
+        engine.look_watch.expected_leds[k] = (engine.look_watch.expected_leds[k][0], time.time() - 1)
     await _wall(fake_ha, PORCH, led=CLOUDY_LED)  # and Porch Pendant is switched off on the new look
     await _judged()
     assert _said(engine) == [f"{TEXT}: not put back, the look changed"]
@@ -622,14 +622,14 @@ async def test_another_off_button_is_put_back(engine, fake_ha, occupied_only):
 # ----------------------------------------------------------------------------- the restore itself
 async def test_restore_is_not_a_hand_change(engine, fake_ha):
     await _ready(engine, fake_ha)
-    engine.active_leds.clear()  # as after a restart: the active LEDs are rebuilt at the next apply
+    engine.look_watch.active_leds.clear()  # as after a restart: the active LEDs are rebuilt at the next apply
     await _wall(fake_ha, pressed=EVENING_LED)
     await _until_restored(fake_ha, 1)
     assert len(_restores(fake_ha)) == 1
     await fake_ha.fire(EVENING_LED, "off")  # the restore's press: the other scene's LED goes out, the look's lights
     await _landed(fake_ha)
     assert engine._hand_task is None  # the look's LED coming on was expected: not another scene pressed
-    assert SUNNY_LED in engine.active_leds
+    assert SUNNY_LED in engine.look_watch.active_leds
     await _judged()
     await _still()
     assert not engine.hold.active and len(_restores(fake_ha)) == 1
@@ -746,8 +746,8 @@ async def test_gives_up_after_ten_in_a_chapter(engine, fake_ha, monkeypatch):
     await _settle()
     assert not engine.hold.active and engine.applied["chapter_id"] == "daytime_pm"
     await _landed(fake_ha)
-    for k in list(engine.expected_leds):
-        engine.expected_leds[k] = (engine.expected_leds[k][0], time.time() - 1)
+    for k in list(engine.look_watch.expected_leds):
+        engine.look_watch.expected_leds[k] = (engine.look_watch.expected_leds[k][0], time.time() - 1)
     await _wall(fake_ha)
     await _until_restored(fake_ha, 12)  # the afternoon chapter's own look, then its restore
     assert len(_restores(fake_ha)) == 12 and not engine.hold.active
@@ -922,8 +922,8 @@ async def test_two_storylines_do_not_share_a_wait(engine, store, fake_ha, tmp_pa
     await ext.tick()
     await _settle()
     await fake_ha.fire(yard_led, "on")
-    for k in list(ext.expected_leds):
-        ext.expected_leds[k] = (ext.expected_leds[k][0], time.time() - 1)
+    for k in list(ext.look_watch.expected_leds):
+        ext.look_watch.expected_leds[k] = (ext.look_watch.expected_leds[k][0], time.time() - 1)
     fake_ha.calls.clear()
     await _wall(fake_ha)  # the building's lights at a wall
     await asyncio.sleep(0.05)

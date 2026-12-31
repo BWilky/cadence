@@ -844,7 +844,7 @@ async def test_the_look_waits_while_a_change_by_hand_is_judged(engine, fake_ha, 
     fake_ha.set("light.bar", "on", brightness=200)
     await _lit(engine, fake_ha)
     await fake_ha.fire(LED, "on")  # the look has landed
-    engine.expected_leds.clear()
+    engine.look_watch.expected_leds.clear()
     await _cut_off(engine, fake_ha, NINE, NINE + HOUR)
     await fake_ha.fire("light.bar", "off")  # someone at a wall control, just after the connection
     await fake_ha.fire(LED, "off")

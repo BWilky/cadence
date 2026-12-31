@@ -52,7 +52,7 @@ def save_lamp_group(engine: Engine, g: LampGroup) -> LampGroup:
             raise ValueError(f"{lamp} is the keypad light of {keypad[lamp]}: it cannot be a lamp")
     engine.store.put(KIND_LAMP_GROUP, g.id, g.model_dump())
     engine.mirror.all()  # a lamp joining or leaving, or a new floor, changes what they hold
-    engine._watch(engine._look_lights or ())  # a switch that joined is watched at once, not from the next look
+    engine.look_watch.watch_again(engine.look_watch.lights or ())  # a switch that joined is watched at once, not from the next look
     engine.wake()
     return g
 
@@ -87,7 +87,7 @@ async def lamp_overlaps(engine: Engine) -> dict[str, list[dict]]:
 def delete_lamp_group(engine: Engine, group_id: str) -> bool:
     deleted = engine.store.delete(KIND_LAMP_GROUP, group_id)
     engine.mirror.all()
-    engine._watch(engine._look_lights or ())
+    engine.look_watch.watch_again(engine.look_watch.lights or ())
     engine.wake()
     return deleted
 

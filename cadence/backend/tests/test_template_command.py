@@ -343,7 +343,7 @@ async def test_a_long_fade_keeps_expecting_led_changes_until_it_is_over(engine, 
     fake_ha.set("switch.led_day_sunny", "on")  # the running look has landed
     await engine.tick()
     assert await commands.handle(engine, _swap(fade_minutes=45))  # the chapter's own fade is 20 minutes
-    want, until = engine.expected_leds["switch.led_day_sunny"]
+    want, until = engine.look_watch.expected_leds["switch.led_day_sunny"]
     assert want == "off" and until - time.time() > 45 * 60
 
 

@@ -210,9 +210,9 @@ async def test_the_live_rows_say_a_switch_cannot_dim(engine, fake_ha):
 
 async def test_a_switch_is_always_in_the_hand_watch(engine, fake_ha):
     _switch_look(engine, fake_ha)
-    engine._watch(())
+    engine.look_watch.watch_again(())
     assert engine.hands._switches == {"switch.s"}
-    engine._watch({"switch.kp_other", "light.a"})
+    engine.look_watch.watch_again({"switch.kp_other", "light.a"})
     assert engine.hands._switches == {"switch.s", "switch.kp_other"}
 
 

@@ -113,8 +113,8 @@ async def test_hand_change_holds_and_resume_releases(engine, fake_ha):
     _freeze(engine, datetime(2026, 9, 22, 9, 0, tzinfo=TZ))
     await engine.tick()
     await fake_ha.fire("switch.led_day_sunny", "on")  # the look's own LED lights as expected
-    for k in list(engine.expected_leds):
-        engine.expected_leds[k] = (engine.expected_leds[k][0], time.time() - 1)
+    for k in list(engine.look_watch.expected_leds):
+        engine.look_watch.expected_leds[k] = (engine.look_watch.expected_leds[k][0], time.time() - 1)
     await fake_ha.fire("switch.led_day_sunny", "off")  # someone turns the look off at a keypad
     await engine.tick()
     assert kinds(engine)[-1] == ("hold", "hold")
