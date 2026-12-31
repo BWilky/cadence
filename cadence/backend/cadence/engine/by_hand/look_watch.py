@@ -44,6 +44,14 @@ class LookWatch:
                     out.add(link.led_entity)
         return out
 
+    def knows(self, led: str) -> bool:
+        """Whether it is the LED of a keypad scene, or one still expected to change."""
+        return led in self.expected_leds or led in self.every_led()
+
+    def waiting(self) -> list[tuple[str, float]]:
+        """The LEDs still expected to light, each with the end of its grace time."""
+        return [(led, until) for led, (want, until) in self.expected_leds.items() if want == "on"]
+
     def expect(self, new_leds: set[str], until: float) -> None:
         """Our LEDs should light; LEDs of scenes we're leaving should go dark. Whatever sends them (a look, a restore,
         a fade-off) sets them for what is on now: nothing is taken up after a start any more (`take_up`)."""
@@ -58,6 +66,17 @@ class LookWatch:
                 self.active_leds.discard(led)
                 self.expected_leds[led] = ("off", until)
 
+    def expect_too(self, leds: Iterable[str], until: float) -> None:
+        """These should light as well, beside those of the look that is on (a scene tried)."""
+        for led in leds:
+            if not self.ha.is_on(led):
+                self.expected_leds[led] = ("on", until)
+
+    def forget(self, led: str) -> None:
+        """Nothing is expected of this LED any more, lit or not."""
+        self.active_leds.discard(led)
+        self.expected_leds.pop(led, None)
+
     def take_up(self, connected: bool, want: tuple | None) -> None:
         """After a start, the look that was on before it is watched again, so the look's own LED going off is noticed
         as it is after an apply. Once per start, on a tick connected to Home Assistant from its beginning (an earlier one
@@ -68,7 +87,7 @@ class LookWatch:
         active, as if they had just been seen to land, and its lights are asked for as an apply asks. While any of its
         LEDs has no known state yet (the Lutron integration still loading), the next tick tries again. An LED that is
         off is not taken: nothing is judged about what happened while Cadence was stopped. Nothing is sent, held or said
-        here; whether a later change is judged is `_check_led`'s, as always."""
+        here; whether a later change is judged is `KeypadChanges.led_changed`'s, as always."""
         if not (connected and self.ha.connected.is_set()):
             return  # (a later tick, the first connected one, does it)
         a = self.ask.applied()

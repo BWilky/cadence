@@ -1,5 +1,5 @@
-"""The Cadence engine: decides which chapter and variant the building should be in, applies it,
-and watches for people changing things by hand."""
+"""The Cadence engine: decides which chapter and variant the building should be in, and applies it. What notices people changing
+things by hand is in `by_hand/`."""
 
 from __future__ import annotations
 
@@ -1137,7 +1137,7 @@ class Engine:
             watched |= members
             if entity_id in members and new and new.get("state") == "on" and self._seen(ref, s).on:
                 self.motion_last_on[ref] = time.time()
-        if entity_id in self.look_watch.expected_leds or entity_id in self.look_watch.every_led():
+        if self.look_watch.knows(entity_id):
             self.keypad_changes.led_changed(entity_id, old, new)
             self.wake()
             return
@@ -1213,7 +1213,7 @@ class Engine:
                 r.music = self._music_rows(ch, choice)
                 r.music_name = self._choice_name(choice)
 
-    # ------------------------------------------------------------------ override detection
+    # ------------------------------------------------------------------ the look that is on, and changes by hand (`by_hand/`)
     @property
     def _hold_chapter(self) -> Chapter | None:
         """The chapter whose choice a change by hand follows, and whose a hold begun now is: the one running."""
@@ -1242,7 +1242,6 @@ class Engine:
             return "no look is on"
         return None
 
-    # ------------------------------------------------------------------ put them back
     def _look_is_on(self, src: date, chapter_id: str) -> bool:
         """Whether the look of `src`'s chapter `chapter_id` is on: `applied` is that chapter's record, the look was really sent, and
         "run only when occupied" has not emptied the building since, nor is fading it off. Every look that goes out writes a new
@@ -1263,6 +1262,7 @@ class Engine:
         self._stop_fades()
 
     def _fade_over(self) -> None:
+        """The look is there at once: the record of its slow fade ends."""
         self.transition = None
         self._persist_runtime()
 
@@ -3793,7 +3793,7 @@ class Engine:
         if current is not None and chapter_obj is not None:
             self._running = Running(chapter_obj, current, src_day, carried=carried, of_the_night=night is not None and carried)
         if self._chapter_on != last_on:
-            self.put_back.chapter_restores = 0  # a chapter run begins: its restores count from 0
+            self.put_back.chapter_began()
         # How long a hold begun from now on lasts, while the running chapter can end (None: until the next chapter). Set
         # with what runs, before anything can begin a hold, so that one begun as an end passes never reads the last chapter's.
         self.hold.chapter_end = None
@@ -5318,8 +5318,7 @@ class Engine:
                 self._presence_in_use(now, "a light was switched on")
                 p.lit = True
                 if off_led:
-                    self.look_watch.active_leds.discard(off_led)
-                    self.look_watch.expected_leds.pop(off_led, None)
+                    self.look_watch.forget(off_led)
                 self._presence_hold_pending = "lights switched on in the empty building"
                 self._log("info", "presence", "In use (a light was switched on by hand)")
                 self._event("lights_on", by_hand=True)
@@ -5870,9 +5869,7 @@ class Engine:
         with self.exec.deliberate():  # someone's press: a change it makes is theirs, not a look Cadence applied
             leds = await self.exec.apply_scene(scene)
         until = time.time() + self.settings().override_grace_seconds
-        for led in leds:
-            if not self.ha.is_on(led):
-                self.look_watch.expected_leds[led] = ("on", until)
+        self.look_watch.expect_too(leds, until)
         self.wake()
 
     # ------------------------------------------------------------------ status
@@ -5909,9 +5906,7 @@ class Engine:
             sunrise = sr.isoformat() if sr else None
             sunset = ss.isoformat() if ss else None
         fading = [
-            {"led": led, "want": want, "until": datetime.fromtimestamp(until, self.tz).isoformat()}
-            for led, (want, until) in self.look_watch.expected_leds.items()
-            if want == "on"
+            {"led": led, "want": "on", "until": datetime.fromtimestamp(until, self.tz).isoformat()} for led, until in self.look_watch.waiting()
         ]
         sky = self.sky_reading
         return EngineStatus(

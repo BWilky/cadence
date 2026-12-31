@@ -15,9 +15,9 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Literal
 
-# How long calls, starts and light changes are kept: longer than the longest wait to put the lights back (the engine's
+# How long calls, starts and light changes are kept: longer than the longest wait to put the lights back (`put_back`'s
 # STILL_MAX_S, 60) plus SETTLE_S and BEFORE_S, so a change made at its start is still known when it ends (a test holds
-# the engine to it).
+# them to it).
 KEEP_S = 90
 BEFORE_S = 5  # a call this long before the change can be its cause
 AROUND_S = 3  # a light that changed this long before the LED change, or within SETTLE_S after, is part of it

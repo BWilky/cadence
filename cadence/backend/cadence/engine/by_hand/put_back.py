@@ -98,14 +98,18 @@ class PutBack:
         # ends) and the engine stopping end it; nothing a lamp does touches it.
         self.landing: asyncio.Task | None = None
         self.restores: deque[float] = deque()  # when restores were sent (the limit)
-        self.chapter_restores = 0  # restores since the chapter that is on came on (the tick starts it again)
+        self.chapter_restores = 0  # restores since the chapter that is on came on (`chapter_began`)
         self.last_restore: tuple[set[str], float] | None = None  # the LEDs the last restore expects, and until when
+
+    def chapter_began(self) -> None:
+        """A chapter run begins: its restores count from 0."""
+        self.chapter_restores = 0
 
     def stops(self, look: tuple | None, holds: int, since: float | None = None) -> str | None:
         """Why the look `look` may not be put back now (in plain words), or None when it may: no hold has begun since
         `holds` were counted, Home Assistant is connected (and has not reconnected since `since`, the wait's first change:
-        what it did in between is not known), Cadence is running the look, as `_check_led` asks (`Asks.why_not`), and
-        it is still the look that was on."""
+        what it did in between is not known), Cadence is running the look, as
+        `KeypadChanges.led_changed` asks (`Asks.why_not`), and it is still the look that was on."""
         if self.hold.active or holds != self.hold.begun:
             return "a hold began"
         if not self.ha.connected.is_set():
@@ -170,18 +174,7 @@ class PutBack:
             self.tell.log("info", "override", f"{text}: not put back, {why}", {**detail, "outcome": None})
             return
         self.cancel()  # a restore still being sent finishes (it is said and counted); its landing check is apart
-        now = self.watch.clock()
-        while self.restores and now - self.restores[0] >= RESTORES_WITHIN_S:
-            self.restores.popleft()
-        if len(self.restores) >= RESTORES or self.chapter_restores >= RESTORES_PER_CHAPTER:
-            reason = f"{text}: keeps being changed, so Cadence has stopped putting it back"
-            if not keypad:  # a lamp: left as it was set, marked by hand, and nothing holds
-                self.tell.log("warning", "override", reason, {**detail, "outcome": "gave_up"})
-                self.telling.keep(when, text, "gave_up")
-                return
-            self.hold.begin(reason, said=False)
-            self.tell.log("warning", "override", f"{reason}: {self.hold.words()}", {**detail, "outcome": "gave_up"})
-            self.telling.keep(when, text, "gave_up")
+        if self._gave_up(text, detail, when, keypad):
             return
         self.wait = {
             "phase": "waiting",  # then "sending"
@@ -199,6 +192,23 @@ class PutBack:
         self.wait_task = task
         self.tasks.add(task)
         task.add_done_callback(self._put_back_done)
+
+    def _gave_up(self, text: str, detail: dict, when: str, keypad: bool) -> bool:
+        """Whether the lights have been put back too often to do it once more (the limits). Then that is said, and a hold begins,
+        but not for a lamp's change alone (not `keypad`)."""
+        now = self.watch.clock()
+        while self.restores and now - self.restores[0] >= RESTORES_WITHIN_S:
+            self.restores.popleft()
+        if len(self.restores) < RESTORES and self.chapter_restores < RESTORES_PER_CHAPTER:
+            return False
+        reason = f"{text}: keeps being changed, so Cadence has stopped putting it back"
+        tail = ""
+        if keypad:  # (a lamp is left as it was set, marked by hand, and nothing holds)
+            self.hold.begin(reason, said=False)
+            tail = f": {self.hold.words()}"
+        self.tell.log("warning", "override", f"{reason}{tail}", {**detail, "outcome": "gave_up"})
+        self.telling.keep(when, text, "gave_up")
+        return True
 
     def _put_back_done(self, task: asyncio.Task) -> None:
         self.tasks.discard(task)
@@ -350,7 +360,7 @@ class PutBack:
         made again once it is held: neither can interleave with a look being applied or a fade-off starting. A restore
         that pressed its scenes is then checked for landing, apart from any wait (`_check_landing`; not in a dry run,
         which cannot light an LED). One that restarted the look's slow fade is not checked: during a fade a change by
-        hand is the integration's override (`_on_lutron_released`)."""
+        hand is the integration's override (`KeypadChanges.lutron_released`)."""
         w = self.wait
         if w is None:
             return
