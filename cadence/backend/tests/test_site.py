@@ -41,7 +41,7 @@ def test_engines_are_built_in_order_and_share_the_lock(store, fake_ha, tmp_path)
     store.put("storyline", "cabins", {"id": "cabins", "name": "Cabins", "order": 1})
     site = _site(store, fake_ha, tmp_path)
     assert list(site.engines) == ["main", "cabins", "exterior"]
-    assert len({id(e._lock) for e in site.engines.values()}) == 1
+    assert len({id(e.lock) for e in site.engines.values()}) == 1
     assert len({id(e._wake) for e in site.engines.values()}) == 1
     assert [s.name for s in site.storylines()][1:] == ["Cabins", "Exterior"]
 
@@ -93,7 +93,6 @@ async def test_start_and_stop_run_and_end_the_loop(store, fake_ha, tmp_path):
     site.start()
     await asyncio.sleep(0.1)
     assert site.main.last_status is not None and site.engine("exterior").last_status is not None
-    assert site.main._task is None  # the engines' own loops are not started
     await site.stop()
     gone = {eid for eid, state, _ in fake_ha.posted if state == "unavailable"}
     assert {"sensor.cadence_status", "sensor.cadence_exterior_status"} <= gone

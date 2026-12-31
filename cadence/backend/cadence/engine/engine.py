@@ -4,7 +4,6 @@ things by hand is in `by_hand/`."""
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import logging
 import time
 from collections.abc import Callable, Iterable
@@ -127,7 +126,7 @@ class Engine:
         self.store = store
         self.storyline = storyline
         self.primary = storyline == MAIN  # says the lines about the whole site, and runs what is done once for it
-        self._removed = False  # its storyline was removed (`leave`): it sends, writes and says nothing any more
+        self.removed = False  # its storyline was removed (`leave`): it sends, writes and says nothing any more
         self._listening: list[Callable[[], Any]] = []  # takes each of its listeners off again
         self.opts = opts
         self.emit = emit
@@ -170,9 +169,7 @@ class Engine:
         # The site's other engines, asked for when Away, which is the site's, is added or sent to (a lone engine: none).
         self.others: Callable[[], Iterable[Engine]] = others or (lambda: ())
         self._wake = wake if wake is not None else asyncio.Event()  # shared, when given, by the engines of one site
-        self._task: asyncio.Task | None = None
-        self._stop = False
-        self._lock = lock if lock is not None else asyncio.Lock()
+        self.lock = lock if lock is not None else asyncio.Lock()  # one tick at a time, over every engine of a site
 
         # Runtime state (persisted lightly so a restart doesn't re-fire the current chapter)
         rt = Kept.read(store)
@@ -234,7 +231,7 @@ class Engine:
             ask,
             tell,
             exec=self.exec,
-            lock=self._lock,
+            lock=self.lock,
             decision=self.decision,
             rules_today=self.rules_today,
             defaults=self.defaults,
@@ -256,7 +253,7 @@ class Engine:
             tell,
             status=lambda: self.last_status,
             tz=place.tz,
-            own_dry_run=self._own_dry_run,
+            own_dry_run=self.own_dry_run,
             let_go=let_go,
             rename_event=lambda before, reason: self.day_journal.rename_hold(before, reason),
         )
@@ -295,7 +292,7 @@ class Engine:
             registries=self.registries,
             hold=self.hold,
             telling=self.telling,
-            lock=self._lock,
+            lock=self.lock,
             judging=lambda: self.keypad_changes.judging_now() or self.lamp_changes.judging_now(),
             fade=lambda: self.look_on.transition,
             fade_over=self.look_on.fade_over,
@@ -336,7 +333,7 @@ class Engine:
             ask,
             tell,
             place,
-            lock=self._lock,
+            lock=self.lock,
             rows=self.rows,
             decision=self.decision,
             look_on=self.look_on,
@@ -411,7 +408,7 @@ class Engine:
         self.by_request = ByRequest(
             ask,
             tell,
-            lock=self._lock,
+            lock=self.lock,
             exec=self.exec,
             lamps=self.lamps,
             rows=self.rows,
@@ -599,12 +596,7 @@ class Engine:
             self.activity.log("info", "music", note)
 
     # ------------------------------------------------------------------ lifecycle
-    def start(self) -> None:
-        self._task = asyncio.create_task(self.run(), name="cadence-engine")
-
     async def stop(self) -> None:
-        self._stop = True
-        self._wake.set()
         self.exec.cancel_all_fades()
         self.lamps.shutdown()  # keeps a lamp fade's saved plan for the restart, whatever is saved on the way out
         try:
@@ -631,10 +623,6 @@ class Engine:
         pending, self.keypad_changes.pending = self.keypad_changes.pending, None
         if pending is not None:  # (a task cancelled before its first step never reaches its own `finally`)
             self.keypad_changes.say_unsaid(pending)
-        if self._task:
-            self._task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await self._task
         await self.publisher.mark_unavailable()
 
     async def leave(self) -> None:
@@ -648,7 +636,7 @@ class Engine:
         a server closing down): they hear of their cancel once the entities are out. What still holds the engine afterwards (a
         web request that was waiting for the lock) finds that it sends nothing (`is_dry_run`), writes nothing (the closed view)
         and tells the pages nothing."""
-        self._stop = self._removed = True
+        self.removed = True
         self.store.close()
         self.emit = self.exec.emit = lambda message: None
         self.others = lambda: ()
@@ -680,7 +668,6 @@ class Engine:
         """Every task of this engine's own not done yet, whatever began it; none of another storyline's."""
         loop = asyncio.get_running_loop()
         tasks = [
-            self._task,
             self.keypad_changes.task,
             *self.look_watch.tasks,
             *self.put_back.tasks,
@@ -736,9 +723,9 @@ class Engine:
     def is_dry_run(self) -> bool:
         """Whether nothing may be sent: the add-on's switch or the site's is on, or, for another storyline than the first
         (which has none of its own), this storyline's. An engine whose storyline was removed never sends again."""
-        return bool(self._removed or self.opts.dry_run or self.settings().dry_run) or self._own_dry_run()
+        return bool(self.removed or self.opts.dry_run or self.settings().dry_run) or self.own_dry_run()
 
-    def _own_dry_run(self) -> bool:
+    def own_dry_run(self) -> bool:
         """Whether this storyline is in the dry run of its own. The first one has none, and its document is not asked."""
         return not self.primary and bool((self.store.base.get(KIND_STORYLINE, self.storyline) or {}).get("dry_run"))
 
@@ -798,25 +785,7 @@ class Engine:
             log.exception("the last tick of a dry run failed (storyline %s)", self.storyline)
 
     # ------------------------------------------------------------------ helpers
-    # ------------------------------------------------------------------ main loop
-    async def run(self) -> None:
-        self.activity.log("info", "system", f"Cadence engine starting (dry run: {self.is_dry_run()})")
-        while not self._stop:
-            # Cleared before the tick, not after: a sensor that changes while the tick runs must start the
-            # next one at once, not after the idle wait (someone walking into a dark building is waiting).
-            self._wake.clear()
-            try:
-                async with self._lock:
-                    await self.tick()
-            except asyncio.CancelledError:
-                raise
-            except Exception:  # noqa: BLE001
-                log.exception("engine tick failed")
-            try:
-                await asyncio.wait_for(self._wake.wait(), timeout=max(5, self.settings().tick_seconds))
-            except TimeoutError:
-                pass
-
+    # ------------------------------------------------------------------ the tick
     def template_outlook(self, s: Settings) -> dict[str, dict]:
         """What changing today to each template would mean, for whoever is about to: whether it runs only when occupied, so that
         nothing comes on until somebody is there."""
@@ -944,7 +913,7 @@ class Engine:
         """The latest status. When nothing has looked at the building yet (a start, or a storyline just added) it is worked out
         now, under the lock: one tick at a time, the site's own passes included."""
         if self.last_status is None:
-            async with self._lock:
+            async with self.lock:
                 if self.last_status is None:  # (unless a tick ran while this waited)
                     await self.tick()
         return self.last_status

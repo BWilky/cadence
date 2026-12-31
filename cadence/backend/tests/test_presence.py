@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 from cadence.api.routes import build_router
 from cadence.engine.engine import KIND_PLAN, KIND_SCENE, KIND_TEMPLATE, Engine
 from cadence.engine.overlays.only_occupied import timeout_minutes
+from cadence.engine.site import Site
 from cadence.models import CadenceScene, PresenceConfig, PresenceRuntime, SceneLink, Template, TimeoutBand
 from cadence.services import planner
 
@@ -519,7 +520,9 @@ async def test_mode_starting_with_someone_in_a_dark_building_lights_it(engine, f
     assert _sent(fake_ha) == [LOOK] and engine.only_occupied.record.state == "in_use"
 
 
-async def test_a_change_during_a_tick_is_not_slept_through(engine, fake_ha):
+async def test_a_change_during_a_tick_is_not_slept_through(engine, store, fake_ha):
+    site = Site(fake_ha, store, engine.opts, lambda e: None)  # (whose loop is the one that runs)
+    engine = site.main
     _setup(engine, fake_ha)
     real, ticks = engine.tick, []
 
@@ -530,9 +533,9 @@ async def test_a_change_during_a_tick_is_not_slept_through(engine, fake_ha):
         await real()
 
     engine.tick = tick  # type: ignore[method-assign]
-    engine.start()
+    site.start()
     await asyncio.sleep(0.3)
-    await engine.stop()
+    await site.stop()
     assert 2 <= len(ticks) <= 4  # picked up at once, and no busy loop
 
 

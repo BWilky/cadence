@@ -127,8 +127,8 @@ async def _away(engine: Engine, data: dict, who: str | None) -> tuple[bool, str]
         return False, message
 
     action = str(given("action") or "add").strip().lower()
-    async with engine._lock:
-        if engine._removed:  # its storyline went while this waited: the periods are the site's, and are left alone
+    async with engine.lock:
+        if engine.removed:  # its storyline went while this waited: the periods are the site's, and are left alone
             return False, "This storyline was removed"
         today = engine.now().date()
         if action == "add":

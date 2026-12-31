@@ -559,7 +559,7 @@ async def test_a_hold_for_a_change_during_the_wait_waits_for_the_lock(engine, fa
     await _wall(fake_ha)
     await _judged()
     fake_ha.set("person.sam", "home", user_id="u-sam", friendly_name="Sam")
-    async with engine._lock:  # a tick part-way through applying a look
+    async with engine.lock:  # a tick part-way through applying a look
         await _hear(fake_ha, call("light", "turn_off", "dash1", user="u-sam", entity_id=PORCH))
         await _switch(fake_ha, PORCH, "off", ctx("dash1", user="u-sam"))
         await _still()
@@ -664,7 +664,7 @@ async def test_a_restore_waits_for_a_look_being_applied(engine, fake_ha):
     _freeze(engine, NINE.replace(hour=11, minute=50))  # Daytime Meal
 
     async def locked_tick() -> None:
-        async with engine._lock:  # as the engine's loop runs it
+        async with engine.lock:  # as the engine's loop runs it
             await engine.tick()
 
     await locked_tick()  # the wait comes due while the new chapter's look is being applied

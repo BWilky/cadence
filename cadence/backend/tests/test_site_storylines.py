@@ -203,7 +203,7 @@ async def test_a_storyline_is_added_while_the_site_runs(store, fake_ha, tmp_path
     assert list(site.engines) == ["main", "exterior"] and site.main.running == {"main", "exterior"}
     assert [s.id for s in site.storylines()] == ["main", "exterior"]
     ext = site.engine("exterior")
-    assert ext._lock is site.main._lock and ext._wake is site.main._wake and ext.ha_scenes is site.main.ha_scenes
+    assert ext.lock is site.main.lock and ext._wake is site.main._wake and ext.ha_scenes is site.main.ha_scenes
     assert ext.switches is site.switches
     assert ext.templates() == {} and str(ext.place.tz()) == ZONE and ext.place.where["time_zone"] == ZONE
     assert ext.settings().resend_after_minutes == 10

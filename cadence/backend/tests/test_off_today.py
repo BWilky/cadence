@@ -658,7 +658,7 @@ async def test_a_press_in_the_middle_of_a_tick_waits_for_it_and_stops_what_it_be
 
 async def _locked(e: Engine) -> None:
     """A tick as the loop runs one (`Site.tick_all`): under the lock."""
-    async with e._lock:
+    async with e.lock:
         await e.tick()
 
 
