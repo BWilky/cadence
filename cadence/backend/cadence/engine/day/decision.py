@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from typing import NamedTuple
 
-from ...models import DayPlan, RuleMatch, Settings, Template
+from ...models import DayPlan, RuleMatch, Settings, Template, TemplateKind
 from ...store import KIND_TEMPLATE, Store
 from ...storylines import StorylineStore
 from ..rules import cannot_tell, match_rule, named_conditions, reads_sensor, waits_on_calendar
@@ -31,6 +32,131 @@ class Judging(NamedTuple):
         return self.matches[0] if self.matches else None
 
 
+@dataclass(frozen=True)
+class DayContext:
+    """A day whose template is asked for (`decide_day`), and what is known of it."""
+
+    day: date
+    now: datetime
+    settings: Settings
+    plan: DayPlan | None  # what a person chose for the day, or the rule that took it
+    rules: DayDecision  # judges its rules, when asked: the calendars, the conditions and the sensors are read only then
+    details: bool = True  # today, while the default stands: also which rules may still take it, which has them judged
+
+
+@dataclass(frozen=True)
+class Decision:
+    """Which template a day runs, and why."""
+
+    kind: TemplateKind
+    template_id: str | None
+    reason: str
+    rule_id: str | None = None
+    rule_name: str | None = None
+    decided: bool = False  # a rule took the day: it is on its plan
+    predicted: bool = False  # a day ahead, as its calendars and its date tell it now
+    conflicts: list[RuleMatch] = field(default_factory=list)  # the other rules that held
+    pending: list[RuleMatch] = field(default_factory=list)  # the rules that may still take the day
+
+
+def decide_day(ctx: DayContext) -> Decision:
+    """How a day's template is chosen: the first of these that says. Nothing is written here."""
+    return (
+        own_chapters(ctx)  # the day has chapters of its own
+        or chosen_by_hand(ctx)  # a person picked its template
+        or already_decided(ctx)  # a rule took the day
+        or past_day(ctx)  # none did: it ran on the default
+        or today_so_far(ctx)  # it runs on the default, until a rule takes it
+        or day_ahead(ctx)  # the first rule that holds, or the default
+    )
+
+
+def own_chapters(ctx: DayContext) -> Decision | None:
+    if ctx.plan is None or ctx.plan.chapters is None:
+        return None
+    return Decision("own", None, "own chapters")
+
+
+def chosen_by_hand(ctx: DayContext) -> Decision | None:
+    if ctx.plan is None or not ctx.plan.template_id:
+        return None
+    return Decision("custom", ctx.plan.template_id, "chosen for this day")
+
+
+def already_decided(ctx: DayContext) -> Decision | None:
+    d = ctx.plan.decision if ctx.plan is not None else None
+    if d is None:
+        return None
+    rules = ctx.settings.rules
+    return Decision(
+        "rule",
+        d.template_id,
+        " · ".join([d.rule_name, *([d.why] if d.why else []), *([LAST_KNOWN] if d.last_known else [])]),
+        rule_id=d.rule_id,
+        rule_name=d.rule_name,
+        decided=True,
+        conflicts=[
+            RuleMatch(rule_id=r, rule_name=next((x.name for x in rules if x.id == r), r), template_id=None) for r in d.matched if r != d.rule_id
+        ],
+    )
+
+
+def past_day(ctx: DayContext) -> Decision | None:
+    """A past day no rule took ran on the default, and that is what it is: its rules are not judged again, so that a booking added
+    after the day was fixed does not change the night that runs on from it past midnight."""
+    return the_default(ctx.settings) if ctx.day < ctx.now.date() else None
+
+
+def today_so_far(ctx: DayContext) -> Decision | None:
+    """Today, which a rule takes in the tick alone (`RulesToday.scan`). While the day is open the default is provisional: `pending`
+    has the rules that may still take it, and the reason says so when what a calendar last said left it to the default
+    (`LAST_KNOWN`). Once it is fixed nothing judges it."""
+    day, s, rules = ctx.day, ctx.settings, ctx.rules
+    if day != ctx.now.date():
+        return None
+    runs = the_default(s)
+    if not ctx.details or not rules.scan_open(s, ctx.now):
+        return runs
+    dated = rules.judge_rules(day, s, live=False)
+    if dated.waits:  # (only a rule that waits on a calendar can have been told by what one last said)
+        judged = rules.judge_day(day, s, live=True)
+        if judged.first is None and judged.last_known:
+            runs = replace(runs, reason=f"default · {LAST_KNOWN}")
+    matches, _ = rules.match_rules(day, s, live=True)
+    holding = {m.rule_id for m in matches}
+    return replace(runs, pending=[p for p in dated.pending if p.rule_id not in holding] + matches)
+
+
+def day_ahead(ctx: DayContext) -> Decision:
+    """A day to come, as far as its calendars and its date tell it: no sensor is read."""
+    return by_the_rules(ctx.settings, ctx.rules.judge_day(ctx.day, ctx.settings, live=False))
+
+
+def by_the_rules(s: Settings, judged: Judging) -> Decision:
+    """What a day's rules, judged, give it when nobody has planned it and none has taken it: the first that holds, else the default.
+    Asked of a day ahead, of a fixed day held against its calendars (`FixedDay.compare`) and of an event tried (`try_event`). The
+    reason says when what a calendar last said told a rule, the first or one above it (`LAST_KNOWN`)."""
+    as_known = f" · {LAST_KNOWN}" if judged.last_known else ""
+    m = judged.first
+    if m is None:
+        return replace(the_default(s), reason=f"default{as_known}", pending=judged.pending, predicted=True)
+    order = [r.id for r in s.rules]
+    return Decision(
+        "rule",
+        m.template_id,
+        f"{m.rule_name} · {m.why}{as_known}",
+        rule_id=m.rule_id,
+        rule_name=m.rule_name,
+        predicted=True,
+        conflicts=judged.matches[1:],
+        pending=[p for p in judged.pending if order.index(p.rule_id) < order.index(m.rule_id)],  # only a higher rule can still win
+    )
+
+
+def the_default(s: Settings) -> Decision:
+    return Decision("default" if s.default_template_id else "none", s.default_template_id, "default")
+
+
 class DayDecision:
     def __init__(
         self,
@@ -46,55 +172,9 @@ class DayDecision:
         self.calendars = calendars
         self.conditions = conditions
 
-    def decide(self, day: date, s: Settings, plan: DayPlan | None, *, details: bool = True) -> dict:
-        """How a day's template is chosen. Precedence: the day's own chapters > a manual template choice >
-        the rule that already took the day > (today: nothing more, the default is provisional until a rule
-        takes it; a day ahead: a prediction from calendar and date rules) > the default template.
-
-        A past day no rule took ran on the default, and that is what it is: its rules are not judged again, so that a booking
-        added after the day was fixed does not change the night that runs on from it past midnight.
-
-        A day ahead that a calendar not read leaves to be told is judged on what that calendar last said of it, and the reason
-        says so (`LAST_KNOWN`) when that told a rule, the winner or one above it. So does today's while the day is open and
-        the default stands; once it is fixed nothing judges it, and the reason is "default". Nothing is written here."""
-        if plan and plan.chapters is not None:
-            return {"kind": "own", "template_id": None, "reason": "own chapters"}
-        if plan and plan.template_id:
-            return {"kind": "custom", "template_id": plan.template_id, "reason": "chosen for this day"}
-        if plan and plan.decision:
-            d = plan.decision
-            return {
-                "kind": "rule",
-                "template_id": d.template_id,
-                "reason": " · ".join([d.rule_name, *([d.why] if d.why else []), *([LAST_KNOWN] if d.last_known else [])]),
-                "rule_id": d.rule_id,
-                "rule_name": d.rule_name,
-                "decided": True,
-                "conflicts": [
-                    RuleMatch(rule_id=r, rule_name=next((x.name for x in s.rules if x.id == r), r), template_id=None)
-                    for r in d.matched
-                    if r != d.rule_id
-                ],
-            }
-        today = self.ask.now().date()
-        out = {"kind": "default" if s.default_template_id else "none", "template_id": s.default_template_id, "reason": "default"}
-        if day < today:
-            return out
-        if day > today:
-            return self._predicted(day, s, out)
-        # Today: the default is provisional while rules may still take the day.
-        pending: list[RuleMatch] = []
-        reason = "default"
-        if details and self.scan_open(s):
-            now = self.judge_rules(day, s, live=False)
-            pending = now.pending
-            if now.waits:  # (only a rule that waits on a calendar can have been told by what one last said)
-                judged = self.judge_day(day, s, live=True)
-                if judged.first is None and judged.last_known:
-                    reason = f"default · {LAST_KNOWN}"
-            matches, _ = self.match_rules(day, s, live=True)
-            pending = [p for p in pending if p.rule_id not in {m.rule_id for m in matches}] + matches
-        return {**out, "reason": reason, "pending": pending}
+    def decide(self, day: date, s: Settings, plan: DayPlan | None, *, details: bool = True) -> Decision:
+        """What `day` runs, and why: `decide_day`, asked with what is known of the day now."""
+        return decide_day(DayContext(day=day, now=self.ask.now(), settings=s, plan=plan, rules=self, details=details))
 
     def judge_day(self, day: date, s: Settings, *, live: bool, hand: dict[str, bool] | None = None) -> Judging:
         """The one judging of a day's rules, today's and a coming day's: on what the calendars are read to say now; and where a
@@ -180,25 +260,6 @@ class DayDecision:
                 return False
         return True
 
-    def _predicted(self, day: date, s: Settings, out: dict) -> dict:
-        """How a day ahead is chosen, as far as its calendars and its date tell it; `out` is what it is with no rule."""
-        judged = self.judge_day(day, s, live=False)
-        as_known = f" · {LAST_KNOWN}" if judged.last_known else ""
-        m = judged.first
-        if m is None:
-            return {**out, "reason": f"default{as_known}", "pending": judged.pending, "predicted": True}
-        order = [r.id for r in s.rules]
-        return {
-            "kind": "rule",
-            "template_id": m.template_id,
-            "reason": f"{m.rule_name} · {m.why}{as_known}",
-            "rule_id": m.rule_id,
-            "rule_name": m.rule_name,
-            "predicted": True,
-            "conflicts": judged.matches[1:],
-            "pending": [p for p in judged.pending if order.index(p.rule_id) < order.index(m.rule_id)],  # only a higher rule can still win
-        }
-
     def scan_open(self, s: Settings, now: datetime | None = None) -> bool:
         now = now or self.ask.now()
         return now < at(now.date(), s.rule_scan_until, self.place.tz())
@@ -209,13 +270,8 @@ class DayDecision:
         reads Settings)."""
         return (day.isoformat(), self.calendars.read_at(day), (s.rules, s.named_conditions, s.calendars))
 
-    def template_kind(self, day: date, s: Settings, plan: DayPlan | None = None) -> tuple[str, str | None]:
-        p = plan if plan is not None else self.ask.plan(day)
-        d = self.decide(day, s, p, details=False)
-        return d["kind"], d["template_id"]
-
     def template_for(self, day: date, s: Settings) -> Template | None:
-        _, tid = self.template_kind(day, s)
+        tid = self.decide(day, s, self.ask.plan(day), details=False).template_id
         if not tid:
             return None
         raw = self.store.get(KIND_TEMPLATE, tid)
@@ -227,9 +283,9 @@ class DayDecision:
         also while the storyline's default runs."""
         if plan and plan.occupied is not None:
             return (True, "forced") if plan.occupied else (False, "forced_off")
-        kind, tid = self.template_kind(day, s, plan)
-        if kind == "rule":
-            return bool(tid), "rule"
-        if kind == "own" or tid:
+        runs = self.decide(day, s, plan if plan is not None else self.ask.plan(day), details=False)
+        if runs.kind == "rule":
+            return bool(runs.template_id), "rule"
+        if runs.kind == "own" or runs.template_id:
             return True, "template"
         return False, "none"

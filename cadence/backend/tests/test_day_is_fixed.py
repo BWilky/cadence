@@ -12,6 +12,7 @@ from datetime import date, timedelta
 
 import pytest
 
+from cadence.engine.day.decision import Decision
 from cadence.engine.rules import DayFacts, Switch, waits_on_calendar
 from cadence.models import Chapter, ChapterStart, NamedCondition, TemplateRule
 from cadence.seed import load_seed
@@ -178,14 +179,14 @@ async def test_a_past_day_no_rule_took_is_judged_by_nothing(eng, fake_ha, monkey
     _booking(fake_ha, DAY, "Group visit")
     await _fixed(eng, BOOKED, default=default)
     await _tick(eng, NEXT, 9)
-    s, untaken = eng.settings(), {"kind": "default" if default else "none", "template_id": default, "reason": "default"}
+    s, untaken = eng.settings(), Decision("default" if default else "none", default, "default")
     judged: list = []
     monkeypatch.setattr(eng.decision, "judge_rules", lambda *a, **kw: judged.append(a))
     assert eng.decision.decide(DAY, s, None) == untaken and eng.decision.decide(DAY - timedelta(days=40), s, None) == untaken
     plan = eng.plan(DAY)
-    assert (eng.decision.decide(DAY, s, plan)["kind"], eng.decision.decide(DAY, s, plan)["template_id"]) == ("rule", "standard_day")
+    assert (eng.decision.decide(DAY, s, plan).kind, eng.decision.decide(DAY, s, plan).template_id) == ("rule", "standard_day")
     plan.template_id = "vacant"
-    assert eng.decision.decide(DAY, s, plan)["kind"] == "custom" and judged == []
+    assert eng.decision.decide(DAY, s, plan).kind == "custom" and judged == []
 
 
 async def test_with_no_default_it_is_nothing(eng, fake_ha):

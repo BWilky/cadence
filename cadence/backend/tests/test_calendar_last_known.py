@@ -17,6 +17,7 @@ from datetime import date, timedelta
 import pytest
 
 from cadence.engine.day.calendars import LastRead
+from cadence.engine.day.decision import Decision
 from cadence.models import NamedCondition, TemplateRule
 from cadence.seed import load_seed
 from cadence.services import conditions, day_views, planner
@@ -110,7 +111,7 @@ def _switch(eng, value: bool | None, cid: str = "group", day: date = NEXT) -> No
     assert ok, message
 
 
-def _ahead(eng, day: date) -> dict:
+def _ahead(eng, day: date) -> Decision:
     return eng.decision.decide(day, eng.settings(), eng.plan(day))
 
 
@@ -148,7 +149,7 @@ async def test_the_same_when_every_read_fails(eng, fake_ha):
     await _evening(eng, fake_ha)
     fake_ha.failing[("calendar", "get_events")] = "no answer"
     await _read(eng, DAY, 23, 0)
-    assert _ahead(eng, NEXT)["rule_id"] == "group_in"
+    assert _ahead(eng, NEXT).rule_id == "group_in"
     await _tick(eng, NEXT, 0, 0)
     assert _decision(eng, NEXT) == TAKEN and _marked(eng)
     await _tick(eng, NEXT, 0, 30)
@@ -178,7 +179,7 @@ async def test_a_restart_during_the_outage_before_the_night_is_decided_is_as_bef
     again = make_engine(store, fake_ha, tmp_path)
     await _tick(again, DAY, 23, 30)
     nxt = _ahead(again, NEXT)
-    assert nxt["reason"] == "Every day · every day" and [r.rule_id for r in nxt["pending"]] == ["group_in"]
+    assert nxt.reason == "Every day · every day" and [r.rule_id for r in nxt.pending] == ["group_in"]
     await _tick(again, NEXT, 0, 0)
     assert _decision(again, NEXT) is None and again.last_status.template_kind == "default"
     await _back(again, fake_ha, NEXT, 0, 45)
@@ -192,11 +193,11 @@ async def test_a_calendar_pick_is_kept_as_an_event_is(eng, fake_ha):
     await _tick(eng, DAY, 22, 50)
     await _out(eng, fake_ha)
     why = "switched on by the calendar: Cadence: Occupied"
-    assert _ahead(eng, NEXT)["reason"] == f"Group in · {why} · {WORDS}"
+    assert _ahead(eng, NEXT).reason == f"Group in · {why} · {WORDS}"
     await _tick(eng, NEXT, 0, 0)
     assert _decision(eng, NEXT) == TAKEN and _marked(eng)
     assert _said(eng)[-1] == f"'Group in' takes 2026-09-23: Standard day ({why}), {WORDS}"
-    assert _ahead(eng, AFTER)["reason"] == f"Group in · {why} · {WORDS}"
+    assert _ahead(eng, AFTER).reason == f"Group in · {why} · {WORDS}"
 
 
 @pytest.mark.parametrize("hours", [47, 49])
@@ -207,7 +208,7 @@ async def test_what_a_calendar_said_counts_for_48_hours(eng, fake_ha, hours):
     _booking(fake_ha, DAY, "Youth group", days=3)
     await _tick(eng, DAY, 2, 30)
     await _out(eng, fake_ha, 2, 45)
-    assert _ahead(eng, AFTER)["reason"] == f"Group in · calendar: Youth group · {WORDS}"
+    assert _ahead(eng, AFTER).reason == f"Group in · calendar: Youth group · {WORDS}"
     fake_ha.connected.clear()
     await _read(eng, AFTER, 0, 30)
     fake_ha.connected.set()
@@ -215,10 +216,10 @@ async def test_what_a_calendar_said_counts_for_48_hours(eng, fake_ha, hours):
     nxt = AFTER + timedelta(days=1)
     if hours == 47:
         assert _decision(eng, AFTER) == TAKEN and _marked(eng, AFTER)
-        assert _ahead(eng, nxt)["reason"] == f"Every day · every day · {WORDS}"
+        assert _ahead(eng, nxt).reason == f"Every day · every day · {WORDS}"
         return
     assert _decision(eng, AFTER) is None and eng.last_status.template_kind == "default"  # as before: "Group in" cannot be told
-    assert _ahead(eng, nxt)["reason"] == "Every day · every day"
+    assert _ahead(eng, nxt).reason == "Every day · every day"
     assert all(set(read) == {SOUTH} for read in eng.calendars.last_read.values())  # let go of
     await _tick(eng, AFTER, 12, 0)
     assert _decision(eng, AFTER) is None
@@ -237,7 +238,7 @@ async def test_the_48_hours_are_each_calendar_s_own(eng, fake_ha):
     fake_ha.unanswered_calendars.add(SOUTH)
     await _read(eng, NEXT, 20)
     await _read(eng, NEXT, 23, 59)
-    assert [r.rule_id for r in _ahead(eng, AFTER)["conflicts"]] == ["group_in", "every_day"]
+    assert [r.rule_id for r in _ahead(eng, AFTER).conflicts] == ["group_in", "every_day"]
     _edit(eng, rules=[GROUP_RULE, CHOIR, EVERY_DAY])
     fake_ha.connected.clear()
     await _read(eng, AFTER, 0, 0)
@@ -265,7 +266,7 @@ async def test_a_coming_day_of_which_nothing_is_kept_names_the_calendar(eng, fak
     want = {"group_in": "calendar not loaded", "gone": "calendar not loaded"}
     if out == "no calendar answers":
         want = {"group_in": f'the calendar "{NORTH}" could not be read'}
-    assert {p.rule_id: p.why for p in _ahead(again, NEXT)["pending"]} == want
+    assert {p.rule_id: p.why for p in _ahead(again, NEXT).pending} == want
 
 
 async def test_what_was_read_under_a_clock_far_ahead_does_not_count_for_ever(eng, fake_ha):
@@ -274,17 +275,17 @@ async def test_what_was_read_under_a_clock_far_ahead_does_not_count_for_ever(eng
     later = DAY + timedelta(days=6)
     _booking(fake_ha, later, "Youth group")
     await _tick(eng, DAY + timedelta(days=5), 9, 0)
-    assert _ahead(eng, later)["rule_id"] == "group_in"
+    assert _ahead(eng, later).rule_id == "group_in"
     await _out(eng, fake_ha, 9)
-    assert _ahead(eng, later)["reason"] == "Every day · every day"
+    assert _ahead(eng, later).reason == "Every day · every day"
 
 
 async def test_what_was_read_later_than_the_clock_now_says_does_not_count(eng, fake_ha):
     """The clock was a few hours ahead when NORTH was last read, and is put back: how long ago that was cannot be told."""
     await _evening(eng, fake_ha)
-    assert _ahead(eng, NEXT)["rule_id"] == "group_in"
+    assert _ahead(eng, NEXT).rule_id == "group_in"
     await _out(eng, fake_ha, 19)
-    assert _ahead(eng, NEXT)["reason"] == "Every day · every day"
+    assert _ahead(eng, NEXT).reason == "Every day · every day"
 
 
 async def test_a_read_from_later_than_the_clock_now_says_is_not_fresh(eng, fake_ha):
@@ -295,7 +296,7 @@ async def test_a_read_from_later_than_the_clock_now_says_is_not_fresh(eng, fake_
     assert eng.calendars.cached(NEXT) is None
     _cancel(fake_ha, "Youth group")
     await _tick(eng, DAY, 22, 51)
-    assert _ahead(eng, NEXT)["reason"] == "Every day · every day"
+    assert _ahead(eng, NEXT).reason == "Every day · every day"
 
 
 async def test_a_sensor_rule_above_does_not_settle_a_last_known_day(eng, fake_ha):
@@ -568,7 +569,7 @@ async def test_a_day_judged_while_open_and_taken_by_none_stays_on_the_default(en
     if cancelled:
         _booking(fake_ha, NEXT, "Youth group")
     await _tick(eng, DAY, 22, 50)
-    assert _ahead(eng, NEXT)["kind"] == ("rule" if cancelled else "default")
+    assert _ahead(eng, NEXT).kind == ("rule" if cancelled else "default")
     _cancel(fake_ha, "Youth group")
     await _read(eng, NEXT, 0, 5)
     await _out(eng, fake_ha, 11, day=NEXT)
@@ -589,14 +590,14 @@ async def test_the_coming_days_keep_what_was_known(eng, fake_ha):
     await _evening(eng, fake_ha)
     before = _templates(fake_ha)
     assert before[:2] == [("2026-09-23", "Standard day", "rule"), ("2026-09-24", "Vacant", "rule")]
-    assert _ahead(eng, NEXT)["reason"] == "Group in · calendar: Youth group"
+    assert _ahead(eng, NEXT).reason == "Group in · calendar: Youth group"
     await _out(eng, fake_ha)
     await _tick(eng, DAY, 23, 30)
     nxt, after = _ahead(eng, NEXT), _ahead(eng, AFTER)
-    assert (nxt["rule_id"], nxt["reason"]) == ("group_in", f"Group in · calendar: Youth group · {WORDS}")
-    assert [r.rule_id for r in nxt["conflicts"]] == ["every_day"] and nxt["pending"] == [] and nxt["predicted"]
-    assert (after["rule_id"], after["reason"]) == ("every_day", f"Every day · every day · {WORDS}")
-    assert after["pending"] == [] and after["conflicts"] == []  # judged as on a read: nothing is left to be told
+    assert (nxt.rule_id, nxt.reason) == ("group_in", f"Group in · calendar: Youth group · {WORDS}")
+    assert [r.rule_id for r in nxt.conflicts] == ["every_day"] and nxt.pending == [] and nxt.predicted
+    assert (after.rule_id, after.reason) == ("every_day", f"Every day · every day · {WORDS}")
+    assert after.pending == [] and after.conflicts == []  # judged as on a read: nothing is left to be told
     assert _templates(fake_ha) == before
     assert eng.last_status.tomorrow["template"] == "Standard day"
     view = _client(eng).get("/api/days", params={"start": NEXT.isoformat(), "end": NEXT.isoformat()}).json()[0]
@@ -620,10 +621,10 @@ async def test_the_planner_s_word_on_a_condition_goes_by_what_was_kept_too(eng, 
 async def test_a_coming_day_no_rule_takes_says_it_too(eng, fake_ha):
     _site(eng, GROUP_RULE)
     await _tick(eng, DAY, 22, 50)
-    assert _ahead(eng, NEXT)["reason"] == "default"
+    assert _ahead(eng, NEXT).reason == "default"
     await _out(eng, fake_ha)
     nxt = _ahead(eng, NEXT)
-    assert (nxt["kind"], nxt["template_id"], nxt["reason"], nxt["pending"]) == ("default", "vacant", f"default · {WORDS}", [])
+    assert (nxt.kind, nxt.template_id, nxt.reason, nxt.pending) == ("default", "vacant", f"default · {WORDS}", [])
 
 
 async def test_today_on_the_default_says_it_too(eng, fake_ha):
@@ -657,10 +658,10 @@ async def test_today_is_judged_once_more_for_its_words_only_where_a_rule_waits_o
     judge = eng.decision.judge_day
     monkeypatch.setattr(eng.decision, "judge_day", lambda *a, **kw: (judged.append(a[0]), judge(*a, **kw))[1])
     today = eng.decision.decide(DAY, eng.settings(), None)
-    assert [p.rule_id for p in today["pending"]] == ["guests"] and today["reason"] == "default" and judged == []
+    assert [p.rule_id for p in today.pending] == ["guests"] and today.reason == "default" and judged == []
     await _out(eng, fake_ha, 1)
     judged.clear()
-    assert eng.decision.decide(DAY, eng.settings(), None)["reason"] == f"default · {WORDS}" and judged == [DAY]
+    assert eng.decision.decide(DAY, eng.settings(), None).reason == f"default · {WORDS}" and judged == [DAY]
 
 
 async def test_a_coming_day_goes_with_a_booking_read_on_the_calendar_that_answers(eng, fake_ha):
@@ -670,8 +671,8 @@ async def test_a_coming_day_goes_with_a_booking_read_on_the_calendar_that_answer
     _booking(fake_ha, NEXT, "Rehearsal", SOUTH)
     await _read(eng, DAY, 23, 20)
     nxt = _ahead(eng, NEXT)
-    assert (nxt["rule_id"], nxt["reason"]) == ("choir", f"Choir · calendar: Rehearsal · {WORDS}")
-    assert nxt["pending"] == [] and [r.rule_id for r in nxt["conflicts"]] == ["group_in", "every_day"]
+    assert (nxt.rule_id, nxt.reason) == ("choir", f"Choir · calendar: Rehearsal · {WORDS}")
+    assert nxt.pending == [] and [r.rule_id for r in nxt.conflicts] == ["group_in", "every_day"]
 
 
 async def test_a_coming_day_with_one_calendar_never_read_leans_on_what_the_other_last_said(eng, fake_ha):
@@ -683,8 +684,8 @@ async def test_a_coming_day_with_one_calendar_never_read_leans_on_what_the_other
     fake_ha.unanswered_calendars.add(SOUTH)
     await _read(eng, DAY, 23, 0)
     nxt = _ahead(eng, NEXT)
-    assert (nxt["rule_id"], nxt["reason"]) == ("choir", f"Choir · calendar: Rehearsal · {WORDS}")
-    assert [r.rule_id for r in nxt["pending"]] == ["group_in"]
+    assert (nxt.rule_id, nxt.reason) == ("choir", f"Choir · calendar: Rehearsal · {WORDS}")
+    assert [r.rule_id for r in nxt.pending] == ["group_in"]
     await _tick(eng, NEXT, 0, 0)
     assert _decision(eng, NEXT) is None  # a rule above cannot be told: the day waits, as before
 
@@ -698,7 +699,7 @@ async def test_a_coming_day_that_does_not_rest_on_what_was_kept_does_not_say_so(
     fake_ha.unanswered_calendars.add(SOUTH)
     await _read(eng, DAY, 23, 0)
     nxt = _ahead(eng, NEXT)
-    assert nxt["reason"] == "Every day · every day" and [r.rule_id for r in nxt["pending"]] == ["group_in"]
+    assert nxt.reason == "Every day · every day" and [r.rule_id for r in nxt.pending] == ["group_in"]
 
 
 @pytest.mark.parametrize("own", [False, True], ids=["a template chosen", "its own chapters"])
@@ -717,7 +718,7 @@ async def test_a_coming_day_planned_by_hand_and_given_back_goes_by_what_the_cale
     await _out(eng, fake_ha)
     await eng.template_change.ask({"template_id": "default", "date": NEXT.isoformat(), "replace_own": True}, source="the app")
     await _tick(eng, DAY, 23, 10)
-    assert _ahead(eng, NEXT)["rule_id"] == ("every_day" if cancelled else "group_in")
+    assert _ahead(eng, NEXT).rule_id == ("every_day" if cancelled else "group_in")
     await _tick(eng, NEXT, 0, 0)
     assert _decision(eng, NEXT)[0] == ("every_day" if cancelled else "group_in") and _marked(eng)
 
@@ -726,7 +727,7 @@ async def test_a_reset_of_a_coming_day_keeps_what_was_known(eng, fake_ha):
     await _evening(eng, fake_ha)
     await _out(eng, fake_ha)
     planner.reset_day(eng, NEXT)
-    assert _ahead(eng, NEXT)["reason"].endswith(WORDS)
+    assert _ahead(eng, NEXT).reason.endswith(WORDS)
 
 
 # ---------------------------------------------------------------------------------------------------- when nothing is known
@@ -737,7 +738,7 @@ async def test_a_day_never_read_is_as_before(eng, fake_ha):
     _booking(fake_ha, DAY, "Youth group", days=2)
     fake_ha.unanswered_calendars.add(NORTH)
     await _tick(eng, DAY, 22, 50)
-    assert _ahead(eng, NEXT)["reason"] == "Every day · every day"
+    assert _ahead(eng, NEXT).reason == "Every day · every day"
     for hh in (0, 11, 12):
         await _tick(eng, NEXT, hh, 0)
         assert eng.plan(NEXT) is None and eng.last_status.template_kind == "default"
@@ -750,11 +751,11 @@ async def test_a_rule_paused_during_the_outage_is_not_brought_back(eng, fake_ha,
     """Nor one removed, nor one that no longer covers the date: the rules are judged as they now stand."""
     await _evening(eng, fake_ha, WEDDING, GROUP_RULE, EVERY_DAY)
     await _out(eng, fake_ha)
-    assert _ahead(eng, NEXT)["rule_id"] == "group_in"
+    assert _ahead(eng, NEXT).rule_id == "group_in"
     over = GROUP_RULE.model_copy(update={"valid_until": DAY.isoformat()} if edit == "over" else {"enabled": False})
     _edit(eng, rules=[WEDDING, *([] if edit == "removed" else [over]), EVERY_DAY])
     await _tick(eng, DAY, 23, 30)
-    assert _ahead(eng, NEXT)["reason"] == f"Every day · every day · {WORDS}"
+    assert _ahead(eng, NEXT).reason == f"Every day · every day · {WORDS}"
     await _tick(eng, NEXT, 0, 0)
     assert _decision(eng, NEXT) == ["every_day", "vacant", True, {}] and _marked(eng)
 
@@ -879,13 +880,13 @@ async def test_a_named_condition_whose_sensor_does_not_answer_still_holds_the_da
     hosted = NamedCondition(id="hosted", name="Hosted", conditions=[_sensor("input_boolean.hosted")])
     rule = TemplateRule(id="hosted", name="Hosted", template_id="vacant", conditions=[_named("hosted")])
     await _evening(eng, fake_ha, rule, GROUP_RULE, EVERY_DAY, named=(hosted,))
-    assert _ahead(eng, NEXT)["rule_id"] == "group_in" and _decision(eng) is None
+    assert _ahead(eng, NEXT).rule_id == "group_in" and _decision(eng) is None
     await _read(eng, NEXT, 0, 0)
     assert _decision(eng, NEXT) is None
     await _out(eng, fake_ha, 9, day=NEXT)
     assert _decision(eng, NEXT) is None
     _freeze(eng, _at(AFTER, 0, 0))
-    assert _ahead(eng, NEXT)["reason"] == "default"  # seen from the day after: no rule took it
+    assert _ahead(eng, NEXT).reason == "default"  # seen from the day after: no rule took it
     await _tick(eng, NEXT, 12, 0)
     assert _decision(eng, NEXT) is None and _said(eng) == []
 
@@ -990,7 +991,7 @@ async def test_no_booking_is_ever_stored(eng, fake_ha, store, tmp_path, monkeypa
         await day_views.day_views(eng, DAY, DAY + timedelta(days=20))
     await _out(eng, fake_ha)
     await _tick(eng, NEXT, 0, 0)
-    assert _ahead(eng, DAY + timedelta(days=5))["reason"] == f"Group in · calendar: Hillside retreat · {WORDS}"  # known all the same
+    assert _ahead(eng, DAY + timedelta(days=5)).reason == f"Group in · calendar: Hillside retreat · {WORDS}"  # known all the same
     assert eng.calendars.last_read
     again = make_engine(store, fake_ha, tmp_path)
     await _tick(again, NEXT, 0, 30)
@@ -1050,7 +1051,7 @@ async def test_a_calendar_no_longer_set_up_counts_no_more(eng, fake_ha):
     _edit(eng, calendars=[SOUTH])
     fake_ha.unanswered_calendars.add(SOUTH)
     await _read(eng, DAY, 22, 55)
-    assert _ahead(eng, NEXT)["reason"] == f"Every day · every day · {WORDS}"
+    assert _ahead(eng, NEXT).reason == f"Every day · every day · {WORDS}"
 
 
 async def test_nothing_is_kept_or_dropped_before_the_building_is_placed(store, fake_ha, tmp_path):

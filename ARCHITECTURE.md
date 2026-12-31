@@ -439,17 +439,20 @@ No look is sent by the tick unless `can_apply`: Cadence is switched on, there is
 
 ### 8.3 Which template a day runs
 
-`decision.decide`, in this order:
+`decision.decide_day(ctx)` answers it, a `Decision` (`kind`, `template_id`, `reason`, and of a rule which, and what else may still take the day), by the first of these that says, each a small function of the `DayContext` (the day, the time, the settings, the day's plan, and who judges its rules when asked, so that no calendar or sensor is read for a day that is planned). It writes nothing. Everybody asks through `decision.decide(day, s, plan)`, which makes the context:
 
 1. The day's own chapters (a detached day).
 2. A template chosen by hand for the date (`DayPlan.template_id`).
 3. A rule that already took the day (`DayPlan.decision`).
-4. For days ahead, a prediction from the rules that can be judged ahead.
-5. The default template, or nothing.
+4. A past day none of these gave a template: the default (`past_day`).
+5. Today, until a rule takes it: the default (`today_so_far`).
+6. A day ahead: a prediction, the first rule that holds without a sensor read, else the default (`day_ahead`).
+
+The default is the storyline's default template, or nothing. What a judging of the rules gives a day, the first that holds or the default, is said in one place, `decision.by_the_rules`: for a day ahead, for a fixed day held against its calendars, and for an event tried.
 
 **A past day with no decision is the default** (0.29.0): that is what it ran, and no rule is judged for it. In 0.28.0 its rules were judged again once it was yesterday, so a night running on past midnight could change template by a booking made after the day was fixed. The cases are all "a day no rule took": one that stays as decided on the default, a Reset after "decide by", and a day nobody decided (a storyline added in the afternoon, the day before the first tick, Cadence stopped through the open time where no rule reads a calendar, "decide by" at 00:00).
 
-Today with no decision is the default too, provisional while the day is open: `decision.decide` then lists the rules that may still take it, and where one waits on a calendar judges the day once more, only for the words (`default · as last known: …`). Once the day is fixed nothing judges it and the reason is `default`.
+Today with no decision is the default too, provisional while the day is open: `decision.today_so_far` then lists the rules that may still take it, and where one waits on a calendar judges the day once more, only for the words (`default · as last known: …`). Once the day is fixed nothing judges it and the reason is `default`.
 
 Rules are in `rules.py`. `match_rule(rule, facts)` answers true, false or "cannot tell yet". What one judging goes by is one frozen value, `DayFacts` (the day, its events, the sensors or none, the site's named conditions and what switches them), put together in one place, `conditions.facts`, for the rules, the looks, the music and what is reported. Calendar, weekday and date-range conditions can be judged for any date. Sensor conditions (`entity`, `numeric`) can only be judged live, on the day.
 
@@ -1223,7 +1226,7 @@ The front end has no tests. `npm run typecheck` and `npm run build` are the chec
 | What the tick sends while a chapter fades out | `Engine._fading_out()` stops it, or says why not. A new look, a restore, a fade back or an outage's look must leave the lights on their way to the default, and only someone seen, or an end that is gone, brings the look back. |
 | The attributes of `sensor.cadence_status` | The cards read them. Do not rename or remove one without a card release; that includes the `occupied_only` key of each `templates` entry, and the four words of the state. (0.31.0 changed one of those words and took attributes out, together with a release of the cards: section 15.) Publish nothing that changes every tick. Keep the size under the limit. |
 | `sensor.cadence_days`: its id, its state or the keys of a `days` entry | They are kept for the cards (section 15). Do not rename or remove one without a card release. Keep `kind` in the words `decision.decide` uses and `template_kind` publishes. Keep it out of `sensor.cadence_status`, which is rewritten at every chapter and look change. |
-| How a day's template is decided (`decision.decide`, rules, plans, the default) | `_coming_days` predicts 28 days with it, at most once a minute: keep it fast, and keep it free of writes and of live sensor reads for days other than today. |
+| How a day's template is decided (`decision.decide_day`, rules, plans, the default) | `_coming_days` predicts 28 days with it, at most once a minute: keep it fast, and keep it free of writes and of live sensor reads for days other than today. |
 | A new way to write a plan, a template or the settings | Call `Engine.days_stale()` beside it (an engine method that saves, or the route that writes the store), or `sensor.cadence_days` shows the change up to a minute late. A test that ticks twice at the same moment shows it (`test_days_entity`). |
 | What the `template` command or `POST /plans/{day}/template` does | Both are `template_change.ask`; change it there, never in one caller. The route must not go through `commands.handle` (it would overwrite the cards' `last_command`). A new outcome set by the tick needs its words in `template_change.ask`'s tail table, or the answer says nothing about it. |
 | How a switch into a day that runs only when occupied behaves (`swap_waits` in `Engine.tick`) | `swap_waits` must be worked out before `_presence_hold_pending` is consumed a few lines below it. Each row of 8.10's table has a test in `test_template_command*` or `test_template_waits`; keep `DOCS.md` (*Changing today's template*) and its table in step. |

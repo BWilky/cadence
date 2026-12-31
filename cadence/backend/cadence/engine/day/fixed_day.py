@@ -10,7 +10,7 @@ from ..rules import named_conditions, rules_read_calendar
 from ..ties import Asks, Place, Tells
 from ..today import Moment
 from .conditions import DayConditions
-from .decision import DayDecision
+from .decision import DayDecision, by_the_rules
 from .defaults import DayDefaults
 
 
@@ -71,15 +71,15 @@ class FixedDay:
         judged = self.decision.judge_rules(day, s, live=False, names=False)
         if judged.held:
             return  # (also when the last read has run out: a rule that is left to be told by a calendar waits then)
-        first = judged.first
-        gives = first.template_id if first else s.default_template_id
+        gives = by_the_rules(s, judged)
         stands = dec.template_id if dec else s.default_template_id
-        if gives == stands:
+        if gives.template_id == stands:
             self._say(iso, "")
             return
-        by = first.rule_name if first else "the default"
-        text = f"the calendar and the rules now give {self.defaults.name_in(self.ask.templates(), s, gives)} ({by}); today stays as decided"
-        self._say(iso, text, {"date": iso, "rule": first.rule_id if first else None, "template": gives, "stands": stands})
+        by = "the default" if gives.rule_id is None else gives.rule_name
+        name = self.defaults.name_in(self.ask.templates(), s, gives.template_id)
+        text = f"the calendar and the rules now give {name} ({by}); today stays as decided"
+        self._say(iso, text, {"date": iso, "rule": gives.rule_id, "template": gives.template_id, "stands": stands})
 
     def _say(self, iso: str, text: str, detail: dict | None = None) -> None:
         """Keep what the fixed day says of the calendar ("": nothing), and say it in Activity when it becomes another text."""

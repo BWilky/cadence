@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 
 from ..engine.day.calendars import DAYS_AHEAD, DayRead
 from ..engine.day.conditions import ON_THE_DAY
+from ..engine.day.decision import by_the_rules
 from ..engine.rules import match_rule, named_conditions, pick_word, picked, reads_sensor, rule_events, spelt
 from ..engine.schedule import add_days
 from ..models import Settings, TemplateRule
@@ -71,14 +72,15 @@ def try_event(
         why = ON_THE_DAY if ok is None and reads_sensor(r, named) else judged.whys[r.id]
         told = {"answer": ANSWERS[ok], "why": why, "counts": bool(rule_events(r, said, named))}
         rules.append({"id": r.id, "name": r.name, "enabled": r.enabled, "template": names.get(r.template_id), **told})
-    winner = next((r for r in s.rules if r.enabled and answers.get(r.id)), None)
+    on = {r.id for r in s.rules if r.enabled}
+    runs = by_the_rules(s, judged._replace(matches=[m for m in judged.matches if m.rule_id in on]))
     switches = [{"id": n.id, "name": n.name, "on": switched[n.id].on} for n in s.named_conditions if n.id in switched]
     return {
         "date": day.isoformat(),
         "pick": {"word": spelt(word, s.named_conditions), "switches": switches} if word is not None else None,
         "rules": rules,
-        "winner": winner.id if winner else None,
-        "runs": names.get(winner.template_id if winner else s.default_template_id),
+        "winner": runs.rule_id,
+        "runs": names.get(runs.template_id),
     }
 
 
@@ -106,7 +108,7 @@ def coming_matches(engine: Engine) -> dict:
             known = DayRead(read.known, read.known)
             judged = engine.decision.judge_rules(d, tried, live=False, names=False, read=known)
             stands = {m.rule_id for m in (*judged.matches, *judged.pending)}
-            has_day = engine.decision.decide(d, s, engine.plan(d), details=False).get("rule_id")
+            has_day = engine.decision.decide(d, s, engine.plan(d), details=False).rule_id
             on_day = engine.calendars.events(known, s, [])
             day_picks = _picks_on(engine, d, engine.conditions.pick_titles(read.known, s), s)
             goes_by = {x["id"] for p in day_picks for x in p["switches"] if x["used"]}  # the conditions that go by a pick

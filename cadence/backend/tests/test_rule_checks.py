@@ -381,7 +381,7 @@ async def test_a_day_a_rule_has_through_a_pick_alone_is_said(eng, fake_ha):
     await _tick(eng, DAY, 9, 0)
     assert _client(eng).put(f"/api/plans/{_on(6)}", json={"date": _on(6), "template_id": "vacant"}).status_code == 200
     assert conditions.switch_condition(eng, "group_in", DAY + timedelta(days=7), True)[0]
-    assert eng.decision.decide(DAY + timedelta(days=7), eng.settings(), None)["rule_id"] == "group"
+    assert eng.decision.decide(DAY + timedelta(days=7), eng.settings(), None).rule_id == "group"
     coming = _coming(eng)
     assert {r["id"]: r["by_pick"] for r in coming["rules"]} == {"empty": [_on(5)], "group": [_on(1)], "weekdays": []}
     assert _events_of(coming) == {"empty": [], "group": [(_on(2), "Group visit", True)], "weekdays": []}
@@ -423,7 +423,7 @@ async def test_while_a_calendar_cannot_be_read_what_it_last_said_is_listed_and_m
     coming = _coming(eng)
     assert coming["unread"] == [SOUTH] and coming["picks"] == []
     assert _events_of(coming) == {"wedding": [], "visits": [(_on(3), "Group visit", True)]}  # as the Planner predicts that day
-    assert eng.decision.decide(DAY + timedelta(days=3), eng.settings(), None)["pending"][0].rule_id == "wedding"
+    assert eng.decision.decide(DAY + timedelta(days=3), eng.settings(), None).pending[0].rule_id == "wedding"
 
 
 async def test_while_home_assistant_is_away_every_calendar_is_as_it_last_said(eng, fake_ha):

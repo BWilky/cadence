@@ -6,6 +6,7 @@ from datetime import date, datetime
 from typing import TYPE_CHECKING
 
 from ..chapters import join
+from ..engine.day.decision import Decision
 from ..engine.schedule import add_days, carried_until, has_own_end, has_tails, midnight, next_of_the_night, of_the_night, runs_on_into
 from ..models import CarryOver, DayCondition, DayPlan, DayView, ResolvedChapter, Settings, Template
 from .rule_checks import ANSWERS
@@ -41,7 +42,7 @@ async def day_views(engine: Engine, start: date, end: date) -> list[DayView]:
             DayCondition(id=n.id, name=n.name, answer=ANSWERS[ok], why=w, by_hand=hand, picks=engine.conditions.day_picks(n, titles, hand))  # type: ignore[arg-type]
             for n, ok, w, hand in engine.conditions.judge_all(d, s, read, live=d == today)
         ]
-        says = engine.fixed_day.says if d == today and dec["kind"] not in ("own", "custom") else None
+        says = engine.fixed_day.says if d == today and dec.kind not in ("own", "custom") else None
         out.append(
             DayView(
                 date=d.isoformat(),
@@ -52,14 +53,14 @@ async def day_views(engine: Engine, start: date, end: date) -> list[DayView]:
                 occupied=occ,
                 occupied_reason=why,  # type: ignore[arg-type]
                 detached=bool(plan and plan.chapters is not None),
-                template_kind=dec["kind"],
-                template_reason=dec["reason"],
-                rule_id=dec.get("rule_id"),
-                rule_name=dec.get("rule_name"),
-                decided=bool(dec.get("decided")),
-                predicted=bool(dec.get("predicted")),
-                conflicts=dec.get("conflicts", []),
-                pending_rules=dec.get("pending", []),
+                template_kind=dec.kind,
+                template_reason=dec.reason,
+                rule_id=dec.rule_id,
+                rule_name=dec.rule_name,
+                decided=dec.decided,
+                predicted=dec.predicted,
+                conflicts=dec.conflicts,
+                pending_rules=dec.pending,
                 events=[ev for evs in per_day.get(d.isoformat(), {}).values() if evs for ev in evs],
                 sunrise=sr.isoformat() if sr else None,
                 sunset=ss.isoformat() if ss else None,
@@ -138,17 +139,17 @@ def _night_carry_over(engine: Engine, day: date, rows: list[ResolvedChapter], yc
     return CarryOver(chapter_id=yl.chapter_id, name=yl.name, color=yl.color, until=until.isoformat() if until else None)
 
 
-def _open_until(engine: Engine, day: date, today: date, s: Settings, plan: DayPlan | None, dec: dict) -> str | None:
+def _open_until(engine: Engine, day: date, today: date, s: Settings, plan: DayPlan | None, dec: Decision) -> str | None:
     """The storyline's "decide by" time while the day's decision may still change (rule 11): today's decision as stored,
     or the one predicted for a day ahead, was made from calendars and dates alone (or today's as last known), and "decide
     by" has not passed. None for a day planned by hand, a decision that read a sensor, a day with no decision, a past
     day, a site with no rule."""
-    if not s.rules or dec["kind"] != "rule" or day < today:
+    if not s.rules or dec.kind != "rule" or day < today:
         return None
-    if dec.get("decided"):
+    if dec.decided:
         ahead = bool(plan and plan.decision and plan.decision.may_change)
     else:
-        ahead = engine.decision.ahead(s, dec["rule_id"])
+        ahead = engine.decision.ahead(s, dec.rule_id)
     if not ahead or (day == today and not engine.decision.scan_open(s)):
         return None
     return s.rule_scan_until

@@ -96,8 +96,8 @@ async def test_a_pick_counts_on_every_date_of_its_event(eng, fake_ha):
     _pick(fake_ha, DAY + timedelta(days=1), "Occupied", days=3)
     await _tick(eng, DAY, 9, 0)
     s = eng.settings()
-    assert [eng.decision.decide(DAY + timedelta(days=n), s, None)["kind"] for n in (1, 2, 3, 4)] == ["rule", "rule", "rule", "default"]
-    assert eng.decision.decide(DAY + timedelta(days=1), s, None)["reason"] == "Group · switched on by the calendar: Cadence: Occupied"
+    assert [eng.decision.decide(DAY + timedelta(days=n), s, None).kind for n in (1, 2, 3, 4)] == ["rule", "rule", "rule", "default"]
+    assert eng.decision.decide(DAY + timedelta(days=1), s, None).reason == "Group · switched on by the calendar: Cadence: Occupied"
     days = _posts(fake_ha, "sensor.cadence_days")[-1]["days"]
     assert [d.get("holds") for d in days[:4]] == [["Group in"], ["Group in"], ["Group in"], None]
 
@@ -107,12 +107,12 @@ async def test_a_pick_taken_off_the_calendar_a_week_ahead_leaves_nothing(eng, fa
     ahead = DAY + timedelta(days=7)
     _pick(fake_ha, ahead, "Occupied")
     await _tick(eng, DAY, 9, 0)
-    assert eng.decision.decide(ahead, eng.settings(), None)["kind"] == "rule"
+    assert eng.decision.decide(ahead, eng.settings(), None).kind == "rule"
     _cancel(fake_ha, "Cadence: Occupied")
     _stale(eng)
     await _tick(eng, DAY, 9, 20)
     after = eng.decision.decide(ahead, eng.settings(), None)
-    assert (after["kind"], after["template_id"], after["pending"]) == ("default", "vacant", [])
+    assert (after.kind, after.template_id, after.pending) == ("default", "vacant", [])
     assert eng.plan(ahead) is None and store.get("by_hand", "main") is None and _said(eng) == []
 
 
@@ -300,7 +300,7 @@ async def test_a_pick_stays_while_its_calendar_cannot_be_read(eng, fake_ha):
     assert _decision(eng)[:2] == ["group", "standard_day"] and len(_said(eng)) == 1
     assert _conditions(eng)[0]["why"] == "switched on by the calendar: Cadence: Occupied"
     nxt = eng.decision.decide(DAY + timedelta(days=1), eng.settings(), None)
-    assert nxt["reason"] == f"Group · switched on by the calendar: Cadence: Occupied · {LAST_KNOWN}"
+    assert nxt.reason == f"Group · switched on by the calendar: Cadence: Occupied · {LAST_KNOWN}"
     assert not eng.plan(DAY).decision.last_known
     fake_ha.failing[("calendar", "get_events")] = "no answer"
     _stale(eng)
@@ -391,7 +391,7 @@ async def test_a_condition_switched_off_stays_off_while_its_calendar_cannot_be_r
     c = _conditions(eng)[0]
     assert (c["answer"], c["why"]) == ("does not hold", "switched off by the calendar: Cadence: No school")
     nxt = DAY + timedelta(days=1)
-    assert eng.decision.decide(nxt, eng.settings(), None)["reason"].endswith(LAST_KNOWN)
+    assert eng.decision.decide(nxt, eng.settings(), None).reason.endswith(LAST_KNOWN)
     fake_ha.unanswered_calendars.clear()  # it answers again, the pick still there
     _stale(eng)
     await _tick(eng, DAY, 9, 20)
@@ -484,7 +484,7 @@ async def test_the_app_s_switch_taken_back_leaves_the_pick_last_read(eng, fake_h
     for value, kind in ((False, "default"), (None, "rule")):
         assert conditions.switch_condition(eng, "group_in", nxt, value)[0]
         await _tick(eng, DAY, 9, 20)
-        assert eng.decision.decide(nxt, eng.settings(), None)["kind"] == kind
+        assert eng.decision.decide(nxt, eng.settings(), None).kind == kind
 
 
 @pytest.mark.parametrize(("word", "rule"), [("Occupied", "group"), ("Vacant", "weekdays"), (None, "weekdays")])

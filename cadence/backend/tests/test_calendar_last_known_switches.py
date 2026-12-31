@@ -75,12 +75,12 @@ async def test_a_switch_taken_back_during_the_outage_no_longer_decides_the_day(e
     await _tick(eng, DAY, 22, 40)
     _switch(eng, value)
     await _read(eng, DAY, 22, 50)
-    assert _ahead(eng, NEXT)["rule_id"] == ("group_in" if value else "every_day")
+    assert _ahead(eng, NEXT).rule_id == ("group_in" if value else "every_day")
     await _out(eng, fake_ha)
     _switch(eng, None)
     await _tick(eng, DAY, 23, 10)
     now = "every_day" if value else "group_in"
-    assert _ahead(eng, NEXT)["rule_id"] == now and _ahead(eng, NEXT)["reason"].endswith(WORDS)
+    assert _ahead(eng, NEXT).rule_id == now and _ahead(eng, NEXT).reason.endswith(WORDS)
     await _tick(eng, NEXT, 0, 0)
     assert _decision(eng, NEXT)[0] == now and _marked(eng)
     await _back(eng, fake_ha, NEXT, 0, 45)
@@ -113,7 +113,7 @@ async def test_a_switch_that_still_stands_counts_while_a_calendar_above_is_out(e
     fake_ha.unanswered_calendars.add(SOUTH)
     _switch(eng, True, "quiet")
     await _read(eng, DAY, 23, 0)
-    assert _ahead(eng, NEXT)["reason"] == f"Group in · switched on by hand · {WORDS}"
+    assert _ahead(eng, NEXT).reason == f"Group in · switched on by hand · {WORDS}"
     await _tick(eng, NEXT, 0, 0)
     assert _decision(eng, NEXT) == TAKEN and _marked(eng)
 
@@ -218,7 +218,7 @@ async def test_a_booking_read_on_one_calendar_while_a_switch_stands_for_the_othe
 async def test_a_booking_cancelled_on_one_calendar_while_a_switch_stands_for_the_other_stays_gone(eng, fake_ha, value):
     _booking(fake_ha, NEXT, "Rehearsal", SOUTH)
     await _north_out(eng, fake_ha, CHOIR, ON_IT, EVERY_DAY, value=value)
-    assert _ahead(eng, NEXT)["rule_id"] == "choir"
+    assert _ahead(eng, NEXT).rule_id == "choir"
     _cancel(fake_ha, "Rehearsal")
     await _read(eng, DAY, 21, 0)
     await _south_out(eng, fake_ha)
@@ -263,10 +263,10 @@ async def test_a_booked_night_switched_off_stays_off_and_is_booked_again_once_ta
     await _read(eng, DAY, 21, 0)
     fake_ha.unanswered_calendars.add(SOUTH)
     await _read(eng, DAY, 23, 0)
-    assert _ahead(eng, NEXT)["reason"] == f"Every day · every day · {WORDS}"
+    assert _ahead(eng, NEXT).reason == f"Every day · every day · {WORDS}"
     _switch(eng, None)
     await _tick(eng, DAY, 23, 10)
-    assert _ahead(eng, NEXT)["reason"] == f"Group in · calendar: Youth group · {WORDS}"
+    assert _ahead(eng, NEXT).reason == f"Group in · calendar: Youth group · {WORDS}"
     await _tick(eng, NEXT, 0, 0)
     assert _decision(eng, NEXT) == TAKEN and _marked(eng)
 
@@ -298,7 +298,7 @@ async def test_one_switch_taken_back_and_another_that_stands(eng, fake_ha):
     for value, hh in ((False, 21), (None, 22)):
         _switch(eng, value)
         await _tick(eng, DAY, hh, 0)
-    assert _ahead(eng, NEXT)["reason"] == f"Group in · calendar: Youth group · {WORDS}"
+    assert _ahead(eng, NEXT).reason == f"Group in · calendar: Youth group · {WORDS}"
 
 
 async def test_two_switches_taken_back_leave_what_the_calendar_last_said(eng, fake_ha):
@@ -314,10 +314,10 @@ async def test_two_switches_taken_back_leave_what_the_calendar_last_said(eng, fa
     for value, hh in ((False, 21), (None, 22)):
         _switch(eng, value)
         await _tick(eng, DAY, hh, 0)
-    assert _ahead(eng, NEXT)["reason"].endswith(WORDS)
+    assert _ahead(eng, NEXT).reason.endswith(WORDS)
     _switch(eng, None, "quiet")
     await _tick(eng, DAY, 23, 0)
-    assert _ahead(eng, NEXT)["reason"] == f"Group in · calendar: Youth group · {WORDS}"
+    assert _ahead(eng, NEXT).reason == f"Group in · calendar: Youth group · {WORDS}"
 
 
 @pytest.mark.parametrize("cancelled", [False, True], ids=["still booked", "cancelled meanwhile"])
@@ -341,10 +341,10 @@ async def test_two_switches_for_two_calendars_taken_back_one_after_the_other(eng
     await _read(eng, DAY, 21, 40)
     _switch(eng, None, "wed")
     await _tick(eng, DAY, 21, 50)
-    assert _ahead(eng, NEXT)["reason"] == f"Every day · every day · {WORDS}"
+    assert _ahead(eng, NEXT).reason == f"Every day · every day · {WORDS}"
     _switch(eng, None)
     await _tick(eng, DAY, 22, 0)
-    assert _ahead(eng, NEXT)["reason"] == ("Every day · every day" if cancelled else "Group in · calendar: Youth group") + f" · {WORDS}"
+    assert _ahead(eng, NEXT).reason == ("Every day · every day" if cancelled else "Group in · calendar: Youth group") + f" · {WORDS}"
 
 
 async def test_two_switches_made_and_taken_back_during_the_outage_leave_a_booked_night(eng, fake_ha):
@@ -356,7 +356,7 @@ async def test_two_switches_made_and_taken_back_during_the_outage_leave_a_booked
     for mm, value, cid in ((5, False, "group"), (10, False, "quiet"), (15, None, "quiet"), (20, None, "group")):
         _switch(eng, value, cid)
         await _tick(eng, DAY, 23, mm)
-    assert _ahead(eng, NEXT)["reason"] == f"Group in · calendar: Youth group · {WORDS}"
+    assert _ahead(eng, NEXT).reason == f"Group in · calendar: Youth group · {WORDS}"
 
 
 @pytest.mark.parametrize("back_at", [11, 13])
@@ -401,10 +401,10 @@ async def test_a_switch_made_and_taken_back_during_the_outage_leaves_a_booked_ni
     await _out(eng, fake_ha)
     _switch(eng, value)
     await _tick(eng, DAY, 23, 10)
-    assert _ahead(eng, NEXT)["reason"] == ("Group in · switched on by hand" if value else "Every day · every day")
+    assert _ahead(eng, NEXT).reason == ("Group in · switched on by hand" if value else "Every day · every day")
     _switch(eng, None)
     await _tick(eng, DAY, 23, 20)
-    assert _ahead(eng, NEXT)["reason"] == f"Group in · calendar: Youth group · {WORDS}"
+    assert _ahead(eng, NEXT).reason == f"Group in · calendar: Youth group · {WORDS}"
     await _tick(eng, NEXT, 0, 0)
     assert _decision(eng, NEXT) == TAKEN and _marked(eng)
 
@@ -422,7 +422,7 @@ async def test_a_booking_cancelled_and_read_so_in_the_morning_does_not_come_back
     _site(eng, first, CHOIR, last, named=(hosted,))
     _booking(fake_ha, NEXT, "Rehearsal", SOUTH)
     await _tick(eng, DAY, 22, 50)
-    assert _ahead(eng, NEXT)["rule_id"] == "choir"
+    assert _ahead(eng, NEXT).rule_id == "choir"
     _cancel(fake_ha, "Rehearsal")
     if above == "a sensor that does not answer":
         _switch(eng, False, "hosted")

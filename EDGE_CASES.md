@@ -3280,7 +3280,7 @@ Nightlight has two looks: Lit while it is dark and somebody is in the hall, else
   on the calendar as it was by then, so at 00:00 the running night changed to the other template and its lights with it.
   0.28.0 did the same, but promised nothing. Found by the simulation of 0.29.0.
 - **Rule now:** a past day with no decision, no template chosen and no chapters of its own is the default, and no rule is judged
-  for it (`decision.decide`): the night runs on as it was, and the Planner shows the day as "default". A day a rule took keeps its
+  for it (`decision.past_day`): the night runs on as it was, and the Planner shows the day as "default". A day a rule took keeps its
   decision, as before.
 - **Guarded by:** `tests/test_day_is_fixed.py::test_the_night_of_a_day_that_stays_as_decided_runs_on_as_it_was`,
   `::test_a_past_day_no_rule_took_is_judged_by_nothing`.

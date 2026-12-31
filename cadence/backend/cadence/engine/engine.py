@@ -66,7 +66,7 @@ from .by_hand.telling import ChangeTelling
 from .day.calendars import DAYS_AHEAD, CalendarReader
 from .day.choices import Choices
 from .day.conditions import DayConditions
-from .day.decision import DayDecision
+from .day.decision import DayDecision, Decision
 from .day.defaults import DayDefaults, is_default
 from .day.fixed_day import FixedDay
 from .day.plan_edits import is_empty
@@ -791,11 +791,11 @@ class Engine:
                 via, why, rule_id = "away", "", None
             else:
                 d = self.decision.decide(t.day, t.s, plan, details=False)
-                via = {"default": "default", "rule": "rule", "custom": "chosen"}.get(d["kind"])
+                via = {"default": "default", "rule": "rule", "custom": "chosen"}.get(d.kind)
                 if via is None:
                     return  # the day's own chapters, or nothing runs: no template to record
-                why = d["reason"] if via == "rule" else ""
-                rule_id = d.get("rule_id")
+                why = d.reason if via == "rule" else ""
+                rule_id = d.rule_id
             seen, iso = self.template_runs.get(tmpl.id), t.day.isoformat()
             if not (seen and seen[0]["date"] == iso and seen[0]["via"] == via):
                 self._add_run(tmpl.id, TemplateRun(date=iso, at=t.now.isoformat(), via=via, why=why, rule_id=rule_id))
@@ -3109,14 +3109,14 @@ class Engine:
         tmpl, plan, chapters = self.rows.resolve(nxt, s, away=away)
         if tmpl is None and not chapters:
             return None
-        dec = {"kind": "away"} if away else self.decision.decide(nxt, s, plan)
+        dec = Decision("away", None, "Away mode") if away else self.decision.decide(nxt, s, plan)
         beneath = self.defaults.beneath_of(self.defaults.pick_from(away, plan, lambda: tmpl), s)
         return {
             "date": nxt.isoformat(),
             "template": tmpl.name if tmpl else None,
             "template_id": tmpl.id if tmpl else None,
-            "template_kind": dec["kind"],
-            "pending": bool(dec.get("pending")),  # a rule may still change the template
+            "template_kind": dec.kind,
+            "pending": bool(dec.pending),  # a rule may still change the template
             "away": away is not None,
             "chapters": [
                 {
@@ -3152,13 +3152,13 @@ class Engine:
             d = add_days(day, n)
             iso = d.isoformat()
             dec = self.decision.decide(d, s, self.plan(d))
-            t = templates.get(dec["template_id"]) if dec["template_id"] else None
+            t = templates.get(dec.template_id) if dec.template_id else None
             entry = {
                 "date": iso,
                 "template": t.name if t else None,
                 "template_id": t.id if t else None,
-                "kind": dec["kind"],
-                "pending": bool(dec.get("pending")),
+                "kind": dec.kind,
+                "pending": bool(dec.pending),
                 "away": any(p.start <= iso <= p.end for p in periods),
             }
             # Only when some named condition holds on the day (switched on counts; one that cannot be told does not): their
@@ -4218,7 +4218,7 @@ class Engine:
             # what someone walking in gets today: the day's own template (None on a day with its own chapters)
             normal_template=normal.name if normal else None,
             normal_template_id=normal.id if normal else None,
-            normal_template_kind=self.decision.decide(day, s, self.plan(day))["kind"],  # custom, rule, default, own or none
+            normal_template_kind=self.decision.decide(day, s, self.plan(day)).kind,  # custom, rule, default, own or none
             sensor_active=active,
             sensor_down=a.sensor_down,
             back_at=back_at,  # when the away lights return if it stays quiet
@@ -4307,7 +4307,7 @@ class Engine:
         if self.away_look():
             period = self._away_period(day)
             until = f" until {self._day_label(date.fromisoformat(period.end))}" if period else ""
-            decision = {"kind": "away", "reason": f"Away mode{until}"}
+            decision = Decision("away", None, f"Away mode{until}")
         sun_attrs = (self.ha.states.get("sun.sun") or {}).get("attributes") or {}
         sunrise = sunset = None
         if self.sun:
@@ -4327,8 +4327,8 @@ class Engine:
             date=day.isoformat(),
             template_id=tmpl.id if tmpl else None,
             template_name=tmpl.name if tmpl else None,
-            template_kind=decision["kind"],
-            template_reason=decision["reason"],
+            template_kind=decision.kind,
+            template_reason=decision.reason,
             chapter=(
                 {
                     "id": current.chapter_id,

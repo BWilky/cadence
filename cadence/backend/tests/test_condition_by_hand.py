@@ -221,7 +221,7 @@ async def test_a_switch_for_a_date_ahead_changes_nothing_stored_until_that_day(e
     assert eng.plan(nxt) is None and eng.plan(DAY).model_dump() == before and len(_said(eng)) == 1
     assert _by_hand(eng, nxt) == {"group_in": True} and _by_hand(eng) == {}
     ahead = eng.decision.decide(nxt, eng.settings(), None)
-    assert [ahead["rule_id"], ahead["template_id"], ahead["predicted"]] == ["group", "standard_day", True]
+    assert [ahead.rule_id, ahead.template_id, ahead.predicted] == ["group", "standard_day", True]
     await _tick(eng, nxt, 0, 5)
     assert _decision(eng, nxt) == ["group", "standard_day", True, {"occupied": True, "note": "Group in"}]
     assert eng.plan(nxt).decision.why == "switched on by hand"
@@ -284,7 +284,7 @@ async def test_a_by_hand_only_condition_holds_only_when_switched_on(eng, fake_ha
     assert _decision(eng) == ["quiet", "vacant", True, {}]
     assert _said(eng)[1:] == ["2026-09-22: now 'Vacant' (Quiet), was 'Standard day' (Standard): switched on by hand, at once"]
     nxt = eng.decision.decide(DAY + timedelta(days=1), eng.settings(), None)
-    assert nxt["rule_id"] == "standard"  # only the date it is switched on for
+    assert nxt.rule_id == "standard"  # only the date it is switched on for
 
 
 # ---------------------------------------------------------------------------------------------------- two storylines
