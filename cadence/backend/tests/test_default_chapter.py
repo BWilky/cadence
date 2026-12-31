@@ -480,13 +480,13 @@ async def test_a_pickup_and_the_fade_off_under_the_default_are_a_chapters(engine
     await fake_ha.fire(SENSOR, "on")
     calls = await _tick(engine, at(12, 6))
     assert _scene_calls(calls) == [CLOUDY]  # at once, pressed, not faded
-    assert _logged(engine, "In use (") and engine.presence.state == "in_use"
+    assert _logged(engine, "In use (") and engine.only_occupied.record.state == "in_use"
     engine.exec.forget_lutron_fades()
     fake_ha.set("switch.led_all_off", "off")  # the lights are on
     await fake_ha.fire(SENSOR, "off")
     fake_ha.calls.clear()
     calls = await _tick(engine, at(13, 10))  # quiet for longer than the hour's time
-    assert engine.presence.state == "fading_off" and FADE_OFF in calls
+    assert engine.only_occupied.record.state == "fading_off" and FADE_OFF in calls
 
 
 async def test_the_default_does_not_take_over_before_home_assistant_has_said_where_the_building_is(store, fake_ha, tmp_path):
@@ -646,7 +646,7 @@ async def test_the_night_ends_when_a_chapter_starts_on_an_empty_building_under_t
     for when in (at(16, 10), at(16, 25)):
         await _tick(engine, when)
     await _tick(engine, at(16, 30))
-    assert engine.presence.state in ("empty", "fading_off")
+    assert engine.only_occupied.record.state in ("empty", "fading_off")
     assert (engine.look_on.record["chapter_id"], bool(engine.look_on.record.get("noted"))) == ("afternoon", True)
     assert len(ended) == 2 and engine.lamps.left == {}  # at the change, the look only noted
     fake_ha.calls.clear()
@@ -654,7 +654,7 @@ async def test_the_night_ends_when_a_chapter_starts_on_an_empty_building_under_t
     await fake_ha.fire(SENSOR, "on")
     calls = await _tick(engine, at(17, 0))
     await engine.lamps.settle()
-    assert EVENING in calls and engine.presence.state == "in_use"
+    assert EVENING in calls and engine.only_occupied.record.state == "in_use"
     assert _lamp_calls(fake_ha, "light.a") and fake_ha.attr("light.a", "brightness") == 102 and engine.lamps.left == {}
     assert len(ended) == 2  # not again at the look
 

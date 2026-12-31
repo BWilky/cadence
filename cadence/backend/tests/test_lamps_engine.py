@@ -137,7 +137,7 @@ async def test_lamps_are_not_run_in_an_empty_building(engine, fake_ha):
     presence_setup(engine, fake_ha)  # run only when occupied; the off scene lit and the sensor quiet: nobody is there
     await engine.tick()
     await engine.lamps.settle()
-    assert engine.presence is not None and engine.presence.state != "in_use"
+    assert engine.only_occupied.record is not None and engine.only_occupied.record.state != "in_use"
     assert not engine.lamps.running
 
 

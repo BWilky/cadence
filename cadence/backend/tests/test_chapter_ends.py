@@ -622,7 +622,7 @@ async def test_a_hold_the_tick_begins_as_an_end_passes_is_announced_as_after_it(
     engine.store.put(KIND_TEMPLATE, "standard_day", t.model_dump())
     await _tick(engine, at(9, 0))
     await _tick(engine, at(11, 59) + timedelta(seconds=58))
-    assert engine.presence.state == "empty" and engine.hold.chapter_end == {"until": at(12, 0).isoformat()}
+    assert engine.only_occupied.record.state == "empty" and engine.hold.chapter_end == {"until": at(12, 0).isoformat()}
     fake_ha.set(OFF_LED, "off")  # someone switched a light on
     await _tick(engine, at(12, 0) + timedelta(seconds=5))
     assert engine.hold.active and engine.hold.until == at(18, 0).isoformat()
@@ -637,7 +637,7 @@ async def test_a_hold_the_tick_begins_as_an_end_passes_is_announced_as_after_it(
     engine.store.put(KIND_TEMPLATE, "standard_day", t.model_copy(update={"chapters": chapters}).model_dump())
     for when in (at(9, 0, day=23), at(9, 15, day=23)):
         await _tick(engine, when)
-    assert _chapter(engine) == "day" and engine.presence.state == "empty" and engine.hold.chapter_end == {"until": None}
+    assert _chapter(engine) == "day" and engine.only_occupied.record.state == "empty" and engine.hold.chapter_end == {"until": None}
     fake_ha.set("binary_sensor.door", "off")  # the end comes
     fake_ha.set(OFF_LED, "off")  # and a light is switched on
     await _tick(engine, at(9, 20, day=23))

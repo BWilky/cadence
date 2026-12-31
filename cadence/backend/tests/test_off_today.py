@@ -687,12 +687,12 @@ async def test_run_only_when_occupied_stops_where_it_is(engine, fake_ha):
     assert STOP in fake_ha.calls
     fake_ha.calls.clear()
     await _tick(engine, at("20:02"))
-    assert engine.presence is None and "Run only when occupied stopped: Cadence is off" in _lines(engine)
+    assert engine.only_occupied.record is None and "Run only when occupied stopped: Cadence is off" in _lines(engine)
     fake_ha.calls.clear()
     await _all_day(engine, ("20:15", 22), ("21:00", 22))
     fake_ha.set(OFF_LED, "on")  # everything was switched off by hand meanwhile: nobody is there, and it stays dark
     await engine.switch.on()
-    assert await _tick(engine, at("21:01")) == [] and engine.presence.state == "empty"
+    assert await _tick(engine, at("21:01")) == [] and engine.only_occupied.record.state == "empty"
 
 
 async def test_a_template_changed_before_the_next_tick_puts_no_light_back(engine, fake_ha):
@@ -706,12 +706,12 @@ async def test_a_template_changed_before_the_next_tick_puts_no_light_back(engine
     await _tick(engine, at("19:00"))
     fake_ha.set(SENSOR, "off")
     await _tick(engine, at("20:01"))
-    assert engine.presence.state == "fading_off" and engine.presence.snapshot
+    assert engine.only_occupied.record.state == "fading_off" and engine.only_occupied.record.snapshot
     await engine.switch.off()
     fake_ha.calls.clear()
     assert (await engine.template_change.ask({"template_id": "other", "when": "next_chapter"}))[1].endswith("(saved, Cadence is off)")
     await _settle()
-    assert [c for c in fake_ha.calls if c[:2] != STOP[:2]] == [] and engine.presence is None
+    assert [c for c in fake_ha.calls if c[:2] != STOP[:2]] == [] and engine.only_occupied.record is None
 
 
 # ------------------------------------------------------------------------------------- what it does not stop

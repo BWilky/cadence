@@ -88,7 +88,7 @@ async def test_a_booking_read_in_an_empty_building_lights_the_new_day(eng, fake_
     _two_days(eng, BOOKING)
     _vacant_mode(eng, fake_ha)
     await _tick(eng, DAY, 8, 0)
-    assert eng.presence.state == "empty" and eng.look_on.record["noted"] and eng.look_on.record["chapter_id"] == "coffee"
+    assert eng.only_occupied.record.state == "empty" and eng.look_on.record["noted"] and eng.look_on.record["chapter_id"] == "coffee"
     _booking(fake_ha, DAY, "Group visit")
     n = len(fake_ha.calls)
     await _read(eng, 8, 15)
@@ -122,7 +122,7 @@ async def _used_then_empty(eng, fake_ha) -> None:
         await _tick(eng, DAY, hh, mm)
     fake_ha.set("switch.led_all_off", "on")
     await _tick(eng, DAY, 8, 0)
-    assert eng.presence.state == "empty" and eng.look_on.record["chapter_id"] == "coffee" and not eng.look_on.record.get("noted")
+    assert eng.only_occupied.record.state == "empty" and eng.look_on.record["chapter_id"] == "coffee" and not eng.look_on.record.get("noted")
 
 
 async def test_a_building_used_earlier_in_the_chapter_and_empty_again_is_lit(eng, fake_ha):
@@ -133,7 +133,7 @@ async def test_a_building_used_earlier_in_the_chapter_and_empty_again_is_lit(eng
     _booking(fake_ha, DAY, "Group visit")
     n = len(fake_ha.calls)
     await _read(eng, 8, 15)
-    assert _sent(fake_ha, n) == [QUIET] and eng.presence is None
+    assert _sent(fake_ha, n) == [QUIET] and eng.only_occupied.record is None
     await _tick(eng, DAY, 8, 16)
     assert _sent(fake_ha, n) == [QUIET]
 
@@ -146,7 +146,7 @@ async def test_lights_switched_on_by_hand_give_way_to_the_new_day(eng, fake_ha):
     await _tick(eng, DAY, 8, 0)
     fake_ha.set("switch.led_all_off", "off")
     await _tick(eng, DAY, 8, 5)
-    assert eng.presence.state == "in_use" and eng.hold.active and eng.look_on.record["noted"]
+    assert eng.only_occupied.record.state == "in_use" and eng.hold.active and eng.look_on.record["noted"]
     _booking(fake_ha, DAY, "Group visit")
     n = len(fake_ha.calls)
     await _read(eng, 8, 15)
@@ -161,11 +161,11 @@ async def test_they_give_way_to_a_new_day_that_runs_only_when_occupied_too(eng, 
     await _tick(eng, DAY, 8, 0)
     fake_ha.set("switch.led_all_off", "off")
     await _tick(eng, DAY, 8, 5)
-    assert eng.presence.state == "in_use" and eng.hold.active and eng.look_on.record["noted"]
+    assert eng.only_occupied.record.state == "in_use" and eng.hold.active and eng.look_on.record["noted"]
     _booking(fake_ha, DAY, "Group visit")
     n = len(fake_ha.calls)
     await _read(eng, 8, 15)
-    assert _sent(fake_ha, n) == [QUIET] and not eng.hold.active and eng.presence.state == "in_use"
+    assert _sent(fake_ha, n) == [QUIET] and not eng.hold.active and eng.only_occupied.record.state == "in_use"
 
 
 async def test_a_building_that_is_fading_off_gets_its_look_back(eng, fake_ha):
@@ -179,11 +179,11 @@ async def test_a_building_that_is_fading_off_gets_its_look_back(eng, fake_ha):
     await _tick(eng, DAY, 7, 0)
     await fake_ha.fire("binary_sensor.motion", "off")
     await _tick(eng, DAY, 8, 10)
-    assert eng.presence.state == "fading_off" and not eng.look_on.record.get("noted")
+    assert eng.only_occupied.record.state == "fading_off" and not eng.look_on.record.get("noted")
     _booking(fake_ha, DAY, "Group visit")
     n = len(fake_ha.calls)
     await _read(eng, 8, 15)
-    assert _sent(fake_ha, n)[-1] == QUIET and eng.presence is None
+    assert _sent(fake_ha, n)[-1] == QUIET and eng.only_occupied.record is None
 
 
 async def test_the_same_id_with_another_chapter_sends_the_new_look(eng, fake_ha):
@@ -268,7 +268,7 @@ async def test_a_day_that_also_runs_only_when_occupied_leaves_an_emptied_buildin
     _booking(fake_ha, DAY, "Group visit")
     n, changes, was = len(fake_ha.calls), _changes(eng, monkeypatch), dict(eng.look_on.record)
     await _read(eng, 8, 15)
-    assert _decision(eng)[:2] == ["booked", "group"] and eng.presence.state == "empty"
+    assert _decision(eng)[:2] == ["booked", "group"] and eng.only_occupied.record.state == "empty"
     assert _sent(fake_ha, n) == [] and changes == [] and eng.look_on.record == was
     fake_ha.set("binary_sensor.motion", "on")
     await _tick(eng, DAY, 8, 20)

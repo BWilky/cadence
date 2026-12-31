@@ -215,7 +215,7 @@ async def test_carry_on_lets_the_next_look_through(engine, fake_ha, reevaluate):
 async def test_nothing_is_judged_in_an_empty_building(engine, fake_ha):
     await _look_up(engine, fake_ha)
     now = NINE.isoformat()
-    engine.presence = PresenceRuntime(state="empty", since=now, last_activity=now)
+    engine.only_occupied.record = PresenceRuntime(state="empty", since=now, last_activity=now)
     await fake_ha.fire(SUNNY_LED, "off")  # the LED follows the lights going off: nobody pressed anything
     await _judged()
     assert not engine.hold.active and engine.keypad_changes.task is None

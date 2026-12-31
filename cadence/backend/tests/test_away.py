@@ -293,7 +293,7 @@ async def test_run_only_when_occupied_is_set_aside_while_away(engine, fake_ha):
     fake_ha.calls.clear()
     _freeze(engine, NINE + timedelta(minutes=30))  # past the template's own 5 minutes, inside Away's 60
     await engine.tick()
-    assert engine.presence is None and engine.away.state == "visit" and _sent(fake_ha) == []
+    assert engine.only_occupied.record is None and engine.away.state == "visit" and _sent(fake_ha) == []
     _freeze(engine, NINE + timedelta(minutes=61))
     await engine.tick()
     assert _sent(fake_ha) == [AWAY_DAY]  # the away look, never the off scene
@@ -317,7 +317,7 @@ async def test_ending_on_a_run_only_when_occupied_day_leaves_the_lights_to_its_t
     fake_ha.calls.clear()
     _freeze(engine, datetime(2026, 9, 23, 9, 0, tzinfo=TZ))
     await engine.tick()
-    assert engine.away is None and engine.presence is not None
+    assert engine.away is None and engine.only_occupied.record is not None
     assert _sent(fake_ha) == []  # nobody is there: the day's look is not brought up for an empty building
     _freeze(engine, datetime(2026, 9, 23, 9, 6, tzinfo=TZ))
     await engine.tick()

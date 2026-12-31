@@ -347,7 +347,7 @@ async def _emptied(engine, fake_ha) -> None:
     engine.exec.forget_lutron_fades()
     fake_ha.calls.clear()
     fake_ha.set(SENSOR, "off", _age_s=7200)
-    engine.presence.state = "empty"  # it emptied, and the off scene landed
+    engine.only_occupied.record.state = "empty"  # it emptied, and the off scene landed
     engine._persist_runtime()
     fake_ha.set(OFF_LED, "on")
 
@@ -357,7 +357,7 @@ async def test_nothing_is_sent_to_an_empty_building(engine, fake_ha, store, tmp_
     await _emptied(engine, fake_ha)
     again = await _restart(engine, fake_ha, store, tmp_path, NINE + HOUR)
     await _nothing_now_or_later(again, fake_ha, lambda: None)
-    assert again.presence.state == "empty"
+    assert again.only_occupied.record.state == "empty"
     await fake_ha.fire(SENSOR, "on")
     await _tick(again, NINE + HOUR + timedelta(minutes=5))
     await _tick(again, NINE + HOUR + timedelta(minutes=6))
@@ -1902,7 +1902,7 @@ async def _nobody_there(engine) -> None:
     engine.ha.set(SENSOR, "off", _age_s=7200)
     await _nights_tick(engine, engine.now())
     engine.hold.release("released by the test")
-    engine.presence.state = "empty"
+    engine.only_occupied.record.state = "empty"
     engine._persist_runtime()
 
 

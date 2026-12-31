@@ -153,18 +153,18 @@ async def test_music_waits_for_someone_and_starts_once(engine, fake_ha):
     _setup(engine, fake_ha)  # run only when occupied, nobody there, 09:00
     _give_music(engine, "daytime_am", [COFFEE])
     await _tick(engine)
-    assert engine.presence.state == "empty" and _started(fake_ha) == []
+    assert engine.only_occupied.record.state == "empty" and _started(fake_ha) == []
     await fake_ha.fire(SENSOR, "on")
     await _tick(engine)
-    assert engine.presence.state == "in_use" and _started(fake_ha) == ["coffee"]  # the lights and the music together
+    assert engine.only_occupied.record.state == "in_use" and _started(fake_ha) == ["coffee"]  # the lights and the music together
     # They leave, the building goes dark, they come back in the same chapter: the lights return, the music was never stopped.
-    engine._presence_empty(engine.now(), None)
+    engine.only_occupied.empty(engine.now(), None)
     await fake_ha.fire(SENSOR, "off")
     await _tick(engine)
-    assert engine.presence.state == "empty"
+    assert engine.only_occupied.record.state == "empty"
     await fake_ha.fire(SENSOR, "on")
     await _tick(engine)
-    assert engine.presence.state == "in_use" and _started(fake_ha) == ["coffee"]
+    assert engine.only_occupied.record.state == "in_use" and _started(fake_ha) == ["coffee"]
 
 
 # ----------------------------------------------------------------------------- music choices

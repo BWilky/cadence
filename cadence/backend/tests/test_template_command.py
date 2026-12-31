@@ -270,11 +270,11 @@ async def test_swap_out_of_an_empty_vacant_day_lights_the_building(engine, fake_
     _templates(engine, fake_ha)
     _vacant_mode(engine, fake_ha)
     await engine.tick()
-    assert engine.presence.state == "empty" and fake_ha.calls == []
+    assert engine.only_occupied.record.state == "empty" and fake_ha.calls == []
     fake_ha.lutron_scenes = {"scene.occupied_day": ["light.bar"]}
     assert await commands.handle(engine, _swap(fade_minutes=5))
     await engine.tick()
-    assert engine.presence is None
+    assert engine.only_occupied.record is None
     assert [c[1] for c in fake_ha.calls if c[0] == "lutron_scene_fade"] == ["fade_to_scene"]  # and the tick does not stop it
 
 
@@ -291,7 +291,7 @@ async def _on_a_chosen_day(engine, fake_ha, *, lights_on: bool):
         fake_ha.set("switch.led_all_off", "off")
     engine.store.put(KIND_PLAN, "2026-09-22", DayPlan(date="2026-09-22", template_id="occupied").model_dump())
     await engine.tick()
-    assert engine.presence is None
+    assert engine.only_occupied.record is None
     fake_ha.calls.clear()
 
 
@@ -301,10 +301,10 @@ async def test_swap_into_a_vacant_day_with_lights_on_and_nobody_sends_nothing(en
     assert _outcome(engine) == "quiet"
     await engine.tick()
     assert fake_ha.calls == []
-    assert engine.presence.state == "in_use" and engine.hold.active  # lights already on: the usual quiet time
+    assert engine.only_occupied.record.state == "in_use" and engine.hold.active  # lights already on: the usual quiet time
     _freeze(engine, NINE + timedelta(minutes=61))
     await engine.tick()
-    assert engine.presence.state != "in_use"
+    assert engine.only_occupied.record.state != "in_use"
 
 
 async def test_swap_into_a_vacant_day_dark_and_empty_stays_dark(engine, fake_ha):
@@ -312,7 +312,7 @@ async def test_swap_into_a_vacant_day_dark_and_empty_stays_dark(engine, fake_ha)
     assert await commands.handle(engine, {"command": "template", "template_id": "default", "fade_minutes": 0})
     assert _outcome(engine) == "empty"
     await engine.tick()
-    assert fake_ha.calls == [] and engine.presence.state == "empty"
+    assert fake_ha.calls == [] and engine.only_occupied.record.state == "empty"
     await fake_ha.fire("binary_sensor.motion", "on")
     await engine.tick()
     assert fake_ha.calls == [DAY]  # whoever walks in gets the new template's look at once
@@ -322,7 +322,7 @@ async def test_swap_into_a_vacant_day_with_someone_there_applies(engine, fake_ha
     await _on_a_chosen_day(engine, fake_ha, lights_on=False)
     fake_ha.set("binary_sensor.motion", "on")
     assert await commands.handle(engine, {"command": "template", "template_id": "default", "fade_minutes": 0})
-    assert fake_ha.calls == [DAY] and engine.presence.state == "in_use"
+    assert fake_ha.calls == [DAY] and engine.only_occupied.record.state == "in_use"
     assert _outcome(engine) == "applied"
 
 
@@ -331,7 +331,7 @@ async def test_swap_into_a_vacant_day_with_someone_there_uses_the_fade_asked_for
     fake_ha.set("binary_sensor.motion", "on")
     fake_ha.lutron_scenes = {"scene.day_sunny": ["light.bar"]}
     assert await commands.handle(engine, {"command": "template", "template_id": "default", "fade_minutes": 5})
-    assert _outcome(engine) == "applied" and engine.presence.state == "in_use"
+    assert _outcome(engine) == "applied" and engine.only_occupied.record.state == "in_use"
     assert ("lutron_scene_fade", "fade_to_scene", None, {"scene": "scene.day_sunny", "duration": 300}) in fake_ha.calls
     assert DAY not in fake_ha.calls
 
@@ -404,7 +404,7 @@ async def test_answers_for_lights_on_with_nobody_and_for_a_fade_off(engine, fake
         await fake_ha.fire("binary_sensor.motion", "off")
         _freeze(engine, NINE + timedelta(minutes=61))
         await engine.tick()
-        assert engine.presence.state == "fading_off"
+        assert engine.only_occupied.record.state == "fading_off"
         assert await commands.handle(engine, _swap(fade_minutes=0))
         assert _outcome(engine) == "fading_off"
         second = engine.last_command["message"]

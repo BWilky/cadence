@@ -162,7 +162,7 @@ async def test_f7_next_chapter_out_of_fading_off(engine, fake_ha):
     await fake_ha.fire("binary_sensor.motion", "off")
     _freeze(engine, NINE + timedelta(minutes=61))
     await engine.tick()
-    assert engine.presence.state == "fading_off"
+    assert engine.only_occupied.record.state == "fading_off"
     fake_ha.calls.clear()
     assert await commands.handle(engine, _swap(when="next_chapter"))
     await engine.tick()
@@ -301,20 +301,20 @@ async def test_presence_to_presence_from_empty(engine, fake_ha):
     _vacant_mode(engine, fake_ha)
     _both_vacant(engine)
     await engine.tick()
-    assert engine.presence.state == "empty"
+    assert engine.only_occupied.record.state == "empty"
     fake_ha.calls.clear()
     assert await commands.handle(engine, _swap(fade_minutes=0))
-    assert fake_ha.calls == [] and engine.presence.state == "empty" and _outcome(engine) == "empty"
+    assert fake_ha.calls == [] and engine.only_occupied.record.state == "empty" and _outcome(engine) == "empty"
     await fake_ha.fire("binary_sensor.motion", "on")
     await engine.tick()
     assert fake_ha.calls == [OCC]
     await fake_ha.fire("switch.led_all_off", "off")
     await fake_ha.fire("binary_sensor.motion", "off")
     await engine.tick()
-    assert fake_ha.calls == [OCC] and not engine.hold.active and engine.presence.state == "in_use"
+    assert fake_ha.calls == [OCC] and not engine.hold.active and engine.only_occupied.record.state == "in_use"
     _freeze(engine, NINE + timedelta(minutes=61))
     await engine.tick()
-    assert engine.presence.state != "in_use"
+    assert engine.only_occupied.record.state != "in_use"
 
 
 async def test_presence_to_presence_from_fading_off(engine, fake_ha):
@@ -329,12 +329,12 @@ async def test_presence_to_presence_from_fading_off(engine, fake_ha):
     await fake_ha.fire("binary_sensor.motion", "off")
     _freeze(engine, NINE + timedelta(minutes=61))
     await engine.tick()
-    assert engine.presence.state == "fading_off"
+    assert engine.only_occupied.record.state == "fading_off"
     fake_ha.calls.clear()
     assert await commands.handle(engine, _swap(fade_minutes=0))
     assert _outcome(engine) == "fading_off"
     await engine.tick()
-    assert engine.presence.state == "fading_off" and OCC not in fake_ha.calls  # the fade-off carries on
+    assert engine.only_occupied.record.state == "fading_off" and OCC not in fake_ha.calls  # the fade-off carries on
 
 
 async def _empty_and_dark(engine, fake_ha):
@@ -343,7 +343,7 @@ async def _empty_and_dark(engine, fake_ha):
     _vacant_mode(engine, fake_ha)
     _both_vacant(engine)
     await engine.tick()
-    assert engine.presence.state == "empty"
+    assert engine.only_occupied.record.state == "empty"
 
 
 async def test_swap_into_an_empty_vacant_day_keeps_a_manual_hold(engine, fake_ha):
@@ -362,7 +362,7 @@ async def test_next_chapter_into_an_empty_vacant_day_then_a_walk_in(engine, fake
     fake_ha.calls.clear()
     assert await commands.handle(engine, _swap(when="next_chapter"))
     await engine.tick()
-    assert fake_ha.calls == [] and engine.presence.state == "empty"
+    assert fake_ha.calls == [] and engine.only_occupied.record.state == "empty"
     await fake_ha.fire("binary_sensor.motion", "on")  # before the next chapter starts
     await engine.tick()
     assert fake_ha.calls == [OCC]  # the new template's look, not the old one's

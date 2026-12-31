@@ -244,7 +244,7 @@ async def test_empty_buildings_running_row_is_the_music_it_would_run(engine, fak
     _setup(engine, fake_ha)  # run only when occupied, nobody there, 09:00
     _give_music(engine, "daytime_am", SUNNY_MUSIC)
     rows, _ = await _timeline(engine, fake_ha)
-    assert engine.presence.state == "empty" and engine.look_on.record["scenes"] == []  # noted as current, not applied
+    assert engine.only_occupied.record.state == "empty" and engine.look_on.record["scenes"] == []  # noted as current, not applied
     assert rows["daytime_am"]["music"] == SUNNY_PUBLISHED
     assert not [c for c in fake_ha.calls if c[0] in ("media_player", "spotifyplus")]  # and nothing was started
 

@@ -15,7 +15,8 @@ from cadence.engine import engine as engine_module
 from cadence.engine import hands
 from cadence.engine.by_hand import put_back
 from cadence.engine.day.defaults import DayDefaults
-from cadence.engine.engine import KIND_PLAN, KIND_TEMPLATE, LIGHTS_FOUND_ON, Engine
+from cadence.engine.engine import KIND_PLAN, KIND_TEMPLATE, Engine
+from cadence.engine.overlays.only_occupied import LIGHTS_FOUND_ON
 from cadence.engine.quiet import MAX_QUIET_MINUTES, quiet_for, quiet_step
 from cadence.engine.schedule import resolve_day
 from cadence.engine.sensors import Seen
@@ -240,7 +241,7 @@ async def test_a_motion_sensor_that_is_the_buildings_presence_sensor_too_is_reme
     _presence_setup(engine, fake_ha)
     sensor = engine.settings().motion_entity
     await engine.tick()
-    assert sensor in engine._presence_members and sensor not in engine.sensors.motion_last_on
+    assert sensor in engine.only_occupied.members and sensor not in engine.sensors.motion_last_on
     await fake_ha.fire(sensor, "on")
     assert sensor in engine.sensors.motion_last_on
 
@@ -1020,7 +1021,7 @@ async def test_a_stored_quiet_end_sends_nothing_into_a_building_that_runs_only_w
     _quiet_since(ha, "20:30")
     for when in ("21:00", "21:55", "23:29"):
         assert await _tick(e, at(when)) == [] and "closing" not in e.look_on.record
-    assert e.presence.state == "empty"
+    assert e.only_occupied.record.state == "empty"
     assert await _tick(e, at("23:30")) == [] and _chapter(e) == "default:nightlight" and e.look_on.record["noted"]
 
 

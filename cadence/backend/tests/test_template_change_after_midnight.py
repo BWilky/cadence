@@ -467,7 +467,7 @@ async def _only_when_occupied(store, ha: FakeHA, tmp_path, *, came: bool, left: 
     _scene(e, ha, "evening_dim", "evening_dim")
     _tmpl(e, _ch("evening", clock("18:30"), variants=BY_THE_SKY), default=None, presence=_block())
     quick(e)
-    assert _pressed(await _tick(e, at("18:30"))) == [] and e.presence.state == "empty" and e.look_on.record["noted"]
+    assert _pressed(await _tick(e, at("18:30"))) == [] and e.only_occupied.record.state == "empty" and e.look_on.record["noted"]
     if came:
         ha.set(SENSOR, "on")
         assert _pressed(await _tick(e, at("20:01"))) == ["scene.evening"] and "noted" not in e.look_on.record
@@ -476,7 +476,7 @@ async def _only_when_occupied(store, ha: FakeHA, tmp_path, *, came: bool, left: 
         _since(ha, SENSOR, "off", "20:30")
         for when, state in (("20:30", "in_use"), ("21:30", "fading_off"), ("21:45", "empty")):  # quiet for an hour, 10 minutes to fade off
             await _tick(e, at(when))
-            assert e.presence.state == state, when
+            assert e.only_occupied.record.state == state, when
         ha.set(OFF_LED, "on")
     await _to_midnight(e)
     return e
@@ -489,8 +489,8 @@ async def test_an_empty_building_stays_dark_until_todays_first_chapter(store, fa
     sent and "run only when occupied" has taken it off since. The change ends that mode, on the very tick that asks. So the chapter
     waits, as in 0.29.0: a new light level sends nothing into the dark building."""
     e, ha = await _only_when_occupied(store, fake_ha, tmp_path, came=came), fake_ha
-    assert e.presence.state == "empty" and (e.look_on.record["chapter_id"], bool(e.look_on.record.get("noted"))) == ("evening", not came)
-    assert await _change(e, ha, how, "00:20") == [] and e.presence is None and _chapter(e) == "evening"
+    assert e.only_occupied.record.state == "empty" and (e.look_on.record["chapter_id"], bool(e.look_on.record.get("noted"))) == ("evening", not came)
+    assert await _change(e, ha, how, "00:20") == [] and e.only_occupied.record is None and _chapter(e) == "evening"
     assert (e.look_on.record["date"], e.look_on.record["chapter_id"], e.look_on.record["scenes"], e.look_on.record["deferred"]) == (
         DAY, "evening", [], True
     )
@@ -505,7 +505,7 @@ async def test_a_look_never_sent_is_not_on_in_a_building_in_use_either(store, fa
     """Somebody switched a light on by hand in the empty building: it is in use, under their hold, and Evening is still only noted."""
     e, ha = await _only_when_occupied(store, fake_ha, tmp_path, came=False), fake_ha
     ha.set(OFF_LED, "off")
-    assert await _sent(e, "00:15") == [] and e.presence.state == "in_use" and e.hold.active and e.look_on.record["noted"]
+    assert await _sent(e, "00:15") == [] and e.only_occupied.record.state == "in_use" and e.hold.active and e.look_on.record["noted"]
     assert await _change(e, ha, how, "00:20") == [] and e.look_on.record["deferred"] and e.hold.active
     e.hold.release()
     ha.set("sensor.lux", "100")
@@ -518,8 +518,8 @@ async def test_an_evening_on_in_a_building_in_use_goes_on(store, fake_ha, tmp_pa
     """The same with somebody still there: the look is on, so its record stays and it follows the light outside."""
     e, ha = await _only_when_occupied(store, fake_ha, tmp_path, came=True, left=False), fake_ha
     on = copy.deepcopy(e.look_on.record)
-    assert e.presence.state == "in_use" and on["scenes"] == ["evening_dark"]
-    assert await _change(e, ha, how, "00:20") == [] and e.presence is None and e.look_on.record == on
+    assert e.only_occupied.record.state == "in_use" and on["scenes"] == ["evening_dark"]
+    assert await _change(e, ha, how, "00:20") == [] and e.only_occupied.record is None and e.look_on.record == on
     ha.set("sensor.lux", "100")
     assert _pressed(await _sent(e, "00:25")) == ["scene.evening_dim"]
 

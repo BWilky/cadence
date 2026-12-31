@@ -153,15 +153,15 @@ async def test_nothing_fades_back_into_a_building_fading_off(engine, fake_ha):
     await _by_hand(engine, fake_ha)
     await fake_ha.fire(SENSOR, "off")  # and everyone leaves
     await engine.tick()
-    assert engine.hold.active and engine.hold.timed and engine.presence.state == "in_use"
+    assert engine.hold.active and engine.hold.timed and engine.only_occupied.record.state == "in_use"
     fake_ha.calls.clear()
     _freeze(engine, NINE + timedelta(minutes=61))  # the quiet time (60 min) is over: the fade-off starts
     await engine.tick()
-    assert engine.presence.state == "fading_off"
+    assert engine.only_occupied.record.state == "fading_off"
     _freeze(engine, NINE + timedelta(minutes=66))
     await engine.tick()
     await engine.tick()
-    assert not engine.hold.active and engine.presence.state == "fading_off"
+    assert not engine.hold.active and engine.only_occupied.record.state == "fading_off"
     assert _touching(fake_ha, SUNNY) == []
     assert not _logged(engine, "Hold over")
 
@@ -174,11 +174,11 @@ async def test_a_lamp_switched_on_in_an_empty_building_gets_no_fade_back(engine,
     _hold_for(engine, 30)
     try:
         await engine.tick()
-        assert engine.presence.state == "empty" and engine.presence.led_confirmed and engine.look_on.record["noted"]
+        assert engine.only_occupied.record.state == "empty" and engine.only_occupied.record.led_confirmed and engine.look_on.record["noted"]
         n = len(fake_ha.calls)
         await fake_ha.fire("light.b", "on", **fake_ha.lamps["light.b"], brightness=255, **CT)
         await engine.tick()
-        assert engine.hold.active and engine.hold.timed and engine.presence.state == "in_use"
+        assert engine.hold.active and engine.hold.timed and engine.only_occupied.record.state == "in_use"
         _freeze(engine, NINE + timedelta(minutes=31))
         await engine.tick()
         await engine.tick()
@@ -200,7 +200,7 @@ async def test_a_template_switch_that_waits_with_a_hold_by_hand_gets_no_fade_bac
     for tid in ("standard_day", "occupied"):
         _hold_for(engine, 30, tid)
     await engine.tick()  # today runs the default, only when occupied: empty, dark
-    assert engine.presence.state == "empty" and engine.presence.led_confirmed
+    assert engine.only_occupied.record.state == "empty" and engine.only_occupied.record.led_confirmed
     fake_ha.calls.clear()
     fake_ha.set("switch.led_all_off", "off")  # someone switched a light on at the wall, just before the switch
     assert await commands.handle(engine, {"command": "template", "template_id": "occupied", "fade_minutes": 0})
@@ -208,7 +208,7 @@ async def test_a_template_switch_that_waits_with_a_hold_by_hand_gets_no_fade_bac
     _freeze(engine, NINE + timedelta(minutes=31))
     await engine.tick()
     await engine.tick()
-    assert not engine.hold.active and engine.presence.state == "in_use"
+    assert not engine.hold.active and engine.only_occupied.record.state == "in_use"
     assert [c for c in fake_ha.calls if c[0] in ("scene", "lutron_scene_fade", "media_player")] == []
     assert not _logged(engine, "Hold over")
 
@@ -228,7 +228,7 @@ async def test_a_light_touched_during_the_fade_off_on_the_switchs_tick_gets_no_f
     await fake_ha.fire("binary_sensor.motion", "off")
     _freeze(engine, NINE + timedelta(minutes=61))
     await engine.tick()
-    assert engine.presence.state == "fading_off"
+    assert engine.only_occupied.record.state == "fading_off"
     touched = NINE + timedelta(minutes=65)
     _freeze(engine, touched)
     await fake_ha.emit_event("lutron_scene_fade_released", {"job_id": 1, "entity_id": "light.bar", "reason": "override"})
@@ -257,12 +257,12 @@ async def test_a_light_touched_during_the_fade_off_fades_back_while_the_building
     await engine.tick()
     _freeze(engine, t + timedelta(seconds=3))
     await engine.tick()
-    assert engine.hold.active and engine.hold.timed and engine.presence.state == "in_use"
+    assert engine.hold.active and engine.hold.timed and engine.only_occupied.record.state == "in_use"
     assert not engine.look_on.record.get("noted")
     fake_ha.calls.clear()
     _freeze(engine, t + timedelta(minutes=31))
     await engine.tick()
-    assert not engine.hold.active and engine.presence.state == "in_use"
+    assert not engine.hold.active and engine.only_occupied.record.state == "in_use"
     assert FADE_BACK in fake_ha.calls and _logged(engine, "Hold over after 30 minutes")
 
 

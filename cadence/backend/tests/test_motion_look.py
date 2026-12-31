@@ -322,7 +322,7 @@ async def test_in_a_building_that_runs_only_when_occupied_only_walking_in_is_at_
     the look at once, as before; and while it is in use the light outside changes the look at the chapter's pace."""
     _presence_setup(engine, fake_ha, led="on", sensor="off")
     _by_the_light(engine, fake_ha, presence=engine.templates()["standard_day"].presence)
-    assert await _tick(engine, at("09:00")) == [] and engine.presence.state == "empty"
+    assert await _tick(engine, at("09:00")) == [] and engine.only_occupied.record.state == "empty"
     _outside(fake_ha, dark=True)
     assert await _tick(engine, at("09:20")) == [] and engine.look_on.record["noted"] is True
     fake_ha.set(SENSOR, "on")
@@ -330,7 +330,7 @@ async def test_in_a_building_that_runs_only_when_occupied_only_walking_in_is_at_
     assert _pressed(calls) == ["scene.day_cloudy"] and _faded(calls) == []
     _outside(fake_ha, dark=False)
     calls = await _tick(engine, at("09:50"))
-    assert _faded(calls) == [("scene.day_sunny", 600)] and _pressed(calls) == [] and engine.presence.state == "in_use"
+    assert _faded(calls) == [("scene.day_sunny", 600)] and _pressed(calls) == [] and engine.only_occupied.record.state == "in_use"
 
 
 async def test_during_a_visit_the_light_outside_changes_the_look_at_the_chapters_pace(engine, fake_ha):
@@ -352,7 +352,7 @@ async def test_a_look_only_counted_as_on_changes_at_the_chapters_pace_after_a_re
     is counted as on without being sent. After a Resume the light outside changes it at the chapter's pace: nobody was just seen."""
     _presence_setup(engine, fake_ha, led="off", sensor="off")
     _by_the_light(engine, fake_ha, presence=engine.templates()["standard_day"].presence)
-    assert await _tick(engine, at("09:00")) == [] and engine.presence.state == "in_use" and engine.hold.active
+    assert await _tick(engine, at("09:00")) == [] and engine.only_occupied.record.state == "in_use" and engine.hold.active
     engine.resume_hold("released from the app")
     assert await _tick(engine, at("09:10")) == [] and engine.look_on.record["noted"] is True
     _outside(fake_ha, dark=True)
@@ -373,9 +373,9 @@ async def test_a_look_applied_by_hand_in_an_empty_building_goes_back_at_the_chap
     _presence_setup(engine, fake_ha, led="on", sensor="off")
     _by_motion(engine, fake_ha, presence=engine.templates()["standard_day"].presence)
     await _tick(engine, at("09:00"))
-    assert engine.presence.state == "empty" and await engine.manual_apply(None, "quiet")
+    assert engine.only_occupied.record.state == "empty" and await engine.manual_apply(None, "quiet")
     calls = await _tick(engine, at("09:01"))
-    assert _faded(calls) == [("scene.day_sunny", 600)] and _pressed(calls) == [] and engine.presence.state == "in_use"
+    assert _faded(calls) == [("scene.day_sunny", 600)] and _pressed(calls) == [] and engine.only_occupied.record.state == "in_use"
 
 
 async def test_run_only_when_occupied_starting_with_someone_there_is_as_before(engine, fake_ha):
@@ -387,7 +387,7 @@ async def test_run_only_when_occupied_starting_with_someone_there_is_as_before(e
     fake_ha.set(SENSOR, "on")
     _by_motion(engine, fake_ha, presence=presence)
     calls = await _tick(engine, at("09:10"))
-    assert _faded(calls) == [("scene.day_sunny", 600)] and _pressed(calls) == [] and engine.presence.state == "in_use"
+    assert _faded(calls) == [("scene.day_sunny", 600)] and _pressed(calls) == [] and engine.only_occupied.record.state == "in_use"
 
 
 async def test_run_only_when_occupied_stopping_with_someone_there_changes_the_look_at_the_chapters_pace(engine, fake_ha):
@@ -398,11 +398,11 @@ async def test_run_only_when_occupied_stopping_with_someone_there_changes_the_lo
     _by_motion(engine, fake_ha, presence=presence)
     await _tick(engine, at("09:00"))
     fake_ha.set(SENSOR, "on")  # the chapter's sensor, which the mode does not go by
-    assert await _tick(engine, at("09:10")) == [] and engine.presence.state == "empty"
+    assert await _tick(engine, at("09:10")) == [] and engine.only_occupied.record.state == "empty"
     assert engine.look_on.record["variant_key"] == "quiet"
     _by_motion(engine, fake_ha)
     calls = await _tick(engine, at("09:20"))
-    assert _faded(calls) == [("scene.day_sunny", 600)] and _pressed(calls) == [] and engine.presence is None
+    assert _faded(calls) == [("scene.day_sunny", 600)] and _pressed(calls) == [] and engine.only_occupied.record is None
 
 
 async def test_an_away_period_ending_with_someone_there_changes_the_look_at_the_chapters_pace(site):
@@ -424,7 +424,7 @@ async def test_an_away_period_ending_with_someone_there_changes_the_look_at_the_
     site.ha.set(SENSOR, "on")
     assert await _tick(site, at("23:59")) == []
     calls = await _tick(site, at("00:01", 23))
-    assert site.away is None and site.presence is None and _chapter(site) == "late"
+    assert site.away is None and site.only_occupied.record is None and _chapter(site) == "late"
     assert _faded(calls) == [("scene.night_lit", 300)] and _pressed(calls) == []
 
 

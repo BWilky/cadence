@@ -161,15 +161,15 @@ async def test_resume_sends_nothing_into_a_building_fading_off(engine, fake_ha):
     await _by_hand(engine, fake_ha)
     await fake_ha.fire(SENSOR, "off")
     await engine.tick()
-    assert engine.hold.active and engine.presence.state == "in_use"
+    assert engine.hold.active and engine.only_occupied.record.state == "in_use"
     _freeze(engine, NINE + timedelta(minutes=61))
     await engine.tick()
-    assert engine.presence.state == "fading_off"
+    assert engine.only_occupied.record.state == "fading_off"
     fake_ha.calls.clear()
     await _resume(engine)
     await engine.tick()
     await engine.tick()
-    assert not engine.hold.active and engine.presence.state == "fading_off"
+    assert not engine.hold.active and engine.only_occupied.record.state == "fading_off"
     assert _touching(fake_ha, SUNNY) == []
     assert not _logged(engine, "Resumed")
 
@@ -181,11 +181,11 @@ async def test_resume_sends_nothing_after_a_lamp_switched_on_in_an_empty_buildin
     _lamps_setup(engine, fake_ha, [START])
     try:
         await engine.tick()
-        assert engine.presence.state == "empty" and engine.look_on.record["noted"]
+        assert engine.only_occupied.record.state == "empty" and engine.look_on.record["noted"]
         n = len(fake_ha.calls)
         await fake_ha.fire("light.b", "on", **fake_ha.lamps["light.b"], brightness=255, **CT)
         await engine.tick()
-        assert engine.hold.active and engine.presence.state == "in_use"
+        assert engine.hold.active and engine.only_occupied.record.state == "in_use"
         await _resume(engine)
         await engine.tick()
         await engine.tick()
@@ -203,7 +203,7 @@ async def test_resume_on_lights_found_on_with_nothing_sent_yet_sends_nothing(eng
     look was never on, so nothing is sent (the building's own lights stay until the quiet time, as before)."""
     _setup(engine, fake_ha, led="off")
     await engine.tick()
-    assert engine.presence.state == "in_use" and engine.hold.active and engine.look_on.record["noted"]
+    assert engine.only_occupied.record.state == "in_use" and engine.hold.active and engine.look_on.record["noted"]
     await _resume(engine)
     await engine.tick()
     await _settle()
@@ -225,7 +225,7 @@ async def test_resume_on_lights_found_on_after_the_look_was_sent_puts_it_back(en
     engine.store.put("template", "standard_day", t)
     _freeze(engine, NINE + timedelta(minutes=30))
     await engine.tick()  # switched on: the lights are on, nobody is on the sensors
-    assert engine.presence.state == "in_use" and engine.hold.active and not engine.hold.timed
+    assert engine.only_occupied.record.state == "in_use" and engine.hold.active and not engine.hold.timed
     fake_ha.calls.clear()
     await _resume(engine)
     await engine.tick()

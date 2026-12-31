@@ -81,7 +81,7 @@ async def test_the_hold_a_waiting_switch_began_does_not_time_out(engine, fake_ha
     _freeze(engine, NINE + timedelta(minutes=31))  # nobody has ever been on the sensor
     await engine.tick()
     await engine.tick()
-    assert engine.hold.active and not engine.hold.timed and engine.presence.state == "in_use"
+    assert engine.hold.active and not engine.hold.timed and engine.only_occupied.record.state == "in_use"
     assert _scenes(fake_ha) == []
 
 
@@ -122,12 +122,12 @@ async def test_a_light_switched_on_by_hand_on_the_switchs_tick_keeps_its_hold(en
     _vacant_mode(engine, fake_ha)
     _both_occupied_only(engine)
     await engine.tick()  # today runs the default, only when occupied: empty, dark
-    assert engine.presence.state == "empty" and engine.presence.led_confirmed
+    assert engine.only_occupied.record.state == "empty" and engine.only_occupied.record.led_confirmed
     fake_ha.calls.clear()
     fake_ha.set("switch.led_all_off", "off")  # someone switched a light on at the wall, just before the switch
     assert await commands.handle(engine, {"command": "template", "template_id": "occupied", "fade_minutes": 0})
     assert _outcome(engine) == "quiet"
-    assert fake_ha.calls == [] and engine.hold.active and engine.presence.state == "in_use"
+    assert fake_ha.calls == [] and engine.hold.active and engine.only_occupied.record.state == "in_use"
     assert engine.look_on.record["noted"] and engine.look_on.record["music"]["key"] is None
     assert "by hand" in engine.last_command["message"] and "new look" not in engine.last_command["message"]
     # Their lights are theirs: being seen afterwards does not replace them.
@@ -149,7 +149,7 @@ async def test_a_light_touched_during_the_fade_off_on_the_switchs_tick_keeps_its
     await fake_ha.fire(MOTION, "off")
     _freeze(engine, NINE + timedelta(minutes=61))
     await engine.tick()
-    assert engine.presence.state == "fading_off"
+    assert engine.only_occupied.record.state == "fading_off"
     touched = NINE + timedelta(minutes=65)
     _freeze(engine, touched)
     await fake_ha.emit_event("lutron_scene_fade_released", {"job_id": 1, "entity_id": "light.bar", "reason": "override"})
@@ -157,7 +157,7 @@ async def test_a_light_touched_during_the_fade_off_on_the_switchs_tick_keeps_its
     fake_ha.calls.clear()
     assert await commands.handle(engine, {"command": "template", "template_id": "occupied", "fade_minutes": 0})
     assert _outcome(engine) == "quiet"
-    assert engine.hold.active and engine.presence.state == "in_use"
+    assert engine.hold.active and engine.only_occupied.record.state == "in_use"
     assert OCC not in fake_ha.calls and DAY not in fake_ha.calls
     assert engine.look_on.record["noted"] and engine.look_on.record["music"]["key"] is None
     assert "by hand" in engine.last_command["message"] and "new look" not in engine.last_command["message"]
@@ -178,8 +178,8 @@ async def test_someone_seen_after_a_quiet_switch_gets_the_new_look_at_once(engin
     _freeze(engine, NINE + timedelta(minutes=10))
     await fake_ha.fire(MOTION, "on")
     await engine.tick()
-    assert fake_ha.calls == [DAY] and not engine.hold.active and engine.presence.state == "in_use"
-    assert not engine.presence.awaits_arrival
+    assert fake_ha.calls == [DAY] and not engine.hold.active and engine.only_occupied.record.state == "in_use"
+    assert not engine.only_occupied.record.awaits_arrival
     _freeze(engine, NINE + timedelta(minutes=90))  # still there
     await engine.tick()
     assert fake_ha.calls == [DAY]
@@ -208,7 +208,7 @@ async def test_nobody_seen_after_a_quiet_switch_still_fades_off(engine, fake_ha)
     await engine.tick()
     _freeze(engine, NINE + timedelta(minutes=61))
     await engine.tick()
-    assert engine.presence.state != "in_use" and not engine.presence.awaits_arrival
+    assert engine.only_occupied.record.state != "in_use" and not engine.only_occupied.record.awaits_arrival
     assert DAY not in fake_ha.calls
 
 
@@ -216,7 +216,7 @@ async def test_a_restart_between_the_switch_and_the_sighting_still_brings_the_lo
     await _quiet_switch(engine, fake_ha)
     again = Engine(fake_ha, store, engine.opts, lambda e: None)  # type: ignore[arg-type]
     again._on_connection(True)
-    assert again.presence.awaits_arrival and again.hold.active
+    assert again.only_occupied.record.awaits_arrival and again.hold.active
     _freeze(again, NINE + timedelta(minutes=10))
     fake_ha.set(MOTION, "on")
     await again.tick()
@@ -227,7 +227,7 @@ async def test_a_light_touched_by_hand_after_the_switch_keeps_its_hold(engine, f
     await _quiet_switch(engine, fake_ha)
     _freeze(engine, NINE + timedelta(minutes=5))
     await fake_ha.fire("switch.led_evening", "on")  # someone pressed a keypad button
-    assert not engine.presence.awaits_arrival
+    assert not engine.only_occupied.record.awaits_arrival
     _freeze(engine, NINE + timedelta(minutes=10))
     await fake_ha.fire(MOTION, "on")
     await engine.tick()
@@ -237,7 +237,7 @@ async def test_a_light_touched_by_hand_after_the_switch_keeps_its_hold(engine, f
 async def test_a_later_switch_settles_it(engine, fake_ha):
     await _quiet_switch(engine, fake_ha)
     assert await commands.handle(engine, _to_default(when="next_chapter"))
-    assert not engine.presence.awaits_arrival
+    assert not engine.only_occupied.record.awaits_arrival
 
 
 def test_a_stored_presence_record_without_the_flag_loads():

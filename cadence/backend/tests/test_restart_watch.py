@@ -140,7 +140,7 @@ async def test_an_led_that_is_off_is_not_taken(engine, fake_ha, store, tmp_path)
 async def test_a_look_only_noted_is_not_taken(engine, fake_ha, store, tmp_path):
     _occupied_only(engine, fake_ha)  # nobody on the sensor: the building is empty, the chapter only noted
     await engine.tick()
-    assert engine.presence.state == "empty" and engine.look_on.record.get("noted")
+    assert engine.only_occupied.record.state == "empty" and engine.look_on.record.get("noted")
     fake_ha.set(SUNNY_LED, "on")
     again = await _restart(engine, fake_ha, store, tmp_path)
     await again.tick()
@@ -301,7 +301,7 @@ async def test_an_empty_building_still_judges_nothing(engine, fake_ha, store, tm
     again = await _restart(engine, fake_ha, store, tmp_path, NINE + timedelta(minutes=62))
     await again.tick()
     await _settle()
-    assert again.presence.state != "in_use" and SUNNY_LED in again.look_watch.active_leds  # taken, as if it had just landed
+    assert again.only_occupied.record.state != "in_use" and SUNNY_LED in again.look_watch.active_leds  # taken, as if it had just landed
     await fake_ha.fire(SUNNY_LED, "off")
     await _judged()
     assert not again.hold.active and _said(again) == []

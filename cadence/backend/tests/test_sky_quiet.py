@@ -156,10 +156,10 @@ async def test_someone_walking_in_near_the_end_gets_the_look_for_the_sky_now(eng
     _presence_setup(engine, fake_ha, datetime(2026, 9, 22, 10, 0, tzinfo=TZ), led="off", sensor="on", lutron=False)
     quick(engine)
     await engine.tick()  # in use: Daytime, Sunny
-    assert engine.presence.state == "in_use" and _press("scene.day_sunny") in fake_ha.calls
+    assert engine.only_occupied.record.state == "in_use" and _press("scene.day_sunny") in fake_ha.calls
     await fake_ha.fire(SENSOR, "off")
     await _at(engine, 11, 1)  # an hour quiet: lights off
-    assert engine.presence.state == "empty"
+    assert engine.only_occupied.record.state == "empty"
     fake_ha.set("sensor.lux", "100")
     await _at(engine, 11, 20)  # the level changes while the building is empty
     assert engine.sky.state == "cloudy"
@@ -296,7 +296,7 @@ async def test_holding_is_not_said_while_the_building_is_empty(engine, fake_ha):
     await engine.tick()  # in use: Daytime, Sunny
     await fake_ha.fire(SENSOR, "off")
     await _at(engine, 11, 1)  # an hour quiet: lights off
-    assert engine.presence.state == "empty"
+    assert engine.only_occupied.record.state == "empty"
     fake_ha.set("sensor.lux", "100")
     await _at(engine, 11, 20)
     assert engine.sky.state == "cloudy" and engine.last_status.sky["held"] is None

@@ -576,7 +576,7 @@ async def test_the_templates_off_scene_stands(engine, fake_ha, seen):
     _occupied_only(engine, fake_ha)
     await _ready(engine, fake_ha)
     await engine.tick()  # the building is lit
-    assert engine.presence.state == "in_use" and engine.presence.lit
+    assert engine.only_occupied.record.state == "in_use" and engine.only_occupied.record.lit
     if not seen:
         await fake_ha.fire(SENSOR, "off")  # nobody on the sensors any more
     await _wall(fake_ha, HALL, PORCH, pressed=OFF_LED)  # All Off pressed at a keypad: how people leave
@@ -585,12 +585,12 @@ async def test_the_templates_off_scene_stands(engine, fake_ha, seen):
     text = "Hall Pots and Porch Pendant switched off at a wall control"
     if seen:
         # As on a chapter that holds: someone is there, and the lights stay as they set them.
-        assert engine.presence.state == "in_use"
+        assert engine.only_occupied.record.state == "in_use"
         assert engine.hold.active and engine.hold.reason == text
         assert _said(engine) == [f"{text}: holding until {_until(engine)}"]
     else:
         # As today: everything was switched off by hand with nobody seen, so the building is empty and nothing holds.
-        assert engine.presence.state == "empty" and not engine.hold.active
+        assert engine.only_occupied.record.state == "empty" and not engine.hold.active
         assert _said(engine) == [f"{text}: left as set"]
     await _still()
     await engine.tick()
@@ -796,7 +796,7 @@ async def test_no_restore_in_an_empty_building(engine, fake_ha, state, words):
     await _ready(engine, fake_ha)
     await _wall(fake_ha)
     await _judged()
-    engine.presence = PresenceRuntime(state=state, since=NINE.isoformat(), last_activity=NINE.isoformat())
+    engine.only_occupied.record = PresenceRuntime(state=state, since=NINE.isoformat(), last_activity=NINE.isoformat())
     await _still()
     assert _restores(fake_ha) == []
     assert _said(engine) == [f"{TEXT}: not put back, {words}"]

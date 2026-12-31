@@ -502,15 +502,15 @@ async def test_preview_or_try_turning_a_lamp_on_during_the_fade_off_stops_it(eng
     await _fading(engine, fake_ha, now)
     lamp_editing.lamp_preview(engine, {"light.a": LampLevel(brightness=0)})  # off: nothing someone would turn up for
     await engine.lamps.settle()
-    assert engine.presence.touched == [] and "light.a" in engine.lamps.by_hand
+    assert engine.only_occupied.record.touched == [] and "light.a" in engine.lamps.by_hand
     lamp_editing.lamp_preview(engine, {"light.b": LampLevel(brightness=60)})
-    assert engine.presence.touched == ["light.b"]
+    assert engine.only_occupied.record.touched == ["light.b"]
     lamp_editing.lamp_try(engine, LampScene(id="draft", name="Draft", levels={"light.a": LampLevel(brightness=50)}))
-    assert engine.presence.touched == ["light.b", "light.a"]
+    assert engine.only_occupied.record.touched == ["light.b", "light.a"]
     _freeze(engine, NINE + timedelta(minutes=61, seconds=3))
     await engine.tick()
     await engine.lamps.settle()
-    assert engine.presence.state == "in_use"
+    assert engine.only_occupied.record.state == "in_use"
     assert _pct(fake_ha, "light.a") == 50 and _pct(fake_ha, "light.b") == 60  # they stay as the editor set them
 
 
@@ -519,11 +519,11 @@ async def test_a_preview_that_reaches_no_lamp_touches_nothing_in_the_fade_off(en
     await _fading(engine, fake_ha, now)
     lamp_editing.lamp_preview(engine, {"light.b": LampLevel(brightness=0)})  # previewed off: by hand, nothing touched
     await engine.lamps.settle()
-    assert "light.b" in engine.lamps.by_hand and engine.presence.touched == []
+    assert "light.b" in engine.lamps.by_hand and engine.only_occupied.record.touched == []
     fake_ha.set("light.b", "unavailable")  # then it drops off the network
     lamp_editing.lamp_preview(engine, {"light.b": LampLevel(brightness=60)})  # not sent: nothing someone would turn up for
     await engine.lamps.settle()
-    assert engine.presence.touched == [] and engine.presence.state == "fading_off"
+    assert engine.only_occupied.record.touched == [] and engine.only_occupied.record.state == "fading_off"
 
 
 # ----------------------------------------------------------------------------- grab and diff routes

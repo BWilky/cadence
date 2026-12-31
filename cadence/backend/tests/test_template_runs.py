@@ -172,7 +172,7 @@ async def test_away_visit_away_in_one_day_is_one_run_each(engine, fake_ha):
 async def test_an_empty_occupied_only_day_is_a_run(engine, fake_ha):
     _presence_setup(engine, fake_ha)
     await engine.tick()
-    assert engine.presence.state == "empty"
+    assert engine.only_occupied.record.state == "empty"
     assert engine.template_runs.by_template["standard_day"][0]["date"] == D
 
 

@@ -89,7 +89,7 @@ async def test_arrival_quiet_fade_and_empty_are_four_events(engine, fake_ha):
     seven = datetime(2026, 9, 22, 7, 0, tzinfo=TZ)  # the 15 min timeout band; the fade-off takes 10 min
     _setup(engine, fake_ha, seven)
     await engine.tick()
-    assert engine.presence.state == "empty"
+    assert engine.only_occupied.record.state == "empty"
     await fake_ha.fire(SENSOR, "on")
     await engine.tick()
     assert kinds(engine)[-1] == ("lights_on", "lit")
@@ -300,7 +300,7 @@ async def test_pickup_is_not_a_transition(engine, fake_ha):
     assert engine.last_status.transition is None  # the fade-off is not a transition, and it stops the one running
     _freeze(engine, nine + timedelta(minutes=17))
     await engine.tick()
-    assert engine.presence.state == "empty"
+    assert engine.only_occupied.record.state == "empty"
     await fake_ha.fire(SENSOR, "on")  # an arrival in the empty building
     await engine.tick()
     assert kinds(engine)[-1] == ("lights_on", "lit")
