@@ -14,6 +14,7 @@ from cadence.engine import lamp_runner
 from cadence.engine.engine import Engine
 from cadence.models import CadenceScene, LampColour, LampGroup, LampLevel, LampScene
 from cadence.seed import load_seed
+from cadence.services import lamp_editing
 
 from .conftest import make_engine, quick_lamp_checks
 from .test_engine import TZ, _configure, _freeze  # main at 09:00 on 2026-09-22 is in Day, sunny
@@ -61,8 +62,8 @@ def _posted(fake_ha) -> dict:
 
 def _lamp_scene(eng: Engine, group_id: str, scene_id: str, lamp: str) -> None:
     """Through the engine, as the lamp routes do: a group holding `lamp` and a lamp scene setting it to 60 %."""
-    eng.save_lamp_group(LampGroup(id=group_id, name=group_id, entities=[lamp]))
-    eng.save_lamp_scene(LampScene(id=scene_id, name=scene_id, tone=LampColour(kelvin=2700), levels={lamp: LampLevel(brightness=60)}))
+    lamp_editing.save_lamp_group(eng, LampGroup(id=group_id, name=group_id, entities=[lamp]))
+    lamp_editing.save_lamp_scene(eng, LampScene(id=scene_id, name=scene_id, tone=LampColour(kelvin=2700), levels={lamp: LampLevel(brightness=60)}))
 
 
 async def test_each_storyline_applies_its_own_look(engine, store, fake_ha, tmp_path):
@@ -125,8 +126,8 @@ async def test_each_storyline_leaves_alone_its_own_lamps(engine, store, fake_ha,
     for eid in ("light.m_door", "light.x_door"):
         fake_ha.lamp(eid)
     for eng, group, scene, lamp in ((engine, "m_door", "m_glow", "light.m_door"), (ext, "x_door", "x_glow", "light.x_door")):
-        eng.save_lamp_group(LampGroup(id=group, name=group, entities=[lamp], leave_alone=True))
-        eng.save_lamp_scene(LampScene(id=scene, name=scene, tone=LampColour(kelvin=2700), levels={lamp: LampLevel(brightness=60)}))
+        lamp_editing.save_lamp_group(eng, LampGroup(id=group, name=group, entities=[lamp], leave_alone=True))
+        lamp_editing.save_lamp_scene(eng, LampScene(id=scene, name=scene, tone=LampColour(kelvin=2700), levels={lamp: LampLevel(brightness=60)}))
     for eng, look, glow in ((engine, "day_sunny", "m_glow"), (ext, "x_night", "x_glow")):
         sc = CadenceScene(**eng.store.get("scene", look))
         sc.lamp_scene_ids = [glow]
@@ -222,37 +223,37 @@ async def test_the_mirror_keeps_every_storylines_lamp_scenes(engine, store, fake
     ext._on_connection(True)
     await ext.mirror.mirrored()
     assert both <= set(fake_ha.scene_configs)
-    ext.save_lamp_group(ext.lamp_groups()[0])  # a group save rewrites the scenes: all of them
+    lamp_editing.save_lamp_group(ext, ext.lamp_groups()[0])  # a group save rewrites the scenes: all of them
     await ext.mirror.mirrored()
     assert both <= set(fake_ha.scene_configs)
 
 
 async def test_a_lamp_cannot_be_in_two_storylines(engine, store, fake_ha, tmp_path):
     ext = _storyline(store, fake_ha, tmp_path)
-    engine.save_lamp_group(LampGroup(id="lounge", name="Lounge", entities=["light.a"]))
+    lamp_editing.save_lamp_group(engine, LampGroup(id="lounge", name="Lounge", entities=["light.a"]))
     with pytest.raises(ValueError, match=r"light\.a is already in Lounge \(Cadence\)"):
-        ext.save_lamp_group(LampGroup(id="porch", name="Porch", entities=["light.a"]))
-    ext.save_lamp_group(LampGroup(id="porch", name="Porch", entities=["light.b"]))
+        lamp_editing.save_lamp_group(ext, LampGroup(id="porch", name="Porch", entities=["light.a"]))
+    lamp_editing.save_lamp_group(ext, LampGroup(id="porch", name="Porch", entities=["light.b"]))
     with pytest.raises(ValueError, match=r"light\.b is already in Porch \(Exterior\)"):
-        engine.save_lamp_group(LampGroup(id="lounge", name="Lounge", entities=["light.a", "light.b"]))
+        lamp_editing.save_lamp_group(engine, LampGroup(id="lounge", name="Lounge", entities=["light.a", "light.b"]))
     with pytest.raises(ValueError, match=r"light\.a is already in Lounge$"):  # its own storyline: no storyline named
-        engine.save_lamp_group(LampGroup(id="other", name="Other", entities=["light.a"]))
-    engine.save_lamp_group(LampGroup(id="lounge", name="Lounge", entities=["light.a", "light.c"]))  # a group may be saved again
+        lamp_editing.save_lamp_group(engine, LampGroup(id="other", name="Other", entities=["light.a"]))
+    lamp_editing.save_lamp_group(engine, LampGroup(id="lounge", name="Lounge", entities=["light.a", "light.c"]))  # a group may be saved again
 
 
 async def test_a_keypad_light_of_another_storyline_cannot_be_a_lamp(engine, store, fake_ha, tmp_path):
     ext = _storyline(store, fake_ha, tmp_path)  # its scene 'Night' has the keypad light switch.led_x_night
     with pytest.raises(ValueError, match=r"switch\.led_x_night is the keypad light of Night: it cannot be a lamp"):
-        engine.save_lamp_group(LampGroup(id="g", name="G", entities=["switch.led_x_night"]))
+        lamp_editing.save_lamp_group(engine, LampGroup(id="g", name="G", entities=["switch.led_x_night"]))
     with pytest.raises(ValueError, match="is the keypad light of"):
-        ext.save_lamp_group(LampGroup(id="g", name="G", entities=["switch.led_x_late"]))
+        lamp_editing.save_lamp_group(ext, LampGroup(id="g", name="G", entities=["switch.led_x_late"]))
 
 
 async def test_a_switch_lamp_reports_to_its_own_storyline_only(engine, store, fake_ha, tmp_path):
     ext = _storyline(store, fake_ha, tmp_path)
     fake_ha.switch("switch.s")
-    ext.save_lamp_group(LampGroup(id="x_lamps", name="x_lamps", entities=["switch.s"]))
-    ext.save_lamp_scene(LampScene(id="x_glow", name="x_glow", levels={"switch.s": LampLevel(brightness=100)}))
+    lamp_editing.save_lamp_group(ext, LampGroup(id="x_lamps", name="x_lamps", entities=["switch.s"]))
+    lamp_editing.save_lamp_scene(ext, LampScene(id="x_glow", name="x_glow", levels={"switch.s": LampLevel(brightness=100)}))
     assert "switch.s" in ext.lamps.watched() and "switch.s" not in engine.lamps.watched()
     ext.lamps.targets = {"switch.s": lamp_runner.LampTarget(100, None)}
     fake_ha.set("switch.s", "on")
@@ -267,11 +268,11 @@ async def test_a_mirrored_scene_holds_only_its_own_storylines_lamps(engine, stor
     ext = _storyline(store, fake_ha, tmp_path)
     fake_ha.lamp("light.m_lamp")
     fake_ha.lamp("light.x_porch")
-    ext.save_lamp_group(LampGroup(id="x_lamps", name="x_lamps", entities=["light.x_porch"]))
-    engine.save_lamp_group(LampGroup(id="m_lamps", name="m_lamps", entities=["light.m_lamp"]))
+    lamp_editing.save_lamp_group(ext, LampGroup(id="x_lamps", name="x_lamps", entities=["light.x_porch"]))
+    lamp_editing.save_lamp_group(engine, LampGroup(id="m_lamps", name="m_lamps", entities=["light.m_lamp"]))
     # main's lamp scene names its own lamp and, directly, a lamp that is only in the second storyline's group
     levels = {"light.m_lamp": LampLevel(brightness=60), "light.x_porch": LampLevel(brightness=60)}
-    engine.save_lamp_scene(LampScene(id="m_glow", name="m_glow", tone=LampColour(kelvin=2700), levels=levels))
+    lamp_editing.save_lamp_scene(engine, LampScene(id="m_glow", name="m_glow", tone=LampColour(kelvin=2700), levels=levels))
     await engine.mirror.mirrored()
     await ext.mirror.mirrored()
     path = "/config/scene/config/cadence_lamps_m_glow"
@@ -294,10 +295,10 @@ async def test_a_refused_lamp_scene_delete_leaves_the_other_storylines_mirror(en
     await ext.mirror.mirrored()
     m_path, x_path = "/config/scene/config/cadence_lamps_m_glow", "/config/scene/config/cadence_lamps_x_glow"
     assert {m_path, x_path} <= set(fake_ha.scene_configs)
-    assert ext.delete_lamp_scene("m_glow") is False  # main's: the view refuses it
+    assert lamp_editing.delete_lamp_scene(ext, "m_glow") is False  # main's: the view refuses it
     await ext.mirror.mirrored()
     assert store.get("lamp_scene", "m_glow") is not None and m_path in fake_ha.scene_configs
-    assert engine.delete_lamp_scene("x_glow") is False  # and the other way round
+    assert lamp_editing.delete_lamp_scene(engine, "x_glow") is False  # and the other way round
     await engine.mirror.mirrored()
     assert store.get("lamp_scene", "x_glow") is not None and x_path in fake_ha.scene_configs
 
@@ -309,7 +310,7 @@ async def test_a_lamp_scene_deleted_through_its_own_storyline_loses_its_mirror(e
     await ext.mirror.mirrored()
     path = "/config/scene/config/cadence_lamps_x_glow"
     assert path in fake_ha.scene_configs
-    assert ext.delete_lamp_scene("x_glow") is True
+    assert lamp_editing.delete_lamp_scene(ext, "x_glow") is True
     await ext.mirror.mirrored()
     assert store.get("lamp_scene", "x_glow") is None and path not in fake_ha.scene_configs
 
@@ -350,9 +351,9 @@ async def test_another_storylines_keypad_scene_is_named_too(engine, store, fake_
     doc = engine.store.get("scene", "day_sunny")
     engine.store.put("scene", "day_sunny", {**doc, "ha_scenes": [{"entity_id": "scene.kp_day"}]})
     fake_ha.lutron_scenes["scene.kp_day"] = ["light.a", "light.z"]
-    ext.save_lamp_group(LampGroup(id="g", name="G", entities=["light.a"]))
-    assert await ext.lamp_overlaps() == {"light.a": [{"scene": doc["name"], "storyline": engine.storyline_name(), "own": False}]}
-    assert await engine.lamp_overlaps() == {}  # main holds no lamp group: the exterior's lamps are not its business
+    lamp_editing.save_lamp_group(ext, LampGroup(id="g", name="G", entities=["light.a"]))
+    assert await lamp_editing.lamp_overlaps(ext) == {"light.a": [{"scene": doc["name"], "storyline": engine.storyline_name(), "own": False}]}
+    assert await lamp_editing.lamp_overlaps(engine) == {}  # main holds no lamp group: the exterior's lamps are not its business
 
 
 def _site_of_two(store, fake_ha, tmp_path):
@@ -374,7 +375,7 @@ async def test_one_storylines_new_lamp_scene_survives_the_others_reconcile(store
     fake_ha.lamp("light.x_porch")
     _lamp_scene(main, "m_lamps", "m_glow", "light.m_lamp")
     for more in ("m_two", "m_three", "m_four"):  # enough lamp scenes that the reconcile is a while writing them
-        main.save_lamp_scene(LampScene(id=more, name=more, levels={"light.m_lamp": LampLevel(brightness=30)}))
+        lamp_editing.save_lamp_scene(main, LampScene(id=more, name=more, levels={"light.m_lamp": LampLevel(brightness=30)}))
     await main.mirror.mirrored()
 
     plain_rest = fake_ha.rest
@@ -391,12 +392,12 @@ async def test_one_storylines_new_lamp_scene_survives_the_others_reconcile(store
         return answer
 
     fake_ha.rest = rest
-    ext.save_lamp_group(LampGroup(id="x_lamps", name="x_lamps", entities=["light.x_porch"]))
+    lamp_editing.save_lamp_group(ext, LampGroup(id="x_lamps", name="x_lamps", entities=["light.x_porch"]))
     await ext.mirror.mirrored()
     main.mirror.all()  # a reconcile that has read the lamp scenes as they are now...
     await asyncio.sleep(0)
     # ...and the other storyline writes a new one meanwhile
-    ext.save_lamp_scene(LampScene(id="x_glow", name="x_glow", levels={"light.x_porch": LampLevel(brightness=60)}))
+    lamp_editing.save_lamp_scene(ext, LampScene(id="x_glow", name="x_glow", levels={"light.x_porch": LampLevel(brightness=60)}))
     await asyncio.gather(main.mirror.mirrored(), ext.mirror.mirrored())
     assert {"/config/scene/config/cadence_lamps_m_glow", "/config/scene/config/cadence_lamps_x_glow"} <= set(fake_ha.scene_configs)
     assert "scene.cadence_lamps_x_glow" in fake_ha.states
@@ -465,9 +466,9 @@ async def test_an_empty_default_switches_off_only_its_own_storylines_lamps(engin
     _configure(engine, fake_ha)
     for eid in ("light.hall", "light.porch", "light.path"):
         fake_ha.lamp(eid, "on", brightness=200, **CT)
-    engine.save_lamp_group(LampGroup(id="hall", name="Hall", entities=["light.hall"]))
+    lamp_editing.save_lamp_group(engine, LampGroup(id="hall", name="Hall", entities=["light.hall"]))
     ext = _storyline(store, fake_ha, tmp_path)
-    ext.save_lamp_group(LampGroup(id="porch", name="Porch", entities=["light.porch", "light.path"]))
+    lamp_editing.save_lamp_group(ext, LampGroup(id="porch", name="Porch", entities=["light.porch", "light.path"]))
     ext.store.put("chapter", "x_dark", {"id": "x_dark", "name": "Dark", "variants": []})
     x_day = ext.store.get("template", "x_day")
     x_day["chapters"][0]["end"] = {"kind": "clock", "time": "06:00"}

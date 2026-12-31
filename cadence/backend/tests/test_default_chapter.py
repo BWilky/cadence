@@ -34,6 +34,7 @@ from cadence.models import (
     Variant,
     VariantCondition,
 )
+from cadence.services import lamp_editing
 
 from . import test_chapter_ends as ends
 from .conftest import make_engine, quick_lamp_checks
@@ -831,14 +832,16 @@ def _grounds(engine, fake_ha) -> None:
     for eid in ("light.a", "light.b", "light.c"):
         fake_ha.lamp(eid)
     fake_ha.switch("switch.d")
-    engine.save_lamp_group(LampGroup(id="door", name="Door", entities=["light.a"], leave_alone=True))
-    engine.save_lamp_group(LampGroup(id="path", name="Path", entities=["light.b", "light.c", "switch.d"]))
+    lamp_editing.save_lamp_group(engine, LampGroup(id="door", name="Door", entities=["light.a"], leave_alone=True))
+    lamp_editing.save_lamp_group(engine, LampGroup(id="path", name="Path", entities=["light.b", "light.c", "switch.d"]))
 
 
 def _lamps(engine, lsid: str, scene: str, levels: dict[str, int]) -> None:
     """A lamp scene `lsid` (at 2700 K) with these levels, given to the Cadence scene `scene`."""
     tone = LampColour(kelvin=2700)
-    engine.save_lamp_scene(LampScene(id=lsid, name=lsid.capitalize(), tone=tone, levels={e: LampLevel(brightness=b) for e, b in levels.items()}))
+    lamp_editing.save_lamp_scene(
+        engine, LampScene(id=lsid, name=lsid.capitalize(), tone=tone, levels={e: LampLevel(brightness=b) for e, b in levels.items()})
+    )
     _give(engine, scene, lsid)
 
 

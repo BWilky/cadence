@@ -32,6 +32,7 @@ from cadence.models import (
     ResolvedChapter,
 )
 from cadence.seed import load_seed
+from cadence.services import lamp_editing
 
 from .conftest import FakeHA, make_engine, quick_lamp_checks
 from .test_after_midnight import _scene, marked
@@ -607,7 +608,7 @@ async def test_it_stops_a_fade_under_way(store, fake_ha, tmp_path, monkeypatch):
     quick_lamp_checks(monkeypatch)
     e, ha = await _inside(store, fake_ha, tmp_path, "18:30", fade_minutes=20, music=ChapterMusic(plays=[PLAYLIST], setup=[LOUDER]))
     ha.lamp("light.lamp")
-    e.save_lamp_group(LampGroup(id="lounge", name="Lounge", entities=["light.lamp"]))
+    lamp_editing.save_lamp_group(e, LampGroup(id="lounge", name="Lounge", entities=["light.lamp"]))
     _lamps(e, "glow", "evening_dark", {"light.lamp": 40})
     await _tick(e, at("18:30"))
     await _settle()
@@ -737,10 +738,10 @@ async def test_a_lamp_scene_tried_goes_out_all_the_same(site, monkeypatch):
     quick_lamp_checks(monkeypatch)
     e, ha = site
     ha.lamp("light.lamp")
-    e.save_lamp_group(LampGroup(id="lounge", name="Lounge", entities=["light.lamp"]))
+    lamp_editing.save_lamp_group(e, LampGroup(id="lounge", name="Lounge", entities=["light.lamp"]))
     await e.switch_off()
     await _tick(e, at("22:01"))
-    e.lamp_try(LampScene(id="glow", name="Glow", tone=LampColour(kelvin=2700), levels={"light.lamp": LampLevel(brightness=40)}))
+    lamp_editing.lamp_try(e, LampScene(id="glow", name="Glow", tone=LampColour(kelvin=2700), levels={"light.lamp": LampLevel(brightness=40)}))
     await e.lamps.settle()
     assert ha.attr("light.lamp", "brightness") == 102
 

@@ -16,6 +16,7 @@ from cadence.engine import hands
 from cadence.engine.engine import KIND_SCENE, KIND_TEMPLATE
 from cadence.engine.lamps import LampTarget
 from cadence.models import CadenceScene, LampColour, LampGroup, LampLevel, LampScene
+from cadence.services import lamp_editing
 
 from .conftest import quick_lamp_checks
 from .test_engine import _freeze
@@ -70,9 +71,9 @@ async def _lamps_up(engine, fake_ha, mode: str = "put_back", *, fade: float = 0,
         else:  # already where the look takes them, as long after it came: its burst changes nothing
             fake_ha.lamp(eid, "on", friendly_name=name, brightness=102 if eid == LAMP else 153, **CT)
         fake_ha.lamps[eid]["friendly_name"] = name  # (kept through every command the lamp obeys)
-    engine.save_lamp_group(LampGroup(id="desk", name="Desk", entities=[LAMP, FLOOR, *([switch] if switch else [])], min_percent=10))
+    lamp_editing.save_lamp_group(engine, LampGroup(id="desk", name="Desk", entities=[LAMP, FLOOR, *([switch] if switch else [])], min_percent=10))
     levels = {LAMP: LampLevel(brightness=40), FLOOR: LampLevel(brightness=60), **({switch: LampLevel(brightness=100)} if switch else {})}
-    engine.save_lamp_scene(LampScene(id="reading", name="Reading", tone=LampColour(kelvin=2700), levels=levels))
+    lamp_editing.save_lamp_scene(engine, LampScene(id="reading", name="Reading", tone=LampColour(kelvin=2700), levels=levels))
     _give(engine, "day_sunny", "reading")
     t = engine.store.get(KIND_TEMPLATE, "standard_day")
     for ch in t["chapters"]:
@@ -206,10 +207,10 @@ async def test_the_lamps_pages_sends_are_someones_press(engine, fake_ha):
         sent = [c for done, c in fake_ha.call_contexts if done[:2] == ("light", "turn_on") and done[3].get("brightness_pct") == percent]
         return hands._OWN[sent[-1]][1:]
 
-    engine.lamp_try(scene.model_copy(update={"levels": {LAMP: LampLevel(brightness=20)}}))
+    lamp_editing.lamp_try(engine, scene.model_copy(update={"levels": {LAMP: LampLevel(brightness=20)}}))
     await engine.lamps.settle()
     assert noted(20) == (True, False)
-    engine.lamp_preview({LAMP: LampLevel(brightness=25)})
+    lamp_editing.lamp_preview(engine, {LAMP: LampLevel(brightness=25)})
     await engine.lamps.settle()
     assert noted(25) == (True, False)
     sc = CadenceScene(**engine.store.get(KIND_SCENE, "day_sunny"))

@@ -13,6 +13,7 @@ from cadence.engine import lamp_runner
 from cadence.engine.engine import KIND_LAMP_GROUP, KIND_RUNTIME, KIND_SCENE, KIND_TEMPLATE, Engine
 from cadence.engine.lamps import LampTarget
 from cadence.models import CadenceScene, LampColour, LampGroup, LampLevel, LampScene
+from cadence.services import lamp_editing
 
 from .conftest import quick_lamp_checks
 from .test_engine import TZ, _configure, _freeze
@@ -33,8 +34,8 @@ def _lamps(engine, fake_ha, fade: float = 0):
     _configure(engine, fake_ha)
     for eid in ("light.a", "light.b"):
         fake_ha.lamp(eid)
-    engine.save_lamp_group(LampGroup(id="lounge", name="Lounge", entities=["light.a", "light.b"], min_percent=10))
-    engine.save_lamp_scene(
+    lamp_editing.save_lamp_group(engine, LampGroup(id="lounge", name="Lounge", entities=["light.a", "light.b"], min_percent=10))
+    lamp_editing.save_lamp_scene(engine,
         LampScene(
             id="evening",
             name="Evening lamps",
@@ -283,10 +284,10 @@ async def test_the_check_leaves_a_lamp_changed_by_hand_alone(engine, fake_ha):
 async def test_a_returning_lamp_leaves_the_looks_check_running(engine, fake_ha, slow_checks):
     _lamps(engine, fake_ha)
     fake_ha.lamp("light.c")
-    engine.save_lamp_group(LampGroup(id="lounge", name="Lounge", entities=["light.a", "light.b", "light.c"], min_percent=10))
+    lamp_editing.save_lamp_group(engine, LampGroup(id="lounge", name="Lounge", entities=["light.a", "light.b", "light.c"], min_percent=10))
     scene = engine.lamp_scenes()["evening"]
     scene.levels["light.c"] = LampLevel(brightness=40)
-    engine.save_lamp_scene(scene)
+    lamp_editing.save_lamp_scene(engine, scene)
     fake_ha.set("light.c", "unavailable")
     fake_ha.deaf = {"light.a"}  # keeps the look's check busy to the end
     _freeze(engine, NINE)
@@ -336,7 +337,7 @@ async def test_scene_test_sends_again_to_a_lamp_that_missed(engine, fake_ha, slo
 
 async def test_scene_test_leaves_the_looks_targets_and_the_look_leaves_it(engine, fake_ha):
     _lamps(engine, fake_ha)
-    engine.save_lamp_scene(LampScene(id="bright", name="Bright lamps", levels={"light.a": LampLevel(brightness=80)}))
+    lamp_editing.save_lamp_scene(engine, LampScene(id="bright", name="Bright lamps", levels={"light.a": LampLevel(brightness=80)}))
     _give(engine, "day_cloudy", "bright")
     _freeze(engine, NINE)
     await engine.tick()
@@ -367,7 +368,7 @@ async def test_dry_run_sends_no_lamp_and_says_so(engine, fake_ha):
 
 async def test_a_hold_leaves_a_tests_check_running(engine, fake_ha):
     _lamps(engine, fake_ha)
-    engine.save_lamp_scene(LampScene(id="bright", name="Bright lamps", levels={"light.a": LampLevel(brightness=80)}))
+    lamp_editing.save_lamp_scene(engine, LampScene(id="bright", name="Bright lamps", levels={"light.a": LampLevel(brightness=80)}))
     _give(engine, "day_cloudy", "bright")
     _freeze(engine, NINE)
     await engine.tick()
@@ -386,7 +387,7 @@ async def test_a_hold_leaves_a_tests_check_running(engine, fake_ha):
 
 async def test_a_new_look_stops_a_tests_check(engine, fake_ha, slow_checks):
     _lamps(engine, fake_ha)
-    engine.save_lamp_scene(LampScene(id="bright", name="Bright lamps", levels={"light.a": LampLevel(brightness=80)}))
+    lamp_editing.save_lamp_scene(engine, LampScene(id="bright", name="Bright lamps", levels={"light.a": LampLevel(brightness=80)}))
     _give(engine, "day_cloudy", "bright")
     fake_ha.deaf = {"light.a"}
     await engine.test_scene(CadenceScene(**engine.store.get(KIND_SCENE, "day_cloudy")))

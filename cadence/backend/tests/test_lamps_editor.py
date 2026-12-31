@@ -14,6 +14,7 @@ from fastapi.testclient import TestClient
 from cadence.api.lamps import build_lamp_router
 from cadence.engine.lamps import LampCaps, LampTarget, diff, grab
 from cadence.models import LampColour, LampGroup, LampLevel, LampScene
+from cadence.services import lamp_editing
 
 from .conftest import quick_lamp_checks
 from .test_engine import _freeze
@@ -296,7 +297,7 @@ def test_diff_lists_a_lamp_in_no_group_after_the_groups():
 async def test_live_lists_a_vanished_lamp_as_unreachable(engine, fake_ha):
     _lamps(engine, fake_ha)  # light.a and light.b in Lounge; the look takes light.a to 40% at 2700 K
     fake_ha.lamp("light.a", "on", brightness=140, friendly_name="Bookshelf left", **CT)
-    engine.save_lamp_group(LampGroup(id="hall", name="Hall", entities=["light.gone"]))  # a lamp with no state
+    lamp_editing.save_lamp_group(engine, LampGroup(id="hall", name="Hall", entities=["light.gone"]))  # a lamp with no state
     _freeze(engine, NINE)
     await engine.tick()
     await engine.lamps.settle()
@@ -320,9 +321,9 @@ async def test_live_lists_a_vanished_lamp_as_unreachable(engine, fake_ha):
 async def test_live_says_which_lamps_are_changed_by_hand(engine, fake_ha):
     _lamps(engine, fake_ha)
     fake_ha.set("light.b", "unavailable")
-    engine.lamp_preview({"light.a": LampLevel(brightness=80)})
+    lamp_editing.lamp_preview(engine, {"light.a": LampLevel(brightness=80)})
     await engine.lamps.settle()
-    by = {r["entity_id"]: r for r in engine.lamps_live()}
+    by = {r["entity_id"]: r for r in lamp_editing.lamps_live(engine)}
     assert by["light.a"]["by_hand"] is True and by["light.a"]["level"] == LampLevel(brightness=80)
     assert by["light.b"]["reachable"] is False and by["light.b"]["level"] is None and by["light.b"]["can"]["dim"]
 
@@ -336,7 +337,7 @@ async def test_preview_takes_a_lamp_out_of_the_fade(engine, fake_ha):
     _freeze(engine, NINE)
     await engine.tick()
     assert set(engine.lamps.fade.starts) == {"light.a", "light.b"}
-    engine.lamp_preview({"light.a": LampLevel(brightness=80)})
+    lamp_editing.lamp_preview(engine, {"light.a": LampLevel(brightness=80)})
     await engine.lamps.settle()
     assert "light.a" in engine.lamps.by_hand and "light.a" in engine.lamps.fade.dropped
     assert _pct(fake_ha, "light.a") == 80 and engine.lamps.fading  # the rest carry on
@@ -352,7 +353,7 @@ async def test_preview_takes_a_lamp_out_of_the_fade(engine, fake_ha):
 async def test_preview_sends_together_and_resolves_like_a_look(engine, fake_ha):
     _lamps(engine, fake_ha)  # Lounge dims to 10
     fake_ha.lamp("light.c", modes=("onoff",))
-    engine.save_lamp_group(LampGroup(id="hall", name="Hall", entities=["light.c"]))
+    lamp_editing.save_lamp_group(engine, LampGroup(id="hall", name="Hall", entities=["light.c"]))
     async with _aclient(engine) as c:
         body = {
             "levels": {
@@ -374,7 +375,7 @@ async def test_preview_sends_together_and_resolves_like_a_look(engine, fake_ha):
 async def test_preview_skips_an_unreachable_lamp(engine, fake_ha):
     _lamps(engine, fake_ha)
     fake_ha.set("light.a", "unavailable")
-    engine.lamp_preview({"light.a": LampLevel(brightness=80), "light.b": LampLevel(brightness=60)})
+    lamp_editing.lamp_preview(engine, {"light.a": LampLevel(brightness=80), "light.b": LampLevel(brightness=60)})
     await engine.lamps.settle()
     assert not _sent_to(fake_ha, "light.a") and engine.lamps.by_hand == {"light.b"}
     assert not engine.lamps.owed
@@ -384,12 +385,12 @@ async def test_a_repeated_preview_saves_nothing_more(engine, fake_ha):
     _lamps(engine, fake_ha)
     changes: list[int] = []
     engine.lamps.on_change = lambda: changes.append(1)
-    engine.lamp_preview({"light.a": LampLevel(brightness=60)})
+    lamp_editing.lamp_preview(engine, {"light.a": LampLevel(brightness=60)})
     assert changes == [1]
-    engine.lamp_preview({"light.a": LampLevel(brightness=70)})  # the slider moves on
+    lamp_editing.lamp_preview(engine, {"light.a": LampLevel(brightness=70)})  # the slider moves on
     await engine.lamps.settle()
     assert changes == [1] and _pct(fake_ha, "light.a") == 70
-    engine.lamp_preview({"light.a": LampLevel(brightness=70), "light.b": LampLevel(brightness=50)})  # a lamp newly by hand
+    lamp_editing.lamp_preview(engine, {"light.a": LampLevel(brightness=70), "light.b": LampLevel(brightness=50)})  # a lamp newly by hand
     await engine.lamps.settle()
     assert changes == [1, 1]
 
@@ -397,7 +398,7 @@ async def test_a_repeated_preview_saves_nothing_more(engine, fake_ha):
 async def test_a_hold_does_not_stop_a_preview(engine, fake_ha):
     _lamps(engine, fake_ha)
     fake_ha.hang = {"light.a": 0.1}
-    engine.lamp_preview({"light.a": LampLevel(brightness=80)})
+    lamp_editing.lamp_preview(engine, {"light.a": LampLevel(brightness=80)})
     engine._begin_hold("test")
     await engine.lamps.settle()
     assert _pct(fake_ha, "light.a") == 80
@@ -406,10 +407,10 @@ async def test_a_hold_does_not_stop_a_preview(engine, fake_ha):
 async def test_a_preview_takes_a_lamp_from_a_try_still_checking_it(engine, fake_ha, slow_checks):
     _lamps(engine, fake_ha)
     fake_ha.deaf = {"light.a"}
-    engine.lamp_try(LampScene(id="draft", name="Draft", levels={"light.a": LampLevel(brightness=70)}))
+    lamp_editing.lamp_try(engine, LampScene(id="draft", name="Draft", levels={"light.a": LampLevel(brightness=70)}))
     await asyncio.sleep(0.05)  # the try's burst has gone out (and missed); its first check is still to come
     fake_ha.deaf = set()
-    engine.lamp_preview({"light.a": LampLevel(brightness=30)})
+    lamp_editing.lamp_preview(engine, {"light.a": LampLevel(brightness=30)})
     await engine.lamps.settle()
     assert _pct(fake_ha, "light.a") == 30  # not pulled back to the try's level
     assert len([c for c in _sent_to(fake_ha, "light.a") if c[3] == {"brightness_pct": 70}]) == 1
@@ -453,10 +454,10 @@ async def test_try_sends_an_unsaved_scene_and_checks_it(engine, fake_ha, slow_ch
 async def test_a_second_try_takes_the_lamps_from_the_first(engine, fake_ha, slow_checks):
     _lamps(engine, fake_ha)
     fake_ha.deaf = {"light.a"}
-    engine.lamp_try(LampScene(id="draft", name="Draft", levels={"light.a": LampLevel(brightness=70)}))
+    lamp_editing.lamp_try(engine, LampScene(id="draft", name="Draft", levels={"light.a": LampLevel(brightness=70)}))
     await asyncio.sleep(0.05)
     fake_ha.deaf = set()
-    engine.lamp_try(LampScene(id="draft", name="Draft", levels={"light.a": LampLevel(brightness=30)}))
+    lamp_editing.lamp_try(engine, LampScene(id="draft", name="Draft", levels={"light.a": LampLevel(brightness=30)}))
     await engine.lamps.settle()
     assert _pct(fake_ha, "light.a") == 30
     assert len([c for c in _sent_to(fake_ha, "light.a") if c[3] == {"brightness_pct": 70}]) == 1  # never re-sent
@@ -486,11 +487,11 @@ async def test_a_dry_run_preview_is_said_again_after_a_minute(engine, fake_ha):
     _dry_run(engine)
     now = [START]
     engine.lamps.clock = lambda: now[0]
-    engine.lamp_preview({"light.a": LampLevel(brightness=20)})
+    lamp_editing.lamp_preview(engine, {"light.a": LampLevel(brightness=20)})
     now[0] += 30
-    engine.lamp_preview({"light.a": LampLevel(brightness=30)})
+    lamp_editing.lamp_preview(engine, {"light.a": LampLevel(brightness=30)})
     now[0] += 31
-    engine.lamp_preview({"light.a": LampLevel(brightness=40)})
+    lamp_editing.lamp_preview(engine, {"light.a": LampLevel(brightness=40)})
     said = [e for e in engine.store.recent_log() if e["message"] == "DRY RUN — would preview 1 lamp"]
     assert len(said) == 2
 
@@ -499,12 +500,12 @@ async def test_a_dry_run_preview_is_said_again_after_a_minute(engine, fake_ha):
 async def test_preview_or_try_turning_a_lamp_on_during_the_fade_off_stops_it(engine, fake_ha):
     now = [START]
     await _fading(engine, fake_ha, now)
-    engine.lamp_preview({"light.a": LampLevel(brightness=0)})  # off: nothing someone would turn up for
+    lamp_editing.lamp_preview(engine, {"light.a": LampLevel(brightness=0)})  # off: nothing someone would turn up for
     await engine.lamps.settle()
     assert engine.presence.touched == [] and "light.a" in engine.lamps.by_hand
-    engine.lamp_preview({"light.b": LampLevel(brightness=60)})
+    lamp_editing.lamp_preview(engine, {"light.b": LampLevel(brightness=60)})
     assert engine.presence.touched == ["light.b"]
-    engine.lamp_try(LampScene(id="draft", name="Draft", levels={"light.a": LampLevel(brightness=50)}))
+    lamp_editing.lamp_try(engine, LampScene(id="draft", name="Draft", levels={"light.a": LampLevel(brightness=50)}))
     assert engine.presence.touched == ["light.b", "light.a"]
     _freeze(engine, NINE + timedelta(minutes=61, seconds=3))
     await engine.tick()
@@ -516,11 +517,11 @@ async def test_preview_or_try_turning_a_lamp_on_during_the_fade_off_stops_it(eng
 async def test_a_preview_that_reaches_no_lamp_touches_nothing_in_the_fade_off(engine, fake_ha):
     now = [START]
     await _fading(engine, fake_ha, now)
-    engine.lamp_preview({"light.b": LampLevel(brightness=0)})  # previewed off: by hand, nothing touched
+    lamp_editing.lamp_preview(engine, {"light.b": LampLevel(brightness=0)})  # previewed off: by hand, nothing touched
     await engine.lamps.settle()
     assert "light.b" in engine.lamps.by_hand and engine.presence.touched == []
     fake_ha.set("light.b", "unavailable")  # then it drops off the network
-    engine.lamp_preview({"light.b": LampLevel(brightness=60)})  # not sent: nothing someone would turn up for
+    lamp_editing.lamp_preview(engine, {"light.b": LampLevel(brightness=60)})  # not sent: nothing someone would turn up for
     await engine.lamps.settle()
     assert engine.presence.touched == [] and engine.presence.state == "fading_off"
 

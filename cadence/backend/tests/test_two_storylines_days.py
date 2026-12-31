@@ -43,6 +43,7 @@ from cadence.models import (
     VariantCondition,
 )
 from cadence.seed import load_seed
+from cadence.services import lamp_editing
 from cadence.store import Store
 
 from .conftest import FakeHA
@@ -112,7 +113,7 @@ def _every_weekday(template: str) -> TemplateRule:
 def _look(eng: Engine, look: str, **levels: int) -> None:
     """A lamp scene of these levels ("light__desk" is light.desk), used by the Cadence scene of the same id."""
     given = {lamp.replace("__", "."): LampLevel(brightness=level) for lamp, level in levels.items()}
-    eng.save_lamp_scene(LampScene(id=look, name=look, tone=LampColour(kelvin=2700), levels=given))
+    lamp_editing.save_lamp_scene(eng, LampScene(id=look, name=look, tone=LampColour(kelvin=2700), levels=given))
     scene = eng.store.get("scene", look) or CadenceScene(id=look, name=look).model_dump()
     eng.store.put("scene", look, {**scene, "lamp_scene_ids": [look]})
 
@@ -125,8 +126,8 @@ def _the_first(site: Site, ha: FakeHA) -> None:
     s.default_template_id = None
     s.rules = [_every_weekday("standard_day")]
     eng.save_settings(s)
-    eng.save_lamp_group(LampGroup(id="hall", name="Hall", entities=["light.hall", "switch.sign"]))
-    eng.save_lamp_group(LampGroup(id="desks", name="Desks", entities=["light.desk"], leave_alone=True))
+    lamp_editing.save_lamp_group(eng, LampGroup(id="hall", name="Hall", entities=["light.hall", "switch.sign"]))
+    lamp_editing.save_lamp_group(eng, LampGroup(id="desks", name="Desks", entities=["light.desk"], leave_alone=True))
     _look(eng, "day_sunny", light__hall=0, light__desk=0, switch__sign=100)
     _look(eng, "day_cloudy", light__hall=40, light__desk=30, switch__sign=100)
     _look(eng, "evening_dark", light__hall=60, light__desk=20, switch__sign=0)
@@ -151,8 +152,8 @@ def _the_first(site: Site, ha: FakeHA) -> None:
 def _the_second(site: Site) -> None:
     """What a person makes in the storyline just added: its lamps, its looks, its default, its day."""
     eng = site.engine("exterior")
-    eng.save_lamp_group(LampGroup(id="x_path", name="Path", entities=["light.x_path", "switch.x_sign"]))
-    eng.save_lamp_group(LampGroup(id="x_door", name="Front door", entities=["light.x_door"], leave_alone=True))
+    lamp_editing.save_lamp_group(eng, LampGroup(id="x_path", name="Path", entities=["light.x_path", "switch.x_sign"]))
+    lamp_editing.save_lamp_group(eng, LampGroup(id="x_door", name="Front door", entities=["light.x_door"], leave_alone=True))
     _look(eng, "x_evening", light__x_path=60, light__x_door=60, switch__x_sign=100)
     _look(eng, "x_late", light__x_path=20, light__x_door=20, switch__x_sign=100)
     _look(eng, "x_low", light__x_door=5)

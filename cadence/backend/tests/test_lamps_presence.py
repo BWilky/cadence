@@ -9,7 +9,7 @@ import pytest
 
 from cadence.engine.engine import KIND_PLAN, KIND_TEMPLATE, Engine
 from cadence.models import LampColour, LampGroup, LampLevel, LampScene
-from cadence.services import planner
+from cadence.services import lamp_editing, planner
 
 from .conftest import quick_lamp_checks
 from .test_engine import _freeze
@@ -46,9 +46,13 @@ def _setup(engine, fake_ha, now: list[float], **kw) -> None:
     presence_setup(engine, fake_ha, **kw)
     for eid in ("light.a", "light.b"):
         fake_ha.lamp(eid)
-    engine.save_lamp_group(LampGroup(id="lounge", name="Lounge", entities=["light.a", "light.b"], min_percent=10))
-    engine.save_lamp_scene(LampScene(id="up", name="Lamps up", tone=LampColour(kelvin=2700), levels={"light.a": LampLevel(brightness=40)}))
-    engine.save_lamp_scene(LampScene(id="down", name="Lamps down", levels={"light.a": LampLevel(brightness=0), "light.b": LampLevel(brightness=0)}))
+    lamp_editing.save_lamp_group(engine, LampGroup(id="lounge", name="Lounge", entities=["light.a", "light.b"], min_percent=10))
+    lamp_editing.save_lamp_scene(
+        engine, LampScene(id="up", name="Lamps up", tone=LampColour(kelvin=2700), levels={"light.a": LampLevel(brightness=40)})
+    )
+    lamp_editing.save_lamp_scene(
+        engine, LampScene(id="down", name="Lamps down", levels={"light.a": LampLevel(brightness=0), "light.b": LampLevel(brightness=0)})
+    )
     _give(engine, "day_sunny", "up")
     _give(engine, "all_off", "down")
     for doc in engine.store.list(KIND_TEMPLATE):
@@ -203,7 +207,7 @@ async def _activate(fake_ha, scene_id: str) -> None:
 
 async def test_an_activated_scene_bringing_a_lamp_up_stops_the_fade_off(engine, fake_ha, now):
     await _fading(engine, fake_ha, now)
-    engine.save_lamp_scene(LampScene(id="reading", name="Reading", levels={"light.b": LampLevel(brightness=100)}))
+    lamp_editing.save_lamp_scene(engine, LampScene(id="reading", name="Reading", levels={"light.b": LampLevel(brightness=100)}))
     await _step(engine, now, START + 300)
     t = NINE + timedelta(minutes=66)
     _freeze(engine, t)
@@ -428,7 +432,7 @@ async def test_a_lamp_stuck_on_cannot_loop_the_building(engine, fake_ha, now):
 async def test_a_lamp_outside_the_off_scene_does_not_hold_the_building(engine, fake_ha, now):
     _setup(engine, fake_ha, now)
     fake_ha.lamp("light.c", "on", brightness=255)
-    engine.save_lamp_group(LampGroup(id="lounge", name="Lounge", entities=["light.a", "light.b", "light.c"], min_percent=10))
+    lamp_editing.save_lamp_group(engine, LampGroup(id="lounge", name="Lounge", entities=["light.a", "light.b", "light.c"], min_percent=10))
     await engine.tick()
     assert engine.presence.state == "empty" and engine.presence.led_confirmed
     engine._wake.clear()
@@ -481,7 +485,7 @@ async def test_a_lamp_error_never_stops_the_fade_off_or_the_return(engine, fake_
 async def test_a_lamp_the_off_scene_leaves_on_does_not_hold_the_building(engine, fake_ha, now):
     await _in_use(engine, fake_ha, now)
     night = LampScene(id="down", name="Lamps down", levels={"light.a": LampLevel(brightness=0), "light.b": LampLevel(brightness=10)})
-    engine.save_lamp_scene(night)  # the off scene keeps light.b on as a night light
+    lamp_editing.save_lamp_scene(engine, night)  # the off scene keeps light.b on as a night light
     _freeze(engine, NINE + timedelta(minutes=61))
     await engine.tick()
     assert engine.presence.state == "fading_off" and engine._off_lamps == {"light.a"}

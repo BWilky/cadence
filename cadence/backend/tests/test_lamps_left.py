@@ -13,6 +13,7 @@ from cadence.engine.engine import KIND_LAMP_GROUP, KIND_RUNTIME, KIND_SCENE, KIN
 from cadence.engine.lamp_runner import LampRunner
 from cadence.engine.lamps import LampTarget
 from cadence.models import CadenceScene, Chapter, ChapterDef, ChapterOverride, ChapterStart, LampColour, LampGroup, LampLevel, LampScene
+from cadence.services import lamp_editing
 
 from .conftest import make_engine, quick_lamp_checks
 from .test_chapter_ends import _ch, _fresh, at, clock
@@ -993,10 +994,10 @@ def _door(engine, fake_ha, leave_alone: bool = True) -> None:
     _configure(engine, fake_ha)
     for eid in ("light.a", "light.b"):
         fake_ha.lamp(eid)
-    engine.save_lamp_group(LampGroup(id="door", name="Door", entities=["light.a"], leave_alone=leave_alone))
-    engine.save_lamp_group(LampGroup(id="path", name="Path", entities=["light.b"]))
+    lamp_editing.save_lamp_group(engine, LampGroup(id="door", name="Door", entities=["light.a"], leave_alone=leave_alone))
+    lamp_editing.save_lamp_group(engine, LampGroup(id="path", name="Path", entities=["light.b"]))
     levels = {"light.a": LampLevel(brightness=40), "light.b": LampLevel(brightness=40)}
-    engine.save_lamp_scene(LampScene(id="evening", name="Evening lamps", tone=LampColour(kelvin=2700), levels=levels))
+    lamp_editing.save_lamp_scene(engine, LampScene(id="evening", name="Evening lamps", tone=LampColour(kelvin=2700), levels=levels))
     for doc in engine.store.list(KIND_SCENE):
         _give(engine, doc["id"], "evening")
     for doc in engine.store.list(KIND_TEMPLATE):
@@ -1087,7 +1088,7 @@ async def test_a_put_back_chapter_does_not_put_a_door_light_back(engine, fake_ha
 
 async def test_the_live_rows_say_which_lamps_are_left(engine, fake_ha):
     await _door_changed(engine, fake_ha)
-    rows = {r["entity_id"]: r for r in engine.lamps_live()}
+    rows = {r["entity_id"]: r for r in lamp_editing.lamps_live(engine)}
     assert (rows["light.a"]["left_alone"], rows["light.a"]["leave_alone"]) == (True, True)
     assert (rows["light.b"]["left_alone"], rows["light.b"]["leave_alone"]) == (False, False)
 
@@ -1132,9 +1133,9 @@ async def test_a_switch_that_joins_a_group_is_watched_at_once(engine, fake_ha):
     await _tick_at(engine, SUNNY_AM)
     fake_ha.switch("switch.s")
     assert "switch.s" not in engine.hands._switches
-    engine.save_lamp_group(LampGroup(id="plug", name="Plug", entities=["switch.s"]))
+    lamp_editing.save_lamp_group(engine, LampGroup(id="plug", name="Plug", entities=["switch.s"]))
     assert "switch.s" in engine.hands._switches  # without another look
-    engine.delete_lamp_group("plug")
+    lamp_editing.delete_lamp_group(engine, "plug")
     assert "switch.s" not in engine.hands._switches
 
 
@@ -1143,9 +1144,9 @@ async def test_a_left_lamp_that_is_on_does_not_keep_the_building_from_being_dark
     from .test_lamps_presence import _setup  # noqa: PLC0415
 
     _setup(engine, fake_ha, now, led="off", sensor="on")
-    engine.delete_lamp_group("lounge")
-    engine.save_lamp_group(LampGroup(id="door", name="Door", entities=["light.a"], leave_alone=True))
-    engine.save_lamp_group(LampGroup(id="path", name="Path", entities=["light.b"]))
+    lamp_editing.delete_lamp_group(engine, "lounge")
+    lamp_editing.save_lamp_group(engine, LampGroup(id="door", name="Door", entities=["light.a"], leave_alone=True))
+    lamp_editing.save_lamp_group(engine, LampGroup(id="path", name="Path", entities=["light.b"]))
     await engine.tick()
     await engine.lamps.settle()
     await fake_ha.fire("light.a", "on", **fake_ha.lamps["light.a"], brightness=200, **CT)  # changed by hand: left
@@ -1888,9 +1889,9 @@ def _door_building(engine, fake_ha, now: list[float]) -> None:
     """test_lamps_presence's building (run only when occupied, someone there at nine), with light.a a door light (left
     alone) and light.b on the path: the look takes light.a to 40%, the off scene both to 0."""
     _presence_lamps(engine, fake_ha, now, led="off", sensor="on")
-    engine.delete_lamp_group("lounge")
-    engine.save_lamp_group(LampGroup(id="door", name="Door", entities=["light.a"], min_percent=10, leave_alone=True))
-    engine.save_lamp_group(LampGroup(id="path", name="Path", entities=["light.b"], min_percent=10))
+    lamp_editing.delete_lamp_group(engine, "lounge")
+    lamp_editing.save_lamp_group(engine, LampGroup(id="door", name="Door", entities=["light.a"], min_percent=10, leave_alone=True))
+    lamp_editing.save_lamp_group(engine, LampGroup(id="path", name="Path", entities=["light.b"], min_percent=10))
 
 
 async def test_a_door_light_changed_during_the_fade_off_stops_it_as_any_lamp_does(engine, fake_ha):
@@ -1980,8 +1981,8 @@ async def test_a_stored_group_with_no_name_is_named_by_its_key_not_an_error(engi
     engine.store.put(KIND_LAMP_GROUP, "old", {"id": "old", "entities": ["light.x"]})
     engine.store.put(KIND_LAMP_GROUP, "odd", {"entities": ["light.y"]})
     with pytest.raises(ValueError, match="light.x is already in old"):
-        engine.save_lamp_group(LampGroup(id="new", name="New", entities=["light.x"]))
-    engine.save_lamp_group(LampGroup(id="new", name="New", entities=["light.z"]))
+        lamp_editing.save_lamp_group(engine, LampGroup(id="new", name="New", entities=["light.x"]))
+    lamp_editing.save_lamp_group(engine, LampGroup(id="new", name="New", entities=["light.z"]))
     assert engine.store.get(KIND_LAMP_GROUP, "new")["entities"] == ["light.z"]
 
 

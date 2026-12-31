@@ -11,6 +11,7 @@ from cadence.api.lamps import build_lamp_router
 from cadence.api.routes import build_router
 from cadence.engine.engine import KIND_SCENE
 from cadence.models import CadenceScene, LampColour, LampGroup
+from cadence.services import lamp_editing
 
 GROUP = {"id": "lounge", "name": "Lounge lamps", "entities": ["light.bookshelf", "light.floor"], "min_percent": 10}
 SCENE = {
@@ -136,7 +137,7 @@ def _link_day_sunny(engine) -> str:
 async def test_a_lamp_a_keypad_scene_sets_is_named(engine, fake_ha):
     name = _link_day_sunny(engine)
     fake_ha.lutron_scenes["scene.kp_day"] = ["light.a", "light.z"]
-    engine.save_lamp_group(LampGroup(id="g", name="G", entities=["light.a", "light.b"]))
+    lamp_editing.save_lamp_group(engine, LampGroup(id="g", name="G", entities=["light.a", "light.b"]))
     async with _aclient(engine) as c:
         got = (await c.get("/api/lamp-groups/overlaps")).json()
     assert got == {"light.a": [{"scene": name, "storyline": engine.storyline_name(), "own": True}]}
@@ -144,7 +145,7 @@ async def test_a_lamp_a_keypad_scene_sets_is_named(engine, fake_ha):
 
 async def test_no_integration_no_warning(engine, fake_ha):
     _link_day_sunny(engine)
-    engine.save_lamp_group(LampGroup(id="g", name="G", entities=["light.a"]))
+    lamp_editing.save_lamp_group(engine, LampGroup(id="g", name="G", entities=["light.a"]))
     async with _aclient(engine) as c:
         assert (await c.get("/api/lamp-groups/overlaps")).json() == {}
 
@@ -155,28 +156,28 @@ async def test_one_question_per_keypad_scene_and_none_without_lamps(engine, fake
     engine.store.put(KIND_SCENE, "day_cloudy", {**other, "ha_scenes": [{"entity_id": "scene.kp_day"}]})  # the same keypad scene twice
     fake_ha.lutron_scenes["scene.kp_day"] = ["light.a"]
     asked = lambda: [c for c, _ in fake_ha.call_contexts if c[1] == "get_scene"]  # noqa: E731
-    assert await engine.lamp_overlaps() == {} and asked() == []  # no lamp group: no call at all
-    engine.save_lamp_group(LampGroup(id="g", name="G", entities=["light.a"]))
-    got = await engine.lamp_overlaps()
+    assert await lamp_editing.lamp_overlaps(engine) == {} and asked() == []  # no lamp group: no call at all
+    lamp_editing.save_lamp_group(engine, LampGroup(id="g", name="G", entities=["light.a"]))
+    got = await lamp_editing.lamp_overlaps(engine)
     assert len(asked()) == 1
     assert {w["scene"] for w in got["light.a"]} == {name, other["name"]}
 
 
 async def test_a_failing_question_names_nothing_and_raises_nothing(engine, fake_ha):
     _link_day_sunny(engine)
-    engine.save_lamp_group(LampGroup(id="g", name="G", entities=["light.a"]))
+    lamp_editing.save_lamp_group(engine, LampGroup(id="g", name="G", entities=["light.a"]))
 
     async def boom(_entity_id):
         raise RuntimeError("down")
 
     engine.exec.lutron_scene_lights = boom  # type: ignore[method-assign]
-    assert await engine.lamp_overlaps() == {}
+    assert await lamp_editing.lamp_overlaps(engine) == {}
 
 
 async def test_a_stored_link_that_cannot_be_read_is_skipped_not_an_error(engine, fake_ha):
     name = _link_day_sunny(engine)
     fake_ha.lutron_scenes["scene.kp_day"] = ["light.a"]
-    engine.save_lamp_group(LampGroup(id="g", name="G", entities=["light.a"]))
+    lamp_editing.save_lamp_group(engine, LampGroup(id="g", name="G", entities=["light.a"]))
     doc = engine.store.get(KIND_SCENE, "day_sunny")  # then the stored link goes bad, as a hand edit or an old version could leave it
     engine.store.put(KIND_SCENE, "day_sunny", {**doc, "ha_scenes": [{"led_entity": "switch.no_scene_here"}, *doc["ha_scenes"]]})  # no entity_id
     async with _aclient(engine) as c:

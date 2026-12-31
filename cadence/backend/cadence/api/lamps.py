@@ -8,6 +8,7 @@ from pydantic import BaseModel
 from ..engine.engine import KIND_LAMP_GROUP, Engine
 from ..engine.site import Site
 from ..models import LampGroup, LampLevel, LampScene
+from ..services import lamp_editing
 from .routes import ConflictRoute, picker
 
 
@@ -25,7 +26,7 @@ def build_lamp_router(host: Engine | Site) -> APIRouter:
 
     @r.get("/lamp-groups/overlaps")
     async def lamp_overlaps(engine: Engine = Depends(pick)) -> dict[str, list[dict]]:
-        return await engine.lamp_overlaps()
+        return await lamp_editing.lamp_overlaps(engine)
 
     @r.put("/lamp-groups/{group_id}")
     async def put_lamp_group(group_id: str, group: LampGroup, engine: Engine = Depends(pick)) -> LampGroup:
@@ -34,7 +35,7 @@ def build_lamp_router(host: Engine | Site) -> APIRouter:
         if "leave_alone" not in group.model_fields_set:  # a page from before left alone sends none: the stored choice stands
             group.leave_alone = bool((engine.store.get(KIND_LAMP_GROUP, group_id) or {}).get("leave_alone"))
         try:
-            saved = engine.save_lamp_group(group)
+            saved = lamp_editing.save_lamp_group(engine, group)
         except ValueError as e:
             raise HTTPException(400, str(e)) from e
         await engine.mirror.mirrored()  # the lamp scenes' Home Assistant scenes hold the group's lamps: written before answering
@@ -42,7 +43,7 @@ def build_lamp_router(host: Engine | Site) -> APIRouter:
 
     @r.delete("/lamp-groups/{group_id}")
     async def delete_lamp_group(group_id: str, engine: Engine = Depends(pick)) -> dict:
-        deleted = engine.delete_lamp_group(group_id)
+        deleted = lamp_editing.delete_lamp_group(engine, group_id)
         await engine.mirror.mirrored()
         return {"deleted": deleted}
 
@@ -54,14 +55,14 @@ def build_lamp_router(host: Engine | Site) -> APIRouter:
     async def put_lamp_scene(scene_id: str, scene: LampScene, engine: Engine = Depends(pick)) -> LampScene:
         if scene.id != scene_id:
             raise HTTPException(400, "id mismatch")
-        saved = engine.save_lamp_scene(scene)
+        saved = lamp_editing.save_lamp_scene(engine, scene)
         await engine.mirror.mirrored()  # its Home Assistant scene is written before answering (a failure is logged, not raised)
         return saved
 
     @r.delete("/lamp-scenes/{scene_id}")
     async def delete_lamp_scene(scene_id: str, engine: Engine = Depends(pick)) -> dict:
         try:
-            deleted = engine.delete_lamp_scene(scene_id)
+            deleted = lamp_editing.delete_lamp_scene(engine, scene_id)
         except LookupError as e:
             raise HTTPException(409, str(e)) from e
         await engine.mirror.mirrored()
@@ -70,12 +71,12 @@ def build_lamp_router(host: Engine | Site) -> APIRouter:
     # ---------------------------------------------------------------- the editor (none of these waits on a lamp)
     @r.get("/lamps/live")
     async def lamps_live(engine: Engine = Depends(pick)) -> list[dict]:
-        return engine.lamps_live()
+        return lamp_editing.lamps_live(engine)
 
     @r.post("/lamps/preview")
     async def lamps_preview(body: LampPreview, engine: Engine = Depends(pick)) -> dict:
         try:
-            engine.lamp_preview(body.levels)
+            lamp_editing.lamp_preview(engine, body.levels)
         except ValueError as e:
             raise HTTPException(400, str(e)) from e
         return {"ok": True, "dry_run": engine.is_dry_run()}
@@ -83,17 +84,17 @@ def build_lamp_router(host: Engine | Site) -> APIRouter:
     @r.post("/lamp-scenes/try")
     async def try_lamp_scene(scene: LampScene, engine: Engine = Depends(pick)) -> dict:
         try:
-            engine.lamp_try(scene)
+            lamp_editing.lamp_try(engine, scene)
         except ValueError as e:
             raise HTTPException(400, str(e)) from e
         return {"ok": True, "dry_run": engine.is_dry_run()}
 
     @r.post("/lamp-scenes/grab")
     async def grab_lamp_scene(scene: LampScene, engine: Engine = Depends(pick)) -> dict:
-        return engine.lamp_grab(scene)
+        return lamp_editing.lamp_grab(engine, scene)
 
     @r.post("/lamp-scenes/diff")
     async def diff_lamp_scene(scene: LampScene, engine: Engine = Depends(pick)) -> dict:
-        return engine.lamp_diff(scene)
+        return lamp_editing.lamp_diff(engine, scene)
 
     return r

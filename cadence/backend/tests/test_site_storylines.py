@@ -32,6 +32,7 @@ from cadence.models import (
     Storyline,
 )
 from cadence.seed import load_seed
+from cadence.services import lamp_editing
 from cadence.store import Store
 from cadence.storylines import forget_storyline, new_storyline_id, scoped
 
@@ -95,8 +96,8 @@ async def _exterior(site, fake_ha, *, live: bool = True, **chapter):
     eng = site.engine(made.id)
     fake_ha.lamp("light.x_porch")
     fake_ha.set("switch.led_x_night", "off")
-    eng.save_lamp_group(LampGroup(id="x_lamps", name="Porch lamps", entities=["light.x_porch"]))
-    eng.save_lamp_scene(_glow("x_glow", "light.x_porch"))
+    lamp_editing.save_lamp_group(eng, LampGroup(id="x_lamps", name="Porch lamps", entities=["light.x_porch"]))
+    lamp_editing.save_lamp_scene(eng, _glow("x_glow", "light.x_porch"))
     links = [{"entity_id": "scene.x_night", "led_entity": "switch.led_x_night"}]
     eng.store.put("scene", "x_night", {"id": "x_night", "name": "Night", "ha_scenes": links, "lamp_scene_ids": ["x_glow"]})
     night = {
@@ -746,7 +747,7 @@ async def test_contents_counts_what_goes(store, fake_ha, tmp_path):
     assert site.contents("cabins") == {"templates": 0, "chapters": 0, "scenes": 0, "lamp_groups": 0, "lamp_scenes": 0, "days": 0}
     ext = await _exterior(site, fake_ha)
     ext.store.put("chapter", "x_late", {"id": "x_late", "name": "Late"})
-    ext.save_lamp_scene(_glow("x_dim", "light.x_porch", 10))
+    lamp_editing.save_lamp_scene(ext, _glow("x_dim", "light.x_porch", 10))
     for day in ("2026-09-23", "2026-09-24", "2026-09-25"):
         ext.store.put("plan", day, {"date": day, "template_id": "x_day"})
     assert site.contents("exterior") == {"templates": 1, "chapters": 1, "scenes": 1, "lamp_groups": 1, "lamp_scenes": 2, "days": 3}
@@ -760,7 +761,7 @@ async def test_a_removal_takes_every_document_of_that_storyline_and_none_of_anot
         eng.store.put("chapter", f"{sid}_late", {"id": f"{sid}_late", "name": "Late"})
         eng.store.put("plan", "2026-09-23", {"date": "2026-09-23", "notes": sid})
         eng.store.put("template", f"{sid}_two", {"id": f"{sid}_two", "name": "Two", "chapters": []})
-    cabins.save_lamp_group(LampGroup(id="c_lamps", name="Cabin lamps", entities=["light.c_door"]))
+    lamp_editing.save_lamp_group(cabins, LampGroup(id="c_lamps", name="Cabin lamps", entities=["light.c_door"]))
     _at(site, NINE)
     await _pass(site)
     await ext.mirror.mirrored()
@@ -970,7 +971,7 @@ async def test_a_press_on_a_page_waiting_when_its_storyline_goes_sends_nothing(s
     site._lock.release()
     await asyncio.gather(removing, pressing)
     await ext.test_scene(scene)
-    ext.save_lamp_group(LampGroup(id="x_more", name="More", entities=["light.x_more"]))
+    lamp_editing.save_lamp_group(ext, LampGroup(id="x_more", name="More", entities=["light.x_more"]))
     await asyncio.sleep(0.05)
     assert fake_ha.calls == [] and _held(store, "exterior") == set() and ext.is_dry_run()
 
@@ -1162,12 +1163,12 @@ async def test_a_removal_leaves_the_firsts_mirror_jobs_and_clears_its_own_scenes
     await ext.mirror.mirrored()
     assert "scene.cadence_lamps_x_glow" in fake_ha.states
     fake_ha.lamp("light.m_lamp")
-    site.main.save_lamp_group(LampGroup(id="m_lamps", name="Lounge lamps", entities=["light.m_lamp"]))
+    lamp_editing.save_lamp_group(site.main, LampGroup(id="m_lamps", name="Lounge lamps", entities=["light.m_lamp"]))
     await site.main.mirror.mirrored()
-    site.main.save_lamp_scene(_glow("m_one", "light.m_lamp"))  # being written: Home Assistant is slow to answer
+    lamp_editing.save_lamp_scene(site.main, _glow("m_one", "light.m_lamp"))  # being written: Home Assistant is slow to answer
     await asyncio.wait_for(seen["waiting"].wait(), 1)
-    ext.save_lamp_scene(_glow("x_two", "light.x_porch"))  # waits for that one
-    site.main.save_lamp_scene(_glow("m_two", "light.m_lamp"))  # and waits for the exterior's
+    lamp_editing.save_lamp_scene(ext, _glow("x_two", "light.x_porch"))  # waits for that one
+    lamp_editing.save_lamp_scene(site.main, _glow("m_two", "light.m_lamp"))  # and waits for the exterior's
     own = set(ext.mirror.own)
     firsts = set(site.main.mirror.tasks) - own
     assert len(own) == 1 and len(firsts) == 2
@@ -1273,8 +1274,8 @@ async def test_stopping_the_site_is_as_before(store, fake_ha, tmp_path):
     fake_ha.rest = hang
     cabins = site.engine("cabins")
     fake_ha.lamp("light.c_door")
-    cabins.save_lamp_group(LampGroup(id="c_lamps", name="Cabin lamps", entities=["light.c_door"]))
-    cabins.save_lamp_scene(_glow("c_glow", "light.c_door"))
+    lamp_editing.save_lamp_group(cabins, LampGroup(id="c_lamps", name="Cabin lamps", entities=["light.c_door"]))
+    lamp_editing.save_lamp_scene(cabins, _glow("c_glow", "light.c_door"))
     await asyncio.wait_for(started.wait(), 1)
     fake_ha.rest_calls.clear()
     posted = len(fake_ha.posted)

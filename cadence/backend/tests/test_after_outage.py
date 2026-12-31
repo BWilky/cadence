@@ -16,6 +16,7 @@ from cadence.engine.engine import Engine
 from cadence.engine.site import Site
 from cadence.models import ChapterDef, ChapterMusic, LampColour, LampGroup, LampLevel, LampScene, Variant
 from cadence.seed import load_seed
+from cadence.services import lamp_editing
 
 from .conftest import make_engine, quick_lamp_checks
 from .test_away import _setup as _away_setup
@@ -423,10 +424,10 @@ async def test_a_lamp_left_alone_is_not_sent_while_its_neighbours_are(engine, fa
     _chapter(engine, fade_minutes=0)
     for eid in ("light.porch", "light.path"):
         fake_ha.lamp(eid)
-    engine.save_lamp_group(LampGroup(id="porch", name="Porch", entities=["light.porch"], leave_alone=True))
-    engine.save_lamp_group(LampGroup(id="path", name="Path", entities=["light.path"]))
+    lamp_editing.save_lamp_group(engine, LampGroup(id="porch", name="Porch", entities=["light.porch"], leave_alone=True))
+    lamp_editing.save_lamp_group(engine, LampGroup(id="path", name="Path", entities=["light.path"]))
     levels = {"light.porch": LampLevel(brightness=60), "light.path": LampLevel(brightness=60)}
-    engine.save_lamp_scene(LampScene(id="up", name="Up", tone=LampColour(kelvin=2700), levels=levels))
+    lamp_editing.save_lamp_scene(engine, LampScene(id="up", name="Up", tone=LampColour(kelvin=2700), levels=levels))
     _give(engine, "day_sunny", "up")
     await _lit(engine, fake_ha)
     await engine.lamps.settle()
@@ -451,8 +452,8 @@ async def _fading(engine, fake_ha, minutes: float | None = 10) -> None:
     """At nine Daytime begins its 20-minute fade: the keypad scene, and light.desk from off to 60%. Fifteen seconds in."""
     engine.lamps.clock = lambda: engine.now().timestamp()
     fake_ha.lamp("light.desk")
-    engine.save_lamp_group(LampGroup(id="desk", name="Desk", entities=["light.desk"]))
-    engine.save_lamp_scene(LampScene(id="up", name="Up", tone=LampColour(kelvin=2700), levels={"light.desk": LampLevel(brightness=60)}))
+    lamp_editing.save_lamp_group(engine, LampGroup(id="desk", name="Desk", entities=["light.desk"]))
+    lamp_editing.save_lamp_scene(engine, LampScene(id="up", name="Up", tone=LampColour(kelvin=2700), levels={"light.desk": LampLevel(brightness=60)}))
     _give(engine, "day_sunny", "up")
     _configure(engine, fake_ha)
     _give(engine, "day_sunny", "up")  # (`_configure` writes the scene's links)
@@ -543,8 +544,8 @@ async def test_the_fade_of_a_chapter_with_no_look_of_its_own_ends_when_it_would_
     engine.store.put("template", "standard_day", {**t, "default_chapter": "glow", "unnamed_lamps": "default"})
     engine.lamps.clock = lambda: engine.now().timestamp()
     fake_ha.lamp("light.desk")
-    engine.save_lamp_group(LampGroup(id="desk", name="Desk", entities=["light.desk"]))
-    engine.save_lamp_scene(LampScene(id="up", name="Up", tone=LampColour(kelvin=2700), levels={"light.desk": LampLevel(brightness=60)}))
+    lamp_editing.save_lamp_group(engine, LampGroup(id="desk", name="Desk", entities=["light.desk"]))
+    lamp_editing.save_lamp_scene(engine, LampScene(id="up", name="Up", tone=LampColour(kelvin=2700), levels={"light.desk": LampLevel(brightness=60)}))
     _configure(engine, fake_ha)
     _give(engine, "day_sunny", "up")
     _resend(engine)
@@ -1481,11 +1482,11 @@ async def _cabins(engine, fake_ha, when: datetime = SIX_PM, *, fade: float = 0, 
     for eid in (DOOR, PATH):
         fake_ha.lamp(eid)
     fake_ha.switch(SWITCH)
-    engine.save_lamp_group(LampGroup(id="doors", name="Doors", entities=list(DOORS), leave_alone=alone))
-    engine.save_lamp_group(LampGroup(id="paths", name="Paths", entities=[PATH]))
+    lamp_editing.save_lamp_group(engine, LampGroup(id="doors", name="Doors", entities=list(DOORS), leave_alone=alone))
+    lamp_editing.save_lamp_group(engine, LampGroup(id="paths", name="Paths", entities=[PATH]))
     for name, levels in (("evening", EVENING), ("night", NIGHT), ("day", DAY)):
         doc = LampScene(id=name, name=name, tone=LampColour(kelvin=2700), levels={e: LampLevel(brightness=p) for e, p in levels.items()})
-        engine.save_lamp_scene(doc)
+        lamp_editing.save_lamp_scene(engine, doc)
         engine.store.put("scene", f"c_{name}", {"id": f"c_{name}", "name": name.capitalize(), "lamp_scene_ids": [name]})
     chapters = []
     for cid, start, scene in (("morning", "07:00", "day"), ("dusk", "17:30", "evening"), ("late", "23:30", "night"), ("small", "01:00", "night")):
@@ -1641,7 +1642,7 @@ async def test_nor_is_one_seen_while_the_look_waits(engine, fake_ha, store, tmp_
     """A lamp found at the connection, one that reports for the first time meanwhile, and one the look does not name."""
     await _cabins(engine, fake_ha, _night(23, 30))
     fake_ha.lamp("light.cabin_side")
-    engine.save_lamp_group(LampGroup(id="doors", name="Doors", entities=[*DOORS, "light.cabin_side"], leave_alone=True))
+    lamp_editing.save_lamp_group(engine, LampGroup(id="doors", name="Doors", entities=[*DOORS, "light.cabin_side"], leave_alone=True))
     scene = engine.store.get("scene", "c_night")
     engine.store.put("scene", "c_night", {**scene, "ha_scenes": [{"entity_id": SUNNY, "led_entity": LED}]})
     levels = {**FULL, LED: None, SWITCH: None, "light.cabin_side": None}
@@ -2389,7 +2390,7 @@ async def test_a_door_light_the_look_does_not_name(engine, fake_ha, store, tmp_p
     nothing."""
     await _cabins(engine, fake_ha, _night(23, 30))
     levels = {DOOR: LampLevel(brightness=0), PATH: LampLevel(brightness=40)}
-    engine.save_lamp_scene(LampScene(id="night", name="night", tone=LampColour(kelvin=2700), levels=levels))
+    lamp_editing.save_lamp_scene(engine, LampScene(id="night", name="night", tone=LampColour(kelvin=2700), levels=levels))
     assert await engine.manual_apply(None, None)
     await engine.lamps.settle()
     await _guest(fake_ha, SWITCH, 100)
@@ -2408,10 +2409,10 @@ async def test_door_lights_in_a_slow_fade(engine, fake_ha, store, tmp_path, foun
     start fades from where it is; one that comes back five minutes later joins on its way."""
     await _cabins(engine, fake_ha, SIX_PM.replace(hour=7), fade=20)
     start = SIX_PM.replace(hour=17, minute=40)
-    engine.save_lamp_group(LampGroup(id="doors", name="Doors", entities=[*DOORS, "light.cabin_side"], leave_alone=True))
+    lamp_editing.save_lamp_group(engine, LampGroup(id="doors", name="Doors", entities=[*DOORS, "light.cabin_side"], leave_alone=True))
     fake_ha.lamp("light.cabin_side")
     scene = engine.lamp_scenes()["evening"]
-    engine.save_lamp_scene(scene.model_copy(update={"levels": {**scene.levels, "light.cabin_side": LampLevel(brightness=40)}}))
+    lamp_editing.save_lamp_scene(engine, scene.model_copy(update={"levels": {**scene.levels, "light.cabin_side": LampLevel(brightness=40)}}))
     levels = {DOOR: found, "light.cabin_side": None}
     again = await _power_cut(engine, fake_ha, store, tmp_path, start - CUT, levels=levels)
     await _nights_tick(again, start)
@@ -2499,8 +2500,8 @@ async def test_each_storyline_sets_its_own_lights_right(store, fake_ha, tmp_path
     for sid, door in doors.items():
         eng, scene = site.engine(sid), "day_sunny" if sid == "main" else "x_night"
         fake_ha.lamp(door)
-        eng.save_lamp_group(LampGroup(id=f"{sid}_doors", name="Doors", entities=[door], leave_alone=True))
-        eng.save_lamp_scene(LampScene(id=f"{sid}_out", name="Out", levels={door: LampLevel(brightness=0)}))
+        lamp_editing.save_lamp_group(eng, LampGroup(id=f"{sid}_doors", name="Doors", entities=[door], leave_alone=True))
+        lamp_editing.save_lamp_scene(eng, LampScene(id=f"{sid}_out", name="Out", levels={door: LampLevel(brightness=0)}))
         _give(eng, scene, f"{sid}_out")
     lamps(site)
     await _pass(site, NINE)

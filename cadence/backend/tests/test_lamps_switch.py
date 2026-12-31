@@ -9,6 +9,7 @@ from cadence.engine.engine import KIND_TEMPLATE
 from cadence.engine.lamp_runner import LampRunner
 from cadence.engine.lamps import SWITCH_CAPS, LampTarget, caps_for, command
 from cadence.models import LampColour, LampGroup, LampLevel, LampScene
+from cadence.services import lamp_editing
 
 from .conftest import quick_lamp_checks
 from .test_engine import _configure, _freeze
@@ -163,9 +164,9 @@ def _switch_look(engine, fake_ha, state: str = "off"):
     _configure(engine, fake_ha)
     fake_ha.lamp("light.a")
     fake_ha.switch("switch.s", state)
-    engine.save_lamp_group(LampGroup(id="g", name="G", entities=["light.a", "switch.s"], min_percent=10))
+    lamp_editing.save_lamp_group(engine, LampGroup(id="g", name="G", entities=["light.a", "switch.s"], min_percent=10))
     levels = {"light.a": LampLevel(brightness=40), "switch.s": LampLevel(brightness=100)}
-    engine.save_lamp_scene(LampScene(id="evening", name="Evening lamps", tone=LampColour(kelvin=2700), levels=levels))
+    lamp_editing.save_lamp_scene(engine, LampScene(id="evening", name="Evening lamps", tone=LampColour(kelvin=2700), levels=levels))
     _give(engine, "day_sunny", "evening")
     for doc in engine.store.list(KIND_TEMPLATE):  # the look arrives as a burst
         for ch in doc["chapters"]:
@@ -196,14 +197,14 @@ async def test_a_switch_changed_at_its_button_is_left_until_the_next_look(engine
 
 async def test_the_live_rows_say_a_switch_cannot_dim(engine, fake_ha):
     _switch_look(engine, fake_ha, "on")
-    row = next(r for r in engine.lamps_live() if r["entity_id"] == "switch.s")
+    row = next(r for r in lamp_editing.lamps_live(engine) if r["entity_id"] == "switch.s")
     assert row["can"] == asdict(SWITCH_CAPS) and row["can"]["dim"] is False
     assert row["reachable"] is True and row["level"].brightness == 100
     fake_ha.set("switch.s", "unavailable")
-    row = next(r for r in engine.lamps_live() if r["entity_id"] == "switch.s")
+    row = next(r for r in lamp_editing.lamps_live(engine) if r["entity_id"] == "switch.s")
     assert row["can"] == asdict(SWITCH_CAPS) and row["reachable"] is False
     del fake_ha.states["switch.s"]
-    row = next(r for r in engine.lamps_live() if r["entity_id"] == "switch.s")
+    row = next(r for r in lamp_editing.lamps_live(engine) if r["entity_id"] == "switch.s")
     assert row["can"] == asdict(SWITCH_CAPS) and row["reachable"] is False
 
 
@@ -223,7 +224,7 @@ async def test_the_editor_diff_judges_a_switch_as_one_that_cannot_tone(engine, f
         tone=LampColour(kelvin=4000),
         levels={"light.a": LampLevel(brightness=40), "switch.s": LampLevel(brightness=100)},
     )
-    by_lamp = {c["entity_id"]: c for c in engine.lamp_diff(cooler)["changes"]}
+    by_lamp = {c["entity_id"]: c for c in lamp_editing.lamp_diff(engine, cooler)["changes"]}
     assert by_lamp["light.a"]["summary"] == "cooler 1300 K"
     assert by_lamp["switch.s"]["kind"] == "same" and by_lamp["switch.s"]["summary"] == ""  # a switch has no tone to change
 
@@ -231,7 +232,7 @@ async def test_the_editor_diff_judges_a_switch_as_one_that_cannot_tone(engine, f
 async def test_a_keypad_light_cannot_be_a_lamp(engine, fake_ha):
     engine.store.put("scene", "kp", {"id": "kp", "name": "Day", "ha_scenes": [{"entity_id": "scene.kp_day", "led_entity": "switch.kp_day"}]})
     with pytest.raises(ValueError, match="is the keypad light of Day"):
-        engine.save_lamp_group(LampGroup(id="g", name="G", entities=["switch.kp_day"]))
+        lamp_editing.save_lamp_group(engine, LampGroup(id="g", name="G", entities=["switch.kp_day"]))
 
 
 async def test_a_stored_link_that_cannot_be_read_does_not_stop_a_group_being_saved(engine, fake_ha):
@@ -240,10 +241,10 @@ async def test_a_stored_link_that_cannot_be_read_does_not_stop_a_group_being_sav
         "kp",
         {"id": "kp", "name": "Day", "ha_scenes": [{"led_entity": "switch.no_scene"}, {"entity_id": "scene.kp_day", "led_entity": "switch.kp_day"}]},
     )
-    engine.save_lamp_group(LampGroup(id="g", name="G", entities=["light.a"]))  # ordinary lamps: saved
+    lamp_editing.save_lamp_group(engine, LampGroup(id="g", name="G", entities=["light.a"]))  # ordinary lamps: saved
     assert engine.store.get("lamp_group", "g") is not None
     with pytest.raises(ValueError, match="is the keypad light of Day"):  # the readable link still guards its switch
-        engine.save_lamp_group(LampGroup(id="h", name="H", entities=["switch.kp_day"]))
+        lamp_editing.save_lamp_group(engine, LampGroup(id="h", name="H", entities=["switch.kp_day"]))
 
 
 # ------------------------------------------------------------------ what 0.22.0 left: a stored group with no name and no id
@@ -252,8 +253,8 @@ async def test_a_nameless_stored_group_is_named_by_its_key_and_can_be_saved_agai
     store.put("lamp_group", "porch", {"entities": ["light.x"], "storyline_id": "exterior"})  # another storyline's: no name, no id
     store.put("lamp_group", "hall", {"entities": ["light.h"]})  # this storyline's: no name, no id
     with pytest.raises(ValueError, match=r"^light\.x is already in porch \(Exterior\)$"):
-        engine.save_lamp_group(LampGroup(id="new", name="New", entities=["light.x"]))
+        lamp_editing.save_lamp_group(engine, LampGroup(id="new", name="New", entities=["light.x"]))
     with pytest.raises(ValueError, match=r"^light\.h is already in hall$"):
-        engine.save_lamp_group(LampGroup(id="new", name="New", entities=["light.h"]))
-    engine.save_lamp_group(LampGroup(id="hall", name="Hall", entities=["light.h"]))  # itself, by the key it is stored under
+        lamp_editing.save_lamp_group(engine, LampGroup(id="new", name="New", entities=["light.h"]))
+    lamp_editing.save_lamp_group(engine, LampGroup(id="hall", name="Hall", entities=["light.h"]))  # itself, by the key it is stored under
     assert store.get("lamp_group", "hall") == LampGroup(id="hall", name="Hall", entities=["light.h"]).model_dump()

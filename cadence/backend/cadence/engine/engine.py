@@ -13,7 +13,7 @@ import time
 import uuid
 from collections import deque
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import asdict, dataclass, field, replace
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from functools import partial
 from typing import Any, Literal, NamedTuple
@@ -53,7 +53,6 @@ from ..models import (
     ResolvedChapter,
     RuleCondition,
     RuleMatch,
-    SceneLink,
     Settings,
     Template,
     TemplateDecision,
@@ -71,10 +70,8 @@ from ..storylines import (
     MAIN,
     StorylineStore,
     SwitchedByHand,
-    _owner,
     scoped,
     storyline_ids,
-    storyline_title,
 )
 from . import hands
 from .actions import LAND_MARGIN_S, LUTRON_FADE, LUTRON_FADE_FINISHED, LUTRON_FADE_RELEASED, MIN_LUTRON_FADE_S, Executor
@@ -82,7 +79,7 @@ from .ha_scenes import HASceneSync, was_activated
 from .hands import HAND_EVENTS, TARGET_KEYS, HandChange, HandWatch, look_changed
 from .journal import REPEAT_SECONDS, Journal
 from .lamp_runner import LampRunner, _night_of
-from .lamps import LampCaps, LampTarget, caps_for, diff, grab, read_level, resolve
+from .lamps import LampTarget, read_level, resolve
 from .mirror import LampSceneMirror
 from .pause import SWITCH_MODES, SWITCHED_OFF, Paused, ends_at, fixed_changes
 from .presence import timeout_minutes
@@ -382,17 +379,6 @@ def _named_storyline(data: dict) -> str:
 def _tagged(emit: Callable[[dict], Any], storyline: str) -> Callable[[dict], Any]:
     """`emit`, with every message saying which storyline it is for."""
     return lambda message: emit({**message, "storyline": storyline})
-
-
-def _readable_links(scene: dict) -> list[SceneLink]:
-    """The keypad scene links of a stored Cadence Scene. A stored link that cannot be read is left out: it names nothing."""
-    out: list[SceneLink] = []
-    for raw in scene.get("ha_scenes") or []:
-        try:
-            out.append(SceneLink(**raw))
-        except (ValidationError, TypeError):
-            continue
-    return out
 
 
 # Why the hold begun when "run only when occupied" starts on lights that are on is not a change by hand: it is never timed.
@@ -1081,168 +1067,6 @@ class Engine:
 
     def lamp_scenes(self) -> dict[str, LampScene]:
         return {d["id"]: LampScene(**d) for d in self.store.list(KIND_LAMP_SCENE)}
-
-    def save_lamp_group(self, g: LampGroup) -> LampGroup:
-        # Raw, with the key each is stored under: a stored group need not be readable, nor carry its id or a name.
-        stored = [(key, doc) for key, doc in self.store.base.keyed(KIND_LAMP_GROUP) if isinstance(doc, dict)]
-        for sid in storyline_ids(self.store.base):  # a lamp is in one group on the whole site, whichever storyline holds it
-            mine = sid == self.storyline
-            for key, doc in stored:
-                held = doc.get("entities")
-                if _owner(doc) != sid or (mine and key == g.id) or not isinstance(held, list):
-                    continue
-                for lamp in g.entities:
-                    if lamp in held:
-                        name = doc.get("name") or key  # a group with no name: by its key
-                        raise ValueError(f"{lamp} is already in {name}" + ("" if mine else f" ({storyline_title(self.store.base, sid)})"))
-        keypad = {
-            link.led_entity: scene.get("name") or scene.get("id")
-            for sid in storyline_ids(self.store.base)
-            for scene in scoped(self.store.base, sid).list(KIND_SCENE)
-            for link in _readable_links(scene)
-            if link.led_entity
-        }
-        for lamp in g.entities:
-            if lamp.startswith("switch.") and lamp in keypad:
-                raise ValueError(f"{lamp} is the keypad light of {keypad[lamp]}: it cannot be a lamp")
-        self.store.put(KIND_LAMP_GROUP, g.id, g.model_dump())
-        self.mirror.all()  # a lamp joining or leaving, or a new floor, changes what they hold
-        self._watch(self._look_lights or ())  # a switch that joined is watched at once, not from the next look
-        self.wake()
-        return g
-
-    async def lamp_overlaps(self) -> dict[str, list[dict]]:
-        """For each lamp in this storyline's groups that a keypad scene also sets: the Cadence Scenes, in every storyline,
-        whose links press such a scene. One question per distinct keypad scene, none when there is no lamp to ask about,
-        and a scene that cannot be read names nothing."""
-        mine = {lamp for g in self.lamp_groups() for lamp in g.entities}
-        if not mine:
-            return {}
-        pressed: dict[str, list[dict]] = {}  # keypad scene entity -> the Cadence Scenes whose links press it
-        for sid in storyline_ids(self.store.base):
-            title = storyline_title(self.store.base, sid)
-            for scene in scoped(self.store.base, sid).list(KIND_SCENE):
-                for link in _readable_links(scene):
-                    who = {"scene": scene.get("name") or scene.get("id"), "storyline": title, "own": sid == self.storyline}
-                    if who not in pressed.setdefault(link.entity_id, []):
-                        pressed[link.entity_id].append(who)
-        out: dict[str, list[dict]] = {}
-        for entity_id, who in pressed.items():
-            try:
-                lights = await self.exec.lutron_scene_lights(entity_id)
-            except Exception:  # noqa: BLE001
-                continue
-            for lamp in dict.fromkeys(lights):
-                if lamp in mine:
-                    out.setdefault(lamp, []).extend(w for w in who if w not in out.get(lamp, []))
-        return out
-
-    def delete_lamp_group(self, group_id: str) -> bool:
-        deleted = self.store.delete(KIND_LAMP_GROUP, group_id)
-        self.mirror.all()
-        self._watch(self._look_lights or ())
-        self.wake()
-        return deleted
-
-    def save_lamp_scene(self, s: LampScene) -> LampScene:
-        self.store.put(KIND_LAMP_SCENE, s.id, s.model_dump())
-        self.mirror.one(s.id, s.name)
-        self.wake()
-        return s
-
-    def delete_lamp_scene(self, scene_id: str) -> bool:
-        used = [d["name"] for d in self.store.list(KIND_SCENE) if scene_id in d.get("lamp_scene_ids", [])]
-        if used:
-            raise LookupError(f"used by scene(s): {', '.join(used)}")
-        gone = self.lamp_scenes().get(scene_id)
-        deleted = self.store.delete(KIND_LAMP_SCENE, scene_id)
-        self.mirror.one(scene_id, gone.name if gone else scene_id)
-        self.wake()
-        return deleted
-
-    # ------------------------------------------------------------------ the lamp editor
-    def _lamp_name(self, entity_id: str) -> str:
-        return ((self.ha.states.get(entity_id) or {}).get("attributes") or {}).get("friendly_name") or entity_id
-
-    def lamps_live(self) -> list[dict]:
-        """Every lamp in every group, in group order: what it is doing now, what it can do, the look's target for it and
-        whether it was changed by hand. A lamp with no state at all cannot be reached and can do nothing."""
-        rows: list[dict] = []
-        for group in self.lamp_groups():
-            for entity in group.entities:
-                state = self.ha.states.get(entity)
-                level = read_level(state)
-                caps = caps_for(entity, state.get("attributes") or {}) if state else LampCaps(False, False, False, None, None)
-                target = self.lamps.targets.get(entity)
-                rows.append(
-                    {
-                        "entity_id": entity,
-                        "name": self._lamp_name(entity),
-                        "group_id": group.id,
-                        "group_name": group.name,
-                        "min_percent": group.min_percent,
-                        "reachable": level is not None,
-                        "level": level,
-                        "can": asdict(caps),
-                        "target": {"brightness": target.brightness, "colour": target.colour} if target else None,
-                        "by_hand": entity in self.lamps.by_hand,
-                        "left_alone": entity in self.lamps.left,
-                        "leave_alone": group.leave_alone,
-                    }
-                )
-        return rows
-
-    def _editor_targets(self, scene: LampScene) -> dict[str, LampTarget]:
-        """The editor's levels resolved as a look's are; a level for a lamp in no group is refused (ValueError)."""
-        groups = self.lamp_groups()
-        grouped = {e for group in groups for e in group.entities}
-        if stray := sorted(scene.levels.keys() - grouped):
-            raise ValueError(f"not in a lamp group: {', '.join(stray)}")
-        return resolve([scene], groups)
-
-    def lamp_preview(self, levels: dict[str, LampLevel]) -> None:
-        """Send these levels to the lamps now, with no check (the editor's sliders); they count as changed by hand.
-        Returns at once. A lamp in no group is refused (ValueError) and nothing is sent."""
-        targets = self._editor_targets(LampScene(id="preview", name="Preview", levels=levels))
-        try:
-            with self.exec.deliberate():  # someone's press: what it sends is theirs, not a look Cadence applied
-                sent = self.lamps.preview(targets)  # none in a dry run, nor any it could not reach
-        except Exception as exc:  # noqa: BLE001 — a broken preview is said, never raised to the editor
-            self._lamps_broke(exc)
-            return
-        self._lamps_handed_over({e: t for e, t in targets.items() if e in sent})
-
-    def lamp_try(self, scene: LampScene) -> None:
-        """Send a lamp scene as the editor holds it, saved or not, as a burst with its check (Try it); its lamps count as
-        changed by hand. Returns at once. A level for a lamp in no group is refused (ValueError) and nothing is sent."""
-        targets = self._editor_targets(scene)
-        if not targets:
-            return
-        said = f"Try: sending '{scene.name}' to its lamps"
-        self._log("info", "scene", said, {"lamp_scene_id": scene.id, "lamps": sorted(targets), "dry_run": self.is_dry_run()})
-        try:
-            with self.exec.deliberate():  # as above
-                self.lamps.try_now(targets)
-        except Exception as exc:  # noqa: BLE001 — as above
-            self._lamps_broke(exc)
-            return
-        if not self.is_dry_run():
-            self._lamps_handed_over(targets)
-
-    def lamp_grab(self, scene: LampScene) -> dict:
-        """The lamp scene with every lamp's live level (see `grab`), and the lamps that could not be read."""
-        got, unreachable = grab(scene, self.lamp_groups(), self.ha.states)
-        return {"scene": got, "unreachable": unreachable}
-
-    def lamp_diff(self, scene: LampScene) -> dict:
-        """What saving this lamp scene would change against the stored one with its id (see `diff`), each lamp's colours
-        judged by what it can do where Home Assistant says (a lamp it says nothing of is judged on the colours as stored)."""
-        groups = self.lamp_groups()
-        saved = self.lamp_scenes().get(scene.id)
-        lamps = {e for group in groups for e in group.entities} | scene.levels.keys() | (saved.levels.keys() if saved else set())
-        attrs = {e: (self.ha.states.get(e) or {}).get("attributes") or {} for e in lamps}
-        caps = {e: caps_for(e, a) for e, a in attrs.items() if e.startswith("switch.") or a.get("supported_color_modes")}  # where Home Assistant says
-        return diff(saved, scene, groups, {e: self._lamp_name(e) for e in lamps}, caps=caps)
 
     def templates(self) -> dict[str, Template]:
         return {d["id"]: Template(**d) for d in self.store.list(KIND_TEMPLATE)}

@@ -15,6 +15,7 @@ from cadence.engine import engine as engine_module
 from cadence.engine import hands
 from cadence.engine.engine import KIND_RUNTIME, KIND_TEMPLATE
 from cadence.models import Chapter, ChapterDef, LampColour, LampGroup, LampLevel, LampScene, Variant, leaves_on
+from cadence.services import lamp_editing
 
 from .conftest import make_engine, quick_lamp_checks
 from .test_chapter_ends import _ch, clock
@@ -70,9 +71,9 @@ def _group(engine, fake_ha, *, fade: float = 0, levels: dict[str, int] | None = 
         percent = (start or {}).get(eid, levels.get(eid, 0))
         fake_ha.lamp(eid, "on" if percent else "off", friendly_name=name, **({"brightness": round(percent * 2.55), **CT} if percent else {}))
         fake_ha.lamps[eid]["friendly_name"] = name  # (kept through every command the lamp obeys)
-    engine.save_lamp_group(LampGroup(id="hall", name="Hall", entities=[DESK, CHANDELIER], min_percent=10))
+    lamp_editing.save_lamp_group(engine, LampGroup(id="hall", name="Hall", entities=[DESK, CHANDELIER], min_percent=10))
     named = {eid: LampLevel(brightness=percent) for eid, percent in levels.items()}
-    engine.save_lamp_scene(LampScene(id="reading", name="Reading", tone=LampColour(kelvin=2700), levels=named))
+    lamp_editing.save_lamp_scene(engine, LampScene(id="reading", name="Reading", tone=LampColour(kelvin=2700), levels=named))
     _give(engine, "day_sunny", "reading")
     t = engine.store.get(KIND_TEMPLATE, "standard_day")
     for ch in t["chapters"]:
@@ -158,7 +159,9 @@ async def test_a_look_that_has_it_on_takes_it_whole(engine, fake_ha):
     await _up(engine, fake_ha)
     await _set(fake_ha, CHANDELIER, 100)
     await _over(engine)
-    engine.save_lamp_scene(LampScene(id="grey", name="Grey", tone=LampColour(kelvin=2700), levels={CHANDELIER: LampLevel(brightness=40)}))
+    lamp_editing.save_lamp_scene(
+        engine, LampScene(id="grey", name="Grey", tone=LampColour(kelvin=2700), levels={CHANDELIER: LampLevel(brightness=40)})
+    )
     engine.store.put("scene", "day_cloudy", {**engine.store.get("scene", "day_cloudy"), "lamp_scene_ids": ["grey"]})
     assert await engine.manual_apply("daytime_am", "cloudy")
     await engine.lamps.settle()
@@ -199,7 +202,7 @@ async def test_switched_on_just_after_cadence_put_it_out(engine, fake_ha):
     """Cadence's own send a moment before is in the same few seconds: the light was still switched on."""
     await _up(engine, fake_ha, levels={DESK: 40, CHANDELIER: 30})
     raw = engine.store.get("scene", "day_cloudy")
-    engine.save_lamp_scene(LampScene(id="grey", name="Grey", levels={CHANDELIER: LampLevel(brightness=0)}))
+    lamp_editing.save_lamp_scene(engine, LampScene(id="grey", name="Grey", levels={CHANDELIER: LampLevel(brightness=0)}))
     engine.store.put("scene", "day_cloudy", {**raw, "lamp_scene_ids": ["grey"]})
     assert await engine.manual_apply("daytime_am", "cloudy")
     await engine.lamps.settle()
@@ -214,7 +217,7 @@ async def test_switched_on_just_after_cadence_put_it_out(engine, fake_ha):
 async def test_a_light_only_the_default_beneath_has_off(engine, fake_ha, named):
     """The look does not name the chandelier and its template's lamps go by the default, which has it off: as named at 0."""
     _group(engine, fake_ha, levels={DESK: 40})
-    engine.save_lamp_scene(LampScene(id="beneath", name="Beneath", levels={CHANDELIER: LampLevel(brightness=0)}))
+    lamp_editing.save_lamp_scene(engine, LampScene(id="beneath", name="Beneath", levels={CHANDELIER: LampLevel(brightness=0)}))
     _give(engine, "day_cloudy", *(["beneath"] if named == "by the default" else []))
     _def(engine)  # Night: scene day_cloudy
     look = [Variant(key="sunny", label="Sunny", scene_ids=["day_sunny"])]
@@ -357,7 +360,7 @@ async def test_a_change_from_a_dashboard_is_as_before(engine, fake_ha):
 
 async def test_a_group_that_is_left_alone_is_as_before(engine, fake_ha):
     _group(engine, fake_ha)
-    engine.save_lamp_group(LampGroup(id="hall", name="Hall", entities=[DESK, CHANDELIER], leave_alone=True))
+    lamp_editing.save_lamp_group(engine, LampGroup(id="hall", name="Hall", entities=[DESK, CHANDELIER], leave_alone=True))
     await _look_up(engine, fake_ha, "put_back", leave_on=True)
     await engine.lamps.settle()
     fake_ha.calls.clear()
@@ -512,9 +515,9 @@ async def test_a_press_in_the_app_makes_it_the_presss_own(engine, fake_ha, press
     await _set(fake_ha, CHANDELIER, 100)
     await _over(engine)
     if press == "a Try":
-        engine.lamp_try(LampScene(id="t", name="T", tone=LampColour(kelvin=2700), levels={CHANDELIER: LampLevel(brightness=20)}))
+        lamp_editing.lamp_try(engine, LampScene(id="t", name="T", tone=LampColour(kelvin=2700), levels={CHANDELIER: LampLevel(brightness=20)}))
     else:
-        engine.lamp_preview({CHANDELIER: LampLevel(brightness=20)})
+        lamp_editing.lamp_preview(engine, {CHANDELIER: LampLevel(brightness=20)})
     await engine.lamps.settle()
     assert engine.lamps.left_on == set() and engine.lamps.by_hand == {CHANDELIER}
     await _set(fake_ha, CHANDELIER, 0)
