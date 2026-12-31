@@ -16,6 +16,7 @@ from cadence.engine.engine import DAYS_AHEAD, ON_THE_DAY
 from cadence.engine.rules import _calendar, matching_events, rule_events
 from cadence.models import NamedCondition, RuleCondition, TemplateRule
 from cadence.seed import load_seed
+from cadence.services import conditions
 
 from . import test_condition_by_hand as two
 from .conftest import make_engine
@@ -222,10 +223,10 @@ async def test_the_app_s_switches_do_not_colour_a_trial(eng, fake_ha):
     _booking(fake_ha, DAY, "Cadence: Occupied", SOUTH)
     _booking(fake_ha, DAY, "Wedding")
     await _tick(eng, DAY, 9, 0)
-    assert eng.switch_condition("group_in", DAY, True)[0]
+    assert conditions.switch_condition(eng, "group_in", DAY, True)[0]
     assert _said_of(_try(eng, "Meeting", calendar=SOUTH)) == {"group": ("does not hold", "no matching event")}
     assert _said_of(_try(eng, "Cadence: Vacant")) == {"group": ("does not hold", "switched off by the calendar: Cadence: Vacant")}
-    assert eng.switch_condition("group_in", DAY, False)[0]
+    assert conditions.switch_condition(eng, "group_in", DAY, False)[0]
     assert _said_of(_try(eng, "Group visit")) == {"group": ("holds", "calendar: Group visit")}
 
 
@@ -329,7 +330,7 @@ async def test_the_coming_picks_say_what_they_switched(eng, fake_ha):
         _booking(fake_ha, DAY + timedelta(days=n), f"Cadence: {word}", SOUTH)
     _booking(fake_ha, DAY + timedelta(days=5), "Cadence: Vacant")  # on the calendar the bookings are on
     await _tick(eng, DAY, 9, 0)
-    assert eng.switch_condition("group_in", DAY + timedelta(days=2), False)[0]
+    assert conditions.switch_condition(eng, "group_in", DAY + timedelta(days=2), False)[0]
     coming = _coming(eng)
     assert coming["picks"][0] == {
         "date": _on(1),
@@ -377,7 +378,7 @@ async def test_a_day_a_rule_has_through_a_pick_alone_is_said(eng, fake_ha):
     _booking(fake_ha, DAY + timedelta(days=6), "Cadence: Occupied", SOUTH, days=2)
     await _tick(eng, DAY, 9, 0)
     assert _client(eng).put(f"/api/plans/{_on(6)}", json={"date": _on(6), "template_id": "vacant"}).status_code == 200
-    assert eng.switch_condition("group_in", DAY + timedelta(days=7), True)[0]
+    assert conditions.switch_condition(eng, "group_in", DAY + timedelta(days=7), True)[0]
     assert eng._decide(DAY + timedelta(days=7), eng.settings(), None)["rule_id"] == "group"
     coming = _coming(eng)
     assert {r["id"]: r["by_pick"] for r in coming["rules"]} == {"empty": [_on(5)], "group": [_on(1)], "weekdays": []}

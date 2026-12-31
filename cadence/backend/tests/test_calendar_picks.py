@@ -18,7 +18,7 @@ from cadence.engine.engine import LAST_KNOWN, ON_THE_DAY
 from cadence.engine.rules import Switch, event_days, picked
 from cadence.models import DayPlan, NamedCondition, RuleCondition, TemplateRule
 from cadence.seed import load_seed
-from cadence.services import planner
+from cadence.services import conditions, planner
 
 from . import test_condition_by_hand as two
 from . import test_named_looks as nl
@@ -178,7 +178,7 @@ async def test_an_app_switch_with_no_effect_lets_no_pick_in_after_decide_by(eng,
     switch's own effect, with the same picks both times. No winner changes, so the pick stays out."""
     _site(eng, GROUP, QUIET, named=(BOOKED_IN, QUIET_WEEK))
     n = await _vacant_after_decide_by(eng, fake_ha)
-    assert eng.switch_condition("quiet_week", DAY, False)[0]
+    assert conditions.switch_condition(eng, "quiet_week", DAY, False)[0]
     for mm in (5, 6):
         await _tick(eng, DAY, 13, mm)
     assert _decision(eng)[:2] == ["group", "standard_day"] and len(_said(eng)) == 1 and _sent(fake_ha, n) == []
@@ -191,7 +191,7 @@ async def test_an_app_switch_to_what_a_late_pick_already_says_changes_nothing(en
     _site(eng, GROUP, named=(BOOKED_IN,))
     await _vacant_after_decide_by(eng, fake_ha)
     for mm, value in ((5, False), (6, True)):
-        assert eng.switch_condition("group_in", DAY, value)[0]
+        assert conditions.switch_condition(eng, "group_in", DAY, value)[0]
         await _tick(eng, DAY, 13, mm)
         assert _decision(eng)[:2] == ["group", "standard_day"] and len(_said(eng)) == 1
         assert eng._hand_seen == (ISO, {"group_in": value})
@@ -256,7 +256,7 @@ async def test_the_app_s_switch_wins_and_both_are_shown(eng, fake_ha):
     _pick(fake_ha, DAY, "Vacant")
     await _tick(eng, DAY, 9, 0)
     assert _conditions(eng)[0]["picks"] == [{"on": False, "title": "Cadence: Vacant", "calendar": SOUTH, "used": True}]
-    assert eng.switch_condition("group_in", DAY, True)[0]
+    assert conditions.switch_condition(eng, "group_in", DAY, True)[0]
     c = _conditions(eng)[0]
     assert (c["answer"], c["why"], c["by_hand"]) == ("holds", "switched on by hand", True)
     assert c["picks"] == [{"on": False, "title": "Cadence: Vacant", "calendar": SOUTH, "used": False}]
@@ -481,7 +481,7 @@ async def test_the_app_s_switch_taken_back_leaves_the_pick_last_read(eng, fake_h
     fake_ha.unanswered_calendars.add(SOUTH)
     _stale(eng)
     for value, kind in ((False, "default"), (None, "rule")):
-        assert eng.switch_condition("group_in", nxt, value)[0]
+        assert conditions.switch_condition(eng, "group_in", nxt, value)[0]
         await _tick(eng, DAY, 9, 20)
         assert eng._decide(nxt, eng.settings(), None)["kind"] == kind
 
@@ -540,7 +540,7 @@ async def test_a_calendar_never_read_leaves_the_condition_untold(eng, fake_ha):
     assert _decision(eng) is None
     c = _conditions(eng)[0]
     assert (c["answer"], c["why"]) == ("cannot tell", SOUTH_UNREAD) and "picks" not in c
-    assert eng.switch_condition("group_in", DAY, True)[0]  # the app's switch answers all the same
+    assert conditions.switch_condition(eng, "group_in", DAY, True)[0]  # the app's switch answers all the same
     await _tick(eng, DAY, 0, 6)
     assert _decision(eng)[:2] == ["group", "standard_day"]
 

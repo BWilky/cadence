@@ -16,7 +16,7 @@ from cadence.engine.engine import Engine
 from cadence.engine.site import Site
 from cadence.models import ChapterDef, ChapterMusic, LampColour, LampGroup, LampLevel, LampScene, Variant
 from cadence.seed import load_seed
-from cadence.services import lamp_editing
+from cadence.services import away_periods, lamp_editing
 
 from .conftest import make_engine, quick_lamp_checks
 from .test_away import _setup as _away_setup
@@ -895,7 +895,7 @@ async def _beside_the_away_lights_coming(engine, fake_ha) -> str:
     _resend(engine)
     await _tick(engine, NINE)
     await _cut_off(engine, fake_ha, NINE, NINE + HOUR)
-    assert engine.away_add("2026-09-20", "2026-09-30")[0]
+    assert away_periods.away_add(engine, "2026-09-20", "2026-09-30")[0]
     return "Away → "
 
 
@@ -913,7 +913,7 @@ async def _beside_the_away_lights_going(engine, fake_ha) -> str:
     _resend(engine)
     await _tick(engine, NINE)
     await _cut_off(engine, fake_ha, NINE, NINE + HOUR)
-    assert engine.away_end()[0]
+    assert away_periods.away_end(engine)[0]
     return "Away ended → "
 
 

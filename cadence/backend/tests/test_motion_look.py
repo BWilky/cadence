@@ -11,6 +11,7 @@ import pytest
 from cadence.engine.engine import KIND_RUNTIME, Engine
 from cadence.models import Variant, VariantCondition
 from cadence.seed import load_seed
+from cadence.services import away_periods
 
 from .conftest import FakeHA, make_engine, quick_lamp_checks
 from .test_after_midnight import _scene
@@ -417,7 +418,7 @@ async def test_an_away_period_ending_with_someone_there_changes_the_look_at_the_
     _tmpl(site, late.model_copy(update={"variants": [quiet]}), default=None, tid="away", name="Away")
     _tmpl(site, _ch("day", clock("08:00")), default=None, presence=presence)
     _plan(site, "2026-09-22", template_id="late_day")
-    assert site.away_add("2026-09-22", "2026-09-22")[0]
+    assert away_periods.away_add(site, "2026-09-22", "2026-09-22")[0]
     await _tick(site, at("23:00"))
     assert site.away.state == "away" and (site.applied["chapter_id"], site.applied["variant_key"]) == ("late", "quiet")
     site.ha.set(SENSOR, "on")
@@ -432,6 +433,6 @@ async def test_an_away_period_starting_with_someone_there_is_as_before(engine, f
     _by_motion(engine, fake_ha)
     await _tick(engine, at("09:00"))
     fake_ha.set(VISITORS, "on")
-    assert engine.away_add("2026-09-22", "2026-09-24")[0]
+    assert away_periods.away_add(engine, "2026-09-22", "2026-09-24")[0]
     calls = await _tick(engine, at("09:10"))
     assert _faded(calls) == [("scene.day_sunny", 600)] and _pressed(calls) == [] and engine.away.state == "visit"

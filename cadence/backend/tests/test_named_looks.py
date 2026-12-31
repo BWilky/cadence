@@ -25,6 +25,7 @@ from cadence.engine.publish import STATUS_ENTITY
 from cadence.engine.site import Site
 from cadence.models import Chapter, ChapterMusic, ChapterStart, NamedCondition, RuleCondition, Template, TemplateRule, Variant, VariantCondition
 from cadence.seed import load_seed
+from cadence.services import conditions
 
 from .conftest import make_engine
 from .test_chapter_ends import _ch, clock
@@ -358,15 +359,15 @@ async def test_a_condition_by_hand_only_switched_on_for_the_day(eng, fake_ha):
     _site(eng, _hall(_look(_named("quiet_week"), key="quiet", label="Quiet", scene="day_cloudy")))
     await _tick(eng, DAY, 9)
     assert _on(eng, fake_ha)[0] == "plain"
-    assert eng.switch_condition("quiet_week", NEXT, True)[0]
+    assert conditions.switch_condition(eng, "quiet_week", NEXT, True)[0]
     await _tick(eng, DAY, 9, 5)
     assert _on(eng, fake_ha)[0] == "plain"
     n = len(fake_ha.calls)
-    assert eng.switch_condition("quiet_week", DAY, True)[0]
+    assert conditions.switch_condition(eng, "quiet_week", DAY, True)[0]
     assert _scenes(fake_ha, n) == []  # the switch itself sends nothing
     await _tick(eng, DAY, 9, 6)
     assert _scenes(fake_ha, n) == ["scene.day_cloudy"] and _on(eng, fake_ha) == ("quiet", "quiet", "quiet")
-    assert eng.switch_condition("quiet_week", DAY, False)[0]
+    assert conditions.switch_condition(eng, "quiet_week", DAY, False)[0]
     await _tick(eng, DAY, 9, 7)
     assert _on(eng, fake_ha)[0] == "plain"
     assert _lines(eng) == ["Entering 'Hall' · Plain", "Variant change → 'Hall' · Quiet", "Variant change → 'Hall' · Plain"]
@@ -382,7 +383,7 @@ async def test_switched_off_by_hand_beats_the_calendar(eng, fake_ha):
     _booking(fake_ha, DAY, "Choir visit")
     await _tick(eng, DAY, 9)
     assert _on(eng, fake_ha)[0] == "group"
-    assert eng.switch_condition("group_in", DAY, False)[0]
+    assert conditions.switch_condition(eng, "group_in", DAY, False)[0]
     await _tick(eng, DAY, 9, 1)
     assert _on(eng, fake_ha)[0] == "plain"
 
@@ -392,7 +393,7 @@ async def test_a_switch_mid_chapter_in_a_chapter_that_picks_once(eng, fake_ha):
     _site(eng, _chapter("morning", "Morning", "00:00", quiet, reevaluate=False), _chapter("noon", "Noon", "12:00", quiet, reevaluate=False))
     await _tick(eng, DAY, 9)
     n = len(fake_ha.calls)
-    assert eng.switch_condition("quiet_week", DAY, True)[0]
+    assert conditions.switch_condition(eng, "quiet_week", DAY, True)[0]
     for mm in (1, 30):
         await _tick(eng, DAY, 10, mm)
     assert _scenes(fake_ha, n) == [] and eng.applied["variant_key"] == "plain"
@@ -426,7 +427,7 @@ async def test_a_look_applied_by_hand_with_none_named_is_chosen_the_same_way(eng
     _site(eng, _hall(_look(_named("group_in"))))
     await _tick(eng, DAY, 9)
     assert _on(eng, fake_ha)[0] == "plain"
-    assert eng.switch_condition("group_in", DAY, True)[0]
+    assert conditions.switch_condition(eng, "group_in", DAY, True)[0]
     n = len(fake_ha.calls)
     assert await eng.handle_command({"command": "apply", "chapter_id": "hall"})
     assert _scenes(fake_ha, n) == ["scene.day_sunny"] and eng.applied["variant_key"] == "group"
@@ -448,7 +449,7 @@ async def test_the_default_beneath_a_chapter_judges_its_look_for_the_chapter_s_d
     eng.save_settings(s)
     await _tick(eng, DAY, 17)
     if switched:
-        assert eng.switch_condition("quiet_week", DAY, True)[0]
+        assert conditions.switch_condition(eng, "quiet_week", DAY, True)[0]
     await _tick(eng, DAY, 19)
     await eng.lamps.settle()
     assert eng.applied["chapter_id"] == "evening"
@@ -480,7 +481,7 @@ async def test_two_storylines_share_the_site_s_named_conditions(store, fake_ha, 
         await _tick(e, DAY, 9)
     assert main.applied["variant_key"] == "group" and ext.applied["variant_key"] == "lit"
     assert ("scene", "turn_on", {"entity_id": "scene.x_bright"}, None) in fake_ha.calls
-    assert main.switch_condition("group_in", DAY, False)[0]
+    assert conditions.switch_condition(main, "group_in", DAY, False)[0]
     for e in (main, ext):
         await _tick(e, DAY, 9, 5)
     assert main.applied["variant_key"] == "plain" and ext.applied["variant_key"] == "dim"

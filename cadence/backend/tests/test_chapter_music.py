@@ -19,7 +19,7 @@ from cadence.engine.publish import STATUS_ENTITY
 from cadence.migrate import migrate_music
 from cadence.models import ChapterMusic, MusicChoice, Template
 from cadence.seed import load_seed
-from cadence.services import planner
+from cadence.services import conditions, planner
 
 from . import test_named_looks as nl
 from .conftest import make_engine
@@ -485,7 +485,7 @@ async def test_a_music_choice_that_cannot_be_told_is_passed_over_and_not_judged_
 
 async def test_a_switch_by_hand_mid_chapter_leaves_the_music_until_the_next_start(hall, fake_ha):
     await nl._tick(hall, nl.DAY, 9)
-    assert hall.switch_condition("group_in", nl.DAY, True)[0]
+    assert conditions.switch_condition(hall, "group_in", nl.DAY, True)[0]
     for mm in (1, 30):
         await nl._tick(hall, nl.DAY, 10, mm)
     assert _started(fake_ha) == ["coffee"]
@@ -514,7 +514,7 @@ async def test_the_planner_names_a_day_ahead_s_music_by_its_named_condition(hall
     later = [nl.DAY + timedelta(days=n) for n in (2, 3, 4)]
     nl._booking(fake_ha, later[0], "Choir visit")
     await nl._tick(hall, nl.DAY, 9)
-    assert hall.switch_condition("group_in", later[1], True)[0]
+    assert conditions.switch_condition(hall, "group_in", later[1], True)[0]
     views = await hall.day_views(later[0], later[2])
     names = [next(c for c in v.chapters if c.chapter_id == "hall").music_name for v in views]
     assert names == ["Group music", "Group music", None]

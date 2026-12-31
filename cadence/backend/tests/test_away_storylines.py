@@ -14,6 +14,7 @@ from cadence.config import Options
 from cadence.engine.site import Site
 from cadence.models import AwayConfig
 from cadence.seed import load_seed
+from cadence.services import away_periods
 
 from .conftest import make_engine
 from .test_engine import _configure, _freeze
@@ -106,7 +107,7 @@ async def test_a_period_leaves_a_storyline_with_no_away_template_as_it_was(store
     ext = site.engine("exterior")
     assert await _pass(site, fake_ha) == ["scene.exterior_day", "scene.main_day"]
     before = ext.applied
-    assert site.main.away_add(*DAYS)[0]
+    assert away_periods.away_add(site.main, *DAYS)[0]
     assert await _pass(site, fake_ha) == ["scene.main_away"]
     for minutes in (1, 20, 600):
         _at(site, NINE + timedelta(minutes=minutes))
@@ -119,7 +120,7 @@ async def test_a_period_leaves_a_storyline_with_no_away_template_as_it_was(store
 async def test_a_period_covers_every_storyline_set_up_for_it(store, fake_ha, tmp_path):
     site = _two(store, fake_ha, tmp_path, "main", "exterior")
     await _pass(site)
-    assert site.main.away_add(*DAYS)[0]
+    assert away_periods.away_add(site.main, *DAYS)[0]
     assert await _pass(site, fake_ha) == ["scene.exterior_away", "scene.main_away"]
     ext = site.engine("exterior")
     await fake_ha.fire(SENSOR["exterior"], "on")  # someone at the drive: only the exterior has a visit
@@ -133,7 +134,7 @@ async def test_a_period_can_cover_only_the_second(store, fake_ha, tmp_path):
     lights."""
     site = _two(store, fake_ha, tmp_path, "exterior")
     await _pass(site)
-    assert site.engine("exterior").away_add(*DAYS)[0]
+    assert away_periods.away_add(site.engine("exterior"), *DAYS)[0]
     assert await _pass(site, fake_ha) == ["scene.exterior_away"]
     await _pass(site)
     assert site.main.away is None
@@ -150,7 +151,7 @@ async def test_a_period_can_cover_only_the_second(store, fake_ha, tmp_path):
 async def test_a_storyline_with_a_template_and_no_more_warns(store, fake_ha, tmp_path, over, problem):
     site = _two(store, fake_ha, tmp_path, "main")
     _cover(site.engine("exterior"), "exterior", **over)
-    assert site.main.away_add(*DAYS)[0]
+    assert away_periods.away_add(site.main, *DAYS)[0]
     await _pass(site)
     await _pass(site)
     assert _said(store, "exterior") == [f"Away is scheduled but {problem}; it is not running"]
@@ -176,11 +177,11 @@ async def test_what_is_said_of_a_period_is_the_sites_whichever_page_asked(store,
     site = _two(store, fake_ha, tmp_path, "main", "exterior")
     await _pass(site)
     eng = site.engine(sid)
-    assert eng.away_add("2026-10-04", "2026-10-06")[0]
-    assert eng.away_remove(store.list("away")[0]["id"])[0]
-    assert eng.away_add(*DAYS)[0]
+    assert away_periods.away_add(eng, "2026-10-04", "2026-10-06")[0]
+    assert away_periods.away_remove(eng, store.list("away")[0]["id"])[0]
+    assert away_periods.away_add(eng, *DAYS)[0]
     await _pass(site)
-    assert eng.away_end()[0]
+    assert away_periods.away_end(eng)[0]
     await _pass(site)
     over = "Away ended: the period is over"
     own = {
@@ -211,20 +212,20 @@ async def test_a_period_is_in_every_storylines_coming_days_at_once(store, fake_h
         return [_away_days(fake_ha, entity) for entity in days]
 
     assert await seen() == [[], []]
-    eng.away_add("2026-10-04", "2026-10-06")
+    away_periods.away_add(eng, "2026-10-04", "2026-10-06")
     assert await seen() == [["2026-10-04", "2026-10-05", "2026-10-06"]] * 2
-    eng.away_remove(store.list("away")[0]["id"])
+    away_periods.away_remove(eng, store.list("away")[0]["id"])
     assert await seen() == [[], []]
-    eng.away_add("2026-09-22", "2026-09-24")
+    away_periods.away_add(eng, "2026-09-22", "2026-09-24")
     assert await seen() == [["2026-09-23", "2026-09-24"]] * 2
-    eng.away_end()
+    away_periods.away_end(eng)
     assert await seen() == [[], []]
 
 
 async def test_days_of_its_own_are_still_said_of_a_storyline_that_is_set_up(store, fake_ha, tmp_path):
     site = _two(store, fake_ha, tmp_path, "main")
     site.main.store.put("plan", "2026-09-25", {"date": "2026-09-25", "template_id": "main_day"})
-    ok, message = site.main.away_add(*DAYS)
+    ok, message = away_periods.away_add(site.main, *DAYS)
     assert ok and message.startswith("Away is on until Sep 30. 1 day in it has a hand-picked template or chapters")
 
 
@@ -232,7 +233,7 @@ async def test_days_of_its_own_are_still_said_of_a_storyline_that_is_set_up(stor
 async def test_with_no_storyline_set_up_a_period_is_refused_as_before(store, fake_ha, tmp_path, sid):
     site = _two(store, fake_ha, tmp_path)
     refused = "Away mode is not set up yet (no Away template is chosen). Set it up in Cadence under Settings → Away mode."
-    assert site.engine(sid).away_add(*DAYS) == (False, refused)
+    assert away_periods.away_add(site.engine(sid), *DAYS) == (False, refused)
     assert store.list("away") == []
 
 
@@ -241,7 +242,7 @@ async def test_a_storyline_whose_set_up_cannot_be_read_does_not_count(store, fak
     site = _two(store, fake_ha, tmp_path, "exterior")
     ext = site.engine("exterior")
     ext.store.put("template", "exterior_away", {"id": "exterior_away", "name": "Away", "chapters": "none"})
-    ok, message = site.main.away_add(*DAYS)
+    ok, message = away_periods.away_add(site.main, *DAYS)
     assert not ok and message.startswith("Away mode is not set up yet (no Away template is chosen)")
 
 
@@ -251,14 +252,14 @@ async def test_a_storyline_that_was_removed_no_longer_counts(store, fake_ha, tmp
     assert [e.storyline for e in site.main.others()] == ["exterior"] and [e.storyline for e in ext.others()] == ["main"]
     await site.remove("exterior")
     assert list(site.main.others()) == [] and list(ext.others()) == []
-    assert not site.main.away_add(*DAYS)[0]
+    assert not away_periods.away_add(site.main, *DAYS)[0]
 
 
 # ----------------------------------------------------------------------------- "Go to away lights now", and the end
 @pytest.mark.parametrize("sid", ["main", "exterior"])
 async def test_now_from_either_reaches_both_visits(store, fake_ha, tmp_path, sid):
     site = _two(store, fake_ha, tmp_path, "main", "exterior")
-    site.main.away_add(*DAYS)
+    away_periods.away_add(site.main, *DAYS)
     await _pass(site)
     await _visits(site, fake_ha, "main", "exterior")
     assert await site.engine(sid).handle_command({"command": "away", "action": "now"})
@@ -274,12 +275,12 @@ async def test_now_reaches_the_one_visit_there_is(store, fake_ha, tmp_path, cove
     """Asked from the second storyline, which is on its away lights or not covered at all."""
     site = _two(store, fake_ha, tmp_path, *covered)
     _cover(site.main, "main", fade_back_minutes=10)
-    site.main.away_add(*DAYS)
+    away_periods.away_add(site.main, *DAYS)
     await _pass(site)
     ext = site.engine("exterior")
-    assert await ext.away_go() == (True, "Already on the away lights")
+    assert await away_periods.away_go(ext) == (True, "Already on the away lights")
     await _visits(site, fake_ha, "main")
-    assert await ext.away_go() == (True, "Going to the away lights over 10 min")  # the minutes of the one that acts
+    assert await away_periods.away_go(ext) == (True, "Going to the away lights over 10 min")  # the minutes of the one that acts
     assert site.main._away_go and not ext._away_go
     await _pass(site)
     assert site.main.away.state == "returning"
@@ -289,13 +290,13 @@ async def test_now_with_no_period_is_refused_as_before(store, fake_ha, tmp_path)
     site = _two(store, fake_ha, tmp_path, "main", "exterior")
     await _pass(site)
     for eng in site.engines.values():
-        assert await eng.away_go() == (False, "Away mode is not on")
+        assert await away_periods.away_go(eng) == (False, "Away mode is not on")
 
 
 @pytest.mark.parametrize("sid", ["main", "exterior"])
 async def test_the_end_from_either_ends_both(store, fake_ha, tmp_path, sid):
     site = _two(store, fake_ha, tmp_path, "main", "exterior")
-    site.main.away_add(*DAYS)
+    away_periods.away_add(site.main, *DAYS)
     await _pass(site)
     fake_ha.calls.clear()
     assert await site.engine(sid).handle_command({"command": "away", "action": "end"})
@@ -306,7 +307,7 @@ async def test_the_end_from_either_ends_both(store, fake_ha, tmp_path, sid):
 
 async def test_the_end_from_a_storyline_that_is_not_covered(store, fake_ha, tmp_path):
     site = _two(store, fake_ha, tmp_path, "main")
-    site.main.away_add(*DAYS)
+    away_periods.away_add(site.main, *DAYS)
     await _pass(site)
     assert await site.engine("exterior").handle_command({"command": "away", "action": "end"})
     assert await _pass(site, fake_ha) == ["scene.main_day"] and site.main.away is None
@@ -321,20 +322,20 @@ async def test_a_lone_storyline_says_and_does_what_it_did(store, fake_ha, tmp_pa
     fake_ha.set(SENSOR["main"], "off", _age_s=7200)
     _day(eng, "main", away=False)
     _freeze(eng, NINE)
-    assert await eng.away_go() == (False, "Away mode is not on")
-    ok, message = eng.away_add(*DAYS)
+    assert await away_periods.away_go(eng) == (False, "Away mode is not on")
+    ok, message = away_periods.away_add(eng, *DAYS)
     assert not ok and message.startswith("Away mode is not set up yet (no Away template is chosen)")
     store.put("away", "p", {"id": "p", "start": DAYS[0], "end": DAYS[1], "note": "", "created_at": NINE.isoformat(), "created_by": None})
     await eng.tick()  # a period with nothing set up (added before the template was taken out)
     await eng.tick()
     _cover(eng, "main")
     await eng.tick()
-    assert await eng.away_go() == (True, "Already on the away lights")
+    assert await away_periods.away_go(eng) == (True, "Already on the away lights")
     await fake_ha.fire(SENSOR["main"], "on")
     await eng.tick()
-    assert await eng.away_go() == (True, "Going to the away lights")
+    assert await away_periods.away_go(eng) == (True, "Going to the away lights")
     await eng.tick()
-    assert eng.away_end() == (True, "Away ended")
+    assert away_periods.away_end(eng) == (True, "Away ended")
     await eng.tick()
     assert _said(store) == [
         "Away is scheduled but no Away template is chosen; it is not running",

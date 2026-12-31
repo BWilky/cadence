@@ -34,6 +34,7 @@ from cadence.models import (
     VariantCondition,
 )
 from cadence.seed import load_seed
+from cadence.services import conditions
 
 from .conftest import FakeHA, make_engine, quick_lamp_checks
 from .test_after_midnight import _scene, marked
@@ -938,7 +939,7 @@ async def test_the_look_it_fades_to_is_for_the_day_the_default_is_of(store, fake
     s = e.settings()
     s.named_conditions = [NamedCondition(id="guests", name="Guests", by_hand=True)]
     e.save_settings(s)
-    assert e.switch_condition("guests", date(2026, 9, 23), True)[0]
+    assert conditions.switch_condition(e, "guests", date(2026, 9, 23), True)[0]
     _quiet_since(ha, "00:20", day=23)
     assert _faded(await _tick(e, at("00:35", day=23))) == [("scene.evening_dim", 600)]
     assert (e.applied["date"], e.applied["chapter_id"]) == (DAY, "evening")

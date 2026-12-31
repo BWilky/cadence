@@ -15,7 +15,7 @@ import pytest
 from cadence.engine.engine import KIND_TEMPLATE
 from cadence.models import AwayConfig, Chapter, ChapterStart, Template
 from cadence.seed import load_seed
-from cadence.services import planner
+from cadence.services import away_periods, planner
 
 from .conftest import make_engine
 from .test_default_chapter import _def
@@ -430,7 +430,7 @@ async def test_the_away_lights_stay_when_a_rule_takes_the_day(eng, fake_ha, stor
     eng.save_settings(s)
     fake_ha.set("binary_sensor.station", "off", 7200)
     _freeze(eng, _at(DAY, 8, 0))
-    ok, message = eng.away_add(DAY, DAY)
+    ok, message = away_periods.away_add(eng, DAY, DAY)
     assert ok, message
     await _tick(eng, DAY, 8, 0)
     assert eng.last_status.template_id == "away" and eng.applied["chapter_id"] == "coffee"

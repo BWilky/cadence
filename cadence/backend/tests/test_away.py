@@ -14,6 +14,7 @@ from cadence.api.routes import build_router
 from cadence.engine.engine import KIND_PLAN, KIND_SCENE, KIND_TEMPLATE, Engine
 from cadence.engine.publish import STATUS_ENTITY
 from cadence.models import AwayConfig, CadenceScene, Chapter, ChapterStart, DayPlan, SceneLink, Template, Variant
+from cadence.services import away_periods
 
 from .test_engine import TZ, _configure, _freeze
 
@@ -78,7 +79,7 @@ def _setup(engine, fake_ha, when=NINE, *, sensor="off", lutron=False, period=("2
         fake_ha.lutron_scenes = {k: LIGHTS for k in ("scene.day_sunny", "scene.day_cloudy", "scene.away_day", "scene.away_night", "scene.evening")}
     _freeze(engine, when)
     if period:
-        ok, message = engine.away_add(*period)
+        ok, message = away_periods.away_add(engine, *period)
         assert ok, message
 
 
@@ -240,7 +241,7 @@ async def test_away_starting_with_someone_there_waits_for_them_to_leave(engine, 
     _setup(engine, fake_ha, sensor="on", period=None)
     await engine.tick()
     fake_ha.calls.clear()
-    assert engine.away_add("2026-09-22", "2026-09-30")[0]
+    assert away_periods.away_add(engine, "2026-09-22", "2026-09-30")[0]
     await engine.tick()
     assert engine.away.state == "visit" and _sent(fake_ha) == []
     assert engine.last_status.template_name == "Standard day"
@@ -284,7 +285,7 @@ async def test_run_only_when_occupied_is_set_aside_while_away(engine, fake_ha):
         "fade_off_minutes": 10,
     }
     engine.store.put(KIND_TEMPLATE, "standard_day", t)
-    assert engine.away_add("2026-09-20", "2026-09-30")[0]
+    assert away_periods.away_add(engine, "2026-09-20", "2026-09-30")[0]
     await engine.tick()
     await fake_ha.fire(SENSOR, "on")
     await engine.tick()
@@ -404,27 +405,27 @@ async def test_same_chapter_ids_do_not_share_a_sensor_start(engine, fake_ha):
 # ----------------------------------------------------------------------------- periods
 def test_periods_are_whole_days_and_merge(engine, fake_ha):
     _setup(engine, fake_ha, period=None)
-    assert engine.away_add("2026-09-25", "2026-09-27")[0]
-    assert engine.away_add("2026-10-10", "2026-10-12")[0]
+    assert away_periods.away_add(engine, "2026-09-25", "2026-09-27")[0]
+    assert away_periods.away_add(engine, "2026-10-10", "2026-10-12")[0]
     assert [(p.start, p.end) for p in engine.away_periods()] == [("2026-09-25", "2026-09-27"), ("2026-10-10", "2026-10-12")]
-    ok, message = engine.away_add("2026-09-27", "2026-09-29")  # overlaps the first
+    ok, message = away_periods.away_add(engine, "2026-09-27", "2026-09-29")  # overlaps the first
     assert ok and "Sep 25" in message and "Sep 29" in message
     assert [(p.start, p.end) for p in engine.away_periods()] == [("2026-09-25", "2026-09-29"), ("2026-10-10", "2026-10-12")]
-    assert engine.away_add("2026-09-30", "2026-10-02")[0]  # the day after: one stretch
+    assert away_periods.away_add(engine, "2026-09-30", "2026-10-02")[0]  # the day after: one stretch
     assert [(p.start, p.end) for p in engine.away_periods()][0] == ("2026-09-25", "2026-10-02")
 
 
 def test_bad_periods_are_refused(engine, fake_ha):
     _setup(engine, fake_ha, period=None)
     for start, end, why in [("2026-09-25", "2026-09-24", "before"), ("2026-09-01", "2026-09-10", "past"), ("2026-09-25", "2028-01-01", "long")]:
-        ok, message = engine.away_add(start, end)
+        ok, message = away_periods.away_add(engine, start, end)
         assert not ok and why in message, message
     assert engine.away_periods() == []
 
 
 def test_away_needs_setting_up_first(engine, fake_ha):
     _setup(engine, fake_ha, period=None, template_id=None)
-    ok, message = engine.away_add("2026-09-25", "2026-09-27")
+    ok, message = away_periods.away_add(engine, "2026-09-25", "2026-09-27")
     assert not ok and "Settings" in message
 
 
@@ -437,7 +438,7 @@ def test_old_periods_are_dropped(engine, fake_ha):
 async def test_adding_over_a_hand_picked_day_says_so(engine, fake_ha):
     _setup(engine, fake_ha, period=None)
     engine.store.put(KIND_PLAN, "2026-09-26", DayPlan(date="2026-09-26", template_id="standard_day").model_dump())
-    ok, message = engine.away_add("2026-09-25", "2026-09-27")
+    ok, message = away_periods.away_add(engine, "2026-09-25", "2026-09-27")
     assert ok and "hand-picked" in message
 
 
@@ -488,7 +489,7 @@ async def test_command_ends_away_now(engine, fake_ha):
 
 async def test_ending_keeps_the_days_still_to_come(engine, fake_ha):
     await _away(engine, fake_ha)
-    assert engine.away_add("2026-10-10", "2026-10-12")[0]
+    assert away_periods.away_add(engine, "2026-10-10", "2026-10-12")[0]
     assert await engine.handle_command(_cmd(action="end"))
     assert [(p.start, p.end) for p in engine.away_periods()] == [("2026-10-10", "2026-10-12")]
 

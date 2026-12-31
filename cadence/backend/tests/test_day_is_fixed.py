@@ -15,7 +15,7 @@ import pytest
 from cadence.engine.rules import Switch, waits_on_calendar
 from cadence.models import Chapter, ChapterStart, NamedCondition, TemplateRule
 from cadence.seed import load_seed
-from cadence.services import planner
+from cadence.services import conditions, planner
 
 from . import test_condition_by_hand as two
 from .conftest import make_engine
@@ -403,7 +403,7 @@ async def test_a_switch_in_the_app_that_brings_the_day_up_to_date_ends_it(eng, f
     await _read(eng, 13)
     assert _says(eng) == STANDARD
     for mm, value, rule in ((5, True, "group"), (6, False, "booked")):
-        assert eng.switch_condition("group_in", DAY, value)[0]
+        assert conditions.switch_condition(eng, "group_in", DAY, value)[0]
         await _tick(eng, DAY, 13, mm)
         assert _decision(eng)[:2] == [rule, "standard_day"] and _says(eng) is None
     assert len(_warned(eng)) == 1
@@ -419,7 +419,7 @@ async def test_a_switch_that_takes_the_day_while_the_calendars_cannot_be_read_en
     fake_ha.failing[("calendar", "get_events")] = "no answer"
     await _read(eng, 13, 20)
     assert _says(eng) == STANDARD
-    assert eng.switch_condition("group_in", DAY, True)[0]
+    assert conditions.switch_condition(eng, "group_in", DAY, True)[0]
     await _tick(eng, DAY, 13, 21)
     assert _decision(eng)[:2] == ["group", "standard_day"] and _says(eng) is None and len(_warned(eng)) == 1
 
@@ -430,7 +430,7 @@ async def test_a_switch_in_the_app_is_compared_on_its_own_tick(eng, fake_ha):
     _site(eng, GROUP, named=(BOOKED_IN,))
     await _vacant_after_decide_by(eng, fake_ha)
     for mm, value, says in ((5, False, TEXT.format("'Vacant' (the default)")), (6, True, None)):
-        assert eng.switch_condition("group_in", DAY, value)[0]
+        assert conditions.switch_condition(eng, "group_in", DAY, value)[0]
         await _tick(eng, DAY, 13, mm)
         assert _says(eng) == says and _decision(eng)[:2] == ["group", "standard_day"]
 

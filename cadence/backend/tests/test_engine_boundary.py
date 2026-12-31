@@ -16,7 +16,7 @@ BORROWED = Path(__file__).parent / "data" / "engine_borrowed.json"  # [file, nam
 MOVED = sorted((CADENCE / "services").glob("*.py")) + [p for p in [CADENCE / "engine" / "mirror.py"] if p.exists()]
 CLOCKS = {"datetime.now", "datetime.utcnow", "date.today", "time.time", "time.monotonic"}
 # What waits, of all that has moved: what waited as a method of the engine, and nothing else.
-ASYNC = {"media.spotify_search", "mirror._running", "mirror.mirrored", "lamp_editing.lamp_overlaps"}
+ASYNC = {"media.spotify_search", "mirror._running", "mirror.mirrored", "lamp_editing.lamp_overlaps", "away_periods.away_go"}
 
 
 def _tree(path: Path) -> ast.Module:

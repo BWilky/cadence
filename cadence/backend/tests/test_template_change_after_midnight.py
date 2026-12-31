@@ -17,6 +17,7 @@ from cadence.engine.engine import Engine
 from cadence.engine.publish import STATUS_ENTITY
 from cadence.models import AwayConfig, ChapterMusic, MusicAction, RuleCondition, TemplateRule, Variant, VariantCondition
 from cadence.seed import load_seed
+from cadence.services import away_periods
 
 from .conftest import FakeHA, make_engine
 from .test_after_midnight import _scene, marked
@@ -287,7 +288,7 @@ async def test_a_move_of_aways_is_about_yesterdays_chapter_too(store, fake_ha, t
     s = e.settings()
     s.away = AwayConfig(template_id="away", sensor=YARD, timeouts=[{"start": "00:00", "minutes": 15}], fade_back_minutes=10)
     e.save_settings(s)
-    assert e.away_add(DAY, DAY)[0]
+    assert away_periods.away_add(e, DAY, DAY)[0]
     assert _faded(await _tick(e, at("20:10"))) == [("scene.evening_dim", 600)]
     e.exec.forget_lutron_fades()
     await _stop_sending(e, GONE)
@@ -427,7 +428,7 @@ async def test_a_move_of_aways_is_not_about_the_storylines_default(store, fake_h
     s.default_chapter = "nightlight"
     s.away = AwayConfig(template_id="away", sensor=YARD, timeouts=[{"start": "00:00", "minutes": 15}], fade_back_minutes=10)
     e.save_settings(s)
-    assert e.away_add(DAY, DAY)[0]
+    assert away_periods.away_add(e, DAY, DAY)[0]
     await _tick(e, at("20:10"))
     assert _faded(await _tick(e, at("23:00"))) == [("scene.night_quiet", 300)] and e.away is not None
     on = copy.deepcopy(e.applied)

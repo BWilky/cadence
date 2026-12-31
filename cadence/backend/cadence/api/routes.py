@@ -40,7 +40,7 @@ from ..models import (
     Variant,
 )
 from ..seed import available_seeds, load_seed
-from ..services import media, planner
+from ..services import away_periods, conditions, media, planner
 from ..storylines import MAIN, StorylineConflict, scoped, storyline_ids
 
 STALE_PAGE = "This page is from before chapters were shared. Reload it, then change the chapter on the Chapters page."
@@ -992,7 +992,7 @@ def build_router(host: Engine | Site) -> APIRouter:
     @r.get("/away")
     async def get_away(engine: Engine = Depends(pick)) -> dict:
         """Whether Away is set up, its queue of periods and where the running one stands."""
-        return engine.away_view()
+        return away_periods.away_view(engine)
 
     async def away_command(engine: Engine, refused: int | None = None, **data: object) -> dict:
         """Send an away command the way a card does, so the answer already shows what it changed."""
@@ -1000,7 +1000,7 @@ def build_router(host: Engine | Site) -> APIRouter:
         message = (engine.last_command or {}).get("message") or ""
         if not ok and refused:
             raise HTTPException(refused, message)
-        return {"ok": ok, "message": message, **engine.away_view()}
+        return {"ok": ok, "message": message, **away_periods.away_view(engine)}
 
     @r.post("/away/periods")
     async def add_away_period(body: AwayPeriodBody, engine: Engine = Depends(pick)) -> dict:
@@ -1028,20 +1028,20 @@ def build_router(host: Engine | Site) -> APIRouter:
         start = _day(first) if first is not None else engine.now().date()
         if days < 1:
             raise HTTPException(400, "days must be 1 or more")
-        return engine.switched_by_hand(start, start + timedelta(days=min(days, 62) - 1))
+        return conditions.switched_by_hand(engine, start, start + timedelta(days=min(days, 62) - 1))
 
     @r.put("/conditions/{condition_id}/by-hand")
     async def switch_by_hand(condition_id: str, body: ByHandBody, engine: Engine = Depends(pick)) -> dict:
         """Switch a named condition on or off by hand for a date, for the whole site, or put it back to its own rules
-        (`Engine.switch_condition`). Answers the day's switches after the change."""
+        (`conditions.switch_condition`). Answers the day's switches after the change."""
         if condition_id not in {n.id for n in engine.settings().named_conditions}:
             raise HTTPException(404, f"unknown condition: {condition_id}")
         value = _by_hand_value(body)
         d = _day(body.date)
-        ok, message = engine.switch_condition(condition_id, d, value)
+        ok, message = conditions.switch_condition(engine, condition_id, d, value)
         if not ok:
             raise HTTPException(400, message)
-        return {"date": d.isoformat(), "by_hand": engine.switched_by_hand(d, d).get(d.isoformat(), {})}
+        return {"date": d.isoformat(), "by_hand": conditions.switched_by_hand(engine, d, d).get(d.isoformat(), {})}
 
     # ---------------------------------------------------------------- template rules
     @r.post("/rules/preview")

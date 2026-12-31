@@ -19,7 +19,7 @@ import pytest
 from cadence.engine.engine import LastRead
 from cadence.models import NamedCondition, TemplateRule
 from cadence.seed import load_seed
-from cadence.services import planner
+from cadence.services import conditions, planner
 
 from . import test_condition_by_hand as two
 from .conftest import make_engine
@@ -106,7 +106,7 @@ def _edit(eng, **fields) -> None:
 
 
 def _switch(eng, value: bool | None, cid: str = "group", day: date = NEXT) -> None:
-    ok, message = eng.switch_condition(cid, day, value)
+    ok, message = conditions.switch_condition(eng, cid, day, value)
     assert ok, message
 
 
@@ -333,7 +333,7 @@ async def test_a_condition_switched_on_by_hand_makes_a_last_known_day_certain(en
     await _tick(eng, NEXT, 0, 0)
     assert _decision(eng, NEXT) == TAKEN and _marked(eng)
     fake_ha.unanswered_calendars.add(SOUTH)  # no calendar answers: nothing is read that could settle it
-    assert eng.switch_condition("group", NEXT, True)[0]
+    assert conditions.switch_condition(eng, "group", NEXT, True)[0]
     await _tick(eng, NEXT, hh, 0)
     assert _decision(eng, NEXT) == TAKEN and not _marked(eng) and len(_said(eng)) == 2
 

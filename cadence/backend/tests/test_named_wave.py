@@ -13,7 +13,7 @@ import pytest
 from cadence.engine.engine import KIND_PLAN, KIND_TEMPLATE
 from cadence.models import Chapter, ChapterStart, NamedCondition, Template, TemplateRule, Variant
 from cadence.seed import load_seed
-from cadence.services import planner
+from cadence.services import conditions, planner
 
 from .conftest import make_engine
 from .test_condition_by_hand import GROUP, GROUP_IN, _put
@@ -369,7 +369,7 @@ async def test_starting_the_night_s_default_by_hand_after_midnight_judges_the_ni
     s.named_conditions = [quiet]
     eng.save_settings(s)
     _freeze(eng, _at(DAY, 22, 0))
-    assert eng.switch_condition("quiet_week", DAY, True)[0]
+    assert conditions.switch_condition(eng, "quiet_week", DAY, True)[0]
     await _tick(eng, DAY, 23, 5)
     await _tick(eng, NEXT, 0, 30)
     assert (eng.applied["chapter_id"], eng.applied["date"], eng.applied["variant_key"]) == ("default:night", ISO, "quiet")
