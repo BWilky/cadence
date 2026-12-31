@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, tzinfo
 from typing import Any
 
-from ..models import CadenceScene, Chapter, DayPlan, Settings, Template
+from ..models import CadenceScene, Chapter, DayPlan, LampGroup, LampScene, Settings, Template
 from .suntimes import Sun
 
 
@@ -27,6 +27,9 @@ class Asks:
     plan: Callable[[date], DayPlan | None]  # what a day's own plan says of it
     templates: Callable[[], dict[str, Template]]
     away_look: Callable[[], Template | None]  # the Away template while the building is on away lights
+    lamp_groups: Callable[[], list[LampGroup]]
+    lamp_scenes: Callable[[], dict[str, LampScene]]
+    monotonic: Callable[[], float]  # seconds by a clock that nothing puts forward or back
 
     @property
     def running(self) -> bool:

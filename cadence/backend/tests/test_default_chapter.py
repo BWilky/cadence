@@ -15,10 +15,11 @@ import pytest
 from cadence.chapters import KIND_CHAPTER
 from cadence.engine import hands
 from cadence.engine.day.defaults import DayDefaults
-from cadence.engine.engine import KIND_PLAN, KIND_SCENE, KIND_TEMPLATE, Engine
+from cadence.engine.engine import KIND_PLAN, KIND_SCENE, KIND_TEMPLATE
 from cadence.engine.lamp_runner import LampRunner
 from cadence.engine.lamps import LampTarget
 from cadence.engine.publish import CHAPTER_ENTITY, STATUS_ENTITY
+from cadence.engine.sending.look_lamps import LookLamps
 from cadence.engine.timetable.gaps import Gaps
 from cadence.models import (
     CadenceScene,
@@ -1258,17 +1259,17 @@ async def test_a_template_with_no_default_sends_its_lamps_as_before(tmp_path, mo
     name, every look's lamp targets and every call the lamp runner makes are the same, step by step, as with the new
     step forced off (the targets of the look's own lamp scenes, as in 0.22.0); and each look's targets are exactly those."""
     with monkeypatch.context() as off:
-        off.setattr(Engine, "_look_lamps", lambda self, run, chosen, ctx, t: self._lamp_targets(chosen))
+        off.setattr(LookLamps, "for_look", lambda self, run, chosen, ctx, t: self.targets(chosen))
         before = await _lamps_day(tmp_path, "off", unnamed, default)
     looked: list[tuple] = []
-    look = Engine._look_lamps
+    look = LookLamps.for_look
 
     def spied(self, run, chosen, ctx, t):
         got = look(self, run, chosen, ctx, t)
-        looked.append((got, self._lamp_targets(chosen)))
+        looked.append((got, self.targets(chosen)))
         return got
 
-    monkeypatch.setattr(Engine, "_look_lamps", spied)
+    monkeypatch.setattr(LookLamps, "for_look", spied)
     now = await _lamps_day(tmp_path, "on", unnamed, default)
     assert now == before
     assert len(looked) >= 5 and all(got == own for got, own in looked)

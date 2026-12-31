@@ -8,6 +8,5 @@
   ["services/commands.py", "_lock"],
   ["services/commands.py", "_place"],
   ["services/commands.py", "_removed"],
-  ["services/conditions.py", "_day_label"],
-  ["services/lamp_editing.py", "_lamps_broke"]
+  ["services/conditions.py", "_day_label"]
 ]

@@ -161,7 +161,7 @@ def lamp_preview(engine: Engine, levels: dict[str, LampLevel]) -> None:
         with engine.exec.deliberate():  # someone's press: what it sends is theirs, not a look Cadence applied
             sent = engine.lamps.preview(targets)  # none in a dry run, nor any it could not reach
     except Exception as exc:  # noqa: BLE001 — a broken preview is said, never raised to the editor
-        engine._lamps_broke(exc)
+        engine.look_lamps.broke(exc)
         return
     engine.lamp_changes.handed_over({e: t for e, t in targets.items() if e in sent})
 
@@ -178,7 +178,7 @@ def lamp_try(engine: Engine, scene: LampScene) -> None:
         with engine.exec.deliberate():  # as above
             engine.lamps.try_now(targets)
     except Exception as exc:  # noqa: BLE001 — as above
-        engine._lamps_broke(exc)
+        engine.look_lamps.broke(exc)
         return
     if not engine.is_dry_run():
         engine.lamp_changes.handed_over(targets)

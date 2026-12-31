@@ -419,12 +419,12 @@ async def test_a_lamp_back_after_the_last_resend_gets_its_level(engine, fake_ha,
 
 
 async def test_a_lamp_error_never_stops_the_keypad_scene(engine, fake_ha, monkeypatch):
-    from cadence.engine import engine as engine_module
+    from cadence.engine.sending import look_lamps
 
     def broken(*_args, **_kwargs):
         raise RuntimeError("lamp maths broke")
 
-    monkeypatch.setattr(engine_module, "resolve", broken)
+    monkeypatch.setattr(look_lamps, "resolve", broken)
     _lamps(engine, fake_ha)
     _freeze(engine, NINE)
     await engine.tick()
