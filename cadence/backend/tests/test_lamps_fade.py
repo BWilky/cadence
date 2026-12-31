@@ -698,7 +698,7 @@ async def test_a_lamp_error_never_stops_the_rest_of_a_state_change(engine, fake_
     engine.save_settings(s)
     with caplog.at_level(logging.WARNING):
         await fake_ha.fire("light.a", "on", **fake_ha.lamps["light.a"], brightness=255, **CT)
-    assert "light.a" in engine.motion_last_on  # the rest of the state change ran
+    assert "light.a" in engine.sensors.motion_last_on  # the rest of the state change ran
     assert any(rec.levelno == logging.WARNING and "lamp" in rec.getMessage() for rec in caplog.records)
 
 

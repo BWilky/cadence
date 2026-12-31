@@ -543,7 +543,7 @@ async def _promise_trace(eng, fake_ha, store, monkeypatch, case: str) -> dict:
         moving = t.hour in (5, 13, 22) and t.minute < 30
         fake_ha.set("binary_sensor.motion", "on" if moving else "off", _age_s=0 if moving else 3600)
         if not moving:
-            eng.motion_last_on.clear()  # the motion hold is on the real clock: the simulated day does not wait for it
+            eng.sensors.motion_last_on.clear()  # the motion hold is on the real clock: the simulated day does not wait for it
         fake_ha.set("input_boolean.asleep", "on" if t.hour >= 22 or t.hour < 6 else "off")
         if i % 2 == 0:
             _stale(eng)

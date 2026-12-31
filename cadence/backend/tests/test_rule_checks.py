@@ -459,7 +459,7 @@ async def test_today_while_no_rule_has_it_yet_is_listed_with_no_sensor_read(eng,
     _booking(fake_ha, DAY, "Group visit")
     await _tick(eng, DAY, 9, 0)
     assert eng.plan(DAY) is None
-    monkeypatch.setattr(eng, "_sensor_state", _nothing)
+    monkeypatch.setattr(eng.sensors, "state", _nothing)
     assert _events_of(_coming(eng)) == {"hosted": [(ISO, "Group visit", False)]}
 
 
@@ -474,7 +474,7 @@ async def test_nothing_is_asked_written_or_left_to_ask(eng, fake_ha, store, monk
 
     for name in ("put", "delete"):
         monkeypatch.setattr(store, name, _nothing)
-    monkeypatch.setattr(eng, "_sensor_state", _nothing)
+    monkeypatch.setattr(eng.sensors, "state", _nothing)
     monkeypatch.setattr(fake_ha, "numeric", _nothing)
     stands = ("calendar_cache", "_last_read", "_judged", "_judged_on", "_compared", "_calendar_says", "_calendar_tried_at", "_hand_seen")
 

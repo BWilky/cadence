@@ -16,7 +16,7 @@ BORROWED = Path(__file__).parent / "data" / "engine_borrowed.json"  # [file, nam
 MOVED = [
     *sorted((CADENCE / "services").glob("*.py")),
     *sorted((CADENCE / "engine" / "by_hand").glob("*.py")),
-    *(CADENCE / "engine" / f"{name}.py" for name in ("mirror", "registries", "applied", "ties")),
+    *(CADENCE / "engine" / f"{name}.py" for name in ("mirror", "registries", "applied", "ties", "sensors")),
 ]
 CLOCKS = {"datetime.now", "datetime.utcnow", "date.today", "time.time", "time.monotonic"}
 # What waits, of all that has moved: what waited as a method of the engine, and nothing else.

@@ -1,5 +1,5 @@
 """A night that follows people. Whether a sensor, or a Cadence sensor group, sees someone, and since when not, has one
-reader (`Engine._seen`). What an end "when the building is quiet" does at a moment is one pure rule (`quiet_step`), and the
+reader (`Sensors.seen`). What an end "when the building is quiet" does at a moment is one pure rule (`quiet_step`), and the
 tick acts on it: the lights fade to the default beneath, and when the fade is over the chapter ends."""
 
 from __future__ import annotations
@@ -14,9 +14,10 @@ import pytest
 from cadence.engine import engine as engine_module
 from cadence.engine import hands
 from cadence.engine.by_hand import put_back
-from cadence.engine.engine import KIND_PLAN, KIND_TEMPLATE, LIGHTS_FOUND_ON, Engine, Seen
+from cadence.engine.engine import KIND_PLAN, KIND_TEMPLATE, LIGHTS_FOUND_ON, Engine
 from cadence.engine.quiet import MAX_QUIET_MINUTES, quiet_for, quiet_step
 from cadence.engine.schedule import resolve_day
+from cadence.engine.sensors import Seen
 from cadence.engine.today import Moment, Today
 from cadence.models import (
     ChapterHold,
@@ -86,43 +87,43 @@ def _since(ha, eid: str, state: str, hhmm: str) -> None:
 def test_an_entity_that_is_on_off_or_gone(engine, fake_ha):
     s = engine.settings()
     fake_ha.set(HALL, "on")
-    assert engine._seen(HALL, s) == Seen(True, None)
+    assert engine.sensors.seen(HALL, s) == Seen(True, None)
     fake_ha.set(HALL, "off")
-    seen = engine._seen(HALL, s)
+    seen = engine.sensors.seen(HALL, s)
     assert seen.on is False and seen.since == datetime.fromisoformat(fake_ha.states[HALL]["last_changed"])
     for state in ("unavailable", "unknown"):
         fake_ha.set(HALL, state)
-        assert engine._seen(HALL, s) == NO_OPINION
-    assert engine._seen("binary_sensor.never_heard_of", s) == NO_OPINION
-    assert engine._seen(None, s) == engine._seen("group:gone", s) == NO_OPINION
+        assert engine.sensors.seen(HALL, s) == NO_OPINION
+    assert engine.sensors.seen("binary_sensor.never_heard_of", s) == NO_OPINION
+    assert engine.sensors.seen(None, s) == engine.sensors.seen("group:gone", s) == NO_OPINION
 
 
 def test_quiet_is_counted_from_the_latest_change_of_any_member(engine, fake_ha):
     s = _group(engine)
     _since(fake_ha, HALL, "off", "21:00")
     _since(fake_ha, LOUNGE, "off", "21:40")
-    assert engine._seen(IN_USE, s) == Seen(False, at("21:40"))
+    assert engine.sensors.seen(IN_USE, s) == Seen(False, at("21:40"))
     _since(fake_ha, LOUNGE, "unavailable", "21:50")
-    assert engine._seen(IN_USE, s) == Seen(False, at("21:50"))  # one that drops out has changed too: it may have seen someone until then
+    assert engine.sensors.seen(IN_USE, s) == Seen(False, at("21:50"))  # one that drops out has changed too: it may have seen someone until then
     _since(fake_ha, LOUNGE, "on", "21:55")
-    assert engine._seen(IN_USE, s) == Seen(True, None)
+    assert engine.sensors.seen(IN_USE, s) == Seen(True, None)
 
 
 def test_a_group_of_mode_all_is_off_when_one_member_is(engine, fake_ha):
     s = _group(engine, mode="all")
     _since(fake_ha, HALL, "on", "21:00")
     _since(fake_ha, LOUNGE, "off", "21:40")
-    assert engine._seen(IN_USE, s) == Seen(False, at("21:40"))
+    assert engine.sensors.seen(IN_USE, s) == Seen(False, at("21:40"))
     _since(fake_ha, LOUNGE, "on", "21:50")
-    assert engine._seen(IN_USE, s) == Seen(True, None)
+    assert engine.sensors.seen(IN_USE, s) == Seen(True, None)
 
 
 def test_a_group_with_nothing_to_read_has_no_opinion(engine, fake_ha):
     s = _group(engine)
     fake_ha.set(HALL, "unavailable")
     fake_ha.set(LOUNGE, "unknown")
-    assert engine._seen(IN_USE, s) == NO_OPINION
-    assert engine._seen(IN_USE, _group(engine, entities=())) == NO_OPINION
+    assert engine.sensors.seen(IN_USE, s) == NO_OPINION
+    assert engine.sensors.seen(IN_USE, _group(engine, entities=())) == NO_OPINION
 
 
 def test_home_assistant_not_connected_has_no_opinion(store, fake_ha, tmp_path):
@@ -133,23 +134,23 @@ def test_home_assistant_not_connected_has_no_opinion(store, fake_ha, tmp_path):
     fake_ha.set(LOUNGE, "off")
     for state in ("on", "off"):  # the states kept from before the connection went say nothing of now
         fake_ha.set(HALL, state)
-        assert engine._seen(HALL, s) == engine._seen(IN_USE, s) == NO_OPINION
+        assert engine.sensors.seen(HALL, s) == engine.sensors.seen(IN_USE, s) == NO_OPINION
 
 
 def test_the_presence_cause_is_worded_as_before(engine, fake_ha):
     s = _group(engine)
     fake_ha.set(HALL, "off", friendly_name="Hall motion")
     fake_ha.set(LOUNGE, "on", friendly_name="Lounge motion")
-    assert engine._seen_by(IN_USE, s) == engine._seen_by(LOUNGE, s) == "Lounge motion"
+    assert engine.sensors.seen_by(IN_USE, s) == engine.sensors.seen_by(LOUNGE, s) == "Lounge motion"
     fake_ha.set(HALL, "on", friendly_name="Hall motion")
-    assert engine._seen_by(IN_USE, s) == "Hall motion"  # the first by id, of two
+    assert engine.sensors.seen_by(IN_USE, s) == "Hall motion"  # the first by id, of two
     fake_ha.set(HALL, "on")
-    assert engine._seen_by(HALL, s) == HALL  # one with no name of its own
+    assert engine.sensors.seen_by(HALL, s) == HALL  # one with no name of its own
     fake_ha.set(HALL, "off", friendly_name="Hall motion")
     fake_ha.set(LOUNGE, "off", friendly_name="Lounge motion")
-    assert engine._seen_by(IN_USE, s) == "In use (group)"
-    assert engine._seen_by(HALL, s) == HALL
-    assert engine._seen_by(None, s) == "sensor"
+    assert engine.sensors.seen_by(IN_USE, s) == "In use (group)"
+    assert engine.sensors.seen_by(HALL, s) == HALL
+    assert engine.sensors.seen_by(None, s) == "sensor"
 
 
 # ---------------------------------------------------------------------------------- a chapter's motion sensor is a group
@@ -173,7 +174,7 @@ async def test_a_chapter_whose_motion_sensor_is_a_group_sees_motion(engine, fake
     fake_ha.set(LOUNGE, "off")
     assert await _tick(engine, on_the_day(9, 2)) == []  # its hold: five minutes from when it was last on
     assert engine.last_status.motion["active"] is True
-    engine.motion_last_on[IN_USE] -= 5 * 60  # (the motion memory is on the real clock)
+    engine.sensors.motion_last_on[IN_USE] -= 5 * 60  # (the motion memory is on the real clock)
     assert CLOUDY in await _tick(engine, on_the_day(9, 7))
     assert engine.last_status.motion["active"] is False
 
@@ -192,7 +193,7 @@ async def test_with_nothing_remembered_a_sensor_that_drops_out_of_a_group_is_not
     _follows_the_group(engine, fake_ha)
     fake_ha.set(LOUNGE, "unavailable")
     assert CLOUDY in await _tick(engine, on_the_day(9, 0))
-    assert engine.last_status.motion["active"] is False and engine.motion_last_on == {}
+    assert engine.last_status.motion["active"] is False and engine.sensors.motion_last_on == {}
     fake_ha.set(HALL, "off", _age_s=4 * 60)  # (the hall, which can be read, cleared four minutes ago)
     assert SUNNY in await _tick(engine, on_the_day(9, 1))
 
@@ -200,7 +201,7 @@ async def test_with_nothing_remembered_a_sensor_that_drops_out_of_a_group_is_not
 async def test_someone_seen_by_a_group_between_two_ticks_wakes_the_tick_and_is_remembered(engine, fake_ha):
     _follows_the_group(engine, fake_ha)
     await _tick(engine, on_the_day(9, 0))
-    engine.motion_last_on[IN_USE] = 0.0  # seen long ago, so the hold does not count from the last change
+    engine.sensors.motion_last_on[IN_USE] = 0.0  # seen long ago, so the hold does not count from the last change
     engine._wake.clear()
     await fake_ha.fire(LOUNGE, "on")
     assert engine._wake.is_set()
@@ -212,9 +213,9 @@ async def test_one_member_of_a_group_of_mode_all_is_not_motion(engine, fake_ha):
     _follows_the_group(engine, fake_ha, mode="all")
     await _tick(engine, on_the_day(9, 0))
     await fake_ha.fire(LOUNGE, "on")
-    assert IN_USE not in engine.motion_last_on
+    assert IN_USE not in engine.sensors.motion_last_on
     await fake_ha.fire(HALL, "on")
-    assert IN_USE in engine.motion_last_on
+    assert IN_USE in engine.sensors.motion_last_on
 
 
 async def test_someone_seen_between_two_ticks_under_yesterdays_chapter_is_remembered(engine, fake_ha):
@@ -227,7 +228,7 @@ async def test_someone_seen_between_two_ticks_under_yesterdays_chapter_is_rememb
     fake_ha.set(LOUNGE, "off", _age_s=3600)
     assert CLOUDY in await _tick(engine, on_the_day(20, 0))
     assert await _tick(engine, on_the_day(0, 30, day=23)) == [] and _chapter(engine) == "evening"
-    engine.motion_last_on[IN_USE] = 0.0  # seen long ago, so the hold does not count from the last change
+    engine.sensors.motion_last_on[IN_USE] = 0.0  # seen long ago, so the hold does not count from the last change
     await fake_ha.fire(LOUNGE, "on")
     await fake_ha.fire(LOUNGE, "off")
     assert SUNNY in await _tick(engine, on_the_day(0, 31, day=23))
@@ -237,9 +238,9 @@ async def test_a_motion_sensor_that_is_the_buildings_presence_sensor_too_is_reme
     _presence_setup(engine, fake_ha)
     sensor = engine.settings().motion_entity
     await engine.tick()
-    assert sensor in engine._presence_members and sensor not in engine.motion_last_on
+    assert sensor in engine._presence_members and sensor not in engine.sensors.motion_last_on
     await fake_ha.fire(sensor, "on")
-    assert sensor in engine.motion_last_on
+    assert sensor in engine.sensors.motion_last_on
 
 
 async def test_a_motion_sensor_that_is_the_away_sensor_too_is_remembered(engine, fake_ha):
@@ -248,16 +249,16 @@ async def test_a_motion_sensor_that_is_the_away_sensor_too_is_remembered(engine,
     s.motion_entity = s.away.sensor
     engine.save_settings(s)
     await engine.tick()
-    assert s.away.sensor in engine._away_members and s.away.sensor not in engine.motion_last_on
+    assert s.away.sensor in engine._away_members and s.away.sensor not in engine.sensors.motion_last_on
     await fake_ha.fire(s.away.sensor, "on")
-    assert s.away.sensor in engine.motion_last_on
+    assert s.away.sensor in engine.sensors.motion_last_on
 
 
 async def test_what_a_sensor_says_while_home_assistant_is_not_connected_is_not_remembered(engine, fake_ha):
     _follows_the_group(engine, fake_ha)
     fake_ha.connected.clear()
     await fake_ha.fire(LOUNGE, "on")
-    assert IN_USE not in engine.motion_last_on
+    assert IN_USE not in engine.sensors.motion_last_on
 
 
 async def test_a_default_whose_motion_sensor_is_a_group_sees_motion(engine, fake_ha):
@@ -573,7 +574,7 @@ async def test_a_sensor_that_drops_out_counts_from_when_it_did(site):
     _someone(ha)
     assert await _tick(e, at("21:59")) == []
     _since(ha, HALL, "unavailable", "22:00")
-    assert e._seen(IN_USE, e.settings()) == Seen(False, at("22:00"))
+    assert e.sensors.seen(IN_USE, e.settings()) == Seen(False, at("22:00"))
     for when in ("22:01", "22:14"):
         assert await _tick(e, at(when)) == [] and "closing" not in e.applied, when
     assert _faded(await _tick(e, at("22:15"))) == [("scene.night_quiet", 600)]
