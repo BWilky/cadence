@@ -1,0 +1,70 @@
+"""The border round `engine.py` while code moves out of it: what the rest of Cadence still takes from the engine's private side
+(a list that only shrinks), and what must hold of the code that has moved."""
+
+from __future__ import annotations
+
+import ast
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+CADENCE = Path(__file__).parents[1] / "cadence"
+ENGINE = CADENCE / "engine" / "engine.py"
+BORROWED = Path(__file__).parent / "data" / "engine_borrowed.json"  # [file, name], each until its own move
+MOVED = sorted((CADENCE / "services").glob("*.py")) + [p for p in [CADENCE / "engine" / "mirror.py"] if p.exists()]
+CLOCKS = {"datetime.now", "datetime.utcnow", "date.today", "time.time", "time.monotonic"}
+# What waits, of all that has moved: what waited as a method of the engine, and nothing else.
+ASYNC = {"media.spotify_search"}
+
+
+def _tree(path: Path) -> ast.Module:
+    return ast.parse(path.read_text())
+
+
+def _private(name: str) -> bool:
+    return name.startswith("_") and not name.startswith("__")
+
+
+def borrowed_now() -> set[tuple[str, str]]:
+    engine = next(n for n in _tree(ENGINE).body if isinstance(n, ast.ClassDef) and n.name == "Engine")
+    own = {n.name for n in engine.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and _private(n.name)}
+    for n in ast.walk(engine):
+        if isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name) and n.value.id == "self" and _private(n.attr):
+            own.add(n.attr)
+    return {
+        (str(path.relative_to(CADENCE)), n.attr)
+        for path in CADENCE.rglob("*.py")
+        if path != ENGINE
+        for n in ast.walk(_tree(path))
+        if isinstance(n, ast.Attribute) and n.attr in own and not (isinstance(n.value, ast.Name) and n.value.id == "self")
+    }
+
+
+def moved_functions() -> set[tuple[str, bool]]:
+    return {
+        (f"{path.stem}.{n.name}", isinstance(n, ast.AsyncFunctionDef))
+        for path in MOVED
+        for owner in (_tree(path), *(n for n in _tree(path).body if isinstance(n, ast.ClassDef)))
+        for n in owner.body
+        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+    }
+
+
+def test_what_is_borrowed_from_the_engine_only_shrinks():
+    assert borrowed_now() == set(map(tuple, json.loads(BORROWED.read_text())))  # (one no longer used leaves the list)
+
+
+def test_no_new_module_reads_a_clock():
+    reads = {(path.name, ast.unparse(n)) for path in MOVED for n in ast.walk(_tree(path)) if isinstance(n, ast.Attribute)}
+    assert {(name, read) for name, read in reads if any(read.endswith(clock) for clock in CLOCKS)} == set()
+
+
+def test_nothing_moved_has_become_async():
+    assert {name for name, waits in moved_functions() if waits} == ASYNC
+
+
+def test_the_add_on_imports_in_a_fresh_process(tmp_path):
+    env = {**os.environ, "CADENCE_DATA_DIR": str(tmp_path)}
+    subprocess.run([sys.executable, "-c", "import cadence.main"], check=True, cwd=CADENCE.parent, env=env)

@@ -158,6 +158,8 @@ cadence/                      the add-on
         presence.py           the quiet-time lookup
         journal.py            the day journal
         publish.py            the four entities
+      services/               what a page or a card asks for that the tick never does itself: functions handed the engine
+        media.py              the search on Spotify (handed Home Assistant's client and the settings)
     tests/                    pytest; conftest.py has the fake Home Assistant
   frontend/                   React 18 + TypeScript + Vite
     src/App.tsx  api.ts  types.ts  styles.css

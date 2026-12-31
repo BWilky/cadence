@@ -40,6 +40,7 @@ from ..models import (
     Variant,
 )
 from ..seed import available_seeds, load_seed
+from ..services import media
 from ..storylines import MAIN, StorylineConflict, scoped, storyline_ids
 
 STALE_PAGE = "This page is from before chapters were shared. Reload it, then change the chapter on the Chapters page."
@@ -1204,16 +1205,16 @@ def build_router(host: Engine | Site) -> APIRouter:
     @r.get("/spotify/search")
     async def spotify_search(q: str = Query(..., min_length=1), type: str = "playlist", limit: int = 12, engine: Engine = Depends(pick)) -> dict:
         try:
-            items = await engine.spotify_search(q.strip(), type, limit)
+            items = await media.spotify_search(engine.ha, engine.settings(), q.strip(), type, limit)
         except (RuntimeError, ValueError) as exc:
             raise HTTPException(400, str(exc)) from exc
         except Exception as exc:  # noqa: BLE001 — HA / Spotify error
             raise HTTPException(502, f"Spotify search failed: {exc}") from exc
-        return {"entity": engine.spotify_entity(engine.settings()), "items": items}
+        return {"entity": media.spotify_entity(engine.ha, engine.settings()), "items": items}
 
     @r.get("/spotify/devices")
     async def spotify_devices(engine: Engine = Depends(pick)) -> dict:
-        eid = engine.spotify_entity(engine.settings())
+        eid = media.spotify_entity(engine.ha, engine.settings())
         st = engine.ha.states.get(eid) if eid else None
         devices = list(((st or {}).get("attributes") or {}).get("source_list") or [])
         return {"entity": eid, "devices": devices}
