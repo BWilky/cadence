@@ -546,7 +546,7 @@ async def test_a_press_between_a_hard_start_and_the_tick_that_records_it_says_wh
     await e.switch_off(today=True)
     said = e.paused.until
     await _tick(e, at("07:00", 23).replace(second=30))
-    assert e.triggered["2026-09-23|breakfast"] == at("07:00", 23).isoformat()
+    assert e.remembered.triggered["2026-09-23|breakfast"] == at("07:00", 23).isoformat()
     assert said == e.paused.until == at("11:45", 24)
 
 
@@ -729,7 +729,7 @@ async def test_what_it_does_not_stop(site):
     ha.calls.clear()
     _quiet_since(ha, "22:05")
     await _all_day(e, ("01:29", 23), ("01:30", 23), ("06:46", 23))
-    assert e.ended == {f"{DAY}|evening": at("01:30", 23).isoformat()} and "'Evening' ended at its latest time" in _lines(e)
+    assert e.remembered.ended == {f"{DAY}|evening": at("01:30", 23).isoformat()} and "'Evening' ended at its latest time" in _lines(e)
     assert [x["id"] for x in e.last_status.events if x["type"] == "chapter"] == ["default:nightlight", "breakfast"]
     assert {x["band"] for x in e.last_status.events} == {"off"} and e.applied["chapter_id"] == "evening"
 
@@ -770,7 +770,7 @@ async def test_switched_off_while_the_evening_fades_out_the_chapter_goes_on(site
     assert e.last_status.closing is None
     _someone(ha)
     await _all_day(e, ("23:20", 22), ("23:25", 22), ("23:40", 22))
-    assert _chapter(e) == "evening" and e.ended == {}
+    assert _chapter(e) == "evening" and e.remembered.ended == {}
     await e.switch_on()
     assert _pressed(await _tick(e, at("23:41"))) == ["scene.evening"]
 

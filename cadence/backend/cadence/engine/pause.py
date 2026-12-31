@@ -65,8 +65,8 @@ class Fixed(NamedTuple):
 
 def _started_by(r: ResolvedChapter, over: datetime) -> datetime | None:
     """When the row has started at the latest. None: it waits, and nothing says until when. `over` is the midnight its day ends at:
-    only a tick of its own date starts a row that waits (`Engine._what_runs`), so a hard start from then on never comes; that of a
-    row marked after midnight does (`Engine._the_night`)."""
+    only a tick of its own date starts a row that waits (`Timetable.what_runs`), so a hard start from then on never comes; that of a
+    row marked after midnight does (`Timetable._the_night`)."""
     if r.start:
         return datetime.fromisoformat(r.start)
     hard = datetime.fromisoformat(r.latest) if r.latest else None

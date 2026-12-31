@@ -19,6 +19,7 @@ from cadence.engine.engine import KIND_PLAN, KIND_SCENE, KIND_TEMPLATE, Engine
 from cadence.engine.lamp_runner import LampRunner
 from cadence.engine.lamps import LampTarget
 from cadence.engine.publish import CHAPTER_ENTITY, STATUS_ENTITY
+from cadence.engine.timetable.gaps import Gaps
 from cadence.models import (
     CadenceScene,
     ChapterDef,
@@ -116,7 +117,7 @@ async def test_with_no_default_the_default_takes_over_nowhere_and_ends_no_night(
     0.22.0 did not know); `tests/test_as_before.py` compares a template with neither against a day recorded from it."""
     monkeypatch.setattr(ends, "_late_day", _ends_day)
     read = DayDefaults.default_for
-    step = Engine._beneath_step
+    step = Gaps.fill
     found: list = []
     entered: list = []
 
@@ -133,7 +134,7 @@ async def test_with_no_default_the_default_takes_over_nowhere_and_ends_no_night(
         off.setattr(DayDefaults, "picks_default", lambda self, day, s: False)
         before = await ends._whole_day(tmp_path, "off", late=True)
     monkeypatch.setattr(DayDefaults, "default_for", reading)
-    monkeypatch.setattr(Engine, "_beneath_step", stepping)
+    monkeypatch.setattr(Gaps, "fill", stepping)
     nights: list[int] = []
     end_night = LampRunner.end_night
     monkeypatch.setattr(LampRunner, "end_night", lambda self: (nights.append(1), end_night(self))[1])
@@ -454,7 +455,7 @@ async def test_a_change_by_hand_under_the_default_follows_its_choice(engine, fak
     _tmpl(engine, _ch("day", clock("08:00"), "evening_dark", end=clock("12:00")), _ch("evening", clock("18:00"), "evening_dark"))
     await _tick(engine, at(9, 0))
     assert CLOUDY in await _tick(engine, at(12, 5))
-    assert engine._hold_chapter.id == "default:night"
+    assert engine.timetable.chapter.id == "default:night"
     await fake_ha.fire("switch.led_day_cloudy", "on")  # its look's LED lights as expected
     for k in list(engine.look_watch.expected_leds):
         engine.look_watch.expected_leds[k] = (engine.look_watch.expected_leds[k][0], time.time() - 1)
@@ -501,8 +502,8 @@ async def test_the_default_does_not_take_over_before_home_assistant_has_said_whe
     eng.lamps.end_night = lambda: (nights.append(1), real())[1]
     _freeze(eng, ends.utc(at(18, 0)))
     await eng.tick()
-    assert _chapter(eng) is None and eng._night_seen is None and eng._beneath_took is None
-    assert eng.applied is None and eng.ended == {}
+    assert _chapter(eng) is None and eng._night_seen is None and eng.gaps.took is None
+    assert eng.applied is None and eng.remembered.ended == {}
     fake_ha.connected.set()
     eng._on_connection(True)
     assert EVENING in await _tick(eng, at(18, 35))
@@ -590,7 +591,7 @@ async def test_the_default_is_current_on_the_tick_a_holders_end_settles_with_not
     fake_ha.set("binary_sensor.door", "off")
     assert _scene_calls(await _tick(engine, at(22, 40))) == [SUNNY]
     assert _chapter(engine) == "default:night" and engine.last_status.chapter["start"] == at(22, 40).isoformat()
-    assert engine.ended == {f"{D}|late": at(22, 40).isoformat(), f"{D}|wind": at(22, 40).isoformat()}
+    assert engine.remembered.ended == {f"{D}|late": at(22, 40).isoformat(), f"{D}|wind": at(22, 40).isoformat()}
     assert await _tick(engine, at(22, 45)) == []
 
 

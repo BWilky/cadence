@@ -10,6 +10,7 @@ import pytest
 from cadence.config import Options
 from cadence.engine import hands, lamp_runner
 from cadence.engine.engine import Engine
+from cadence.engine.timetable.timetable import Timetable
 from cadence.ha.client import HAError
 from cadence.seed import load_seed
 from cadence.store import Store
@@ -320,18 +321,18 @@ def _holds_a_mark(store) -> bool:
 
 @pytest.fixture(autouse=True)
 def _the_night_only_with_a_mark(monkeypatch):
-    """The tick's step for the night (`Engine._the_night`) is entered only when a stored template or day plan marks a start
+    """The tick's step for the night (`Timetable._the_night`) is entered only when a stored template or day plan marks a start
     "after midnight": the promise that a template with no mark runs as 0.23.0 did, checked on every test. Entering it
     otherwise fails the test (at its teardown). It reads the store only when the step is entered, and changes nothing."""
     unmarked: list = []
-    step = Engine._the_night
+    step = Timetable._the_night
 
     def guarded(self, *args, **kwargs):
-        if not _holds_a_mark(self.store):
+        if not _holds_a_mark(self.defaults.store):
             unmarked.append(args[0].day)
         return step(self, *args, **kwargs)
 
-    monkeypatch.setattr(Engine, "_the_night", guarded)
+    monkeypatch.setattr(Timetable, "_the_night", guarded)
     yield
     if unmarked:
         pytest.fail(f"the night's step was entered with no start marked after midnight in the store (days {unmarked})")

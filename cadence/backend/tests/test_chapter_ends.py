@@ -9,9 +9,11 @@ import copy
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from cadence.engine import engine as engine_module
 from cadence.engine import hands
 from cadence.engine.engine import KIND_PLAN, KIND_RUNTIME, KIND_TEMPLATE, Engine
+from cadence.engine.timetable import timetable as timetable_module
+from cadence.engine.timetable.ends import Ends
+from cadence.engine.timetable.timetable import Timetable
 from cadence.models import Chapter, ChapterHold, ChapterMusic, ChapterStart, DayPlan, MusicAction, Template, Variant, VariantCondition
 from cadence.seed import load_seed
 from cadence.services import commands, day_views
@@ -176,16 +178,16 @@ async def test_with_no_ends_the_ends_step_is_never_entered_and_nothing_ended_is_
     saves, and no `ended` is ever saved. It does not compare with an earlier release: `tests/test_as_before.py` does, against
     days recorded on 0.30.0, which ran them as 0.22.0 did."""
     entered = []
-    step = Engine._chapter_ends
+    step = Timetable._chapter_ends
 
     def counted(self, *args, **kwargs):
         entered.append(args)
         return step(self, *args, **kwargs)
 
-    monkeypatch.setattr(Engine, "_chapter_ends", counted)
+    monkeypatch.setattr(Timetable, "_chapter_ends", counted)
     for late in (False, True):  # the starter day, with its 00:00 chapter; a day carried over from yesterday
         with monkeypatch.context() as off:
-            off.setattr(engine_module, "has_ends", lambda rows: False)  # the tick's new step forced off
+            off.setattr(timetable_module, "has_ends", lambda rows: False)  # the tick's new step forced off
             before = await _whole_day(tmp_path, f"off{late}", late=late)
         now = await _whole_day(tmp_path, f"on{late}", late=late)
         assert now == before
@@ -303,7 +305,7 @@ async def test_a_waiting_end_is_not_armed_once_the_next_chapter_starts(engine, f
     fake_ha.set("binary_sensor.door", "off")
     assert await _tick(engine, at(12, 10)) == []
     assert _chapter(engine) == "lunch"
-    assert engine.ended == {}
+    assert engine.remembered.ended == {}
     day = next(r for r in engine.last_status.timeline if r.chapter_id == "day")
     assert day.end is None and day.end_pending  # it never came
 
@@ -320,10 +322,10 @@ async def test_an_asleep_end_fires_when_the_building_is_asleep(engine, fake_ha):
     assert SUNNY in await _tick(engine, at(18, 0))
     await _tick(engine, at(20, 55))
     assert _chapter(engine) == "evening"  # not before its earliest
-    assert engine.ended == {}
+    assert engine.remembered.ended == {}
     assert await _tick(engine, at(21, 5)) == []
     assert engine.last_status.chapter is None
-    assert engine.ended == {f"{D}|evening": at(21, 5).isoformat()}
+    assert engine.remembered.ended == {f"{D}|evening": at(21, 5).isoformat()}
     assert _logged(engine, "'Evening' ended by asleep")
 
 
@@ -336,7 +338,7 @@ async def test_a_waiting_end_fires_at_its_latest(engine, fake_ha):
     assert _chapter(engine) == "evening"
     assert await _tick(engine, at(23, 5)) == []
     assert engine.last_status.chapter is None
-    assert engine.ended == {f"{D}|evening": at(23, 0).isoformat()}  # the hard end, not the tick that saw it
+    assert engine.remembered.ended == {f"{D}|evening": at(23, 0).isoformat()}  # the hard end, not the tick that saw it
     assert _logged(engine, "(hard end reached)")
 
 
@@ -352,7 +354,7 @@ async def test_a_sensor_end_wakes_the_tick(engine, fake_ha):
     assert engine._wake.is_set()  # the next tick comes now, not in 15 seconds
     await engine.tick()
     assert engine.last_status.chapter is None
-    assert engine.ended == {f"{D}|evening": at(21, 31).isoformat()}
+    assert engine.remembered.ended == {f"{D}|evening": at(21, 31).isoformat()}
 
 
 async def test_a_sensor_that_cannot_be_read_ends_nothing(engine, fake_ha):
@@ -361,7 +363,7 @@ async def test_a_sensor_that_cannot_be_read_ends_nothing(engine, fake_ha):
     _template(engine, _ch("morning", clock("07:00"), "day_cloudy"), _ch("evening", clock("18:00"), end=door))
     fake_ha.set("binary_sensor.door", "unavailable")
     await _tick(engine, at(21, 30))
-    assert _chapter(engine) == "evening" and engine.ended == {}
+    assert _chapter(engine) == "evening" and engine.remembered.ended == {}
 
 
 async def test_a_motion_end_fires_when_the_chapters_motion_goes_quiet(engine, fake_ha):
@@ -376,7 +378,7 @@ async def test_a_motion_end_fires_when_the_chapters_motion_goes_quiet(engine, fa
     fake_ha.set("binary_sensor.hall", "off")
     await _tick(engine, at(9, 15))
     assert engine.last_status.chapter is None
-    assert engine.ended == {f"{D}|hall": at(9, 15).isoformat()}
+    assert engine.remembered.ended == {f"{D}|hall": at(9, 15).isoformat()}
 
 
 async def test_a_motion_end_waits_while_motion_cannot_be_read(engine, fake_ha):
@@ -385,7 +387,7 @@ async def test_a_motion_end_waits_while_motion_cannot_be_read(engine, fake_ha):
     hall = _ch("hall", clock("08:00"), end=quiet, motion_entity="binary_sensor.hall", motion_hold_minutes=0)
     _template(engine, hall, _ch("evening", clock("18:00")))
     await _tick(engine, at(9, 0))  # binary_sensor.hall is not known to Home Assistant
-    assert _chapter(engine) == "hall" and engine.ended == {}
+    assert _chapter(engine) == "hall" and engine.remembered.ended == {}
 
 
 async def test_a_waiting_end_with_no_earliest_can_end_its_chapter_as_it_starts(engine, fake_ha):
@@ -428,11 +430,11 @@ async def test_an_end_that_fired_survives_a_restart(engine, fake_ha, store, tmp_
 async def test_ended_is_kept_for_today_and_yesterday_only(engine, fake_ha):
     _configure(engine, fake_ha)
     fake_ha.set("binary_sensor.door", "off")
-    engine.ended = {"2026-09-20|day": at(10, 0, day=20).isoformat(), "2026-09-21|day": at(10, 0, day=21).isoformat()}
+    engine.remembered.ended = {"2026-09-20|day": at(10, 0, day=20).isoformat(), "2026-09-21|day": at(10, 0, day=21).isoformat()}
     door = ChapterStart(kind="sensor", entity_id="binary_sensor.door", to_state="off", earliest="09:00")
     _template(engine, _ch("day", clock("08:00"), end=door), _ch("evening", clock("18:00"), "evening_dark"))
     await _tick(engine, at(9, 30))
-    assert engine.ended == {"2026-09-21|day": at(10, 0, day=21).isoformat(), f"{D}|day": at(9, 30).isoformat()}
+    assert engine.remembered.ended == {"2026-09-21|day": at(10, 0, day=21).isoformat(), f"{D}|day": at(9, 30).isoformat()}
 
 
 # ----------------------------------------------------------------------------------------------- after midnight
@@ -492,7 +494,7 @@ async def test_yesterdays_waiting_end_is_remembered_under_yesterday(engine, fake
     fake_ha.set("binary_sensor.door", "off")
     assert await _tick(engine, at(1, 0, day=23)) == []
     assert engine.last_status.chapter is None
-    assert engine.ended == {f"{D}|late": at(1, 0, day=23).isoformat()}  # the chapter's own day
+    assert engine.remembered.ended == {f"{D}|late": at(1, 0, day=23).isoformat()}  # the chapter's own day
     fake_ha.set("binary_sensor.door", "on")
     await engine.stop()
     again = make_engine(store, fake_ha, tmp_path)
@@ -743,7 +745,7 @@ async def test_a_waiting_end_ends_the_chapters_own_hold_on_the_same_tick(engine,
     fake_ha.set("binary_sensor.door", "off")
     assert await _tick(engine, at(22, 40)) == [CLOUDY]  # the chapter kept waiting, on the tick the end came
     assert _chapter(engine) == "wind" and engine.last_status.chapter["start"] == at(22, 40).isoformat()
-    assert engine.ended == {f"{D}|late": at(22, 40).isoformat()}
+    assert engine.remembered.ended == {f"{D}|late": at(22, 40).isoformat()}
     assert engine.last_status.chapter_hold is None
     assert next(r for r in engine.last_status.timeline if r.chapter_id == "wind").held_by is None
     assert [e["why"] for e in _journal(engine, "chapter_hold_released")] == ["hard_end"]
@@ -815,8 +817,8 @@ async def test_an_end_is_the_storylines_own(engine, store, fake_ha, tmp_path):
     fake_ha.set("binary_sensor.door", "off")
     for eng in (engine, ext):
         await _tick(eng, at(9, 15))
-    assert engine.last_status.chapter is None and engine.ended == {f"{D}|night": at(9, 15).isoformat()}
-    assert _chapter(ext) == "night" and ext.ended == {}
+    assert engine.last_status.chapter is None and engine.remembered.ended == {f"{D}|night": at(9, 15).isoformat()}
+    assert _chapter(ext) == "night" and ext.remembered.ended == {}
     assert "ended" not in ext.store.get(KIND_RUNTIME, "state")
     await ext.stop()
     ext = _storyline(store, fake_ha, tmp_path)  # a restart of the other storyline
@@ -844,7 +846,7 @@ async def test_an_earliest_at_or_before_the_chapter_is_the_next_morning(engine, 
     assert _chapter(engine) == "late"
     await _tick(engine, at(1, 5, day=23))
     assert engine.last_status.chapter is None
-    assert engine.ended == {f"{D}|late": at(1, 5, day=23).isoformat()}
+    assert engine.remembered.ended == {f"{D}|late": at(1, 5, day=23).isoformat()}
 
 
 async def test_a_hard_end_passed_before_a_late_start_ends_it_as_it_starts(engine, fake_ha):
@@ -856,7 +858,7 @@ async def test_a_hard_end_passed_before_a_late_start_ends_it_as_it_starts(engine
     _template(engine, _ch("morning", clock("07:00"), "day_cloudy"), _ch("late", late, "evening_dark", end=door))
     await _tick(engine, at(23, 35))
     assert engine.last_status.chapter is None
-    assert engine.ended == {f"{D}|late": at(23, 30).isoformat()}  # not before it began
+    assert engine.remembered.ended == {f"{D}|late": at(23, 30).isoformat()}  # not before it began
 
 
 async def test_an_end_keeps_a_hold_before_home_assistant_has_said_where_the_building_is(engine, fake_ha):
@@ -902,12 +904,12 @@ async def test_a_first_tick_on_utc_judges_no_waiting_end(store, fake_ha, tmp_pat
     )
     _freeze(eng, utc(at(18, 0)))
     await eng.tick()
-    assert eng.ended == {} and not _logged(eng, "ended")
+    assert eng.remembered.ended == {} and not _logged(eng, "ended")
     assert "ended" not in (store.get(KIND_RUNTIME, "state") or {})  # nothing saved for the restart to replay
     fake_ha.connected.set()
     eng._on_connection(True)
     assert EVENING in await _tick(eng, at(18, 35))
-    assert _chapter(eng) == "evening" and eng.ended == {}
+    assert _chapter(eng) == "evening" and eng.remembered.ended == {}
     await eng.stop()
 
 
@@ -925,14 +927,14 @@ async def test_a_first_tick_on_utc_does_not_end_a_chapter_hold_at_the_chapters_e
     )
     _freeze(eng, utc(at(10, 0)))
     await eng.tick()
-    assert eng.released == {} and not _logged(eng, "hold ended with the chapter")
+    assert eng.remembered.released == {} and not _logged(eng, "hold ended with the chapter")
     assert not (store.get(KIND_RUNTIME, "state") or {}).get("released")
     fake_ha.connected.set()
     eng._on_connection(True)
     await _tick(eng, at(10, 5))
     assert _chapter(eng) == "day"
     assert EVENING not in await _tick(eng, at(16, 5))
-    assert _chapter(eng) == "day" and eng.last_status.chapter_hold and f"{D}|day" not in eng.released  # (yesterday's ended)
+    assert _chapter(eng) == "day" and eng.last_status.chapter_hold and f"{D}|day" not in eng.remembered.released  # (yesterday's ended)
     assert EVENING in await _tick(eng, at(17, 5))
     assert _chapter(eng) == "evening" and _logged(eng, "'Day' hold ended with the chapter")
     await eng.stop()
@@ -955,7 +957,7 @@ async def test_an_end_that_came_does_nothing_to_a_chapter_with_no_end(engine, fa
     await _tick(engine, at(9, 0))
     fake_ha.set("binary_sensor.door", "off")
     await _tick(engine, at(10, 0))
-    assert engine.ended == {f"{D}|day": at(10, 0).isoformat()}
+    assert engine.remembered.ended == {f"{D}|day": at(10, 0).isoformat()}
     _second_template(engine, _ch("day", clock("08:00"), "day_cloudy", variants=[Variant(key="t2", label="T2", scene_ids=["day_cloudy"])]))
     assert CLOUDY in await _tick(engine, at(10, 15))
     assert _chapter(engine) == "day" and engine.applied["variant_key"] == "t2"
@@ -1006,7 +1008,7 @@ async def test_the_chapter_a_holder_hands_to_has_its_own_end_judged_on_the_same_
     fake_ha.set("binary_sensor.door", "off")
     assert await _tick(engine, at(22, 40)) == []  # nothing of Wind down's look
     assert engine.last_status.chapter is None
-    assert engine.ended == {f"{D}|late": at(22, 40).isoformat(), f"{D}|wind": at(22, 40).isoformat()}
+    assert engine.remembered.ended == {f"{D}|late": at(22, 40).isoformat(), f"{D}|wind": at(22, 40).isoformat()}
     await engine.stop()
     again = make_engine(store, fake_ha, tmp_path)  # a restart on the next tick
     fake_ha.set("binary_sensor.door", "on")
@@ -1023,7 +1025,7 @@ async def test_the_same_chapter_released_by_its_holders_sensor_ends_as_it_starts
     fake_ha.set("binary_sensor.lounge", "off")
     assert await _tick(engine, at(22, 40)) == []
     assert engine.last_status.chapter is None
-    assert engine.ended == {f"{D}|wind": at(22, 40).isoformat()}
+    assert engine.remembered.ended == {f"{D}|wind": at(22, 40).isoformat()}
 
 
 async def test_a_chain_of_holders_that_end_settles_on_one_tick(engine, fake_ha):
@@ -1044,7 +1046,7 @@ async def test_a_chain_of_holders_that_end_settles_on_one_tick(engine, fake_ha):
     assert _chapter(engine) == "late"
     assert await _tick(engine, at(22, 50)) == [SUNNY]  # Night's look only
     assert _chapter(engine) == "night" and engine.last_status.chapter["start"] == at(22, 50).isoformat()
-    assert engine.ended == {f"{D}|late": at(22, 30).isoformat(), f"{D}|wind": at(22, 50).isoformat()}
+    assert engine.remembered.ended == {f"{D}|late": at(22, 30).isoformat(), f"{D}|wind": at(22, 50).isoformat()}
     assert [e["why"] for e in _journal(engine, "chapter_hold_released")] == ["hard_end", "hard_end"]
     assert await _tick(engine, at(22, 51)) == []
 
@@ -1054,7 +1056,7 @@ async def test_settling_the_ends_is_bounded(engine, fake_ha, monkeypatch, caplog
     step stops after one pass per row (and one more) and says so once."""
     _holder_then(engine, fake_ha, None)
     await _tick(engine, at(22, 30))
-    monkeypatch.setattr(Engine, "_arm_end", lambda self, *args: True)  # an end that "comes" and is never remembered
+    monkeypatch.setattr(Ends, "arm", lambda self, *args: True)  # an end that "comes" and is never remembered
     await _tick(engine, at(22, 40))
     said = [r for r in caplog.records if "could not be settled" in r.getMessage()]
     assert len(said) == 1 and "in 4 passes" in said[0].getMessage()  # three rows, plus one

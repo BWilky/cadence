@@ -82,7 +82,7 @@ class Hold:
             until = nxt.get("at") if nxt else None
             ahead = self.chapter_end  # (only while the running chapter has an end)
             if ahead is not None:
-                # As `_what_runs` last found it: an end that has passed since (a change by hand just after it, before the next
+                # As `timetable.what_runs` last found it: an end that has passed since (a change by hand just after it, before the next
                 # tick) is not named. The hold is then announced as for a chapter with no end, past starts not named either.
                 last = ahead["until"] or ahead.get("by")
                 if last is None or datetime.fromisoformat(last) > now:
