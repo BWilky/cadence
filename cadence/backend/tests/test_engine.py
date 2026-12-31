@@ -6,6 +6,7 @@ from zoneinfo import ZoneInfo
 
 from cadence.engine.engine import KIND_SCENE, KIND_SETTINGS
 from cadence.models import CadenceScene, SceneLink, Settings
+from cadence.services import planner
 
 TZ = ZoneInfo("America/Vancouver")
 
@@ -612,7 +613,7 @@ async def test_manual_choice_beats_rule_and_reset_reopens_the_day(engine, fake_h
     await engine.tick()
     assert engine.last_status.template_kind == "rule" and engine.last_status.template_id == "standard_day"
     # Reset clears the decision; before the cutoff the rule simply takes the day again.
-    engine.reset_day(datetime(2026, 9, 22).date())
+    planner.reset_day(engine, datetime(2026, 9, 22).date())
     assert (engine.plan(datetime(2026, 9, 22).date()) or DayPlan(date="2026-09-22")).decision is None
     await engine.tick()
     assert engine.plan(datetime(2026, 9, 22).date()).decision.rule_id == "camp"
@@ -638,7 +639,7 @@ async def test_rule_extras_and_nothing_runs(engine, fake_ha):
 async def test_forced_occupied_flag_feeds_variants_only(engine, fake_ha):
     _rules_setup(engine, fake_ha)
     _events(engine, "2026-09-22")
-    engine.set_occupied(datetime(2026, 9, 22).date(), True)
+    planner.set_occupied(engine, datetime(2026, 9, 22).date(), True)
     _freeze(engine, datetime(2026, 9, 22, 9, 0, tzinfo=TZ))
     await engine.tick()
     st = engine.last_status
@@ -678,12 +679,12 @@ async def test_detach_day_then_refine_and_copy(engine, fake_ha):
     plan.chapter_overrides = [ChapterOverride(chapter_id="daytime_am", start=ChapterStart(kind="clock", time="08:00"), variant_key="cloudy")]
     engine.store.put(KIND_PLAN, "2026-09-22", plan.model_dump())
 
-    plan = engine.detach_day(day)
+    plan = planner.detach_day(engine, day)
     assert plan.detached and len(plan.chapters) == n
     own = next(c for c in plan.chapters if c.id == "daytime_am")
     assert own.start.time == "08:00"
     assert [o.variant_key for o in plan.chapter_overrides] == ["cloudy"]
-    assert engine.detach_day(day).chapters == plan.chapters  # idempotent
+    assert planner.detach_day(engine, day).chapters == plan.chapters  # idempotent
 
     # Refine the day: move Daytime to 07:45. The template itself is untouched.
     own.start = ChapterStart(kind="clock", time="07:45")
@@ -696,7 +697,7 @@ async def test_detach_day_then_refine_and_copy(engine, fake_ha):
     assert Template(**engine.store.get(KIND_TEMPLATE, "standard_day")).chapters == tmpl.chapters
 
     # Paste onto two other days (which would otherwise run nothing): they get their own copies, forced occupied.
-    out = engine.copy_day(day, [datetime(2026, 9, 25).date(), datetime(2026, 9, 26).date(), day])
+    out = planner.copy_day(engine, day, [datetime(2026, 9, 25).date(), datetime(2026, 9, 26).date(), day])
     assert [p.date for p in out] == ["2026-09-25", "2026-09-26"]
     views = await engine.day_views(datetime(2026, 9, 25).date(), datetime(2026, 9, 26).date())
     for v in views:
@@ -704,7 +705,7 @@ async def test_detach_day_then_refine_and_copy(engine, fake_ha):
         assert next(r for r in v.chapters if r.chapter_id == "daytime_am").start.endswith("07:45:00-07:00")
 
     # Reset: the decision is cleared too, and before the cutoff the camp rule takes the day again.
-    plan = engine.reset_day(day)
+    plan = planner.reset_day(engine, day)
     assert plan is not None and plan.chapters is None and plan.decision is None and plan.occupied is True
     await engine.tick()
     assert engine.last_status.template_id == "standard_day" and engine.last_status.template_kind == "rule"

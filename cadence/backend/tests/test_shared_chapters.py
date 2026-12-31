@@ -20,6 +20,7 @@ from cadence.engine.site import Site
 from cadence.migrate import lift_chapter_music, migrate_chapters
 from cadence.models import Chapter, ChapterDef, ChapterHold, ChapterMusic, ChapterStart, MusicAction, Settings, Template, Variant
 from cadence.seed import load_seed
+from cadence.services import planner
 from cadence.storylines import scoped
 
 from .conftest import make_engine
@@ -373,7 +374,7 @@ async def test_the_upgrade_keeps_a_manual_hold(store, fake_ha, tmp_path):
 
 
 def _detached_with_a_forced_look(engine, day: date) -> None:
-    engine.detach_day(day)
+    planner.detach_day(engine, day)
     raw = engine.store.get("plan", day.isoformat())
     raw["chapter_overrides"] = [{"chapter_id": "daytime_am", "variant_key": "cloudy"}]
     next(ch for ch in raw["chapters"] if ch["id"] == "meal_lunch")["fade_minutes"] = 3  # the owner changed this day's copy
@@ -535,22 +536,22 @@ def test_a_day_given_its_own_chapters_takes_the_templates_default(engine, fake_h
     tmpl = engine.store.get("template", "standard_day")
     engine.store.put("template", "standard_day", {**tmpl, "default_chapter": "night", "unnamed_lamps": "default"})
     first, second = date(2026, 9, 22), date(2026, 9, 23)
-    plan = engine.detach_day(first)
+    plan = planner.detach_day(engine, first)
     assert (plan.default_chapter, plan.unnamed_lamps) == ("night", "default")
     assert engine.store.get("plan", first.isoformat())["default_chapter"] == "night"
-    out = engine.copy_day(first, [second])
+    out = planner.copy_day(engine, first, [second])
     assert (out[0].default_chapter, out[0].unnamed_lamps) == ("night", "default")
     # a copy of a day that has its own default takes that one
     own = engine.plan(first)
     own.default_chapter, own.unnamed_lamps = "dusk", "leave"
     engine.store.put("plan", first.isoformat(), own.model_dump())
     third = date(2026, 9, 24)
-    out = engine.copy_day(first, [third])
+    out = planner.copy_day(engine, first, [third])
     assert (out[0].default_chapter, out[0].unnamed_lamps) == ("dusk", "leave")
     own = engine.plan(first)
     own.notes = "a wedding"  # (a day with notes is kept by the reset, so what the reset clears can be seen)
     engine.store.put("plan", first.isoformat(), own.model_dump())
-    engine.reset_day(first)  # back on the template: the day's own copies go
+    planner.reset_day(engine, first)  # back on the template: the day's own copies go
     kept = engine.plan(first)
     assert kept is not None and kept.notes == "a wedding"
     assert (kept.default_chapter, kept.unnamed_lamps) == (None, None)

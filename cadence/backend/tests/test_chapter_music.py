@@ -19,6 +19,7 @@ from cadence.engine.publish import STATUS_ENTITY
 from cadence.migrate import migrate_music
 from cadence.models import ChapterMusic, MusicChoice, Template
 from cadence.seed import load_seed
+from cadence.services import planner
 
 from . import test_named_looks as nl
 from .conftest import make_engine
@@ -351,7 +352,7 @@ async def test_the_move_happens_once_and_leaves_later_edits_alone(engine, store,
 
 async def test_a_days_own_chapters_are_moved_too(engine, store, fake_ha, tmp_path):
     _configure(engine, fake_ha)
-    plan = engine.detach_day(datetime(2026, 9, 22).date()).model_dump()
+    plan = planner.detach_day(engine, datetime(2026, 9, 22).date()).model_dump()
     for c in plan["chapters"]:
         c.pop("music", None)
     store.put(KIND_PLAN, "2026-09-22", plan)

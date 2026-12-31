@@ -15,6 +15,7 @@ import pytest
 from cadence.engine.engine import KIND_TEMPLATE
 from cadence.models import AwayConfig, Chapter, ChapterStart, Template
 from cadence.seed import load_seed
+from cadence.services import planner
 
 from .conftest import make_engine
 from .test_default_chapter import _def
@@ -362,7 +363,7 @@ async def test_a_reset_that_gives_the_day_back_to_its_rule_changes_nothing(eng, 
     await _tick(eng, DAY, 8, 0)
     eng._begin_hold("The lights were changed by hand")
     n, changes = len(fake_ha.calls), _changes(eng, monkeypatch)
-    eng.reset_day(DAY)
+    planner.reset_day(eng, DAY)
     await _tick(eng, DAY, 8, 1)
     assert _decision(eng)[:2] == ["booked", "group"] and len(_said(eng)) == 2
     assert _sent(fake_ha, n) == [] and eng.hold.active and changes == []

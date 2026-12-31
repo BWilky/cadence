@@ -27,6 +27,7 @@ from cadence.engine.engine import KIND_TEMPLATE
 from cadence.engine.site import Site
 from cadence.models import Chapter, ChapterStart, NamedCondition, Template, TemplateRule, Variant
 from cadence.seed import load_seed
+from cadence.services import planner
 
 from .conftest import FakeHA, make_engine
 from .test_engine import _freeze, _security_template
@@ -237,7 +238,7 @@ async def test_a_day_planned_by_hand_is_never_touched(eng, fake_ha):
     _put(_client(eng), "group_in", ISO, True)
     await _tick(eng, DAY, 10, 0)
     assert eng.plan(DAY).model_dump() == before and len(_said(eng)) == 1 and eng.last_status.template_kind == "custom"
-    eng.detach_day(DAY)
+    planner.detach_day(eng, DAY)
     before = eng.plan(DAY).model_dump()
     _put(_client(eng), "group_in", ISO, False)
     await _tick(eng, DAY, 10, 1)
@@ -589,7 +590,7 @@ async def test_a_switch_that_changes_no_winner_makes_no_first_decision_after_dec
     _site(eng, GROUP, WEEKDAYS, named=(GROUP_IN,))
     await _tick(eng, DAY, 0, 5)
     await _tick(eng, DAY, 13, 0)
-    eng.reset_day(DAY)
+    planner.reset_day(eng, DAY)
     await _tick(eng, DAY, 13, 1)
     assert _decision(eng) is None
     _put(_client(eng), "group_in", ISO, False)

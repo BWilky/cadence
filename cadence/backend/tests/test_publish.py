@@ -8,6 +8,7 @@ import logging
 from datetime import datetime
 
 from cadence.engine.publish import CHAPTER_ENTITY, STATUS_ENTITY, build_entities
+from cadence.services import planner
 
 from .test_engine import TZ, _configure, _freeze
 
@@ -195,7 +196,7 @@ async def test_detached_days_own_chapters_publish_their_music(engine, fake_ha):
 
     _configure(engine, fake_ha)
     day = datetime(2026, 9, 22).date()
-    plan = engine.detach_day(day)
+    plan = planner.detach_day(engine, day)
     plan.chapters.append(
         Chapter(
             id="only_today",

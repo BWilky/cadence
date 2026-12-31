@@ -14,6 +14,7 @@ from cadence.api.routes import build_router
 from cadence.engine.engine import KIND_PLAN, KIND_SCENE, KIND_TEMPLATE, Engine
 from cadence.engine.presence import timeout_minutes
 from cadence.models import CadenceScene, PresenceConfig, PresenceRuntime, SceneLink, Template, TimeoutBand
+from cadence.services import planner
 
 from .test_engine import _configure, _freeze
 
@@ -409,7 +410,7 @@ async def test_dry_run_sends_nothing(engine, fake_ha):
 # ----------------------------------------------------------------------------- days of their own, status
 async def test_detached_day_keeps_the_mode(engine, fake_ha):
     _setup(engine, fake_ha)
-    plan = engine.detach_day(NINE.date())
+    plan = planner.detach_day(engine, NINE.date())
     assert plan.presence and plan.presence.enabled and plan.presence.off_scene_id == "all_off"
     await engine.tick()
     assert engine.presence.state == "empty" and _sent(fake_ha) == []
@@ -421,14 +422,14 @@ async def test_detached_day_keeps_the_mode(engine, fake_ha):
 
 async def test_pasted_day_keeps_the_mode(engine, fake_ha):
     _setup(engine, fake_ha)
-    (pasted,) = engine.copy_day(NINE.date(), [NINE.date() + timedelta(days=1)])
+    (pasted,) = planner.copy_day(engine, NINE.date(), [NINE.date() + timedelta(days=1)])
     assert pasted.presence and pasted.presence.enabled
 
 
 async def test_reset_day_follows_template_again(engine, fake_ha):
     _setup(engine, fake_ha)
-    engine.detach_day(NINE.date())
-    plan = engine.reset_day(NINE.date())
+    planner.detach_day(engine, NINE.date())
+    plan = planner.reset_day(engine, NINE.date())
     assert plan is None or plan.presence is None
 
 

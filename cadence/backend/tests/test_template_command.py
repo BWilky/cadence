@@ -11,6 +11,7 @@ from cadence.engine.engine import KIND_PLAN, KIND_SCENE, KIND_TEMPLATE
 from cadence.engine.publish import CHAPTER_ENTITY, STATUS_ENTITY
 from cadence.models import CadenceScene, DayPlan, MusicAction, SceneLink
 from cadence.seed import load_seed
+from cadence.services import planner
 from cadence.store import Store
 
 from .conftest import FakeHA, make_engine
@@ -131,7 +132,7 @@ async def test_switched_off_saves_and_applies_nothing(engine, fake_ha):
 
 async def test_detached_day_is_refused_without_replace_own(engine, fake_ha):
     await _running(engine, fake_ha)
-    plan = engine.detach_day(NINE.date())
+    plan = planner.detach_day(engine, NINE.date())
     plan.notes, plan.occupied = "wedding", True
     engine.store.put(KIND_PLAN, plan.date, plan.model_dump())
     assert not await engine.handle_command(_swap())
@@ -148,7 +149,7 @@ async def test_replace_own_drops_the_days_own_default_with_its_chapters(engine, 
     """A day with chapters of its own can have a default of its own and its own choice for lamps no look names. Sending a
     template with `replace_own` drops them with the chapters: the day follows the template, whose default is its own."""
     await _running(engine, fake_ha)
-    plan = engine.detach_day(NINE.date())
+    plan = planner.detach_day(engine, NINE.date())
     plan.default_chapter, plan.unnamed_lamps, plan.notes = "night", "default", "wedding"
     engine.store.put(KIND_PLAN, plan.date, plan.model_dump())
     assert await engine.handle_command(_swap(replace_own="true", fade_minutes=0))

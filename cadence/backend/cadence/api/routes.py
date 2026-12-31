@@ -40,7 +40,7 @@ from ..models import (
     Variant,
 )
 from ..seed import available_seeds, load_seed
-from ..services import media
+from ..services import media, planner
 from ..storylines import MAIN, StorylineConflict, scoped, storyline_ids
 
 STALE_PAGE = "This page is from before chapters were shared. Reload it, then change the chapter on the Chapters page."
@@ -1121,15 +1121,15 @@ def build_router(host: Engine | Site) -> APIRouter:
     @r.post("/plans/{day}/detach")
     async def detach_plan(day: str, engine: Engine = Depends(pick)) -> DayPlan:
         """Snapshot the chapters this day follows into the day itself so they can be refined."""
-        return engine.detach_day(_day(day))
+        return planner.detach_day(engine, _day(day))
 
     @r.post("/plans/{day}/reset")
     async def reset_plan(day: str, engine: Engine = Depends(pick)) -> DayPlan | None:
-        return engine.reset_day(_day(day))
+        return planner.reset_day(engine, _day(day))
 
     @r.post("/plans/{day}/occupied")
     async def set_occupied(day: str, body: OccupiedBody, engine: Engine = Depends(pick)) -> DayPlan | None:
-        return engine.set_occupied(_day(day), body.occupied)
+        return planner.set_occupied(engine, _day(day), body.occupied)
 
     @r.post("/plans/{day}/template")
     async def set_day_template(day: str, body: TemplateBody, engine: Engine = Depends(pick)) -> dict:
@@ -1148,7 +1148,7 @@ def build_router(host: Engine | Site) -> APIRouter:
         targets = [_day(t) for t in body.targets]
         if len(targets) > 62:
             raise HTTPException(400, "too many targets (max 62)")
-        return engine.copy_day(_day(body.source), targets)
+        return planner.copy_day(engine, _day(body.source), targets)
 
     @r.get("/days")
     async def days(start: str = Query(...), end: str = Query(...), engine: Engine = Depends(pick)) -> list[dict]:

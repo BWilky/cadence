@@ -18,6 +18,7 @@ from cadence.engine.engine import LAST_KNOWN, ON_THE_DAY
 from cadence.engine.rules import Switch, event_days, picked
 from cadence.models import DayPlan, NamedCondition, RuleCondition, TemplateRule
 from cadence.seed import load_seed
+from cadence.services import planner
 
 from . import test_condition_by_hand as two
 from . import test_named_looks as nl
@@ -703,7 +704,7 @@ async def test_a_day_a_person_has_in_hand_keeps_its_looks_during_an_outage(eng, 
     _stale(eng)
     await nl._tick(eng, DAY, 9, 0)
     n = len(fake_ha.calls)
-    eng.reset_day(DAY)
+    planner.reset_day(eng, DAY)
     _stale(eng)
     await nl._tick(eng, DAY, 9, 20)
     plan = DayPlan(date=ISO, template_id="hall_day")

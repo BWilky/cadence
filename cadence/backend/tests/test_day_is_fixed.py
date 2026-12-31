@@ -15,6 +15,7 @@ import pytest
 from cadence.engine.rules import Switch, waits_on_calendar
 from cadence.models import Chapter, ChapterStart, NamedCondition, TemplateRule
 from cadence.seed import load_seed
+from cadence.services import planner
 
 from . import test_condition_by_hand as two
 from .conftest import make_engine
@@ -363,7 +364,7 @@ async def test_nothing_is_said_of_a_day_planned_by_hand_or_decided_by_a_sensor(e
     assert c.put(f"/api/plans/{ISO}", json={**page, "template_id": None}).status_code == 200
     await _tick(eng, DAY, 13, 6)  # back on its decision, which the calendar is held against again
     assert _says(eng) == STANDARD and len(_warned(eng)) == 2
-    eng.detach_day(DAY)
+    planner.detach_day(eng, DAY)
     await _tick(eng, DAY, 13, 7)
     assert _says(eng) is None and len(_warned(eng)) == 2
 
@@ -385,7 +386,7 @@ async def test_a_day_put_back_on_the_default_is_compared_with_the_default(eng, f
     _cancel(fake_ha, "Group visit")
     await _read(eng, 13)
     assert _says(eng) == VACANT
-    eng.reset_day(DAY)
+    planner.reset_day(eng, DAY)
     await _tick(eng, DAY, 13, 5)
     assert _decision(eng) is None and _says(eng) is None and len(_warned(eng)) == 1
     _edit(eng, default_template_id="standard_day")

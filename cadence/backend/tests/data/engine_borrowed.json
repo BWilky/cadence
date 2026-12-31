@@ -2,5 +2,10 @@
   ["api/routes.py", "_log"],
   ["engine/site.py", "_log"],
   ["engine/site.py", "_mirror_all"],
-  ["engine/site.py", "_on_connection"]
+  ["engine/site.py", "_on_connection"],
+  ["services/planner.py", "_chapters_for"],
+  ["services/planner.py", "_log"],
+  ["services/planner.py", "_occupancy"],
+  ["services/planner.py", "_plan_is_empty"],
+  ["services/planner.py", "_template_for"]
 ]

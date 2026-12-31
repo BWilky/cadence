@@ -22,6 +22,7 @@ import pytest
 from cadence.engine.engine import KIND_PLAN, KIND_TEMPLATE
 from cadence.models import Chapter, ChapterStart, NamedCondition, RuleCondition, Template, TemplateRule, Variant
 from cadence.seed import load_seed
+from cadence.services import planner
 
 from .conftest import make_engine
 from .test_engine import _configure, _freeze, _security_template
@@ -364,7 +365,7 @@ async def test_a_field_a_person_changed_since_is_not_taken_back(eng, fake_ha):
     await _tick(eng, DAY, 0, 5)
     assert _extras(eng) == [True, "Quiet day"]
     # A person, after the decision: the day set vacant, the note reworded.
-    eng.set_occupied(DAY, False)
+    planner.set_occupied(eng, DAY, False)
     plan = eng.plan(DAY)
     plan.notes = "Quiet day, side door open"
     eng.store.put(KIND_PLAN, DAY.isoformat(), plan.model_dump())
@@ -395,7 +396,7 @@ async def test_a_day_planned_by_hand_is_never_touched(eng, fake_ha):
 async def test_a_day_with_its_own_chapters_is_never_touched(eng, fake_ha):
     _site(eng, BOOKED, WEEKDAYS)
     await _tick(eng, DAY, 0, 5)
-    eng.detach_day(DAY)
+    planner.detach_day(eng, DAY)
     before = eng.plan(DAY).model_dump()
     _booking(fake_ha, DAY, "Group visit")
     _stale(eng)
@@ -1194,7 +1195,7 @@ async def test_a_reset_before_decide_by_takes_back_what_the_rule_set_so_a_cancel
     await _tick(eng, DAY, 0, 5)
     assert _decision(eng) == ["booked", "standard_day", True, {"occupied": True, "note": "Group in"}]
     _freeze(eng, _at(DAY, 9, 0))
-    eng.reset_day(DAY)
+    planner.reset_day(eng, DAY)
     await _tick(eng, DAY, 9, 0)
     assert _decision(eng) == ["booked", "standard_day", True, {"occupied": True, "note": "Group in"}]
     assert _extras(eng) == [True, "Group in"]
@@ -1212,7 +1213,7 @@ async def test_a_reset_after_decide_by_keeps_what_the_rule_set(eng, fake_ha):
     _booking(fake_ha, DAY, "Camp")
     await _tick(eng, DAY, 0, 5)
     await _tick(eng, DAY, 13, 0)
-    plan = eng.reset_day(DAY)
+    plan = planner.reset_day(eng, DAY)
     assert plan is not None and plan.decision is None and [plan.occupied, plan.notes] == [True, "Group in"]
     await _tick(eng, DAY, 13, 1)
     _cancel(fake_ha, "Camp")
@@ -1232,9 +1233,9 @@ async def test_a_reset_keeps_a_field_a_person_changed_since_the_decision(eng, fa
     _site(eng, BOOKED, EVERY_DAY)
     _booking(fake_ha, DAY, "Camp")
     await _tick(eng, DAY, 0, 5)
-    eng.set_occupied(DAY, False)
+    planner.set_occupied(eng, DAY, False)
     _freeze(eng, _at(DAY, 9, 0))
-    plan = eng.reset_day(DAY)
+    plan = planner.reset_day(eng, DAY)
     assert plan is not None and [plan.occupied, plan.notes] == [False, "Group in"]  # as before, until the scan takes the day
     await _tick(eng, DAY, 9, 0)
     assert _decision(eng) == ["booked", "standard_day", True, {"note": "Group in"}]
@@ -1253,7 +1254,7 @@ async def test_a_reset_on_a_day_with_no_decision_keeps_occupancy_and_notes(eng, 
     await _tick(eng, DAY, 0, 5)
     assert _decision(eng) is None
     _freeze(eng, _at(DAY, 9, 0))
-    plan = eng.reset_day(DAY)
+    plan = planner.reset_day(eng, DAY)
     assert plan is not None and [plan.occupied, plan.notes] == [True, "Group in"]
     await _tick(eng, DAY, 9, 1)
     assert _decision(eng) is None and _extras(eng) == [True, "Group in"]
@@ -1270,7 +1271,7 @@ async def test_a_reset_of_a_day_with_a_template_chosen_is_taken_back_when_a_rule
     _freeze(eng, _at(DAY, 9, 0))
     ok, _ = await eng.swap_template({"template_id": "vacant", "when": "next_chapter"}, source="the app")
     assert ok and eng.plan(DAY).decision is not None
-    plan = eng.reset_day(DAY)
+    plan = planner.reset_day(eng, DAY)
     assert plan is not None and plan.decision is None and [plan.occupied, plan.notes] == [True, "Group in"]
     await _tick(eng, DAY, 9, 1)
     assert _decision(eng) is None and _extras(eng) == [True, "Group in"]
@@ -1293,8 +1294,8 @@ async def test_a_reset_of_a_past_day_leaves_today_s_reset_to_be_taken_back(eng, 
     await _tick(eng, DAY, 0, 5)
     assert _decision(eng, yday)[:2] == _decision(eng)[:2] == ["booked", "standard_day"]
     _freeze(eng, _at(DAY, 9, 0))
-    eng.reset_day(DAY)
-    eng.reset_day(yday)
+    planner.reset_day(eng, DAY)
+    planner.reset_day(eng, yday)
     await _tick(eng, DAY, 9, 0)
     assert _decision(eng) == ["booked", "standard_day", True, {"occupied": True, "note": "Group in"}]
     _cancel(fake_ha, "Camp")

@@ -14,6 +14,7 @@ from cadence.api.routes import build_router
 from cadence.engine.engine import KIND_TEMPLATE
 from cadence.engine.publish import DAYS_ENTITY, STATUS_ENTITY, build_days
 from cadence.models import RuleCondition, TemplateRule
+from cadence.services import planner
 
 from .test_away import _setup as _away_setup
 from .test_engine import TZ, _configure, _freeze
@@ -103,7 +104,7 @@ async def test_a_chosen_day_a_rule_day_and_an_own_day(engine, fake_ha):
     _templates(engine, fake_ha)  # Standard day is the default; "Occupied Day" is the other template
     assert await engine.handle_command(_swap(date="2026-09-25"))  # a Friday, chosen by hand
     _rules(engine, TemplateRule(id="sat", name="Saturdays", template_id="occupied", conditions=[RuleCondition(kind="weekday", weekdays=[5])]))
-    engine.detach_day(date(2026, 9, 27))  # a Sunday with its own chapters, as POST /plans/{day}/detach makes it
+    planner.detach_day(engine, date(2026, 9, 27))  # a Sunday with its own chapters, as POST /plans/{day}/detach makes it
     by = _by_date(engine)
     assert by["2026-09-25"] == {**by["2026-09-25"], "kind": "custom", "template_id": "occupied", "template": "Occupied Day"}
     assert by["2026-09-27"] == {**by["2026-09-27"], "kind": "own", "template_id": None, "template": None}
@@ -259,7 +260,7 @@ async def test_calendar_rules_reach_the_far_days(engine, fake_ha):
 async def test_a_day_detached_shows_on_the_next_tick(engine, fake_ha):
     _templates(engine, fake_ha)
     assert (await _posted_days(engine, fake_ha))["2026-09-27"]["kind"] == "default"
-    engine.detach_day(date(2026, 9, 27))
+    planner.detach_day(engine, date(2026, 9, 27))
     assert (await _posted_days(engine, fake_ha))["2026-09-27"]["kind"] == "own"
 
 

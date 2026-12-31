@@ -64,7 +64,7 @@ from ..models import (
     hand_mode,
     leaves_on,
 )
-from ..store import Store
+from ..store import KIND_AWAY, KIND_LAMP_GROUP, KIND_LAMP_SCENE, KIND_PLAN, KIND_RUNTIME, KIND_SCENE, KIND_SETTINGS, KIND_TEMPLATE, Store
 from ..storylines import (
     BY_HAND_KEPT_DAYS,
     KIND_STORYLINE,
@@ -131,14 +131,6 @@ log = logging.getLogger(__name__)
 
 UNREAD_LUTRON = ("scene.", "switch.", "button.")  # what `_lutron` counts as the Lutron system's before the registries are read
 
-KIND_SETTINGS = "settings"
-KIND_SCENE = "scene"
-KIND_TEMPLATE = "template"
-KIND_PLAN = "plan"
-KIND_RUNTIME = "runtime"
-KIND_LAMP_GROUP = "lamp_group"
-KIND_LAMP_SCENE = "lamp_scene"
-KIND_AWAY = "away"  # away periods, one document each
 MAX_AWAY_DAYS = 366
 AWAY_EXIT_GRACE_S = 300.0  # "go to away lights now": the least time the sensors are ignored while people walk out
 RUNS_KEPT = 20  # runs remembered for each template, newest first
@@ -654,7 +646,7 @@ class Engine:
         self._judged: tuple[str, float | None, tuple] | None = None
         # What a fixed day was last compared on (`_compare_fixed`), compared again only when some of it is new. In memory too.
         self._compared: tuple | None = None
-        # What today's decision dropped by the Planner's Reset had set (`reset_day`): the scan's next decision for that day
+        # What today's decision dropped by the Planner's Reset had set (`planner.reset_day`): the scan's next decision for that day
         # takes it back first (`_scan_rules`). In memory only.
         self._reset_set: tuple[str, dict] | None = None
         self.publisher = Publisher(ha)
@@ -7654,116 +7646,10 @@ class Engine:
         if beneath.next is not None:
             st.next_chapter = dict(beneath.next)
 
-    # ------------------------------------------------------------------ day plan operations
-    def _snapshot_chapters(self, day: date, s: Settings, plan: DayPlan | None) -> tuple[list[Chapter], list]:
-        """The chapters a day effectively runs, as standalone copies, with start/enabled overrides folded in.
-        Variant overrides are returned separately (a Chapter has no forced-variant field)."""
-        chapters = [c.model_copy(deep=True) for c in self._chapters_for(day, s)]
-        overrides = list(plan.chapter_overrides) if plan else []
-        by_id = {o.chapter_id: o for o in overrides}
-        for c in chapters:
-            o = by_id.get(c.id)
-            if not o:
-                continue
-            if o.start is not None:
-                c.start = o.start.model_copy(deep=True)
-            if o.enabled is not None:
-                c.enabled = o.enabled
-        ids = {c.id for c in chapters}
-        keep = [o.model_copy(update={"start": None, "enabled": None}) for o in overrides if o.variant_key and o.chapter_id in ids]
-        return chapters, keep
-
-    def detach_day(self, day: date, *, force_occupied: bool = True) -> DayPlan:
-        """Give a day its own copy of the chapters it currently follows. Idempotent. The copy belongs to
-        this date only: it is not a template and nothing else can reference it."""
-        plan = self.plan(day) or DayPlan(date=day.isoformat())
-        if plan.chapters is None:
-            s = self.settings()
-            if force_occupied and not self._occupancy(day, s, plan)[0]:
-                plan.occupied = True  # refining a day that runs nothing: it now counts as occupied
-                self.store.put(KIND_PLAN, plan.date, plan.model_dump())
-            chapters, keep = self._snapshot_chapters(day, s, plan)
-            tmpl = self._template_for(day, s)
-            plan.presence = tmpl.presence.model_copy(deep=True) if tmpl and tmpl.presence else None
-            plan.default_chapter = tmpl.default_chapter if tmpl else None
-            plan.unnamed_lamps = tmpl.unnamed_lamps if tmpl else None
-            plan.chapters = chapters
-            plan.chapter_overrides = keep
-            plan.extra_chapters = []
-            self.store.put(KIND_PLAN, plan.date, plan.model_dump())
-            self._log("info", "plan", f"{plan.date} now runs its own chapters", {"date": plan.date, "chapters": len(chapters)})
-            self.days_stale()
-            self.wake()
-        return plan
-
-    def reset_day(self, day: date) -> DayPlan | None:
-        """Drop a day's own chapters, tweaks and any rule decision so rules and the default decide it again.
-        Keeps occupancy and notes; but what today's dropped decision set is remembered (`_reset_set`): when the scan takes
-        the day again, it takes that back where the day still holds it (`_take_back`) before it applies its own rule's, so a
-        later replacement can take that back. When no rule takes the day again, they stay, as before."""
-        plan = self.plan(day)
-        if not plan:
-            return None
-        if plan.decision is not None and day == self.now().date():
-            self._reset_set = (plan.date, dict(plan.decision.set))
-        plan.chapters = None
-        plan.extra_chapters = []
-        plan.chapter_overrides = []
-        plan.decision = None
-        plan.presence = None
-        plan.default_chapter, plan.unnamed_lamps = None, None
-        if self._plan_is_empty(plan):
-            self.store.delete(KIND_PLAN, plan.date)
-            plan = None
-        else:
-            self.store.put(KIND_PLAN, plan.date, plan.model_dump())
-        self._log("info", "plan", f"{day.isoformat()} back on its template", {"date": day.isoformat()})
-        self.days_stale()
-        self.wake()
-        return plan
-
-    def set_occupied(self, day: date, value: bool | None) -> DayPlan | None:
-        plan = self.plan(day) or DayPlan(date=day.isoformat())
-        plan.occupied = value
-        if self._plan_is_empty(plan):
-            self.store.delete(KIND_PLAN, plan.date)
-            plan = None
-        else:
-            self.store.put(KIND_PLAN, plan.date, plan.model_dump())
-        how = "forced on" if value else "forced off" if value is False else "automatic"
-        self._log("info", "plan", f"{day.isoformat()} occupancy: {how}", {"date": day.isoformat()})
-        self.days_stale()
-        self.wake()
-        return plan
-
-    def copy_day(self, source: date, targets: list[date]) -> list[DayPlan]:
-        """Paste one day's chapters onto other days. Targets become detached and forced occupied; their notes and any
-        explicit template choice are left alone."""
-        s, src_plan = self.settings(), self.plan(source)
-        chapters, keep = self._snapshot_chapters(source, s, src_plan)
-        src_tmpl = self._template_for(source, s)
-        src_presence = src_plan.presence if src_plan and src_plan.chapters is not None else (src_tmpl.presence if src_tmpl else None)
-        src_own = src_plan is not None and src_plan.chapters is not None
-        src_default = src_plan.default_chapter if src_own else (src_tmpl.default_chapter if src_tmpl else None)
-        src_lamps = src_plan.unnamed_lamps if src_own else (src_tmpl.unnamed_lamps if src_tmpl else None)
-        out: list[DayPlan] = []
-        for t in targets:
-            if t == source:
-                continue
-            plan = self.plan(t) or DayPlan(date=t.isoformat())
-            plan.chapters = [c.model_copy(deep=True) for c in chapters]
-            plan.chapter_overrides = [o.model_copy() for o in keep]
-            plan.extra_chapters = []
-            plan.presence = src_presence.model_copy(deep=True) if src_presence else None
-            plan.default_chapter, plan.unnamed_lamps = src_default, src_lamps
-            plan.occupied = True
-            self.store.put(KIND_PLAN, plan.date, plan.model_dump())
-            out.append(plan)
-        detail = {"source": source.isoformat(), "targets": [p.date for p in out]}
-        self._log("info", "plan", f"Copied {source.isoformat()} onto {len(out)} day(s)", detail)
-        self.days_stale()
-        self.wake()
-        return out
+    # ------------------------------------------------------------------ day plan operations (`services/planner.py`)
+    def note_reset(self, value: tuple[str, dict]) -> None:
+        """What today's decision dropped by a Reset had set, by its date (`_reset_set`)."""
+        self._reset_set = value
 
     @staticmethod
     def _plan_is_empty(p: DayPlan) -> bool:

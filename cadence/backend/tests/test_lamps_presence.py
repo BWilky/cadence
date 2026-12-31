@@ -9,6 +9,7 @@ import pytest
 
 from cadence.engine.engine import KIND_PLAN, KIND_TEMPLATE, Engine
 from cadence.models import LampColour, LampGroup, LampLevel, LampScene
+from cadence.services import planner
 
 from .conftest import quick_lamp_checks
 from .test_engine import _freeze
@@ -274,7 +275,7 @@ async def test_lamps_go_back_when_a_template_change_waits_for_the_next_chapter(e
     await _fading(engine, fake_ha, now)
     await _step(engine, now, START + 300)
     assert fake_ha.attr("light.a", "brightness") == 51
-    plan = engine.detach_day(NINE.date())
+    plan = planner.detach_day(engine, NINE.date())
     plan.presence.enabled = False  # the day stops running only when occupied ...
     engine.store.put(KIND_PLAN, plan.date, plan.model_dump())
     engine._swap = {"when": "next_chapter", "music": "auto", "changed": True, "fade_seconds": 0}  # ... from the next chapter
@@ -293,7 +294,7 @@ async def test_lamps_alone_go_back_when_a_template_change_waits(engine, fake_ha,
     await engine.tick()
     assert engine.presence.state == "fading_off" and engine.presence.snapshot == {}
     await _step(engine, now, START + 300)
-    plan = engine.detach_day(NINE.date())
+    plan = planner.detach_day(engine, NINE.date())
     plan.presence.enabled = False
     engine.store.put(KIND_PLAN, plan.date, plan.model_dump())
     engine._swap = {"when": "next_chapter", "music": "auto", "changed": True, "fade_seconds": 0}

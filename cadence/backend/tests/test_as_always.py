@@ -30,6 +30,7 @@ from cadence.models import (
     VariantCondition,
 )
 from cadence.seed import load_seed
+from cadence.services import planner
 from cadence.store import Store
 from cadence.storylines import KIND_CHAPTER
 
@@ -376,7 +377,7 @@ async def test_a_day_whose_rules_change_and_set_more_than_the_template_goes_as_i
                 s.rules[0].note = "Breakfast at nine"
                 run.eng.save_settings(s)
             case "22 11:00":  # a person says otherwise: that is theirs, whatever rule goes
-                run.eng.set_occupied(when.date(), False)
+                planner.set_occupied(run.eng, when.date(), False)
             case "22 13:00":  # after "decide by", by the switch's own effect: "Tuesdays" again
                 answer["switch"] = await switch("off")
             case "22 14:00":  # it does not hold either way: nothing changes

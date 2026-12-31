@@ -19,6 +19,7 @@ import pytest
 from cadence.engine.engine import LastRead
 from cadence.models import NamedCondition, TemplateRule
 from cadence.seed import load_seed
+from cadence.services import planner
 
 from . import test_condition_by_hand as two
 from .conftest import make_engine
@@ -706,7 +707,7 @@ async def test_a_coming_day_planned_by_hand_and_given_back_goes_by_what_the_cale
     """What is read while the day is planned by hand counts: a booking cancelled then does not come back."""
     await _evening(eng, fake_ha)
     if own:
-        eng.detach_day(NEXT)
+        planner.detach_day(eng, NEXT)
     else:
         await eng.swap_template({"template_id": "standard_day", "date": NEXT.isoformat()}, source="the app")
     await _tick(eng, DAY, 22, 51)
@@ -724,7 +725,7 @@ async def test_a_coming_day_planned_by_hand_and_given_back_goes_by_what_the_cale
 async def test_a_reset_of_a_coming_day_keeps_what_was_known(eng, fake_ha):
     await _evening(eng, fake_ha)
     await _out(eng, fake_ha)
-    eng.reset_day(NEXT)
+    planner.reset_day(eng, NEXT)
     assert _ahead(eng, NEXT)["reason"].endswith(WORDS)
 
 
@@ -823,7 +824,7 @@ async def test_a_reset_during_the_outage_leaves_the_day_as_last_known(eng, fake_
     await _evening(eng, fake_ha)
     await _out(eng, fake_ha)
     await _tick(eng, NEXT, 0, 0)
-    eng.reset_day(NEXT)
+    planner.reset_day(eng, NEXT)
     for mm in (10, 20):
         await _tick(eng, NEXT, 8, mm)
         assert _decision(eng, NEXT) == TAKEN and _marked(eng) and _said(eng)[2:] == [f"{TAKES}, {WORDS}"]
@@ -834,7 +835,7 @@ async def test_a_reset_during_the_outage_leaves_the_day_as_last_known(eng, fake_
 async def test_what_is_read_after_a_reset_counts_again(eng, fake_ha):
     await _evening(eng, fake_ha, WEDDING, CHOIR)
     await _tick(eng, NEXT, 0, 0)
-    eng.reset_day(NEXT)
+    planner.reset_day(eng, NEXT)
     await _read(eng, NEXT, 8)
     _booking(fake_ha, NEXT, "Rehearsal", SOUTH)
     await _out(eng, fake_ha, 9, day=NEXT)  # "Wedding" is told by what NORTH said at 08:00
@@ -846,7 +847,7 @@ async def test_a_reset_before_the_day_is_taken_leaves_what_was_known(eng, fake_h
     await _evening(eng, fake_ha)
     fake_ha.connected.clear()
     await _read(eng, NEXT, 0, 0)
-    assert eng.plan(NEXT) is None and eng.reset_day(NEXT) is None
+    assert eng.plan(NEXT) is None and planner.reset_day(eng, NEXT) is None
     fake_ha.connected.set()
     fake_ha.unanswered_calendars.add(NORTH)
     await _tick(eng, NEXT, 0, 20)
@@ -963,7 +964,7 @@ async def test_nothing_is_stored_for_rules_that_read_no_calendar(eng, fake_ha, s
     for hh in (0, 12, 15):
         await _read(eng, NEXT, hh)
     assert _decision(eng, NEXT)[:2] == ["weekdays", "vacant"] and not _marked(eng)
-    eng.reset_day(NEXT)
+    planner.reset_day(eng, NEXT)
     eng._persist_runtime()  # (as a change by hand writes it, between two ticks)
     await _read(eng, NEXT, 16)
     await eng.swap_template({"template_id": "standard_day"}, source="the app")

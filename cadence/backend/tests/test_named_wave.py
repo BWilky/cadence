@@ -13,6 +13,7 @@ import pytest
 from cadence.engine.engine import KIND_PLAN, KIND_TEMPLATE
 from cadence.models import Chapter, ChapterStart, NamedCondition, Template, TemplateRule, Variant
 from cadence.seed import load_seed
+from cadence.services import planner
 
 from .conftest import make_engine
 from .test_condition_by_hand import GROUP, GROUP_IN, _put
@@ -119,7 +120,7 @@ async def test_nothing_edited_in_the_winning_rule_changes_nothing(eng, fake_ha, 
     not an edit of the rule."""
     _site(eng, BOOKED, WEEKDAYS)
     await _tick(eng, DAY, 0, 5)
-    eng.set_occupied(DAY, True)
+    planner.set_occupied(eng, DAY, True)
     p = eng.plan(DAY)
     p.notes = "A quiet day"
     eng.store.put(KIND_PLAN, ISO, p.model_dump())
@@ -142,7 +143,7 @@ async def test_a_field_the_rule_found_taken_is_not_an_edit(eng, fake_ha):
     records no occupancy. Judged again (the calendars read, the rules saved), nothing differs: no replacement, no line."""
     _site(eng, BOOKED, WEEKDAYS)
     _freeze(eng, _at(DAY, 0, 1))
-    eng.set_occupied(DAY, True)
+    planner.set_occupied(eng, DAY, True)
     await _tick(eng, DAY, 0, 5)
     assert _decision(eng) == ["weekdays", "vacant", True, {"note": "Quiet day"}]
     _edit(eng, BOOKED.model_copy(update={"name": "Booked hall"}), WEEKDAYS, at=_at(DAY, 10, 0))

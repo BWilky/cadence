@@ -15,6 +15,16 @@ from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import Any
 
+# The kinds of document (a storyline's and a shared chapter's are named where those are: `storylines.py`, `chapters.py`).
+KIND_SETTINGS = "settings"
+KIND_SCENE = "scene"
+KIND_TEMPLATE = "template"
+KIND_PLAN = "plan"
+KIND_RUNTIME = "runtime"
+KIND_LAMP_GROUP = "lamp_group"
+KIND_LAMP_SCENE = "lamp_scene"
+KIND_AWAY = "away"  # away periods, one document each
+
 
 class Store:
     def __init__(self, path: Path) -> None:

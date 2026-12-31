@@ -13,6 +13,7 @@ import pytest
 from cadence import migrate as migrate_module
 from cadence.engine.engine import KIND_LAMP_GROUP, KIND_PLAN, KIND_RUNTIME, KIND_SCENE, KIND_SETTINGS
 from cadence.models import LampGroup
+from cadence.services import planner
 
 from .conftest import make_engine
 from .test_engine import TZ, _configure, _freeze
@@ -180,7 +181,7 @@ async def test_documents_of_0_30_load(engine, store, fake_ha, tmp_path, monkeypa
     _configure(engine, fake_ha)
     nine = datetime(2026, 9, 22, 9, 0, tzinfo=TZ)
     _freeze(engine, nine)
-    engine.set_occupied(nine.date(), True)
+    planner.set_occupied(engine, nine.date(), True)
     await engine.tick()
     assert fake_ha.calls
     settings = store.get(KIND_SETTINGS, "main")
