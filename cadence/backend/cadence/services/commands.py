@@ -83,7 +83,7 @@ async def _run(engine: Engine, cmd: str, data: dict, who: str | None) -> tuple[b
     if cmd == "switch":
         return await engine.switch.use(data.get("mode"), who)
     if cmd in ("resume", "release"):
-        engine.resume_hold("released from Home Assistant")
+        engine.look_back.resume("released from Home Assistant")
         return True, "Hold released"
     if cmd == "apply":
         ok = await engine.by_request.look(data.get("chapter_id") or None, data.get("variant_key") or data.get("variant") or None)

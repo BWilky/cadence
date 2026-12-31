@@ -354,7 +354,7 @@ async def test_a_look_only_counted_as_on_changes_at_the_chapters_pace_after_a_re
     _presence_setup(engine, fake_ha, led="off", sensor="off")
     _by_the_light(engine, fake_ha, presence=engine.templates()["standard_day"].presence)
     assert await _tick(engine, at("09:00")) == [] and engine.only_occupied.record.state == "in_use" and engine.hold.active
-    engine.resume_hold("released from the app")
+    engine.look_back.resume("released from the app")
     assert await _tick(engine, at("09:10")) == [] and engine.look_on.record["noted"] is True
     _outside(fake_ha, dark=True)
     calls = await _tick(engine, at("09:20"))

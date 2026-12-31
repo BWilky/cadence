@@ -1181,7 +1181,7 @@ async def test_a_timed_holds_end_or_a_resume_during_a_fade_out(store, fake_ha, t
         await ha.fire("switch.led_evening", "off")
         assert e.hold.active and e.hold.until == at("21:57").isoformat()
     if how == "Resume just before":
-        e.resume_hold("released from the Now page")
+        e.look_back.resume("released from the Now page")
     if how in ("a hold begun as it is sent", "Resume on that hold"):
 
         async def pressed_meanwhile(target, data) -> None:
@@ -1196,7 +1196,7 @@ async def test_a_timed_holds_end_or_a_resume_during_a_fade_out(store, fake_ha, t
     assert e.hold.active is held and e.last_status.closing is not None
     if how in ("Resume with no hold", "Resume on that hold"):
         _freeze(e, at("21:56"))
-        e.resume_hold("released from the Now page")
+        e.look_back.resume("released from the Now page")
     for when in ("21:56", "21:57", "22:00", "22:04"):
         assert await _tick(e, at(when)) == [], when
         assert e.look_on.record["closing"]["until"] == at("22:05").isoformat() and e.last_status.closing is not None

@@ -461,14 +461,14 @@ async def test_resume_on_one_storyline_leaves_the_other(engine, store, fake_ha, 
     ext.hold.begin("The lights were changed by hand")
     fake_ha.calls.clear()
     await _resume(ext)
-    assert ext._resumed and not engine._resumed
+    assert ext.look_back.resumed and not engine.look_back.resumed
     await engine.tick()
     await _settle()
-    assert fake_ha.calls == [] and not engine._resumed
+    assert fake_ha.calls == [] and not engine.look_back.resumed
     await ext.tick()
     await _settle()
     assert _fades(fake_ha) == [X_NIGHT]
-    assert _touching(fake_ha, SUNNY) == [] and not engine._resumed
+    assert _touching(fake_ha, SUNNY) == [] and not engine.look_back.resumed
 
 
 # ----------------------------------------------------------------------------- the keypads answering
@@ -563,7 +563,7 @@ async def test_resume_just_after_a_timed_holds_own_fade_back_sends_nothing(engin
     assert _fades(fake_ha) == [FADE_BACK]
     _freeze(engine, NINE + timedelta(minutes=7))
     await _resume(engine)
-    assert not engine._resumed
+    assert not engine.look_back.resumed
     await engine.tick()
     await engine.tick()
     await _settle()
@@ -602,7 +602,7 @@ async def test_resume_on_a_chapter_that_carries_on_sends_nothing(engine, fake_ha
     assert not engine.hold.active and _logged(engine, "carrying on")
     fake_ha.calls.clear()
     await _resume(engine)
-    assert not engine._resumed
+    assert not engine.look_back.resumed
     await engine.tick()
     await _settle()
     assert _fades(fake_ha) == [] and not _logged(engine, "Resumed")
@@ -688,7 +688,7 @@ async def test_the_command_event_with_a_storyline_resumes_that_storyline(engine,
     await fake_ha.emit_event("cadence_command", {"command": "resume", "storyline": "exterior"})
     await asyncio.sleep(0.05)
     await _settle()
-    assert ext._resumed and not ext.hold.active and not engine._resumed and engine.hold.active
+    assert ext.look_back.resumed and not ext.hold.active and not engine.look_back.resumed and engine.hold.active
     await engine.tick()
     await ext.tick()
     await _settle()

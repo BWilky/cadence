@@ -241,7 +241,7 @@ async def test_a_storyline_indoors_that_runs_when_occupied_on_some_days_does_wha
             case "23 20:00":
                 run.eng.hold.begin("The lights were changed by hand")
             case "23 21:00":
-                run.eng.resume_hold("released from the app")
+                run.eng.look_back.resume("released from the app")
             case "24 02:00":
                 await run.restart()
         await _step(run)

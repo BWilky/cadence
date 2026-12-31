@@ -862,7 +862,7 @@ async def test_a_look_picked_by_hand_just_after_switching_on_stands(site):
     await e.switch.on()
     assert await e.by_request.look("breakfast", None)
     ha.calls.clear()
-    assert e._resumed is None
+    assert e.look_back.resumed is None
 
 
 # ------------------------------------------------------------------------------------- how it is said, asked for and posted

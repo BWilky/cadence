@@ -398,7 +398,7 @@ async def test_a_resume_on_the_same_tick_wins(engine, fake_ha):
     await _lit(engine, fake_ha)
     await _by_hand(engine, fake_ha)
     await _cut_off(engine, fake_ha, NINE, NINE + HOUR)
-    engine.resume_hold("released from the panel")
+    engine.look_back.resume("released from the panel")
     fake_ha.calls.clear()
     await _tick(engine, NINE + HOUR)
     await _tick(engine, NINE + HOUR)
@@ -728,7 +728,7 @@ async def _ends_hold(engine) -> str | None:
 
 async def _ends_resume(engine) -> str:
     engine.hold.record.active = True  # a hold in force since before the outage
-    engine.resume_hold("released from the panel")
+    engine.look_back.resume("released from the panel")
     return "Resumed: back to"
 
 
@@ -1943,7 +1943,7 @@ async def _a_timed_hold(engine) -> None:
 
 
 async def _a_resume(engine) -> None:
-    engine.resume_hold("released from the panel")
+    engine.look_back.resume("released from the panel")
 
 
 async def _another_template(engine) -> None:

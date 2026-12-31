@@ -1231,7 +1231,7 @@ def build_router(host: Engine | Site) -> APIRouter:
 
     @r.post("/engine/hold/release")
     async def release(engine: Engine = Depends(pick)) -> dict:
-        engine.resume_hold("released from the panel")
+        engine.look_back.resume("released from the panel")
         return {"ok": True}
 
     @r.post("/engine/switch")

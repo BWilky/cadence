@@ -65,7 +65,7 @@ class ByRequest:
         self.look_lamps = look_lamps
         self.sender = sender
         self.sky_ctx = sky_ctx  # the light level, as the looks read it
-        self.put_look_back = put_look_back  # `Engine._put_look_back`: None, nothing is put back
+        self.put_look_back = put_look_back  # `LookBack.put_back`: None, nothing is put back
 
     async def look(self, chapter_id: str | None, variant_key: str | None) -> bool:
         """Apply a look by hand. With no chapter named, or the id of the one running, it goes to the chapter running at this

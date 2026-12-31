@@ -113,7 +113,7 @@ class Sender:
         if closing:
             self.look_on.record["closing"] = {"since": self.look_on.record["at"], "until": closing["until"]}
         if s.resend_after_minutes is not None and fade_seconds >= MIN_LUTRON_FADE_S:
-            self.look_on.record["fade_ends"] = fade_ends.isoformat()  # for sending it again after an outage (`Engine._look_fade_left`)
+            self.look_on.record["fade_ends"] = fade_ends.isoformat()  # for sending it again after an outage (`LookBack.fade_left`)
         self.outage.look_went_out()
         self.tell.save()
         if send.then is not None:
