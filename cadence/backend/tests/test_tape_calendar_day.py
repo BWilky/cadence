@@ -5,8 +5,8 @@ The hall may be given another day until 12:00 ("decide by"), the square until 09
 
     Tuesday    is not booked until somebody books it, in time for the hall alone. The hall: Quiet day, Booked day, then Stocktaking day
                and Market day by hand. The square: Plain square all day.
-    Wednesday  is booked from the start. The hall: Long day, then Booked day, since its rule is edited a second before 12:00. The
-               square: Market square, because the stalls' power is on as the day starts.
+    Wednesday  is booked three minutes before it starts. The hall: Long day, then Booked day, since its rule is edited a second before
+               12:00. The square: Market square, because the stalls' power is on as the day starts.
     Thursday   starts while the calendar of bookings does not answer. The hall: Booked day, as last known, then Market day. The square:
                Booked square, as last known, then Market square.
 
@@ -29,8 +29,9 @@ READ = "calendar.get_events"
 
 
 def the_building(ha: TapedHA) -> None:
-    """A keypad with eight buttons for the hall's lights and a sensor at its door; two lamps on the square, and its stalls' power."""
-    looks = {"morning": 30, "quiet": 20, "booked": 90, "market": 100, "stock": 70, "evening": 50, "evening_market": 60, "evening_in_use": 80}
+    """A keypad with ten buttons for the hall's lights and a sensor at its door; two lamps on the square, and its stalls' power."""
+    looks = {"out": 0, "morning": 30, "quiet": 20, "booked": 40, "booked_in_use": 90, "market": 100, "stock": 70}
+    looks |= {"evening": 50, "evening_market": 60, "evening_in_use": 80}
     for button, percent in looks.items():
         ha.button(f"scene.hall_{button}", f"switch.hall_{button}_led", ["light.hall_roof", "light.hall_stalls"], percent)
     for lamp in ("light.square_east", "light.square_west"):
@@ -49,11 +50,12 @@ def when(condition: str) -> RuleCondition:
 
 
 def the_hall() -> dict:
-    """The hall's: five templates, told apart by when their chapters start, and the rules that choose among them. All end in the same
-    Evening, whose look goes by who is there, then by whether the market is on."""
+    """The hall's: five templates, told apart by when their chapters start, and the rules that choose among them. The quiet one alone
+    puts the lights out at midnight. All end in the same Evening, whose look goes by who is there, then by whether the market is on;
+    Booked's goes by who is there too."""
     morning = place("morning", at("07:30"))
     templates = {
-        "quiet_day": ("Quiet day", place("quiet", at("09:00")), place("evening", at("18:00"))),
+        "quiet_day": ("Quiet day", place("out", at("00:00")), place("quiet", at("09:00")), place("evening", at("18:00"))),
         "booked_day": ("Booked day", place("booked", at("11:00")), place("evening", at("19:00"))),
         "long_day": ("Long day", place("booked", at("09:00")), place("evening", at("20:00"))),
         "market_day": ("Market day", place("market", at("10:00")), place("evening", at("19:00"))),
@@ -91,13 +93,14 @@ def the_hall() -> dict:
         look("hall_evening_market", "market", "Market on", conditions=[when("market_on")]),
         look("hall_evening"),
     ]
-    one_look = {"morning": "Morning", "quiet": "Quiet", "booked": "Booked", "market": "Market", "stock": "Stocktaking"}
+    booked_looks = [look("hall_booked_in_use", "in_use", "In use", motion=True), look("hall_booked")]
+    one_look = {"out": "Out", "morning": "Morning", "quiet": "Quiet", "market": "Market", "stock": "Stocktaking"}
+    two_or_more = ("booked", "booked_in_use", "evening", "evening_market", "evening_in_use")
     documents = stored(
-        scene=[
-            scene(f"hall_{name}", name, button=f"hall_{name}", lamps=False) for name in (*one_look, "evening", "evening_market", "evening_in_use")
-        ],
+        scene=[scene(f"hall_{name}", name, button=f"hall_{name}", lamps=False) for name in (*one_look, *two_or_more)],
         chapter=[
             *(ChapterDef(id=id_, name=name, variants=[look(f"hall_{id_}")]) for id_, name in one_look.items()),
+            ChapterDef(id="booked", name="Booked", variants=booked_looks),
             ChapterDef(id="evening", name="Evening", variants=evening),
         ],
         template=[Template(id=id_, name=name, chapters=[morning, *places]) for id_, (name, *places) in templates.items()],
@@ -208,6 +211,9 @@ async def tuesday(site: TapedSite) -> None:
     await site.until("22:00")
     site.mark("the stalls' power goes on")
     await site.state(POWER, "on")
+    await site.until("23:57")
+    site.mark("midnight's own read: a booking for tomorrow, made after the last read of today. A tick that did not wait would put the lights out")
+    site.calendar_event(BOOKINGS, "2026-09-23", "Choir rehearsal")
 
 
 async def wednesday(site: TapedSite) -> None:
@@ -223,11 +229,17 @@ async def wednesday(site: TapedSite) -> None:
     await site.until("10:00")
     site.mark("the stalls' power goes off")
     await site.state(POWER, "off")
+    await site.until("11:00")
+    site.mark("somebody goes in and out of the hall, and 'Booked' gets its look for that")
+    await site.state(DOOR, "on")
+    await site.until("11:05")
+    await site.state(DOOR, "off")
     await site.until("11:59:59")
     site.mark("a second before the hall's 'decide by': the rule 'Booked' is edited to give 'Booked day' again")
     await the_rule_booked_is(site, template_id="booked_day")
     await site.until("12:00")
-    await site.state(DOOR, "on")  # (whoever comes in wakes a tick: from here on they are on the five minutes again)
+    site.mark("a later fix will change this: somebody comes in as at 11:00, in the same 'Booked', and no look is sent for them until 19:00")
+    await site.state(DOOR, "on")  # (this tick puts those that follow on the five minutes again)
     await site.until("12:05")
     await site.state(DOOR, "off")
 
@@ -288,7 +300,6 @@ async def thursday(site: TapedSite) -> None:
 async def script(site: TapedSite) -> None:
     the_building(site.ha)
     site.calendar_event(NOTICES, "2026-09-22", "Street closed for paving")  # (no booking: on the calendar that no rule reads for one)
-    site.calendar_event(BOOKINGS, "2026-09-23", "Choir rehearsal")
     site.calendar_event(BOOKINGS, "2026-09-24", "Youth theatre, outside")
     site.calendar_event(NOTICES, "2026-09-26", "Cadence: No market")  # (a Saturday)
     await tuesday(site)
@@ -299,12 +310,13 @@ async def script(site: TapedSite) -> None:
 
 # What happened, and not the second at which a read brought it: that is for the recording to hold.
 EVIDENCE = [
-    # The first read: the first look sent is that of the day the rules give.
+    # The first read: the first tick gives the day, and lights the hall for it. (That it sent nothing before is for the recording.)
     ("log", "'Weekdays' takes 2026-09-22: Quiet day (Tuesday)"),
     ("log", "Entering 'Quiet'"),
-    # A calendar rule takes a day as it starts; an event on a calendar the rule does not read is no booking, though it is read.
+    # Midnight's own read: a calendar rule takes the day as it starts, by a booking that no read before midnight had seen.
     ("log", "'Booked' takes 2026-09-23: Long day (calendar: Choir rehearsal)"),
     ("put", '"at": "2026-09-23T00:00:00-07:00"'),
+    # An event on a calendar the rule does not read is no booking, though it is read.
     ("http", '"summary": "Street closed for paving"'),
     # A booking read before "decide by" replaces the day from the next chapter.
     ("log", "2026-09-22: now 'Booked day' (Booked), was 'Quiet day' (Weekdays): calendar: Flower club, outside, from the next chapter"),
@@ -346,6 +358,14 @@ EVIDENCE = [
     ("log", "2026-09-22: the calendar and the rules now give 'Long day' (Booked); today stays as decided"),
     ("log", "2026-09-23: now 'Long day' (Booked), was 'Long day' (Booked): calendar: Choir rehearsal"),
     ("put", '"set": {"note": "Choir in", "occupied": true}'),
+    # Somebody comes in, and the look goes by them. After the change to another template with the same chapter running it does not: the
+    # chapter's record was made anew then, for nobody seen and with nothing sent, and stands with somebody there. A later fix will change this.
+    ("put", '"from": "On", "t": "2026-09-23T11:00:00-07:00", "to": "In use"'),
+    (
+        "page",
+        '"chapter_id": "booked", "date": "2026-09-23", "deferred": true, "music": {"choice": null, "key": "2026-09-23|booked", '
+        '"ran": false, "sig": null}, "scenes": [], "variant_key": "on"}, "motion": {"active": true',
+    ),
     # The Planner is answered each morning, with the day as it was decided then.
     ("http", '"at": "2026-09-22T09:10:00-07:00"'),
     ("http", '"at": "2026-09-23T00:00:00-07:00", "matched": ["booked", "weekdays"]'),
