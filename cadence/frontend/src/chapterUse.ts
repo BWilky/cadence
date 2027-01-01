@@ -106,7 +106,7 @@ export function whyChapterKept(uses: ChapterUse[]): string {
 
 /**
  * What a template or a day stores of a chapter that uses a shared one: only its place (which chapter, when it starts,
- * its hold, when it ends, whether it is on). The rest arrives filled in from the shared chapter and is changed on the Chapters page;
+ * its hold, when it ends, whether it is on, whether its music waits). The rest arrives filled in from the shared chapter and is changed on the Chapters page;
  * sent back, a stale copy of it would be refused. A chapter with no shared chapter is sent whole, as it is. `end` is
  * always sent, null included: the server keeps a stored end when the key is missing (a page from before ends). An end always
  * has its `quiet_minutes`, null for every kind but "quiet".
@@ -114,7 +114,7 @@ export function whyChapterKept(uses: ChapterUse[]): string {
 export function placeOf(c: Chapter): Chapter {
   const end = c.end ? { ...c.end, quiet_minutes: c.end.quiet_minutes ?? null } : null;
   if (!c.ref) return { ...c, end };
-  return { id: c.id, ref: c.ref, enabled: c.enabled, start: c.start, hold: c.hold ?? null, end } as Chapter;
+  return { id: c.id, ref: c.ref, enabled: c.enabled, start: c.start, hold: c.hold ?? null, end, music_now: !!c.music_now } as Chapter;
 }
 
 /** A template or a day plan as it is sent to be saved: each chapter that uses a shared one sent as its place only. */

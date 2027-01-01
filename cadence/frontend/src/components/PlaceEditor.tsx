@@ -1,4 +1,4 @@
-import { mdiPencilOutline, mdiPower } from "@mdi/js";
+import { mdiMusicNote, mdiPencilOutline, mdiPower } from "@mdi/js";
 import { href } from "../api";
 import { byName, fmtFade, useOf } from "../chapterUse";
 import type { Chapter, ChapterDef, ResolvedChapter } from "../types";
@@ -68,7 +68,8 @@ function quietWarnings(c: Chapter, where: "template" | "day", hasDefault: boolea
 }
 
 /**
- * What a template's use of a chapter holds of its own: which chapter, how it starts and ends, its hold and whether it is on.
+ * What a template's use of a chapter holds of its own: which chapter, how it starts and ends, its hold, whether it is on, and
+ * whether its music waits for the song that plays.
  * The chapter's looks, fade and music are the shared chapter's and are changed on its own page ("Edit chapter").
  * A chapter written out in full (no shared chapter yet) shows no choice of chapter and no link; one whose shared
  * chapter is gone shows "(missing chapter)" in the choice, so another can be picked, and no link.
@@ -131,6 +132,7 @@ export function PlaceEditor({ chapter: c, chapters, onChange, aside, where = "te
         </div>
       </Field>
       <Toggle icon={mdiPower} tone={c.enabled ? "ok" : undefined} color="ok" checked={c.enabled} onChange={(v) => onChange({ enabled: v })} label={where === "day" ? "On this day" : "On in this template"} help={where === "day" ? "Off: the chapter stays on this day's list but does not run." : "Off: the chapter stays in the template but does not run."} />
+      {c.music ? <Toggle icon={mdiMusicNote} checked={!!c.music_now} onChange={(v) => onChange({ music_now: v })} label="Change the music at once" help="Off: it waits for the song that plays to end, 10 minutes at most." /> : null}
       <div className="inline-text">
         <span>{chapterSummary(c)}</span>
         {found ? (

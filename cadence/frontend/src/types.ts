@@ -191,6 +191,7 @@ export interface Chapter {
   start: ChapterStart;
   hold?: ChapterHold | null;
   end?: ChapterStart | null; // when it ends, if before the next one starts; null: it runs until the next starts. Always sent by a save
+  music_now?: boolean; // its music does not wait for the song that plays to end
   fade_minutes: number;
   variants: Variant[];
   motion_entity?: string | null;
@@ -207,7 +208,7 @@ export type HandChangeMode = "hold" | "hold_for" | "carry_on" | "put_back";
 
 /** A shared chapter: one entry in the list of chapters (Chapters page). How it starts, its hold and whether it is on
  * belong to each template or day that uses it (`Chapter`). */
-export type ChapterDef = Omit<Chapter, "enabled" | "start" | "hold" | "end" | "ref">;
+export type ChapterDef = Omit<Chapter, "enabled" | "start" | "hold" | "end" | "music_now" | "ref">;
 
 /** A chapter's own times for following the sky, in place of the building's (Settings → Light levels). */
 export interface ChapterPace {
@@ -561,6 +562,8 @@ export interface Settings {
   named_conditions: NamedCondition[]; // the site's; kept by the server when a page does not send them
   sensor_groups: SensorGroup[];
   spotify_entity?: string | null;
+  music_player?: string | null; // the speaker the music is heard on; null: a chapter's music starts at once
+  music_fade_seconds: number; // down, and up again, when the playlist changes: 0 (none), or 5 to 60
   site_name: string;
   dry_run: boolean;
   override_grace_seconds: number;

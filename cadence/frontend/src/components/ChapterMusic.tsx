@@ -99,7 +99,7 @@ export function MusicSection({ chapter: c, onChange }: { chapter: ChapterDef; on
       <div className="sec-head">
         <Icon path={mdiMusicNote} />
         <span className="t fit">Music</span>
-        <span className="count">starts once, when the chapter comes on</span>
+        <span className="count">starts once, when the chapter comes on or the song that plays ends</span>
       </div>
       {music ? (
         <div className="decide">

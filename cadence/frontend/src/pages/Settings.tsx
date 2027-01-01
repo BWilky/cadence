@@ -420,6 +420,14 @@ export function SettingsPage({ live, path }: { live: ReturnType<typeof useLive>;
               </div>
             </div>
             <div className="form-grid">
+              <Field label="Speaker that plays the music" help="Cadence waits for its song to end and fades it, before it changes the playlist. Empty: a chapter's music starts at once.">
+                <EntityPicker value={s.music_player} onChange={(v) => setS({ ...s, music_player: v })} domain="media_player" placeholder="None" />
+              </Field>
+              <Field label="Fade between playlists" help="Seconds down, then as many up. 0 changes without a fade; otherwise 5 to 60.">
+                <NumberInput value={s.music_fade_seconds} onChange={(v) => setS({ ...s, music_fade_seconds: v ?? 20 })} min={0} max={60} />
+              </Field>
+            </div>
+            <div className="form-grid">
               <Field label="Calendars">
                 <div className="flex flex-col gap-2">
                   {s.calendars.length ? (

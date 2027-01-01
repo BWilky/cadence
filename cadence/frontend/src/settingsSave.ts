@@ -35,6 +35,8 @@ const TAB_OF: Record<Exclude<keyof Settings, NotShown>, SettingsTab> = {
   motion_entity: "sensors",
   asleep_entity: "sensors",
   spotify_entity: "system",
+  music_player: "system",
+  music_fade_seconds: "system",
   calendars: "system",
   named_conditions: "system",
 };
