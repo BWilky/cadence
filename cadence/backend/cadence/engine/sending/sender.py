@@ -37,9 +37,10 @@ class Send:
     # it ends when it would have, with the lamps going on from where their fade has them.
     fade_left: float | None = None
     # When the chapter's music runs. "once": unless this chapter's music is the music already on, so it starts when the chapter comes
-    # on and a change of look, someone walking back in or a look picked by hand leaves it alone; "run": whatever is on; "keep": what
-    # plays is left.
+    # on and a change of look, someone walking back in or a look picked by hand leaves it alone; "run": whatever is on; "restart": also
+    # when its playlist is the one that plays; "keep": what plays is left.
     music: str = "once"
+    music_when: str | None = None  # "now" or "after_song": what a person answered; None: as the chapter has it (`Chapter.music_now`)
     # False keeps a slow fade out of the status's `transition` (the fade back to the away lights, which has its own state); it changes
     # nothing in what is sent.
     transition: bool = True
@@ -98,7 +99,7 @@ class Sender:
         self._note_fade(send, fade_seconds, lamp_fading)
         # The chapter and look the record is of: the ones fading out, while this look is only what follows them.
         of, look = (closing["chapter_id"], closing["variant_key"]) if closing else (chapter.id, variant.key if variant else None)
-        music_on = self.chapter_music.start(chapter, f"{applied_on}|{of}", s, send.music)
+        music_on = self.chapter_music.start(chapter, f"{applied_on}|{of}", s, send.music, send.music_when)
         if self.only_occupied.record:
             self.only_occupied.record.awaits_arrival = False  # the look is up: nothing waits for someone to be seen any more
         self.look_on.record = {

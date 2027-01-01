@@ -14,7 +14,7 @@ CADENCE = Path(__file__).parents[1] / "cadence"
 ENGINE = CADENCE / "engine" / "engine.py"
 BORROWED = Path(__file__).parent / "data" / "engine_borrowed.json"  # [file, name], each until its own move
 # These never were in `engine.py`: they only stand in the same folders.
-NEVER_THERE = {"hands", "rules", "pause", "quiet", "actions", "lamps", "lamp_runner", "ha_scenes", "journal", "publish"}
+NEVER_THERE = {"hands", "rules", "pause", "quiet", "actions", "lamps", "lamp_runner", "ha_scenes", "journal", "publish", "handover"}
 MOVED = [
     path
     for path in (

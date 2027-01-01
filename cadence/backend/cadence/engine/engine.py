@@ -252,7 +252,8 @@ class Engine:
                 if ran or on.get("choice") is None:
                     run.row.music = self.choices.music_rows(run.chapter, ran)
                     run.row.music_name = self.choices.music_name(ran)
-        self.chapter_music.mark_failed(start.moment.day, found.chapters)
+        self.chapter_music.carry_on(start.connected)
+        self.chapter_music.mark(start.moment.day, found.chapters)
 
     def _report(self, start: Start, day: Settled, found: Found, counts: Counts, wanted: Wanted) -> None:
         """The status as this tick leaves the building, told to the pages and to Home Assistant; and what is kept at a tick's end."""
@@ -356,6 +357,7 @@ class Engine:
 
     async def stop(self) -> None:
         self.exec.cancel_all_fades()
+        self.chapter_music.handover.stop()
         self.lamps.shutdown()  # keeps a lamp fade's saved plan for the restart, whatever is saved on the way out
         try:
             self.outage.stopping()

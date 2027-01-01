@@ -52,7 +52,7 @@ from cadence.store import KIND_RUNTIME, Store
 from cadence.storylines import KIND_STORYLINE
 
 from . import conftest
-from .conftest import FakeHA, make_engine, press
+from .conftest import FakeHA, make_engine, press, without_what_came_since
 from .test_engine import TZ, _configure
 
 RECORD = Path(__file__).parent / "data" / "as_always_0_30.json"
@@ -206,9 +206,9 @@ def _differences(was, now, place: str = "") -> Iterator[str]:
 
 
 def compare(name: str, recorded: list[dict], steps: list[dict]) -> None:
-    """Fail at the first step that is not as recorded, but for `LEFT_OUT` and `READ_AS_ONE`, and say what differs in it."""
+    """Fail at the first step that is not as recorded, but for `LEFT_OUT`, `READ_AS_ONE` and `conftest.CAME_SINCE`, and say what differs in it."""
     assert [step["at"] for step in steps] == [step["at"] for step in recorded]
-    for was, now in zip(_whole(recorded), _whole(steps), strict=True):
+    for was, now in zip(_whole(recorded), _whole(without_what_came_since(steps)), strict=True):
         found = list(_differences(was, now))
         assert not found, f"{name} at {was['at']}:\n" + "\n".join(found)
 

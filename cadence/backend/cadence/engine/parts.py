@@ -45,6 +45,7 @@ from .sending.by_request import ByRequest
 from .sending.chapter_music import ChapterMusic
 from .sending.fade_off import FadeOff
 from .sending.ha_scenes import HASceneSync
+from .sending.handover import Handover
 from .sending.lamp_night import LampNight
 from .sending.lamp_runner import LampRunner, _night_of
 from .sending.look_back import LookBack
@@ -322,7 +323,8 @@ def _what_is_on(engine: Engine, made: Parts, stored: dict, ask: Asks, tell: Tell
         made.lamps.night = _night_of((made.look_on.record or {}).get("date"))  # a real date only
     made.look_lamps = LookLamps(ask, tell, made.choices)
     made.chapter_music = ChapterMusic(
-        stored.get("music_failed"), ask, tell, exec=made.exec, choices=made.choices, remembered=made.remembered, look_on=made.look_on
+        stored.get("music_failed"), ask, tell, exec=made.exec, handover=Handover(stored.get("handover"), ha, made.exec, ask, tell),
+        choices=made.choices, remembered=made.remembered, look_on=made.look_on,
     )
     made.outage = AfterOutage(ha, engine.store, ask, tell, lamps=made.lamps, look_on=made.look_on)
     made.look_back = LookBack(ha, made.place, lamps=made.lamps, hold=made.hold, outage=made.outage, look_on=made.look_on)
@@ -339,7 +341,7 @@ def _overlays(engine: Engine, made: Parts, stored: dict, ask: Asks, tell: Tells)
         storyline_name=lambda: engine.storyline_name(),
         others=lambda: engine.others(),
         stop_fades=lambda: made.sender.stop_fades(),
-        drop_waiting_music=lambda: made.exec.drop_waiting_music(),
+        drop_waiting_music=lambda: made.chapter_music.drop_waiting(),
         put_look_back=made.look_back.put_back,
     )
     made.only_occupied = OnlyOccupied(
@@ -413,6 +415,7 @@ def _reporting(engine: Engine, made: Parts, ask: Asks, tell: Tells) -> None:
         fading_out=lambda: made.timetable.fading_out(),
         chapter_hold=lambda: made.chapter_holds.active,
         away_period=made.away_mode.period_of,
+        music_change=made.chapter_music.handover.status,
     )
     made.publisher = Publisher(ha)
     made.posting = Posting(

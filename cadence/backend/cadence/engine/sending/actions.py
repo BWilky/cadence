@@ -359,8 +359,7 @@ class Executor:
             return True
         try:
             await self._ha_call("media_player", "volume_set", target={"entity_id": entity_id}, data={"volume_level": round(level, 3)})
-        except Exception as exc:  # noqa: BLE001 — the next step may be taken
-            log.debug("fade %s -> %.3f: %s", entity_id, level, exc)
+        except Exception:  # noqa: BLE001 — the next step may be taken
             return False
         return True
 

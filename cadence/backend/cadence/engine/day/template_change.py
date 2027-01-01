@@ -170,8 +170,8 @@ class TemplateChange:
         if when not in ("now", "next_chapter"):
             return f"when must be now or next_chapter, not {when!r}"
         music = str(given("music") or "auto").strip().lower()
-        if music not in ("auto", "keep", "restart"):
-            return f"music must be auto, keep or restart, not {music!r}"
+        if music not in ("auto", "now", "keep", "restart"):
+            return f"music must be auto, now, keep or restart, not {music!r}"
         try:
             fade_minutes = read_fade_minutes(data)
         except ValueError as exc:

@@ -332,13 +332,15 @@ def _keep_unsent(chapters, stored: list[dict] | None) -> None:
                     pass
 
 
-def _keep_ends(chapters, stored: list[dict] | None) -> None:
+def _keep_places(chapters, stored: list[dict] | None) -> None:
     """A page loaded before chapters could end sends places with no `end` at all (today's page always sends it, null
     included). Such a place keeps the end the stored place with its id has, so an old page left open cannot wipe it.
     This covers a place that uses a shared chapter as well, which `_keep_unsent` passes over. A place new to the
-    document has nothing stored to keep."""
+    document has nothing stored to keep. Its tick for changing the music at once is kept in the same way."""
     have = {c.get("id"): c for c in stored or [] if isinstance(c, dict)}
     for ch in chapters or []:
+        if "music_now" not in ch.model_fields_set:
+            ch.music_now = bool((have.get(ch.id) or {}).get("music_now"))
         kept = (have.get(ch.id) or {}).get("end")
         if "end" not in ch.model_fields_set and kept:
             try:
@@ -901,7 +903,7 @@ def build_router(host: Engine | Site) -> APIRouter:
             raise HTTPException(400, "run only when occupied: off scene not found")
         stored = engine.store.get(KIND_TEMPLATE, template_id) or {}
         _keep_unsent(t.chapters, stored.get("chapters"))
-        _keep_ends(t.chapters, stored.get("chapters"))
+        _keep_places(t.chapters, stored.get("chapters"))
         _keep_start_keys(t.chapters, stored.get("chapters"))
         _keep_chapters_conditions(t.chapters, stored.get("chapters"))
         _keep_default(t, stored)
@@ -1086,8 +1088,8 @@ def build_router(host: Engine | Site) -> APIRouter:
             raise HTTPException(400, "date mismatch")
         stored = engine.store.get(KIND_PLAN, day) or {}
         _keep_unsent(plan.chapters, stored.get("chapters"))
-        _keep_ends(plan.chapters, stored.get("chapters"))
-        _keep_ends(plan.extra_chapters, stored.get("extra_chapters"))
+        _keep_places(plan.chapters, stored.get("chapters"))
+        _keep_places(plan.extra_chapters, stored.get("extra_chapters"))
         _keep_start_keys(plan.chapters, stored.get("chapters"))
         _keep_start_keys(plan.extra_chapters, stored.get("extra_chapters"))
         _keep_start_keys(plan.chapter_overrides, stored.get("chapter_overrides"))

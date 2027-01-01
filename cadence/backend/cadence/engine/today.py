@@ -33,6 +33,7 @@ class ByHand:
 
     fade_seconds: float
     music: str  # when the chapter's music runs (`Send.music`)
+    music_when: str | None  # and whether it waits for the song to end (`Send.music_when`)
     new: bool  # the chapter was started early by it; False: the one running, sent again
 
 

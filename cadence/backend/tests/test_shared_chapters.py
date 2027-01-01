@@ -103,13 +103,13 @@ def test_music_is_not_lifted_into_a_use_of_a_shared_chapter():
 
 def test_strip_keeps_only_the_place():
     shared = {f: v for f, v in _def().items() if f in SHARED_FIELDS}
-    used = {**_place("a", "c1"), "end": None, **shared}  # a place now holds an end too
+    used = {**_place("a", "c1"), "end": None, "music_now": False, **shared}  # a place now holds an end too, and when its music changes
     inline = _inline("b", "Evening")
     doc = {"id": "t", "name": "Day", "chapters": [used, inline]}
     before = copy.deepcopy(doc)
     out = strip(doc)
     assert set(out["chapters"][0]) == set(PLACE_FIELDS)
-    assert out["chapters"][0] == {**_place("a", "c1"), "end": None}
+    assert out["chapters"][0] == {**_place("a", "c1"), "end": None, "music_now": False}
     assert out["chapters"][1] == inline
     assert doc == before
 

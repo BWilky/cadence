@@ -73,7 +73,9 @@ class ByRequest:
         self.tick = tick
         self.waiting: ByHand | None = None  # what the next tick is to send; None once it has it
 
-    async def look(self, chapter_id: str | None, variant_key: str | None, *, fade_minutes: float = 0, music: str = "run") -> tuple[bool, str]:
+    async def look(
+        self, chapter_id: str | None, variant_key: str | None, *, fade_minutes: float = 0, music: str = "run", music_when: str | None = None
+    ) -> tuple[bool, str]:
         """Apply a look by hand: whether it was, and in words what came of it (none when there is nothing to
         apply). With no chapter named, or the id of the one running, it goes to the chapter running at this moment
         (`timetable.what_runs`), with its row and its day: after midnight that can be yesterday's, though today has one of the same id.
@@ -95,7 +97,7 @@ class ByRequest:
                 # A look applied by hand counts as someone being there: the timeout starts from now.
                 self.only_occupied.in_use(moment.now, "a look was applied by hand")
             if run.row.by == "hand" and not variant_key and self.tick_sends():
-                self.waiting = ByHand(fade_minutes * 60, music, new)
+                self.waiting = ByHand(fade_minutes * 60, music, music_when, new)
                 try:
                     await self.tick()  # it alone knows who is there, so the look is the one the chapter wants
                 finally:
@@ -106,7 +108,10 @@ class ByRequest:
                 # Picking one of the chapter's looks is a change of look: the music is left alone if it is this chapter's that is on.
                 music = "once" if variant_key else music
                 fade = fade_minutes * 60
-                send = Send(found.today, run, variant, entering_chapter=True, ctx=ctx, manual=True, fade_seconds_override=fade, music=music)
+                send = Send(
+                    found.today, run, variant, entering_chapter=True, ctx=ctx, manual=True, fade_seconds_override=fade,
+                    music=music, music_when=music_when,
+                )
                 await self.sender.send(send)
                 self.tell.wake()
             fading = f", fading over {fade_minutes:g} min" if fade_minutes else ""

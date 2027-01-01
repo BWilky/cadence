@@ -482,12 +482,12 @@ WORD = re.compile(r"\bauto\b", re.IGNORECASE)
 # condition put back to its own rules. Whatever else a line says of `auto` is found.
 OTHER_USES = (
     '"music": "auto"',
-    "# music auto: when the new chapter's music",
-    'swap["music"] == "auto"',
+    "# music auto (and now: auto, without waiting for the song to end): when the new chapter's music",
+    'swap["music"] in ("auto", "now")',
     'str(given("music") or "auto")',
-    'music not in ("auto", "keep", "restart")',
-    'str(data.get("music")).strip().lower() == "auto"',
-    "music must be auto, keep or restart",
+    'music not in ("auto", "now", "keep", "restart")',
+    'asked in ("auto", "now", "after_song")',
+    "music must be auto, now, keep or restart",
     "`value`: on, off, or auto (back to its own rules)",
     '{"on": True, "off": False, "auto": None}',
     "value is missing: send on, off or auto",

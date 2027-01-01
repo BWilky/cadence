@@ -27,6 +27,17 @@ def _listen(listeners: list, cb):
     return off
 
 
+# What a saved document or an answer has gained since the recordings were made, each with its first value: with that value it says
+# nothing, and a recording is held without it. Any other value is a difference as ever.
+CAME_SINCE = {"music_player": None, "music_fade_seconds": 20, "music_now": False}
+
+
+def without_what_came_since(thing):
+    if isinstance(thing, dict):
+        return {k: without_what_came_since(v) for k, v in thing.items() if not (k in CAME_SINCE and v == CAME_SINCE[k])}
+    return [without_what_came_since(v) for v in thing] if isinstance(thing, (list, tuple)) else thing
+
+
 class FakeHA:
     """Stands in for HAClient: a states dict plus a record of service calls."""
 

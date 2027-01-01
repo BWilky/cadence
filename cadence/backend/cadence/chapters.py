@@ -32,7 +32,7 @@ SHARED_FIELDS = (
     "on_hand_change", "hold_minutes", "leave_on",
 )
 # What a place on a template or a day holds of its own.
-PLACE_FIELDS = ("id", "ref", "enabled", "start", "hold", "end")
+PLACE_FIELDS = ("id", "ref", "enabled", "start", "hold", "end", "music_now")
 CHAPTER_LISTS = ("chapters", "extra_chapters")  # a template's chapters; a day's own chapters and its legacy extras
 MISSING_NAME = "(missing chapter)"
 

@@ -403,7 +403,7 @@ class ChapterDef(BaseModel):
 
 class Chapter(BaseModel):
     """A chapter on a template's or a day's list. With a `ref` it is a use of a shared chapter (`ChapterDef`): the
-    store holds only the place (`id`, `ref`, `enabled`, `start`, `hold`) and the store view fills in the rest when the
+    store holds only the place (`chapters.PLACE_FIELDS`) and the store view fills in the rest when the
     template is read. Without one it carries everything itself, as every chapter did before chapters were shared."""
 
     id: str
@@ -421,6 +421,7 @@ class Chapter(BaseModel):
     motion_hold_minutes: float = 5  # how long "motion" stays true after the sensor clears
     reevaluate: bool = True  # switch variant mid-chapter when the sky/motion changes
     music: ChapterMusic | None = None  # runs once when the chapter comes on; its looks carry no music
+    music_now: bool = False  # its music comes on with it; False: it waits for the song that plays to end (the place's own, as `start`)
     pace: ChapterPace | None = None  # its own times for following the sky; None: the building's
     on_hand_change: HandChangeMode = "hold"  # what a change made by hand does while the chapter runs
     hold_minutes: float = Field(default=60, gt=0)  # how long a "hold_for" hold lasts
@@ -890,13 +891,14 @@ class ResolvedChapter(BaseModel):
     end_earliest: str | None = None  # ISO datetime a waiting end can first come, set only where `end_latest` is
     light_from: str | None = None  # a start by light: ISO datetime its window opens (it may start from then until `start`)
     by: Literal["light", "hand"] | None = None  # said only for a start before its time, by light or by a person: `start` is then when it started
+    music_new: bool = False  # its music would change what plays now
 
     @model_serializer(mode="wrap")
     def _without_an_unset_new_key(self, handler):
-        """A row that does not use them is dumped as it always was: `end_earliest`, `light_from` and `by` are keys only where they say something."""
+        """A row that does not use them is dumped as it always was: these are keys only where they say something."""
         out = handler(self)
-        for key in ("end_earliest", "light_from", "by"):
-            if out.get(key) is None:
+        for key in ("end_earliest", "light_from", "by", "music_new"):
+            if not out.get(key):
                 out.pop(key, None)
         return out
 
@@ -1049,11 +1051,13 @@ class EngineStatus(BaseModel):
     closing: dict | None = None
     # {since, until} (ISO) while Cadence is switched off; `until` None: until somebody switches it on. Dumped only then
     paused: dict | None = None
+    # {state: "waiting" | "changing", chapter, until} while a change of music is under way (`Handover.status`). Dumped only then
+    music_change: dict | None = None
 
     @model_serializer(mode="wrap")
     def _without_what_there_is_not(self, handler):
         out = handler(self)
-        for key in ("carried", "after_midnight", "closing", "paused"):
+        for key in ("carried", "after_midnight", "closing", "paused", "music_change"):
             if not out.get(key):
                 out.pop(key, None)
         return out

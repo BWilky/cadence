@@ -65,7 +65,7 @@ class Handover:
         # had before it was first turned down, for as long as it is owed.
         kept = stored or {}
         self.change = self._read(kept.get("change"))
-        self.since = datetime.fromisoformat(kept["since"]) if kept.get("since") else self._now()
+        self.since: datetime | None = datetime.fromisoformat(kept["since"]) if kept else None  # (None: none has begun yet)
         self.stage: str = kept.get("stage", "waiting")
         self.level: float | None = kept.get("level")
         # As last looked at, once a second while a change is under way.
@@ -107,7 +107,8 @@ class Handover:
         else:
             self.change, self.since = change, self._now()
             self.stage = "waiting" if self._playing() and not change.now else "fading"
-            self._title = self._began = None
+            self._title = self._began = self._ends = None
+            self._look()
             if self.stage == "waiting":
                 self.tell.log("info", "music", "The music changes when this song ends", {"chapter_id": change.chapter_id})
         self.task = asyncio.create_task(self._go(on_result))
@@ -251,8 +252,12 @@ class Handover:
     async def _send(self, level: float) -> bool:
         if self.level is None:
             return False
-        self._sent = [s for s in self._sent if self._now() - s[0] <= LAG] + [(self._now(), level)]
-        return await self.exec.step_volume(self._speaker(), level)
+        was = self._sent
+        self._sent = [s for s in was if self._now() - s[0] <= LAG] + [(self._now(), level)]  # (before: the speaker can say so first)
+        took = await self.exec.step_volume(self._speaker(), level)
+        if not took:
+            self._sent = was  # the speaker is where it was: that is nobody's hand
+        return took
 
     async def _beat(self) -> None:
         await self.sleep(1)

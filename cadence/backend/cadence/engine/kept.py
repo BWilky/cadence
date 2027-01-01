@@ -19,7 +19,7 @@ from .sending.look_on import LookOn
 from .timetable.remembered import Remembered
 
 # Not written while there is nothing to say, so that a site that does not use them has the record it always had.
-WHILE_THERE_IS_ONE = {"ended", "early", "hand_seen", "calendar_says", "judged_on", "dry_hold", "pause"}
+WHILE_THERE_IS_ONE = {"ended", "early", "hand_seen", "calendar_says", "judged_on", "dry_hold", "pause", "handover"}
 
 
 class Kept:
@@ -80,6 +80,7 @@ class Kept:
             "dry_hold": self.hold.stored_dry(),
             "pause": self.switch.stored(),
             "music_failed": self.chapter_music.stored(),
+            "handover": self.chapter_music.handover.stored(),
             "presence": self.only_occupied.stored(),
             "away": self.away_mode.stored(),
             "transition": transition,

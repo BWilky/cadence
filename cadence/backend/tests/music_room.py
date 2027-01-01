@@ -90,6 +90,10 @@ class Room:
 
     # ------------------------------------------------------------------ time
     async def sleep(self, seconds: float) -> None:
+        """What the handover waits with: the clock goes on at once."""
+        await self.passes(seconds)
+
+    async def passes(self, seconds: float) -> None:
         self.now += timedelta(seconds=seconds)
         for t, do in [a for a in self.at if a[0] <= self.t]:
             self.at.remove((t, do))

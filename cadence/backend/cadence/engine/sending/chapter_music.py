@@ -13,6 +13,7 @@ from ..schedule import add_days
 from ..ties import Asks, Tells
 from ..timetable.remembered import Remembered
 from .actions import Executor
+from .handover import Change, Handover
 from .look_on import LookOn
 
 MAX_MUSIC_ERROR = 200  # characters of a refused music action's error kept for the status entity
@@ -26,6 +27,7 @@ class ChapterMusic:
         tell: Tells,
         *,
         exec: Executor,
+        handover: Handover,
         choices: Choices,
         remembered: Remembered,
         look_on: LookOn,
@@ -33,6 +35,7 @@ class ChapterMusic:
         self.ask = ask
         self.tell = tell
         self.exec = exec
+        self.handover = handover  # when and how what plays changes
         self.choices = choices
         self.remembered = remembered
         self.look_on = look_on
@@ -44,14 +47,14 @@ class ChapterMusic:
     def stored(self) -> dict[str, dict[str, str]]:
         return self.failed
 
-    def start(self, chapter: Chapter, key: str, s: Settings, mode: str) -> dict:
-        """Start the chapter's music if it is due (`mode`: `Send.music`), and return what is on for the applied record, which is
-        `key`'s ("<date>|<chapter id>"): `key` is the chapter whose music has been settled, `ran` whether that chapter's own
+    def start(self, chapter: Chapter, key: str, s: Settings, mode: str, when: str | None = None) -> dict:
+        """Start the chapter's music if it is due (`mode` and `when`: `Send.music`, `Send.music_when`), and return what is on for the
+        applied record, which is `key`'s ("<date>|<chapter id>"): `key` is the chapter whose music has been settled, `ran` whether that chapter's own
         music was started, `choice` the music choice it ran with, `sig` what plays (see `signature`).
 
         The music choice is judged here, once: on the chapter's own date, with sensors as they are now."""
         on = self.look_on.music_on()
-        if mode == "keep" or (mode != "run" and on.get("key") == key):
+        if mode == "keep" or (mode == "once" and on.get("key") == key):
             return {**on, "key": key}
         try:
             day_of = date.fromisoformat(key.split("|")[0])
@@ -70,8 +73,18 @@ class ChapterMusic:
             f"Music for '{chapter.name}'" + (f" · {name}" if name else ""),
             {"chapter_id": chapter.id, "choice": choice.id if choice else None, "actions": len(actions), "dry_run": self.ask.dry_run()},
         )
-        self.exec.run_music_actions(actions, partial(self._result, key, self.tries))
+        now = chapter.music_now if when is None else when == "now"
+        self.handover.begin(Change(key, chapter.id, actions, now=now, even_if_on=mode == "restart"), partial(self._result, key, self.tries))
         return {"key": key, "ran": True, "choice": choice.id if choice else None, "sig": self.signature(actions)}
+
+    def carry_on(self, connected: bool) -> None:
+        """Once a tick: a change of music that a restart or a refusal left undone."""
+        self.handover.carry_on(connected, lambda key: partial(self._result, key, self.tries))
+
+    def drop_waiting(self) -> None:
+        """Cadence is switched off: music that waits, for its delay or for a song to end, is not started after all."""
+        self.exec.drop_waiting_music()
+        self.handover.drop()
 
     def _result(self, key: str, attempt: int, where: str, m: MusicAction, error: str | None) -> None:
         """A chapter's music action has run. Remember a refusal for the timeline; forget it once the action works."""
@@ -96,14 +109,16 @@ class ChapterMusic:
         self.tell.save()
         self.tell.wake()  # the status entity should say so now, not at the next tick
 
-    def mark_failed(self, day: date, chapters: list[ResolvedChapter]) -> None:
-        """Put `failed` and `error` on the music actions of today's rows that Home Assistant refused."""
+    def mark(self, day: date, chapters: list[ResolvedChapter]) -> None:
+        """What today's rows say of their music beside what it is: whether it would change what plays now (`music_new`), and the actions
+        Home Assistant refused (`failed` and `error`)."""
         keep = {day.isoformat(), add_days(day, -1).isoformat()}
         if any(k.split("|")[0] not in keep for k in self.failed):
             self.remembered.prune(day)
             self._heard = {k: v for k, v in self._heard.items() if k[0].split("|")[0] in keep}
             self.tell.save()
         for r in chapters:
+            r.music_new = self.handover.would_change([(m["ref"], MusicAction(**m)) for m in r.music])
             failed = self.failed.get(f"{day.isoformat()}|{r.chapter_id}")
             for m in r.music if failed else []:
                 error = failed.get(self._ref(m.get("ref", ""), m.get("kind", ""), m.get("entity_id", "")))

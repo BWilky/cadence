@@ -292,6 +292,7 @@ def _row(r: Any) -> dict[str, Any]:
         "music": music_summary(r.music),
         # Only when a music condition applies on the day ("Christmas"): the chapter's own music has no name.
         **({"music_name": r.music_name} if r.music_name else {}),
+        **({"music_new": True} if r.music_new else {}),  # only when it would change what plays now
     }
 
 
@@ -377,6 +378,8 @@ def build_entities(
         "events": [e for e in st.events if not (e.get("type") == "sensor" and e.get("which") == "sky")],
         "events_dropped": st.events_dropped,
         "transition": st.transition,
+        # {state: waiting or changing, chapter, until}, only while a change of music is under way.
+        **({"music_change": st.music_change} if st.music_change else {}),
         "tomorrow": st.tomorrow,
     }
     size = _size(attrs)

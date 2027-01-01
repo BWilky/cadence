@@ -81,14 +81,16 @@ async def handle(engine: Engine, data: dict, context: dict | None = None) -> boo
 
 async def start_chapter(engine: Engine, data: dict) -> tuple[bool, str]:
     """A chapter started by hand, from a command or from the app's own route."""
-    # With `"music": "auto"` the chapter's own music that is on goes on; without it, it is started again.
-    music = "once" if str(data.get("music")).strip().lower() == "auto" else "run"
+    # With `"music": "auto"` the chapter's own music that is on goes on; without it, it is started again. "now" and "after_song" do
+    # the same, with a person's answer to when what plays is changed.
+    asked = str(data.get("music")).strip().lower()
+    music, music_when = "once" if asked in ("auto", "now", "after_song") else "run", asked if asked in ("now", "after_song") else None
     try:
         fade = read_fade_minutes(data) or 0
     except ValueError as exc:
         return False, str(exc)
     look = data.get("variant_key") or data.get("variant") or None
-    return await engine.by_request.look(data.get("chapter_id") or None, look, fade_minutes=fade, music=music)
+    return await engine.by_request.look(data.get("chapter_id") or None, look, fade_minutes=fade, music=music, music_when=music_when)
 
 
 async def _run(engine: Engine, cmd: str, data: dict, who: str | None) -> tuple[bool, str]:

@@ -42,6 +42,7 @@ class Status:
         fading_out: Callable[[], bool],
         chapter_hold: Callable[[], dict | None],
         away_period: Callable[[date], AwayPeriod | None],
+        music_change: Callable[[], dict | None],
     ) -> None:
         self.ha = ha
         self.ask = ask
@@ -57,6 +58,7 @@ class Status:
         self.fading_out = fading_out  # whether the running chapter is fading out to the default beneath
         self.chapter_hold = chapter_hold  # a chapter that keeps the next one waiting
         self.away_period = away_period
+        self.music_change = music_change  # the change of music under way
 
     def make(
         self,
@@ -145,6 +147,7 @@ class Status:
             last_apply=self.ask.applied(),
             hand_change=self.telling.hand_change,
             transition=transition,
+            music_change=self.music_change(),
             **self.overlays.shown(t.moment),
         )
         st.events, st.events_dropped = self.day_journal.close(t.now, left_in)

@@ -130,11 +130,11 @@ class NextLook:
                 self.hold.release("released by away mode", "away")
             else:
                 self.hold.release("released by template change", "template")
-        # music auto: when the new chapter's music is what already plays, it is left playing
+        # music auto (and now: auto, without waiting for the song to end): when the new chapter's music is what already plays, it is left playing
         music = run.chapter.music
         actions = music.actions(self.choices.music(run.chapter, run.day, day.moment.s, live=True)) if music else []
         same_music = self.chapter_music.signature(actions) == self.look_on.music_on().get("sig")
-        keep_music = swap["music"] == "keep" or (swap["music"] == "auto" and same_music)
+        keep_music = swap["music"] == "keep" or (swap["music"] in ("auto", "now") and same_music)
         swap.update(outcome="applied", chapter=run.row.chapter_id, variant=wanted.key)
         return Send(
             found.today,
@@ -143,7 +143,8 @@ class NextLook:
             entering_chapter=True,
             ctx=wanted.ctx,
             fade_seconds_override=swap["fade_seconds"],
-            music="keep" if keep_music else "run",
+            music="keep" if keep_music else "restart" if swap["music"] == "restart" else "run",
+            music_when="now" if swap["music"] == "now" else None,
             prefix=swap.get("prefix") or "Template change → ",
             transition=swap.get("transition", True),
         )
@@ -159,6 +160,7 @@ class NextLook:
             manual=not by_hand.new,
             fade_seconds_override=by_hand.fade_seconds,
             music=by_hand.music,
+            music_when=by_hand.music_when,
             prefix="Started early: " if by_hand.new else None,
         )
 
