@@ -2631,7 +2631,7 @@ data:
 | `chapter_id` | The chapter, by the `id` in `sensor.cadence_playlists` |
 | `choice` | Which of its playlists: empty for its own, else the `choice` of a line, for its other music |
 | `media_id` | The playlist or album, as a Spotify URI |
-| `media_title`, `media_image` | Its name, and the address of its cover (`https://`) |
+| `media_title`, `media_image` | Its name, and the address of its cover (`https://`). Without a name Cadence shows the URI |
 
 It plays from the next time the chapter starts, in every template that uses the chapter; what is playing plays on. Only a chapter that
 plays something from Spotify already can be changed, and nothing but the playlist changes.

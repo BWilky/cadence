@@ -4607,7 +4607,8 @@ in this repository. That is a debt. Go through these again when the router, the 
 ### A playlist is changed while its chapter runs
 - **Scenario:** the coffee bar is open, and somebody gives it another playlist.
 - **Catch (would have):** the chapter's music differs from what it started with, so it is started again over the people there.
-- **Rule now:** a chapter's music runs once each time it comes on, whatever is saved meanwhile. The new one plays at its next start.
+- **Rule now:** a save starts nothing: a chapter's music runs once, when it comes on. The new one plays at its next start. Switching the
+  day's template is such a start ("A template switched after its chapter's playlist was changed").
 - **Guarded by:** `test_playlists.py::test_a_save_while_it_runs_sends_nothing`.
 
 ### The chapter or its other music went while the card was open
@@ -4768,6 +4769,10 @@ A name that is a link leads to the case in full, below the table.
 | [Music that waited when Cadence was switched off](#music-that-waited-when-cadence-was-switched-off) | Switched off within the music's delay, or while it waits for a song to end, and on again before the next chapter | 1 | 2 | 2 | It counts as started; starting the chapter by hand starts it | A building reports it |
 | [What a change of music cannot tell](#what-a-change-of-music-cannot-tell) | A favourite or a file as playlist; music on another speaker than the one chosen; a pause within seconds of a start; two storylines with music; an outage during the wait | 1 | 2 | 2 | None is set up on the building, or a start or a pause by hand puts it right | A building reports it |
 | [A chapter that starts while the music is paused](#a-chapter-that-starts-while-the-music-is-paused) | Music paused by hand, and a chapter with a playlist of its own starting before it is played again | 1 | 3 | 3 | How long a pause counts is for the owner to decide | A chapter in the middle of the day gets music |
+| [A template switched after its chapter's playlist was changed](#a-template-switched-after-its-chapters-playlist-was-changed) | The playlist of the chapter that is on changed, and before it ends today's template switched to one with the same chapter then | 1 | 2 | 2 | The switch starts the chapter, with what it plays now; "Keep music as is" in the same sheet leaves it | Somebody is surprised by it |
+| [A playlist changed from a card while its chapter is open in Cadence](#a-playlist-changed-from-a-card-while-its-chapter-is-open-in-cadence) | Somebody in the chapter's editor at that moment, who then saves | 1 | 3 | 3 | So it is for two people who edit one chapter; the card shows what is stored | The editor saves only what was changed |
+| [Another playlist for music that waits already](#another-playlist-for-music-that-waits-already) | The playlist changed in the minutes its chapter's music waits for a song to end | 1 | 2 | 2 | What waits is what the chapter came on with; the next start is right | A building reports it |
+| [A chapter that starts playlists on two players](#a-chapter-that-starts-playlists-on-two-players) | One chapter with two Spotify players | 1 | 1 | 1 | The card changes the first; the other is changed in Cadence | A building has one |
 | [A volume fade that begins just after the switch](#a-volume-fade-that-begins-just-after-the-switch) | A press in the moment Home Assistant takes to answer the fade's first call | 1 | 2 | 2 | The fade is not there yet to be stopped; it ends at the volume it was to reach | A building reports it |
 | [A fade from before a restart, and the switch](#a-fade-from-before-a-restart-and-the-switch) | A restart in the middle of a fade, and Cadence switched off before it is over | 1 | 2 | 2 | Cadence no longer knows of it, as for a manual hold | A building reports it |
 | [The 0.31.0 upgrade: a storyline that was off for the day](#the-0310-upgrade-a-storyline-that-was-off-for-the-day) | An update in the small hours, with that pressed after midnight (see [Upgrades and stored documents](#upgrades-and-stored-documents)) | 1 | 2 | 2 | It is over with the morning, as every "rest of today" | No building comes from 0.30.0 or earlier any more |
@@ -5373,6 +5378,13 @@ the middle of it: Cadence takes that for somebody's hand.
 ### A playlist changed from a card while its chapter is open in Cadence
 The chapter's page saves the chapter whole, so saving there puts back the playlist it was opened with. Needs somebody in the editor at that
 moment; the card shows what is stored, and it is changed again in seconds. The same holds of two people editing one chapter.
+
+### A template switched after its chapter's playlist was changed
+Coffee is on and is given another playlist; then today is switched to a template with Coffee at the same time. The switch starts the new
+template's chapter, and leaves the music alone only when it is what plays already: now it is not, so the new playlist starts.
+
+### A chapter that starts playlists on two players
+The card lists and changes the first of them (`models.spotify_action`).
 
 ### Another playlist for music that waits already
 The chapter has come on and its music waits for a song to end; the change then still is to the playlist from before. 10 minutes at most,
