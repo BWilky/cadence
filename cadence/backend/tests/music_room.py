@@ -29,6 +29,8 @@ class Room:
         self.stops_after: list[float] = []  # each start of a playlist pauses by itself after so many seconds
         self._stop_at: datetime | None = None
         self.refused: set[str] = set()  # services the speaker refuses
+        self.reports_late = 0  # seconds until the speaker says a level it took
+        self.real = 0.3  # the level it has, whatever it says
         self.heard: list[tuple[float, str, object]] = []  # (seconds since the room began, what, value)
         self.zero = now
         self.at: list[tuple[float, object]] = []  # what a test wants done at a moment
@@ -41,7 +43,7 @@ class Room:
     def plays(self, context: str, *, length: float | None = 200, at: float = 0, volume: float = 0.3, songs: int | None = None) -> None:
         self.state, self.context, self.length, self.songs_left = "playing", f"spotify:playlist:{context}", length, songs
         self.title, self.began = self.title + 1, self.now - timedelta(seconds=at)
-        self.attrs["volume_level"] = volume
+        self.attrs["volume_level"] = self.real = volume
         self._tell()
 
     def zone(self, entity_id: str, volume: float) -> None:
@@ -54,8 +56,8 @@ class Room:
 
     def turn(self, volume: float) -> None:
         """Somebody's hand on the volume."""
-        self.attrs["volume_level"] = volume
-        self._tell()
+        self.real = volume
+        self._says(volume)
 
     def gone(self) -> None:
         self.state = "unavailable"
@@ -122,8 +124,7 @@ class Room:
             if service == "volume_set":
                 self.heard.append((self.t, "volume", (entity, data["volume_level"])))
                 if entity == SPEAKER:
-                    self.attrs["volume_level"] = data["volume_level"]
-                    self._tell()
+                    self.turn(data["volume_level"])
                 else:
                     self._write(entity, "on", {"volume_level": data["volume_level"]})
             elif service in ("media_pause", "media_stop"):
@@ -142,6 +143,16 @@ class Room:
             return None
 
         return take
+
+    def _says(self, volume: float) -> None:
+        def say() -> None:
+            self.attrs["volume_level"] = volume
+            self._tell()
+
+        if self.reports_late:
+            self.at.append((self.t + self.reports_late, say))
+        else:
+            say()
 
     def _tell(self) -> None:
         song = {}

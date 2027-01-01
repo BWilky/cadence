@@ -186,6 +186,24 @@ async def test_back_to_the_playlist_that_is_on(day):
     assert day.names == [] and day.levels == [] and "music_change" not in day.status
 
 
+@pytest.mark.parametrize("command", [{"command": "schedule"}, {"command": "template", "template_id": "quiet"}])
+async def test_what_an_early_start_still_waits_for_goes_with_it(fake_ha, store, tmp_path, command):
+    day = Day(fake_ha, store, tmp_path, afternoon={"music": None}, dinner={"music": None})
+    await day.tick()
+    quiet = Template(id="quiet", name="Quiet", chapters=[_ch("calm", clock("07:00"), "dinner")])
+    day.engine.store.put(KIND_TEMPLATE, "quiet", quiet.model_dump())
+    await day.press(chapter_id="evening", music="after_song")
+    await day.until(16, 56)
+    assert day.status["music_change"]["state"] == "waiting"
+    assert await commands.handle(day.engine, command)
+    await day.turns()
+    await day.until(17, 10)
+    assert day.names == [] and day.volume == 0.4 and "music_change" not in day.status
+    if command["command"] == "schedule":
+        await day.until(18, 35)
+        assert day.names == ["late"]  # at its own time it comes
+
+
 async def test_the_running_chapter_started_again_leaves_its_playlist(day):
     await day.press()
     await day.until(16, 59)

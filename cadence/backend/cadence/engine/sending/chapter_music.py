@@ -74,11 +74,16 @@ class ChapterMusic:
             {"chapter_id": chapter.id, "choice": choice.id if choice else None, "actions": len(actions), "dry_run": self.ask.dry_run()},
         )
         now = chapter.music_now if when is None else when == "now"
-        self.handover.begin(Change(key, chapter.id, actions, now=now, even_if_on=mode == "restart"), partial(self._result, key, self.tries))
+        change = Change(key, chapter.id, actions, now=now, even_if_on=mode == "restart", early=key in self.remembered.early)
+        self.handover.begin(change, partial(self._result, key, self.tries))
         return {"key": key, "ran": True, "choice": choice.id if choice else None, "sig": self.signature(actions)}
 
     def carry_on(self, connected: bool) -> None:
-        """Once a tick: a change of music that a restart or a refusal left undone."""
+        """Once a tick: a change of music that a restart or a refusal left undone. What still waits for a chapter started early goes
+        when that start was taken back."""
+        change = self.handover.change
+        if change is not None and change.early and change.key not in self.remembered.early and self.handover.stage != "started":
+            self.handover.drop()
         self.handover.carry_on(connected, lambda key: partial(self._result, key, self.tries))
 
     def drop_waiting(self) -> None:

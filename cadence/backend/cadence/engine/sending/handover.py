@@ -21,7 +21,8 @@ MAX_WAIT = timedelta(minutes=10)  # for a song to end
 SHORT_S = 5.0  # no fade is shorter; and a song that stops within this of its end has run out: nobody paused it
 PAUSED_AFTER_S = 3  # silent for this long, and not for a moment between two songs
 CHECK_S, STEADY_S = 15, 5  # within so long after its start music must have played for so long on end
-NEAR, LAG = 0.02, timedelta(seconds=4)  # a level reported this near to one sent, this lately, is Cadence's own
+NEAR = 0.02  # a level reported this near to one sent is that one
+PLAYING = ("playing", "buffering")
 STARTS = ("spotify_context", "play_playlist", "play")
 VOLUMES = ("volume_set", "volume_fade")
 NOT_ON = "The music did not start playing"
@@ -36,6 +37,7 @@ class Change:
     actions: list[tuple[str, MusicAction]]
     now: bool = False  # it does not wait for the song to end
     even_if_on: bool = False  # also when that playlist is the one that plays
+    early: bool = False  # its chapter was started before its time
 
 
 class _Paused(Exception):
@@ -74,7 +76,7 @@ class Handover:
         self._ends: datetime | None = None
         self._left: float | None = None  # seconds left of the song, when it last played
         self._silent = 0  # seconds
-        self._sent: list[tuple[datetime, float]] = []  # the levels sent lately
+        self._sent: list[float] = []  # the levels sent since it was first turned down, from the one the speaker last said
         self._asked: tuple[str | None, datetime] | None = None  # the playlist started last, and when
 
     def stored(self) -> dict | None:
@@ -184,7 +186,7 @@ class Handover:
         """Turn the speaker down over what is left of the song, and keep its level. Silent, it goes to nothing at once."""
         fade, at = self.ask.settings().music_fade_seconds, self._volume()
         if self.level is None and fade and at and not self._said_of("is_volume_muted"):
-            self.level = at
+            self.level, self._sent = at, [at]
         self._said()
         if self.level is None:
             return
@@ -238,8 +240,10 @@ class Handover:
 
     async def _fade(self, to: float, seconds: float, *, may_pause: bool = False) -> bool:
         """One step a second. Whether the speaker took the last. Somebody's hand on the volume ends it: no level is owed then."""
-        start, steps, took = self._volume() or 0, max(1, round(seconds)), False
-        self._sent = [(self._now(), start)]
+        if not self._sent:  # (after a restart)
+            self._sent = [self._volume() or 0]
+        start, took = self._sent[-1], False
+        steps = max(1, round(seconds)) if start != to else 1
         for i in range(1, steps + 1):
             took = await self._send(start + (to - start) * i / steps)
             if steps > 1:
@@ -253,7 +257,7 @@ class Handover:
         if self.level is None:
             return False
         was = self._sent
-        self._sent = [s for s in was if self._now() - s[0] <= LAG] + [(self._now(), level)]  # (before: the speaker can say so first)
+        self._sent = [*was, level]  # (before: the speaker can say so first)
         took = await self.exec.step_volume(self._speaker(), level)
         if not took:
             self._sent = was  # the speaker is where it was: that is nobody's hand
@@ -277,9 +281,12 @@ class Handover:
             self._silent += 1
         at = self._volume()
         if self.level is not None and self._sent and at is not None:
-            own = [level for when, level in self._sent if now - when <= LAG] or [self._sent[-1][1]]
-            if all(abs(at - level) > NEAR for level in own):
+            # However late the speaker says a level, it says them in the order they were sent. Any other is somebody's.
+            said = next((i for i, level in enumerate(self._sent) if abs(at - level) <= NEAR), None)
+            if said is None:
                 self.level = None
+            else:
+                self._sent = self._sent[said:]
 
     def _has_run_out(self) -> bool:
         """Whether the songs have come to their end. Silent with more of the song to come, somebody paused it."""
@@ -301,10 +308,10 @@ class Handover:
         if m.kind != "spotify_context" or not self._playing():
             return False
         state = self.ha.states.get(m.entity_id) or {}
-        said, when = state.get("attributes") or {}, state.get("last_updated")
+        said, when = state.get("attributes") or {}, state.get("last_updated")  # (it keeps its playlist while it is paused)
         if self._asked and when and datetime.fromisoformat(str(when)) < self._asked[1]:
             return self._asked[0] == m.media_content_id  # Spotify has said nothing since that was started
-        return m.media_content_id in (said.get("media_context_content_id"), said.get("sp_context_uri"))
+        return state.get("state") in PLAYING and m.media_content_id in (said.get("media_context_content_id"), said.get("sp_context_uri"))
 
     def _set_zones(self, actions: list[tuple[str, MusicAction]], playing: bool, on_result: MusicResult) -> None:
         """Where and how loud. While music plays a zone goes to its level from where it is, and one that is there is left alone."""
@@ -344,7 +351,7 @@ class Handover:
         return self._state().get("state") not in (None, "unavailable", "unknown")
 
     def _playing(self) -> bool:
-        return self._state().get("state") in ("playing", "buffering")
+        return self._state().get("state") in PLAYING
 
     def _now(self) -> datetime:
         return self.ask.now().astimezone(UTC)  # (so that an hour the clocks go back is not waited twice)

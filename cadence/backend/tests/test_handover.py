@@ -56,7 +56,7 @@ class Hall(Room):
         """Until nothing is under way any more."""
         for _ in range(3):
             if self.handover.task is not None:
-                await self.handover.task
+                await asyncio.wait({self.handover.task})  # (a newer change may have ended it)
             await asyncio.gather(*self.handover.exec.tasks())
 
 
@@ -216,6 +216,39 @@ async def test_someone_changes_the_volume_during_the_fade(hall, when):
     await hall.run()
     assert hall.volume == 0.7 and hall.started == [("coffee", 20)]
     assert not [t for t, _ in hall.levels if t > when]
+
+
+@pytest.mark.parametrize("late", [2, 5, 11, 25])
+async def test_a_level_said_late_is_nobodys_hand(hall, late):
+    hall.plays("old", length=200, at=60, volume=0.32)
+    hall.reports_late = late
+    hall.begin(COFFEE)
+    await hall.run()
+    assert hall.real == 0.32 and hall.handover.stored() is None
+
+
+async def test_a_hand_is_known_though_the_speaker_says_it_late(hall):
+    hall.plays("old", length=200, volume=0.9)
+    hall.reports_late = 5
+    hall.when(10, lambda: hall.turn(0.1))  # lower than anything sent yet
+    hall.when(10, lambda: setattr(hall, "refused", {"volume_set"}))  # (and the fade does not talk over it meanwhile)
+    hall.begin(change(playlist("coffee"), now=True))
+    await hall.run()
+    assert hall.real == 0.1 and hall.handover.level is None
+
+
+async def test_now_while_it_is_silent_does_not_fade_silence(hall):
+    hall.plays("old", length=200)
+    hall.when(22, lambda: hall.begin(change(playlist("other"), now=True)))
+    hall.begin(change(playlist("coffee"), now=True))
+    await hall.run()
+    assert hall.started == [("coffee", 20), ("other", 22)] and hall.volume == 0.3
+
+
+async def test_a_playlist_spotify_has_paused_is_not_on(hall):
+    hall.plays("coffee")
+    hall._write(SPOTIFY, "paused", {"sp_context_uri": "spotify:playlist:coffee"})  # somebody's own music, from elsewhere
+    assert hall.handover.would_change(COFFEE.actions)
 
 
 async def test_a_zone_at_its_level_is_left_alone(hall):

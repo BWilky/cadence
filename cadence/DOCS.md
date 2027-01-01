@@ -993,7 +993,7 @@ Connections, and a change of music goes like this:
   zero* is for a start in silence.
 - **Somebody pauses the music while it waits:** it stays paused, and the change is dropped. **Somebody turns the speaker's volume
   during the fade:** their volume stays, and the playlist still changes.
-- Another chapter that starts meanwhile, with music of its own, takes over. Switching Cadence off drops the change, and gives the
+- Another chapter that starts meanwhile, with music of its own, takes over. **Back to schedule** drops what the early chapter still waits for. Switching Cadence off drops the change, and gives the
   speaker its volume back at once. A restart goes on with it.
 - When the music does not stay on after it was started, it is started once more; then the timeline says that it did not start.
 

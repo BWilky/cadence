@@ -4571,6 +4571,13 @@ in this repository. That is a debt. Go through these again when the router, the 
   A step that was refused is not counted as sent: the speaker's own level then looked like somebody's hand.
 - **Guarded by:** `test_handover_days.py::test_the_level_always_comes_back`.
 
+### A speaker that says its volume late
+- **Scenario:** Home Assistant is busy, and hears of each step of the fade 5 or 10 seconds after it was sent.
+- **Catch (did):** a level sent more than 4 seconds ago looked like somebody's hand. Cadence let go, and the speaker stayed turned down.
+- **Rule now:** no time decides it. Late or not, levels are said in the order they were sent; only another one is somebody's hand.
+- **Guarded by:** `test_handover.py::test_a_level_said_late_is_nobodys_hand`, `::test_a_hand_is_known_though_the_speaker_says_it_late`,
+  `::test_someone_changes_the_volume_during_the_fade`.
+
 ### A pause for a speech while music waits
 - **Scenario:** the music is to change when the song ends, and somebody pauses it.
 - **Catch (would have):** silence reads as "nothing playing", and the new playlist starts over the speaker.
@@ -4588,10 +4595,12 @@ in this repository. That is a debt. Go through these again when the router, the 
 
 ### Two people, two chapters, one song
 - **Scenario:** Evening's music waits; somebody starts another chapter, or presses Back to schedule.
-- **Rule now:** the newest change takes the place of the one that waits. Back at the playlist that is on, nothing changes at all. A chapter
-  with no music, or that only sets zones, lets the waiting playlist come.
+- **Catch (did):** Back to schedule, to a chapter with no music of its own, left Evening's playlist waiting, and it came at the end of the song.
+- **Rule now:** the newest change takes the place of the one that waits. Back at the playlist that is on, nothing changes at all. What waits
+  for a chapter started early goes when that start is taken back. A chapter with no music, or that only sets zones, otherwise lets the
+  waiting playlist come.
 - **Guarded by:** `test_handover_days.py::test_the_newest_change_wins`, `::test_back_to_the_playlist_that_is_on`,
-  `::test_a_chapter_without_music_leaves_the_wait_alone`, `::test_a_chapter_that_only_sets_the_zones_leaves_the_wait_alone`.
+  `::test_what_an_early_start_still_waits_for_goes_with_it`, `::test_a_chapter_without_music_leaves_the_wait_alone`, `::test_a_chapter_that_only_sets_the_zones_leaves_the_wait_alone`.
 
 ## A chapter started early
 
@@ -5336,7 +5345,10 @@ chapter, it does not start. Read, not tried; for a song, `test_handover_days.py:
 Each is unlikely, and puts right what it can. A playlist started as a favourite or a file (`play_playlist`) is not known to be the one
 that is on, and starts again. A chapter that plays on another speaker than the one chosen is checked on the wrong one: it is started
 twice, and said not to play. Somebody who pauses within seconds of a start is answered with one more start. Two storylines with music on
-one speaker do not know of each other's changes. After more than 20 minutes away, music that waited is not started.
+one speaker do not know of each other's changes. After more than 20 minutes away, music that waited is not started. A pause in the last 5
+seconds of a song looks like the end of the songs, and the new playlist starts. A speaker that goes away during the wait is waited for, 10
+minutes at most. Another automation that turns the speaker down and back during the 45 seconds of a fade gives back the level it found in
+the middle of it: Cadence takes that for somebody's hand.
 
 ### A volume fade that begins just after the switch
 A volume fade whose first call Home Assistant has not answered yet when Cadence is switched off, or a manual hold begins,
