@@ -4561,6 +4561,38 @@ in this repository. That is a debt. Go through these again when the router, the 
 - **Rule now:** "On now", and it can be ended there.
 - **Guarded by:** by hand.
 
+## From one playlist to the next (0.34.0)
+
+### The speaker left turned down
+- **Scenario:** in the middle of a change of music Cadence restarts, Home Assistant goes away, the speaker refuses a call, somebody
+  pauses, Cadence is switched off, or another chapter starts.
+- **Catch (would have):** the speaker stays at whatever the fade had reached; or the next change takes that for its level.
+- **Rule now:** the level from before the *first* fade is kept (saved too) until the speaker has taken it back, and every tick tries again.
+  A step that was refused is not counted as sent: the speaker's own level then looked like somebody's hand.
+- **Guarded by:** `test_handover_days.py::test_the_level_always_comes_back`.
+
+### A pause for a speech while music waits
+- **Scenario:** the music is to change when the song ends, and somebody pauses it.
+- **Catch (would have):** silence reads as "nothing playing", and the new playlist starts over the speaker.
+- **Rule now:** silent with more than 5 seconds of the song to come, it was paused, and the change is dropped. The chapter's music counts
+  as started. Running out of songs is not a pause.
+- **Guarded by:** `test_handover.py::test_a_pause_while_it_waits_drops_it`, `::test_a_pause_while_it_fades_down_drops_it`,
+  `::test_running_out_of_songs_is_not_a_pause`.
+
+### A speaker that does not say where its song is
+- **Scenario:** no position, no length, no volume, or the speaker is not there.
+- **Rule now:** with no length, or no speaker, nothing waits. With a length and no position, the time its title was seen to change stands in;
+  the song that plays when a change begins was not seen to begin, so the one after it is waited for. With no volume, or muted, nothing fades.
+- **Guarded by:** `test_handover.py::test_no_length_means_no_wait`, `::test_a_title_that_changed_stands_in_for_the_position`,
+  `::test_a_speaker_that_is_gone`.
+
+### Two people, two chapters, one song
+- **Scenario:** Evening's music waits; somebody starts another chapter, or presses Back to schedule.
+- **Rule now:** the newest change takes the place of the one that waits. Back at the playlist that is on, nothing changes at all. A chapter
+  with no music, or that only sets zones, lets the waiting playlist come.
+- **Guarded by:** `test_handover_days.py::test_the_newest_change_wins`, `::test_back_to_the_playlist_that_is_on`,
+  `::test_a_chapter_without_music_leaves_the_wait_alone`, `::test_a_chapter_that_only_sets_the_zones_leaves_the_wait_alone`.
+
 ## A chapter started early
 
 ### A chapter started by hand did not stay
@@ -4705,7 +4737,8 @@ A name that is a link leads to the case in full, below the table.
 | ["For the rest of today", with an end in the small hours](#for-the-rest-of-today-with-an-end-in-the-small-hours) | A chapter with a set end after midnight, and a press before it | 1 | 2 | 2 | It is the rule, and the time is said as it is pressed | A building reports it |
 | ["For the rest of today", with nothing fixed in the morning](#for-the-rest-of-today-with-nothing-fixed-in-the-morning) | No fixed change before noon on either day, and an evening that runs past midnight | 1 | 2 | 2 | With no morning to wait for, the day's end is all that is left; the time is said | A building reports it |
 | ["For the rest of today", then another template](#for-the-rest-of-today-then-another-template) | Switched off in the morning, and then a template whose first chapter is still to come that morning | 1 | 2 | 2 | The day is taken as it now is; the page says the new time | A building reports it |
-| [Music that waited when Cadence was switched off](#music-that-waited-when-cadence-was-switched-off) | Switched off within the music's delay, and on again before the next chapter | 1 | 2 | 2 | It counts as started; starting the chapter by hand starts it | A building reports it |
+| [Music that waited when Cadence was switched off](#music-that-waited-when-cadence-was-switched-off) | Switched off within the music's delay, or while it waits for a song to end, and on again before the next chapter | 1 | 2 | 2 | It counts as started; starting the chapter by hand starts it | A building reports it |
+| [What a change of music cannot tell](#what-a-change-of-music-cannot-tell) | A favourite or a file as playlist; music on another speaker than the one chosen; a pause within seconds of a start; two storylines with music; an outage during the wait | 1 | 2 | 2 | None is set up on the building, or a start or a pause by hand puts it right | A building reports it |
 | [A volume fade that begins just after the switch](#a-volume-fade-that-begins-just-after-the-switch) | A press in the moment Home Assistant takes to answer the fade's first call | 1 | 2 | 2 | The fade is not there yet to be stopped; it ends at the volume it was to reach | A building reports it |
 | [A fade from before a restart, and the switch](#a-fade-from-before-a-restart-and-the-switch) | A restart in the middle of a fade, and Cadence switched off before it is over | 1 | 2 | 2 | Cadence no longer knows of it, as for a manual hold | A building reports it |
 | [The 0.31.0 upgrade: a storyline that was off for the day](#the-0310-upgrade-a-storyline-that-was-off-for-the-day) | An update in the small hours, with that pressed after midnight (see [Upgrades and stored documents](#upgrades-and-stored-documents)) | 1 | 2 | 2 | It is over with the morning, as every "rest of today" | No building comes from 0.30.0 or earlier any more |
@@ -5296,8 +5329,14 @@ before. (0.30.0 was on again at midnight, so by the morning those lights had fad
 Tried by hand, and seen in the simulation of 0.31.0; no test.
 
 ### Music that waited when Cadence was switched off
-Music that waited for its delay when Cadence was switched off counts as started: switched on again in the same chapter, it
-does not start. Read, not tried.
+Music that waited for its delay, or for a song to end, when Cadence was switched off counts as started: switched on again in the same
+chapter, it does not start. Read, not tried; for a song, `test_handover_days.py::test_switched_off_while_it_waits`.
+
+### What a change of music cannot tell
+Each is unlikely, and puts right what it can. A playlist started as a favourite or a file (`play_playlist`) is not known to be the one
+that is on, and starts again. A chapter that plays on another speaker than the one chosen is checked on the wrong one: it is started
+twice, and said not to play. Somebody who pauses within seconds of a start is answered with one more start. Two storylines with music on
+one speaker do not know of each other's changes. After more than 20 minutes away, music that waited is not started.
 
 ### A volume fade that begins just after the switch
 A volume fade whose first call Home Assistant has not answered yet when Cadence is switched off, or a manual hold begins,

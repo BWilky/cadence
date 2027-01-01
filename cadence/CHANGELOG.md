@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.34.0
+
+- **One playlist gives way to the next.** A chapter's music can wait for the song that is playing to end: the speaker fades down
+  over its last seconds, the playlist changes, and the speaker fades back up to where it was. Lights and lamps do not wait.
+- **It does nothing until you choose the speaker:** Settings → System → Connections, **Speaker that plays the music**. With none
+  chosen, a chapter's music starts at once, as before. Beside it is **Fade between playlists**: 20 seconds to begin with, 0 for none.
+- It waits 10 minutes at most. A chapter that should not wait has **Change the music at once** on its place in a template or a day.
+- With a speaker chosen, a playlist that is playing already plays on, and a zone that is at its volume already is left alone.
+- Somebody who pauses the music while it waits keeps it paused. Somebody who turns the volume during the fade keeps that volume.
+- Music that does not stay on after it is started is started once more. If that fails too, the timeline says so.
+- For automations: `music` of `apply` takes `now` and `after_song`, and that of `template` takes `now`.
+- The question "When this song ends, or now?" needs the cards that go with this release: `cadence-card` 1.8.0 and
+  `station-cadence-view` 1.19.0. Install Cadence first. The cards you have go on working.
+
 ## 0.33.0
 
 - **A chapter can be started early, and stays on.** Lunch over sooner, dinner sooner than planned: press **Skip to …** on

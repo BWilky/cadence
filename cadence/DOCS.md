@@ -741,7 +741,7 @@ uses as a block from its start to the start of the next one, or to its own end w
 A block shows its chapter's colour and name. The template does not hold the chapters' looks, fades or music: those are on the Chapters page.
 
 - **Pick a block** to open it in the side panel. The panel has **Chapter** (which chapter this use
-  is; change it to point the use at another), **Starts**, **Ends**, **Hold** and **On in this template**,
+  is; change it to point the use at another), **Starts**, **Ends**, **Hold**, **On in this template** and, with music, **Change the music at once**,
   with a short summary of the chapter's looks, fade and music, **Edit chapter** (to the Chapters
   page) and how many templates use the chapter. Changing **Chapter** for the use that is running now
   changes the lights only if the new chapter's look differs, and the new chapter's music does not
@@ -974,9 +974,28 @@ music choice on a sensor cannot be told in advance and is passed over.
 
 **Starting a chapter by hand** with no look chosen (*Apply now* or *Re-apply current chapter* on the
 Now page, a card's start button) starts its music again, which is also the way to retry music that
-Home Assistant refused. Picking one of the running chapter's looks by hand changes the lights only.
+Home Assistant refused. (With a speaker chosen, a playlist that is playing already plays on; see *From one playlist to the next*.) Picking one of the running chapter's looks by hand changes the lights only.
 After midnight, while yesterday's last chapter is still the one running, both go to that chapter, also
 when today has a chapter of the same name later on.
+
+**From one playlist to the next** (from 0.34.0). Choose the **Speaker that plays the music** under Settings → System →
+Connections, and a change of music goes like this:
+
+- The chapter starts on time, lights and all. Its music, volumes included, waits for the song that is playing to end, 10 minutes
+  at most. The speaker fades down over the song's last seconds, the new playlist starts, and the speaker fades back up to the
+  volume it had. How long a fade takes is **Fade between playlists** beside it: 20 seconds to begin with; 0 changes without one.
+- **Change the music at once**, on a chapter's place in a template or a day, does not wait. Nor does a person who answers **Now** when
+  a dashboard card asks.
+- With nothing playing the music starts at once, and fades up.
+- A playlist or album that is playing already plays on. So does whatever plays when the chapter has no music. (A playlist not
+  started through SpotifyPlus cannot be recognised, and starts again.)
+- While music plays, a zone goes to its chapter's volume from where it is, and one that is there already is left alone. A fade *from
+  zero* is for a start in silence.
+- **Somebody pauses the music while it waits:** it stays paused, and the change is dropped. **Somebody turns the speaker's volume
+  during the fade:** their volume stays, and the playlist still changes.
+- Another chapter that starts meanwhile, with music of its own, takes over. Switching Cadence off drops the change, and gives the
+  speaker its volume back at once. A restart goes on with it.
+- When the music does not stay on after it was started, it is started once more; then the timeline says that it did not start.
 
 **Starting the next chapter early** (from 0.33.0). A chapter of today that is still to come can be started before its time, from
 the button **Skip to …** on the dashboard cards, or from the Now page and the Planner. It then *is* the running chapter:
@@ -1783,7 +1802,7 @@ shows the time you got, "off until 11:00", though not which day that is.
 **What happens while it is off:**
 
 - What is under way stops where it is: a slow fade of the lights or the lamps, a music fade, music that was to
-  start after a delay.
+  start after a delay or when a song ends.
 - Nothing is sent by itself: no chapter, no change of look, nothing for somebody who walks in. A change by hand
   begins no hold and is not put back.
 - **Lights that are on stay on, all night too.** Nothing fades out when the building empties, so whoever wants a dark
@@ -2328,6 +2347,9 @@ comes from one of the chapter's music choices also has `music_name`, the music c
 A key appears only when it is set. The list is the music the chapter gets on the day: its own, or
 that of the first music choice that holds. For the chapter running now it is the music that was
 started.
+From 0.34.0 a row has `music_new: true` when its music would put an end to what is playing now, and the entity has
+`music_change` while a change of music is under way: `state` (`waiting` or `changing`), the `chapter` it is of, and, while it waits,
+`until` when at the latest. Both need the speaker chosen in Settings.
 `failed` appears on today's row of the chapter that ran the action, once it has run, and goes
 when that action works on a later try: the chapter is started again by hand, or the `template`
 command runs its music again. It says
@@ -2511,7 +2533,7 @@ data:
 | `chapter_id` | The `id` of its row in `timeline`. Left out, or the chapter that is running: its look is sent again, which also finishes a fade under way. |
 | `variant_key` | One of its looks. Left out: the look that is right for it. |
 | `fade_minutes` | How long the lights take. A fade under a minute goes at once. |
-| `music` | `auto`: the chapter's music starts unless it is on already. Left out: it starts again. |
+| `music` | `auto`: the chapter's music starts unless it is on already. `now` and `after_song` (0.34.0) do the same, and say whether it waits for the song to end, whatever the chapter says. Left out: it starts again. |
 
 While a chapter that was started early runs, `chapter` has `by: hand`; in `timeline` its `start` is when it was started and its
 `nominal` its own time, and the chapters it jumped over have `enabled: false`. The answer is in `last_command`: "Evening started early, fading over 5 min", "Back to schedule", or why not.
@@ -2538,7 +2560,7 @@ command, so the two always agree.
 | `template_id` | id or name | required | Names are matched without regard to case. `default` or empty hands the day back to its rule or the default template (a template whose own id is `default` is chosen instead; send empty to clear). |
 | `when` | `now`, `next_chapter` | `now` | `now` applies the new template's current chapter at once, even when it has the same chapter id as the one running. `next_chapter` changes nothing visible until the next chapter starts. |
 | `fade_minutes` | number, 0 or more | the chapter's own fade | For `when: now`. `0` is instant. Lutron keypad scenes fade over this time (under a minute they fire directly); other scenes use their own transition. |
-| `music` | `auto`, `keep`, `restart` | `auto` | `auto` starts the new chapter's music only when it differs from the music that is on. `keep` leaves music alone. `restart` runs the chapter's music as on entry. |
+| `music` | `auto`, `now`, `keep`, `restart` | `auto` | `auto` starts the new chapter's music only when it differs from the music that is on. `now` (0.34.0) does the same without waiting for the song to end. `keep` leaves music alone. `restart` runs the chapter's music as on entry. |
 | `replace_own` | `true`, `false` | `false` | A day with its own chapters is refused unless this is true; true drops them (and the day's chapter tweaks) and keeps its notes and occupancy. |
 | `date` | `YYYY-MM-DD` | today | Sets another day's template. Stored only: nothing is applied. |
 
