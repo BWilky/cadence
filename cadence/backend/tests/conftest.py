@@ -30,6 +30,7 @@ def _listen(listeners: list, cb):
 # What a saved document or an answer has gained since the recordings were made, each with its first value: with that value it says
 # nothing, and a recording is held without it. Any other value is a difference as ever.
 CAME_SINCE = {"music_player": None, "music_fade_seconds": 20, "music_now": False}
+POSTED_SINCE = ("sensor.cadence_playlists",)  # entities the recordings know nothing of: what is posted to them is left out
 
 
 def without_what_came_since(thing):

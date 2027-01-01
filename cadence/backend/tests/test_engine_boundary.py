@@ -77,6 +77,7 @@ ASYNC = {
     "commands.start_chapter",
     "commands._run",
     "commands._away",
+    "playlists.change_playlist",
 }
 
 

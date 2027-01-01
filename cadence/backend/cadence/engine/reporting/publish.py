@@ -36,10 +36,10 @@ import asyncio
 import contextlib
 import json
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from typing import Any
 
-from ...models import EngineStatus
+from ...models import Chapter, EngineStatus, ResolvedChapter, spotify_action
 from ...storylines import MAIN
 from ..schedule import has_own_end
 
@@ -49,6 +49,7 @@ STATUS_ENTITY = "sensor.cadence_status"
 CHAPTER_ENTITY = "sensor.cadence_chapter"
 DAYS_ENTITY = "sensor.cadence_days"
 SKY_ENTITY = "sensor.cadence_sky"
+PLAYLISTS_ENTITY = "sensor.cadence_playlists"
 COMMAND_EVENT = "cadence_command"
 
 # The recorder drops a state's attributes once they pass 16384 bytes of JSON; stay clear of it.
@@ -265,6 +266,40 @@ def build_days(days: list[dict], *, storyline: str = MAIN, storyline_name: str |
         attrs["dropped"] += 1
     state = str(sum(1 for d in attrs["days"] if d.get("kind") == "custom"))
     return {days_entity_id(storyline): (state, attrs)}
+
+
+def playlists_entity_id(storyline: str) -> str:
+    return PLAYLISTS_ENTITY if storyline == MAIN else f"sensor.cadence_{storyline}_playlists"
+
+
+def build_playlists(
+    chapters: Iterable[Chapter], today: list[ResolvedChapter], *, storyline: str = MAIN, storyline_name: str | None = None
+) -> dict[str, tuple[str, dict]]:
+    """{entity_id: (state, attributes)} for what the shared chapters play from Spotify, for a card that changes it (the `playlist`
+    command). `chapters` are the places that use them, each chapter listed once; `today` is today's rows. A chapter's `lines` are its own
+    playlist (`choice` empty) and that of each music choice with one of its own. Past MAX_ATTR_BYTES the covers go."""
+    suffix = "" if storyline == MAIN else f" ({storyline_name or storyline})"
+    listed: dict[str, dict] = {}
+    for ch in chapters:
+        if not ch.ref or ch.ref in listed or not ch.music:
+            continue
+        rows = [r for r in today if r.ref == ch.ref and r.enabled]
+        # where each action sits starts with the choice it is of (`ChapterMusic.actions`)
+        plays = {str(m.get("ref")).split("/")[0] for r in rows for m in r.music if m.get("kind") == "spotify_context"}
+        own = [("", "", ch.music.plays), *((c.id, c.name.strip() or "Other music", c.plays) for c in ch.music.choices if not c.inherit_plays)]
+        lines = [
+            {"choice": choice, "name": name, "label": m.label, "image": m.image, "entity_id": m.entity_id, "today": choice in plays}
+            for choice, name, actions in own
+            if (m := spotify_action(actions))
+        ]
+        if lines:
+            listed[ch.ref] = {"id": ch.ref, "name": ch.name, "color": ch.color, "rows": [r.chapter_id for r in rows], "lines": lines}
+    attrs: dict[str, Any] = {"friendly_name": f"Cadence playlists{suffix}", "icon": "mdi:playlist-music", "chapters": list(listed.values())}
+    if _size(attrs) > MAX_ATTR_BYTES:
+        for c in attrs["chapters"]:
+            for line in c["lines"]:
+                line["image"] = None
+    return {playlists_entity_id(storyline): (str(len(listed)), attrs)}
 
 
 def _row(r: Any) -> dict[str, Any]:

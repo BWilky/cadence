@@ -11,7 +11,7 @@ from ...models import DayPlan, EngineStatus, Settings
 from ..sky import SkyReading, SkyTracker
 from ..ties import Asks
 from .days_ahead import DaysAhead
-from .publish import Publisher, build_entities, build_sky
+from .publish import Publisher, build_entities, build_playlists, build_sky
 
 log = logging.getLogger(__name__)
 
@@ -43,6 +43,7 @@ class Posting:
         self.storyline_name = storyline_name
         # sensor.cadence_sky: the answer it last gave, and the readings and the time when it became that (`_sky_entity`)
         self.sky_said: tuple[tuple[str, str | None, str], dict] | None = None
+        self.playlists_said = False  # sensor.cadence_playlists is there from the first chapter that has a playlist on
         self.outlook_failed: str | None = None  # why the template outlook could not be worked out, logged once
 
     def post(self, status: EngineStatus, s: Settings, plan: DayPlan | None, *, show: dict | None, last_command: dict | None) -> None:
@@ -84,6 +85,10 @@ class Posting:
             )
             entities.update(self.days_ahead.entities or {})
             entities.update(self._sky_entity(s, name))
+            places = [ch for t in self.ask.templates().values() for ch in t.chapters] + list((plan and plan.chapters) or [])
+            listed = build_playlists(places, [*status.timeline, *status.after_midnight], storyline=self.storyline, storyline_name=name)
+            self.playlists_said = self.playlists_said or any(attrs["chapters"] for _, attrs in listed.values())
+            entities.update(listed if self.playlists_said else {})
         except Exception:  # noqa: BLE001 — publishing must never break a tick
             log.exception("could not build Home Assistant entities")
         if entities:  # (those built before one that failed too)

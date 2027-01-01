@@ -241,6 +241,11 @@ def _sorted_music(plays: list[MusicAction], setup: list[MusicAction]) -> tuple[l
     return [m for m in both if m.kind in PLAY_KINDS], [m for m in both if m.kind not in PLAY_KINDS]
 
 
+def spotify_action(plays: list[MusicAction]) -> MusicAction | None:
+    """The playlist or album a chapter's or a choice's own music starts on Spotify. None: it starts none there."""
+    return next((m for m in plays if m.kind == "spotify_context"), None)
+
+
 class MusicChoice(BaseModel):
     """Other music for a chapter on the days that pass every condition. With no conditions it always applies."""
 

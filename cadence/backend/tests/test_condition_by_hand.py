@@ -505,9 +505,10 @@ async def test_a_restart_keeps_the_switches_and_judges_nothing_twice(eng, fake_h
 # this file into its `tests/`, print `sorted(reads.items())` in the test below, and run it there with `PYTHONPATH` set to
 # that export's `cadence/backend` (check that `cadence.__file__` is the export's); paste the counts here and run the test in
 # both trees.
+# 0.35.0: one more read of the templates a tick, for sensor.cadence_playlists.
 READS_AS_BEFORE: dict[str, dict[str, int]] = {
-    "starter": {"away": 200, "lamp_group": 6, "lamp_scene": 2, "plan": 5000, "scene": 104, "settings": 402, "template": 4400},
-    "rules": {"away": 200, "lamp_group": 3, "lamp_scene": 1, "plan": 5099, "scene": 102, "settings": 403, "template": 4401},
+    "starter": {"away": 200, "lamp_group": 6, "lamp_scene": 2, "plan": 5000, "scene": 104, "settings": 402, "template": 4500},
+    "rules": {"away": 200, "lamp_group": 3, "lamp_scene": 1, "plan": 5099, "scene": 102, "settings": 403, "template": 4501},
 }
 
 

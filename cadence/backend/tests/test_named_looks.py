@@ -568,6 +568,7 @@ async def _promise_trace(eng, fake_ha, store, monkeypatch, case: str) -> dict:
 # already read. Since 0.31.0 the same holds of yesterday's (the plans 348 times less, the templates 174), the steps of
 # a tick go by the settings it began with (1764 times less), and what is posted of each template no longer asks for the day's own
 # hours (the plans 156 times less, once a tick).
+# 0.35.0: one more read of the templates a tick (156), for sensor.cadence_playlists.
 AS_BEFORE: dict[str, dict] = {
     "no_named": {
         "looks": [
@@ -595,7 +596,7 @@ AS_BEFORE: dict[str, dict] = {
         "said": 48,
         "digest": "f2442a79be30e7cc92e09ee1b4f23ad452434fdd8457b58ae0f6ef473d530a21",
         "calendar_calls": 78,
-        "reads": {"away": 312, "lamp_group": 54, "lamp_scene": 18, "plan": 7752, "scene": 192, "settings": 738, "template": 6744},
+        "reads": {"away": 312, "lamp_group": 54, "lamp_scene": 18, "plan": 7752, "scene": 192, "settings": 738, "template": 6900},
     },
     "rule": {
         "looks": [
@@ -623,7 +624,7 @@ AS_BEFORE: dict[str, dict] = {
         "said": 49,
         "digest": "d58c9b0bd5fbe20052e5ce60979a43117eab03c5fc693730235d46e157644ee7",
         "calendar_calls": 78,
-        "reads": {"away": 312, "by_hand": 1, "lamp_group": 54, "lamp_scene": 18, "plan": 7607, "scene": 192, "settings": 738, "template": 6648},
+        "reads": {"away": 312, "by_hand": 1, "lamp_group": 54, "lamp_scene": 18, "plan": 7607, "scene": 192, "settings": 738, "template": 6804},
     },
 }
 

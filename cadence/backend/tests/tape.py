@@ -75,7 +75,7 @@ from cadence.ha.client import HAError
 from cadence.store import Store
 
 from . import conftest
-from .conftest import FakeHA, without_what_came_since
+from .conftest import POSTED_SINCE, FakeHA, without_what_came_since
 
 ENGINE_SHA256 = "758c7071e26593d93c5cfafe5230ece87c8a7fffa7cf1e0ecc663419553145f4"  # engine.py at 44f90c8
 PACKAGE_SHA256 = "b148041f546779b74d3a9fdb9ecf7253632469aecdaf4c4b4462054a3a65afa6"  # every file of `cadence` at 44f90c8 (`_code`)
@@ -844,13 +844,14 @@ async def play(
 
 def held(name: str, tape: list, evidence: Sequence[tuple[str, str]]) -> None:
     """Hold a tape to its recording: fail at the first entry that is not as recorded, to the letter of its JSON (1 is not 1.0, nor true),
-    but for the last digits of the sun's height (`_sun_to_nine_places`) and `conftest.CAME_SINCE`.
+    but for the last digits of the sun's height (`_sun_to_nine_places`), `conftest.CAME_SINCE` and `POSTED_SINCE`.
 
     `evidence` says what must be on the tape for the scenario to have happened: each a kind, and a text that the JSON of an entry of that
     kind holds. That JSON has its keys in order and a space after each comma and colon (`"now": "2026-…", "type": …`), which a recording
     has not: a text copied from one needs them put in. A tape without the evidence is not recorded; one that is only compared is held to
     its recording first, since that says best what is otherwise."""
     file = RECORDINGS / f"{name}.json.gz"
+    tape = [entry for entry in tape if not (entry[0] == "post" and entry[2]["entity"] in POSTED_SINCE)]
     lines = [json.dumps(without_what_came_since(entry), sort_keys=True, ensure_ascii=False, separators=(",", ":")) for entry in tape]
     if os.environ.get(ASKED) == name:
         _shown(tape, evidence)

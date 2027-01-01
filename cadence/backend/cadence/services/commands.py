@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any
 from ..engine.day.template_change import read_fade_minutes
 from ..engine.schedule import add_days
 from ..storylines import MAIN, storyline_ids
-from . import away_periods, conditions
+from . import away_periods, conditions, playlists
 
 if TYPE_CHECKING:
     from ..engine.engine import Engine
@@ -113,6 +113,12 @@ async def _run(engine: Engine, cmd: str, data: dict, who: str | None) -> tuple[b
         return await _away(engine, data, who)
     if cmd == "condition":
         return _condition(engine, data, who)
+    if cmd == "playlist":
+        given = {k: str(data.get(k) or "").strip() for k in ("chapter_id", "choice", "media_id", "media_title", "media_image")}
+        ok, message = await playlists.change_playlist(engine, *given.values(), who)
+        if not ok:
+            engine.activity.log("warning", "command", f"Playlist command refused: {message}", detail)
+        return ok, message
     if cmd == "recompute":
         engine.wake()
         return True, "Recomputed"
