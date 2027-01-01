@@ -802,6 +802,8 @@ class Settings(BaseModel):
     sensor_groups: list[SensorGroup] = Field(default_factory=list)
     # Music
     spotify_entity: str | None = None  # SpotifyPlus media_player used for search and context playback
+    music_player: str | None = None  # the speaker the music is heard on: its song is waited for and it is faded; None: music starts at once
+    music_fade_seconds: float = Field(default=20, ge=0, le=60)  # down, and up again, when the playlist changes; 0: no fade
     site_name: str = "Cadence"
     # Behaviour
     dry_run: bool = False  # UI-side dry run; the add-on option is a second, stronger guard
@@ -817,6 +819,13 @@ class Settings(BaseModel):
     hold_mode: Literal["next_chapter", "timeout"] = "next_chapter"
     hold_timeout_minutes: float = 60
     tick_seconds: int = 15
+
+    @field_validator("music_fade_seconds")
+    @classmethod
+    def _none_or_a_fade(cls, v: float) -> float:
+        if 0 < v < 5:
+            raise ValueError("a fade between playlists takes 5 seconds or more; 0 is none")
+        return v
 
     _v_scan = field_validator("rule_scan_until")(classmethod(lambda cls, v: _check_hhmm(v) or "12:00"))
 

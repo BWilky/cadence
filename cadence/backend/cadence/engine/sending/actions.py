@@ -352,6 +352,18 @@ class Executor:
     def active_fades(self) -> list[str]:
         return [e for e, t in self._fades.items() if not t.done()]
 
+    async def step_volume(self, entity_id: str, level: float) -> bool:
+        """One step of a fade: whether Home Assistant took it. Quiet, since a fade logs only its beginning and its end."""
+        if self.is_dry_run():
+            log.debug("DRY RUN fade %s -> %.3f", entity_id, level)
+            return True
+        try:
+            await self._ha_call("media_player", "volume_set", target={"entity_id": entity_id}, data={"volume_level": round(level, 3)})
+        except Exception as exc:  # noqa: BLE001 — the next step may be taken
+            log.debug("fade %s -> %.3f: %s", entity_id, level, exc)
+            return False
+        return True
+
     async def _fade(self, entity_id: str, from_vol: float | None, to_vol: float, minutes: float) -> None:
         start = from_vol
         if start is None:
@@ -375,14 +387,7 @@ class Executor:
             for i in range(1, steps + 1):
                 await asyncio.sleep(interval)
                 level = start + (to_vol - start) * (i / steps)
-                # Quiet: fades log only at the end; individual volume_set calls go to debug.
-                if self.is_dry_run():
-                    log.debug("DRY RUN fade %s -> %.3f", entity_id, level)
-                else:
-                    with contextlib.suppress(Exception):
-                        await self._ha_call(
-                            "media_player", "volume_set", target={"entity_id": entity_id}, data={"volume_level": round(level, 3)}
-                        )
+                await self.step_volume(entity_id, level)
             self._log("info", f"fade complete {entity_id} at {to_vol:.2f}", {"entity_id": entity_id})
         except asyncio.CancelledError:
             self._log("info", f"fade cancelled {entity_id}", {"entity_id": entity_id})
