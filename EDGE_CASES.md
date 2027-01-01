@@ -4602,6 +4602,25 @@ in this repository. That is a debt. Go through these again when the router, the 
 - **Guarded by:** `test_handover_days.py::test_the_newest_change_wins`, `::test_back_to_the_playlist_that_is_on`,
   `::test_what_an_early_start_still_waits_for_goes_with_it`, `::test_a_chapter_without_music_leaves_the_wait_alone`, `::test_a_chapter_that_only_sets_the_zones_leaves_the_wait_alone`.
 
+## A playlist changed from a card (0.35.0)
+
+### A playlist is changed while its chapter runs
+- **Scenario:** the coffee bar is open, and somebody gives it another playlist.
+- **Catch (would have):** the chapter's music differs from what it started with, so it is started again over the people there.
+- **Rule now:** a chapter's music runs once each time it comes on, whatever is saved meanwhile. The new one plays at its next start.
+- **Guarded by:** `test_playlists.py::test_a_save_while_it_runs_sends_nothing`.
+
+### The chapter or its other music went while the card was open
+- **Scenario:** a phone shows a chapter's playlists; somebody takes its December music out in Cadence; the phone then changes that line.
+- **Catch (would have):** the chapter's own playlist is changed, or a music choice comes back.
+- **Rule now:** the command names the chapter and the choice, and is refused in words when either is gone or plays nothing from Spotify.
+- **Guarded by:** `test_playlists.py::test_what_it_refuses`.
+
+### A command script from before
+- **Scenario:** the cards are new and `script.cadence_command` is not: it drops `media_id` without a word.
+- **Rule now:** the card looks for the field first, sends nothing without it, and says so. A change with nothing in it is refused too.
+- **Guarded by:** `test_playlists.py::test_what_it_refuses`, and the card repository's `test/harness-view.html?scene=playlists&check=1`.
+
 ## A chapter started early
 
 ### A chapter started by hand did not stay
@@ -5350,6 +5369,14 @@ one speaker do not know of each other's changes. After more than 20 minutes away
 seconds of a song looks like the end of the songs, and the new playlist starts. A speaker that goes away during the wait is waited for, 10
 minutes at most. Another automation that turns the speaker down and back during the 45 seconds of a fade gives back the level it found in
 the middle of it: Cadence takes that for somebody's hand.
+
+### A playlist changed from a card while its chapter is open in Cadence
+The chapter's page saves the chapter whole, so saving there puts back the playlist it was opened with. Needs somebody in the editor at that
+moment; the card shows what is stored, and it is changed again in seconds. The same holds of two people editing one chapter.
+
+### Another playlist for music that waits already
+The chapter has come on and its music waits for a song to end; the change then still is to the playlist from before. 10 minutes at most,
+and the next start is right.
 
 ### A chapter that starts while the music is paused
 Somebody pauses the music for a speech, and a chapter with a playlist of its own starts meanwhile: the playlist starts over them, as it

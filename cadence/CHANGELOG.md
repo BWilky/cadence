@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.35.0
+
+- **A chapter's playlist can be changed from a card.** In the phone card's or a wall tablet's menu, **Change playlist** lists what each
+  chapter plays from Spotify. Press one, search for another playlist or an album, and the chapter plays it from the next time it starts.
+  What is playing now plays on.
+- A chapter with other music for some days has a line for each of its playlists, and today's is marked.
+- Only what a chapter plays changes: its speaker, its volumes, shuffle and the days of its other music stay. A chapter that has no
+  playlist gets its first one in Cadence, as before.
+- For automations: a new command, `playlist`, and a new entity, `sensor.cadence_playlists`, which is there once a chapter has a playlist.
+- The menu line needs the cards that go with this release, `station-cadence-view` 1.21.0 and `station-cadence-tablet` 1.7.0, and the new
+  command script of their README. Install Cadence first. The cards you have go on working.
+
 ## 0.34.0
 
 - **One playlist gives way to the next.** A chapter's music can wait for the song that is playing to end: the speaker fades down

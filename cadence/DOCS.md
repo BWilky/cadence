@@ -2288,7 +2288,7 @@ This version needs `cadence-card` 1.6.0, `station-cadence-view` 1.17.0 and `stat
 later. Older card files show Cadence as off whatever it does. Put the new files in when you update Cadence, and
 reload every screen.
 
-Cadence publishes four entities, for it and for your own automations:
+Cadence publishes these entities, for it and for your own automations:
 
 | Entity | State | Useful attributes |
 | --- | --- | --- |
@@ -2296,6 +2296,7 @@ Cadence publishes four entities, for it and for your own automations:
 | `sensor.cadence_chapter` | current chapter name, or `none` | `variant`, `since`, `next`, `next_at`, `template`, `template_id` |
 | `sensor.cadence_days` (from 0.19.0) | how many of the coming days have a template chosen by hand | `days`, `dropped` (see *The coming days* below) |
 | `sensor.cadence_sky` (from 0.30.0) | `dark` or `light` outside, as Cadence's looks read it (`unknown` until there is a level) | `level`, `level_key`, `lux`, `elevation`, `source`, `since` (see *Dark or light outside* below) |
+| `sensor.cadence_playlists` (from 0.35.0, once a chapter has a playlist) | how many chapters play something from Spotify | `chapters` (see *Changing what a chapter plays* below) |
 
 The states of `sensor.cadence_status`:
 
@@ -2481,7 +2482,7 @@ Automations can drive Cadence with the `cadence_command` event (or the script):
 ```yaml
 action: script.cadence_command
 data:
-  command: resume    # switch | resume | apply | schedule | template | away | condition | recompute | show
+  command: resume    # switch | resume | apply | schedule | template | away | condition | playlist | recompute | show
 ```
 
 The `condition` command needs the event form, not the script: see *Switching a condition from Home
@@ -2611,6 +2612,34 @@ chapters), and `day_detached` says when to ask before sending `replace_own`. Fro
 `templates` also has `occupied_only`: `true` when the template runs only when occupied, so that a picker can
 say, before it sends, that nothing comes on until somebody is there. It changes only when a template or the
 settings do.
+
+### Changing what a chapter plays
+
+The `playlist` command (from 0.35.0) gives a chapter another Spotify playlist or album, for good. The cards' **Change playlist** sends it:
+
+```yaml
+action: script.cadence_command
+data:
+  command: playlist
+  chapter_id: coffee                                # as sensor.cadence_playlists has it
+  media_id: spotify:playlist:37i9dQZF1DX4sWSpwq3LiO   # or spotify:album:…
+  media_title: Peaceful Piano                       # the name Cadence shows; optional
+```
+
+| Field | Meaning |
+| --- | --- |
+| `chapter_id` | The chapter, by the `id` in `sensor.cadence_playlists` |
+| `choice` | Which of its playlists: empty for its own, else the `choice` of a line, for its other music |
+| `media_id` | The playlist or album, as a Spotify URI |
+| `media_title`, `media_image` | Its name, and the address of its cover (`https://`) |
+
+It plays from the next time the chapter starts, in every template that uses the chapter; what is playing plays on. Only a chapter that
+plays something from Spotify already can be changed, and nothing but the playlist changes.
+
+`chapters` of `sensor.cadence_playlists` has an entry for each chapter a template or today uses that plays something from Spotify: `id`,
+`name`, `color`, `rows` (its places in today's `timeline`, by their `id`; empty when it is not on today) and `lines`, one for each
+playlist: `choice`, `name` (empty for the chapter's own), `label`, `image`, `entity_id` (the player) and `today` (it is the one for
+today). A chapter kept in one day alone is not in it.
 
 ### Switching a condition from Home Assistant
 
